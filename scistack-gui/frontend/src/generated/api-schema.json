@@ -2996,6 +2996,16 @@
       "title": "LibraryPipelineRef",
       "type": "object"
     },
+    "ListRunsQuery": {
+      "properties": {
+        "limit": {
+          "default": 100,
+          "type": "integer"
+        }
+      },
+      "title": "ListRunsQuery",
+      "type": "object"
+    },
     "LocationFilterWire": {
       "additionalProperties": false,
       "description": "``scistackplot.LocationFilter``: the schema location picker's selection.",
@@ -7075,6 +7085,9 @@
     "list_hidden_parameter_values": {
       "$ref": "#/$defs/ScopeQuery"
     },
+    "list_runs": {
+      "$ref": "#/$defs/ListRunsQuery"
+    },
     "make_library_copy": {
       "$ref": "#/$defs/CopyRequest"
     },
@@ -7490,6 +7503,7 @@
     "library_placement_check",
     "list_hidden_combos",
     "list_hidden_parameter_values",
+    "list_runs",
     "make_library_copy",
     "mark_expectation",
     "node_location_tree",

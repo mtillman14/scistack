@@ -1,12 +1,12 @@
 /**
- * Tests for pipelineTreeCore — run with `npm test` in extension/.
+ * Tests for pipelineTreeCore — run with `npm test` in frontend/.
  * Pins: steps come in pipeline order; a row says scidb's verdict words; the
  * outputs carry their outdated variants; exclusions read key=value (scope).
  */
 
 import { test } from 'node:test';
 import * as assert from 'node:assert';
-import { exclusionRows, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore';
+import { exclusionRows, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore.js';
 
 const graph: GraphPayload = {
   nodes: [

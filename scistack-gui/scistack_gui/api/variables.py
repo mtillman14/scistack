@@ -26,6 +26,7 @@ router = APIRouter()
 #     POST /api/variables/column-groups/plan        plan_column_groups
 #     POST /api/variables/preview                   get_data_preview
 #     POST /api/variables/create                    create_variable
+#     GET  /api/data-tables                         list_data_tables
 
 
 class VariableName(BaseModel):
@@ -131,7 +132,15 @@ def _create_variable(req: CreateVariableRequest) -> dict:
     return variable_service.create_variable(name, req.docstring, req.language or "python")
 
 
+def _list_data_tables(db) -> dict:
+    """The left panel's Data tab (services/side_panel_service.py)."""
+    from scistack_gui.services.side_panel_service import list_data_tables
+
+    return list_data_tables(db)
+
+
 VARIABLE_HANDLERS: tuple[Handler, ...] = (
+    Handler("list_data_tables", "/data-tables", None, _list_data_tables, http_method="GET", undoable=False),
     Handler("get_variable_records", "/variables/{name}/records", VariableName, _get_variable_records, http_method="GET"),
     Handler("get_variable_plot_data", "/variables/{name}/plot-data", VariableName, _get_variable_plot_data, http_method="GET"),
     Handler("get_variable_columns", "/variables/{variable_type}/columns", VariableColumnsQuery, _get_variable_columns, http_method="GET"),

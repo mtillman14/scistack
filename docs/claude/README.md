@@ -87,6 +87,7 @@ Rules:
 - [Free-Code "Glue" Nodes](free-code-glue-nodes.md) — `free-code-glue-nodes.md`
 - [GUI notification routing: which channel reaches which webview](gui-notification-routing.md) — `gui-notification-routing.md`
 - [How run options reach a run (GUI -> Python, GUI -> MATLAB)](gui-run-options-flow.md) — `gui-run-options-flow.md`
+- [Left panel: Runs / Data / Steps tabs (VS Code Activity Bar)](left-panel.md) — `left-panel.md`
 - [Multi-session GUI: one tab per database](gui-multi-session.md) — `gui-multi-session.md`
 - [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md`
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`

@@ -29,8 +29,8 @@ After writing it sends one ``run_recorded`` progress event carrying the
 learns which report to open.
 
 **Reader:** :func:`run_summaries` / :func:`run_summary`. The run report
-(``scidb.provenance.run_report``) is the consumer; nothing else reads the
-table.
+(``scidb.provenance.run_report``) and the GUI's left-panel Runs tab
+(``list_runs``) are the consumers; nothing else reads the table.
 
 **MATLAB runs** (their loop runs in MATLAB): ``scimatlab.bridge`` makes the
 recorder in ``for_each_prepare``, and ``for_each_save`` feeds it the loop's
@@ -108,7 +108,8 @@ class RunSummary:
     stopped: bool
     language: str | None
     #: ``locations`` (the LocationFilter mapping or None), ``where``,
-    #: ``on_error``, ``skip_computed``, ``save``.
+    #: ``on_error``, ``skip_computed``, ``save``, and ``non_default``
+    #: (:func:`non_default_settings`, absent on rows written before it).
     settings: dict = field(default_factory=dict)
     #: ``failures`` ([{reason, count, no_data, blame_label}]) and
     #: ``output_skips`` (scifor's wire shape).
@@ -177,6 +178,7 @@ class RunSummary:
             "notes": dict(self.notes),
             "verdict": self.verdict,
             "status_line": self.status_line(),
+            "non_default": list(self.settings.get("non_default") or []),
         }
 
 
@@ -205,6 +207,104 @@ def _locations_setting(locations: Any) -> Any:
         return {"text": str(locations)}
 
 
+#: The ``for_each`` options a run card shows when they differ from their
+#: default. The defaults themselves are read from ``scifor.FOR_EACH_OPTIONS``
+#: (their one owner), never copied here. Plumbing options (``db``,
+#: ``hooks``, ``project_root``, ``glue``, ``step``, ...) are left out: they
+#: say how the call was wired, not what it computed.
+SHOWN_OPTIONS: tuple[str, ...] = (
+    "distribute", "as_table", "where", "locations", "on_error",
+    "skip_computed", "save", "share_limits",
+)
+
+#: A shown value longer than this is cut, so one huge ``where=`` cannot
+#: swamp a run card.
+_MAX_SETTING_CHARS = 80
+
+
+def _setting_text(value: Any) -> str:
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        text = "[" + ", ".join(str(v) for v in value) + "]"
+    else:
+        text = str(value)
+    return text if len(text) <= _MAX_SETTING_CHARS else text[: _MAX_SETTING_CHARS - 1] + "…"
+
+
+def non_default_settings(
+    options: "dict[str, Any]",
+    *,
+    fn: Any = None,
+    constants: "dict[str, Any] | None" = None,
+    iterated: "dict[str, Any] | None" = None,
+    dataset_keys: "list[str] | None" = None,
+) -> list[str]:
+    """What a run did differently from a plain call, as ``name=value`` strings.
+
+    THE rule for "non-default"; the run card (GUI left panel) only shows it.
+
+    * *options*: ``for_each`` keyword values. One of :data:`SHOWN_OPTIONS`
+      appears when it differs from its ``scifor.FOR_EACH_OPTIONS`` default.
+    * *iterated*: the metadata iterables the run looped over (keys
+      already expanded from ``schema_keys``). ``level=a/b`` appears when the
+      iterated keys are not the whole *dataset_keys* (order ignored);
+      ``key=[...]`` appears for each key restricted to explicit values (a
+      non-empty list or a scalar; ``[]`` means "every value").
+    * *constants*: the function's constant keyword inputs. Each appears
+      when it differs from the default in *fn*'s signature, or when it has
+      no default to compare with (MATLAB functions, ``**kwargs``).
+    """
+    from scifor import FOR_EACH_OPTIONS
+
+    defaults = {spec.name: spec.default for spec in FOR_EACH_OPTIONS}
+    out: list[str] = []
+    for name in SHOWN_OPTIONS:
+        if name not in options:
+            continue
+        value = options[name]
+        if name == "locations":
+            value = _locations_setting(value)
+        if value is None and defaults.get(name) is None:
+            continue
+        try:
+            same = value == defaults.get(name)
+        except Exception:  # an exotic filter object; show it rather than guess
+            same = False
+        if not same:
+            out.append(f"{name}={_setting_text(value)}")
+
+    if iterated is not None and dataset_keys:
+        keys = list(iterated)
+        if sorted(keys) != sorted(dataset_keys):
+            out.append("level=" + ("/".join(keys) if keys else "(one call)"))
+        for key, values in iterated.items():
+            restricted = (
+                bool(values) if isinstance(values, (list, tuple, set, frozenset)) else values is not None
+            )
+            if restricted:
+                out.append(f"{key}={_setting_text(values)}")
+
+    if constants:
+        import inspect
+
+        try:
+            params = inspect.signature(fn).parameters if fn is not None else {}
+        except (TypeError, ValueError):
+            params = {}
+        for name, value in constants.items():
+            param = params.get(name)
+            default = param.default if param is not None else inspect.Parameter.empty
+            if default is not inspect.Parameter.empty:
+                try:
+                    if value == default:
+                        continue
+                except Exception:
+                    pass
+            out.append(f"{name}={_setting_text(value)}")
+    return out
+
+
 class RunRecorder:
     """Collects one run and writes it (see the module docstring)."""
 
@@ -218,17 +318,27 @@ class RunRecorder:
         skip_computed: bool = False,
         save: bool = True,
         language: str = "python",
+        non_default: "list[str] | None" = None,
     ) -> None:
         self.function_name = function_name
         self.language = language
         self.started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         self._t0 = time.perf_counter()
+        if non_default is None:
+            # A caller that knows only these (the MATLAB bridge) still gets
+            # the same rule for them.
+            known = {"locations": locations, "where": where, "skip_computed": skip_computed, "save": save}
+            if on_error is not None:
+                known["on_error"] = on_error
+            non_default = non_default_settings(known)
+        Log.debug(f"[run_summary] non_default fn={function_name} -> {non_default}")
         self.settings = {
             "locations": _locations_setting(locations),
             "where": None if where is None else str(where),
             "on_error": on_error,
             "skip_computed": bool(skip_computed),
             "save": bool(save),
+            "non_default": list(non_default),
         }
         self.counts = {"total": 0, "completed": 0, "skipped": 0, "no_data": 0}
         self.cancelled = False

@@ -58,6 +58,11 @@ class SchemaLevelRequest(BaseModel):
     stated: list[str] | None = None
 
 
+class ListRunsQuery(BaseModel):
+    #: Newest first; how many to return.
+    limit: int = 100
+
+
 class RunReportQuery(BaseModel):
     # "list" (needs function_name), "summary" or "data" (need run_id).
     part: str
@@ -180,6 +185,13 @@ def _run_report(db, req: RunReportQuery) -> dict:
     )
 
 
+def _list_runs(db, req: ListRunsQuery) -> dict:
+    """The left panel's Runs tab (services/side_panel_service.py)."""
+    from scistack_gui.services.side_panel_service import list_runs
+
+    return list_runs(db, req.limit)
+
+
 def _generate_matlab_command(db, req: MatlabCommandRequest) -> dict:
     from scistack_gui.services.matlab_command_service import generate_matlab_command
 
@@ -216,6 +228,7 @@ RUN_HANDLERS: tuple[Handler, ...] = (
     Handler("get_schema_level", "/schema-level", SchemaLevelRequest, _get_schema_level, undoable=False),
     # One endpoint for the run report's three parts (list / summary / data).
     Handler("run_report", "/run-report", RunReportQuery, _run_report, http_errors=_RUN_REPORT_ERRORS, undoable=False),
+    Handler("list_runs", "/runs", ListRunsQuery, _list_runs, http_method="GET", undoable=False),
     Handler("generate_matlab_command", None, MatlabCommandRequest, _generate_matlab_command, undoable=False),
     Handler("generate_matlab_pipeline_command", None, MatlabCommandRequest, _generate_matlab_pipeline_command, undoable=False),
     Handler("start_matlab_sidecar_run", None, SidecarRunRequest, _start_matlab_sidecar_run, **_NO_DB, undoable=False),

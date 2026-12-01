@@ -4,7 +4,7 @@
 `scidb/tests/test_pipeline_status.py`, `scistack-gui/tests/test_step_status_service.py`,
 `frontend/src/components/DAG/stepVerdict.test.ts`,
 `frontend/src/components/DataView/dataView.test.ts`,
-`extension/src/pipelineTreeCore.test.ts`.*
+`frontend/src/sidePanel/pipelineTreeCore.test.ts`.*
 
 This is the live doc for per-location state and the step verdict. It
 supersedes, as GUI entry points, `schema-location-status.md` (the location
@@ -17,7 +17,7 @@ here sits on top of it.
 
 | Question | Surface | Owner |
 |---|---|---|
-| Did that step / run work? | node reason chip, run report "Did it work?", Activity Bar tree | `scidb.provenance.status.step_status` / `run_verdict` |
+| Did that step / run work? | node reason chip, run report "Did it work?", Activity Bar Steps tab | `scidb.provenance.status.step_status` / `run_verdict` |
 | Why not, and where? | a reason → the data view filtered to those states | same |
 | What data do I have? | the data view (▦ Data), one column per variable | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
@@ -171,8 +171,10 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
   - Header: 🔄 Refresh Code, Report, ▦ Data, Schema keys, ⋯ (Restart
     Python, Paths, Clear data, Report bug: `HeaderMoreMenu.tsx`, which owns
     those dialogs' open state).
-- Activity Bar: `extension/src/pipelineTree.ts`, fed by every root-canvas
-  `get_pipeline` reply the host forwards (`dagPanel.ts`), so no endpoint.
+- Activity Bar: the Steps tab of the left panel (`extension/src/sidePanel.ts`
+  + `frontend/src/sidePanel/`, see `left-panel.md`), fed by every root-canvas
+  `get_pipeline` reply the host forwards (`dagPanel.ts` → `relayGraph`), so no
+  endpoint.
 
 ## Diagnostics to grep
 

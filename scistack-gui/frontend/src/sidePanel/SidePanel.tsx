@@ -1,0 +1,452 @@
+/**
+ * SidePanel — the VS Code Activity Bar "SciStack" view: three tabs over the
+ * active pipeline (docs/claude/left-panel.md).
+ *
+ *   Steps  the step tree (GitHub #28): verdicts, reasons, outputs, exclusions
+ *   Runs   stored runs, newest first (`list_runs` → scidb `_run_summary`)
+ *   Data   one card per Variable (`list_data_tables` → scidb Inspector),
+ *          coloured by the canvas graph's out-of-date counts
+ *
+ * Host: extension/src/sidePanel.ts. It pushes `side_state` ({session, graph})
+ * whenever the active session changes or its canvas fetches the root graph,
+ * answers `side_get_state` / `side_reveal_step` itself, and forwards every
+ * other method to the active session's server.
+ *
+ * Refresh rule: Runs and Data refetch whenever a new graph arrives. The
+ * canvas refetches the graph after every run and every database change, so
+ * no notification of their own is needed.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { addNotificationHandler, callBackend } from '../api'
+import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
+import {
+  DEFAULT_SORT,
+  SORT_MODES,
+  dataCards,
+  isSortMode,
+  runTone,
+  shortTime,
+  sortCards,
+  type DataTableRow,
+  type RunRow,
+  type SortMode,
+} from './sidePanelCore'
+
+interface SideState {
+  session: { id: string; label: string } | null
+  graph: GraphPayload | null
+}
+
+type Tab = 'steps' | 'runs' | 'data'
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'runs', label: 'Runs' },
+  { id: 'data', label: 'Data' },
+  { id: 'steps', label: 'Steps' },
+]
+
+const TAB_KEY = 'scistack.sidePanel.tab'
+const SORT_KEY = 'scistack.sidePanel.sort'
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    /* a per-viewer convenience; nothing to do */
+  }
+}
+
+/** The data view filter a step's first reason opens on (as the tree had it). */
+const STATES_FOR_REASON: Record<string, string[]> = {
+  failed: ['failed'],
+  missing_input: ['missing_input'],
+  not_run: ['not_run', 'new'],
+  code_changed: ['outdated'],
+  inputs_changed: ['outdated'],
+}
+
+function reveal(nodeId: string | null, variables: string[], reasonKind?: string) {
+  void callBackend('side_reveal_step', {
+    node_id: nodeId,
+    variables,
+    states: STATES_FOR_REASON[reasonKind ?? ''] ?? [],
+  }).catch(err => console.warn('[side] reveal failed', err))
+}
+
+export default function SidePanel() {
+  const [state, setState] = useState<SideState>({ session: null, graph: null })
+  const [tab, setTab] = useState<Tab>(() => {
+    const stored = readStored(TAB_KEY)
+    return stored === 'steps' || stored === 'runs' || stored === 'data' ? stored : 'runs'
+  })
+
+  useEffect(() => {
+    const off = addNotificationHandler(msg => {
+      if (msg.method === 'side_state') setState(msg.params as SideState)
+    })
+    callBackend('side_get_state')
+      .then(s => setState(s as SideState))
+      .catch(err => console.warn('[side] side_get_state failed', err))
+    return off
+  }, [])
+
+  const chooseTab = (t: Tab) => {
+    setTab(t)
+    writeStored(TAB_KEY, t)
+  }
+
+  if (!state.session) {
+    return (
+      <div style={styles.empty}>
+        <p>No pipeline open.</p>
+        <button style={styles.button} onClick={() => void callBackend('side_open_pipeline')}>
+          Open Pipeline
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div style={styles.root}>
+      <div style={styles.header} title="The pipeline whose canvas you focused last">
+        {state.session.label}
+      </div>
+      <div style={styles.tabs} role="tablist">
+        {TABS.map(t => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            style={{ ...styles.tab, ...(tab === t.id ? styles.tabActive : {}) }}
+            onClick={() => chooseTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div style={styles.body}>
+        {tab === 'steps' && <StepsTab graph={state.graph} />}
+        {tab === 'runs' && <RunsTab sessionId={state.session.id} graph={state.graph} />}
+        {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} />}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Steps
+// ---------------------------------------------------------------------------
+
+function StepsTab({ graph }: { graph: GraphPayload | null }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [exclusionsOpen, setExclusionsOpen] = useState(false)
+  if (!graph) return <p style={styles.muted}>Open the canvas to see the steps.</p>
+  const rows = stepRows(graph)
+  const exclusions = exclusionRows(graph)
+  return (
+    <div>
+      {rows.length === 0 && <p style={styles.muted}>No steps yet.</p>}
+      {rows.map(r => {
+        const expandable = r.reasons.length > 0 || r.outputs.length > 0
+        const isOpen = !!open[r.nodeId]
+        return (
+          <div key={r.nodeId}>
+            <div style={styles.treeRow} title={r.tooltip}>
+              <span
+                style={styles.twisty}
+                onClick={() => expandable && setOpen(o => ({ ...o, [r.nodeId]: !isOpen }))}
+              >
+                {expandable ? (isOpen ? '▾' : '▸') : ''}
+              </span>
+              <span
+                style={{ ...styles.dot, color: r.needsRunning ? 'var(--side-red)' : 'var(--side-green)' }}
+              >
+                ●
+              </span>
+              <span
+                style={styles.treeLabel}
+                onClick={() => reveal(r.nodeId, r.outputs.map(o => o.variable), r.reasons[0]?.kind)}
+              >
+                {r.label}
+              </span>
+              <span style={styles.treeDesc}>{r.description}</span>
+            </div>
+            {isOpen && (
+              <div style={styles.children}>
+                {r.reasons.map((reason, i) => (
+                  <div
+                    key={`r${i}`}
+                    style={styles.treeChild}
+                    onClick={() => reveal(r.nodeId, r.outputs.map(o => o.variable), reason.kind)}
+                  >
+                    {reason.text}
+                  </div>
+                ))}
+                {r.outputs.map(o => (
+                  <div key={o.variable} style={styles.treeChild} onClick={() => reveal(r.nodeId, [o.variable])}>
+                    {o.variable} <span style={styles.treeDesc}>{o.description}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <div style={styles.treeRow}>
+        <span style={styles.twisty} onClick={() => exclusions.length && setExclusionsOpen(o => !o)}>
+          {exclusions.length ? (exclusionsOpen ? '▾' : '▸') : ''}
+        </span>
+        <span style={styles.treeLabel}>Exclusions ({exclusions.length})</span>
+      </div>
+      {exclusionsOpen && (
+        <div style={styles.children}>
+          {exclusions.map((e, i) => (
+            <div key={i} style={styles.treeChild}>
+              {e.label} <span style={styles.treeDesc}>{e.description}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Runs / Data: fetched per session, refetched on every new graph
+// ---------------------------------------------------------------------------
+
+function useFetched<T>(method: 'list_runs' | 'list_data_tables', key: string, graph: GraphPayload | null, pick: (raw: unknown) => T) {
+  const [value, setValue] = useState<T | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    const t0 = performance.now()
+    callBackend(method)
+      .then(raw => {
+        if (!live) return
+        setValue(pick(raw))
+        setError(null)
+        console.info(`[side] ${method} in ${Math.round(performance.now() - t0)} ms`)
+      })
+      .catch(err => live && setError(String(err)))
+    return () => {
+      live = false
+    }
+    // `pick` is left out: a stable module-level function at both call sites.
+  }, [method, key, graph, tick])
+  const refresh = useCallback(() => setTick(t => t + 1), [])
+  return { value, error, refresh }
+}
+
+const pickRuns = (raw: unknown) => ((raw as { runs?: RunRow[] })?.runs ?? [])
+const pickTables = (raw: unknown) => ((raw as { tables?: DataTableRow[] })?.tables ?? [])
+
+function RunsTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload | null }) {
+  const { value: runs, error, refresh } = useFetched('list_runs', sessionId, graph, pickRuns)
+  return (
+    <div>
+      <Toolbar onRefresh={refresh} />
+      {error && <p style={styles.error}>{error}</p>}
+      {runs && runs.length === 0 && <p style={styles.muted}>No runs recorded yet.</p>}
+      {runs?.map(r => {
+        const tone = runTone(r.verdict)
+        return (
+          <div
+            key={r.run_id}
+            style={{ ...styles.card, ...(tone === 'ok' ? styles.cardGreen : tone === 'failed' ? styles.cardRed : {}) }}
+            title={r.status_line}
+          >
+            <div style={styles.cardTitle}>
+              <span>{r.function_name}</span>
+              <span style={styles.cardTime}>{shortTime(r.started_at)}</span>
+            </div>
+            <div style={styles.cardLine}>{r.status_line}</div>
+            {r.non_default.length > 0 && (
+              <div style={styles.chips}>
+                {r.non_default.map(s => (
+                  <span key={s} style={styles.chip}>{s}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function DataTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload | null }) {
+  const { value: tables, error, refresh } = useFetched('list_data_tables', sessionId, graph, pickTables)
+  const [sort, setSort] = useState<SortMode>(() => {
+    const stored = readStored(SORT_KEY)
+    return isSortMode(stored) ? stored : DEFAULT_SORT
+  })
+  const cards = useMemo(() => sortCards(dataCards(tables ?? [], graph), sort), [tables, graph, sort])
+  return (
+    <div>
+      <Toolbar onRefresh={refresh}>
+        <select
+          style={styles.select}
+          value={sort}
+          onChange={e => {
+            const next = e.target.value as SortMode
+            setSort(next)
+            writeStored(SORT_KEY, next)
+          }}
+        >
+          {SORT_MODES.map(m => (
+            <option key={m.id} value={m.id}>{m.label}</option>
+          ))}
+        </select>
+      </Toolbar>
+      {error && <p style={styles.error}>{error}</p>}
+      {tables && cards.length === 0 && <p style={styles.muted}>No variables in this database yet.</p>}
+      {cards.map(c => (
+        <div
+          key={c.name}
+          style={{
+            ...styles.card,
+            ...(c.freshness === 'current' ? styles.cardGreen : c.freshness === 'outdated' ? styles.cardRed : {}),
+          }}
+          title={
+            c.freshness === 'unknown'
+              ? 'Not on the canvas, so not judged up to date or out of date'
+              : c.freshness === 'outdated'
+                ? `${c.outdated_variants} outdated variant(s)`
+                : 'Up to date'
+          }
+          onClick={() => reveal(null, [c.name])}
+        >
+          <div style={styles.cardTitle}>
+            <span>{c.name}</span>
+            <span style={styles.cardTime}>{shortTime(c.last_saved)}</span>
+          </div>
+          <div style={styles.cardLine}>
+            {c.record_count} record(s) · {c.variant_count} variant(s)
+            {c.freshness === 'outdated' && ` · ${c.outdated_variants} outdated`}
+            {c.freshness === 'unknown' && ' · not in pipeline'}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Toolbar({ onRefresh, children }: { onRefresh: () => void; children?: React.ReactNode }) {
+  return (
+    <div style={styles.toolbar}>
+      {children}
+      <button style={styles.iconButton} onClick={onRefresh} title="Refresh">⟳</button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Styles: VS Code's own theme variables, so the panel matches the sidebar
+// in light and dark themes.
+// ---------------------------------------------------------------------------
+
+const styles: Record<string, React.CSSProperties> = {
+  root: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+    color: 'var(--vscode-foreground)',
+    background: 'var(--vscode-sideBar-background)',
+    fontFamily: 'var(--vscode-font-family)',
+    fontSize: 'var(--vscode-font-size)',
+    ['--side-green' as string]: 'var(--vscode-testing-iconPassed, #3fb950)',
+    ['--side-red' as string]: 'var(--vscode-testing-iconFailed, #f85149)',
+  },
+  empty: { padding: 12, color: 'var(--vscode-foreground)', fontFamily: 'var(--vscode-font-family)' },
+  header: {
+    padding: '6px 10px 2px',
+    fontWeight: 600,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  tabs: { display: 'flex', borderBottom: '1px solid var(--vscode-panel-border, #444)', padding: '0 6px' },
+  tab: {
+    background: 'none',
+    border: 'none',
+    borderBottom: '2px solid transparent',
+    color: 'var(--vscode-foreground)',
+    opacity: 0.7,
+    padding: '6px 10px',
+    cursor: 'pointer',
+    font: 'inherit',
+  },
+  tabActive: { opacity: 1, borderBottomColor: 'var(--vscode-focusBorder, #007fd4)' },
+  body: { flex: 1, overflowY: 'auto', padding: '6px 8px' },
+  toolbar: { display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end', marginBottom: 6 },
+  select: {
+    flex: 1,
+    background: 'var(--vscode-dropdown-background)',
+    color: 'var(--vscode-dropdown-foreground)',
+    border: '1px solid var(--vscode-dropdown-border, transparent)',
+    padding: '2px 4px',
+    font: 'inherit',
+  },
+  iconButton: {
+    background: 'none',
+    border: 'none',
+    color: 'var(--vscode-foreground)',
+    cursor: 'pointer',
+    fontSize: 14,
+  },
+  button: {
+    background: 'var(--vscode-button-background)',
+    color: 'var(--vscode-button-foreground)',
+    border: 'none',
+    padding: '4px 10px',
+    cursor: 'pointer',
+    font: 'inherit',
+  },
+  card: {
+    border: '1px solid var(--vscode-panel-border, #444)',
+    borderLeftWidth: 4,
+    borderRadius: 4,
+    padding: '6px 8px',
+    marginBottom: 6,
+    cursor: 'default',
+  },
+  cardGreen: {
+    borderLeftColor: 'var(--side-green)',
+    background: 'color-mix(in srgb, var(--side-green) 14%, transparent)',
+  },
+  cardRed: {
+    borderLeftColor: 'var(--side-red)',
+    background: 'color-mix(in srgb, var(--side-red) 14%, transparent)',
+  },
+  cardTitle: { display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 600, wordBreak: 'break-word' },
+  cardTime: { fontWeight: 400, opacity: 0.7, whiteSpace: 'nowrap' },
+  cardLine: { opacity: 0.85, marginTop: 2 },
+  chips: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 },
+  chip: {
+    background: 'var(--vscode-badge-background)',
+    color: 'var(--vscode-badge-foreground)',
+    borderRadius: 3,
+    padding: '0 5px',
+    fontSize: '0.9em',
+    wordBreak: 'break-all',
+  },
+  muted: { opacity: 0.7 },
+  error: { color: 'var(--side-red)' },
+  treeRow: { display: 'flex', alignItems: 'baseline', gap: 4, padding: '2px 0', whiteSpace: 'nowrap' },
+  twisty: { width: 12, cursor: 'pointer', flexShrink: 0 },
+  dot: { fontSize: 10, flexShrink: 0 },
+  treeLabel: { cursor: 'pointer', flexShrink: 0 },
+  treeDesc: { opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis' },
+  children: { paddingLeft: 28 },
+  treeChild: { padding: '2px 0', cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+}

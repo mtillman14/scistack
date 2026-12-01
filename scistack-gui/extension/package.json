@@ -121,10 +121,10 @@
           "group": "scistack@1"
         }
       ],
-      "view/item/context": [
+      "view/title": [
         {
           "command": "scistack.cleanUpOutdated",
-          "when": "view == scistackPipeline && viewItem == scistackSession",
+          "when": "view == scistackPipeline",
           "group": "scistack@1"
         }
       ]
@@ -141,17 +141,12 @@
     "views": {
       "scistack": [
         {
+          "type": "webview",
           "id": "scistackPipeline",
           "name": "Pipeline"
         }
       ]
-    },
-    "viewsWelcome": [
-      {
-        "view": "scistackPipeline",
-        "contents": "No pipeline open.\n[Open Pipeline](command:scistack.openPipeline)"
-      }
-    ]
+    }
   },
   "scripts": {
     "build": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",

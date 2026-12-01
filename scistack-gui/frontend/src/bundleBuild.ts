@@ -33,7 +33,7 @@ export const BUNDLE_BUILD: BundleBuild =
 
 /** The `report_client_build` params: the build plus which root is running. */
 export function buildReportParams(
-  view: 'plot' | 'pipeline',
+  view: 'plot' | 'pipeline' | 'side',
   build: BundleBuild = BUNDLE_BUILD,
 ): Record<string, unknown> {
   return { ...build, view }
@@ -45,7 +45,7 @@ export function buildReportParams(
  * console line and nothing more.
  */
 export function reportBundleBuild(
-  view: 'plot' | 'pipeline',
+  view: 'plot' | 'pipeline' | 'side',
   call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
 ): void {
   const params = buildReportParams(view)

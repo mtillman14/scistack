@@ -736,9 +736,21 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     # What only the run knows (counts, timing, non-identity options), for the
     # run report: scidb.provenance.run_summary owns it. It listens to the
     # loop's progress events and is written in the `finally` below.
-    from scidb.provenance.run_summary import RunRecorder
+    from scidb.provenance.run_summary import RunRecorder, non_default_settings
+    from scidb.run.glue import is_constant_input
 
     caller_progress_fn = context.progress_fn
+    try:
+        non_default = non_default_settings(
+            call.option_values(),
+            fn=call.fn,
+            constants={k: v for k, v in call.inputs.items() if is_constant_input(v)},
+            iterated=call.selection.metadata_iterables,
+            dataset_keys=list(getattr(active_db, "dataset_schema_keys", None) or []),
+        )
+    except Exception as exc:  # a run card is never worth failing a run over
+        Log.debug(f"[run_summary] non_default for {fn_name} not computed: {exc}")
+        non_default = []
     recorder = RunRecorder(
         fn_name,
         locations=call.selection.locations,
@@ -746,6 +758,7 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         on_error=call.on_error,
         skip_computed=call.skip_computed,
         save=bool(save),
+        non_default=non_default,
     )
     if not call.dry_run:
         context = replace(

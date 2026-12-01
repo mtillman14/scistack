@@ -20,7 +20,7 @@ import { PlotPanel, PlotTarget } from './plotPanel';
 import { declarationOf, describeSchema, parseSchemaText } from './schemaKeysText';
 import type { SchemaDeclaration } from './schemaKeysText';
 import { Session, SessionManager } from './session';
-import { pipelineTree } from './pipelineTree';
+import { SIDE_VIEW_ID, SidePanelProvider } from './sidePanel';
 
 let sessions: SessionManager;
 let outputChannel: vscode.OutputChannel;
@@ -328,16 +328,19 @@ export function activate(context: vscode.ExtensionContext) {
     }
   );
 
-  // The Activity Bar "SciStack" view (GitHub #28): steps, verdicts, exclusions.
-  pipelineTree.setChannel(outputChannel);
-  const treeView = vscode.window.createTreeView('scistackPipeline', { treeDataProvider: pipelineTree });
-  sessions.onDidChange(() => pipelineTree.prune(sessions.all().map(s => s.id)));
+  // The Activity Bar "SciStack" view: Runs / Data / Steps tabs over the
+  // active session (sidePanel.ts, docs/claude/left-panel.md).
+  const sideView = vscode.window.registerWebviewViewProvider(
+    SIDE_VIEW_ID,
+    new SidePanelProvider(context, sessions, outputChannel),
+    { webviewOptions: { retainContextWhenHidden: true } },
+  );
   const revealStep = vscode.commands.registerCommand(
     'scistack.revealStep',
     (sessionId?: string, nodeId?: string, variables?: string[], states?: string[]) => {
       const session = sessions.resolveForCommand('revealStep', sessionId);
       if (!session?.dagPanel) {
-        outputChannel.appendLine(`[tree] revealStep: no canvas open for ${sessionId ?? '(active)'}`);
+        outputChannel.appendLine(`[side] revealStep: no canvas open for ${sessionId ?? '(active)'}`);
         return;
       }
       session.dagPanel.reveal();
@@ -345,7 +348,7 @@ export function activate(context: vscode.ExtensionContext) {
         method: 'reveal_step',
         params: { node_id: nodeId ?? null, variables: variables ?? [], states: states ?? [] },
       });
-      outputChannel.appendLine(`[tree] revealStep ${nodeId} → data view (${(states ?? []).join(',') || 'all'})`);
+      outputChannel.appendLine(`[side] revealStep ${nodeId} → data view (${(states ?? []).join(',') || 'all'})`);
     },
   );
   const cleanUpOutdated = vscode.commands.registerCommand(
@@ -369,7 +372,7 @@ export function activate(context: vscode.ExtensionContext) {
     summarizeVariable,
     plotCsv,
     importBundle,
-    treeView,
+    sideView,
     revealStep,
     cleanUpOutdated,
     outputChannel

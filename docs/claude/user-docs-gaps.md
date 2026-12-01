@@ -56,7 +56,7 @@ Still open on this topic:
 | `filter_report`: per location, does a `where=` filter pass, fail, or have no value | `test_filter_report.py`, `scistackplotdb/tests/test_where_check.py` | `where-in-gui.md` | `docs/guide/filters.md` |
 | Data preview from code (`scidb.inspect.preview`); the GUI's Preview… is documented | `test_data_preview.py` | `data-inventory.md` | `docs/guide/inspect.md` |
 | Failure blame categories (user code / setup / user value / no data / internal) | `scifor/tests/test_blame.py`, `blame_cases` | `error-surfacing.md` | `docs/guide/reading-your-log.md` names it only |
-| The `scistack-gui` Activity Bar tree (steps needing a run, Exclusions (N)) | `extension/src/pipelineTreeCore.test.ts` | `pipeline-status.md` | "Did It Work?" GUI page |
+| The `scistack-gui` Activity Bar panel: Runs / Data / Steps tabs (steps needing a run, Exclusions (N)) | `frontend/src/sidePanel/*.test.ts`, `scistack-gui/tests/test_side_panel_service.py` | `pipeline-status.md` | "Did It Work?" GUI page |
 
 ### Moving projects between machines and people
 

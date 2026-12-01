@@ -1,10 +1,12 @@
 /**
- * The Activity Bar "SciStack" tree's rules (GitHub #28), with no vscode
- * import so `npm test` runs them.
+ * The left panel's Steps tab rules (GitHub #28), with no React import so
+ * `npm test` runs them. Moved here from extension/src when the Activity Bar
+ * view became a webview (SidePanel.tsx, docs/claude/left-panel.md).
  *
  * Data: the step verdicts already built for the canvas. The extension host
- * relays every `get_pipeline` reply it forwards to the webview
- * (dagPanel.ts), so no endpoint is added (grug: keep the endpoint count down).
+ * relays every root `get_pipeline` reply the canvas fetches to the panel
+ * (dagPanel.ts → sidePanel.ts), so no endpoint is added (grug: keep the
+ * endpoint count down).
  * Every word is scidb's (`node.data.verdict`, attached by
  * services/step_status_service); this module orders steps and shapes rows.
  */

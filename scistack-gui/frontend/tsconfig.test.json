@@ -166,6 +166,10 @@
     "src/components/Studio/sharedDesign.test.ts",
     "src/components/Studio/plotGuide.ts",
     "src/components/Studio/plotGuide.test.ts",
+    "src/sidePanel/pipelineTreeCore.ts",
+    "src/sidePanel/pipelineTreeCore.test.ts",
+    "src/sidePanel/sidePanelCore.ts",
+    "src/sidePanel/sidePanelCore.test.ts",
     "src/generated/generatedTypes.test.ts"
   ]
 }

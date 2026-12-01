@@ -223,6 +223,7 @@ export interface ApiParams {
   library_placement_check: LibraryPipelineRef
   list_hidden_combos: FunctionRef
   list_hidden_parameter_values: ScopeQuery
+  list_runs: ListRunsQuery
   make_library_copy: CopyRequest
   mark_expectation: ExpectationMark
   node_location_tree: NodeLocationTreeRequest
@@ -833,6 +834,13 @@ export interface LibraryPipelineRef {
  */
 export interface FunctionRef {
   function_name: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "ListRunsQuery".
+ */
+export interface ListRunsQuery {
+  limit?: number
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
