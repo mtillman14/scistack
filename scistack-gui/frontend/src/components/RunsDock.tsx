@@ -10,15 +10,34 @@
  * Expanded (click the pill): inline scrollable list reusing RunsTab's cards.
  * Popout (⤢ in the expanded header): the same list in a larger centered
  * modal for reading long run histories without the dock's cramped width.
+ *
+ * The left panel's Runs tab owns run HISTORY (both GUIs), so the dock lists
+ * only runs in flight plus the one that finished last (its error and log
+ * live only here). The rule is dockRuns() in ./runsDockCore.ts.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRunLog } from '../context/RunLogContext'
+import { isVSCodeMode } from '../api'
 import RunsTab from './Sidebar/RunsTab'
+import { dockRuns } from './runsDockCore'
+
+const HISTORY_HINT = isVSCodeMode
+  ? 'Earlier runs: Runs tab of the SciStack panel (Activity Bar).'
+  : 'Earlier runs: Runs tab of the left panel.'
 
 export default function RunsDock() {
-  const { runs } = useRunLog()
+  const { runs: allRuns } = useRunLog()
+  const runs = dockRuns(allRuns)
+  const hidden = allRuns.length - runs.length
   const [expanded, setExpanded] = useState(false)
+
+  useEffect(() => {
+    if (hidden > 0) {
+      // eslint-disable-next-line no-console
+      console.debug(`[runsDock] showing ${runs.length} of ${allRuns.length} runs (history → left panel)`)
+    }
+  }, [runs.length, allRuns.length, hidden])
   const [poppedOut, setPoppedOut] = useState(false)
 
   const latest = runs[0]
@@ -84,7 +103,11 @@ export default function RunsDock() {
               </button>
             </div>
             <div style={styles.panelBody}>
-              <RunsTab />
+              <RunsTab
+                runs={runs}
+                emptyText="No run in progress."
+              />
+              <div style={styles.hint}>{HISTORY_HINT}</div>
             </div>
           </div>
         )}
@@ -104,7 +127,11 @@ export default function RunsDock() {
               </button>
             </div>
             <div style={styles.modalBody}>
-              <RunsTab />
+              <RunsTab
+                runs={runs}
+                emptyText="No run in progress."
+              />
+              <div style={styles.hint}>{HISTORY_HINT}</div>
             </div>
           </div>
         </div>
@@ -178,6 +205,11 @@ const styles: Record<string, React.CSSProperties> = {
   panelBody: {
     overflowY: 'auto',
     flex: 1,
+  },
+  hint: {
+    padding: '6px 12px',
+    fontSize: 10,
+    color: '#666',
   },
   iconBtn: {
     background: 'transparent',

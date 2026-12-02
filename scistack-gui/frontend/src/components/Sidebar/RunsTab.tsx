@@ -3,17 +3,16 @@
  *
  * Each card shows: function name, input/output variables, constants,
  * live progress with current schema combo, and a collapsible raw log.
+ * RunsDock decides WHICH runs (components/runsDockCore.ts) and passes them in.
  */
 
 import { useState, useEffect, useCallback } from 'react'
-import { useRunLog } from '../../context/RunLogContext'
 import { callBackend, isVSCodeMode } from '../../api'
 import type { RunEntry } from '../../context/RunLogContext'
 import { SourceLocationDialog } from '../SourceLocationDialog'
 import type { SourceLocation } from '../SourceLocationDialog'
 
-export default function RunsTab() {
-  const { runs } = useRunLog()
+export default function RunsTab({ runs, emptyText = 'No runs yet.' }: { runs: RunEntry[]; emptyText?: string }) {
   // Force re-render every 30s so relative timestamps update.
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -22,7 +21,7 @@ export default function RunsTab() {
   }, [])
 
   if (runs.length === 0) {
-    return <div style={styles.empty}>No runs yet.</div>
+    return <div style={styles.empty}>{emptyText}</div>
   }
 
   return (

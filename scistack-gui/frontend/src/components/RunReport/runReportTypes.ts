@@ -270,9 +270,10 @@ export function attentionOf(report: RunReport, data?: RunReportData): Attention[
 
 export const AUTO_OPEN_STORAGE_KEY = 'scistack.runReport.autoOpen'
 
-/** Stored "off" turns it off; anything else (never set) is on. */
+/** Off unless the user ticked it ("on"). Off by default since 2026-12-02:
+ *  double-click a run in the left panel's Runs tab to see its report. */
 export function parseAutoOpen(stored: string | null): boolean {
-  return stored !== 'off'
+  return stored === 'on'
 }
 
 /** Records are read without asking up to this many computed combinations. */

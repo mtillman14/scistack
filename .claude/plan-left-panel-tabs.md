@@ -123,3 +123,10 @@ GUI also gets no left panel, since this panel exists only in VS Code.
 - "Clean Up Outdated Variants…" moved from the tree row's right-click to the
   view's "⋯" title menu.
 - Doc: docs/claude/left-panel.md.
+
+## Follow-up: RunsDock limited to runs in flight (2026-12-02)
+
+- In VS Code the dock lists in-flight runs plus the newest finished run (its
+  error and raw log exist only in memory). A hint points to the Runs tab.
+- The browser-only GUI keeps the full history in the dock (no left panel).
+- Rule: `dockRuns()` in frontend/src/components/runsDockCore.ts, tested.

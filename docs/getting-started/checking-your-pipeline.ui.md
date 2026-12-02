@@ -22,7 +22,7 @@ The chip sits on top of the node's colour (see [What the colours mean](../gui/pr
 
 ## After a run: the run report
 
-When a run finishes, its **Run report** opens, with one tab per step that ran. It stays closed when nothing ran or everything failed: the Runs dock already says why. Untick **Open after every run** to stop it opening by itself. Right-click a function node and choose **📋 Run report…** to see a step's latest report at any time. Its sections:
+Every run is listed in the left panel's **Runs** tab. Double-click a run to open its **Run report**, or right-click a function node and choose **📋 Run report…** to see that step's latest report. To have the report open by itself when a run finishes (one tab per step that ran), tick **Open after every run** in the report's header; it is off by default, and even when ticked it stays closed when nothing ran or everything failed. Its sections:
 
 | Section | What it says |
 |---|---|

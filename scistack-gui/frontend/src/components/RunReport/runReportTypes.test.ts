@@ -65,8 +65,8 @@ test('the window opens by itself only when something was computed or up to date'
   assert.equal(shouldAutoOpen(false, [summary()]), false)
 })
 
-test('the off switch is on until it is turned off', () => {
-  assert.equal(parseAutoOpen(null), true)
+test('opening after every run is off until it is ticked', () => {
+  assert.equal(parseAutoOpen(null), false)
   assert.equal(parseAutoOpen('on'), true)
   assert.equal(parseAutoOpen('off'), false)
 })

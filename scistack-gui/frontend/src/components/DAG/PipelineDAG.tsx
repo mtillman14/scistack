@@ -73,6 +73,7 @@ import { useScope } from '../../context/ScopeContext'
 import { usePlanRun } from '../../context/PlanRunContext'
 import { useClipboard } from '../../context/ClipboardContext'
 import { SELECTION_CSS, carrySelection } from './nodeSelection'
+import { publishRootGraph } from '../../sidePanel/rootGraphStore'
 
 // Tell React Flow which React component to render for each node "type" string.
 // These match the "type" field we set in GET /api/pipeline.
@@ -240,6 +241,9 @@ export default function PipelineDAG() {
     const data = await callBackend('get_pipeline', { pipeline_id: currentScope }) as { nodes: Node[]; edges: Edge[]; warnings?: GraphWarning[] }
     const tPipeline = performance.now()
     if (discardedAfter(tPipeline - refresh.startedAt, 0)) return
+    // The browser left panel reads the root graph from here (VS Code relays
+    // it from extension/src/dagPanel.ts instead). Nested scopes are ignored.
+    publishRootGraph(currentScope, data)
     // §7b of docs/claude/node-identity.md: two nodes wired identically
     // compute the same thing, so runs are attributed to one of them until
     // they differ. That is surprising and recoverable, so it is a popup and

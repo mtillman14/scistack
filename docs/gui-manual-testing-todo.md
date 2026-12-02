@@ -385,7 +385,7 @@ Doc: `docs/claude/saved-plots.md` § Saved plots on the DAG.
 **What changed:** every run of a function is now recorded (`_run_summary`), and a **Run report**
 window shows what it did: counts, what needs attention, settings used, exclusions in force, each
 input and output (shapes, sizes, NaN / blank / constant cells) and one row per schema-key
-combination. It opens by itself after a run and from a function node's right-click. Python and
+combination. It opens from a Runs-tab card's double-click, a function node's right-click, and (only when **Open after every run** is ticked; off by default) by itself after a run. Python and
 MATLAB runs. Never checked by eye. Rules: `docs/claude/run-report.md`.
 
 **Backend steps:**
@@ -412,7 +412,7 @@ MATLAB runs. Never checked by eye. Rules: `docs/claude/run-report.md`.
 6. Right-click a node that has never run → the window should say "No runs of <name> are recorded yet".
 7. Use **▶ Run until here** on a node with upstream steps. One window, one tab per function, in
    run order; a tab shows ⚠ when it has a problem and ✓ when it has none.
-8. Untick **Open after every run**, run a node: no window. Right-click still opens it. Tick it again.
+8. With **Open after every run** unticked (the default), run a node: no window. Double-click its card in the Runs tab: the window opens on that run. Tick the box, run again: the window opens by itself. Untick it again.
 9. Run a MATLAB function node. When MATLAB finishes the window should open with the same sections
    (`on_error` shows `?`: it is not known for MATLAB runs).
 10. Restart VS Code, right-click a node → **📋 Run report…**: earlier runs are still listed.

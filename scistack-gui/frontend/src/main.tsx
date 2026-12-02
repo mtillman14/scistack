@@ -10,6 +10,7 @@ import { callBackend } from './api'
 import { reportBundleBuild } from './bundleBuild'
 import { DEFAULT_PLOT_THEME, plotThemeVars } from './components/PlotStudio/plotTheme'
 import SidePanel from './sidePanel/SidePanel'
+import { vscodeSideHost } from './sidePanel/sideHost'
 
 /**
  * One bundle, three roots. The extension opens the Plot Studio in its own
@@ -49,7 +50,7 @@ createRoot(document.getElementById('root')!).render(
         scistack.log instead of blanking the webview. */}
     {view?.view === 'side' ? (
       <ClientErrorBoundary where="side panel">
-        <SidePanel />
+        <SidePanel host={vscodeSideHost} />
       </ClientErrorBoundary>
     ) : view?.view === 'plot' || view?.view === 'stat' ? (
       <ClientErrorBoundary where="Studio tab">

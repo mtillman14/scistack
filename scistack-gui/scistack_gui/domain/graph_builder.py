@@ -1944,12 +1944,20 @@ def build_function_nodes(
                 out_types,
                 p2c,
             )
+            # The Variable class behind each handle, in handle order. A
+            # MATLAB handle is a signature PARAM name ("loaded_data"), not a
+            # type scidb stores; anything asking scidb about this node's
+            # outputs (the step verdict) must use these, or it counts records
+            # of a type that does not exist and reports "N not run" on a
+            # green node. An unmapped param stays as itself (never run).
+            out_classes = [p2c.get(p, p) for p in out_types]
         else:
             # Output order: domain.output_order owns it (recorded outputs=
             # order, newest run first), never alphabetical by default.
             out_types = node_output_order(
                 actual_outputs, (recorded_output_orders or {}).get(fn)
             )
+            out_classes = list(out_types)  # Python handles ARE class names
 
         node_id = fn_node_id(fn, cid)
         fn_data: dict = {
@@ -1958,6 +1966,7 @@ def build_function_nodes(
             "variants": fn_variants_map.get(fkey, []),
             "input_params": input_params,
             "output_types": out_types,
+            "output_classes": out_classes,
             "constant_params": constant_params,
         }
         state = run_states.get(node_id)

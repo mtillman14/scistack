@@ -1,15 +1,37 @@
-# Left panel: Runs / Data / Steps (VS Code Activity Bar)
+# Left panel: Runs / Data / Steps (both GUIs)
 
 *Written 2026-11-30 with `.claude/plan-left-panel-tabs.md`. Tests:
 `scidb/tests/test_run_summary_non_default.py`,
 `scistack-gui/tests/test_side_panel_service.py`,
 `frontend/src/sidePanel/sidePanelCore.test.ts`,
-`frontend/src/sidePanel/pipelineTreeCore.test.ts`.*
+`frontend/src/sidePanel/pipelineTreeCore.test.ts`,
+`frontend/src/components/runsDockCore.test.ts`,
+`frontend/src/sidePanel/rootGraphStore.test.ts`,
+`scistack-gui/tests/e2e/test_gui_smoke.py::test_left_panel_lists_runs_and_data`.
+Browser GUI added 2026-12-02 with `.claude/plan-left-panel-browser.md`.*
 
-The "SciStack" icon in VS Code's Activity Bar opens a webview with three
-tabs over the **active session**: the database whose canvas was focused last.
-The panel header shows that session's name. With no session open, the panel
-shows "No pipeline open" and an Open Pipeline button.
+One React component, `frontend/src/sidePanel/SidePanel.tsx`, shown in both GUIs:
+
+- **VS Code**: the "SciStack" icon in the Activity Bar opens it as a webview
+  over the **active session** (the database whose canvas was focused last),
+  named in its header. With no session open it shows "No pipeline open" and
+  an Open Pipeline button.
+- **Browser**: a left column beside the canvas (App.tsx), over the page's one
+  database. « hides it to a thin » strip; its right edge drags to resize.
+  Open/closed (`scistack.leftPanel.open`) and width
+  (`scistack.panelWidth.leftPanel`) are remembered per browser.
+
+Only the host differs (`sidePanel/sideHost.ts`):
+
+| Host job | VS Code (`extension/src/sidePanel.ts`) | Browser |
+|---|---|---|
+| session + root graph | `side_get_state` / `side_state`, graph relayed by dagPanel.ts | the page's db name; graph from `rootGraphStore.ts`, published by PipelineDAG on every root `get_pipeline` |
+| open the data view | `side_reveal_step` → `scistack.revealStep` | `openDataView()` directly |
+| Open Pipeline | `side_open_pipeline` | none (the page is the pipeline) |
+| `list_runs`, `list_data_tables` | forwarded to the active session's server | HTTP, `/api/runs`, `/api/data-tables` |
+
+In the browser the panel's `--vscode-*` colours come from `BROWSER_THEME`
+in SidePanel.tsx (the canvas's dark palette), the one place they are set.
 
 | Tab | Shows | Source (the one owner) |
 |---|---|---|
@@ -18,7 +40,8 @@ shows "No pipeline open" and an Open Pipeline button.
 | Steps | the former native tree (GitHub #28): steps in pipeline order with verdict, reasons, outputs, Exclusions (N). Click → data view | the canvas graph (`pipelineTreeCore.ts`) |
 
 The "Clean Up Outdated Variants…" command, formerly a right-click on the
-tree's session row, is in the panel's "⋯" title menu.
+tree's session row, is in the VS Code panel's "⋯" title menu. Both GUIs
+also have "Clean up outdated…" in the data view.
 
 ## Non-default settings (scidb owns the rule)
 
@@ -42,6 +65,16 @@ such key and show no chips. There is no migration.
   `skip_computed` and `save`. It applies the same rule to those four.
 - A pipeline run passes `skip_computed=True`, so its cards show
   `skip_computed=true`. That is accurate: it differs from `for_each`'s default.
+
+## RunsDock vs the Runs tab
+
+The canvas's RunsDock (bottom-left, in-memory `RunLogContext`) is for runs
+**in flight**: progress, current combination, cancel. In both GUIs it lists
+only those, plus the ONE run that finished last, because that run's error
+text and raw log exist only in memory. Older runs live in the Runs tab, and
+the dock says so in a hint line. The rule is `dockRuns()` in
+`frontend/src/components/runsDockCore.ts` (tests: `runsDockCore.test.ts`).
+The console logs `[runsDock] showing N of M runs` when it hides any.
 
 ## Data flow
 
@@ -73,14 +106,10 @@ Data cards stay neutral and the Steps tab says to open the canvas.
 | SciStack output channel | `[side] state → <label> (<why>; graph yes/no)`, `[side] list_runs → <label> in N ms`, `[side] <method> failed …`, `[side] revealStep …` |
 | scistack.log (Python) | `[side_panel] list_runs n=… in … ms`, `[side_panel] list_data_tables n=… in … ms` |
 | scidb debug log | `[run_summary] non_default fn=… -> [...]` (and `… not computed: <err>` if it raised; the run still goes on) |
-| webview console | `[side] list_runs in N ms`, `[side] side_get_state failed …` |
+| webview / browser console | `[side] host=vscode|browser`, `[side] graph published (N nodes, …)` (browser), `[side] list_runs in N ms`, `[side] getState failed …`, `[side] left panel opened|collapsed` (browser), `[runsDock] showing N of M runs` |
 
 ## Not done (deliberately)
 
 - **Versions / pinning** ("pinned v3 / v5"): deferred. There is no
   table-level version number. Versioning is per (variable, location,
   variant), newest wins (`database-model.md` §5).
-- **RunsDock overlap**: RunsDock (in-memory `RunLogContext`, bottom-left of the
-  canvas) still lists finished runs too. Agreed follow-up: limit it to runs in
-  flight and leave history to the Runs tab.
-- The browser-only GUI has no left panel.

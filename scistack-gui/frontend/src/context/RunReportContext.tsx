@@ -2,20 +2,24 @@
  * RunReportContext — which run report window is open, and the one place
  * that decides when it opens by itself.
  *
- * Two ways in (GitHub issue #17, docs/claude/run-report.md):
- *  - a run ends: `run_done.reports` names the function nodes that left a
- *    stored run; their summaries are fetched, and the window opens with one
- *    tab per node when `shouldAutoOpen` says so (the rule is in
+ * Three ways in (GitHub issue #17, docs/claude/run-report.md):
+ *  - a run ends, ONLY when "Open after every run" is ticked (off by default
+ *    since 2026-12-02): `run_done.reports` names the function nodes that
+ *    left a stored run; their summaries are fetched, and the window opens
+ *    with one tab per node when `shouldAutoOpen` says so (the rule is in
  *    RunReport/runReportTypes.ts);
  *  - right-click a function node → "Run report…" (`openForNode`), at any
- *    time, on the node's newest recorded run.
+ *    time, on the node's newest recorded run;
+ *  - double-click a card in the left panel's Runs tab (`openRunReport`),
+ *    on that stored run.
  *
  * The summaries fetched for the decision are handed to the window, so
  * opening it does not fetch them again.
  */
 
-import { createContext, useCallback, useContext, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { callBackend } from '../api'
+import { OPEN_RUN_REPORT_EVENT, type RunReportRequest } from '../components/RunReport/openRunReport'
 import { useBackendMessage } from '../hooks/useBackendMessage'
 import {
   AUTO_OPEN_STORAGE_KEY,
@@ -49,7 +53,7 @@ function readAutoOpen(): boolean {
   try {
     return parseAutoOpen(window.localStorage.getItem(AUTO_OPEN_STORAGE_KEY))
   } catch {
-    return true
+    return false
   }
 }
 
@@ -80,6 +84,33 @@ export function RunReportProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const close = useCallback(() => setTarget(null), [])
+
+  // A stored run picked in the left panel's Runs tab (openRunReport.ts): the
+  // browser dispatches the window event, VS Code's side panel reaches the
+  // canvas as an `open_run_report` message.
+  const openForRun = useCallback((req: Partial<RunReportRequest> | undefined) => {
+    if (!req?.functionName || !req.runId) {
+      // eslint-disable-next-line no-console
+      console.warn('[RunReport] open run: incomplete request', req)
+      return
+    }
+    // eslint-disable-next-line no-console
+    console.debug(`[RunReport] open run ${req.runId} fn=${req.functionName}`)
+    setTarget({
+      tabs: [{ nodeId: null, functionName: req.functionName, runId: req.runId }],
+      prefetched: {},
+      openId: ++openId.current,
+    })
+  }, [])
+  useEffect(() => {
+    const onOpen = (e: Event) => openForRun((e as CustomEvent<RunReportRequest>).detail)
+    window.addEventListener(OPEN_RUN_REPORT_EVENT, onOpen)
+    return () => window.removeEventListener(OPEN_RUN_REPORT_EVENT, onOpen)
+  }, [openForRun])
+  useBackendMessage(useCallback((msg) => {
+    if ((msg.type ?? msg.method) !== 'open_run_report') return
+    openForRun((msg.params ?? {}) as Partial<RunReportRequest>)
+  }, [openForRun]))
 
   useBackendMessage(useCallback((msg) => {
     const kind = (msg.type ?? msg.method) as string | undefined

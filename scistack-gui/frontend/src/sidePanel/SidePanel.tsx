@@ -1,16 +1,18 @@
 /**
- * SidePanel — the VS Code Activity Bar "SciStack" view: three tabs over the
- * active pipeline (docs/claude/left-panel.md).
+ * SidePanel — the left panel: three tabs over the open pipeline
+ * (docs/claude/left-panel.md). The same component in both GUIs: the VS Code
+ * Activity Bar "SciStack" view and the browser GUI's left column.
  *
  *   Steps  the step tree (GitHub #28): verdicts, reasons, outputs, exclusions
- *   Runs   stored runs, newest first (`list_runs` → scidb `_run_summary`)
+ *   Runs   stored runs, newest first (`list_runs` → scidb `_run_summary`);
+ *          double-click a card for its run report (host.openRunReport)
  *   Data   one card per Variable (`list_data_tables` → scidb Inspector),
  *          coloured by the canvas graph's out-of-date counts
  *
- * Host: extension/src/sidePanel.ts. It pushes `side_state` ({session, graph})
- * whenever the active session changes or its canvas fetches the root graph,
- * answers `side_get_state` / `side_reveal_step` itself, and forwards every
- * other method to the active session's server.
+ * Host (./sideHost.ts): VS Code's extension/src/sidePanel.ts, or the
+ * browser page itself. Either supplies {session, graph}, opens the data view
+ * and (VS Code only) opens a pipeline. `list_runs` / `list_data_tables` go
+ * through callBackend in both.
  *
  * Refresh rule: Runs and Data refetch whenever a new graph arrives. The
  * canvas refetches the graph after every run and every database change, so
@@ -18,8 +20,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { addNotificationHandler, callBackend } from '../api'
+import { callBackend } from '../api'
 import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
+import type { SideHost, SideState } from './sideHost'
 import {
   DEFAULT_SORT,
   SORT_MODES,
@@ -32,11 +35,6 @@ import {
   type RunRow,
   type SortMode,
 } from './sidePanelCore'
-
-interface SideState {
-  session: { id: string; label: string } | null
-  graph: GraphPayload | null
-}
 
 type Tab = 'steps' | 'runs' | 'data'
 const TABS: { id: Tab; label: string }[] = [
@@ -73,15 +71,9 @@ const STATES_FOR_REASON: Record<string, string[]> = {
   inputs_changed: ['outdated'],
 }
 
-function reveal(nodeId: string | null, variables: string[], reasonKind?: string) {
-  void callBackend('side_reveal_step', {
-    node_id: nodeId,
-    variables,
-    states: STATES_FOR_REASON[reasonKind ?? ''] ?? [],
-  }).catch(err => console.warn('[side] reveal failed', err))
-}
+type Reveal = (nodeId: string | null, variables: string[], reasonKind?: string) => void
 
-export default function SidePanel() {
+export default function SidePanel({ host }: { host: SideHost }) {
   const [state, setState] = useState<SideState>({ session: null, graph: null })
   const [tab, setTab] = useState<Tab>(() => {
     const stored = readStored(TAB_KEY)
@@ -89,34 +81,47 @@ export default function SidePanel() {
   })
 
   useEffect(() => {
-    const off = addNotificationHandler(msg => {
-      if (msg.method === 'side_state') setState(msg.params as SideState)
-    })
-    callBackend('side_get_state')
-      .then(s => setState(s as SideState))
-      .catch(err => console.warn('[side] side_get_state failed', err))
+    console.info(`[side] host=${host.kind}`)
+    const off = host.subscribe(setState)
+    host
+      .getState()
+      .then(setState)
+      .catch(err => console.warn('[side] getState failed', err))
     return off
-  }, [])
+  }, [host])
+
+  const reveal: Reveal = useCallback(
+    (nodeId, variables, reasonKind) =>
+      host.reveal({ node_id: nodeId, variables, states: STATES_FOR_REASON[reasonKind ?? ''] ?? [] }),
+    [host],
+  )
 
   const chooseTab = (t: Tab) => {
     setTab(t)
     writeStored(TAB_KEY, t)
   }
 
+  const theme = host.kind === 'browser' ? BROWSER_THEME : undefined
+
   if (!state.session) {
     return (
-      <div style={styles.empty}>
+      <div style={{ ...theme, ...styles.empty }}>
         <p>No pipeline open.</p>
-        <button style={styles.button} onClick={() => void callBackend('side_open_pipeline')}>
-          Open Pipeline
-        </button>
+        {host.openPipeline && (
+          <button style={styles.button} onClick={host.openPipeline}>
+            Open Pipeline
+          </button>
+        )}
       </div>
     )
   }
 
   return (
-    <div style={styles.root}>
-      <div style={styles.header} title="The pipeline whose canvas you focused last">
+    <div style={{ ...theme, ...styles.root }} data-testid="side-panel">
+      <div
+        style={styles.header}
+        title={host.kind === 'vscode' ? 'The pipeline whose canvas you focused last' : undefined}
+      >
         {state.session.label}
       </div>
       <div style={styles.tabs} role="tablist">
@@ -133,9 +138,9 @@ export default function SidePanel() {
         ))}
       </div>
       <div style={styles.body}>
-        {tab === 'steps' && <StepsTab graph={state.graph} />}
-        {tab === 'runs' && <RunsTab sessionId={state.session.id} graph={state.graph} />}
-        {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} />}
+        {tab === 'steps' && <StepsTab graph={state.graph} reveal={reveal} />}
+        {tab === 'runs' && <RunsTab sessionId={state.session.id} graph={state.graph} host={host} />}
+        {tab === 'data' && <DataTab sessionId={state.session.id} graph={state.graph} reveal={reveal} />}
       </div>
     </div>
   )
@@ -145,7 +150,7 @@ export default function SidePanel() {
 // Steps
 // ---------------------------------------------------------------------------
 
-function StepsTab({ graph }: { graph: GraphPayload | null }) {
+function StepsTab({ graph, reveal }: { graph: GraphPayload | null; reveal: Reveal }) {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [exclusionsOpen, setExclusionsOpen] = useState(false)
   if (!graph) return <p style={styles.muted}>Open the canvas to see the steps.</p>
@@ -250,7 +255,7 @@ function useFetched<T>(method: 'list_runs' | 'list_data_tables', key: string, gr
 const pickRuns = (raw: unknown) => ((raw as { runs?: RunRow[] })?.runs ?? [])
 const pickTables = (raw: unknown) => ((raw as { tables?: DataTableRow[] })?.tables ?? [])
 
-function RunsTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload | null }) {
+function RunsTab({ sessionId, graph, host }: { sessionId: string; graph: GraphPayload | null; host: SideHost }) {
   const { value: runs, error, refresh } = useFetched('list_runs', sessionId, graph, pickRuns)
   return (
     <div>
@@ -262,8 +267,10 @@ function RunsTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload 
         return (
           <div
             key={r.run_id}
+            data-testid="side-run-card"
             style={{ ...styles.card, ...(tone === 'ok' ? styles.cardGreen : tone === 'failed' ? styles.cardRed : {}) }}
-            title={r.status_line}
+            title={`${r.status_line}\nDouble-click for the run report`}
+            onDoubleClick={() => host.openRunReport({ functionName: r.function_name, runId: r.run_id })}
           >
             <div style={styles.cardTitle}>
               <span>{r.function_name}</span>
@@ -284,7 +291,7 @@ function RunsTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload 
   )
 }
 
-function DataTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload | null }) {
+function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: GraphPayload | null; reveal: Reveal }) {
   const { value: tables, error, refresh } = useFetched('list_data_tables', sessionId, graph, pickTables)
   const [sort, setSort] = useState<SortMode>(() => {
     const stored = readStored(SORT_KEY)
@@ -313,6 +320,7 @@ function DataTab({ sessionId, graph }: { sessionId: string; graph: GraphPayload 
       {cards.map(c => (
         <div
           key={c.name}
+          data-testid="side-data-card"
           style={{
             ...styles.card,
             ...(c.freshness === 'current' ? styles.cardGreen : c.freshness === 'outdated' ? styles.cardRed : {}),
@@ -352,8 +360,28 @@ function Toolbar({ onRefresh, children }: { onRefresh: () => void; children?: Re
 
 // ---------------------------------------------------------------------------
 // Styles: VS Code's own theme variables, so the panel matches the sidebar
-// in light and dark themes.
+// in light and dark themes. The browser GUI has no such variables, so
+// BROWSER_THEME defines the ones used below with the canvas's own dark
+// palette (App.tsx). This is the one place they are set for the browser.
 // ---------------------------------------------------------------------------
+
+const BROWSER_THEME = {
+  '--vscode-foreground': '#ccc',
+  '--vscode-sideBar-background': '#12122a',
+  '--vscode-font-family': 'inherit',
+  '--vscode-font-size': '12px',
+  '--vscode-panel-border': '#2a2a4a',
+  '--vscode-focusBorder': '#7c7cff',
+  '--vscode-dropdown-background': '#1a1a2e',
+  '--vscode-dropdown-foreground': '#ccc',
+  '--vscode-dropdown-border': '#3a3a5a',
+  '--vscode-button-background': '#2a2a4a',
+  '--vscode-button-foreground': '#ccc',
+  '--vscode-badge-background': '#2a2a4a',
+  '--vscode-badge-foreground': '#ccc',
+  '--vscode-testing-iconPassed': '#6be16b',
+  '--vscode-testing-iconFailed': '#e06060',
+} as React.CSSProperties
 
 const styles: Record<string, React.CSSProperties> = {
   root: {

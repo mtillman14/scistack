@@ -14,7 +14,7 @@
  *   and the Data tab's out-of-date colours read the canvas's verdicts);
  * - pushes `side_state` ({session, graph}) when the active session or its
  *   graph changes;
- * - answers `side_get_state`, `side_reveal_step` and `side_open_pipeline`;
+ * - answers `side_get_state`, `side_reveal_step`, `side_open_run_report` and `side_open_pipeline`;
  * - forwards every other method to the active session's server.
  */
 
@@ -117,6 +117,24 @@ export class SidePanelProvider implements vscode.WebviewViewProvider {
         params.variables ?? [],
         params.states ?? [],
       );
+      this.reply(msg.id, { result: { ok: true } });
+      return;
+    }
+
+    if (method === 'side_open_run_report') {
+      // The run report window lives on the canvas (RunReportContext).
+      const session = this.sessions.active;
+      if (!session?.dagPanel) {
+        this.channel.appendLine(`[side] open run report ${String(params.runId)}: no canvas open`);
+        this.reply(msg.id, { error: { message: 'Open the pipeline canvas to see a run report.' } });
+        return;
+      }
+      session.dagPanel.reveal();
+      session.dagPanel.postMessage({
+        method: 'open_run_report',
+        params: { functionName: params.functionName, runId: params.runId },
+      });
+      this.channel.appendLine(`[side] open run report ${String(params.runId)} (${String(params.functionName)}) → canvas`);
       this.reply(msg.id, { result: { ok: true } });
       return;
     }

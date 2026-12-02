@@ -1,7 +1,8 @@
 /**
  * RunReportPopup — everything about a run of a function node, for verifying
- * it (GitHub issue #17). Opens by itself when a run ends and from a function
- * node's right-click (Run report…); RunReportContext decides which.
+ * it (GitHub issue #17). Opens from a Runs-tab card's double-click, a function
+ * node's right-click (Run report…), and — when the user ticks "Open after
+ * every run" (off by default) — when a run ends; RunReportContext decides.
  *
  * One tab per function node a run covered. Each tab shows one run, newest by
  * default, with the node's earlier runs in a picker. Top to bottom: the
@@ -90,7 +91,7 @@ function RunReportWindow({ target, onClose }: { target: RunReportTarget; onClose
         <div style={styles.header}>
           <span style={styles.title}>Run report</span>
           <span style={styles.headerRight}>
-            <label style={styles.autoOpen} title="Open this window by itself when a run finishes. Right-click a function node → Run report… always works.">
+            <label style={styles.autoOpen} title="Open this window by itself when a run finishes (off by default). Double-click a run in the left panel's Runs tab, or right-click a function node → Run report…, any time.">
               <input type="checkbox" checked={autoOpen} onChange={e => setAutoOpen(e.target.checked)} />
               {' '}Open after every run
             </label>

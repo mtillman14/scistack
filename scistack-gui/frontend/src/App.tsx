@@ -26,12 +26,16 @@
  * The sidebar itself no longer has its own tab bar either — see
  * components/Sidebar/Sidebar.tsx.
  *
+ * Browser only: the LEFT panel (Runs / Data / Steps, sidePanel/SidePanel.tsx)
+ * sits left of dagArea, collapsible and resizable. VS Code shows the same
+ * component in its Activity Bar instead (docs/claude/left-panel.md).
+ *
  * The sidebar's left edge drags to resize it (components/ResizeHandle.tsx);
  * "right 1/4" is only its width until it is first dragged.
  */
 
 import { showMessage } from './components/dialogs'
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { useBackendMessage } from "./hooks/useBackendMessage";
 import { ReactFlowProvider } from "@xyflow/react";
 import PipelineDAG from "./components/DAG/PipelineDAG";
@@ -66,6 +70,8 @@ import { PlanRunProvider } from "./context/PlanRunContext";
 import { ClipboardProvider } from "./context/ClipboardContext";
 import { addNotificationHandler, callBackend, isVSCodeMode } from "./api";
 import { injectedDbName } from "./session";
+import SidePanel from "./sidePanel/SidePanel";
+import { browserSideHost } from "./sidePanel/sideHost";
 import * as modalStyles from "./components/modalStyles";
 import ProjectBootstrapWizard from "./components/Bootstrap/ProjectBootstrapWizard";
 
@@ -169,6 +175,34 @@ const styles: Record<string, React.CSSProperties> = {
     flex: 1,
     minHeight: 0,
   },
+  leftPanel: {
+    position: "relative",
+    width: 260,
+    flex: "0 0 260px",
+    minWidth: 0,
+    borderRight: "1px solid #2a2a4a",
+    background: "#12122a",
+  },
+  leftToggle: {
+    position: "absolute",
+    top: 4,
+    right: 4,
+    zIndex: 1,
+    background: "transparent",
+    border: "none",
+    color: "#888",
+    cursor: "pointer",
+    fontSize: 14,
+  },
+  leftCollapsed: {
+    flex: "0 0 18px",
+    background: "#12122a",
+    border: "none",
+    borderRight: "1px solid #2a2a4a",
+    color: "#888",
+    cursor: "pointer",
+    padding: 0,
+  },
   sidebar: {
     flex: 1,
     minWidth: 0,
@@ -245,6 +279,22 @@ export default function App() {
   }, []);
   // Drag the sidebar's left edge to resize it; until then it keeps its
   // quarter of the window (styles.sidebar). The canvas keeps >= 320 px.
+  // Browser only: the left panel (VS Code has it in the Activity Bar).
+  const leftResize = useResizablePanel({
+    panel: "leftPanel",
+    edge: "right",
+    min: 200,
+    reserve: 560,
+  });
+  const [leftOpen, setLeftOpen] = useState<boolean>(() => readLeftOpen());
+  const toggleLeft = useCallback(() => {
+    setLeftOpen((open) => {
+      writeLeftOpen(!open);
+      console.info(`[side] left panel ${open ? "collapsed" : "opened"}`);
+      return !open;
+    });
+  }, []);
+  const sideHost = useMemo(() => browserSideHost(dbName || "SciStack"), [dbName]);
   const sidebarResize = useResizablePanel({
     panel: "sidebar",
     edge: "left",
@@ -387,6 +437,37 @@ export default function App() {
             <div style={styles.root}>
               <ReactFlowProvider>
                 <div style={styles.body}>
+                  {!isVSCodeMode && leftOpen && (
+                    <>
+                      <div
+                        ref={leftResize.panelRef}
+                        style={{ ...styles.leftPanel, ...leftResize.widthStyle }}
+                      >
+                        <button
+                          type="button"
+                          style={styles.leftToggle}
+                          onClick={toggleLeft}
+                          title="Hide the left panel"
+                          data-testid="left-panel-toggle"
+                        >
+                          «
+                        </button>
+                        <SidePanel host={sideHost} />
+                      </div>
+                      <ResizeHandle {...leftResize.handleProps} />
+                    </>
+                  )}
+                  {!isVSCodeMode && !leftOpen && (
+                    <button
+                      type="button"
+                      style={styles.leftCollapsed}
+                      onClick={toggleLeft}
+                      title="Show the left panel (Runs, Data, Steps)"
+                      data-testid="left-panel-toggle"
+                    >
+                      »
+                    </button>
+                  )}
                   <div style={styles.dagArea}>
                     <header style={styles.header}>
                       <span style={styles.title}>SciStack</span>
@@ -522,4 +603,22 @@ function StartupErrorDialog({ errors }: { errors: StartupError[] }) {
       </div>
     </div>
   );
+}
+
+// The left panel's open/closed state: a per-viewer convenience, so a missing
+// or throwing localStorage just means "open".
+const LEFT_OPEN_KEY = "scistack.leftPanel.open";
+function readLeftOpen(): boolean {
+  try {
+    return window.localStorage.getItem(LEFT_OPEN_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+function writeLeftOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(LEFT_OPEN_KEY, String(open));
+  } catch {
+    /* nothing to do */
+  }
 }

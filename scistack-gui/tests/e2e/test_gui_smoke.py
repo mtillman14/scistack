@@ -10,7 +10,8 @@ for, not a UI test suite:
   WebSocket, so it does not depend on run-log markup). The server runs on a
   random non-default port, so this also proves the WebSocket follows the
   page's port (``frontend/src/hooks/wsUrl.ts``);
-* Open Plot Studio on a variable reaches ``/api/plot/describe``.
+* Open Plot Studio on a variable reaches ``/api/plot/describe``;
+* the left panel lists the seeded run (Runs) and each Variable (Data).
 
 Opt-in: see gui_e2e.py. Run from the workspace root:
 
@@ -27,7 +28,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import gui_server, node, open_canvas, page, seed, wait_for_frame  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, seed, wait_for_frame  # noqa: E402,F401 (page is a fixture)
 
 MODULE = textwrap.dedent(
     '''
@@ -101,4 +102,31 @@ def test_plot_studio_opens_on_a_variable(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url) as described:
         page.get_by_test_id("open-plot-studio").click()
     assert described.value.status == 200, described.value.text()[:2000]
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_left_panel_lists_runs_and_data(page, server):
+    """The browser GUI's left panel (docs/claude/left-panel.md): the seeded
+    for_each run is a Runs card, and each Variable is a Data card."""
+    open_canvas(page, server)
+    panel = page.get_by_test_id("side-panel")
+    run_card = panel.get_by_test_id("side-run-card").filter(has_text="smoke_double").first
+    run_card.wait_for(timeout=STEP_TIMEOUT_MS)
+    panel.get_by_role("tab", name="Data").click()
+    for name in ("SmokeRaw", "SmokeOut"):
+        panel.get_by_test_id("side-data-card").filter(has_text=name).first.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_double_click_run_card_opens_run_report(page, server):
+    """Double-clicking a Runs card opens the run report window (the one a
+    run opens when it ends) on that stored run."""
+    open_canvas(page, server)
+    panel = page.get_by_test_id("side-panel")
+    panel.get_by_role("tab", name="Runs").click()
+    run_card = panel.get_by_test_id("side-run-card").filter(has_text="smoke_double").first
+    run_card.wait_for(timeout=STEP_TIMEOUT_MS)
+    run_card.dblclick()
+    report = page.get_by_test_id("run-report")
+    report.wait_for(timeout=STEP_TIMEOUT_MS)  # visible, or this times out
     assert page.smoke_errors == [], page.smoke_errors

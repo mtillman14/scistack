@@ -344,6 +344,22 @@ var SidePanelProvider = class {
       this.reply(msg.id, { result: { ok: true } });
       return;
     }
+    if (method === "side_open_run_report") {
+      const session2 = this.sessions.active;
+      if (!session2?.dagPanel) {
+        this.channel.appendLine(`[side] open run report ${String(params.runId)}: no canvas open`);
+        this.reply(msg.id, { error: { message: "Open the pipeline canvas to see a run report." } });
+        return;
+      }
+      session2.dagPanel.reveal();
+      session2.dagPanel.postMessage({
+        method: "open_run_report",
+        params: { functionName: params.functionName, runId: params.runId }
+      });
+      this.channel.appendLine(`[side] open run report ${String(params.runId)} (${String(params.functionName)}) \u2192 canvas`);
+      this.reply(msg.id, { result: { ok: true } });
+      return;
+    }
     const session = this.sessions.active;
     if (!session) {
       this.reply(msg.id, { error: { message: "No pipeline is open." } });

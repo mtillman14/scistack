@@ -63,10 +63,18 @@ def attach_step_verdicts(db, nodes: list[dict]) -> None:
                 for p, t in (data.get("input_params") or {}).items()
                 if isinstance(t, str) and t in BaseVariable._all_subclasses
             }
+            # output_classes (graph_builder owns it): the Variable class per
+            # handle. output_types are HANDLE names, which for MATLAB are
+            # signature params scidb never stored. A node built without it
+            # (a manual node that never ran) has Python-style handles.
+            outputs = list(data.get("output_classes") or data["output_types"])
+            if outputs != list(data["output_types"]):
+                logger.debug("[step_status] %s (%s): handles %s -> classes %s",
+                             node["id"], fn_name, data["output_types"], outputs)
             v = step_status(
                 db,
                 registry.get(fn_name) or fn_name,
-                outputs=list(data["output_types"]),
+                outputs=outputs,
                 fn_registry=registry,
                 inputs=inputs or None,
                 level=data.get("schemaLevel"),

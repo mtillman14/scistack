@@ -2593,6 +2593,35 @@ class TestMatlabParamNameHandles:
         nodes = self._make_nodes()
         assert nodes[0]["data"]["output_types"] == ["output1"]
 
+    def test_output_classes_name_the_stored_type_per_handle(self):
+        """The step verdict asks scidb about ``output_classes``; with the
+        handle name instead it counted 0 ``output1`` records and showed
+        "N not run" on a green node (loadDelsysEMGOneFile, 2026-12-02)."""
+        nodes = self._make_nodes()
+        assert nodes[0]["data"]["output_classes"] == ["Result"]
+
+    def test_python_output_classes_equal_handles(self):
+        nodes = self._make_nodes(matlab_functions=set(), matlab_output_order={})
+        data = nodes[0]["data"]
+        assert data["output_classes"] == data["output_types"] == ["Result"]
+
+    def test_step_verdict_asks_scidb_about_classes_not_handles(self, monkeypatch):
+        import scidb.provenance.status as status_mod
+        from scistack_gui.services import graph_service, step_status_service
+
+        seen = {}
+
+        def fake_step_status(db, fn, outputs, **kw):
+            seen["outputs"] = outputs
+            raise RuntimeError("stop here")  # attach_step_verdicts swallows it
+
+        monkeypatch.setattr(status_mod, "step_status", fake_step_status)
+        monkeypatch.setattr(graph_service, "fn_registry_for", lambda names: {})
+        monkeypatch.setattr(step_status_service, "_attach_outdated_variants",
+                            lambda db, nodes, reg: None)
+        step_status_service.attach_step_verdicts(None, self._make_nodes())
+        assert seen["outputs"] == ["Result"]
+
     def test_edges_use_param_name_in_source_handle(self):
         edges = build_edges(
             fn_input_params={},

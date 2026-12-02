@@ -116,9 +116,13 @@ ISO strings from the same process.
   on), `tabsOf` (one tab per node, on its last stored run), `tabTone`,
   `shouldAutoRead` (records read without asking up to 500 computed
   combinations).
-* Right-click a function node → **📋 Run report…**. The header tick **Open
-  after every run** is kept in the browser's localStorage (per VS Code
-  install, not per project).
+* Right-click a function node → **📋 Run report…**, or double-click a card in
+  the left panel's Runs tab (`openRunReport.ts`; VS Code relays it as
+  `side_open_run_report` → `open_run_report` to the canvas). The header tick
+  **Open after every run** is kept in the browser's localStorage (per VS Code
+  install, not per project). It is **off by default** (2026-12-02, user
+  decision): only a stored `'on'` turns it on (`parseAutoOpen`), since the
+  Runs tab now reaches every past run's report.
 * The window has no backdrop, so the canvas stays usable.
 
 ## Diagnostics to grep
