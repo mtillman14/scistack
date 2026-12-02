@@ -6,8 +6,9 @@ new?" 2026-12-02, user decision). Neutral: a run is compared with the
 reaches older ones), per output variable.
 
 **Covered by a run** (per output): the locations where the function has a
-record of the output whose first save is at or before the run's end, and
-that were not excluded when the run started. So a run that skipped
+record of the output whose first save is at or before the run's end (the
+previous run's end is cut at this run's start), and that were not excluded
+when the run started. So a run that skipped
 up-to-date locations still covers them.
 
 **Added** (covered now, not by the previous run), with the reason:
@@ -126,11 +127,17 @@ class ComboChanges:
         }
 
 
-def _local_end(summary: "RunSummary") -> str | None:
+def _local_start(summary: "RunSummary"):
     start = summary.started_at
     if start is None or not hasattr(start, "replace"):
         return None
-    local = start.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return start.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def _local_end(summary: "RunSummary") -> str | None:
+    local = _local_start(summary)
+    if local is None:
+        return None
     return (local + timedelta(milliseconds=summary.duration_ms or 0) + _SLACK).isoformat()
 
 
@@ -168,6 +175,12 @@ def combo_changes(
     out: list[VariableChanges] = []
     end_now = _local_end(summary)
     end_prev = _local_end(prev) if prev is not None else None
+    # The previous run's view never reaches into this run: its end (with the
+    # slack) is cut at this run's start, so back-to-back runs (a test, a
+    # quick re-run) cannot count this run's first saves as "before".
+    start_now = _local_start(summary)
+    if end_prev is not None and start_now is not None:
+        end_prev = min(end_prev, start_now.isoformat())
     for variable in summary.output_types:
         rows = duck.fetchall(
             "SELECT r.schema_id, MIN(rs.timestamp) FROM _record r "

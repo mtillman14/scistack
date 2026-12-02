@@ -48,24 +48,30 @@ def test_view_part_has_one_column_per_variable(client):
 
 
 def test_focused_view_lists_only_that_variables_locations(client):
-    """A variable saved where FilteredSignal is not expected (subject 3) is a
-    row of the full view but not of the view focused on FilteredSignal
-    (scidb.provenance.data_view._row_locations owns the rule)."""
+    """Focused, the rows are the focused columns' cells (present, expected
+    or excluded: scidb.provenance.data_view._row_locations), not every saved
+    location. A variable saved at the subject level only (subject=3) is a
+    row of the full view, never of the view focused on FilteredSignal, whose
+    cells are at subject x session. (FilteredSignal IS expected at subject 3
+    now, its level being in _schema: those rows are its own ↓ cells.)"""
     import numpy as np
     from scidb import BaseVariable
 
     class StrayNote(BaseVariable):
         pass
 
-    StrayNote.save(np.zeros(3), subject=3, session="pre")
+    StrayNote.save(np.zeros(3), subject=3)
     full = post(client, "/api/data-view", {"part": "view"})
-    assert "subject=3|session=pre" in full["locations"]
+    assert "subject=3" in full["locations"]
     focused = post(client, "/api/data-view", {"part": "view", "variables": ["FilteredSignal"]})
-    assert [c["variable"] for c in focused["columns"]] == ["FilteredSignal"]
-    assert set(focused["locations"]) == {
+    (col,) = focused["columns"]
+    assert col["variable"] == "FilteredSignal"
+    assert set(focused["locations"]) == set(col["cells"])
+    assert "subject=3" not in focused["locations"]
+    assert {
         "subject=1|session=pre", "subject=1|session=post",
         "subject=2|session=pre", "subject=2|session=post",
-    }
+    } <= set(focused["locations"])
 
 
 def test_view_part_carries_the_legend(client):
