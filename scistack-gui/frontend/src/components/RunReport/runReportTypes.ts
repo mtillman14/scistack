@@ -25,8 +25,21 @@ export interface RunSummary {
   cancelled: boolean
   stopped: boolean
   language: string | null
-  verdict: 'ok' | 'partial' | 'failed' | 'cancelled' | 'stopped' | 'nothing_ran'
+  verdict: Verdict
+  /** The verdict's glyph and label (scidb run_summary.VERDICT_GLYPHS / _LABELS). */
+  verdict_glyph?: string
+  verdict_label?: string
   status_line: string
+}
+
+export type Verdict = 'ok' | 'partial' | 'failed' | 'cancelled' | 'stopped' | 'nothing_ran'
+
+/** One run verdict in the legend (scidb `run_summary.verdict_legend`). */
+export interface VerdictLegendEntry {
+  verdict: Verdict
+  glyph: string
+  label: string
+  meaning: string
 }
 
 export interface Attention {
@@ -56,13 +69,37 @@ export interface RunSettings {
   save: boolean | null
 }
 
+/** One argument of the function, any kind (scidb `run_report._input_cards`). */
 export interface InputCard {
   param: string
-  variable: string
-  through_glue: boolean
+  kind: 'variable' | 'parameter' | 'constant' | 'path_input'
+  kind_label: string
+  // A variable:
+  variable?: string
+  through_glue?: boolean
+  records?: number
+  locations?: number
+  variants?: ({ params: Record<string, string>; records: number } | { more: number })[] | null
+  selectors?: string[]
+  // A parameter, constant or path input:
+  name?: string | null
+  values?: string[]
+}
+
+export interface DataKind {
+  summary: string
+  columns: { name: string; kind: string; duckdb_type: string }[]
+}
+
+/** A variant card holding some of the run's records (scidb `_run_variants`). */
+export interface RunVariant {
+  card_id: string
+  ordinal: number
+  label: string
+  selection: Record<string, unknown>
+  distinguishing: Record<string, string>
+  is_default: boolean
   records: number
-  locations: number
-  variants: ({ params: Record<string, string>; records: number } | { more: number })[] | null
 }
 
 export interface OutputCard {
@@ -71,6 +108,8 @@ export interface OutputCard {
   locations: number
   new_records: number
   resaved_records: number
+  data_kind?: DataKind
+  variants?: RunVariant[]
 }
 
 export interface RunReport {
@@ -83,28 +122,38 @@ export interface RunReport {
   marks: { variable: string; keys: Record<string, string>; expected: boolean; reason: string }[]
   attention: Attention[]
   notes: string[]
-  /** "Did it work?" (scidb.provenance.status.run_verdict; GitHub #28). */
+  /** The step verdict's reasons (scidb.provenance.status.run_verdict). */
   verdict?: StepVerdict | null
-  /** "What's new?" per output variable (scidb.provenance.whats_new). */
-  whats_new?: WhatsNew[]
+  /** "Changed schema key combinations" (scidb.provenance.combo_changes). */
+  combo_changes?: ComboChanges | null
   /** "What looks odd?": the anomaly findings the run stored. */
   findings?: RunFinding[]
+  /** Every run verdict's glyph, label and meaning: the banner's legend. */
+  verdict_legend?: VerdictLegendEntry[]
 }
 
-export interface WhatsNew {
+export interface ChangeGroup {
+  reason: 'new_data' | 'included_again' | 'excluded' | 'gone'
+  label: string
+  count: number
+  compact: string[]
+  locations: Record<string, string>[]
+  truncated: boolean
+}
+
+export interface VariableChanges {
   variable: string
-  keys: string[]
   headline: string
-  new_count: number
-  new_compact: string[]
-  new_locations: Record<string, string>[]
-  new_truncated: boolean
-  resaved_changed: number
-  resaved_unchanged: number
-  locations_before: number
-  locations_after: number
-  levels: Record<string, [number, number]>
-  changes: string[]
+  before: number
+  after: number
+  added: ChangeGroup[]
+  removed: ChangeGroup[]
+}
+
+export interface ComboChanges {
+  run_id: string
+  compared_to: { run_id: string; started_at: string | null } | null
+  variables: VariableChanges[]
 }
 
 export interface RunFinding {
@@ -120,6 +169,8 @@ export interface CellCounts {
   cells: number
   nan_elements: number
   problems: number
+  min_length?: number | null
+  max_length?: number | null
   description: string
 }
 
@@ -136,6 +187,7 @@ export interface VariableProfile {
   records_with_data: number
   nbytes: number | null
   columns: Record<string, ColumnProfile>
+  data_kind?: DataKind
 }
 
 /** What one argument or output held at one combination. */
@@ -189,30 +241,6 @@ export interface ReportTab {
   runId: string | null
   /** The node's output variable types, to tell two nodes of one function apart. */
   outputs?: string[]
-}
-
-export const STATUS_ORDER: RowStatus[] = ['computed', 'failed', 'no_data']
-
-/** An icon per status, so the statuses differ without colour. */
-export const STATUS_ICON: Record<RowStatus, string> = {
-  computed: '✓',
-  failed: '✗',
-  no_data: '∅',
-}
-
-export const STATUS_COLOR: Record<RowStatus, string> = {
-  computed: '#6be16b',
-  failed: '#f87171',
-  no_data: '#888',
-}
-
-export const VERDICT_ICON: Record<RunSummary['verdict'], string> = {
-  ok: '✓',
-  partial: '⚠',
-  failed: '✗',
-  cancelled: '⊘',
-  stopped: '■',
-  nothing_ran: '·',
 }
 
 /** `run_done.reports`, defensively: an older backend sends none. */
@@ -323,4 +351,44 @@ export function locationsText(locations: LocationFilterWire | null | undefined):
 export function keysText(keys: Record<string, string>): string {
   const parts = Object.entries(keys).map(([k, v]) => `${k}=${v}`)
   return parts.length ? parts.join(', ') : '(everything)'
+}
+
+/** The banner's colour family for a run verdict. */
+export function verdictTone(verdict: Verdict): 'ok' | 'warn' | 'bad' | 'neutral' {
+  if (verdict === 'ok') return 'ok'
+  if (verdict === 'partial' || verdict === 'stopped') return 'warn'
+  if (verdict === 'failed' || verdict === 'cancelled') return 'bad'
+  return 'neutral'
+}
+
+/** The banner's hover text: every verdict, its glyph, name and meaning. */
+export function legendText(legend: VerdictLegendEntry[] | undefined): string {
+  return (legend ?? []).map(e => `${e.glyph}  ${e.label}: ${e.meaning}`).join('\n')
+}
+
+/** One stored column's shapes in a few words: "all 3×1200", "lengths
+ *  900–1,200", or the most common shapes. */
+export function columnShapeText(col: ColumnProfile): string {
+  if (col.distinct_shapes === 0) return 'no data'
+  if (col.distinct_shapes === 1) return `all ${col.shapes[0].shape}`
+  const oneD = col.shapes.every(s => /^\d+$/.test(s.shape))
+  const lo = col.cells.min_length, hi = col.cells.max_length
+  if (oneD && lo != null && hi != null) return `lengths ${lo.toLocaleString()}–${hi.toLocaleString()}`
+  const shown = col.shapes.map(s => `${s.shape} ×${s.count}`).join(', ')
+  return col.distinct_shapes > col.shapes.length ? `${shown}, …` : shown
+}
+
+/** An output's shape: one line per group of columns with the same shape
+ *  text ("Fx, Fy: lengths 900–1,200"); a single column is just its text. */
+export function shapeLines(profile: VariableProfile | undefined): string[] {
+  if (!profile) return []
+  const cols = Object.entries(profile.columns)
+  if (cols.length === 0) return []
+  if (cols.length === 1) return [columnShapeText(cols[0][1])]
+  const groups = new Map<string, string[]>()
+  for (const [name, col] of cols) {
+    const text = columnShapeText(col)
+    groups.set(text, [...(groups.get(text) ?? []), name])
+  }
+  return [...groups.entries()].map(([text, names]) => `${names.join(', ')}: ${text}`)
 }

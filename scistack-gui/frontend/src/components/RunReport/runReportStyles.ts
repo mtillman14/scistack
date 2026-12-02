@@ -56,11 +56,28 @@ export const styles: Record<string, CSSProperties> = {
     fontSize: 11,
   },
   dim: { color: '#888', fontSize: 11 },
-  statusLine: { margin: '6px 0', fontSize: 13 },
-  // "Did it work?" (GitHub #28): the verdict leads the report.
-  verdictLine: { margin: '4px 0 6px', fontSize: 15, fontWeight: 700 },
-  // "What's new?": new locations are announced prominently, once.
-  newHeadline: { fontSize: 13, fontWeight: 700, color: '#7dd3fc' },
+  // The status banner: the run verdict at a glance (its colours are the
+  // popup's TONE_STYLE), the legend on hover, the step's reasons under it.
+  banner: { margin: '10px 0 6px', padding: '8px 12px', borderRadius: 6 },
+  bannerHead: { display: 'flex', alignItems: 'center', gap: 10, cursor: 'help' },
+  bannerGlyph: { fontSize: 26, lineHeight: 1, fontWeight: 700 },
+  bannerLabel: { fontSize: 18, fontWeight: 700 },
+  bannerInfo: { fontSize: 12, opacity: 0.7 },
+  bannerLine: { marginTop: 4, fontSize: 12, color: '#ddd' },
+  bannerReason: { marginTop: 2, fontSize: 12 },
+  // "Changed schema key combinations".
+  changeHeadline: { fontSize: 13, fontWeight: 700, color: '#7dd3fc' },
+  added: { color: '#8ef0a8', margin: '2px 0', wordBreak: 'break-word' },
+  removed: { color: '#ffb38a', margin: '2px 0', wordBreak: 'break-word' },
+  // Inputs and outputs.
+  kindBadge: {
+    display: 'inline-block', fontSize: 10, padding: '0 6px', borderRadius: 8,
+    background: '#2a2a4a', color: '#bbb', textTransform: 'uppercase', letterSpacing: 0.4,
+  },
+  outName: { fontFamily: 'monospace', fontSize: 13 },
+  shapeLine: { color: '#aaa', fontSize: 11, fontFamily: 'monospace', marginLeft: 4 },
+  variantRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 3 },
+  variantId: { fontFamily: 'monospace', fontSize: 12, color: '#c4b5fd' },
   section: { marginTop: 12 },
   sectionTitle: {
     color: '#9aa0ff',

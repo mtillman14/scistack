@@ -446,11 +446,28 @@ class Exclusion:
         }
 
 
+def changed_at_utc(at):
+    """An override's ``changed_at`` as naive UTC, the clock runs use
+    (``_run_summary.started_at``). ``_insert_row`` binds an AWARE datetime to
+    a TIMESTAMP column, which DuckDB stores as the session's LOCAL wall time,
+    so the value read back is naive local time (found 2026-11-15: an
+    exclusion made after a run read as older than it, west of UTC).
+    ``astimezone`` on a naive datetime assumes the system zone, DuckDB's
+    default session zone."""
+    from datetime import timezone
+
+    if not hasattr(at, "astimezone"):
+        return at
+    return at.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def governing_exclusions(
     combos: list[dict],
     schema_keys_order: list[str],
     db: DatabaseManager,
     variables=None,
+    *,
+    as_of=None,
 ) -> list[Exclusion | None]:
     """The exclusion that leaves each combo out for a step, or None.
 
@@ -460,8 +477,13 @@ def governing_exclusions(
     :func:`governing_overrides`, the matching rules' owner). Scopes are
     asked in order, everything first, so a global exclusion is reported
     before an inherited one. ``None``/empty = everything only.
+
+    *as_of* (naive UTC): answer as the table stood then, from the rows
+    written at or before it (the table is append-only). None = now.
     """
     rows = _override_rows(db, schema_keys_order)
+    if as_of is not None:
+        rows = [o for o in rows if o.changed_at is None or changed_at_utc(o.changed_at) <= as_of]
     if not rows:
         return [None] * len(combos)
     scopes: list[str | None] = [None]

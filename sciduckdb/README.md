@@ -28,6 +28,10 @@ df = restore_types(df, dtype_meta)                   # Python types restored per
   (`dataframe_to_storage_rows`), one column per DataFrame column.
 - `dtype_meta` records what each column was, so a load is lossless: dtypes,
   shapes and NULL list elements (restored as NaN) survive the round trip.
+- `describe_data_kind(dtype_meta, column_types)` says what a variable's data
+  is, in words, for people: `string`, `scalar numeric`, `vector`, `2D matrix`,
+  `3D array`, `dict of vectors`, `dict of 2 vectors, 1 string`, `table with N
+  columns`. The one owner of those words (the GUI's data view shows them).
 
 ## Connection
 

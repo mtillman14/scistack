@@ -25,6 +25,10 @@ rows). An outcome explains a row when every key it names equals the row's
 subject that failed at S02 explains every S02 trial it should have written.
 Blame wording is ``scistacklog.journal.blame_headline``'s.
 
+Since 2026-12-02 a location where the function computed a value that the
+save dropped gets a :data:`NOT_SAVED` row (:func:`record_not_saved`); the
+step status reads it as failed, and :meth:`Outcome.describe` says why.
+
 MATLAB runs are covered since 2026-11-15 (the bridge's recorder; see
 ``scidb.provenance.run_summary``). Not covered yet: locations excluded at
 run time.
@@ -48,7 +52,12 @@ TABLE = RUN_OUTCOME.name
 
 FAILED = "failed"
 NO_DATA = "no_data"
-OUTCOMES = (FAILED, NO_DATA)
+#: The function computed a value here but the save dropped it (a dict
+#: missing a key the rest of the batch has, ...). One row per location and
+#: output variable (``output_types`` = that one variable), written by
+#: :func:`record_not_saved`. Read as "failed" by the step status.
+NOT_SAVED = "not_saved"
+OUTCOMES = (FAILED, NO_DATA, NOT_SAVED)
 #: An anomaly finding on a saved record (``scidb.provenance.findings``, the
 #: owner of those rows). Not an outcome of a missing location: every reader
 #: here leaves them out.
@@ -84,6 +93,11 @@ class Outcome:
         )
         if self.outcome == NO_DATA:
             return f"{self.function_name} found no input data here when run on {when}"
+        if self.outcome == NOT_SAVED:
+            return (
+                f"{self.function_name} computed this when run on {when}, but it was NOT "
+                f"saved: {self.reason}"
+            )
         from scistacklog.journal import blame_headline
 
         headline = blame_headline(self.blame, self.probable, self.function_name)
@@ -177,6 +191,51 @@ def record_outcomes(
         f"[outcomes] {function_name} -> {output_types}: stored {len(rows)} location(s) "
         f"({n_failed} failed, {len(rows) - n_failed} no data) in "
         f"{(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return len(rows)
+
+
+def record_not_saved(
+    db: "DatabaseManager",
+    function_name: str,
+    skips: list[tuple[str, dict, str]],
+    run_id: str | None = None,
+) -> int:
+    """Store one run's computed-but-not-saved locations: ``(variable,
+    location, reason)`` each, one :data:`NOT_SAVED` row per location, scoped
+    to that variable (another output saved at the same location is not
+    explained by it). Returns the rows written; nothing on a read-only db."""
+    if not skips:
+        return 0
+    if getattr(db, "read_only", False):
+        Log.debug(f"[outcomes] {function_name}: read-only database; {len(skips)} not-saved row(s) not stored")
+        return 0
+    t0 = time.perf_counter()
+    schema_keys = list(db.dataset_schema_keys)
+    at = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = []
+    for variable, location, reason in skips:
+        keys = {k: schema_str(location[k]) for k in schema_keys if location.get(k) is not None}
+        if not keys:
+            continue
+        rows.append([
+            function_name, [variable], *[keys.get(k) for k in schema_keys],
+            NOT_SAVED, None, None, str(reason or "")[:2000], at, run_id,
+        ])
+    if not rows:
+        return 0
+    cols = ["function_name", "output_types", *schema_keys, "outcome", "blame", "probable", "reason", "recorded_at", "run_id"]
+    col_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in cols)
+    one = "(" + ", ".join("?" for _ in cols) + ")"
+    for i in range(0, len(rows), _CHUNK):
+        chunk = rows[i:i + _CHUNK]
+        db._duck.execute(
+            f"INSERT INTO {TABLE} ({col_sql}) VALUES " + ", ".join(one for _ in chunk),
+            [v for row in chunk for v in row],
+        )
+    Log.info(
+        f"[outcomes] {function_name}: stored {len(rows)} not-saved location(s) "
+        f"in {(time.perf_counter() - t0) * 1000:.1f} ms"
     )
     return len(rows)
 

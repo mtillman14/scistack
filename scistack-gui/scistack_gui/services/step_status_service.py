@@ -155,7 +155,7 @@ def data_view(
 ) -> dict:
     """The reply for one *part*:
 
-    * ``view`` — every data-view column, footer and drop-off;
+    * ``view`` — every data-view column, its footer and the row locations;
     * ``step`` — one step's verdict with its locations (the run report's
       reasons and the Activity Bar tree's expansion);
     * ``outdated`` — one variable's cards, outdated or not;
@@ -188,7 +188,9 @@ def data_view(
         duck = db._duck
         names = variables or variable_types_in_pipeline_order(duck, variable_type_edges(duck))
         fns = {p for n in names for p in _producers(duck, n)[:1]}
-        out = insp.data_view(names, fn_registry=fn_registry_for(fns), variants=variants)
+        # None (not the full list) for "every variable": scidb then lists every
+        # saved location as a row, not only the shown columns' cells.
+        out = insp.data_view(variables or None, fn_registry=fn_registry_for(fns), variants=variants)
     elif part == "step":
         if not function_name:
             raise ValueError("data_view part 'step' needs a function_name")

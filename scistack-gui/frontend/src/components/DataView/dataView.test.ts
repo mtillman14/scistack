@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, cellFor, dropOffText, filterRows, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, cellFor, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -45,11 +45,16 @@ test('filtering keeps the bad leaves and their parents', () => {
   assert.equal(filterRows(rows, [c], []).length, 2)
 })
 
-test('the drop-off line', () => {
-  assert.equal(dropOffText([
-    { variable: 'A', key: 'subject', count: 40, lost: [], lost_count: 0 },
-    { variable: 'B', key: 'subject', count: 38, lost: [], lost_count: 2 },
-  ]), 'subjects: 40 → 38')
+test('one column says "status"; several are named by their variable', () => {
+  const a = column('LoadedEMG', KEYS, {})
+  assert.equal(columnHeader(a, 1), 'status')
+  assert.equal(columnHeader(a, 3), 'LoadedEMG')
+})
+
+test('the footer tooltip says what present/expected counts', () => {
+  const a = { ...column('Filt', KEYS, {}), present: 12, counted: 15 }
+  assert.equal(footerTitle(a), '12 of 15 expected location(s) have Filt saved (excluded ones not counted)')
+  assert.equal(footerTitle({ ...a, resolved: false }), '')
 })
 
 test('the legend is every state in the reply order, with its meaning', () => {
@@ -68,4 +73,18 @@ test('the legend falls back to the glyph order without states/meanings (older ba
   const legend = legendEntries({ glyphs: { present: '✓', new: '＋' }, labels: { present: 'present', new: 'new' } } as never)
   assert.deepEqual(legend.map(e => e.state), ['present', 'new'])
   assert.equal(legend[0].meaning, '')
+})
+
+test('the data kind line names a dict\'s fields; one value is just its kind', () => {
+  const vec = { name: 'value', kind: 'vector', duckdb_type: 'DOUBLE[]' }
+  assert.equal(dataKindText({ summary: 'vector', columns: [vec] }), 'vector')
+  const dict = {
+    summary: 'dict of vectors',
+    columns: ['Fx', 'Fy', 'Fz'].map(name => ({ name, kind: 'vector', duckdb_type: 'DOUBLE[]' })),
+  }
+  assert.equal(dataKindText(dict), 'dict of vectors (Fx, Fy, Fz)')
+  assert.equal(dataKindText(dict, 2), 'dict of vectors (Fx, Fy, +1 more)')
+  assert.equal(dataKindTitle(dict).split('\n')[0], 'Fx: vector (DOUBLE[])')
+  assert.equal(dataKindText({ summary: 'unknown', columns: [] }), '')
+  assert.equal(dataKindText(undefined), '')
 })

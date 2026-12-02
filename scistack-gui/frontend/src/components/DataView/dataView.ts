@@ -3,7 +3,7 @@
  *
  * Every state is scidb's (`scidb.provenance.data_view`, through the
  * `data_view` handler, part `view`). A column is one variable at ITS keys; a
- * row is a location of the schema hierarchy (built from `any_data`). This
+ * row is a location of the schema hierarchy (built from the reply's `locations`). This
  * module only decides which cell a row shows for a column:
  *
  *   row as deep as the column's keys   that location's cell
@@ -27,6 +27,12 @@ export interface Cell {
   record_ids: string[]
 }
 
+export interface DataKind {
+  /** In words: "string", "vector", "dict of vectors" (sciduckdb `describe_data_kind`). */
+  summary: string
+  columns: { name: string; kind: string; duckdb_type: string }[]
+}
+
 export interface Column {
   variable: string
   function_name?: string | null
@@ -39,15 +45,9 @@ export interface Column {
   counted: number
   unchecked: number
   notes: string[]
+  /** What the data is; absent from an older backend. */
+  data_kind?: DataKind
   error?: string
-}
-
-export interface DropOff {
-  variable: string
-  key: string
-  count: number
-  lost: { value: string; state: CellState }[]
-  lost_count: number
 }
 
 export interface DataViewReply {
@@ -58,9 +58,23 @@ export interface DataViewReply {
   states?: CellState[]
   /** One line per state (`status.MEANINGS`): the legend's tooltips. */
   meanings?: Record<CellState, string>
-  any_data: string[]
+  /** The rows' locations (scidb `data_view._row_locations`): every saved
+   *  location, or only the shown columns' when the view is focused. */
+  locations: string[]
   columns: Column[]
-  dropoff: DropOff[]
+  /** Focused on one variable: its variants and the one shown. */
+  variant?: VariantChoice | null
+}
+
+/** scidb `data_view._variant_choice`. */
+export interface VariantChoice {
+  variable: string
+  choices: { card_id: string; ordinal: number; selection: Record<string, unknown>; label: string; is_default: boolean; records: number }[]
+  /** The selection shown; null = every variant pooled. */
+  selected: Record<string, unknown> | null
+  selected_card_id: string | null
+  /** The newest recorded run that wrote the shown variant(s). */
+  run: { run_id: string; function_name: string } | null
 }
 
 export interface LegendEntry {
@@ -122,7 +136,7 @@ function numericAware(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/** The location hierarchy from every saved location (`any_data`), in schema
+/** The location hierarchy from the reply's `locations`, in schema
  *  order. A non-contiguous save hangs a deeper key directly under a shallower
  *  one; the row carries its key so it reads right. */
 export function buildRows(anyData: string[], schemaKeys: string[]): Row[] {
@@ -194,13 +208,39 @@ export function filterRows(rows: Row[], columns: Column[], states: string[]): Ro
   return rows.map(keep).filter((r): r is Row => r !== null)
 }
 
-/** "40 → 38 → 31": the drop-off line of the footer. */
-export function dropOffText(dropoff: DropOff[]): string {
-  if (dropoff.length === 0) return ''
-  return `${dropoff[0].key}s: ` + dropoff.map(d => String(d.count)).join(' → ')
-}
-
 /** Every row id, for "expand all". */
 export function allRowIds(rows: Row[]): string[] {
   return rows.flatMap(r => [r.id, ...allRowIds(r.children)])
+}
+
+/** A column's header. One column (the view focused on one variable) says
+ *  "status", since the title already names the variable; several columns
+ *  are named by their variable. */
+export function columnHeader(column: Column, columnCount: number): string {
+  return columnCount === 1 ? 'status' : column.variable
+}
+
+/** A footer cell's hover text: what `present/expected` counts. */
+export function footerTitle(column: Column): string {
+  if (column.error || !column.resolved) return ''
+  const parts = [`${column.present} of ${column.counted} expected location(s) have ${column.variable} saved (excluded ones not counted)`]
+  if (column.unchecked) parts.push(`${column.unchecked} location(s) not checked (saved outside a run)`)
+  return parts.join('\n')
+}
+
+/** The data kind line of a focused view: "dict of vectors (Fx, Fy, Fz)".
+ *  The words are scidb's; a dict or table names its first few fields. */
+export function dataKindText(kind: DataKind | undefined, maxFields = 6): string {
+  if (!kind || kind.summary === 'unknown') return ''
+  const named = kind.columns.length > 1
+  if (!named) return kind.summary
+  const names = kind.columns.slice(0, maxFields).map(c => c.name)
+  const more = kind.columns.length > maxFields ? `, +${kind.columns.length - maxFields} more` : ''
+  return `${kind.summary} (${names.join(', ')}${more})`
+}
+
+/** Hover text: every field with its kind and stored DuckDB type. */
+export function dataKindTitle(kind: DataKind | undefined): string {
+  if (!kind || kind.columns.length === 0) return ''
+  return kind.columns.map(c => `${c.name}: ${c.kind}${c.duckdb_type ? ` (${c.duckdb_type})` : ''}`).join('\n')
 }

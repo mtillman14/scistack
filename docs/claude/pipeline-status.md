@@ -19,14 +19,13 @@ here sits on top of it.
 |---|---|---|
 | Did that step / run work? | node reason chip, run report "Did it work?", Activity Bar Steps tab | `scidb.provenance.status.step_status` / `run_verdict` |
 | Why not, and where? | a reason → the data view filtered to those states | same |
-| What data do I have? | the data view (▦ Data), one column per variable | `scidb.provenance.data_view.data_view` |
+| What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); focused on one variable it lists only that variable's locations (`data_view._row_locations`) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
-| What did this run add? | run report "What's new?" | `scidb.provenance.whats_new` |
+| What did this run add or remove, and why? | run report "Changed schema key combinations" | `scidb.provenance.combo_changes` |
 | Does anything look wrong? | ⚠ warning state, run report "What looks odd?" | `scidb.provenance.findings` |
 | What is left out, why, since when? | ⊘ cells, tree "Exclusions (N)" | `scidb.store.exclusions` |
 | Is any of my data from old code? | variable chip "N outdated variants", Clean up outdated… | `inspect.variant_cards.variant_outdated` / `outdated_cleanup` |
 | Will my in-progress function work? | 🧪 Try on… (saves nothing) | `scidb.run.try_step` |
-| Where did my subjects go? | data view footer drop-off `40 → 38 → 31` | `data_view._dropoff` |
 
 ## Vocabulary (one owner each)
 
@@ -103,7 +102,9 @@ the run id in `finish`). Stored only when something is wrong, as
 `_run_outcome` rows with `outcome='finding'`, `record_id`, `finding` (kind).
 Kinds: empty, all NaN, NaN introduced (input cells read once per input
 variable, only for outputs with NaN), shape mismatch (vs the most common
-shape of sibling locations), outlier (`|x − median| / MAD > OUTLIER_MAD`, at
+shape of sibling locations, compared only in the part the data kind fixes:
+`findings.comparable_shape`, THE rule; a vector's length never, a 2D
+matrix's column count, an N-D array's whole shape), outlier (`|x − median| / MAD > OUTLIER_MAD`, at
 least `OUTLIER_MIN_N` values). Siblings = this run's outputs + the
 variable's current records (one load, skipped above `SIBLING_LOAD_MAX`).
 Every `_run_outcome` reader that means "why is this missing" skips finding
@@ -111,14 +112,25 @@ rows (`latest_outcomes`, the run report's outcome rows). A record's findings
 are those of the newest run that wrote any for it. Direct saves get none and
 read "not checked".
 
-## What's new (`scidb.provenance.whats_new`)
+## Changed schema key combinations (`scidb.provenance.combo_changes`)
 
-New = a location whose first `_record_save` of the variable falls in the
-run's window (start, start + duration + 1 s, converted from UTC to the save
-clock's local time). Written compactly by `inventory.describe_locations`
-(`_collapse_rows` + a range merge), so ten trials read `trial=11–20`. Also:
-saved again (changed / unchanged), and composition before → after (location
-count, levels per key, per-parent child counts).
+Replaced "What's new?" (`whats_new`, deleted) on 2026-12-02 (user decision:
+neutral, added AND removed, with why). Each run is compared with the
+**previous recorded run of the same function** (`previous_run`; the report's
+run picker reaches older ones). Per output, a run *covers* the locations
+where the function has a record whose first `_record_save` is at or before
+the run's end (start + duration + 1 s, UTC converted to the save clock's
+local time), minus those excluded when it started. So a run that skipped
+up-to-date locations still covers them.
+
+- Added: `new_data`, or `included_again` (excluded when the previous run
+  started, not now).
+- Removed: `excluded` (grouped by the exclusion's reason), else `gone`.
+
+Exclusions as of a run's start: `exclusions.governing_exclusions(as_of=)`
+(the matching rules' owner; the overrides table is append-only), with the
+step's variables as scopes. Locations are written compactly by
+`inventory.describe_locations`, so ten trials read `trial=11–20`.
 
 ## Try (`scidb.run.try_step`)
 
@@ -183,7 +195,7 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
 | scidb | `[status] <fn> call_id=…: ✅ Succeeded · … (needs_running=…)` and `[timing] step_status(<fn>)` |
 | scidb | `[scidb] schema exclusions: removed N excluded combo(s) …; by scope {…}` |
 | scidb | `[findings] N saved record(s): M finding(s) {…}`, `[findings] <fn>: stored N finding(s) for run …` |
-| scidb | `[whats_new] run=… <headline>` |
+| scidb | `[combo_changes] run=… vs run=…: <headline> added={…} removed={…}` |
 | scidb | `[outdated] <var>: N of M variant(s) outdated` |
 | GUI | `[step_status] N verdict(s), F failed, in … ms (slowest …)` |
 | GUI | `[data_view] part=… in … ms`; `[run_thread] Try: save off, nothing recorded` |

@@ -98,7 +98,7 @@ MEANINGS = {
     PRESENT: "Saved by this step's current code.",
     WARNING: "Saved, but something looks odd (empty, all NaN, NaN added, an unusual shape or an outlier).",
     OUTDATED: "Saved by older code, or from inputs saved again since. Run again to update.",
-    FAILED: "The step raised an error here on its last run.",
+    FAILED: "The step raised an error here on its last run, or computed a value that could not be saved.",
     MISSING_INPUT: "An input this step needs is not there.",
     NEW: "Inputs arrived since the step last ran. Run to include.",
     NOT_RUN: "Inputs are there, but the step has not run here yet.",
@@ -636,12 +636,14 @@ class _InputPresence:
 
 
 def _failures(duck, schema_keys, variable: str, fn_name: str) -> list:
+    """The step's failed locations: raised an error, or computed a value the
+    save dropped (``outcomes.NOT_SAVED``; its ``describe`` says which)."""
     from scidb.provenance.outcomes import FAILED as OUTCOME_FAILED
-    from scidb.provenance.outcomes import latest_outcomes
+    from scidb.provenance.outcomes import NOT_SAVED, latest_outcomes
 
     return [
         o for o in latest_outcomes(duck, schema_keys, variable)
-        if o.function_name == fn_name and o.outcome == OUTCOME_FAILED
+        if o.function_name == fn_name and o.outcome in (OUTCOME_FAILED, NOT_SAVED)
     ]
 
 
@@ -701,13 +703,13 @@ def variable_status(
         and (step.invocation_ids is None or produced[rid][0] in step.invocation_ids)
     }
     if variant:
-        import pandas as pd
-
-        from scidb.store.database import _filter_records_by_branch_params
-
-        kept = _filter_records_by_branch_params(pd.DataFrame({"record_id": list(mine)}), variant, duck)
-        keep = set(kept["record_id"].tolist())
+        # A variant card's selection (or a branch-params pin: the same
+        # vocabulary) -> its records, by THE resolver (records_for_variant),
+        # so the data view and a load agree on what "this variant" holds.
+        keep = set(pq.records_for_variant(db, variable, variant))
+        n_before = len(mine)
         mine = {r: loc for r, loc in mine.items() if r in keep}
+        Log.debug(f"[status] {variable}: variant {variant} keeps {len(mine)} of {n_before} record(s)")
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in mine.items():
         proj = _project(loc, keys)
@@ -918,7 +920,8 @@ def step_status(
             a never-run node (its input types and PathInputs give the level).
         level: a stated iteration level (``SchemaLevel.from_stated`` shape).
         locations: a ``locations=`` selection; the verdict is scoped to it.
-        variant: a ``branch_params_filter`` to judge one variant's records.
+        variant: a variant selection (a card's ``selection``, or a
+            branch-params pin) to judge one variant's records.
     """
     if db is None:
         from scidb.store.database import get_database

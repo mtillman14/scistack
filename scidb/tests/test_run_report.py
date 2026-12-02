@@ -118,14 +118,20 @@ class TestSummaryPart:
         (label,) = report.settings["run_options"]
         assert label.startswith("distribute=false")
         assert report.settings["on_error"] == "continue"
-        assert [(c["param"], c["variable"], c["records"]) for c in report.inputs] == [
-            ("gain", "RepGain", 3), ("signal", "RepRaw", 3),
+        # Every argument, every kind: variables first, then the constant.
+        assert [(c["param"], c["kind"]) for c in report.inputs] == [
+            ("gain", "variable"), ("signal", "variable"), ("factor", "constant"),
         ]
+        assert [(c["variable"], c["records"]) for c in report.inputs[:2]] == [("RepGain", 3), ("RepRaw", 3)]
+        assert report.inputs[2]["values"] == ["3"] and report.inputs[2]["kind_label"] == "Constant"
         (out,) = report.outputs
-        assert out == {
+        assert {k: out[k] for k in ("variable", "records", "locations", "new_records", "resaved_records")} == {
             "variable": "RepOut", "records": 3, "locations": 3,
             "new_records": 3, "resaved_records": 0,
         }
+        assert out["data_kind"]["summary"] == "vector"
+        (variant,) = out["variants"]
+        assert variant["ordinal"] == 1 and variant["records"] == 3 and variant["is_default"]
         assert "failed" not in _kinds(report.attention)
         json.dumps(report.to_dict(), default=str)  # the wire form serialises
 
@@ -210,7 +216,10 @@ class TestDataPart:
         assert {a.variable for a in by_kind["cells"]} == {"RepOut", "RepRaw"}
         assert {a.severity for a in by_kind["cells"] if a.variable == "RepOut"} == {PROBLEM}
         assert {a.severity for a in by_kind["cells"] if a.variable == "RepRaw"} == {NOTE}
-        assert "shapes" in by_kind
+        # RepRaw / RepOut are vectors of 3 and 4: a length varies by design
+        # (findings.comparable_shape), so it is not odd.
+        assert col["distinct_fixed_shapes"] == 0
+        assert "shapes" not in by_kind
         # The NaN in the output came from a NaN in the input.
         assert "carried" in by_kind and "introduced" not in by_kind
         assert data.attention[0].severity == PROBLEM  # problems first
@@ -319,3 +328,81 @@ class TestSurfaces:
         assert main(["--db", path, "run-report", "rep_scale", "--list"]) == 0
         assert "rep_scale" in capsys.readouterr().out
         assert main(["--db", path, "run-report", "never_ran"]) == 1
+
+
+class TestOddByDataKind:
+    """What looks odd depends on the data kind (user decision 2026-12-02)."""
+
+    def test_comparable_shape_by_kind(self):
+        from scidb.provenance.findings import comparable_shape
+
+        assert comparable_shape("1200") is None, "a vector's length varies"
+        assert comparable_shape("1×1200") is None and comparable_shape("1200×1") is None
+        assert comparable_shape("900×3") == ("cols=3", "3 columns")
+        assert comparable_shape("2×3×4") == ("2×3×4", "2×3×4")
+        for text in ("scalar", "text (4 chars)", "dict (3 keys)", "blank", "5 rows", None):
+            assert comparable_shape(text) is None, text
+
+    def test_matrices_with_different_column_counts_are_odd(self, db):
+        def rep_matrix(signal):
+            n = len(signal)
+            return np.zeros((n, 2 if n == 3 else 5))
+
+        for_each(rep_matrix, {"signal": RepRaw}, [RepOut], **_grid())
+        data = run_report_data(db, _latest(db, rep_matrix))
+        shapes = [a for a in data.attention if a.kind == "shapes" and a.variable == "RepOut"]
+        assert shapes and "columns" in shapes[0].text
+
+    def test_dict_of_vectors_with_different_lengths_is_not_odd(self, db):
+        def rep_dict(signal):
+            return {"a": np.asarray(signal) * 2, "b": np.asarray(signal) + 1}
+
+        for_each(rep_dict, {"signal": RepRaw}, [RepPeak], **_grid())
+        data = run_report_data(db, _latest(db, rep_dict))
+        prof = data.variables["RepPeak"]
+        assert prof["data_kind"]["summary"] == "dict of vectors"
+        assert not [a for a in data.attention if a.variable == "RepPeak" and a.kind in ("shapes", "fields")]
+
+
+class TestSaveSkips:
+    """A computed result the save drops (a dict missing a key the rest of the
+    batch has) is a problem in the report and makes the run "Partly failed"
+    (user decision 2026-12-02), not only a WARN in the log."""
+
+    def test_a_dict_missing_a_key_is_reported_and_the_run_is_partial(self, db):
+        def rep_fields(signal):
+            arr = np.asarray(signal)
+            if len(arr) == 4:  # S02/1 only
+                return {"a": arr}
+            return {"a": arr, "b": arr + 1}
+
+        for_each(rep_fields, {"signal": RepRaw}, [RepPeak], **_grid())
+        report = run_report(db, _latest(db, rep_fields))
+        s = report.summary
+        assert s.not_saved == 1
+        assert s.verdict == "partial"
+        assert "1 computed but not saved" in s.status_line()
+        (skip,) = s.notes["save_skips"]
+        assert skip["variable"] == "RepPeak" and "missing keys" in skip["reason"]
+        assert skip["locations"] == [{"subject": "S02", "trial": "1"}]
+        (attn,) = [a for a in report.attention if a.kind == "not_saved"]
+        assert attn.severity == PROBLEM
+        assert "subject=S02, trial=1" in attn.text and "missing keys" in attn.text
+
+        # The Data view's cell says so (a per-location _run_outcome row).
+        from scidb.provenance import status as st
+        from scidb.provenance.outcomes import NOT_SAVED, latest_outcomes
+
+        (row,) = [o for o in latest_outcomes(db._duck, ["subject", "trial"], "RepPeak") if o.outcome == NOT_SAVED]
+        assert row.keys == {"subject": "S02", "trial": "1"} and row.output_types == ("RepPeak",)
+        vs = st.location_status(db, "RepPeak")
+        by_loc = {tuple(l.location.values()): l for l in vs.locations}
+        cell = by_loc[("S02", "1")]
+        assert cell.state == st.FAILED
+        assert "NOT saved" in cell.detail and "missing keys" in cell.detail
+        assert by_loc[("S01", "1")].state == st.PRESENT
+
+    def test_a_clean_run_has_no_save_skips(self, db):
+        for_each(rep_scale, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
+        s = run_report(db, _latest(db, rep_scale)).summary
+        assert s.not_saved == 0 and s.verdict == "ok"

@@ -56,7 +56,8 @@ alternatives share it). History bundle; emptied by Clear data.
   to open: the GUI run thread (kept off `run_progress`) and a pipeline's step
   report (`entry["run_ids"]`).
 
-`RunSummary.status_line()` and `.verdict` are THE wording of the counts.
+`RunSummary.status_line()` and `.verdict` are THE wording of the counts
+(`.not_saved`, from `notes["save_skips"]`, counts in both).
 
 ## The report (two calls, by cost)
 
@@ -66,17 +67,57 @@ alternatives share it). History bundle; emptied by Clear data.
 | `run_report(run_id)` | `scidb run-report FN [--run ID]` | queries only |
 | `run_report_data(run_id, status=, limit=)` | `... --locations [--status S] [--csv PATH]` | loads the run's records, one load per variable |
 
-`run_report`: header, settings, input and output cards (record counts, input
-variants, new vs saved again unchanged), exclusions, marks, attention items
-that need no data. `run_report_data`: per variable its columns (dtypes,
+`run_report`: header, settings, input rows (every argument: `kind` =
+variable / parameter / constant / path_input, `kind_label`; a variable adds
+records, variants and selectors, the others `values`), output cards (record
+counts, `data_kind` from `sciduckdb.describe_data_kind`, and `variants`: the
+variant cards holding this run's records, each with its V-number `label` from
+`variant_cards.card_label` and the `selection` the Data popup filters by),
+exclusions, marks, attention items that need no data, the step verdict's
+reasons, `combo_changes` (`scidb.provenance.combo_changes`, see
+`pipeline-status.md`), the stored findings, and `verdict_legend`.
+
+**Run verdict** (`RunSummary.verdict`: ok / partial / failed / nothing_ran /
+stopped / cancelled): its glyph, label and one-line meaning are
+`run_summary.VERDICT_GLYPHS` / `_LABELS` / `_MEANINGS` (the one owner;
+`verdict_legend()` is the banner's hover legend). The summary's wire form
+carries `verdict_glyph` and `verdict_label`. `run_report_data`: per variable its columns (dtypes,
 shapes, cell counts); per combination each input's and output's shape, size,
 inline scalar value and findings; attention items only the data can raise.
 
 **Attention** (`Attention.text` is the wording; `problem` or `note`):
 cancelled, stopped, failed reasons, no data, outputs skipped, draft, computed
 but nothing saved, more than one function version, locations still missing
-(`expectation()`), suspect cells and differing shapes (a problem on an output,
-a note on an input), NaN the function introduced vs carried from an input.
+(`expectation()`), suspect cells, NaN the function introduced vs carried from
+an input, and, **judged by data kind** (user decision 2026-12-02):
+
+| data kind | odd when |
+|---|---|
+| scalar | an outlier (run-time finding) |
+| vector | never for its length (lengths vary by design) |
+| 2D matrix | its column count differs (`shapes`) |
+| N-D array | its shape differs (`shapes`) |
+| dict | a field is blank at some locations and present at others (`fields`) |
+| string | nothing shape-related |
+
+The shape part of the rule is `findings.comparable_shape` (used by the
+run-time check and `_variable_profile`'s `fixed_shapes`). A result the save
+drops (a dict whose key set differs from the batch's, an empty table, a
+scalar where the column stores a vector) is reported (2026-12-02):
+`save_batch(skipped={})` hands back `{slot: reason}` (reasons recorded in
+`BatchRows.skip_reasons` by `_validate_batch_items`), `foreach_save` passes
+each to `RunRecorder.save_skipped`, and the run stores them as
+`notes["save_skips"]` ([{variable, reason, count, locations ≤ 20}]).
+`RunSummary.not_saved` counts them; any makes the run verdict **partial**
+("Partly failed", user decision) and adds "N computed but not saved" to the
+status line; the report lists each group as a `not_saved` **problem**. Each
+dropped location also gets a `_run_outcome` row, `outcome='not_saved'`,
+`output_types=[that variable]` (`outcomes.record_not_saved`, written in
+`RunRecorder.finish`), so the Data popup's cell there reads ✕ failed with
+"<fn> computed this when run on …, but it was NOT saved: <reason>"
+(`status._failures` takes `failed` and `not_saved`). The
+batch's reference columns are its FIRST item's, so if the odd one out comes
+first, the others are the ones reported (with "unexpected keys").
 
 **"What this run wrote":** an invocation's output slots append across runs, so
 per (invocation, type, location) the report takes the record with the newest
@@ -111,11 +152,23 @@ ISO strings from the same process.
   node_id)` reads the MATLAB rows stored since dispatch, because the bridge
   runs in MATLAB's process and nothing tells the GUI their ids.
 * `context/RunReportContext.tsx` decides when the window opens;
-  `components/RunReport/` draws it. Rules in `runReportTypes.ts` (unit-tested):
+  `components/RunReport/` draws it. Layout (2026-12-02): run picker (opens
+  on the run asked for) and duration / origin / run id; a coloured **status
+  banner** (run verdict glyph + label + status line, the legend on hover,
+  the step verdict's reasons under it linking to the Data popup); Changed
+  schema key combinations; What looks odd?; Inputs (every kind, with a kind
+  badge); Outputs (data kind, shape per field group, the run's variant
+  V-numbers, **Open in Data ▸** per variant, which opens the Data popup on
+  that variable and variant); settings; exclusions. The per-combination
+  table was removed: the Data popup is the per-location view, and it is
+  variant-aware (its variant picker defaults to the current variant and
+  links back to that variant's newest run report). Rules in `runReportTypes.ts` (unit-tested):
   `shouldAutoOpen` (something computed or already up to date, and the switch
   on), `tabsOf` (one tab per node, on its last stored run), `tabTone`,
   `shouldAutoRead` (records read without asking up to 500 computed
-  combinations).
+  combinations), `verdictTone`, `legendText`, `columnShapeText` /
+  `shapeLines`. Its tests run since 2026-12-02 (they were missing from
+  `tsconfig.test.json`).
 * Right-click a function node → **📋 Run report…**, or double-click a card in
   the left panel's Runs tab (`openRunReport.ts`; VS Code relays it as
   `side_open_run_report` → `open_run_report` to the canvas). The header tick
@@ -129,7 +182,7 @@ ISO strings from the same process.
 
 | Where | Line |
 |---|---|
-| scidb | `[run_summary] run=<id> group=<id> fn=… total=… computed=… wrote in N ms` |
+| scidb | `[run_summary] run=<id> group=<id> fn=… total=… computed=… not_saved=N wrote in N ms`, then `[run_summary] run=<id> X: N computed result(s) not saved: <reason>` per group |
 | scidb | `[run_report] run=<id> fn=…: N invocation(s) … graph N ms, cards N ms` and `[run_report] data run=<id> … load N ms` |
 | scidb | `[cells] record_cells(X): N of M record(s) from K loaded row(s)` |
 | scifor (MATLAB) | `[matlab-events] token N: kept K skip event(s) + summary` / `events taken (mark M)` |

@@ -45,7 +45,11 @@ def test_summary_part(client):
     assert body["settings"]["constants"] == {"low_hz": ["20"]}
     assert [c["variable"] for c in body["outputs"]] == ["FilteredSignal"]
     assert body["outputs"][0]["records"] == 4
-    assert [(c["param"], c["variable"]) for c in body["inputs"]] == [("signal", "RawSignal")]
+    # Every argument, any kind: the variable, then the constant low_hz.
+    assert [(c["param"], c["kind"]) for c in body["inputs"]] == [("signal", "variable"), ("low_hz", "constant")]
+    assert body["inputs"][0]["variable"] == "RawSignal" and body["inputs"][1]["values"] == ["20"]
+    assert body["outputs"][0]["variants"][0]["label"].startswith("V1")
+    assert body["verdict_legend"][0]["verdict"] == "ok"
 
 
 def test_data_part(client):

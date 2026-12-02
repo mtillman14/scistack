@@ -26,6 +26,8 @@
     "src/components/DAG/stepVerdict.test.ts",
     "src/components/DataView/dataView.ts",
     "src/components/DataView/dataView.test.ts",
+    "src/components/RunReport/runReportTypes.ts",
+    "src/components/RunReport/runReportTypes.test.ts",
     "src/webviewRpc.ts",
     "src/positionSources.ts",
     "src/positionSources.test.ts",

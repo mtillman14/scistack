@@ -164,6 +164,14 @@ class VariantCard:
     ordinal: int = 0
 
 
+def card_label(card: "VariantCard") -> str:
+    """THE short name of a variant card: ``V3 · low_hz=20 ★`` (its V-number,
+    the axes that tell it from its siblings, ★ when it is current). The data
+    view's variant picker and the run report's outputs both print it."""
+    dist = ", ".join(f"{k}={v}" for k, v in card.distinguishing.items())
+    return f"V{card.ordinal}" + (f" · {dist}" if dist else "") + (" ★" if card.is_default else "")
+
+
 @dataclass
 class VariantCards:
     variable: str

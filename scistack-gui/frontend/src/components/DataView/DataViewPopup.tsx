@@ -1,12 +1,16 @@
 /**
- * DataViewPopup — "What data do I have, and where did it go?" (GitHub #28).
+ * DataViewPopup — "What data do I have?" (GitHub #28).
  *
- * One row per location of the schema hierarchy, an "any data" column, then
+ * One row per location of the schema hierarchy (scidb's `locations`), then
  * one narrow column per variable in pipeline order, each cell a glyph
  * (✓ ⚠ ↻ ✕ ↓ ＋ ○ ⊘, shapes so they read without colour). The footer holds
- * each column's count and the drop-off from step to step. Clicking a cell
- * opens the right pane: its value, what made it, why it is in that state,
- * and what you can do about it.
+ * each column's present/expected count.
+ *
+ * Focused (a variable's card, a step's chip): only those columns and only
+ * their locations; one column is headed "status". "◂ All variables" goes
+ * back to every column; a column header there focuses that variable.
+ * Clicking a cell opens the right pane: its value, what made it, why it is
+ * in that state, and what you can do about it.
  *
  * Every state, count and sentence is scidb's (`data_view` handler →
  * `scidb.provenance.data_view` / `status`); the rules for which cell a row
@@ -23,8 +27,11 @@ import {
   allRowIds,
   buildRows,
   cellFor,
-  dropOffText,
+  columnHeader,
+  dataKindText,
+  dataKindTitle,
   filterRows,
+  footerTitle,
   legendEntries,
   type Cell,
   type CellState,
@@ -35,6 +42,7 @@ import {
 } from './dataView'
 import type { DataViewRequest } from './openDataView'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
+import { openRunReport } from '../RunReport/openRunReport'
 
 const STATE_COLOR: Record<CellState, string> = {
   present: '#16a34a',
@@ -69,20 +77,44 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Selected | null>(null)
   const [cleanupOpen, setCleanupOpen] = useState(Boolean(request.cleanup))
-  const variablesKey = JSON.stringify(request.variables ?? null)
+  // The shown variables: the request's at first; "◂ All variables" clears
+  // them, a column header in the full view focuses one.
+  const [variables, setVariables] = useState<string[] | null>(request.variables ?? null)
+  const requestKey = JSON.stringify(request.variables ?? null)
+  useEffect(() => { setVariables(request.variables ?? null) }, [requestKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The variant of the one variable shown: undefined = scidb's default (the
+  // current variant), {} = every variant pooled, else a card's selection.
+  const [variant, setVariant] = useState<Record<string, unknown> | undefined>(request.variant)
+  const variantRequestKey = JSON.stringify(request.variant ?? null)
+  useEffect(() => { setVariant(request.variant) }, [requestKey, variantRequestKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const variablesKey = JSON.stringify(variables)
+  const variantKey = JSON.stringify(variant ?? null)
+
+  const focus = (next: string[] | null) => {
+    console.info(next ? `[DataView] focus ${next.join(', ')}` : '[DataView] back to all variables')
+    setSelected(null)
+    setExpanded(new Set())
+    setVariant(undefined)
+    setVariables(next)
+  }
 
   const load = useCallback(() => {
     const t0 = performance.now()
-    callBackend('data_view', { part: 'view', variables: request.variables ?? null })
+    const one = variables && variables.length === 1 ? variables[0] : null
+    const variants = one && variant !== undefined ? { [one]: variant } : null
+    callBackend('data_view', { part: 'view', variables, variants })
       .then(raw => {
         const r = raw as DataViewReply
         setReply(r)
         setError(null)
-        console.info(`[DataView] ${r.columns.length} column(s), ${r.any_data.length} location(s) in ${Math.round(performance.now() - t0)} ms`)
+        console.info(
+          `[DataView] ${r.columns.length} column(s), ${r.locations.length} row location(s) in ${Math.round(performance.now() - t0)} ms`
+          + (r.variant ? `; variant ${r.variant.choices.find(c => c.card_id === r.variant!.selected_card_id)?.label ?? 'all pooled'}` : ''),
+        )
       })
       .catch(err => setError((err as Error).message))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variablesKey])
+  }, [variablesKey, variantKey])
 
   useEffect(() => { load() }, [load])
   useBackendMessage(useCallback((msg) => {
@@ -96,7 +128,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   }, [onClose])
 
   const columns = reply?.columns ?? []
-  const rows = useMemo(() => (reply ? buildRows(reply.any_data, reply.schema_keys) : []), [reply])
+  const rows = useMemo(() => (reply ? buildRows(reply.locations, reply.schema_keys) : []), [reply])
   const shown = useMemo(() => filterRows(rows, columns, states), [rows, columns, states])
   // A filter opens every row it kept, so the bad locations are in view.
   useEffect(() => { if (states.length) setExpanded(new Set(allRowIds(shown))) }, [states, shown])
@@ -123,7 +155,6 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
           ) : <span style={styles.twistySpace} />}
           <span style={styles.keyName}>{row.key}</span> {row.value}
         </td>
-        <td style={styles.anyCell} title="Something is saved at this location">●</td>
         {columns.map(col => {
           const cell = cellFor(col, row.path)
           const isSel = selected?.column.variable === col.variable && selected.row.id === row.id
@@ -144,11 +175,20 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     return out
   }
 
-  const title = request.functionName ? `Data — ${request.functionName}` : 'Data'
+  // The request's step name only while its own variables are shown.
+  const title = variables === null
+    ? 'Data'
+    : variables === request.variables && request.functionName
+      ? `Data — ${request.functionName}`
+      : `Data — ${variables.join(', ')}`
   return (
     <div style={overlay} onClick={onClose}>
       <div style={styles.dialog} onClick={e => e.stopPropagation()} data-testid="data-view">
         <div style={styles.header}>
+          {variables !== null && (
+            <button type="button" style={styles.action} onClick={() => focus(null)}
+              title="Show every variable">◂ All variables</button>
+          )}
           <span style={styles.title}>▦ {title}</span>
           <div style={styles.filters}>
             {/* The legend is the filter row: every state, its meaning on hover. */}
@@ -163,9 +203,52 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
             ))}
           </div>
           <button type="button" style={styles.action} onClick={() => setExpanded(new Set(allRowIds(shown)))}>Expand all</button>
+          <button type="button" style={styles.action} onClick={() => setExpanded(new Set())}>Collapse all</button>
           <button type="button" style={styles.action} onClick={() => setCleanupOpen(true)} title="Delete variants made by code that is no longer the function's source">Clean up outdated…</button>
           <button type="button" style={styles.close} onClick={onClose} title="Close">×</button>
         </div>
+        {/* One variable: what its data is (sciduckdb describe_data_kind),
+            which variant is shown (scidb data_view._variant_choice) and the
+            run that made it. */}
+        {reply && columns.length === 1 && (dataKindText(columns[0].data_kind) || reply.variant) && (
+          <div style={styles.kindLine} data-testid="data-kind">
+            {dataKindText(columns[0].data_kind) && (
+              <span title={dataKindTitle(columns[0].data_kind)}>
+                <span style={styles.kindLabel}>Data type:</span> {dataKindText(columns[0].data_kind)}
+              </span>
+            )}
+            {reply.variant && reply.variant.choices.length > 0 && (
+              <span style={styles.variantBox}>
+                <span style={styles.kindLabel}>Variant:</span>
+                <select
+                  style={styles.variantSelect}
+                  value={reply.variant.selected_card_id ?? ''}
+                  aria-label="Variant"
+                  title="Which variant's records the cells show. ★ = current (what a plain load returns)."
+                  onChange={e => {
+                    const card = reply.variant!.choices.find(c => c.card_id === e.target.value)
+                    console.info(`[DataView] variant ${card ? card.label : 'all pooled'}`)
+                    setSelected(null)
+                    setVariant(card ? card.selection : {})
+                  }}
+                >
+                  <option value="">All variants (pooled)</option>
+                  {reply.variant.choices.map(c => (
+                    <option key={c.card_id} value={c.card_id}>{c.label} — {c.records} record(s)</option>
+                  ))}
+                </select>
+                {reply.variant.run && (
+                  <button
+                    type="button"
+                    style={styles.action}
+                    title="Open the run report of the newest run that wrote this variant"
+                    onClick={() => openRunReport({ functionName: reply.variant!.run!.function_name, runId: reply.variant!.run!.run_id })}
+                  >Run report ▸</button>
+                )}
+              </span>
+            )}
+          </div>
+        )}
         {error && <div style={styles.error}>{error}</div>}
         {!reply && !error && <div style={styles.muted}>Loading…</div>}
         {reply && (
@@ -175,21 +258,28 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 <thead>
                   <tr>
                     <th style={styles.locHead}>Location</th>
-                    <th style={styles.colHead} title="Is anything saved here?">any data</th>
-                    {columns.map(col => (
-                      <th key={col.variable} style={styles.colHead} title={[col.variable, ...(col.notes ?? []), col.error ?? ''].filter(Boolean).join('\n')}>
-                        <div style={styles.vertical}>{col.variable}</div>
-                      </th>
-                    ))}
+                    {columns.map(col => {
+                      // In the full view a header focuses its variable.
+                      const canFocus = variables === null
+                      return (
+                        <th
+                          key={col.variable}
+                          style={{ ...styles.colHead, ...(canFocus ? styles.colHeadLink : {}) }}
+                          title={[col.variable, col.data_kind && col.data_kind.summary !== 'unknown' ? col.data_kind.summary : '', ...(col.notes ?? []), col.error ?? '', canFocus ? 'Click to show only this variable.' : ''].filter(Boolean).join('\n')}
+                          onClick={canFocus ? () => focus([col.variable]) : undefined}
+                        >
+                          <div style={styles.vertical}>{columnHeader(col, columns.length)}</div>
+                        </th>
+                      )
+                    })}
                   </tr>
                 </thead>
                 <tbody>{shown.flatMap(renderRow)}</tbody>
                 <tfoot>
                   <tr>
-                    <td style={styles.footHead}>present / planned</td>
-                    <td style={styles.footCell}>{reply.any_data.length}</td>
+                    <td style={styles.footHead} title="Locations with the variable saved / locations where it should exist (excluded ones not counted)">present / expected</td>
                     {columns.map(col => (
-                      <td key={col.variable} style={styles.footCell} title={col.unchecked ? `${col.unchecked} location(s) not checked (saved outside a run)` : ''}>
+                      <td key={col.variable} style={styles.footCell} title={footerTitle(col)}>
                         {col.error ? '!' : col.footer}
                       </td>
                     ))}
@@ -207,17 +297,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
             )}
           </div>
         )}
-        {reply && reply.dropoff.length > 0 && (
-          <div style={styles.dropoff}>
-            <b>Where did my {reply.dropoff[0].key}s go?</b> {dropOffText(reply.dropoff)}
-            {reply.dropoff.filter(d => d.lost_count > 0).map(d => (
-              <div key={d.variable} style={styles.loss}>
-                {d.variable}: −{d.lost_count} ({d.lost.slice(0, 8).map(l => `${l.value} ${reply.glyphs[l.state] ?? ''}`).join(', ')}{d.lost_count > 8 ? ', …' : ''})
-              </div>
-            ))}
-          </div>
-        )}
-        {cleanupOpen && <CleanupOutdated variables={request.variables ?? null} onClose={() => { setCleanupOpen(false); load() }} />}
+        {cleanupOpen && <CleanupOutdated variables={variables} onClose={() => { setCleanupOpen(false); load() }} />}
       </div>
     </div>
   )
@@ -441,12 +521,16 @@ const styles: Record<string, React.CSSProperties> = {
   table: { borderCollapse: 'collapse' },
   locHead: { textAlign: 'left', position: 'sticky', top: 0, background: '#fff', padding: 4, minWidth: 180 },
   colHead: { position: 'sticky', top: 0, background: '#fff', padding: '4px 2px', verticalAlign: 'bottom', width: 26 },
+  colHeadLink: { cursor: 'pointer' },
+  kindLine: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, padding: '4px 12px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', fontSize: 12 },
+  variantBox: { display: 'inline-flex', alignItems: 'center', gap: 6 },
+  variantSelect: { fontSize: 12, padding: '1px 4px', border: '1px solid #cbd5e1', borderRadius: 4, background: '#fff' },
+  kindLabel: { color: '#6b7280', marginRight: 4 },
   vertical: { writingMode: 'vertical-rl', transform: 'rotate(180deg)', whiteSpace: 'nowrap', maxHeight: 140, overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 },
   locCell: { whiteSpace: 'nowrap', padding: '1px 4px', borderBottom: '1px solid #f1f5f9' },
   keyName: { color: '#94a3b8', fontSize: 10 },
   twisty: { border: 'none', background: 'none', cursor: 'pointer', width: 14, padding: 0 },
   twistySpace: { display: 'inline-block', width: 14 },
-  anyCell: { textAlign: 'center', color: '#94a3b8', borderBottom: '1px solid #f1f5f9' },
   glyphCell: { textAlign: 'center', cursor: 'pointer', borderBottom: '1px solid #f1f5f9', borderLeft: '1px solid #f8fafc', fontSize: 13 },
   selectedCell: { outline: '2px solid #0e7490' },
   none: { color: '#e2e8f0' },
@@ -456,8 +540,6 @@ const styles: Record<string, React.CSSProperties> = {
   paneHead: { display: 'flex', alignItems: 'center', gap: 6 },
   paneActions: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 10 },
   record: { borderTop: '1px solid #f1f5f9', padding: '6px 0' },
-  dropoff: { borderTop: '1px solid #e2e8f0', padding: '6px 12px', background: '#f8fafc' },
-  loss: { color: '#6b7280', fontSize: 11 },
   cleanup: {
     position: 'absolute', right: 24, top: 60, width: 520, maxHeight: '70vh', overflow: 'auto',
     background: '#fff', border: '1px solid #cbd5e1', borderRadius: 6, padding: 12,

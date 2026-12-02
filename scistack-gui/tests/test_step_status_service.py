@@ -41,7 +41,31 @@ def test_view_part_has_one_column_per_variable(client):
         "subject=1|session=pre", "subject=1|session=post",
         "subject=2|session=pre", "subject=2|session=post",
     }
-    assert view["dropoff"][0]["count"] == 2
+    assert "dropoff" not in view, "drop-off removed 2026-12-02"
+    raw = next(c for c in view["columns"] if c["variable"] == "RawSignal")
+    assert raw["data_kind"]["summary"] == "vector", "RawSignal is np.random.randn(10)"
+    assert set(view["locations"]) == set(filt["cells"]), "every saved location"
+
+
+def test_focused_view_lists_only_that_variables_locations(client):
+    """A variable saved where FilteredSignal is not expected (subject 3) is a
+    row of the full view but not of the view focused on FilteredSignal
+    (scidb.provenance.data_view._row_locations owns the rule)."""
+    import numpy as np
+    from scidb import BaseVariable
+
+    class StrayNote(BaseVariable):
+        pass
+
+    StrayNote.save(np.zeros(3), subject=3, session="pre")
+    full = post(client, "/api/data-view", {"part": "view"})
+    assert "subject=3|session=pre" in full["locations"]
+    focused = post(client, "/api/data-view", {"part": "view", "variables": ["FilteredSignal"]})
+    assert [c["variable"] for c in focused["columns"]] == ["FilteredSignal"]
+    assert set(focused["locations"]) == {
+        "subject=1|session=pre", "subject=1|session=post",
+        "subject=2|session=pre", "subject=2|session=post",
+    }
 
 
 def test_view_part_carries_the_legend(client):

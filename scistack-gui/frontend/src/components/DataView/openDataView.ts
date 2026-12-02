@@ -22,6 +22,10 @@ export interface DataViewRequest {
   functionName?: string | null
   /** Open "Clean up outdated…" straight away. */
   cleanup?: boolean
+  /** Show one variant of the one variable shown: a variant card's
+   *  `selection` (the run report's outputs pass the run's). Absent = the
+   *  current variant (scidb `data_view._variant_choice`); `{}` = all pooled. */
+  variant?: Record<string, unknown>
 }
 
 export const OPEN_DATA_VIEW_EVENT = 'scistack:open-data-view'

@@ -1733,7 +1733,7 @@ class Inspector:
 
     @_timed
     def data_view(self, variables=None, fn_registry: dict | None = None, variants: dict | None = None):
-        """Every data-view column, footer and drop-off (``scidb.provenance.data_view``)."""
+        """Every data-view column, its footer and the row locations (``scidb.provenance.data_view``)."""
         from scidb.provenance.data_view import data_view
 
         return data_view(self._db, variables, fn_registry=fn_registry, variants=variants)

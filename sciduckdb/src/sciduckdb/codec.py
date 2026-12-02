@@ -1022,3 +1022,115 @@ def value_to_storage_row(value: Any, dtype_meta: dict) -> list:
         col_meta = col_metas[col_name]
         return cell(value, col_meta)
 
+
+
+# ---------------------------------------------------------------------------
+# What a variable's data is, in words ("dict of vectors"). The one owner:
+# it reads this module's own dtype_meta format plus the stored DuckDB types.
+# ---------------------------------------------------------------------------
+
+_KIND_PLURAL = {
+    "string": "strings",
+    "scalar numeric": "numeric scalars",
+    "scalar logical": "logical scalars",
+    "vector": "vectors",
+    "string vector": "string vectors",
+    "logical vector": "logical vectors",
+    "2D matrix": "2D matrices",
+    "dict": "dicts",
+    "date": "dates",
+    "datetime": "datetimes",
+    "duration": "durations",
+}
+
+_SCALAR_NUMERIC = (
+    "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT",
+    "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+    "FLOAT", "REAL", "DOUBLE",
+)
+
+
+def _column_kind(col_meta: dict | None, ddb_type: str | None) -> str:
+    """One stored column in words: ``string``, ``scalar numeric``,
+    ``vector``, ``2D matrix``, ``3D array``, ``dict``, ... The metadata
+    decides where the DuckDB type alone cannot (a dict and an N-D array are
+    both text in DuckDB); otherwise the DuckDB type does."""
+    meta = col_meta or {}
+    ptype = meta.get("python_type", "")
+    ddb = (ddb_type or "").upper().strip()
+    if ptype == "dict":
+        return "dict"
+    if ptype == "ndarray_json":
+        return f"{meta.get('ndim', 'N')}D array"
+    if ptype == "json_fallback":
+        return "object (JSON)"
+    if is_datetime_meta(meta) or ddb.startswith("TIMESTAMP"):
+        return "datetime"
+    if ptype == "date" or ddb == "DATE":
+        return "date"
+    if ptype == "INTERVAL" or ddb == "INTERVAL":
+        return "duration"
+    if ddb.endswith("[][]"):
+        return "2D matrix"
+    if ddb.endswith("[]"):
+        base = ddb[:-2]
+        if base == "VARCHAR":
+            return "string vector"
+        if base == "BOOLEAN":
+            return "logical vector"
+        return "vector"
+    if ddb == "VARCHAR" or ptype in ("str", "categorical"):
+        return "string"
+    if ddb == "BOOLEAN" or ptype == "bool":
+        return "scalar logical"
+    if ddb.startswith("DECIMAL") or ddb in _SCALAR_NUMERIC or ptype in ("int", "float"):
+        return "scalar numeric"
+    if ddb == "JSON":
+        return "dict"
+    return ddb.lower() or "unknown"
+
+
+def describe_data_kind(dtype_meta: dict | None, column_types: dict | None = None) -> dict:
+    """What a variable's data is, in words, for people (the GUI's data view).
+
+    *dtype_meta*: the variable's stored metadata (``infer_data_columns``).
+    *column_types*: ``{column: DuckDB type}`` of its data table as stored.
+
+    Returns ``{"summary": str, "columns": [{"name", "kind", "duckdb_type"}]}``:
+
+    * one value (``single_column``): its kind (``string``, ``scalar
+      numeric``, ``vector``, ``2D matrix``, ...);
+    * a dict saved as columns (``multi_column``): ``dict of vectors`` when
+      every field is the same kind, else ``dict of 2 vectors, 1 string``
+      (``nested dict ...`` when the dict was nested);
+    * a DataFrame: ``table with N columns``.
+
+    ``summary`` is ``"unknown"`` when nothing was ever saved (no metadata).
+    """
+    types = column_types or {}
+    if not dtype_meta:
+        return {"summary": "unknown", "columns": []}
+    cols_meta = dtype_meta.get("columns", {}) or {}
+    columns = [
+        {"name": str(name), "kind": _column_kind(meta, types.get(name)), "duckdb_type": types.get(name) or ""}
+        for name, meta in cols_meta.items()
+    ]
+    mode = dtype_meta.get("mode", "single_column")
+    if mode == "dataframe":
+        summary = f"table with {len(columns)} column{'s' if len(columns) != 1 else ''}"
+    elif mode == "multi_column":
+        prefix = "nested dict of " if dtype_meta.get("nested") else "dict of "
+        counts: dict[str, int] = {}
+        for c in columns:
+            counts[c["kind"]] = counts.get(c["kind"], 0) + 1
+        if len(counts) == 1:
+            (kind,) = counts
+            summary = prefix + _KIND_PLURAL.get(kind, kind + "s")
+        else:
+            summary = prefix + ", ".join(
+                f"{n} {_KIND_PLURAL.get(k, k + 's') if n != 1 else k}" for k, n in counts.items()
+            )
+    else:
+        summary = columns[0]["kind"] if columns else "unknown"
+    logger.debug("describe_data_kind: mode=%s columns=%s -> %s", mode, {c["name"]: c["kind"] for c in columns}, summary)
+    return {"summary": summary, "columns": columns}

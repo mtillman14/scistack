@@ -70,6 +70,8 @@ _COLUMNS = (
 
 #: Failure groups kept in ``notes`` (the per-location rows are ``_run_outcome``).
 _MAX_NOTE_GROUPS = 50
+#: Locations kept per save-skip group in ``notes["save_skips"]``.
+_MAX_SKIP_LOCATIONS = 20
 
 #: Set inside :func:`recording_suppressed`: a run that must leave nothing
 #: behind (Try, GitHub #28) writes no ``_run_summary``, no ``_run_outcome``
@@ -86,6 +88,40 @@ def recording_suppressed():
         yield
     finally:
         _SUPPRESSED.reset(token)
+
+
+#: The run verdicts (``RunSummary.verdict``) in THE order, with their one
+#: glyph, label and meaning: the run report's banner and its legend. The GUI
+#: reads them from the wire (``verdict_legend``) and defines none of its own.
+VERDICTS = ("ok", "partial", "failed", "nothing_ran", "stopped", "cancelled")
+VERDICT_GLYPHS = {
+    "ok": "✓", "partial": "⚠", "failed": "✗",
+    "nothing_ran": "·", "stopped": "■", "cancelled": "⊘",
+}
+VERDICT_LABELS = {
+    "ok": "Succeeded",
+    "partial": "Partly failed",
+    "failed": "Failed",
+    "nothing_ran": "Nothing ran",
+    "stopped": "Stopped",
+    "cancelled": "Cancelled",
+}
+VERDICT_MEANINGS = {
+    "ok": "Every combination it reached was computed or already up to date.",
+    "partial": "Some combinations were computed; others failed, or a computed result could not be saved.",
+    "failed": "Every combination it reached failed; nothing was computed.",
+    "nothing_ran": "No combination was computed, up to date or failed (no input data, or nothing selected).",
+    "stopped": "It stopped at the first error (on_error=stop); later combinations did not run.",
+    "cancelled": "It was cancelled before it finished.",
+}
+
+
+def verdict_legend() -> list[dict]:
+    """Every run verdict with its glyph, label and meaning, in order."""
+    return [
+        {"verdict": v, "glyph": VERDICT_GLYPHS[v], "label": VERDICT_LABELS[v], "meaning": VERDICT_MEANINGS[v]}
+        for v in VERDICTS
+    ]
 
 
 @dataclass(frozen=True)
@@ -116,9 +152,16 @@ class RunSummary:
     notes: dict = field(default_factory=dict)
 
     @property
+    def not_saved(self) -> int:
+        """Computed results the save dropped (``notes["save_skips"]``: a dict
+        missing a key the rest of the batch has, ...)."""
+        return sum(int(g.get("count") or 0) for g in self.notes.get("save_skips") or [])
+
+    @property
     def verdict(self) -> str:
         """``cancelled`` / ``stopped`` / ``failed`` (nothing computed, something
-        failed) / ``partial`` (some failed) / ``nothing_ran`` / ``ok``."""
+        failed) / ``partial`` (some failed, or a computed result was not
+        saved: user decision 2026-12-02) / ``nothing_ran`` / ``ok``."""
         if self.cancelled:
             return "cancelled"
         if self.stopped:
@@ -126,7 +169,7 @@ class RunSummary:
         done = self.computed + self.up_to_date
         if self.failed and not done:
             return "failed"
-        if self.failed:
+        if self.failed or self.not_saved:
             return "partial"
         if not done:
             return "nothing_ran"
@@ -144,6 +187,8 @@ class RunSummary:
             parts.append(f"{self.failed} failed")
         if self.no_data:
             parts.append(f"{self.no_data} no data")
+        if self.not_saved:
+            parts.append(f"{self.not_saved} computed but not saved")
         not_reached = n - self.computed - self.up_to_date - self.failed - self.no_data
         if not_reached > 0:
             parts.append(f"{not_reached} not reached")
@@ -177,6 +222,8 @@ class RunSummary:
             "settings": dict(self.settings),
             "notes": dict(self.notes),
             "verdict": self.verdict,
+            "verdict_glyph": VERDICT_GLYPHS[self.verdict],
+            "verdict_label": VERDICT_LABELS[self.verdict],
             "status_line": self.status_line(),
             "non_default": list(self.settings.get("non_default") or []),
         }
@@ -345,6 +392,12 @@ class RunRecorder:
         self.stopped = False
         self.failures: list[dict] = []
         self.output_skips: dict = {}
+        #: Computed results the save dropped, grouped by (variable, reason):
+        #: [{variable, reason, count, locations}] (``save_skipped``).
+        self.save_skips: list[dict] = []
+        #: Every not-saved location, (variable, location, reason): the
+        #: per-location ``_run_outcome`` rows (``outcomes.record_not_saved``).
+        self.not_saved_locations: list[tuple[str, dict, str]] = []
         self.outcomes = OutcomeCollector()
         #: Anomaly findings over the saved records (scidb.provenance.findings).
         self.findings: list = []
@@ -392,6 +445,19 @@ class RunRecorder:
         if run_id:
             self.saved_run_id = run_id
         self.saved_records += int(n_records or 0)
+
+    def save_skipped(self, variable: str, location: dict, reason: str) -> None:
+        """One computed result the save did not store (``save_batch(skipped=)``),
+        and why. Grouped by variable and reason for the notes (the first
+        locations kept); every location is kept for its outcome row."""
+        self.not_saved_locations.append((variable, dict(location), reason))
+        for g in self.save_skips:
+            if g["variable"] == variable and g["reason"] == reason:
+                g["count"] += 1
+                if len(g["locations"]) < _MAX_SKIP_LOCATIONS:
+                    g["locations"].append(dict(location))
+                return
+        self.save_skips.append({"variable": variable, "reason": reason, "count": 1, "locations": [dict(location)]})
 
     def add_findings(self, findings: list) -> None:
         """The save's anomaly findings, written with the run's id."""
@@ -457,7 +523,7 @@ class RunRecorder:
             self.language,
             json.dumps(self.settings, default=_json_default),
             json.dumps(
-                {"failures": self.failures, "output_skips": self.output_skips},
+                {"failures": self.failures, "output_skips": self.output_skips, "save_skips": self.save_skips},
                 default=_json_default,
             ),
         ]
@@ -477,6 +543,16 @@ class RunRecorder:
                     f"[outcomes] {fn}: could not store {len(self.outcomes.events)} "
                     f"location outcome(s): {type(e).__name__}: {e}"
                 )
+        if self.not_saved_locations:
+            try:
+                from scidb.provenance.outcomes import record_not_saved
+
+                n_outcomes += record_not_saved(db, fn, self.not_saved_locations, run_id=run_id)
+            except Exception as e:  # never fail a run over its explanation
+                Log.warn(
+                    f"[outcomes] {fn}: could not store {len(self.not_saved_locations)} "
+                    f"not-saved location(s): {type(e).__name__}: {e}"
+                )
         n_findings = 0
         if self.findings:
             try:
@@ -493,8 +569,14 @@ class RunRecorder:
             f"total={row[6]} computed={c['completed']} up_to_date={up_to_date} "
             f"failed={failed} no_data={c['no_data']} saved_records={self.saved_records} "
             f"outcomes={n_outcomes} had_run_row={self.saved_run_id is not None} "
+            f"not_saved={sum(g['count'] for g in self.save_skips)} "
             f"duration_ms={duration_ms} wrote in {(time.perf_counter() - t0) * 1000:.1f} ms"
         )
+        for g in self.save_skips:
+            Log.info(
+                f"[run_summary] run={run_id} {g['variable']}: {g['count']} computed result(s) "
+                f"not saved: {g['reason']}"
+            )
         if progress_fn is not None:
             try:
                 progress_fn({

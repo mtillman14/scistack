@@ -40,6 +40,7 @@ class BatchSaveMixin:
         variable_class: type[BaseVariable],
         data_items: list[tuple[Any, dict]],
         profile: bool = False,
+        skipped: "dict[int, str] | None" = None,
     ) -> list[str]:
         """
         Bulk-save a list of (data_value, metadata_dict) pairs for a single variable type.
@@ -59,6 +60,9 @@ class BatchSaveMixin:
             variable_class: The BaseVariable subclass to save as
             data_items: List of (data_value, flat_metadata_dict) tuples
             profile: If True, print phase-by-phase timing summary
+            skipped: if given, filled with ``{slot: reason}`` for every item
+                that was not stored (``missing keys ['Fz']``, ...), so a
+                caller can report it (``for_each`` puts it in the run report).
 
         Returns:
             List of record_ids for each saved item (in input order), None in
@@ -68,10 +72,16 @@ class BatchSaveMixin:
             return []
         rows = self._plan_batch_rows(variable_class, data_items)
         if not rows.writable:
-            return rows.aligned_record_ids()
-        self.record_store.write_batch_rows(rows)
-        self._log_batch_timings(rows, profile)
-        return rows.aligned_record_ids()
+            out = rows.aligned_record_ids()
+        else:
+            self.record_store.write_batch_rows(rows)
+            self._log_batch_timings(rows, profile)
+            out = rows.aligned_record_ids()
+        if skipped is not None:
+            for i, rid in enumerate(out):
+                if rid is None:
+                    skipped[i] = rows.skip_reasons.get(i, "not stored (the batch had no usable columns)")
+        return out
 
     def _plan_batch_rows(
         self: "DatabaseManager",
@@ -241,6 +251,7 @@ class BatchSaveMixin:
             for _idx, (_dv, _fm) in enumerate(data_items):
                 if is_empty_table(_dv):
                     rows.skipped = True
+                    rows.skip_reasons[_idx] = "the table is empty (no rows)"
                     _meta_str = (
                         ", ".join(
                             f"{k}={v}" for k, v in _fm.items() if not str(k).startswith("__")
@@ -274,6 +285,7 @@ class BatchSaveMixin:
                 rows.valid_orig_idx.append(_idx)
                 continue
             rows.skipped = True
+            rows.skip_reasons[_idx] = _reason
             _meta_str = (
                 ", ".join(f"{k}={v}" for k, v in _fm.items() if not str(k).startswith("__"))
                 or f"item #{_idx}"

@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  STATUS_ICON,
-  STATUS_ORDER,
   attentionOf,
+  columnShapeText,
+  legendText,
+  shapeLines,
+  verdictTone,
   bytesText,
   durationText,
   locationsText,
@@ -106,6 +108,46 @@ test('formatting', () => {
   )
 })
 
-test('every row status has its own icon', () => {
-  assert.equal(new Set(STATUS_ORDER.map(s => STATUS_ICON[s])).size, STATUS_ORDER.length)
+test('the banner tone follows the run verdict', () => {
+  assert.equal(verdictTone('ok'), 'ok')
+  assert.equal(verdictTone('partial'), 'warn')
+  assert.equal(verdictTone('stopped'), 'warn')
+  assert.equal(verdictTone('failed'), 'bad')
+  assert.equal(verdictTone('cancelled'), 'bad')
+  assert.equal(verdictTone('nothing_ran'), 'neutral')
+})
+
+test('the banner legend lists every verdict from the wire', () => {
+  const text = legendText([
+    { verdict: 'ok', glyph: '✓', label: 'Succeeded', meaning: 'All good.' },
+    { verdict: 'failed', glyph: '✗', label: 'Failed', meaning: 'Nothing computed.' },
+  ])
+  assert.equal(text, '✓  Succeeded: All good.\n✗  Failed: Nothing computed.')
+  assert.equal(legendText(undefined), '')
+})
+
+const cells = (min: number | null, max: number | null) => ({
+  cells: 3, nan_elements: 0, problems: 0, min_length: min, max_length: max, description: '',
+})
+
+test('a column\'s shapes in a few words', () => {
+  assert.equal(columnShapeText({ dtypes: [], shapes: [{ shape: '3×1200', count: 4 }], distinct_shapes: 1, cells: cells(null, null) }), 'all 3×1200')
+  assert.equal(
+    columnShapeText({ dtypes: [], shapes: [{ shape: '900', count: 2 }, { shape: '1200', count: 1 }], distinct_shapes: 2, cells: cells(900, 1200) }),
+    'lengths 900–1,200',
+  )
+  assert.equal(
+    columnShapeText({ dtypes: [], shapes: [{ shape: '9×2', count: 2 }, { shape: '9×5', count: 1 }], distinct_shapes: 2, cells: cells(null, null) }),
+    '9×2 ×2, 9×5 ×1',
+  )
+})
+
+test('a dict output groups fields with the same shape', () => {
+  const vec = { dtypes: [], shapes: [{ shape: '900', count: 1 }, { shape: '1200', count: 1 }], distinct_shapes: 2, cells: cells(900, 1200) }
+  const lines = shapeLines({
+    role: 'output', records: 2, records_with_data: 2, nbytes: null,
+    columns: { Fx: vec, Fy: vec, name: { dtypes: [], shapes: [{ shape: 'text (3 chars)', count: 2 }], distinct_shapes: 1, cells: cells(null, null) } },
+  })
+  assert.deepEqual(lines, ['Fx, Fy: lengths 900–1,200', 'name: all text (3 chars)'])
+  assert.deepEqual(shapeLines(undefined), [])
 })

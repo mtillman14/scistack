@@ -41,13 +41,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import timezone
 from typing import TYPE_CHECKING, Any
 
 from scidb.model.exceptions import NotFoundError
 from scidb.model.log import Log
 from scidb.provenance import query as provenance_query
-from scidb.provenance.run_summary import RunSummary, run_summaries, run_summary
+from scidb.provenance.run_summary import RunSummary, run_summaries, run_summary, verdict_legend
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -73,6 +72,19 @@ DEFAULT_ROW_LIMIT = 2000
 _VARIANT_RECORD_CAP = 20_000
 #: Distinct variants / shapes listed per variable.
 _LIST_MAX = 6
+
+#: The kinds of a function argument, as the report's Inputs list them.
+INPUT_VARIABLE = "variable"
+INPUT_PARAMETER = "parameter"
+INPUT_CONSTANT = "constant"
+INPUT_PATH = "path_input"
+INPUT_KINDS = (INPUT_VARIABLE, INPUT_PARAMETER, INPUT_CONSTANT, INPUT_PATH)
+INPUT_KIND_LABELS = {
+    INPUT_VARIABLE: "Variable",
+    INPUT_PARAMETER: "Parameter",
+    INPUT_CONSTANT: "Constant",
+    INPUT_PATH: "Path input",
+}
 
 
 @dataclass
@@ -103,9 +115,16 @@ class RunReport:
     #: ([label]), ``constants`` ({param: [value text]}), ``path_inputs``,
     #: ``selectors``, plus the summary's non-identity settings.
     settings: dict
-    #: [{param, variable, records, locations, through_glue, variants}]
+    #: Every argument of the function, one row per parameter:
+    #: ``{param, kind}`` with ``kind`` one of :data:`INPUT_KINDS`; a variable
+    #: adds ``variable, records, locations, through_glue, variants,
+    #: selectors``; a parameter / constant / path input adds ``name`` (its
+    #: declared name, if any) and ``values`` (as text).
     inputs: list[dict]
-    #: [{variable, records, locations, new_records, resaved_records}]
+    #: [{variable, records, locations, new_records, resaved_records,
+    #: data_kind, variants}]; ``variants`` are the variant cards holding this
+    #: run's records ({card_id, ordinal, selection, distinguishing,
+    #: is_default, records}).
     outputs: list[dict]
     #: Exclusions in force when the run started ([Override.to_dict()]).
     exclusions: list[dict]
@@ -116,16 +135,17 @@ class RunReport:
     #: "Did it work?": ``scidb.provenance.status.run_verdict``'s dict, or
     #: None when it could not be computed (a note says why).
     verdict: dict | None = None
-    #: "What's new?": ``scidb.provenance.whats_new`` per output variable.
-    whats_new: list[dict] = field(default_factory=list)
+    #: "Changed schema key combinations": ``scidb.provenance.combo_changes``.
+    combo_changes: dict | None = None
     #: "What looks odd?": the anomaly findings the run stored.
     findings: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "verdict": self.verdict,
-            "whats_new": list(self.whats_new),
+            "combo_changes": self.combo_changes,
             "findings": list(self.findings),
+            "verdict_legend": verdict_legend(),
             "summary": self.summary.to_dict(),
             "run": dict(self.run),
             "settings": self.settings,
@@ -285,18 +305,6 @@ def _source_rid(var_input: dict) -> str:
     return var_input.get("glue_source_record_id") or var_input["record_id"]
 
 
-def _override_time_utc(at: Any) -> Any:
-    """An exclusion's ``changed_at`` as naive UTC, the clock ``_run_summary``
-    uses. ``exclusions._insert_row`` binds an AWARE datetime to a TIMESTAMP
-    column, which DuckDB stores as the session's LOCAL wall time, so the
-    value read back is naive local time (found 2026-11-15: an exclusion made
-    after a run read as older than it, west of UTC). ``astimezone`` on a
-    naive datetime assumes the system zone, DuckDB's default session zone."""
-    if not hasattr(at, "astimezone"):
-        return at
-    return at.astimezone(timezone.utc).replace(tzinfo=None)
-
-
 def _require_summary(db: "DatabaseManager", run_id: str) -> RunSummary:
     summary = run_summary(db._duck, run_id)
     if summary is None:
@@ -334,7 +342,7 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
 
     settings = _settings(duck, summary, graph)
     inputs = _input_cards(duck, graph)
-    outputs = _output_cards(summary, graph)
+    outputs = _output_cards(db, summary, graph)
     exclusions = _exclusions_in_force(db, summary)
     marks = _marks(db, summary)
     t_cards = time.perf_counter()
@@ -352,7 +360,8 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
             f"computed them and are not listed here."
         )
     attention = _summary_attention(db, summary, graph, outputs)
-    verdict, whats_new, findings = _did_it_work(db, summary, notes)
+    scope = sorted({i["variable"] for i in inputs if i["kind"] == INPUT_VARIABLE})
+    verdict, changes, findings = _did_it_work(db, summary, notes, scope)
     t_verdict = time.perf_counter()
     report = RunReport(
         summary=summary,
@@ -365,7 +374,7 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
         attention=attention,
         notes=notes,
         verdict=verdict,
-        whats_new=whats_new,
+        combo_changes=changes,
         findings=findings,
     )
     Log.info(
@@ -384,13 +393,14 @@ def _text(value: Any) -> Any:
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-def _did_it_work(db: "DatabaseManager", summary: RunSummary, notes: list[str]):
-    """The report's first three sections: the verdict (``status.run_verdict``),
-    what's new (``whats_new``) and the findings. A section that cannot be
-    computed becomes a note, never a refused report."""
+def _did_it_work(db: "DatabaseManager", summary: RunSummary, notes: list[str], scope: list[str]):
+    """The report's first three sections: the verdict's reasons
+    (``status.run_verdict``), the changed combinations (``combo_changes``,
+    with the step's input variables as exclusion scopes) and the findings. A
+    section that cannot be computed becomes a note, never a refused report."""
+    from scidb.provenance.combo_changes import combo_changes
     from scidb.provenance.findings import findings_of_run
     from scidb.provenance.status import run_verdict
-    from scidb.provenance.whats_new import whats_new
 
     verdict = None
     try:
@@ -398,17 +408,18 @@ def _did_it_work(db: "DatabaseManager", summary: RunSummary, notes: list[str]):
     except Exception as e:
         Log.warn(f"[run_report] run={summary.run_id}: verdict not computed: {type(e).__name__}: {e}")
         notes.append(f"The verdict could not be computed: {type(e).__name__}: {e}")
-    news: list[dict] = []
+    changes = None
     try:
-        news = [n.to_dict() for n in whats_new(db, summary)]
+        changes = combo_changes(db, summary, scope).to_dict()
     except Exception as e:
-        Log.warn(f"[run_report] run={summary.run_id}: what's new not computed: {type(e).__name__}: {e}")
+        Log.warn(f"[run_report] run={summary.run_id}: changed combinations not computed: {type(e).__name__}: {e}")
+        notes.append(f"The changed combinations could not be computed: {type(e).__name__}: {e}")
     try:
         found = findings_of_run(db, summary.run_id)
     except Exception as e:
         Log.warn(f"[run_report] run={summary.run_id}: findings not read: {type(e).__name__}: {e}")
         found = []
-    return verdict, news, found
+    return verdict, changes, found
 
 
 def _settings(duck, summary: RunSummary, graph: _RunGraph) -> dict:
@@ -459,13 +470,34 @@ def _add_distinct(target: dict[str, list[str]], key: str, value: str) -> None:
 
 
 def _input_cards(duck, graph: _RunGraph) -> list[dict]:
+    """One row per argument of the function, every kind (variables first,
+    then parameters / constants, then path inputs; each by name)."""
     by_param: dict[str, dict] = {}
+    others: dict[str, dict] = {}
+    selectors: dict[str, list[str]] = {}
     for e in graph.edges.values():
+        declared = e.get("declared_names") or {}
+        for param, value in (e.get("constants") or {}).items():
+            row = others.setdefault(param, {
+                "param": param,
+                "kind": INPUT_PARAMETER if declared.get(param) else INPUT_CONSTANT,
+                "name": declared.get(param),
+                "values": [],
+            })
+            _add_distinct(row, "values", repr(value))
+        for param, spec in (e.get("path_inputs") or {}).items():
+            row = others.setdefault(param, {
+                "param": param, "kind": INPUT_PATH, "name": declared.get(param), "values": [],
+            })
+            _add_distinct(row, "values", str(spec))
+        for param, sel in (e.get("selectors") or {}).items():
+            _add_distinct(selectors, param, str(sel))
         for v in e["var_inputs"]:
             card = by_param.setdefault(
                 v["param_name"],
                 {
                     "param": v["param_name"],
+                    "kind": INPUT_VARIABLE,
                     "variable": v["variable_type"],
                     "through_glue": bool(v.get("glue_chain")),
                     "_rids": set(),
@@ -485,7 +517,15 @@ def _input_cards(duck, graph: _RunGraph) -> list[dict]:
         card["variants"] = (
             _variants(duck, edge_rids) if n_all <= _VARIANT_RECORD_CAP else None
         )
+        card["selectors"] = selectors.get(param, [])
         cards.append(card)
+    order = {INPUT_PARAMETER: 0, INPUT_CONSTANT: 0, INPUT_PATH: 1}
+    for param in sorted(others, key=lambda p: (order[others[p]["kind"]], p)):
+        if param not in by_param:
+            cards.append(others[param])
+    for c in cards:
+        c["kind_label"] = INPUT_KIND_LABELS[c["kind"]]
+    Log.debug(f"[run_report] inputs: {[(c['param'], c['kind']) for c in cards]}")
     return cards
 
 
@@ -510,7 +550,7 @@ def _loc_key(location: dict) -> tuple:
     return tuple(sorted(location.items()))
 
 
-def _output_cards(summary: RunSummary, graph: _RunGraph) -> list[dict]:
+def _output_cards(db: "DatabaseManager", summary: RunSummary, graph: _RunGraph) -> list[dict]:
     by_type: dict[str, set] = {}
     for outs in graph.outputs.values():
         for out_type, rid in outs:
@@ -529,8 +569,57 @@ def _output_cards(summary: RunSummary, graph: _RunGraph) -> list[dict]:
             # content, same lineage) saved again.
             "new_records": new,
             "resaved_records": len(rids) - new,
+            "data_kind": _data_kind(db, name),
+            "variants": _run_variants(db, name, rids),
         })
     return cards
+
+
+def _data_kind(db: "DatabaseManager", name: str) -> dict:
+    """What the output's data is (``sciduckdb.describe_data_kind``)."""
+    from sciduckdb import describe_data_kind
+
+    try:
+        store = db.record_store
+        return describe_data_kind(store.dtype_meta(name), store.stored_column_types(name))
+    except Exception as e:  # a report is never refused over a description
+        Log.debug(f"[run_report] data kind of {name} not read: {type(e).__name__}: {e}")
+        return {"summary": "unknown", "columns": []}
+
+
+def _run_variants(db: "DatabaseManager", name: str, rids: set) -> list[dict]:
+    """The variant cards (V-numbers) that hold this run's records of *name*,
+    oldest V first. The light card build (``detail=False``): the same
+    grouping and numbering as the Variants popup and the canvas."""
+    if not rids:
+        return []
+    from scidb.inspect.variant_cards import build_variant_cards, card_label
+
+    t0 = time.perf_counter()
+    try:
+        cards = build_variant_cards(db, name, include_runs=False, detail=False).cards
+    except Exception as e:  # no cards (raw / unreadable): say nothing rather than fail
+        Log.debug(f"[run_report] variants of {name} not built: {type(e).__name__}: {e}")
+        return []
+    out = []
+    for c in cards:
+        n = len(rids & set(c.record_ids))
+        if n:
+            out.append({
+                "card_id": c.card_id,
+                "ordinal": c.ordinal,
+                "label": card_label(c),
+                "selection": c.selection,
+                "distinguishing": dict(c.distinguishing),
+                "is_default": c.is_default,
+                "records": n,
+            })
+    out.sort(key=lambda v: v["ordinal"])
+    Log.debug(
+        f"[run_report] {name}: run's {len(rids)} record(s) in "
+        f"{['V' + str(v['ordinal']) for v in out]} ({(time.perf_counter() - t0) * 1000:.1f} ms)"
+    )
+    return out
 
 
 def _exclusions_in_force(db: "DatabaseManager", summary: RunSummary) -> list[dict]:
@@ -539,12 +628,12 @@ def _exclusions_in_force(db: "DatabaseManager", summary: RunSummary) -> list[dic
     Log.debug(
         f"[run_report] exclusions as of {summary.started_at} UTC for run={summary.run_id}"
     )
-    from scidb.store.exclusions import override_history
+    from scidb.store.exclusions import changed_at_utc, override_history
 
     start = summary.started_at
     current: dict[tuple, Any] = {}
     for o in override_history(db):
-        at = _override_time_utc(o.changed_at)
+        at = changed_at_utc(o.changed_at)
         if at is not None and start is not None and at > start:
             continue
         current[_loc_key(o.keys)] = o  # oldest first, so the newest wins
@@ -596,6 +685,18 @@ def _summary_attention(
                 f"{name} was not written at {n} combination{'' if n == 1 else 's'}: {detail}",
                 variable=name,
             ))
+    for g in s.notes.get("save_skips") or []:
+        n = int(g.get("count") or 0)
+        where = "; ".join(
+            ", ".join(f"{k}={v}" for k, v in loc.items()) for loc in (g.get("locations") or [])[:3]
+        )
+        more = "; …" if n > 3 else ""
+        out.append(Attention(
+            PROBLEM, "not_saved",
+            f"{g.get('variable')} was computed but NOT saved at {n} "
+            f"location{'' if n == 1 else 's'} ({where}{more}): {g.get('reason')}",
+            variable=g.get("variable"),
+        ))
     if s.settings.get("save") is False:
         out.append(Attention(NOTE, "draft", "This was a draft run (save=False): nothing was stored."))
     elif s.computed and not s.saved_records:
@@ -703,6 +804,8 @@ def run_report_data(
     status_counts = {k: 0 for k in STATUS_LABELS}
     for row in rows:
         status_counts[row["status"]] += 1
+    for name, profile in variables.items():
+        profile["data_kind"] = _data_kind(db, name)
     attention = _data_attention(variables, rows)
     if status is not None:
         rows = [r for r in rows if r["status"] == status]
@@ -744,13 +847,24 @@ def _variable_profile(role: str, records: list, n_wanted: int) -> dict:
             entry["_shapes"][shape_text] = entry["_shapes"].get(shape_text, 0) + 1
             if shape is not None and shape.kind != "blank":
                 entry["_dtypes"][shape.dtype] = entry["_dtypes"].get(shape.dtype, 0) + 1
+    from scidb.provenance.findings import comparable_shape
+
     out_columns = {}
     for col, entry in columns.items():
         shapes = sorted(entry["_shapes"].items(), key=lambda kv: (-kv[1], kv[0]))
+        # The part of the shapes the data kind fixes (findings.comparable_shape).
+        fixed: dict[tuple, int] = {}
+        for shape_text, n in shapes:
+            key = comparable_shape(shape_text)
+            if key is not None:
+                fixed[key] = fixed.get(key, 0) + n
+        ordered_fixed = sorted(fixed.items(), key=lambda kv: (-kv[1], kv[0]))
         out_columns[col] = {
             "dtypes": [d for d, _n in sorted(entry["_dtypes"].items(), key=lambda kv: -kv[1])],
             "shapes": [{"shape": s, "count": n} for s, n in shapes[:_LIST_MAX]],
             "distinct_shapes": len(shapes),
+            "fixed_shapes": [{"shape": words, "count": n} for (_k, words), n in ordered_fixed[:_LIST_MAX]],
+            "distinct_fixed_shapes": len(ordered_fixed),
             "cells": entry["_stats"].to_dict(),
         }
     return {
@@ -874,30 +988,57 @@ def _outcome_rows(db: "DatabaseManager", summary: RunSummary, schema_keys: list[
     return out
 
 
+def _is_dict_kind(profile: dict) -> bool:
+    summary = (profile.get("data_kind") or {}).get("summary", "")
+    return summary.startswith("dict") or summary.startswith("nested dict")
+
+
 def _data_attention(variables: dict, rows: list[dict]) -> list[Attention]:
+    """What looks odd in the run's records, judged by each variable's data
+    kind (user decision 2026-12-02): a shape is compared only in the part
+    its kind fixes (``findings.comparable_shape``: never a vector's length),
+    and a dict is odd when its field set differs between locations (a field
+    blank at some records, present at others)."""
+    from scicanonicalhash._cells import BLANK
+
     out: list[Attention] = []
     for name, profile in variables.items():
         is_output = profile["role"] in ("output", "both")
+        role = "Output" if is_output else "Input"
+        severity = PROBLEM if is_output else NOTE
+        is_dict = _is_dict_kind(profile)
+        n_records = profile.get("records_with_data") or 0
+        missing_fields = []
         for col, info in profile["columns"].items():
             label = name if len(profile["columns"]) == 1 else f"{name}.{col}"
             cells = info["cells"]
-            if cells["problems"] or cells["nan_elements"]:
+            blank = (cells.get("kinds") or {}).get(BLANK, 0)
+            if is_dict and 0 < blank:
+                missing_fields.append(f"{col} ({blank} of {n_records})")
+            other_problems = cells["problems"] - (blank if is_dict else 0)
+            if other_problems or cells["nan_elements"]:
                 out.append(Attention(
-                    PROBLEM if is_output else NOTE,
-                    "cells",
-                    f"{'Output' if is_output else 'Input'} {label}: {cells['description']}",
+                    severity, "cells", f"{role} {label}: {cells['description']}", variable=name,
+                ))
+            if info.get("distinct_fixed_shapes", 0) > 1:
+                shown = ", ".join(f"{s['shape']} ({s['count']})" for s in info["fixed_shapes"])
+                more = "…" if info["distinct_fixed_shapes"] > len(info["fixed_shapes"]) else ""
+                out.append(Attention(
+                    severity, "shapes",
+                    f"{role} {label} differs across its records: {shown}{more}",
                     variable=name,
                 ))
-            if info["distinct_shapes"] > 1:
-                shown = ", ".join(f"{s['shape']} ({s['count']})" for s in info["shapes"])
-                more = "…" if info["distinct_shapes"] > len(info["shapes"]) else ""
-                out.append(Attention(
-                    PROBLEM if is_output else NOTE,
-                    "shapes",
-                    f"{'Output' if is_output else 'Input'} {label} has "
-                    f"{info['distinct_shapes']} different shapes across its records: {shown}{more}",
-                    variable=name,
-                ))
+        if missing_fields:
+            out.append(Attention(
+                severity, "fields",
+                f"{role} {name} does not have the same fields at every location; missing: "
+                f"{', '.join(missing_fields[:_LIST_MAX])}{'…' if len(missing_fields) > _LIST_MAX else ''}",
+                variable=name,
+            ))
+        Log.debug(
+            f"[run_report] odd? {name}: kind={(profile.get('data_kind') or {}).get('summary')} "
+            f"dict={is_dict} missing_fields={len(missing_fields)}"
+        )
         if profile["records_with_data"] < profile["records"]:
             n = profile["records"] - profile["records_with_data"]
             out.append(Attention(

@@ -13,8 +13,10 @@ The kinds (thresholds are the constants below, in this one module):
 * **NaN introduced** — the output has NaN where no input record of that
   call had any (the input cells are read in one batched load per input
   variable, only for outputs that have NaN);
-* **shape mismatch** — an array output whose shape differs from the shape
-  most sibling locations have;
+* **shape mismatch** — an array output whose shape differs, *in the part
+  its kind fixes* (:func:`comparable_shape`, THE rule), from what most
+  sibling locations have: a vector's length never (lengths vary by design),
+  a 2D matrix's column count, an N-D array's whole shape;
 * **outlier** — a scalar output with ``|x − median| / MAD > OUTLIER_MAD``
   across sibling locations, only when there are at least ``OUTLIER_MIN_N``.
 
@@ -109,6 +111,40 @@ class Finding:
             "label": LABELS[self.kind],
             "text": self.text,
         }
+
+
+# ---------------------------------------------------------------------------
+# What about a shape must agree across locations (by data kind)
+# ---------------------------------------------------------------------------
+
+
+def comparable_shape(shape_text: str | None) -> tuple[str, str] | None:
+    """The part of a shape that should be the same at every location, by
+    data kind, as ``(key, words)``; None when nothing about it should
+    (user decision 2026-12-02). THE rule, for the run-time check
+    (:func:`_sibling_findings`) and the run report (``run_report``).
+
+    *shape_text* is ``scidb.inspect.cells.ValueShape.shape_text``:
+
+    * scalar, text, blank, a dict, a table's ``N rows``: None (a scalar is
+      checked for outliers instead; a dict's fields one by one);
+    * vector (``1200``, or ``1×1200`` / ``1200×1`` from MATLAB): None, a
+      length varies by design (trials of different durations);
+    * 2D matrix (``900×3``): its column count (rows vary like a vector);
+    * N-D array (``2×3×4``): the whole shape.
+    """
+    if not shape_text or "×" not in shape_text and not shape_text.isdigit():
+        return None
+    dims = shape_text.split("×")
+    if not all(d.isdigit() for d in dims):
+        return None
+    if len(dims) == 1:
+        return None
+    if len(dims) == 2:
+        if "1" in dims:
+            return None  # a row or column vector
+        return (f"cols={dims[1]}", f"{dims[1]} columns")
+    return (shape_text, shape_text)
 
 
 # ---------------------------------------------------------------------------
@@ -322,20 +358,27 @@ def _sibling_findings(db, variable: str, items: list[SavedOutput], summaries: di
     )
     out: list[Finding] = []
     if wants_shapes:
-        shapes = [summ[3] for _s, summ in mine if summ[3] is not None] + [
-            sh for sh, _v in others if sh is not None
+        # Only the part of each shape its kind fixes is compared (comparable_shape).
+        keyed = [comparable_shape(summ[3]) for _s, summ in mine] + [
+            comparable_shape(sh) for sh, _v in others
         ]
+        shapes = [k for k in keyed if k is not None]
+        Log.debug(
+            f"[findings] {variable}: {len(shapes)} of {len(keyed)} shape(s) comparable "
+            f"by kind (vectors, scalars, text and dicts are not compared)"
+        )
         if len(shapes) >= SHAPE_MIN_N:
             from collections import Counter
 
-            common, n_common = Counter(shapes).most_common(1)[0]
+            (common, words), n_common = Counter(shapes).most_common(1)[0]
             if n_common / len(shapes) >= SHAPE_MAJORITY:
                 for s, summ in mine:
-                    if summ[3] is not None and summ[3] != common:
+                    mine_key = comparable_shape(summ[3])
+                    if mine_key is not None and mine_key[0] != common:
                         out.append(Finding(
                             variable, s.record_id, s.location, SHAPE_MISMATCH,
                             f"{variable} is {summ[3]} here; {n_common} of {len(shapes)} "
-                            f"locations are {common}",
+                            f"locations have {words}",
                         ))
     if wants_scalars:
         values = [summ[4] for _s, summ in mine if summ[4] is not None] + [

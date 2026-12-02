@@ -462,26 +462,58 @@ class TestOutdatedFlag:
         assert cand["warn"] and not cand["ticked"], "the only variant is the default: say so"
 
 
-class TestWhatsNew:
-    def test_new_locations_are_announced_once_and_compactly(self, db):
+class TestComboChanges:
+    """The run report's "Changed schema key combinations"
+    (scidb.provenance.combo_changes): each run against the previous one."""
+
+    def _latest(self, db, fn="ps_mean"):
         from scidb.provenance.run_summary import run_summaries
-        from scidb.provenance.whats_new import whats_new
+
+        return run_summaries(db._duck, fn, limit=1)[0]
+
+    def test_new_data_is_added_compactly_then_nothing_changes(self, db):
+        from scidb.provenance.combo_changes import NEW_DATA, combo_changes
 
         for t in range(1, 11):
             PsRaw.save(float(t), subject="1", trial=str(t))
         for_each(ps_mean, {"signal": PsRaw}, [PsOut], subject=[], trial=[])
+        first = combo_changes(db, self._latest(db))
+        assert first.compared_to is None, "the first run is compared with nothing"
         for t in range(11, 21):
             PsRaw.save(float(t), subject="1", trial=str(t))
         for_each(ps_mean, {"signal": PsRaw}, [PsOut], subject=[], trial=[])
-        latest = run_summaries(db._duck, "ps_mean", limit=1)[0]
-        (news,) = whats_new(db, latest)
-        assert news.headline() == "PsOut: 10 new locations — subject=1, trial=11–20"
-        assert news.locations_before == 10 and news.locations_after == 20
-        assert "subject 1: 10 → 20 trials" in news.changes
+        (v,) = combo_changes(db, self._latest(db)).variables
+        assert v.before == 10 and v.after == 20
+        (added,) = v.added
+        assert added.reason == NEW_DATA and len(added.locations) == 10
+        assert added.compact == ["subject=1, trial=11–20"]
+        assert v.removed == []
 
         for_each(ps_mean, {"signal": PsRaw}, [PsOut], subject=[], trial=[])
-        again = run_summaries(db._duck, "ps_mean", limit=1)[0]
-        assert [n.new_locations for n in whats_new(db, again)] == [[]]
+        (v,) = combo_changes(db, self._latest(db)).variables
+        assert v.added == [] and v.removed == []
+        assert v.headline() == "PsOut: no change (20 locations)"
+
+    def test_an_exclusion_removes_and_lifting_it_adds_back(self, db):
+        from scidb.provenance.combo_changes import EXCLUDED, INCLUDED_AGAIN, combo_changes
+        from scidb.store.exclusions import exclude_schema, include_schema
+
+        _seed(subjects=("S01", "S02"), trials=("t1",))
+        _run(fn=ps_mean, outputs=(PsOut,))
+        exclude_schema("subject withdrew", subject="S02")
+        _run(fn=ps_mean, outputs=(PsOut,))
+        (v,) = combo_changes(db, self._latest(db)).variables
+        (removed,) = v.removed
+        assert removed.reason == EXCLUDED and "subject withdrew" in removed.label
+        assert removed.locations == [{"subject": "S02", "trial": "t1"}]
+        assert v.added == []
+
+        include_schema("back in", subject="S02")
+        _run(fn=ps_mean, outputs=(PsOut,))
+        (v,) = combo_changes(db, self._latest(db)).variables
+        (added,) = v.added
+        assert added.reason == INCLUDED_AGAIN
+        assert added.locations == [{"subject": "S02", "trial": "t1"}]
 
     def test_run_report_leads_with_the_verdict(self, db):
         from scidb.provenance.run_report import run_report
@@ -491,9 +523,11 @@ class TestWhatsNew:
         _run()
         s = run_summaries(db._duck, "ps_scale", limit=1)[0]
         d = run_report(db, s.run_id).to_dict()
-        assert list(d)[:3] == ["verdict", "whats_new", "findings"]
+        assert list(d)[:3] == ["verdict", "combo_changes", "findings"]
         assert d["verdict"]["word"] == st.SUCCEEDED
-        assert d["whats_new"][0]["new_count"] == 2
+        assert d["combo_changes"]["variables"][0]["added"][0]["count"] == 2
+        assert [e["verdict"] for e in d["verdict_legend"]][0] == "ok"
+        assert d["summary"]["verdict_glyph"] == "✓"
 
 
 # ---------------------------------------------------------------------------
@@ -590,3 +624,42 @@ class TestStatusCli:
 
         assert main(["--db", path, "status", "ps_scale"]) == 0
         assert capsys.readouterr().out.startswith("ps_scale: ")
+
+
+def ps_gain(signal, k):
+    return signal * k
+
+
+class TestDataViewVariants:
+    """The data view focused on one variable is variant-aware
+    (scidb.provenance.data_view._variant_choice; user decision 2026-12-02)."""
+
+    def test_choices_pooled_by_default_with_two_current_variants_and_one_on_request(self, db):
+        from scidb.provenance.data_view import data_view
+
+        _seed(subjects=("S01",), trials=("t1", "t2"))
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=[], trial=[])
+        for_each(ps_gain, {"signal": PsRaw, "k": 3.0}, [PsFilt], subject=[], trial=["t1"])
+        view = data_view(db, ["PsFilt"])
+        v = view["variant"]
+        assert [c["ordinal"] for c in v["choices"]] == [1, 2]
+        assert all(c["label"].startswith(f"V{c['ordinal']}") for c in v["choices"])
+        assert v["selected"] is None, "two current variants (no pin): pooled"
+
+        v2 = v["choices"][1]
+        focused = data_view(db, ["PsFilt"], variants={"PsFilt": v2["selection"]})
+        assert focused["variant"]["selected_card_id"] == v2["card_id"]
+        (col,) = focused["columns"]
+        present = {k for k, c in col["cells"].items() if c["state"] == st.PRESENT}
+        assert present == {"subject=S01|trial=t1"}, "V2 (k=3) was only run at t1"
+        assert focused["variant"]["run"]["function_name"] == "ps_gain"
+
+        pooled = data_view(db, ["PsFilt"], variants={"PsFilt": {}})
+        assert pooled["variant"]["selected"] is None
+
+    def test_full_view_has_no_variant_picker(self, db):
+        from scidb.provenance.data_view import data_view
+
+        _seed(subjects=("S01",), trials=("t1",))
+        _run()
+        assert data_view(db)["variant"] is None

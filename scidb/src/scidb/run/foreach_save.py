@@ -634,12 +634,23 @@ def _save_one_batch(
 
     save_t0 = time.perf_counter()
     out_cls = _output_class(output_obj)
-    record_ids = db.save_batch(out_cls, pairs, profile=False)
+    skipped: dict[int, str] = {}
+    record_ids = db.save_batch(out_cls, pairs, profile=False, skipped=skipped)
     save_elapsed = time.perf_counter() - save_t0
     # save_batch returns None in the slot of any record it skipped
     # (schema-incompatible); count only the records actually persisted.
     n_saved = sum(1 for r in record_ids if isinstance(r, str))
     report.total_saved += n_saved
+    # A computed result the save dropped is the run's business, not only the
+    # log's: the run report lists it as odd and the run reads "Partly failed".
+    if skipped and state.run_recorder is not None:
+        for idx, reason in sorted(skipped.items()):
+            meta = items[idx].metadata
+            state.run_recorder.save_skipped(
+                out_cls.__name__,
+                {k: str(v) for k, v in meta.items() if k in plan.schema_keys and v is not None},
+                reason,
+            )
     if len(items) - n_saved:
         Log.warn(
             f"[batch_save] {label}: {len(items) - n_saved} of "

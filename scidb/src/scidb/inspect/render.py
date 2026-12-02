@@ -1622,9 +1622,11 @@ def render_run_report(report, data=None, limit: int = 200) -> str:
 
     profiles = data.variables if data is not None else {}
     lines += ["", "Inputs"]
-    if not report.inputs:
+    # Constants, Parameters and path inputs are listed under the settings above.
+    var_inputs = [c for c in report.inputs if c.get("kind", "variable") == "variable"]
+    if not var_inputs:
         lines.append("  (no variable inputs recorded)")
-    for card in report.inputs:
+    for card in var_inputs:
         glue = ", through glue" if card["through_glue"] else ""
         lines.append(
             f"  {card['param']} <- {card['variable']}: {card['records']} record(s) at "

@@ -57,6 +57,9 @@ class BatchRows:
     #: The caller's index of each item that passed validation.
     valid_orig_idx: "list[int]" = field(default_factory=list)
     skipped: bool = False
+    #: Why each skipped item was not stored, by its slot in the caller's list
+    #: (``_validate_batch_items`` writes it; ``save_batch(skipped=)`` hands it out).
+    skip_reasons: "dict[int, str]" = field(default_factory=dict)
     #: (schema level, key values) -> schema id
     schema_ids: dict = field(default_factory=dict)
     unique_schemas: int = 0

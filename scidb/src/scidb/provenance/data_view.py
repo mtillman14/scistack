@@ -1,24 +1,25 @@
-"""The data view: what data do I have, and where did my subjects go? (GitHub #28)
+"""The data view: what data do I have? (GitHub #28)
 
-The schema location picker in status mode shows one narrow column per
-variable, in pipeline order, after an "any data" column. This module is what
-it reads; it computes nothing of its own:
+One row per location, one narrow column per variable in pipeline order.
+This module is what the GUI reads; it computes nothing of its own:
 
 * each column is ``scidb.provenance.status.location_status`` (the one owner
   of per-location state), keyed by :func:`location_key`;
-* "any data" is the inventory's present set (``scidb.provenance.inventory``);
-* the footer is each column's counts, and the **drop-off** from column to
-  column at the first schema key (``40 → 38 → 31`` subjects), each loss with
-  the state that explains it there.
+* the rows are :func:`_row_locations` (the one owner of which locations the
+  view lists): every saved location when showing every variable, else only
+  the locations the shown columns have cells at;
+* each column's footer is ``present/expected``: expected is the step's
+  planned locations (``status.planned_locations``) minus excluded ones.
 
 It replaces Inventory, Coverage, View Schema Locations and Expected
 locations in the GUI (those stay in scidb and the CLI: hidden, not deleted).
+The "where did my subjects go?" drop-off was removed 2026-12-02: the state
+filters and the footers answer it.
 """
 
 from __future__ import annotations
 
 import time
-from collections import Counter
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
@@ -26,9 +27,6 @@ from scidb.provenance import status as st
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
-
-#: Lost values listed per drop-off step.
-LOSS_LIST_MAX = 50
 
 
 def location_key(location: dict, keys: list[str]) -> str:
@@ -44,10 +42,16 @@ def data_view(
     fn_registry: dict | None = None,
     variants: dict | None = None,
 ) -> dict:
-    """Every column of the data view, its footer and the drop-off.
+    """Every column of the data view, its footer and the rows' locations.
 
     *variables*: names or classes (default: every variable, pipeline order).
-    *variants*: ``{variable: branch_params_filter}``, a column's chosen variant.
+    *variants*: ``{variable: selection}``, a column's chosen variant (a
+    variant card's ``selection``; ``{}`` = every variant pooled).
+
+    Focused on ONE variable, the reply's ``variant`` holds its variant
+    choices and the one shown (:func:`_variant_choice`): the one asked for,
+    else the current variant when there is exactly one (user decision
+    2026-12-02), else every variant pooled.
     """
     from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
 
@@ -58,6 +62,11 @@ def data_view(
     if variables is not None:
         wanted = [getattr(v, "__name__", v) for v in variables]
         order = [v for v in order if v in wanted] + [v for v in wanted if v not in order]
+    variants = dict(variants or {})
+    variant = None
+    if variables is not None and len(order) == 1:
+        variant = _variant_choice(db, order[0], variants)
+        variants[order[0]] = variant["selected"] or {}
     columns = []
     timings: dict[str, float] = {}
     for name in order:
@@ -69,12 +78,12 @@ def data_view(
             columns.append({"variable": name, "error": f"{type(e).__name__}: {e}"})
             continue
         timings[name] = time.perf_counter() - t1
-        columns.append(_column(vs))
-    any_data = _any_data(db, schema_keys)
-    dropoff = _dropoff(columns, schema_keys)
+        columns.append({**_column(vs), "data_kind": _data_kind(db, name)})
+    focused = variables is not None
+    locations = _row_locations(db, schema_keys, columns if focused else None)
     Log.info(
-        f"[data_view] {len(columns)} column(s), {len(any_data)} location(s) with any data, "
-        f"drop-off {[d['count'] for d in dropoff]}"
+        f"[data_view] {len(columns)} column(s), {len(locations)} row location(s) "
+        f"({'focused on ' + str(order) if focused else 'every variable'})"
     )
     Log.timings("data_view", timings, extra=f"{len(columns)} column(s)", total=time.perf_counter() - t0)
     return {
@@ -84,9 +93,9 @@ def data_view(
         # The legend: every state in THE order, with its one-line meaning.
         "states": list(st.STATES),
         "meanings": dict(st.MEANINGS),
-        "any_data": any_data,
+        "locations": locations,
         "columns": columns,
-        "dropoff": dropoff,
+        "variant": variant,
     }
 
 
@@ -100,7 +109,7 @@ def _column(vs: "st.VariableStatus") -> dict:
             "record_ids": loc.record_ids[:5],
         }
     counts = vs.counts
-    counted = len(vs.locations) - counts[st.EXCLUDED]
+    expected = len(vs.locations) - counts[st.EXCLUDED]
     present = counts[st.PRESENT] + counts[st.WARNING] + counts[st.OUTDATED]
     return {
         "variable": vs.variable,
@@ -109,61 +118,140 @@ def _column(vs: "st.VariableStatus") -> dict:
         "resolved": vs.resolved,
         "cells": cells,
         "counts": counts,
-        "footer": f"{present}/{counted}" if vs.resolved else "—",
+        "footer": f"{present}/{expected}" if vs.resolved else "—",
         "present": present,
-        "counted": counted,
+        # Planned locations minus excluded ones: the footer's "expected".
+        "counted": expected,
         "unchecked": vs.unchecked,
         "notes": list(vs.notes),
     }
 
 
-def _any_data(db, schema_keys: list[str]) -> list[str]:
-    """Location keys (every schema key a row has) where anything is saved."""
-    out = []
-    for combo in db.distinct_schema_combinations(schema_keys) if schema_keys else []:
-        loc = {k: str(v) for k, v in zip(schema_keys, combo) if v is not None}
-        out.append(location_key(loc, schema_keys))
-    return out
+def _data_kind(db, name: str) -> dict:
+    """What the variable's data is ("dict of vectors"): the codec's words
+    (``sciduckdb.describe_data_kind``) over the stored metadata and column
+    types. Never fails the column: an unreadable type is "unknown"."""
+    from sciduckdb import describe_data_kind
+
+    try:
+        store = db.record_store
+        kind = describe_data_kind(store.dtype_meta(name), store.stored_column_types(name))
+    except Exception as e:
+        Log.warn(f"[data_view] {name}: data kind unavailable: {type(e).__name__}: {e}")
+        return {"summary": "unknown", "columns": []}
+    Log.debug(f"[data_view] {name}: data kind {kind['summary']}")
+    return kind
 
 
-def _dropoff(columns: list[dict], schema_keys: list[str]) -> list[dict]:
-    """Per column, how many values of the first schema key it has data at,
-    and the values lost since the column before, each with the state that
-    explains the loss in this column."""
-    if not schema_keys:
-        return []
-    top = schema_keys[0]
-    out = []
-    prev: set | None = None
-    for col in columns:
-        if col.get("error") or not col.get("resolved") or top not in col.get("keys", []):
-            continue
-        have: set = set()
-        why: dict[str, Counter] = {}
-        for key, cell in col["cells"].items():
-            value = dict(part.split("=", 1) for part in key.split("|") if "=" in part).get(top)
-            if value is None:
-                continue
-            if cell["state"] in (st.PRESENT, st.WARNING, st.OUTDATED):
-                have.add(value)
-            else:
-                why.setdefault(value, Counter())[cell["state"]] += 1
-        lost = sorted(prev - have) if prev is not None else []
-        out.append({
-            "variable": col["variable"],
-            "key": top,
-            "count": len(have),
-            "lost": [
-                {
-                    "value": v,
-                    "state": (why.get(v) or Counter({st.NOT_RUN: 1})).most_common(1)[0][0],
-                }
-                for v in lost[:LOSS_LIST_MAX]
-            ],
-            "lost_count": len(lost),
+def _selection_key(selection) -> str:
+    import json
+
+    return json.dumps(selection or {}, sort_keys=True, default=str)
+
+
+def _variant_choice(db, name: str, asked: dict) -> dict:
+    """One variable's variants for the data view's picker, and the one shown.
+
+    ``choices``: every variant card, oldest V first ({card_id, ordinal,
+    selection, label, is_default, records}); ``selected``: the selection
+    shown (None = every variant pooled); ``run``: the newest recorded run
+    that wrote the shown variant ({run_id, function_name}) for "Run report".
+    The cards are ``variant_cards.build_variant_cards``' light build, the
+    numbering and "current" the Variants popup and the canvas show.
+    """
+    from scidb.inspect.variant_cards import build_variant_cards, card_label
+
+    t0 = time.perf_counter()
+    try:
+        cards = build_variant_cards(db, name, include_runs=False, detail=False).cards
+    except Exception as e:  # raw / no records: no picker
+        Log.debug(f"[data_view] {name}: no variant cards ({type(e).__name__}: {e})")
+        cards = []
+    choices = []
+    for c in sorted(cards, key=lambda c: c.ordinal):
+        choices.append({
+            "card_id": c.card_id,
+            "ordinal": c.ordinal,
+            "selection": c.selection,
+            "label": card_label(c),
+            "is_default": c.is_default,
+            "records": c.record_count,
+            "_rids": c.record_ids,
         })
-        prev = have
-    return out
+    if name in asked:
+        selected = asked[name] or None
+        why = "asked"
+    else:
+        defaults = [c for c in choices if c["is_default"]]
+        selected = defaults[0]["selection"] if len(defaults) == 1 else None
+        why = "current" if selected is not None else "pooled"
+    card = next((c for c in choices if selected is not None and _selection_key(c["selection"]) == _selection_key(selected)), None)
+    run = _newest_run(db, card["_rids"] if card else [r for c in choices for r in c["_rids"]])
+    for c in choices:
+        c.pop("_rids")
+    Log.info(
+        f"[data_view] {name}: {len(choices)} variant(s); showing "
+        f"{('V' + str(card['ordinal'])) if card else ('selection ' + _selection_key(selected) if selected else 'all pooled')} "
+        f"({why}); newest run {run['run_id'] if run else None} in {(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return {
+        "variable": name,
+        "choices": choices,
+        "selected": selected,
+        "selected_card_id": card["card_id"] if card else None,
+        "run": run,
+    }
+
+
+def _newest_run(db, record_ids: list[str]) -> dict | None:
+    """The newest recorded run (one with a ``_run_summary`` row, so its
+    report opens) whose invocations wrote any of *record_ids*."""
+    from scidb.provenance import query as pq
+    from scidb.provenance.run_summary import TABLE
+
+    duck = db._duck
+    if not record_ids or not duck.table_exists(TABLE) or not duck.table_exists("_run_invocation"):
+        return None
+    rows = pq._chunked_in(
+        duck,
+        "SELECT DISTINCT ri.run_id FROM _invocation_output io "
+        "JOIN _run_invocation ri ON ri.invocation_id = io.invocation_id "
+        "WHERE io.output_record_id IN ({ph})",
+        sorted(set(record_ids)),
+    )
+    run_ids = sorted({r[0] for r in rows})
+    if not run_ids:
+        return None
+    found = pq._chunked_in(
+        duck,
+        f"SELECT run_id, function_name, started_at FROM {TABLE} WHERE run_id IN ({{ph}})",
+        run_ids,
+    )
+    if not found:
+        return None
+    run_id, fn, _at = max(found, key=lambda r: (r[2] is not None, r[2]))
+    return {"run_id": run_id, "function_name": fn}
+
+
+def _row_locations(db, schema_keys: list[str], columns: list[dict] | None) -> list[str]:
+    """The locations the view lists as rows (location keys, schema order).
+
+    *columns* None (every variable): every location where anything is saved.
+    Otherwise only the locations the shown columns have cells at (present,
+    expected or excluded), so a focused view lists that variable's rows only.
+    """
+    if columns is None:
+        out = []
+        for combo in db.distinct_schema_combinations(schema_keys) if schema_keys else []:
+            loc = {k: str(v) for k, v in zip(schema_keys, combo) if v is not None}
+            out.append(location_key(loc, schema_keys))
+        return out
+    seen: dict[str, None] = {}
+    for col in columns:
+        for key in col.get("cells", {}):
+            if key:
+                seen[key] = None
+    return list(seen)
 
 
 def cell_detail(db: "DatabaseManager", variable: str, record_ids: list[str]) -> dict:
