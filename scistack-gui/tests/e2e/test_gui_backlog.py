@@ -203,8 +203,10 @@ def test_coverage_has_a_row_per_subject(page, server):
 
 def test_data_view_lists_every_location(page, server):
     """GitHub #28: right-click a variable → ▦ Data view replaces Expected
-    locations and Coverage (both hidden). The popup has that variable's
-    column and one row per seeded subject."""
+    locations and Coverage (both hidden). The popup is focused on that
+    variable: its name in the title, its one column headed "status"
+    (dataView.columnHeader, 2026-12-02), "◂ All variables" to go back, and
+    one row per seeded subject."""
     open_canvas(page, server)
     node(page, "variable", "BacklogOut").click(button="right")
     click(page, server, page.get_by_test_id("menu-data-view"), "menu-data-view")
@@ -212,7 +214,9 @@ def test_data_view_lists_every_location(page, server):
     rows = view.locator("tbody tr")
     rows.first.wait_for()
     assert rows.count() == 2, rows.count()
-    assert view.locator("thead th", has_text="BacklogOut").count() == 1
+    assert view.get_by_text("Data — BacklogOut").count() == 1
+    assert view.locator("thead th").filter(has_text="status").count() == 1
+    assert view.get_by_role("button", name="◂ All variables").count() == 1
     assert page.smoke_errors == [], page.smoke_errors
 
 
