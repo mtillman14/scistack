@@ -135,6 +135,7 @@ _HISTORY = {
     "_schema_key_between",  # between keys, dataset intent (2026-11-21, GitHub #28)
     "_run_outcome",  # why a location got no output (2026-11-07)
     "_run_summary",  # what only the run knows: counts, timing, options (2026-11-15)
+    "_invocation_path_output",  # PathOutput names, invocation identity (2026-12-03)
 }
 _INTENT = {
     "__scidb_schema_overrides", "_schema_key_type", "_schema_key_between",
@@ -147,6 +148,7 @@ _CLEARED = {
     "_invocation_input", "_invocation_output", "_invocation_pooled", "_run_invocation",
     "_function_rename", "_record_save", "_run_outcome", "_run_summary",
     "_trash",  # undo trash of variant deletes; meaningless after a clear (2026-11-19)
+    "_invocation_path_output",  # goes with its invocation (2026-12-03)
 }
 
 
