@@ -44,6 +44,7 @@ from scifor.failures import as_user_value_error
 from scifor.failures import describe_value_kinds
 from scifor.merge import drop_constant_keys
 from scifor.merge import merge_frames
+from scifor.merge import select_constituent_columns
 class _DryRunMerge(_scifor.Merge):
     """scifor.Merge subclass used only for dry_run display.
 
@@ -370,6 +371,7 @@ def _resolve_per_combo_merge(
     for spec in pcl_merge.merge_spec.tables:
         effective_kw = dict(load_kw)
         columns = None
+        excl: list = []
         actual_spec = spec
 
         # Unwrap Fixed
@@ -380,6 +382,7 @@ def _resolve_per_combo_merge(
         # Unwrap ColumnSelection
         if isinstance(actual_spec, ColumnSelection):
             columns = actual_spec.columns
+            excl = list(actual_spec.excl_columns)
             actual_spec = actual_spec.data
 
         # Load the variable
@@ -404,18 +407,12 @@ def _resolve_per_combo_merge(
         # Convert to DataFrame
         part_df = _to_dataframe(raw, cls_name)
 
-        # Apply column selection
-        if columns:
-            missing = [c for c in columns if c not in part_df.columns]
-            if missing:
-                raise KeyError(
-                    f"Columns {missing} not found in {cls_name}. "
-                    f"Available: {list(part_df.columns)}"
-                )
-            if len(columns) == 1:
-                part_df = part_df[[columns[0]]]
-            else:
-                part_df = part_df[columns]
+        # Apply column selection (keeps the key columns, applies excl_columns:
+        # merge-cases.json 27-28)
+        if columns or excl:
+            part_df = select_constituent_columns(
+                part_df, columns or [], schema_keys, cls_name, excl=excl
+            )
 
         part_df, _dropped = drop_constant_keys(part_df, schema_keys)
         parts.append(part_df)

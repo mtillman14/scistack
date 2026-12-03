@@ -629,13 +629,16 @@ _MERGE_WRAPPER_RE = re.compile(
 
 
 def parse_merge_spec(value) -> "dict | None":
-    """``{"name", "how", "tables", "types"}`` when *value* (an ``__inputs`` /
+    """``{"name", "how", "tables", "types", "constituents"}`` when *value* (an ``__inputs`` /
     ``input_types`` entry) is a ``Merge.to_key()``, else ``None``.
 
     ``tables`` are the constituents' identity spellings in join order;
     ``types`` the variable type each one reads (``Fixed(X, ...)``,
     ``Variant(X, ...)``, ``X[...]`` all read ``X``), ``None`` when it is not a
-    variable. THE parser (docs/claude/merge-node.md): the GUI's history
+    variable; ``constituents`` each one as a spec
+    (``scidb.model.merge.constituent_spec_from_key``: type, columns, excl,
+    wrappers), ``None`` for a shape a spec cannot describe.
+    THE parser (docs/claude/merge-node.md): the GUI's history
     reconstruction and anything else reading a recorded Merge use this.
     """
     import json as _json
@@ -648,16 +651,21 @@ def parse_merge_spec(value) -> "dict | None":
         return None
     if not isinstance(parsed, dict) or parsed.get("__type") != "Merge":
         return None
+    from scidb.model.merge import constituent_spec_from_key
+
     tables = [str(t) for t in parsed.get("tables") or []]
     types = []
+    constituents = []
     for t in tables:
         m = _MERGE_WRAPPER_RE.match(t)
         types.append(m.group(1) if m and not t.startswith("<") else None)
+        constituents.append(constituent_spec_from_key(t))
     return {
         "name": parsed.get("name"),
         "how": parsed.get("how") or "exact",
         "tables": tables,
         "types": types,
+        "constituents": constituents,
     }
 
 

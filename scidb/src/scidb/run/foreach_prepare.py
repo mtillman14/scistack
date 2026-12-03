@@ -27,6 +27,7 @@ from scidb.run.bindings import COMBO_KEY
 from scidb.run.bindings import EMPTY_SIGNATURE
 from scidb.run.bindings import InputKind
 from scidb.run.bindings import merge_branch_params
+from scidb.run.bindings import attach_branch_param_columns
 from scidb.run.bindings import RECORD_ID_COLUMN
 from scidb.run.bindings import RecordPool
 from scidb.run.bindings import RunBindings
@@ -1464,30 +1465,9 @@ def _expand_aggregation(
             pools[param_name] = _pool_from_mapping(
                 param_name, rid_per_combo.get(param_name, {}), split=False
             )
-            bp_keys = sorted(
-                {
-                    k
-                    for rid in _df[RECORD_ID_COLUMN].dropna().unique()
-                    for k in rid_to_bp.get(rid, {})
-                }
+            _df, _attached, _collided = attach_branch_param_columns(
+                _df, rid_to_bp, param_name
             )
-            _attached, _collided = [], []
-            for k in bp_keys:
-                if k in _df.columns:
-                    _collided.append(k)
-                    continue
-                _df[k] = _df[RECORD_ID_COLUMN].map(
-                    lambda r, _k=k: rid_to_bp.get(r, {}).get(_k)
-                )
-                _attached.append(k)
-            if _collided:
-                _msg = (
-                    f"AcrossVariants('{param_name}'): branch_param "
-                    f"column(s) {_collided} collide with existing data "
-                    f"columns — not attached."
-                )
-                warnings.warn(_msg, UserWarning, stacklevel=2)
-                Log.warn(_msg)
             Log.debug(
                 f"AcrossVariants('{param_name}'): pooling "
                 f"{len(pools[param_name].signatures())} variant group(s); "

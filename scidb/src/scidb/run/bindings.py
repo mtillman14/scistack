@@ -174,6 +174,60 @@ def variant_signature(branch_params: Mapping[str, Any] | None) -> str:
 EMPTY_SIGNATURE = variant_signature({})
 
 
+BRANCH_PARAMS_COLUMN = "__branch_params"
+
+
+def branch_params_by_rid(df) -> dict:
+    """``{record_id: branch_params}`` from a loaded frame's ``__record_id`` and
+    ``__branch_params`` (JSON) columns; ``{}`` per record when the frame has no
+    branch-param column. THE parse of that column (the plain-input split, a
+    Merge's variant check and ``AcrossVariants`` columns all read it)."""
+    import json
+
+    if df is None or RECORD_ID_COLUMN not in getattr(df, "columns", ()):
+        return {}
+    rids = df[RECORD_ID_COLUMN]
+    if BRANCH_PARAMS_COLUMN not in df.columns:
+        return {rid: {} for rid in rids if rid is not None}
+    out: dict = {}
+    for rid, raw in zip(rids, df[BRANCH_PARAMS_COLUMN], strict=False):
+        if rid is None:
+            continue
+        out[rid] = json.loads(raw or "{}") if isinstance(raw, str) else dict(raw or {})
+    return out
+
+
+def attach_branch_param_columns(df, rid_to_bp: Mapping, label: str):
+    """``AcrossVariants`` pooling: each namespaced branch_param key
+    (``bandpass.low_hz``) becomes an ordinary column, mapped from
+    ``__record_id``, so the function can group by specification. A key that
+    names an existing data column is NOT attached (warned). Returns ``(df,
+    attached, collided)``; *df* is changed in place. THE attachment: the plain
+    ``AcrossVariants`` input and a pooled Merge constituent both call it."""
+    import warnings
+
+    from scidb.model.log import Log
+
+    bp_keys = sorted(
+        {k for rid in df[RECORD_ID_COLUMN].dropna().unique() for k in rid_to_bp.get(rid, {})}
+    )
+    attached, collided = [], []
+    for k in bp_keys:
+        if k in df.columns:
+            collided.append(k)
+            continue
+        df[k] = df[RECORD_ID_COLUMN].map(lambda r, _k=k: rid_to_bp.get(r, {}).get(_k))
+        attached.append(k)
+    if collided:
+        msg = (
+            f"AcrossVariants('{label}'): branch_param column(s) {collided} "
+            f"collide with existing data columns — not attached."
+        )
+        warnings.warn(msg, UserWarning, stacklevel=3)
+        Log.warn(msg)
+    return df, attached, collided
+
+
 def signature_conflicts_with(signature: str, location: Mapping[str, Any]) -> bool:
     """True when a ``__save__.<key>`` entry contradicts *location*'s own
     value for ``<key>`` — pairing that group with that combination would call

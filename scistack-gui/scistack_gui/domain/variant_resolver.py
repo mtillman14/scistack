@@ -338,7 +338,7 @@ def compute_call_id(
         elif kind == BINDING_PATHOUTPUT:
             # The output's NAME is call-site identity (scidb.model.
             # figure_identity); the template is not.
-            from scidb.model.figure_identity import default_output_name
+            from scidb import default_output_name
 
             path_outputs[param] = binding.get("name") or default_output_name(function_name)
         # BINDING_PARAMETER contributes nothing: its concrete values travel

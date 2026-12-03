@@ -844,6 +844,9 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
                 if iterate_pos(p)
                     iterate_tables{p} = prepare_data(inputs.(input_names{p}), d, plan, c, opts);
                 else
+                    if strcmp(d.kind, 'data') && isfield(d, 'shape') && strcmp(d.shape, 'merge')
+                        refuse_merge_combo(opts.merge_refusals, c, input_names{p});
+                    end
                     loaded{p} = prepare_value(inputs.(input_names{p}), d, plan, c, metadata, opts);
                     if ~isempty(transforms{p})
                         transform = transforms{p};
@@ -1096,6 +1099,25 @@ function result = prepare_data(v, d, plan, c, opts)
         return;
     end
     result = extract_data(filtered, plan.filter_keys, d.as_table, string(as_cellstr(d.mapping)));
+end
+
+
+function refuse_merge_combo(refusals, c, param)
+%REFUSE_MERGE_COMBO  Raise scidb's refusal for Merge input PARAM at combo C,
+%   if Python sent one (scidb.run.merge_lineage.merge_refusals_at, shipped by
+%   the bridge as '_merge_refusals'). A scifor-only Merge has none.
+    if isempty(refusals) || ~isa(refusals, 'py.list') || c > int64(py.len(refusals))
+        return;
+    end
+    entry = refusals{c};
+    if ~isa(entry, 'py.dict')
+        return;
+    end
+    msg = entry.get(char(param));
+    if isa(msg, 'py.NoneType')
+        return;
+    end
+    error('scidb:MergeVariants', '%s', char(msg));
 end
 
 
@@ -2191,6 +2213,8 @@ function [meta_args, opts] = split_options(varargin)
     opts.outputs = {};
     opts.all_combos = [];
     opts.row_selection = {};
+    opts.merge_refusals = [];  % py.list aligned with _all_combos: per combo,
+                               % {merge param: message} (scidb's variant check)
     opts.record_id_column = "";
     opts.nest_table_outputs = false;
     opts.resolve_pathinput = true;
@@ -2275,6 +2299,14 @@ function [meta_args, opts] = split_options(varargin)
                 % the rule Python's own loop applies through the
                 % LoopHooks.select_rows hook.
                 opts.row_selection = val;
+            case "_merge_refusals"
+                % Per-combo Merge refusals (py.list of py.dict, aligned
+                % with _all_combos): Python decides which combinations a
+                % Merge must not join (a constituent with several variant
+                % groups, not pooled); prepare_merge raises the message for
+                % that combination only -- the rule Python's own loop
+                % raises through LoadedMerge.check_combo.
+                opts.merge_refusals = val;
             case "_record_id_column"
                 opts.record_id_column = string(val);
             case "_nest_table_outputs"

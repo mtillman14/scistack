@@ -240,6 +240,38 @@ kept **out** of `graph_builder.wiring_id` and
 record ever carries, and silently break combo hiding on every
 column-selected node. `tests/test_column_selection_binding.py` pins both.
 
+### Inside a Merge (built 2026-12-03, `.claude/plan-merge-column-selection.md`)
+
+`Merge(Gait["stride"], Force, name=...)` selects columns of ONE constituent.
+Two rules differ from a plain input:
+
+- **The key columns stay.** `scifor.merge.select_constituent_columns` keeps
+  the schema-key columns the constituent still has (after the constant-key
+  drop) plus the selected ones, so a varying key such as `trial` still joins
+  the rows. Before this, the selection cut `trial` too and rows paired by
+  position (merge-cases.json case 27; MATLAB twin `select_columns` in
+  `+scifor/merge_tables.m`). One owner, used by scifor's per-combo loop,
+  scidb's per-combo loader and the flat-table export.
+- **The selection IS identity here.** A Merge records its constituents'
+  `to_key()` spellings in its `__merge__` key, and the GUI predicts that key
+  by building the constituent objects (`scidb.constituent_from_spec`) and
+  asking them (`Gait[['stride'], iterate=False]`). This is the opposite of
+  the call_id asymmetry above, which is about a PLAIN input.
+- **A column list and/or exclusions; never for_columns.**
+  `ColumnSelection(Force, None, excl_columns=["cadence"])` delivers every
+  data column but `cadence` (merge-cases.json 28) -- the simplest way to
+  resolve a clash. `for_columns`/groups on a constituent raise (a Merge does
+  not run per column; before 2026-12-03 it was silently ignored). MATLAB has
+  no exclusion syntax.
+
+On the canvas a Merge node stores per-port settings as config `mergeInputs`
+(`{"m0": {"columns": ["stride"]}}`, keyed by slot id). See `merge-node.md`
+for the binding, the clash check and history adoption.
+
+**Exclusions on plain inputs, too:** scidb's bulk loader re-wrapped a loaded
+`ColumnSelection` without its `excl_columns` (fixed 2026-12-03,
+`run/foreach_load.py`), so an exclusion on any input was lost there.
+
 ### Known limitations
 
 1. **One selection per parameter, not per edge.** A parameter fed by two

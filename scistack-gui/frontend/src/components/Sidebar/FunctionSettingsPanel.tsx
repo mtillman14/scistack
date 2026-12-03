@@ -27,6 +27,8 @@ import {
   isInert,
 } from '../PlotStudio/locationSelection'
 import { openDataPreview } from '../DataPreview/dataPreview'
+import ColumnChecklist from './ColumnChecklist'
+import { describeColumnSelection } from './columnSelectionText'
 import { colNamesAfterSelectionChange, hasIterateInput, withColName } from './colNameInputs'
 import { currentPorts, movePort, newPortName, renamePort } from './outputPorts'
 import { defaultOutputName, outputNameProblem } from './outputName'
@@ -151,17 +153,9 @@ export interface UnusedIntent {
 
 export type UnusedIntentMap = Record<string, UnusedIntent>
 
-/** The one spelling of a selection, matching the backend's
- *  `column_selection.describe` — two spellings is how a user ends up reading
- *  a log line that disagrees with what the node shows. */
-export function describeColumnSelection(sel: ColumnSelection | undefined): string {
-  if (!sel) return '(whole variable)'
-  const n = sel.columns.length
-  if (sel.groups && sel.groups.length > 0) return `per group (${sel.groups.length})`
-  if (sel.iterate) return n === 0 ? 'per column' : `per column (${n})`
-  if (n === 1) return `"${sel.columns[0]}"`
-  return `${n} columns`
-}
+// The one spelling of a selection lives in columnSelectionText.ts (pure, so
+// the Merge node's port labels share it); re-exported for existing callers.
+export { describeColumnSelection }
 
 interface VariableColumns {
   ok: boolean
@@ -439,13 +433,6 @@ function ColumnSelectRow({ param, variableType, columns, selection, onChange, co
     onChange(param, cols.length === 0 && !it ? null : { columns: cols, iterate: it })
   }, [param, onChange])
 
-  const toggleColumn = useCallback((col: string) => {
-    const next = picked.includes(col)
-      ? picked.filter(c => c !== col)
-      : available.filter(c => picked.includes(c) || c === col)  // keep source order
-    emit(next, iterate)
-  }, [picked, available, iterate, emit])
-
   // ---- Column groups (for_columns). The draft is edited here; it is SAVED
   // only when the backend's plan (scifor's rule) says it can run, so a
   // half-built group (no columns yet) is never stored.
@@ -559,31 +546,12 @@ function ColumnSelectRow({ param, variableType, columns, selection, onChange, co
           )}
           {resolvable && (
             <>
-              <div style={styles.columnPanelActions}>
-                <button
-                  type="button"
-                  style={styles.columnActionBtn}
-                  onClick={() => emit([...available], iterate)}
-                >Select all</button>
-                <button
-                  type="button"
-                  style={styles.columnActionBtn}
-                  onClick={() => emit([], iterate)}
-                >Deselect all</button>
-              </div>
-              {!grouping && <div style={styles.columnList}>
-                {available.map(col => (
-                  <label key={col} style={styles.checkboxLabel}>
-                    <input
-                      type="checkbox"
-                      checked={picked.includes(col)}
-                      onChange={() => toggleColumn(col)}
-                      style={styles.checkbox}
-                    />
-                    <span style={styles.checkboxText}>{col}</span>
-                  </label>
-                ))}
-              </div>}
+              <ColumnChecklist
+                available={available}
+                picked={picked}
+                onChange={next => emit(next, iterate)}
+                hideList={grouping}
+              />
               {iterate && grouping && (
                 <GroupEditor
                   groups={draft}
@@ -1788,11 +1756,6 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #2a2a4a',
     borderRadius: 3,
   },
-  columnPanelActions: {
-    display: 'flex',
-    gap: 8,
-    marginBottom: 4,
-  },
   columnActionBtn: {
     background: 'none',
     border: 'none',
@@ -1801,11 +1764,6 @@ const styles: Record<string, React.CSSProperties> = {
     padding: 0,
     cursor: 'pointer',
     textDecoration: 'underline',
-  },
-  columnList: {
-    maxHeight: 160,
-    overflowY: 'auto',
-    marginBottom: 6,
   },
   columnNote: {
     fontSize: 10,

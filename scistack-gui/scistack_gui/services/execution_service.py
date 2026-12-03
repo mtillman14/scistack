@@ -1770,6 +1770,9 @@ def build_run_inputs(
         BINDING_PATHINPUT,
         BINDING_PATHOUTPUT,
         BINDING_VARIABLE,
+        merge_ref_specs,
+        merge_spec_key,
+        merge_unreproducible_ports,
         path_input_names,
     )
 
@@ -1832,8 +1835,26 @@ def build_run_inputs(
             # code-side scidb.Merge (docs/claude/merge-node.md).
             from scidb import Merge
 
+            # Each port is built from its spec by THE builder
+            # (scidb.model.merge.constituent_from_spec): Gait[["stride"]],
+            # Fixed(...), Variant(...), AcrossVariants(...) exactly as code
+            # writes them, so the recorded key is edge_resolver.merge_binding_key.
+            from scidb import constituent_from_spec
+
+            unreproducible = merge_unreproducible_ports(ref)
+            if unreproducible:
+                port, spelling = unreproducible[0]
+                raise ActionableError(
+                    f"Port {port} of Merge {ref['name']!r} was written in code as "
+                    f"{spelling}, which the canvas cannot rebuild. Run "
+                    f"{function_name!r} from code, or rewire that port."
+                )
+            constituents = [
+                constituent_from_spec(spec, registry.get_variable_class)
+                for spec in merge_ref_specs(ref)
+            ]
             inputs[param] = Merge(
-                *(registry.get_variable_class(t) for t in ref["tables"]),
+                *constituents,
                 name=ref["name"],
                 how=ref.get("how") or "exact",
             )
@@ -1843,7 +1864,7 @@ def build_run_inputs(
                 param,
                 ref["name"],
                 ref.get("how") or "exact",
-                ref["tables"],
+                [merge_spec_key(spec) for spec in merge_ref_specs(ref)],
             )
 
         elif kind == BINDING_PATHINPUT:
@@ -1925,7 +1946,7 @@ def build_run_inputs(
             # resolves {keys}/{ColName} and the [outputs] folder.
             from scifor import PathOutput
 
-            from scidb.model.figure_identity import default_output_name
+            from scidb import default_output_name
 
             name = binding.get("name") or default_output_name(function_name)
             inputs[param] = PathOutput(str(ref), name=name)

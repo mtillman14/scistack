@@ -3,7 +3,12 @@ function [result, dropped] = merge_tables(parts, schema_keys, varargin)
 %
 %   [RESULT, DROPPED] = scifor.merge_tables(PARTS, SCHEMA_KEYS)
 %   [...] = scifor.merge_tables(PARTS, SCHEMA_KEYS, 'Drop', TF, 'Columns', C, ...
-%                               'Labels', LABELS, 'Positional', TF, 'How', HOW)
+%                               'Exclude', E, 'Labels', LABELS, 'Positional', TF, 'How', HOW)
+%
+%   'Columns' / 'Exclude' are per part (cell, aligned with PARTS): a part's
+%   selected columns ({} or [] = every data column) minus its excluded ones;
+%   the schema-key columns still present are always kept (merge-cases.json
+%   cases 27-28; owner scifor.merge.select_constituent_columns).
 %
 %   The rule is owned by Python (scifor.merge: drop_constant_keys +
 %   merge_frames). The join must run on MATLAB tables, so this file runs the
@@ -35,6 +40,7 @@ function [result, dropped] = merge_tables(parts, schema_keys, varargin)
     p.addParameter('Labels', strings(0));
     p.addParameter('Positional', true);
     p.addParameter('Columns', {});
+    p.addParameter('Exclude', {});
     p.addParameter('How', "exact");
     p.parse(varargin{:});
     how = string(p.Results.How);
@@ -73,8 +79,17 @@ function [result, dropped] = merge_tables(parts, schema_keys, varargin)
             end
         end
         cols = p.Results.Columns;
+        excl = p.Results.Exclude;
+        sel_i = string.empty;
+        excl_i = string.empty;
         if numel(cols) >= i && ~isempty(cols{i})
-            parts{i} = select_columns(parts{i}, string(cols{i}), labels(i));
+            sel_i = string(cols{i});
+        end
+        if numel(excl) >= i && ~isempty(excl{i})
+            excl_i = string(excl{i});
+        end
+        if ~isempty(sel_i) || ~isempty(excl_i)
+            parts{i} = select_columns(parts{i}, sel_i, schema_keys, labels(i), excl_i);
         end
     end
     % reshape: unique() of an empty string array is 0x1, which a `for` loop
@@ -232,15 +247,30 @@ function s = key_text(col)
 end
 
 
-function tbl = select_columns(tbl, cols, label)
+function tbl = select_columns(tbl, cols, schema_keys, label, excl)
 %SELECT_COLUMNS  A ColumnSelection constituent, after its key drop (Python:
-%   foreach._prepare_merge selects after drop_constant_keys too).
-    missing_cols = cols(~ismember(cols, tbl.Properties.VariableNames));
+%   scifor.merge.select_constituent_columns, the owner). Keeps the schema-key
+%   columns still present (in table order: they are the join keys) followed
+%   by the selected columns (empty = every data column) minus EXCL; an
+%   excluded name the table lacks is ignored (merge-cases.json 27-28).
+    if nargin < 5
+        excl = string.empty;
+    end
+    names = string(tbl.Properties.VariableNames);
+    cols = reshape(string(cols), 1, []);
+    missing_cols = cols(~ismember(cols, names));
     if ~isempty(missing_cols)
         error('scifor:Merge', 'Column ''%s'' not found in %s. Available: %s', ...
-            missing_cols(1), label, strjoin(tbl.Properties.VariableNames, ', '));
+            missing_cols(1), label, strjoin(names, ', '));
     end
-    tbl = tbl(:, cellstr(cols));
+    kept_keys = names(ismember(names, schema_keys));
+    if isempty(cols)
+        cols = names(~ismember(names, schema_keys) & ~startsWith(names, "__"));
+    end
+    selected = unique(cols, 'stable');
+    selected = selected(~ismember(selected, kept_keys));
+    selected = selected(~ismember(selected, reshape(string(excl), 1, [])));
+    tbl = tbl(:, cellstr([kept_keys, selected]));
 end
 
 

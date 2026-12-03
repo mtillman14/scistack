@@ -3329,6 +3329,18 @@
       "title": "MatlabTerminalRunRequest",
       "type": "object"
     },
+    "MergeColumnsQuery": {
+      "properties": {
+        "node_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "MergeColumnsQuery",
+      "type": "object"
+    },
     "NamedInScope": {
       "properties": {
         "name": {
@@ -7197,6 +7209,9 @@
     "get_layout": {
       "$ref": "#/$defs/ScopeQuery"
     },
+    "get_merge_columns": {
+      "$ref": "#/$defs/MergeColumnsQuery"
+    },
     "get_pipeline": {
       "$ref": "#/$defs/PipelineQuery"
     },
@@ -7665,6 +7680,7 @@
     "get_glue_columns",
     "get_hidden_edges",
     "get_layout",
+    "get_merge_columns",
     "get_pipeline",
     "get_pipeline_interface",
     "get_pipeline_plan",

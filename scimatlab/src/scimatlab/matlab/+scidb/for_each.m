@@ -616,6 +616,10 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     scifor_opts{end+1} = py_full_combos;
     scifor_opts{end+1} = '_row_selection';
     scifor_opts{end+1} = py_row_sel;
+    % Merge variant refusals, aligned like _row_selection (Python decides,
+    % MATLAB raises per combination; docs/claude/merge-node.md).
+    scifor_opts{end+1} = '_merge_refusals';
+    scifor_opts{end+1} = prep{'merge_refusals'};
     scifor_opts{end+1} = '_record_id_column';
     scifor_opts{end+1} = record_id_column;
     scifor_opts{end+1} = '_nest_table_outputs';

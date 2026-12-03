@@ -463,6 +463,14 @@ exists). Making it explicit and ordered is the improvement.
   alternative would need a MATLAB function-handle equivalent, and
   `project_matlab_classmethod_dispatch` is the relevant trap.
 
+## Variants inside a Merge (2026-12-03)
+
+A Merge never chooses a variant: a constituent with several variant groups
+at a location fails that combination unless it is pinned (`Variant(...)`,
+**Make current**) or pooled (`AcrossVariants(...)`, which adds the
+branch_param columns). There is no per-variant split of a Merge. Details and
+the MATLAB gap: `merge-node.md`, "Variant groups inside a Merge".
+
 ## Ground truth
 
 Behavior is defined by tests, not by this prose. **This document describes

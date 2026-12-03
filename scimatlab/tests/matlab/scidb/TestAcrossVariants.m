@@ -86,5 +86,34 @@ classdef TestAcrossVariants < matlab.unittest.TestCase
             % values it saw in the attached branch_param column.
             testCase.verifyEqual(result.DummyOut(1), 2);
         end
+
+        function testMergeRefusesUnpinnedVariants(testCase)
+            % A Merge constituent with two variant groups at a location is
+            % never silently pooled (Python: LoadedMerge.check_combo,
+            % .claude/plan-merge-variant-groups.md): that call fails.
+            % MATLAB joins per combination itself, so Python ships the
+            % refusals ('_merge_refusals', bridge merge_refusals_at) and
+            % +scifor/for_each.m raises scidb:MergeVariants for that combo.
+            testCase.makeTwoVariants();
+            result = scidb.for_each(@count_specs, ...
+                struct('df', scidb.Merge(ProcessedSignal(), RawSignal(), name="mv")), ...
+                {DummyOut()}, ...
+                'subject', 1);
+            testCase.verifyEqual(height(result), 0, ...
+                'an ambiguous Merge constituent must not reach the function');
+        end
+
+        function testMergeAcrossVariantsAttachesBpColumn(testCase)
+            % AcrossVariants on a Merge constituent pools its variants with
+            % the branch_param column, as on a plain input.
+            testCase.makeTwoVariants();
+            result = scidb.for_each(@count_specs, ...
+                struct('df', scidb.Merge(scidb.AcrossVariants(ProcessedSignal()), ...
+                    RawSignal(), name="mp")), ...
+                {DummyOut()}, ...
+                'subject', 1);
+            testCase.verifyEqual(height(result), 1);
+            testCase.verifyEqual(result.DummyOut(1), 2);
+        end
     end
 end

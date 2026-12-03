@@ -639,3 +639,77 @@ def data_preview(db, variable: str, *, columns=None, location=None, limit=None) 
         logger.warning("[variables] data preview of %s failed: %s", variable, exc)
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     return {"ok": True, **dataclasses.asdict(preview)}
+
+
+def merge_columns(db, node_id: str) -> dict:
+    """What each port of a canvas Merge node delivers, and which data columns
+    two ports deliver (the run would fail on them).
+
+    Per wired slot, in join order: ``{"slot": "m0", "port": 1, "variable",
+    "available", "selected", "excl", "wrappers", "unreproducible",
+    "delivered"}`` -- ``available`` is :func:`input_columns`' data columns,
+    ``selected``/``excl``/``wrappers`` the node's config ``mergeInputs``
+    entry (``selected`` ``[]`` = every column), ``delivered`` what the port
+    contributes (selected-or-available minus excl, the rule of
+    ``scifor.merge.select_constituent_columns``). ``clashes`` is ``[{"column", "slots", "ports"}]`` from
+    ``scifor.merge.column_clashes`` -- THE clash rule the run raises on, so
+    the panel and the run cannot disagree (docs/claude/merge-node.md).
+    """
+    from scifor.merge import column_clashes
+
+    from scistack_gui.domain.edge_resolver import (
+        BINDING_VARIABLE,
+        merge_constituent_edges,
+        merge_node_inputs,
+        merge_node_name,
+        resolve_source_binding,
+    )
+    from scistack_gui.domain.edge_view import effective_edges, run_scope
+
+    view = effective_edges(db, run_scope(db, node_id), caller=f"merge_columns({node_id})")
+    name = merge_node_name(node_id, view.manual_nodes)
+    port_settings = merge_node_inputs(node_id, view.manual_nodes)
+    schema_keys = list(db.dataset_schema_keys)
+
+    slots: list[dict] = []
+    for slot, edge in merge_constituent_edges(node_id, view.wiring_list):
+        src = resolve_source_binding(edge.get("source", ""), view.manual_nodes, {})
+        if src is None or src["kind"] != BINDING_VARIABLE:
+            continue
+        variable = src["ref"][0]
+        info = input_columns(variable, db=db)
+        available = list(info.get("data_columns") or []) if info.get("ok") else []
+        port = port_settings.get(slot, {})
+        selected = list(port.get("columns") or [])
+        excl = list(port.get("excl") or [])
+        slots.append(
+            {
+                "slot": f"m{slot}",
+                "port": len(slots) + 1,
+                "variable": variable,
+                "available": available,
+                "selected": selected,
+                "excl": excl,
+                "wrappers": list(port.get("wrappers") or []),
+                "unreproducible": port.get("unreproducible"),
+                "delivered": [c for c in (selected or available) if c not in excl],
+            }
+        )
+
+    port_of = {s["slot"]: s["port"] for s in slots}
+    clashes = [
+        {"column": col, "slots": labels, "ports": [port_of[s] for s in labels]}
+        for col, labels in column_clashes(
+            {s["slot"]: s["delivered"] for s in slots}, schema_keys
+        ).items()
+    ]
+    if clashes:
+        logger.info(
+            "[merge-node] %s: %d column(s) delivered by two ports: %s",
+            name,
+            len(clashes),
+            {c["column"]: c["ports"] for c in clashes},
+        )
+    else:
+        logger.debug("[merge-node] %s: %d port(s), no clash", name, len(slots))
+    return {"ok": True, "name": name, "schema_keys": schema_keys, "slots": slots, "clashes": clashes}

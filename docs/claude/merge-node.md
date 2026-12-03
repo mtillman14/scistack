@@ -32,6 +32,13 @@ in memory for that call (just like a glue node's output, see
 | Version-key spelling | `scifor.merge.merge_key` (what `Merge.to_key()` returns) | `__inputs`, the `__merge__` record, the GUI's canvas prediction (`edge_resolver.merge_binding_key`) |
 | Parsing a recorded key | `scidb.provenance.graph.parse_merge_spec` | scidb readers, GUI history, MATLAB command formatter |
 | Join methods | `scifor.merge.MERGE_HOWS` | MATLAB `scifor.merge_hows()`, the GUI panel (node data `hows`) |
+| A constituent's column selection (keys kept) | `scifor.merge.select_constituent_columns` | `scifor/foreach._prepare_merge`, `scidb/run/foreach_common._resolve_per_combo_merge`, `scifor/csv_export`; MATLAB twin `select_columns` in `+scifor/merge_tables.m` (case 27) |
+| The clash rule (a data column from 2+ constituents) | `scifor.merge.column_clashes` | `_merge_two` (raises), the GUI panel check (`variable_service.merge_columns`, warns) |
+| A constituent as data (type, columns, excl, wrappers) | `scidb.model.merge`: builder `constituent_from_spec`, key `constituent_key`, parser `constituent_spec_from_key` (exported from `scidb`) | `parse_merge_spec` (`constituents`), the GUI binding key, `build_run_inputs`, code export |
+| Per-port settings on the canvas | config `mergeInputs` (`{"m0": {"columns", "excl", "wrappers"}}`): writer `edge_resolver.merge_inputs_config`, reader `merge_node_inputs`; history -> ports `history_merge_ref` | binding `ref.inputs`, run inputs, MATLAB command (`format_merge_constituent`), history adoption, clash check |
+| for_columns refused inside a Merge | `scifor.merge._refuse_iterating_constituent` | `Merge.__init__`; MATLAB `+scifor/merge_args.m` |
+| A constituent's variant groups at a location | `merge_lineage.merge_refusal` (`MergeLineage.ambiguous_at` + the message) | Python: `LoadedMerge.check_combo` (hook `scifor.Merge.check_combo`, per combination); MATLAB: bridge `merge_refusals` -> `+scifor/for_each.m` `refuse_merge_combo` |
+| `AcrossVariants` branch_param columns | `scidb.run.bindings.attach_branch_param_columns` | plain `AcrossVariants` (foreach_prepare Step 12), pooled Merge constituents (foreach_load) |
 
 Never add a second join implementation. Every path above calls `merge_frames`
 (or the MATLAB twin, held to the same case file).
@@ -186,13 +193,126 @@ cross the bridge in `describe_input_for_python` (spec `name`/`how`),
 `entry.for_each_describe_loaded_input`, the scifor loop wire (`merge_name`,
 `how`), and `prepare_merge` passes `How` to `merge_tables.m`.
 
+## Per-port settings on the canvas (built 2026-12-03)
+
+Plans: `.claude/plan-merge-column-selection.md`,
+`.claude/plan-merge-constituent-wrappers.md`. Each port of a Merge node
+carries what code can say about one constituent:
+`Merge(Fixed(Gait["stride"], session="BL"), Variant(Force, method="a"),
+AcrossVariants(Emg), ColumnSelection(X, None, excl_columns=["c"]), ...)`.
+
+- **Storage:** node config `mergeInputs: {"m0": {"columns": ["stride"],
+  "excl": [...], "wrappers": [{"kind": "fixed", "values": {...}}, ...]}}`,
+  keyed by slot id (never reused, so a disconnect does not shift a port).
+  `wrappers` is outermost first. Plain or absent = the whole variable. The
+  TYPE comes from the wired edge, never from config.
+- **Binding:** `merge_binding(name, how, tables, inputs)`; `ref.inputs` is
+  aligned with `tables` and OMITTED when every port is plain, so every Merge
+  drawn before this keeps its identity.
+- **Identity:** the GUI never spells a constituent: it builds the objects
+  from each spec (`constituent_from_spec`, around a name stub) and asks
+  their `to_key()`. Canvas key == the code Merge's key by construction, for
+  every wrapper and nesting (`test_merge_node.py` parametrised over shapes).
+- **Run / MATLAB / export:** `build_run_inputs` builds the objects with the
+  registry's classes; the MATLAB formatter renders each port with
+  `format_merge_constituent` (`scidb.Fixed(Gait("stride"), "session", "BL")`,
+  `scidb.Variant(...)`, `scidb.AcrossVariants(...)`); code export spells
+  `Fixed`/`Variant`/excl in Python and reuses that renderer for MATLAB.
+  MATLAB has no excluded-column selection, so a port with `excl` refuses to
+  render as MATLAB (message), never silently drops it.
+- **History -> canvas:** `parse_merge_spec` returns `constituents` (a spec
+  each); `build_merge_nodes` puts `inputs`/`recorded_inputs` in the node data
+  (`history_merge_ref`) and adoption writes `mergeInputs` beside `mergeHow`.
+  A stated `mergeInputs` wins on the drawn node (`graph_service`).
+- **Unreproducible constituents:** a recorded spelling a spec cannot
+  describe (e.g. a DataFrame constituent) is kept as `{"unreproducible":
+  spelling}`: its key stays the recorded spelling (identity still matches),
+  the node and panel warn, and a canvas run refuses with a message naming
+  the port (`ActionableError`).
+- **Clash check before a run:** handler `get_merge_columns`
+  (`variable_service.merge_columns`) reports per port `{variable, available,
+  selected, excl, wrappers, unreproducible, delivered}` and `clashes` from
+  `scifor.merge.column_clashes`, the same rule `_merge_two` raises on. The
+  panel shows "'cadence' comes from ports 1 and 2: untick it on one, or the
+  run fails." (`mergePorts.ts`).
+- **Frontend:** `MergeSettingsPanel`: per port a `ColumnChecklist` (shared
+  with the function Inputs picker), Preview, and a chip per pin/exclusion
+  with × to remove it (pins are set in code). The node labels a port
+  `1. Gait ⟨"stride"⟩ · Fixed` (`mergePortLabel`).
+
+## Identity audit (2026-12-03)
+
+Every user-controllable Merge setting is part of identity, pinned by
+`scidb/tests/test_merge_identity.py` (forward call id AND skip_computed
+recompute):
+
+| Setting | Lives on | Carried by |
+|---|---|---|
+| name, how, constituents and their order | the Merge | `merge_key` -> `__inputs` + the `__merge__` record |
+| a constituent's column selection, `Fixed`, `Variant` | the Merge (per constituent) | each constituent's `to_key()` inside `merge_key` |
+| `as_table`, `distribute` | the consuming argument (run options) | `CallSite` / `__as_table`, `__distribute` (GUI predicts via the same `RunOptions`) |
+| `where=` | the consuming call | consumed locations (where-filter-system.md); a filter that removes rows inside a call recomputes |
+
+**Gap closed 2026-12-03** (`.claude/plan-merge-constituent-wrappers.md`):
+the canvas used to redraw `Fixed`/`Variant`/`AcrossVariants`/excl
+constituents as plain types, so a canvas run built a different Merge. Every
+representable shape now round-trips; anything else is flagged and refused.
+Also fixed: `Fixed(Variant(...)).to_key()` embedded an object address;
+`excl_columns` was ignored inside a Merge by `for_each` (bulk path: scidb's
+loader dropped it when re-wrapping, which affected plain inputs too); and
+`for_columns` inside a Merge is now refused instead of silently ignored.
+
+## Variant groups inside a Merge (built 2026-12-03)
+
+Plan: `.claude/plan-merge-variant-groups.md` (option 1). Before this, a
+constituent with several variant groups at a location was POOLED silently:
+the per-input split/pool bookkeeping (`run/foreach_prepare` Step 12) only
+sees plain-DataFrame inputs.
+
+| Constituent at a location | Result |
+|---|---|
+| one variant group (or pinned: `Variant(...)`, **Make current**) | unchanged |
+| several groups, `AcrossVariants(X)` | pooled; each namespaced branch_param becomes a column (`bindings.attach_branch_param_columns`, shared with plain `AcrossVariants`) |
+| several groups, unwrapped | THAT combination fails with `MergeVariantsError` (an `ActionableError`, blame `setup`) naming the constituent, location and groups, and the three fixes |
+
+Mechanics: the Merge loader loads each constituent with
+`keep_branch_params=True` (so `Fixed` keeps the column), and
+`MergeLineage.add` records each row's branch params
+(`bindings.branch_params_by_rid`, THE parse of `__branch_params`) and
+whether it is pooled. `scifor.Merge.check_combo(metadata)` (a no-op in
+scifor) is called by `_prepare_merge` once per combination; scidb's
+`LoadedMerge` overrides it with `MergeLineage.ambiguous_at` +
+`variant_signature`. It is per combination, not at load or Selection
+expansion, so a location the run does not touch cannot fail it.
+
+No per-variant split of a Merge: write `EachOf(Merge(Variant(A, ...), B,
+...), ...)` for every combination. Two pooled constituents attaching the
+same branch_param key clash like any shared data column.
+
+**MATLAB (built 2026-12-03).** A MATLAB `scidb.for_each` joins each
+combination in MATLAB's own loop, so the check crosses as data: the bridge
+(`scimatlab/bridge/entry.py`, `for_each_prepare`) ships `merge_refusals`,
+aligned with `full_combos` like `row_selection`, each `{merge param:
+message}` from `merge_refusals_at` (the same `merge_refusal` Python raises);
+`scidb.for_each.m` passes it as `_merge_refusals`, and `+scifor/for_each.m`
+(`refuse_merge_combo`, before `prepare_value`) raises `scidb:MergeVariants`
+for that combination (blame `setup`). `AcrossVariants` columns come from the
+Python loader. Pinned in Python by `scimatlab/tests/test_bridge_merge_variants.py`;
+the MATLAB tests `TestAcrossVariants.testMergeRefusesUnpinnedVariants` /
+`testMergeAcrossVariantsAttachesBpColumn` were not run by Claude.
+
 ## Known limits (2026-11-18)
 
 - A Merge loaded per combo (`PerComboLoaderMerge`: a constituent with no bulk
   load) records no constituent lineage edges (its `__merge__` edge is
   recorded).
 - Constituents' branch params are not inherited by the output.
-- GUI: only variables (no column selection on a slot) feed a Merge; the
-  canvas cannot reorder slots (disconnect and re-wire instead).
+- GUI: only variables feed a Merge; each port carries columns, excl and
+  Fixed/Variant/AcrossVariants pins, but pins and exclusions are added in
+  code (the canvas shows and removes them). No iterate/groups/ColName on a
+  port. The canvas cannot reorder slots (disconnect and re-wire instead).
+- The panel's clash check needs the ports' stored edges: a Merge drawn only
+  from history (not yet adopted) shows its constituent list without
+  checklists.
 - A name recorded with two definitions is drawn once, from the first, with a
   `conflict` flag.

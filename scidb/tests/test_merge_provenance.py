@@ -112,6 +112,10 @@ def test_inputs_key_spells_the_merge():
         "how": "exact",
         "tables": ["TrialSignal", "Demographics"],
         "types": ["TrialSignal", "Demographics"],
+        "constituents": [
+            {"type": "TrialSignal", "columns": [], "wrappers": []},
+            {"type": "Demographics", "columns": [], "wrappers": []},
+        ],
     }
 
 

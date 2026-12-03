@@ -38,6 +38,16 @@ classdef TestMergeCases < matlab.unittest.TestCase
                 if isfield(c, 'positional')
                     args = [args, {'Positional', logical(c.positional)}]; %#ok<AGROW>
                 end
+                if isfield(c, 'select')
+                    % [["a"], null] decodes to {{'a'}; []}; empty = whole part.
+                    sel = as_cell(c.select);
+                    args = [args, {'Columns', reshape(sel, 1, [])}]; %#ok<AGROW>
+                end
+                if isfield(c, 'exclude')
+                    % [null, ["cadence", "absent"]] -> {[]; {'cadence'; 'absent'}}.
+                    excl = as_cell(c.exclude);
+                    args = [args, {'Exclude', reshape(excl, 1, [])}]; %#ok<AGROW>
+                end
                 if isfield(c, 'how')
                     args = [args, {'How', string(c.how)}]; %#ok<AGROW>
                 end

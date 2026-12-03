@@ -39,7 +39,12 @@ class Fixed:
         """Return a canonical string for use as a version key."""
         from .column_selection import ColumnSelection
 
-        if isinstance(self.data, ColumnSelection):
+        # Any inner wrapper with a key (ColumnSelection, scidb Variant /
+        # AcrossVariants) spells itself; repr() would embed an object address
+        # (non-deterministic identity for Fixed(Variant(X, ...)), 2026-12-03).
+        if isinstance(self.data, ColumnSelection) or (
+            not isinstance(self.data, type) and hasattr(self.data, "to_key")
+        ):
             inner_key = self.data.to_key()
         elif isinstance(self.data, type):
             inner_key = self.data.__name__

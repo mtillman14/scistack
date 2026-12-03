@@ -25,6 +25,7 @@ router = APIRouter()
 #     GET  /api/variables/{variable_type}/columns   get_variable_columns
 #     POST /api/variables/column-groups/plan        plan_column_groups
 #     POST /api/variables/preview                   get_data_preview
+#     POST /api/merge/columns                       get_merge_columns
 #     POST /api/variables/create                    create_variable
 #     GET  /api/data-tables                         list_data_tables
 
@@ -46,6 +47,11 @@ class DataPreviewQuery(BaseModel):
     #: {schema key: value}; absent keys mean every value.
     location: dict[str, str] | None = None
     limit: int | None = None
+
+
+class MergeColumnsQuery(BaseModel):
+    #: The canvas Merge node (``mg:{name}``, placement-qualified or bare).
+    node_id: str
 
 
 class ColumnGroupsPlanRequest(BaseModel):
@@ -101,6 +107,12 @@ def _get_data_preview(db, req: DataPreviewQuery) -> dict:
     )
 
 
+def _get_merge_columns(db, req: MergeColumnsQuery) -> dict:
+    """Each Merge port's columns and the clashes a run would raise on
+    (variable_service.merge_columns; the Merge settings panel's check)."""
+    return variable_service.merge_columns(db, req.node_id)
+
+
 def _plan_column_groups(req: ColumnGroupsPlanRequest) -> dict:
     """Combine or split, the group pairing and any error for a for_columns
     selection on a node with these outputs (``column_selection.plan_groups``,
@@ -145,6 +157,7 @@ VARIABLE_HANDLERS: tuple[Handler, ...] = (
     Handler("get_variable_plot_data", "/variables/{name}/plot-data", VariableName, _get_variable_plot_data, http_method="GET"),
     Handler("get_variable_columns", "/variables/{variable_type}/columns", VariableColumnsQuery, _get_variable_columns, http_method="GET"),
     Handler("get_data_preview", "/variables/preview", DataPreviewQuery, _get_data_preview, undoable=False),
+    Handler("get_merge_columns", "/merge/columns", MergeColumnsQuery, _get_merge_columns, undoable=False),
     Handler("plan_column_groups", "/variables/column-groups/plan", ColumnGroupsPlanRequest, _plan_column_groups, needs_db=False, undoable=False),
     Handler("create_variable", "/variables/create", CreateVariableRequest, _create_variable, needs_db=False, undoable=True, undo_label="new variable"),
 )

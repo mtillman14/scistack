@@ -799,10 +799,63 @@ def _parse_merge(value) -> "dict | None":
     return parse_merge_spec(value) if isinstance(value, str) else None
 
 
+def format_matlab_scalar(value) -> str:
+    """A pin value (``Fixed`` metadata, ``Variant`` branch param) as a MATLAB
+    literal: ``true``/``false``, a number, or a double-quoted string."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return f'"{_escape_matlab_dq(value)}"'
+    raise ValueError(
+        f"Cannot write {value!r} ({type(value).__name__}) as a MATLAB pin value."
+    )
+
+
+def format_merge_constituent(spec: dict) -> str:
+    """One Merge constituent spec (``scidb.model.merge``'s shape) as MATLAB:
+    ``scidb.Fixed(Gait("stride"), "session", "BL")``,
+    ``scidb.Variant(Force(), "method", "a")``, ``scidb.AcrossVariants(Emg())``,
+    nested in wrapper order (outermost first). THE renderer: the live binding,
+    the history path and code export all call it."""
+    if spec.get("unreproducible"):
+        raise ValueError(
+            f"A Merge constituent was written in code as {spec['unreproducible']}, "
+            f"which cannot be rebuilt as a MATLAB command; run it from code."
+        )
+    if spec.get("excl"):
+        raise ValueError(
+            f"Merge constituent {spec['type']} excludes columns {spec['excl']}; MATLAB "
+            f"has no excluded-column selection. Run it from Python, or list the "
+            f"columns to keep instead."
+        )
+    expr = _format_variable_class(str(spec["type"]), list(spec.get("columns") or []), False)
+    for wrapper in reversed(list(spec.get("wrappers") or [])):
+        kind = wrapper.get("kind")
+        pairs = "".join(
+            f', "{_escape_matlab_dq(str(k))}", {format_matlab_scalar(v)}'
+            for k, v in sorted((wrapper.get("values") or {}).items())
+        )
+        if kind == "fixed":
+            expr = f"scidb.Fixed({expr}{pairs})"
+        elif kind == "variant":
+            expr = f"scidb.Variant({expr}{pairs})"
+        elif kind == "across_variants":
+            expr = f"scidb.AcrossVariants({expr})"
+        else:
+            raise ValueError(f"Unknown Merge constituent wrapper {kind!r}.")
+    return expr
+
+
 def _format_merge_input(merge: dict) -> str:
-    """``scidb.Merge(A(), B(), name="m", how="left")`` -- what a code-side
-    MATLAB Merge looks like (``+scidb/Merge.m``)."""
-    parts = [f"{t}()" for t in merge.get("tables") or []]
+    """``scidb.Merge(A("stride"), B(), name="m", how="left")`` -- what a
+    code-side MATLAB Merge looks like (``+scidb/Merge.m``). *merge* is a
+    binding ref (``tables`` + optional ``inputs``, aligned); each port is
+    rendered by :func:`format_merge_constituent`."""
+    from scistack_gui.domain.edge_resolver import merge_ref_specs
+
+    parts = [format_merge_constituent(spec) for spec in merge_ref_specs(merge)]
     parts.append(f'name="{_escape_matlab_dq(str(merge["name"]))}"')
     parts.append(f'how="{_escape_matlab_dq(str(merge.get("how") or "exact"))}"')
     return f"scidb.Merge({', '.join(parts)})"
@@ -1576,8 +1629,10 @@ def _for_each_call_lines(
             for param_name, type_name in input_types.items():
                 merge = _parse_merge(type_name)
                 if merge is not None:
+                    from scistack_gui.domain.edge_resolver import history_merge_ref
+
                     inputs_dict[param_name] = _format_merge_input(
-                        {"name": merge["name"], "how": merge["how"], "tables": merge["types"]}
+                        history_merge_ref(merge)
                     )
                 elif parse_path_input(str(type_name)) is None:
                     inputs_dict[param_name] = f"{type_name}()"

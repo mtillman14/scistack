@@ -40,7 +40,7 @@ def function_of(node_id: str) -> str:
 def instance_names(db, function_name: str, *, exclude: "str | None" = None) -> set[str]:
     """Every output name the instances of *function_name* use, on every canvas
     (a node with no stated name uses the function's default)."""
-    from scidb.model.figure_identity import default_output_name
+    from scidb import default_output_name
 
     from scistack_gui.ids import fn_nodes_prefix, strip_placement
     from scistack_gui.stores import pipeline_store
@@ -61,7 +61,7 @@ def instance_names(db, function_name: str, *, exclude: "str | None" = None) -> s
 def name_instance(db, node_id: str, function_name: "str | None" = None) -> dict[str, str]:
     """Give *node_id* the next free output name(s) of its function and state
     them. Returns ``{param: name}`` (empty for a node with no output path)."""
-    from scidb.model.figure_identity import default_output_name, next_instance_name
+    from scidb import default_output_name, next_instance_name
     from scidb.provenance.intent import normalize_pathoutput_inputs
 
     from scistack_gui.stores import intent_store, pipeline_store

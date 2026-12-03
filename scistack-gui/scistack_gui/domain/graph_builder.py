@@ -1653,6 +1653,7 @@ def merge_specs_from_history(fn_input_params: dict[FnKey, dict]) -> dict[str, di
                     "how": spec["how"],
                     "types": spec["types"],
                     "tables": spec["tables"],
+                    "constituents": spec["constituents"],
                     "functions": [],
                     "conflict": False,
                 }
@@ -1673,8 +1674,27 @@ def build_merge_nodes(specs: dict[str, dict]) -> list[dict]:
     ``scifor.merge.MERGE_HOWS`` (THE list) so the panel offers no other."""
     from scifor.merge import MERGE_HOWS
 
+    from scistack_gui.domain.edge_resolver import (
+        history_merge_ref,
+        merge_inputs_config,
+        merge_unreproducible_ports,
+    )
+
     nodes = []
     for name, spec in sorted(specs.items()):
+        # Per-slot port settings -- columns, excl, Fixed/Variant/AcrossVariants
+        # (slot i = constituent i, as history draws the slot edges); adoption
+        # writes them as config mergeInputs. A constituent the canvas cannot
+        # rebuild is kept as {"unreproducible": spelling} and flagged.
+        ref = history_merge_ref({"name": name, **spec})
+        inputs = merge_inputs_config(ref.get("inputs"))
+        unreproducible = [f"m{port - 1}" for port, _ in merge_unreproducible_ports(ref)]
+        if unreproducible:
+            logger.warning(
+                "[merge-node] %s: constituent(s) %s were written in code in a "
+                "shape the canvas cannot rebuild; a canvas run will refuse",
+                name, [sp for _, sp in merge_unreproducible_ports(ref)],
+            )
         nodes.append(
             {
                 "id": merge_node_id(name),
@@ -1685,6 +1705,9 @@ def build_merge_nodes(specs: dict[str, dict]) -> list[dict]:
                     "how": spec["how"],
                     "recorded_how": spec["how"],
                     "constituents": list(spec["types"]),
+                    "inputs": inputs,
+                    "recorded_inputs": inputs,
+                    "unreproducible": unreproducible,
                     "conflict": spec["conflict"],
                     "hows": list(MERGE_HOWS),
                 },
@@ -3894,10 +3917,14 @@ def build_manual_node(
     elif meta["type"] == "mergeNode":
         from scifor.merge import MERGE_HOWS
 
+        from scistack_gui.domain.edge_resolver import merge_unreproducible_slots
+
         cfg = node_config or meta.get("config") or {}
         extra = {
             "how": cfg.get("mergeHow") or "exact",
             "constituents": [],
+            "inputs": dict(cfg.get("mergeInputs") or {}),
+            "unreproducible": merge_unreproducible_slots(cfg.get("mergeInputs")),
             "conflict": False,
             "hows": list(MERGE_HOWS),
         }

@@ -73,7 +73,12 @@ from .hooks import LoopHooks
 from .options import reject_private_options
 from .locations import LocationFilter, filter_combos, narrow_inputs
 from .keys import series_mask, warn_if_type_mismatch
-from .merge import Merge, drop_constant_keys, merge_frames
+from .merge import (
+    Merge,
+    drop_constant_keys,
+    merge_frames,
+    select_constituent_columns,
+)
 from .outputs import (
     NoOutput,
     discard_db_only_kwargs,
@@ -2924,7 +2929,9 @@ def _prepare_merge(
     applies once to the merged frame, so it may name a column from any
     constituent (the flat-table exports and MATLAB do the same).
     """
-    import pandas as pd
+    # A per-combination guard the Merge owner may add (scidb: ambiguous
+    # variant groups). Raising here fails this combination only.
+    merge_spec.check_combo(metadata)
 
     parts = []
     labels = []
@@ -2945,19 +2952,13 @@ def _prepare_merge(
         else:
             part_df = df.reset_index(drop=True)
 
-        if column_selection is not None:
-            missing = [c for c in column_selection if c not in part_df.columns]
-            if missing:
-                raise KeyError(
-                    f"Column(s) {missing} not found in {label}. "
-                    f"Available: {list(part_df.columns)}"
-                )
-            if len(column_selection) == 1:
-                part_df = pd.DataFrame(
-                    {column_selection[0]: part_df[column_selection[0]]}
-                )
-            else:
-                part_df = part_df[column_selection]
+        excl = _excluded_columns(spec)
+        if column_selection or excl:
+            # Keeps the varying key columns (join keys) and applies excl_columns
+            # (merge-cases.json 27-28).
+            part_df = select_constituent_columns(
+                part_df, column_selection or [], schema_keys, label, excl=excl
+            )
 
         parts.append(part_df)
         labels.append(label)

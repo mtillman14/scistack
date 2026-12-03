@@ -207,6 +207,7 @@ export interface ApiParams {
   get_glue_columns: GlueColumnsQuery
   get_hidden_edges: HiddenEdgesQuery
   get_layout: ScopeQuery
+  get_merge_columns: MergeColumnsQuery
   get_pipeline: PipelineQuery
   get_pipeline_interface: PipelineRef
   get_pipeline_plan: PipelinePlanQuery
@@ -752,6 +753,13 @@ export interface HiddenEdgesQuery {
  */
 export interface ScopeQuery {
   pipeline_id?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "MergeColumnsQuery".
+ */
+export interface MergeColumnsQuery {
+  node_id: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

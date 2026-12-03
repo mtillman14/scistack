@@ -52,8 +52,26 @@ from scifor import (
 
 from scidb.model.across_variants import AcrossVariants
 from scidb.artifact_stamp import read_artifact_stamp, stamp_artifact
-from scidb.model.figure_identity import FigureRecord, load_figure
+# default_output_name / next_instance_name: the GUI names plot instances with
+# them (scidb.model.figure_identity is not in SUPPORTED_MODULES).
+from scidb.model.figure_identity import (
+    FigureRecord,
+    default_output_name,
+    load_figure,
+    next_instance_name,
+)
 from scidb.model.column_selection import ColumnSelection
+# A Merge constituent as data: the GUI stores Merge ports with it and
+# builds runs and identity keys from it (scidb.model.merge is not in
+# SUPPORTED_MODULES).
+from scidb.model.merge import (
+    constituent_from_spec,
+    constituent_key,
+    constituent_spec_from_key,
+)
+# The per-combination Merge variant refusals the MATLAB bridge ships
+# (scidb.run.merge_lineage is not in SUPPORTED_MODULES).
+from scidb.run.merge_lineage import merge_refusals_at
 from scidb.model.parameter import Parameter
 from scidb.store.database import configure_database, get_database, is_empty, using_db
 from scidb.project.discover import (
@@ -73,6 +91,8 @@ from scidb.figure_hooks import FigureHookError, FigureInfo, apply_figure_hooks, 
 from scidb.figure_hooks import finish as finish_figure
 from scidb.figure_hooks import resolve_hooks as resolve_figure_hooks
 from scidb.figure_hooks import template_source as figure_hook_template
+# The MATLAB bridge notes that hooks do not run on a MATLAB figure.
+from scidb.figure_hooks import note_skipped_language
 from scidb.model.exceptions import (
     AmbiguousParamError,
     AmbiguousVersionError,
@@ -248,6 +268,7 @@ __all__ = [
     "finish_figure",
     "resolve_figure_hooks",
     "figure_hook_template",
+    "note_skipped_language",
     "is_figure_hook",
     "FUNCTION_ROLES",
     # Configuration
@@ -278,9 +299,15 @@ __all__ = [
     "read_artifact_stamp",
     "FigureRecord",
     "load_figure",
+    "default_output_name",
+    "next_instance_name",
     "branch_param",
     "Merge",
     "ColumnSelection",
+    "constituent_from_spec",
+    "constituent_key",
+    "constituent_spec_from_key",
+    "merge_refusals_at",
     "ColName",
     "EachOf",
     "ForEachConfig",

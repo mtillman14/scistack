@@ -118,6 +118,7 @@
     "src/components/DAG/variableNodeText.test.ts",
     "src/components/DAG/inputPorts.ts",
     "src/components/DAG/inputPorts.test.ts",
+    "src/components/Sidebar/columnSelectionText.ts",
     "src/components/DAG/mergePorts.ts",
     "src/components/DAG/mergePorts.test.ts",
     "src/components/DAG/placementBadges.ts",

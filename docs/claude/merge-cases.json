@@ -39,7 +39,14 @@
     "3's one-side-only error (and rule 5 per side): rows are dropped or",
     "NaN-padded like a SQL join; rows follow the right side for right, else",
     "the left, outer appends right-only rows. Clash and many-to-many stay",
-    "errors. null in expect = NaN."
+    "errors. null in expect = NaN.",
+    "",
+    "select (2026-12-03): optional, aligned with parts, a list of columns or",
+    "null (whole part). Applied after drop; the schema-key columns still",
+    "present are always kept (scifor.merge.select_constituent_columns).",
+    "exclude (2026-12-03): optional, aligned with parts, columns removed",
+    "from the part's selection (no select = every data column); null =",
+    "nothing. An excluded name the part lacks is ignored."
   ],
   "cases": [
     {
@@ -270,6 +277,54 @@
       "schema_keys": ["subject", "trial"], "how": "left",
       "parts": [{"trial": [1], "x": [1]}, {"trial": [1], "x": [2]}],
       "error": "conflict"
+    },
+    {
+      "id": 25, "name": "coarse_level_copies_onto_finest_level",
+      "about": "Schema [subject, trial]: a subject-level Var1 joined to a trial-level Var2 (trial is the FINEST key) as whole tables (flat-table export, or no per-combo drop). Only subject is shared, so it is the join key; each Var1 row is copied onto every trial row of its subject. Rows follow Var2 (its keys repeat).",
+      "schema_keys": ["subject", "trial"],
+      "parts": [
+        {"subject": [1, 2], "v1": [10, 20]},
+        {"subject": [1, 1, 2], "trial": [1, 2, 1], "v2": [0.1, 0.2, 0.3]}
+      ],
+      "expect": {
+        "subject": [1, 1, 2], "v1": [10, 10, 20],
+        "trial": [1, 2, 1], "v2": [0.1, 0.2, 0.3]
+      }
+    },
+    {
+      "id": 26, "name": "coarse_level_copies_within_one_subject_combo",
+      "about": "Case 25 as for_each sees it iterating per subject: subject is constant on both sides and dropped (rule 1), Var1 is one row, so it broadcasts onto each of Var2's trial rows (rule 4).",
+      "schema_keys": ["subject", "trial"],
+      "drop": [true, true],
+      "parts": [
+        {"subject": [1], "v1": [10]},
+        {"subject": [1, 1], "trial": [1, 2], "v2": [0.1, 0.2]}
+      ],
+      "expect": {"v1": [10, 10], "trial": [1, 2], "v2": [0.1, 0.2]}
+    },
+    {
+      "id": 27, "name": "selection_keeps_varying_join_keys",
+      "about": "Merge(Gait[\"a\"], Force) iterating per subject: a constituent's column selection (select, aligned with parts; null = whole part) applies AFTER the constant-key drop and keeps the schema-key columns still present, so trial stays the join key (owner scifor.merge.select_constituent_columns). Before 2026-12-03 the selection cut trial too and rows paired by position.",
+      "schema_keys": ["subject", "trial"],
+      "drop": [true, true],
+      "select": [["a"], null],
+      "parts": [
+        {"subject": [1, 1], "trial": [1, 2], "a": [10, 20], "b": [5, 6]},
+        {"subject": [1, 1], "trial": [2, 1], "c": [0.2, 0.1]}
+      ],
+      "expect": {"trial": [1, 2], "a": [10, 20], "c": [0.1, 0.2]}
+    },
+    {
+      "id": 28, "name": "exclude_resolves_a_shared_data_column",
+      "about": "Case 6's clash resolved in code: Merge(Gait, Force excluding cadence). exclude (aligned with parts; null = nothing) removes columns from a part's selection, which with no select is every data column; schema keys are always kept (owner scifor.merge.select_constituent_columns). An excluded name the part lacks is ignored, as for a plain input's excl_columns.",
+      "schema_keys": ["subject", "trial"],
+      "drop": [true, true],
+      "exclude": [null, ["cadence", "absent"]],
+      "parts": [
+        {"subject": [1, 1], "trial": [1, 2], "stride": [10, 20], "cadence": [5, 6]},
+        {"subject": [1, 1], "trial": [2, 1], "force": [0.2, 0.1], "cadence": [7, 8]}
+      ],
+      "expect": {"trial": [1, 2], "stride": [10, 20], "cadence": [5, 6], "force": [0.1, 0.2]}
     }
   ]
 }

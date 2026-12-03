@@ -17,6 +17,9 @@ from scidb.model.input_spec import variable_type
 from scidb.model.log import Log
 from scidb.model.roles import endpoint_kind as _roles_endpoint_kind
 from scidb.model.variant import Variant
+from scidb.run.bindings import RECORD_ID_COLUMN
+from scidb.run.bindings import attach_branch_param_columns
+from scidb.run.bindings import branch_params_by_rid
 from scidb.run.merge_lineage import LoadedMerge
 from scidb.run.merge_lineage import MergeLineage
 from scidb.run.per_combo import PerComboLoader
@@ -215,7 +218,10 @@ def _convert_inputs_for_display(inputs: dict[str, Any]) -> dict[str, Any]:
         elif isinstance(var_spec, ColumnSelection):
             dummy = pd.DataFrame(columns=var_spec.columns or [])
             result[param_name] = _scifor.ColumnSelection(
-                dummy, var_spec.column_spec, iterate=var_spec.iterate
+                dummy,
+                var_spec.column_spec,
+                iterate=var_spec.iterate,
+                excl_columns=var_spec.excl_columns,
             )
         elif isinstance(var_spec, Fixed) and isinstance(
             var_spec.data, ColumnSelection
@@ -223,7 +229,10 @@ def _convert_inputs_for_display(inputs: dict[str, Any]) -> dict[str, Any]:
             inner = var_spec.data
             dummy = pd.DataFrame(columns=inner.columns or [])
             dummy_cs = _scifor.ColumnSelection(
-                dummy, inner.column_spec, iterate=inner.iterate
+                dummy,
+                inner.column_spec,
+                iterate=inner.iterate,
+                excl_columns=inner.excl_columns,
             )
             result[param_name] = _scifor.Fixed(dummy_cs, **var_spec.fixed_metadata)
         elif isinstance(var_spec, Fixed) and not isinstance(var_spec.data, Merge):
@@ -413,8 +422,14 @@ def _load_input(
     branch_params_filter: dict | None = None,
     param_name: str | None = None,
     use_default: bool = True,
+    keep_branch_params: bool = False,
 ) -> Any:
     """Load a single input and return a scifor-compatible wrapper or sentinel.
+
+    ``keep_branch_params``: keep the ``__branch_params`` column a ``Fixed``
+    input would otherwise drop. A Merge asks for it, so its variant check and
+    ``AcrossVariants`` columns read the same column for every constituent
+    (the Merge strips it itself after reading).
 
     ``use_default``: an input that names no variant gets the variable's PINNED
     default (``scidb.store.variant_pins``), applied at the leaf. ``AcrossVariants``
@@ -453,6 +468,7 @@ def _load_input(
             branch_params_filter=branch_params_filter,
             param_name=param_name,
             use_default=False,  # pool EVERY variant, pinned default or not
+            keep_branch_params=keep_branch_params,
         )
 
     # Variant: inject/merge its branch_params into the inherited filter (error on
@@ -478,6 +494,7 @@ def _load_input(
             branch_params_filter=merged,
             param_name=param_name,
             use_default=use_default,
+            keep_branch_params=keep_branch_params,
         )
 
     # Merge: check if any constituent needs per-combo loading
@@ -541,14 +558,31 @@ def _load_input(
                 branch_params_filter=branch_params_filter,
                 param_name=param_name,
                 use_default=use_default,
+                keep_branch_params=True,
             )
-            # Keep which records this constituent holds BEFORE the strip below:
-            # the lineage edges of the Merge-fed call (scidb.run.merge_lineage).
-            lineage.add(
-                getattr(sub_spec, "__name__", type(sub_spec).__name__),
-                loaded,
-                _schema_keys,
+            # Keep which records this constituent holds, and their variants,
+            # BEFORE the strip below: the lineage edges of the Merge-fed call and
+            # its per-combination variant check (scidb.run.merge_lineage).
+            _cls = _get_loadable_class_from_spec(sub_spec)
+            _label = getattr(_cls, "__name__", None) or getattr(
+                sub_spec, "__name__", type(sub_spec).__name__
             )
+            _pooled = isinstance(sub_spec, AcrossVariants)
+            lineage.add(_label, loaded, _schema_keys, pooled=_pooled)
+            if _pooled:
+                # One column per namespaced branch_param, as for a plain
+                # AcrossVariants input (bindings.attach_branch_param_columns).
+                _frame = loaded if isinstance(loaded, pd.DataFrame) else getattr(
+                    loaded, "data", None
+                )
+                if isinstance(_frame, pd.DataFrame) and RECORD_ID_COLUMN in _frame.columns:
+                    _frame, _attached, _ = attach_branch_param_columns(
+                        _frame, branch_params_by_rid(_frame), _label
+                    )
+                    Log.debug(
+                        f"[merge] {var_spec.name}: AcrossVariants({_label}) "
+                        f"attached {_attached}"
+                    )
             # Strip scidb metadata columns that would conflict when merged column-wise.
             # __record_id/__branch_params/version appear in every constituent but carry
             # no per-row meaning after merge; scifor's _prepare_merge doesn't track them.
@@ -601,6 +635,7 @@ def _load_input(
             branch_params_filter=branch_params_filter,
             param_name=param_name,
             use_default=use_default,
+            keep_branch_params=keep_branch_params,
         )
         if isinstance(inner_loaded, PerComboLoader):
             # Inner needs per-combo loading; wrap the whole Fixed spec
@@ -609,7 +644,7 @@ def _load_input(
         # but strip __branch_params which is redundant for Fixed inputs.
         import pandas as pd
 
-        if isinstance(inner_loaded, pd.DataFrame):
+        if isinstance(inner_loaded, pd.DataFrame) and not keep_branch_params:
             if "__branch_params" in inner_loaded.columns:
                 inner_loaded = inner_loaded.drop(columns=["__branch_params"])
         # Stringify fixed_metadata schema keys to match the stringified
@@ -646,8 +681,13 @@ def _load_input(
                     f"{getattr(var_spec.data, '__name__', type(var_spec.data).__name__)}"
                 ),
             )
+            # excl_columns rides along: dropping it here lost every exclusion
+            # on the bulk path (found 2026-12-03, merge-cases.json 28).
             return _scifor.ColumnSelection(
-                loaded_df, var_spec.column_spec, iterate=var_spec.iterate
+                loaded_df,
+                var_spec.column_spec,
+                iterate=var_spec.iterate,
+                excl_columns=var_spec.excl_columns,
             )
         return PerComboLoader(var_spec)
 

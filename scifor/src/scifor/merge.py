@@ -29,6 +29,37 @@ def merge_key(name: str, how: str, table_keys: "list[str]") -> str:
     )
 
 
+def innermost_selection(spec):
+    """The ColumnSelection inside a constituent's wrappers (``Fixed.data``,
+    ``Variant``/``AcrossVariants.var_type``), else None."""
+    from .column_selection import ColumnSelection
+
+    seen = 0
+    while spec is not None and seen < 10:
+        if isinstance(spec, ColumnSelection):
+            return spec
+        spec = getattr(spec, "data", None) if hasattr(spec, "fixed_metadata") else getattr(
+            spec, "var_type", None
+        )
+        seen += 1
+    return None
+
+
+def _refuse_iterating_constituent(spec) -> None:
+    """``for_columns`` (iterate / column groups) is not applied inside a Merge
+    -- it used to be silently ignored while still changing the key. Decided
+    2026-12-03 (.claude/plan-merge-constituent-wrappers.md)."""
+    sel = innermost_selection(spec)
+    if sel is not None and (sel.iterate or sel.groups is not None):
+        raise ValueError(
+            f"Merge constituent {sel.__name__} runs once per column (for_columns), "
+            f"which a Merge does not apply. Pass a plain column list "
+            f"(MyVar[['a', 'b']]), or pass the other variable as a second argument "
+            f"next to MyVar.for_columns(...), or loop over the merged columns "
+            f"inside the function."
+        )
+
+
 class Merge:
     """
     Combines 2+ DataFrame inputs into a single pandas DataFrame for use
@@ -74,6 +105,7 @@ class Merge:
         for t in tables:
             if isinstance(t, Merge):
                 raise TypeError("Cannot nest Merge inside another Merge.")
+            _refuse_iterating_constituent(t)
         if not isinstance(name, str) or not name.strip():
             raise ValueError(
                 f"Merge requires a non-empty name= (got {name!r}); it identifies "
@@ -88,6 +120,13 @@ class Merge:
         self.tables = tables
         self.name = name.strip()
         self.how = how
+
+    def check_combo(self, metadata: dict) -> None:
+        """Called once per combination before the constituents are joined
+        (``foreach._prepare_merge``); raise to fail THAT combination only. A
+        no-op here: scidb's ``LoadedMerge`` refuses a constituent with several
+        variant groups at the location (.claude/plan-merge-variant-groups.md)."""
+        return None
 
     def table_keys(self) -> list[str]:
         """Each constituent's identity spelling, in join order."""
@@ -252,6 +291,46 @@ def drop_constant_keys(df, schema_keys) -> "tuple[Any, dict]":
     return (out if isinstance(out, pd.DataFrame) else out.to_frame()), dropped
 
 
+def select_constituent_columns(
+    df, columns, schema_keys, label: str = "merge", excl=()
+):
+    """A constituent's column selection (``Gait["stride"]`` inside a Merge).
+
+    Keeps the schema-key columns *df* has (in *df*'s order: they are the join
+    keys, so a selection never removes them) followed by the selected
+    columns. An empty *columns* means every data column (not a key, not an
+    internal ``__*`` column); *excl* is then removed from the selection
+    (``Force`` minus ``cadence``). An excluded name *df* lacks is ignored, as
+    for a plain input's ``excl_columns``. THE one owner: scifor's per-combo
+    loop, scidb's per-combo loader and the flat-table export all call it;
+    MATLAB's twin is ``select_columns`` in ``+scifor/merge_tables.m``
+    (merge-cases.json cases 27-28).
+    """
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise KeyError(
+            f"Column(s) {missing} not found in {label}. "
+            f"Available: {list(df.columns)}"
+        )
+    key_set = set(schema_keys or ())
+    kept_keys = [c for c in df.columns if c in key_set]
+    wanted = list(columns) or [
+        c for c in df.columns if c not in key_set and not str(c).startswith("__")
+    ]
+    excl_set = set(excl or ())
+    selected = [
+        c for c in dict.fromkeys(wanted) if c not in kept_keys and c not in excl_set
+    ]
+    absent = sorted(c for c in excl_set if c not in df.columns)
+    Log.debug(
+        f"[merge] {label}: selected {selected}, kept keys {kept_keys}"
+        + (f", excluded {sorted(excl_set)}" if excl_set else "")
+        + (f" ({absent} not present)" if absent else ""),
+        layer="scifor",
+    )
+    return df[kept_keys + selected].reset_index(drop=True)
+
+
 def _is_null(v) -> bool:
     import pandas as pd
 
@@ -387,12 +466,36 @@ def _join_empty(left, right, how, l_label, r_label):
     return out.reset_index(drop=True)
 
 
+def column_clashes(columns_by_label, key_columns) -> "dict[str, list[str]]":
+    """Rule 2 as a question: ``{column: [labels]}`` for every NON-key column
+    that two or more constituents deliver (in first-seen order).
+
+    *columns_by_label* maps a constituent label to the columns it delivers.
+    ``key_columns=None`` treats every shared column as a key (no clash), as
+    :func:`merge_frames` does. THE clash rule: ``_merge_two`` raises on it and
+    the GUI Merge panel warns from it, so the two cannot disagree.
+    """
+    if key_columns is None:
+        return {}
+    key_set = set(key_columns)
+    owners: dict = {}
+    for label, cols in columns_by_label.items():
+        for col in dict.fromkeys(cols):
+            if col not in key_set:
+                owners.setdefault(col, []).append(label)
+    return {col: labels for col, labels in owners.items() if len(labels) > 1}
+
+
 def _merge_two(left, right, key_set, l_label, r_label, positional, how="exact"):
     import pandas as pd
 
     shared = [c for c in left.columns if c in right.columns]
     keys = [c for c in shared if key_set is None or c in key_set]
-    clash = [c for c in shared if c not in keys]
+    clash = list(
+        column_clashes(
+            {"left": list(left.columns), "right": list(right.columns)}, key_set
+        )
+    )
     if clash:
         raise KeyError(
             f"Column name conflict in Merge: column(s) {clash} appear in both "

@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from scifor.merge import drop_constant_keys, merge_frames
+from scifor.merge import drop_constant_keys, merge_frames, select_constituent_columns
 
 CASES_FILE = Path(__file__).resolve().parents[2] / "docs" / "claude" / "merge-cases.json"
 
@@ -37,6 +37,12 @@ def _run(case: dict) -> pd.DataFrame:
     parts = [pd.DataFrame(p) for p in case["parts"]]
     drop = case.get("drop") or [False] * len(parts)
     parts = [drop_constant_keys(p, keys)[0] if d else p for p, d in zip(parts, drop)]
+    select = case.get("select") or [None] * len(parts)
+    exclude = case.get("exclude") or [None] * len(parts)
+    parts = [
+        select_constituent_columns(p, s or [], keys, excl=e or ()) if (s or e) else p
+        for p, s, e in zip(parts, select, exclude)
+    ]
     return merge_frames(
         parts, keys, positional=case.get("positional", True), how=case.get("how", "exact")
     )
@@ -70,3 +76,18 @@ def test_drop_constant_keys_reports_dropped_values():
     out, dropped = drop_constant_keys(df, ["subject", "trial"])
     assert list(out.columns) == ["trial", "x"]
     assert dropped == {"subject": 1}
+
+
+def test_column_clashes_names_every_port_delivering_a_data_column():
+    """THE clash rule as a question (scifor.merge.column_clashes): the GUI
+    Merge panel warns from it, _merge_two raises from it."""
+    from scifor.merge import column_clashes
+
+    got = column_clashes(
+        {"m0": ["subject", "trial", "stride", "cadence"],
+         "m1": ["subject", "cadence", "force"],
+         "m2": ["trial", "cadence", "force"]},
+        ["subject", "trial"],
+    )
+    assert got == {"cadence": ["m0", "m1", "m2"], "force": ["m1", "m2"]}
+    assert column_clashes({"a": ["x"], "b": ["x"]}, None) == {}

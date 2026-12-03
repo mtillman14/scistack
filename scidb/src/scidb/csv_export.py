@@ -212,9 +212,12 @@ def build_flat_table(spec, *, where, version, db, metadata):
     else:
         constituents = [_resolve_constituent(spec)]
 
+    from scifor.merge import innermost_selection, select_constituent_columns
+
+    specs = list(spec.tables) if isinstance(spec, Merge) else [spec]
     part_dfs = []
-    for var_type, columns, extra in constituents:
-        part, _ = _constituent_flat_df(
+    for sub_spec, (var_type, columns, extra) in zip(specs, constituents):
+        part, schema_cols = _constituent_flat_df(
             var_type,
             columns,
             where=where,
@@ -222,6 +225,14 @@ def build_flat_table(spec, *, where, version, db, metadata):
             db=db,
             metadata={**metadata, **extra},
         )
+        # excl_columns, as for_each applies them (THE constituent selection,
+        # scifor.merge.select_constituent_columns; merge-cases.json 28).
+        sel = innermost_selection(sub_spec)
+        excl = list(getattr(sel, "excl_columns", None) or [])
+        if excl:
+            part = select_constituent_columns(
+                part, [], schema_cols, var_type.__name__, excl=excl
+            )
         part_dfs.append(part)
 
     # THE Merge rule (scifor.merge.merge_frames), over whole tables: join on

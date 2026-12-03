@@ -1171,9 +1171,16 @@ def build_graph(
     # setting (config mergeHow, written by the panel or by adoption) is what
     # the next canvas run uses, so it is what the node shows.
     for merge_node in gb.build_merge_nodes(gb.merge_specs_from_history(agg.fn_input_params)):
-        stated = ((manual_nodes.get(merge_node["id"]) or {}).get("config") or {}).get(
-            "mergeHow"
-        )
+        merge_cfg = (manual_nodes.get(merge_node["id"]) or {}).get("config") or {}
+        if "mergeInputs" in merge_cfg:
+            # The stated per-port settings are what the next run uses.
+            from scistack_gui.domain.edge_resolver import merge_unreproducible_slots
+
+            merge_node["data"]["inputs"] = dict(merge_cfg.get("mergeInputs") or {})
+            merge_node["data"]["unreproducible"] = merge_unreproducible_slots(
+                merge_cfg.get("mergeInputs")
+            )
+        stated = merge_cfg.get("mergeHow")
         if stated:
             merge_node["data"]["how"] = stated
             if stated != merge_node["data"]["recorded_how"]:

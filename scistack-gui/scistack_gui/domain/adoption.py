@@ -172,7 +172,12 @@ def plan_adoption(
         label = (n.get("data") or {}).get("label") or bare
         plan.nodes.append((bare, n["type"], label, scopes[0]))
         if n["type"] == "mergeNode" and (n.get("data") or {}).get("recorded_how"):
-            plan.configs.append((bare, {"mergeHow": n["data"]["recorded_how"]}))
+            merge_cfg = {"mergeHow": n["data"]["recorded_how"]}
+            if n["data"].get("recorded_inputs"):
+                # Per-slot settings history recorded (Gait["stride"],
+                # Fixed(...), Variant(...), AcrossVariants(...), excl).
+                merge_cfg["mergeInputs"] = dict(n["data"]["recorded_inputs"])
+            plan.configs.append((bare, merge_cfg))
         plan.subjects.append((subject, bare, scopes[0]))
 
     stored = rows | plan.node_ids

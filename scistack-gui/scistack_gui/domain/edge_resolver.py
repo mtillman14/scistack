@@ -99,17 +99,101 @@ def variable_binding(
     return binding
 
 
-def merge_binding(name: str, how: str, tables: list[str]) -> dict:
-    return {"kind": BINDING_MERGE, "ref": {"name": name, "how": how, "tables": list(tables)}}
+def merge_port_is_plain(port: "dict | None") -> bool:
+    """A Merge port that is just its variable: no columns, no exclusions, no
+    wrappers (Fixed / Variant / AcrossVariants), nothing unreproducible."""
+    port = port or {}
+    return not (
+        port.get("columns") or port.get("excl") or port.get("wrappers")
+        or port.get("unreproducible")
+    )
+
+
+def _clean_port(port: "dict | None") -> dict:
+    """A port spec without its type, empty fields left out (one spelling)."""
+    port = dict(port or {})
+    out: dict = {}
+    if port.get("unreproducible"):
+        return {"unreproducible": str(port["unreproducible"])}
+    if port.get("columns"):
+        out["columns"] = [str(c) for c in port["columns"]]
+    if port.get("excl"):
+        out["excl"] = [str(c) for c in port["excl"]]
+    if port.get("wrappers"):
+        out["wrappers"] = [dict(w) for w in port["wrappers"]]
+    return out
+
+
+def merge_binding(
+    name: str, how: str, tables: list[str], inputs: "list[dict] | None" = None
+) -> dict:
+    """A Merge binding. ``inputs`` is aligned with ``tables``: each port's
+    spec without its type (``{"columns", "excl", "wrappers"}``, the shape of
+    ``scidb.model.merge.constituent_from_spec``; ``{"unreproducible":
+    spelling}`` for a constituent recorded in a shape the canvas cannot
+    build). OMITTED when every port is plain, so a Merge without selections
+    or pins keeps the ref (and identity) it always had."""
+    ref: dict = {"name": name, "how": how, "tables": list(tables)}
+    ports = [_clean_port(p) for p in (inputs or [])]
+    if any(not merge_port_is_plain(p) for p in ports):
+        ref["inputs"] = (ports + [{}] * len(tables))[: len(tables)]
+    return {"kind": BINDING_MERGE, "ref": ref}
+
+
+def merge_ref_specs(ref: dict) -> list[dict]:
+    """Each constituent's full spec (``type`` + its port), aligned with
+    ``ref["tables"]``. THE reader of ``ref["inputs"]``."""
+    tables = list(ref.get("tables") or [])
+    ports = list(ref.get("inputs") or [])
+    ports = (ports + [{}] * len(tables))[: len(tables)]
+    return [{"type": t, **_clean_port(p)} for t, p in zip(tables, ports)]
+
+
+def merge_spec_key(spec: dict) -> str:
+    """One constituent's identity spelling: built from the objects
+    (``scidb.model.merge.constituent_key``) so it IS ``to_key()``; an
+    unreproducible constituent keeps the spelling history recorded."""
+    if spec.get("unreproducible"):
+        return str(spec["unreproducible"])
+    from scidb import constituent_key
+
+    return constituent_key({"wrappers": [], "columns": [], **spec})
 
 
 def merge_binding_key(ref: dict) -> str:
-    """The identity key of a Merge binding -- ``scifor.merge.merge_key``, the
-    spelling ``Merge.to_key()`` records, so a canvas Merge and its history
-    twin hash alike."""
+    """The identity key of a Merge binding -- ``scifor.merge.merge_key`` of
+    the constituents' own ``to_key()`` spellings, so a canvas Merge and its
+    history twin hash alike by construction."""
     from scifor.merge import merge_key
 
-    return merge_key(ref["name"], ref.get("how") or "exact", ref.get("tables") or [])
+    return merge_key(
+        ref["name"], ref.get("how") or "exact", [merge_spec_key(s) for s in merge_ref_specs(ref)]
+    )
+
+
+def history_merge_ref(merge: dict) -> dict:
+    """A parsed recorded Merge (``parse_merge_spec``) as a binding ref:
+    ``tables`` = the types, ``inputs`` = each constituent's port spec, an
+    unparseable one kept as ``{"unreproducible": spelling}``. THE converter:
+    the MATLAB history path and the GUI's history node both use it."""
+    ports = []
+    for spelling, spec in zip(merge["tables"], merge.get("constituents") or []):
+        if spec is None:
+            ports.append({"unreproducible": spelling})
+        else:
+            ports.append({k: v for k, v in spec.items() if k != "type"})
+    tables = [t or s for t, s in zip(merge["types"], merge["tables"])]
+    return merge_binding(merge["name"], merge["how"], tables, ports)["ref"]
+
+
+def merge_unreproducible_ports(ref: dict) -> list[tuple[int, str]]:
+    """``[(port number, recorded spelling)]`` of the constituents the canvas
+    cannot rebuild; a run of a function fed by this Merge must refuse."""
+    return [
+        (i + 1, s["unreproducible"])
+        for i, s in enumerate(merge_ref_specs(ref))
+        if s.get("unreproducible")
+    ]
 
 
 def pathinput_binding(declared_name: str) -> dict:
@@ -437,6 +521,44 @@ def merge_node_how(node_id: str, manual_nodes: dict[str, dict]) -> str:
     return (meta.get("config") or {}).get("mergeHow") or "exact"
 
 
+def merge_inputs_config(ports: "list[dict | None] | None") -> dict[str, dict]:
+    """The config ``mergeInputs`` value for per-slot *ports* (slot ``i`` is
+    position ``i``, as history draws slots): ``{"m0": {"columns": [...],
+    "wrappers": [...]}}``, plain ports left out. THE writer of that
+    spelling; :func:`merge_node_inputs` is its reader."""
+    from scistack_gui.ids import merge_slot_handle
+
+    return {
+        merge_slot_handle(i)[len(IN_HANDLE_PREFIX):]: _clean_port(port)
+        for i, port in enumerate(ports or [])
+        if not merge_port_is_plain(port)
+    }
+
+
+def merge_unreproducible_slots(config_inputs: "dict | None") -> list[str]:
+    """The slot keys (``"m0"``) of a stored ``mergeInputs`` the canvas cannot
+    rebuild, for the node's warning."""
+    return sorted(
+        key for key, port in (config_inputs or {}).items()
+        if isinstance(port, dict) and port.get("unreproducible")
+    )
+
+
+def merge_node_inputs(node_id: str, manual_nodes: dict[str, dict]) -> dict[int, dict]:
+    """``{slot: port}`` from the node's config ``mergeInputs`` (keyed by slot
+    id so a disconnect never shifts a port's settings). A plain or absent
+    entry = the whole variable (left out). The TYPE always comes from the
+    wired edge, never from here."""
+    meta = manual_nodes.get(node_id) or manual_nodes.get(strip_placement(node_id)) or {}
+    raw = (meta.get("config") or {}).get("mergeInputs") or {}
+    out: dict[int, dict] = {}
+    for key, port in raw.items():
+        slot = merge_slot_of(f"{IN_HANDLE_PREFIX}{key}")
+        if slot is not None and isinstance(port, dict) and not merge_port_is_plain(port):
+            out[slot] = _clean_port(port)
+    return out
+
+
 def merge_constituent_edges(
     merge_node_id: str, manual_edges: list[dict]
 ) -> list[tuple[int, dict]]:
@@ -463,7 +585,9 @@ def resolve_merge_node(
     non-variable source on a slot is reported and left out (put_edge refuses
     drawing one; this guards stored rows)."""
     name = merge_node_name(merge_node_id, manual_nodes)
+    port_settings = merge_node_inputs(merge_node_id, manual_nodes)
     tables: list[str] = []
+    ports: list[dict] = []
     for slot, e in merge_constituent_edges(merge_node_id, manual_edges):
         src = resolve_source_binding(e.get("source", ""), manual_nodes, existing_node_labels)
         if src is None or src["kind"] != BINDING_VARIABLE:
@@ -473,6 +597,7 @@ def resolve_merge_node(
             )
             continue
         tables.append(src["ref"][0])
+        ports.append(port_settings.get(slot, {}))
     if len(tables) < 2:
         logger.warning(
             "[edge_resolver] Merge %r has %d variable(s) wired; it needs at least 2",
@@ -480,8 +605,10 @@ def resolve_merge_node(
         )
         return None
     how = merge_node_how(merge_node_id, manual_nodes)
-    logger.debug("[merge-node] %s <- Merge(%s, how=%s)", name, tables, how)
-    return merge_binding(name, how, tables)
+    logger.debug(
+        "[merge-node] %s <- Merge(%s, how=%s, ports=%s)", name, tables, how, ports
+    )
+    return merge_binding(name, how, tables, ports)
 
 
 def resolve_glue_chain(

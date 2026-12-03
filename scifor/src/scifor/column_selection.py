@@ -136,16 +136,21 @@ class ColumnSelection:
         """
         name = getattr(self.data, "__name__", repr(self.data))
         if self.groups is not None:
-            return (
-                f"{name}[{self.columns!r}, iterate={self.iterate}, "
-                f"groups={_groups_identity(self.groups)!r}]"
-            )
-        if self.excl_columns:
-            return (
-                f"{name}[{self.columns!r}, iterate={self.iterate}, "
-                f"excl={self.excl_columns!r}]"
-            )
-        return f"{name}[{self.columns!r}, iterate={self.iterate}]"
+            extra = f", groups={_groups_identity(self.groups)!r}"
+        elif self.excl_columns:
+            extra = f", excl={self.excl_columns!r}"
+        else:
+            extra = ""
+        return selection_key(name, self.columns, self.iterate, extra)
+
+
+def selection_key(name: str, columns, iterate=False, extra: str = "") -> str:
+    """THE spelling of a column selection's identity, ``Gait[['stride'],
+    iterate=False]`` (what :meth:`ColumnSelection.to_key` returns). The GUI
+    never spells it itself: it builds the objects
+    (``scidb.model.merge.constituent_from_spec``) and asks them; the parser of
+    a recorded spelling is ``scidb.model.merge.constituent_spec_from_key``."""
+    return f"{name}[{list(columns)!r}, iterate={iterate}{extra}]"
 
 
 def column_value(column: Any) -> Any:

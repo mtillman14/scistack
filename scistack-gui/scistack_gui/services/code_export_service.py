@@ -188,6 +188,30 @@ def _pooled_inner(value):
     return value.var_type if isinstance(value, AcrossVariants) else None
 
 
+def _pin_parts(value) -> "tuple[str, object, dict] | None":
+    """``(kind, inner, values)`` for a ``Fixed`` or ``Variant`` pin, else None."""
+    from scifor import Fixed
+
+    from scidb import Variant
+
+    if isinstance(value, Fixed):
+        return "Fixed", value.data, dict(value.fixed_metadata)
+    if isinstance(value, Variant):
+        return "Variant", value.var_type, dict(value.branch_params)
+    return None
+
+
+def _py_kwargs(values: dict) -> str:
+    """``session='BL'``; a key that is not an identifier (a namespaced
+    branch_param, ``bandpass.low_hz``) goes in ``**{...}``."""
+    plain = {k: v for k, v in sorted(values.items()) if str(k).isidentifier()}
+    dotted = {k: v for k, v in sorted(values.items()) if not str(k).isidentifier()}
+    parts = [f"{k}={v!r}" for k, v in plain.items()]
+    if dotted:
+        parts.append(f"**{dotted!r}")
+    return ", ".join(parts)
+
+
 def _is_merge(value) -> bool:
     from scifor import Merge
 
@@ -210,6 +234,18 @@ def _py_literal(value) -> str:
     pooled = _pooled_inner(value)
     if pooled is not None:
         return f"AcrossVariants({_py_literal(pooled)})"
+    pin = _pin_parts(value)
+    if pin is not None:
+        kind, inner, values = pin
+        kw = _py_kwargs(values)
+        return f"{kind}({_py_literal(inner)}{', ' + kw if kw else ''})"
+    excl = list(getattr(value, "excl_columns", None) or [])
+    if excl and _column_selection_parts(value) is not None:
+        inner, columns, iterate = _column_selection_parts(value)
+        return (
+            f"ColumnSelection({_py_literal(inner)}, {list(columns) or None!r}, "
+            f"iterate={iterate!r}, excl_columns={excl!r})"
+        )
     parts = _column_selection_parts(value)
     if parts is not None:
         inner, columns, iterate = parts
@@ -311,10 +347,13 @@ def _py_header(db) -> str:
         "from scidb import (",
         "    AcrossVariants,",
         "    ColName,",
+        "    ColumnSelection,",
         "    EachOf,",
+        "    Fixed,",
         "    Merge,",
         "    Parameter,",
         "    PathInput,",
+        "    Variant,",
         "    configure_database,",
         "    for_each,",
         ")",
@@ -436,6 +475,17 @@ def _matlab_literal(value) -> str:
     """
     if _is_deferred_colname(value):
         return "scidb.ColName()"
+    if _pin_parts(value) is not None or getattr(value, "excl_columns", None):
+        # Fixed / Variant pins and excluded columns: THE renderer of a
+        # constituent spec (matlab_command_format.format_merge_constituent),
+        # fed from the object's own key so the two spellings cannot drift.
+        from scidb import constituent_spec_from_key
+        from scistack_gui.services.matlab_command_format import format_merge_constituent
+
+        spec = constituent_spec_from_key(value.to_key())
+        if spec is None:
+            raise ValueError(f"Cannot write {value.to_key()} as MATLAB.")
+        return format_merge_constituent(spec)
     pooled = _pooled_inner(value)
     if pooled is not None:
         return f"scidb.AcrossVariants({_matlab_literal(pooled)})"

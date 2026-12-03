@@ -40,7 +40,10 @@ class AcrossVariants:
       would drop the attached branch_param columns, silently defeating the
       pooling contract.
     - ``AcrossVariants(Merge(...))`` is an ERROR (mirrors ``Variant`` /
-      ``Fixed``): pool per constituent instead.
+      ``Fixed``): pool per constituent instead,
+      ``Merge(AcrossVariants(A), B, name='...')``. Inside a Merge an UNWRAPPED
+      constituent with several variant groups at a location fails that
+      combination (docs/claude/merge-node.md, "Variant groups inside a Merge").
     - ``AcrossVariants(EachOf(...))`` is an ERROR: ``EachOf`` must stay the
       outermost wrapper.
 

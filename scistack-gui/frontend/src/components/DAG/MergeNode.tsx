@@ -4,12 +4,13 @@
  * Joins the variables wired into its input ports into one table, which feeds
  * a function argument through its single output. Ports are slots (`in__m{n}`,
  * mergePorts.ts): one per wired variable, in join order, plus one empty port
- * for the next. The join method (`how`) is set in the sidebar panel.
+ * for the next. The join method (`how`) and each port's columns are set in
+ * the sidebar panel.
  */
 
 import { useEffect, useMemo } from 'react'
 import { Handle, Position, useEdges, useUpdateNodeInternals } from '@xyflow/react'
-import { MERGE_OUT_HANDLE, mergePorts, mergeSlotOf } from './mergePorts'
+import { MERGE_OUT_HANDLE, mergePortLabel, mergePorts, mergeSlotKey, mergeSlotOf, type MergePortSettings } from './mergePorts'
 
 export interface MergeNodeData {
   label: string
@@ -20,6 +21,13 @@ export interface MergeNodeData {
   conflict: boolean
   recorded_how?: string
   hows: string[]
+  /** Per-slot port settings, config `mergeInputs` (`{"m0": {"columns":
+   *  ["stride"], "wrappers": [...]}}`); absent = the whole variable. */
+  inputs?: Record<string, MergePortSettings>
+  /** History's port settings (adoption writes them as `mergeInputs`). */
+  recorded_inputs?: Record<string, MergePortSettings>
+  /** Slots written in code in a shape the canvas cannot rebuild. */
+  unreproducible?: string[]
 }
 
 interface Props {
@@ -58,6 +66,11 @@ export default function MergeNode({ id, data }: Props) {
           <span style={styles.warn} title={`History ran how=${data.recorded_how}; the next run from the canvas uses how=${data.how}`}> (was {data.recorded_how})</span>
         )}
       </div>
+      {(data.unreproducible?.length ?? 0) > 0 && (
+        <div style={styles.warn} title="A port was written in code in a shape the canvas cannot rebuild; run it from code">
+          ⚠ run from code only
+        </div>
+      )}
       {data.conflict && (
         <div style={styles.warn} title="History recorded this name with two different definitions; the first is shown">
           ⚠ two definitions in history
@@ -72,7 +85,9 @@ export default function MergeNode({ id, data }: Props) {
             style={{ top: 40 + i * ROW + ROW / 2, background: p.connected ? '#14b8a6' : '#334155' }}
           />
           <div style={{ ...styles.port, top: 40 + i * ROW }}>
-            {p.connected ? `${i + 1}. ${shortName(sources.get(p.slot) ?? '')}` : `${i + 1}. (empty)`}
+            {p.connected
+              ? mergePortLabel(i, shortName(sources.get(p.slot) ?? ''), data.inputs?.[mergeSlotKey(p.slot)])
+              : `${i + 1}. (empty)`}
           </div>
         </div>
       ))}

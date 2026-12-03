@@ -16,7 +16,7 @@ from typing import Any
 
 from scistacklog import Log
 
-from .merge import merge_frames
+from .merge import merge_frames, select_constituent_columns
 
 
 def merge_to_dataframe(
@@ -77,25 +77,16 @@ def merge_to_dataframe(
             # An empty selection means "all data columns".
             cols = column_selection or _all_data_columns(filtered, schema_keys)
             cols = _apply_exclusions(cols, excl)
-            missing = [c for c in cols if c not in filtered.columns]
-            if missing:
-                raise KeyError(
-                    f"Column(s) {missing} not found in {label}. "
-                    f"Available: {list(filtered.columns)}"
-                )
         else:
             cols = _all_data_columns(filtered, schema_keys)
 
         # Keep schema columns present (needed as join keys) plus the selected
-        # data columns, preserving original column order.
-        schema_present = [c for c in filtered.columns if c in schema_keys]
-        data_cols = [c for c in cols if c not in schema_present]
-        keep = schema_present + data_cols
-        part_df = filtered[keep].reset_index(drop=True)
+        # data columns: THE constituent selection (merge.select_constituent_columns).
+        part_df = select_constituent_columns(filtered, cols, schema_keys, label)
 
         _log(
             f"merge: {label} -> {part_df.shape[0]} row(s) x {part_df.shape[1]} "
-            f"col(s); schema={schema_present}, data={data_cols}"
+            f"col(s); columns={list(part_df.columns)}"
         )
         parts.append((label, part_df))
 

@@ -290,7 +290,7 @@ def for_each_prepare(
     if endpoint_kind == "plot":
         # Figure hooks finish matplotlib figures; a MATLAB figure is saved in
         # MATLAB, so say so rather than leave it silently unbranded.
-        from scidb.figure_hooks import note_skipped_language
+        from scidb import note_skipped_language
 
         note_skipped_language(str(fn_name), "MATLAB")
 
@@ -557,6 +557,24 @@ def for_each_prepare(
             {param: list(rids) for param, rids in sel.rids.items()} if sel else {}
         )
 
+    # Merge variant refusals, the same "Python decides, MATLAB applies":
+    # per combination, {merge param: message} for a Merge whose constituent
+    # has several variant groups there and is not pooled
+    # (scidb.run.merge_lineage.merge_refusal -- the rule Python's own loop
+    # raises through LoadedMerge.check_combo). for_each.m raises the message
+    # for that combination only. Aligned with full_combos like row_selection.
+    from scidb import merge_refusals_at
+
+    merge_refusals = [
+        merge_refusals_at(state.loaded_inputs, combo) for combo in state.full_combos
+    ]
+    _n_refused = sum(1 for r in merge_refusals if r)
+    if _n_refused:
+        Log.info(
+            f"[bridge] {fn_name}: {_n_refused} combination(s) refused for "
+            f"ambiguous Merge variants (MATLAB raises them per combination)"
+        )
+
     # Loaded inputs: rename DataFrame columns (and inside wrappers)
     matlab_loaded_inputs = {
         name: _rename_rid_columns_in_value(val, rid_rename_map)
@@ -645,6 +663,7 @@ def for_each_prepare(
         "loaded_inputs": matlab_loaded_inputs,
         "full_combos": matlab_full_combos,
         "row_selection": row_selection,
+        "merge_refusals": merge_refusals,
         "record_id_column": rid_rename_map[RECORD_ID_COLUMN],
         "combo_key": rid_rename_map[COMBO_KEY],
         "output_names": state.output_names,

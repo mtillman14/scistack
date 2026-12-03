@@ -282,6 +282,7 @@ export default function Sidebar() {
             constituents={(selectedNode.data as MergeNodeData).constituents ?? []}
             recordedHow={(selectedNode.data as MergeNodeData).recorded_how}
             conflict={!!(selectedNode.data as MergeNodeData).conflict}
+            inputs={(selectedNode.data as MergeNodeData).inputs}
           />
         )}
         {isPipelineNode(selectedNode) && (
