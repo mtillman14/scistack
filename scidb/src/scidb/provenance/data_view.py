@@ -144,9 +144,22 @@ def _data_kind(db, name: str) -> dict:
 
 
 def _selection_key(selection) -> str:
+    """A selection's text, for log lines (``variant_signature``'s recipe)."""
+    from scidb.run.bindings import variant_signature
+
+    return variant_signature(selection)
+
+
+def _same_selection(a, b) -> bool:
+    """Whether two selections name the same variant once both have crossed
+    the wire. A card's selection asked back by the GUI has been through JSON
+    in the browser, which writes the float ``2.0`` as ``2``: the signatures'
+    TEXT differs (``{"k": 2.0}`` vs ``{"k": 2}``) though the variant is the
+    same. Comparing the decoded values (``2 == 2.0``) matches it. Regression:
+    the Data popup's variant picker snapped back to "All variants (pooled)"."""
     import json
 
-    return json.dumps(selection or {}, sort_keys=True, default=str)
+    return json.loads(_selection_key(a)) == json.loads(_selection_key(b))
 
 
 def _variant_choice(db, name: str, asked: dict) -> dict:
@@ -185,7 +198,16 @@ def _variant_choice(db, name: str, asked: dict) -> dict:
         defaults = [c for c in choices if c["is_default"]]
         selected = defaults[0]["selection"] if len(defaults) == 1 else None
         why = "current" if selected is not None else "pooled"
-    card = next((c for c in choices if selected is not None and _selection_key(c["selection"]) == _selection_key(selected)), None)
+    card = next((c for c in choices if selected is not None and _same_selection(c["selection"], selected)), None)
+    if card is not None:
+        # The card's own selection (Python values: 2.0, not the wire's 2), so
+        # the column's records are filtered exactly as the card counts them.
+        selected = card["selection"]
+    elif selected is not None:
+        Log.warn(
+            f"[data_view] {name}: asked selection {_selection_key(selected)} names no variant card; "
+            f"cards: {[_selection_key(c['selection']) for c in choices]}"
+        )
     run = _newest_run(db, card["_rids"] if card else [r for c in choices for r in c["_rids"]])
     for c in choices:
         c.pop("_rids")

@@ -630,6 +630,12 @@ def ps_gain(signal, k):
     return signal * k
 
 
+def _sig_text(selection):
+    from scidb.run.bindings import variant_signature
+
+    return variant_signature(selection)
+
+
 class TestDataViewVariants:
     """The data view focused on one variable is variant-aware
     (scidb.provenance.data_view._variant_choice; user decision 2026-12-02)."""
@@ -656,6 +662,26 @@ class TestDataViewVariants:
 
         pooled = data_view(db, ["PsFilt"], variants={"PsFilt": {}})
         assert pooled["variant"]["selected"] is None
+
+    def test_a_selection_asked_back_over_the_wire_still_names_its_card(self, db):
+        """Regression: the GUI sends a card's selection back through the
+        browser's JSON, which writes k=3.0 as 3. Matched by signature text,
+        no card was found and the picker snapped back to pooled."""
+        from scidb.provenance.data_view import data_view
+
+        _seed(subjects=("S01",), trials=("t1", "t2"))
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=[], trial=[])
+        for_each(ps_gain, {"signal": PsRaw, "k": 3.0}, [PsFilt], subject=[], trial=["t1"])
+        v2 = data_view(db, ["PsFilt"])["variant"]["choices"][1]
+        # What JSON.stringify sends for {k: 3.0}: the float as an int.
+        wire = {k: (int(v) if isinstance(v, float) and v.is_integer() else v) for k, v in v2["selection"].items()}
+        assert _sig_text(wire) != _sig_text(v2["selection"]), "the fixture must exercise the float->int rewrite"
+        focused = data_view(db, ["PsFilt"], variants={"PsFilt": wire})
+        assert focused["variant"]["selected_card_id"] == v2["card_id"]
+        assert focused["variant"]["selected"] == v2["selection"], "the card's own (Python) selection is used"
+        (col,) = focused["columns"]
+        present = {k for k, c in col["cells"].items() if c["state"] == st.PRESENT}
+        assert present == {"subject=S01|trial=t1"}
 
     def test_full_view_has_no_variant_picker(self, db):
         from scidb.provenance.data_view import data_view

@@ -7,7 +7,8 @@
  * each column's present/expected count.
  *
  * Focused (a variable's card, a step's chip): only those columns and only
- * their locations; one column is headed "status". "◂ All variables" goes
+ * their locations; focused on one variable, its column is headed "status"
+ * (the full view always names columns by variable). "◂ All variables" goes
  * back to every column; a column header there focuses that variable.
  * Clicking a cell opens the right pane: its value, what made it, why it is
  * in that state, and what you can do about it.
@@ -268,7 +269,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                           title={[col.variable, col.data_kind && col.data_kind.summary !== 'unknown' ? col.data_kind.summary : '', ...(col.notes ?? []), col.error ?? '', canFocus ? 'Click to show only this variable.' : ''].filter(Boolean).join('\n')}
                           onClick={canFocus ? () => focus([col.variable]) : undefined}
                         >
-                          <div style={styles.vertical}>{columnHeader(col, columns.length)}</div>
+                          <div style={styles.vertical}>{columnHeader(col, variables !== null && columns.length === 1)}</div>
                         </th>
                       )
                     })}

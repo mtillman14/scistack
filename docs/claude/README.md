@@ -84,6 +84,7 @@ Rules:
 ## GUI (scistack-gui)
 
 - [Data inventory (missing schema-key combinations)](data-inventory.md) — `data-inventory.md`
+- [The data view's variant picker and column headers](data-view-variant-picker.md) — `data-view-variant-picker.md`
 - [Debugging a run from the GUI](gui-debugging.md) — `gui-debugging.md`
 - [Free-Code "Glue" Nodes](free-code-glue-nodes.md) — `free-code-glue-nodes.md`
 - [GUI notification routing: which channel reaches which webview](gui-notification-routing.md) — `gui-notification-routing.md`

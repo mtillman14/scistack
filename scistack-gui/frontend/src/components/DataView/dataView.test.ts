@@ -45,10 +45,11 @@ test('filtering keeps the bad leaves and their parents', () => {
   assert.equal(filterRows(rows, [c], []).length, 2)
 })
 
-test('one column says "status"; several are named by their variable', () => {
+test('focused on one variable the column says "status"; otherwise its variable', () => {
   const a = column('LoadedEMG', KEYS, {})
-  assert.equal(columnHeader(a, 1), 'status')
-  assert.equal(columnHeader(a, 3), 'LoadedEMG')
+  assert.equal(columnHeader(a, true), 'status')
+  // Regression: the full ("All variables") view headed its column "status".
+  assert.equal(columnHeader(a, false), 'LoadedEMG')
 })
 
 test('the footer tooltip says what present/expected counts', () => {

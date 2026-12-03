@@ -213,11 +213,13 @@ export function allRowIds(rows: Row[]): string[] {
   return rows.flatMap(r => [r.id, ...allRowIds(r.children)])
 }
 
-/** A column's header. One column (the view focused on one variable) says
- *  "status", since the title already names the variable; several columns
- *  are named by their variable. */
-export function columnHeader(column: Column, columnCount: number): string {
-  return columnCount === 1 ? 'status' : column.variable
+/** A column's header. The view focused on ONE variable says "status", since
+ *  the title already names the variable; every other view (the full view,
+ *  even with one column, or a step's several outputs) names each column by
+ *  its variable. Regression: keyed on the column count alone, the full view
+ *  headed its column "status". */
+export function columnHeader(column: Column, focusedOnOne: boolean): string {
+  return focusedOnOne ? 'status' : column.variable
 }
 
 /** A footer cell's hover text: what `present/expected` counts. */
