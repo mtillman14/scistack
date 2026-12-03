@@ -284,6 +284,8 @@ class CustomPlotWire(_Wire):
     node: str = _absent()
     as_table: bool | list[str] = _absent()
     inputs: dict[str, str] = _absent()
+    #: The plot type's options the user set (`custom.option_values` reads them).
+    options: dict[str, bool | int | float | str | None] = _absent()
 
 
 class AliasWire(_Wire):
@@ -421,6 +423,7 @@ class PlotSpecWire(_Wire):
     join_sample: bool | None = _absent()
     sample_color: str | None = _absent()
     sample_in_legend: bool = _absent()
+    hooks: bool = _absent()
     show_missing_levels: bool = _absent()
     time_zone: str = _absent()
     histogram: HistogramOptionsWire | None = _absent()

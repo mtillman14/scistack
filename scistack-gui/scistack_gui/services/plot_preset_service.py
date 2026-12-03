@@ -81,7 +81,6 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
     and y limits are kept; every other setting becomes the preset's. The
     database is held only while the preset row and the data frames load.
     """
-    from scistackplot import capabilities
     from scistackplotdb import apply_preset_to
 
     from scistack_gui.runtime.db import db_connection
@@ -96,7 +95,12 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
             loaded["table"] = plot_service._table_for(source, applied)
             return loaded["table"]
 
-        result = apply_preset_to(db, preset_id, target, version=version, table_for=table_for)
+        from scistack_gui.project.plot_types import plot_type_signatures
+
+        result = apply_preset_to(
+            db, preset_id, target, version=version, table_for=table_for,
+            plot_types=plot_type_signatures(),
+        )
 
     caps = None
     table = loaded.get("table")
@@ -106,7 +110,7 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
         table = None
     if table is not None:
         try:
-            caps = capabilities(result.spec, table)
+            caps = plot_service.capability_report(result.spec, table)
         except Exception:
             # The panel re-asks on its first resolve; the figure says why.
             logger.warning(

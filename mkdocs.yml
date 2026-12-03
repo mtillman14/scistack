@@ -61,6 +61,10 @@ nav:
     - Best Popcorn - scidb: examples/best-popcorn-scidb.md
     - Best Player - scifor: examples/best-player-scifor.md
     - Best Player - scidb: examples/best-player-scidb.md
+  # Shared with the GUI nav (*plotting_nav), like Sharing: the page has a
+  # Code .md and a GUI .ui.md.
+  - Plotting: &plotting_nav
+    - Plotting Walkthrough: plotting/walkthrough.md
   # Shared with the GUI nav (*sharing_nav): each page has a Code .md and a
   # GUI .ui.md, so one list serves both.
   - Sharing: &sharing_nav
@@ -203,6 +207,8 @@ plugins:
             - Example Projects:
               - Best Popcorn: examples/best-popcorn.md
               - Best Player: examples/best-player.md
+            # The Code nav's Plotting list (&plotting_nav).
+            - Plotting: *plotting_nav
             # The Code nav's Sharing list (&sharing_nav): which way to share,
             # then project > part of a project > library.
             - Sharing: *sharing_nav

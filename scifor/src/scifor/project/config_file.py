@@ -51,7 +51,7 @@ MATLAB_ORDER = ("functions", "variables", "sources", "variable_dir", "entities_f
 
 #: Tables rendered last, in this order (a TOML table swallows every key after
 #: its header, so all top-level keys must come first).
-TABLE_ORDER = ("matlab", "outputs", "schema_keys", "aliases", "colors")
+TABLE_ORDER = ("matlab", "outputs", "schema_keys", "aliases", "colors", "figure_hooks")
 
 
 def _toml_str(s: str) -> str:
@@ -187,6 +187,12 @@ def render(section: dict) -> str:
         rendered = render_colors_table(section["colors"])
         if rendered:
             lines += ["", rendered.rstrip("\n")]
+    if section.get("figure_hooks"):
+        from .figure_hooks import render_figure_hooks_table
+
+        rendered = render_figure_hooks_table(section["figure_hooks"])
+        if rendered:
+            lines += ["", rendered.rstrip("\n")]
 
     lines.append("")
     return "\n".join(lines)
@@ -214,8 +220,9 @@ def _forget_cached_reads() -> None:
     a write followed at once by a read -- listing a library and seeding it in
     the same request -- saw the OLD answer. This module is the only writer,
     so it is the one place to invalidate."""
-    from . import aliases, colors, names, outputs, schema_order
+    from . import aliases, colors, figure_hooks, names, outputs, schema_order
 
+    figure_hooks.clear_cache()
     schema_order.clear_cache()
     names.clear_cache()
     outputs.clear_cache()

@@ -7,7 +7,10 @@
  * - `image`: a PNG of exactly what Save writes (a matplotlib figure), drawn
  *   at 1 pt = 1 px. Not interactive, and always on the light paper of the
  *   saved file, whatever the theme.
- * - `plotly`: the plotly figure the function returned, drawn interactively.
+ * - `plotly`: the plotly figure the function returned, drawn interactively,
+ *   or (`converted`) the finished matplotlib figure converted to plotly
+ *   (`render.mpl_plotly`), sent only when nothing was lost.
+ * An image that could have been interactive says why (`unconverted`).
  */
 
 import createPlotlyComponent from 'react-plotly.js/factory'
@@ -33,11 +36,15 @@ export type CustomPreviewPayload =
       height_in: number
       dpi: number
       meta?: CustomPreviewMeta
+      /** What the plotly conversion could not carry over: why this is an image. */
+      unconverted?: string[]
     }
   | {
       kind: 'plotly'
       figure: { data: unknown[]; layout: Record<string, unknown> }
       meta?: CustomPreviewMeta
+      /** True: the finished matplotlib figure, converted (the saved file, interactive). */
+      converted?: boolean
     }
 
 /** The size the preview is drawn at on screen, in CSS pixels. */
@@ -87,6 +94,14 @@ export default function CustomFigure({
           height={size?.height}
           style={{ display: 'block' }}
         />
+        {payload.unconverted && payload.unconverted.length > 0 && (
+          <div
+            style={{ fontSize: 10, color: 'var(--ps-text-faint)', fontStyle: 'italic', marginTop: 4 }}
+            title={payload.unconverted.join('\n')}
+          >
+            {`Shown as the saved image: ${payload.unconverted.length} element(s) cannot be shown interactively (${payload.unconverted.slice(0, 2).join('; ')}${payload.unconverted.length > 2 ? '; …' : ''}).`}
+          </div>
+        )}
       </div>
     )
   }

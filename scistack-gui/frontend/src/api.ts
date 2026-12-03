@@ -537,6 +537,9 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     // One edit to the project's [aliases] in scistack.toml (scifor.project.aliases).
     plot_project_alias_set: { path: '/api/plot/project-alias', method: 'POST', body: true },
     plot_project_color_set: { path: '/api/plot/project-color', method: 'POST', body: true },
+    // Plot types and figure hooks (.claude/plan-plot-types-first-class.md).
+    plot_new_file:          { path: '/api/plot/new-file', method: 'POST', body: true },
+    plot_figure_hooks:      { path: '/api/plot/figure-hooks', method: 'POST', body: true },
     // An error boundary's report — see components/ClientErrorBoundary.tsx.
     report_client_error:    { path: '/api/client-error', method: 'POST', body: true },
     // Which bundle this webview runs, once on load — see bundleBuild.ts.

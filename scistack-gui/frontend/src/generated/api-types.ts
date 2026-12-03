@@ -240,10 +240,12 @@ export interface ApiParams {
   plot_describe: DescribeRequest
   plot_describe_function: DescribeFunctionRequest
   plot_export: ExportRequest1
+  plot_figure_hooks: FigureHooksRequest
   plot_grouping_columns: GroupingColumnsRequest
   plot_grouping_default_variant: GroupingDefaultVariantRequest
   plot_grouping_graph: GroupingGraphRequest
   plot_location_tree: LocationTreeRequest
+  plot_new_file: NewFileRequest
   plot_preset_apply: PresetApplyRequest
   plot_preset_hide: PresetHideRequest
   plot_preset_history: PresetHistoryRequest
@@ -1025,6 +1027,7 @@ export interface PlotSpec {
   filters?: Filter[]
   groups?: string[]
   histogram?: HistogramOptions | null
+  hooks?: boolean
   index_column?: string | null
   join_sample?: boolean | null
   kde?: KdeOptions | null
@@ -1116,6 +1119,9 @@ export interface CustomPlot {
     [k: string]: string
   }
   node?: string
+  options?: {
+    [k: string]: boolean | number | string | null
+  }
 }
 /**
  * ``scistackplot.Derived.to_dict()``: facts a layer above computed for
@@ -1429,6 +1435,15 @@ export interface DescribeFunctionRequest {
   refresh?: boolean | null
 }
 /**
+ * The project's ``[[figure_hooks]]``: read it (no ``hooks``), or replace it.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "FigureHooksRequest".
+ */
+export interface FigureHooksRequest {
+  hooks?: object[] | null
+}
+/**
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "GroupingColumnsRequest".
  */
@@ -1464,6 +1479,17 @@ export interface LocationTreeRequest {
   problems_only?: boolean | null
   selection?: object | null
   variable: string
+}
+/**
+ * "New plot type" / "New hook": write a starting template into a code folder.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "NewFileRequest".
+ */
+export interface NewFileRequest {
+  folder: string
+  kind: string
+  name: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

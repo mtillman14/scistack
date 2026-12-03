@@ -26,6 +26,9 @@ import { Fragment } from 'react'
 import LabelsSection from './LabelsSection'
 import { type Labelable } from './aliasEdit'
 import ColorsSection from './ColorsSection'
+import FigureHooksSection from './FigureHooksSection'
+import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
+import { gridSections, withOption, withSlot } from './plotTypes'
 import { type Colorable, plotMarkColor } from './colorEdit'
 import WhereCheckSection, { WhereCheckEntry } from './WhereCheckSection'
 
@@ -209,6 +212,7 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
 /** The rail's Chart group, moved verbatim out of PlotStudio's render. */
 export function ChartGroup({ s }: { s: PlotStudioState }) {
   const {
+    csvPath,
     describe,
     spec,
     capabilities,
@@ -224,7 +228,15 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
     setRegression,
     binsMeta,
     fitsMeta,
+    setSpec,
+    capsSpecRef,
   } = s
+  const custom = capabilities?.custom
+  // A plot type made just now: select it, and re-ask for the grid so it is listed.
+  const selectNewType = (fn: string) => {
+    capsSpecRef.current = null
+    setSpec(prev => (prev ? { ...prev, kind: 'custom', custom: { function: fn } } : prev))
+  }
   return (
     <Group
       title="Chart"
@@ -236,38 +248,54 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
       })}
     >
       <Section title="Plot type">
-        <div style={styles.kindGrid}>
-          {(capabilities?.kinds ?? []).map(info => (
-            <label
-              key={tileKey(info)}
-              style={{ ...styles.kindRow, opacity: info.available ? 1 : 0.45 }}
-              title={info.reason ?? ''}
-            >
-              <input
-                type="radio"
-                name="plot-kind"
-                checked={isTileSelected(info, spec)}
-                disabled={!info.available}
-                onChange={() => setKind(info)}
-                style={{ marginRight: 6 }}
-              />
-              {info.label ?? KIND_LABELS[info.kind] ?? info.kind}
-            </label>
-          ))}
-        </div>
-        {capabilities?.custom && (() => {
-          // A plot_ function draws this figure (custom plot kinds). What
-          // it is called with, and why it cannot be drawn, come from
-          // scistackplot.custom; the panel only displays them.
-          const custom = capabilities.custom
+        {/* Built-in kinds and the user's plot types, one list from the backend
+            (`capabilities(plot_types=)`), grouped by where they come from. */}
+        {gridSections(capabilities?.kinds ?? []).map(section => (
+          <div key={section.title ?? 'kinds'}>
+            {section.title && <div style={styles.hint}>{section.title}</div>}
+            <div style={styles.kindGrid}>
+              {section.entries.map(info => (
+                <label
+                  key={tileKey(info)}
+                  style={{ ...styles.kindRow, opacity: info.available ? 1 : 0.45 }}
+                  title={info.reason ?? info.type?.description ?? ''}
+                >
+                  <input
+                    type="radio"
+                    name="plot-kind"
+                    checked={isTileSelected(info, spec)}
+                    disabled={!info.available}
+                    onChange={() => setKind(info)}
+                    style={{ marginRight: 6 }}
+                  />
+                  {info.label ?? KIND_LABELS[info.kind] ?? info.kind}
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+        {!csvPath && <NewFileForm kind="plot_type" onCreated={selectNewType} />}
+        {custom?.type && custom.level === 'panel' && (
+          <PlotTypePanel
+            type={custom.type}
+            optionValues={spec?.custom?.options ?? undefined}
+            optionNotes={custom.option_notes}
+            slots={custom.slots}
+            reason={custom.reason}
+            onOption={(name, value) => setSpec(prev => (prev ? withOption(prev, name, value) : prev))}
+            onSlot={(param, variable) => setSpec(prev => (prev ? withSlot(prev, param, variable) : prev))}
+          />
+        )}
+        {custom && custom.level === 'figure' && (() => {
+          // A figure-level plot_ function draws this figure from its node's
+          // wiring (it is not a plot type). What it is called with, and why
+          // it cannot be drawn, come from scistackplot.custom.
           const all = custom.inputs.map(i => i.param)
           const notes = [...(describe?.plot_node?.notes ?? []), ...(custom.notes ?? [])]
           return (
             <div>
               <div style={styles.hint}>
-                {custom.level === 'panel'
-                  ? `Draws one panel per call onto 'ax'; the panels, ticks, legend and text are laid out from ${custom.layout_input}.`
-                  : `Returns a whole figure per call (no 'ax' parameter): separate panels are not available.`}
+                {`Returns a whole figure per call (no 'ax' parameter): separate panels are not available.`}
               </div>
               {custom.inputs.map(input => (
                 <label key={input.param} style={styles.factorRow} title={`${input.variable} — ${input.shape}, keys ${input.keys.join(', ') || 'none'}`}>
@@ -1371,6 +1399,17 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
           onMarkColor={setMarkColor}
           onProject={writeProjectColor}
           projectEnabled={!csvPath}
+        />
+      </Section>
+
+      {/* The project's figure hooks ([[figure_hooks]]): they finish every
+          figure; this figure may turn them off (spec.hooks). */}
+      <Section title="Figure hooks">
+        <FigureHooksSection
+          on={spec?.hooks !== false}
+          onToggle={on => s.setSpec(prev => (prev ? { ...prev, hooks: on } : prev))}
+          onProjectChanged={() => s.setSpec(prev => (prev ? { ...prev } : prev))}
+          enabled={!csvPath}
         />
       </Section>
     </Group>

@@ -239,6 +239,7 @@ def apply_preset_to(
     version: int | None = None,
     table=None,
     table_for: Callable[[Any], Any] | None = None,
+    plot_types=None,
 ) -> AppliedPreset:
     """Apply a preset to a variable.
 
@@ -262,6 +263,7 @@ def apply_preset_to(
         table=table,
         table_for=table_for,
         name=preset.info.name,
+        plot_types=plot_types,
     )
     Log.info(
         "[preset] %r version %d (envelope format %r, made on %s) applied to %s: "

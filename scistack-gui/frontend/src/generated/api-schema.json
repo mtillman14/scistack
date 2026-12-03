@@ -1177,6 +1177,28 @@
         },
         "node": {
           "type": "string"
+        },
+        "options": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
         }
       },
       "title": "CustomPlot",
@@ -2106,6 +2128,29 @@
         "variable"
       ],
       "title": "FactorVariable",
+      "type": "object"
+    },
+    "FigureHooksRequest": {
+      "description": "The project's ``[[figure_hooks]]``: read it (no ``hooks``), or replace it.",
+      "properties": {
+        "hooks": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "tsType": "object",
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FigureHooksRequest",
       "type": "object"
     },
     "FilterWire": {
@@ -3283,6 +3328,27 @@
       "title": "NamedInScope",
       "type": "object"
     },
+    "NewFileRequest": {
+      "description": "\"New plot type\" / \"New hook\": write a starting template into a code folder.",
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "folder"
+      ],
+      "title": "NewFileRequest",
+      "type": "object"
+    },
     "NodeConfigUpdate": {
       "properties": {
         "config": {
@@ -4262,6 +4328,9 @@
               "type": "null"
             }
           ]
+        },
+        "hooks": {
+          "type": "boolean"
         },
         "index_column": {
           "anyOf": [
@@ -7192,6 +7261,9 @@
     "plot_export": {
       "$ref": "#/$defs/scistack_gui__api__plot__ExportRequest"
     },
+    "plot_figure_hooks": {
+      "$ref": "#/$defs/FigureHooksRequest"
+    },
     "plot_grouping_columns": {
       "$ref": "#/$defs/GroupingColumnsRequest"
     },
@@ -7203,6 +7275,9 @@
     },
     "plot_location_tree": {
       "$ref": "#/$defs/LocationTreeRequest"
+    },
+    "plot_new_file": {
+      "$ref": "#/$defs/NewFileRequest"
     },
     "plot_preset_apply": {
       "$ref": "#/$defs/PresetApplyRequest"
@@ -7585,10 +7660,12 @@
     "plot_describe",
     "plot_describe_function",
     "plot_export",
+    "plot_figure_hooks",
     "plot_grouping_columns",
     "plot_grouping_default_variant",
     "plot_grouping_graph",
     "plot_location_tree",
+    "plot_new_file",
     "plot_preset_apply",
     "plot_preset_hide",
     "plot_preset_history",

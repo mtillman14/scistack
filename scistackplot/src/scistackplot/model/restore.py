@@ -60,6 +60,9 @@ class NoteKind(str, Enum):
     #: The plot kind cannot draw this variable; the default kind is used
     #: (:func:`scistackplot.model.presets.apply_preset`).
     KIND_UNAVAILABLE = "kind_unavailable"
+    #: The plot type's code changed since the plot was saved; it draws with
+    #: today's code (`scistackplotdb.load_saved_plot`). Information only.
+    CODE_CHANGED = "code_changed"
 
     def __str__(self) -> str:
         return self.value

@@ -40,8 +40,29 @@ def _compute_fn_hash(fn: Callable) -> str:
 
     Returns:
         16-character hex string hash.
+
+    A ``plot_`` function's hash also covers the project's figure hooks
+    (``scidb.figure_hooks.hooks_digest``): the code that finished the figure
+    changed, so the figure is stale. With no hooks (or an opted-out
+    function) the hash is the function's alone, as before hooks existed.
     """
-    return compute_function_hash(fn, truncate=16)
+    own = compute_function_hash(fn, truncate=16)
+    return _with_hooks(fn, own)
+
+
+def _with_hooks(fn: Callable, own: str) -> str:
+    import hashlib
+
+    from scidb import figure_hooks
+
+    inner = getattr(fn, "fcn", fn)
+    bare = (getattr(inner, "__name__", "") or "").rsplit(".", 1)[-1]
+    if not bare.startswith("plot_") or figure_hooks.opted_out(inner):
+        return own
+    digest = figure_hooks.hooks_digest()
+    if digest is None:
+        return own
+    return hashlib.sha256(f"{own}:{digest}".encode()).hexdigest()[:16]
 
 
 def function_hash_for(fn) -> str:
@@ -113,6 +134,9 @@ def function_sources_for(fn) -> tuple[str, str | None, dict]:
         return str(digest), name, {}
 
     fn_hash, units = compute_function_hash_with_sources(fn, truncate=16)
+    # The same figure-hook fold as `_compute_fn_hash`, so the hash returned
+    # (and verified against the stored one) is the one the save path stored.
+    fn_hash = _with_hooks(fn, fn_hash)
     # `_hash_source` records the entry point before recursing into callees, and
     # dicts preserve insertion order, so the first unit is the function itself.
     entry = next(iter(units), None)

@@ -171,8 +171,14 @@ def save_plot(
     table=None,
     table_for: Callable[[Any], Any] | None = None,
     stats: dict | None = None,
+    plot_type_hash: str | None = None,
 ) -> SavedPlotInfo:
     """Save *spec* under *name* for *variable*, returning the new version.
+
+    *plot_type_hash* is the code hash of the plot type drawing *spec*
+    (``scicanonicalhash.compute_function_hash``), recorded so that opening the
+    plot after the type's code changed can say so (:func:`load_saved_plot`).
+    A plot type's code is not frozen: only today's code can run.
 
     **Freezes the code it drew.** Given the table the plot draws from
     (*table*, or *table_for* to load it from the spec), every variant row not
@@ -246,6 +252,13 @@ def save_plot(
         "saved_with": {"scistackplot": plot_version},
         FROZEN_KEY: frozen_code,
     }
+    if getattr(spec, "custom", None) is not None:
+        envelope[PLOT_TYPE_KEY] = {"function": spec.custom.function, "hash": plot_type_hash}
+        Log.info(
+            "[saved_plot] %s / %r: drawn by plot type %s (code %s)",
+            variable, name, spec.custom.function, plot_type_hash or "not recorded",
+            layer=LAYER,
+        )
     row, _new = STORE.save(
         db,
         variable,
@@ -292,8 +305,15 @@ def load_saved_plot(
     version: int | None = None,
     table=None,
     table_for: Callable[[Any], Any] | None = None,
+    plot_type_hashes: "dict[str, str | None] | None" = None,
 ) -> SavedPlot:
     """Open a saved plot (its newest version unless *version* is given).
+
+    *plot_type_hashes* is ``{name: code hash}`` for the project's plot types
+    today. A plot drawn by one is checked against it: a type that moved
+    (``plot_x`` → ``lib.plot_x``) is found by ``find_plot_type`` and the
+    spec renamed, a missing one and a changed code hash each add a note.
+    Without it the plot type is not checked.
 
     The spec is read with :func:`scistackplot.restore_spec`, so a plot saved
     by an older version of the plotting layer still opens. Settings that no
@@ -319,6 +339,12 @@ def load_saved_plot(
 
     restored = restore_spec(envelope.get("spec"), fallback_measure=info.variable)
     spec, notes = restored.spec, list(restored.notes)
+    if plot_type_hashes is not None and spec.custom is not None:
+        spec, type_notes = _check_plot_type(
+            spec, envelope.get(PLOT_TYPE_KEY), plot_type_hashes,
+            label=f"{info.variable} / {info.name!r}",
+        )
+        notes.extend(type_notes)
     if table is None and table_for is not None:
         try:
             table = table_for(spec)
@@ -449,6 +475,9 @@ def _info(row) -> SavedPlotInfo:
 
 #: Envelope key: ``{str(row_index): {function_name: [function_hash, ...]}}``.
 FROZEN_KEY = "frozen_code"
+#: The plot type that drew a saved plot and its code hash at save time:
+#: ``{"function": name, "hash": hash | None}`` (`save_plot(plot_type_hash=)`).
+PLOT_TYPE_KEY = "plot_type"
 
 
 def _row_masks(spec, table) -> list[tuple[int, Any]]:
@@ -706,3 +735,35 @@ def follow_latest_saved_plot(db, plot_id: str, *, table=None) -> SavedPlotInfo:
         layer=LAYER,
     )
     return new_info
+
+
+def _check_plot_type(spec, stored, hashes: dict, *, label: str):
+    """The saved plot's plot type against today's (`load_saved_plot`).
+
+    Found by ``scistackplot.find_plot_type`` (one rule for every reader), so a
+    type moved into a library is drawn under its new name; a changed code hash
+    is reported, never frozen (only today's code can run)."""
+    from dataclasses import replace
+
+    from scistackplot import NoteKind, RestoreNote
+    from scistackplot.export.custom import find_plot_type
+
+    notes = []
+    name = spec.custom.function
+    found, note = find_plot_type(name, hashes)
+    if note:
+        notes.append(RestoreNote("custom.function", NoteKind.KIND_UNAVAILABLE, note, name))
+    if found is None:
+        return spec, notes
+    if found != name:
+        spec = replace(spec, custom=replace(spec.custom, function=found))
+    then = stored.get("hash") if isinstance(stored, dict) else None
+    now = hashes.get(found)
+    if then and now and then != now:
+        message = (
+            f"{found}'s code changed since this plot was saved; it is drawn with "
+            f"today's code."
+        )
+        notes.append(RestoreNote("custom.function", NoteKind.CODE_CHANGED, message, then))
+        Log.info("[saved_plot] %s: %s (%s -> %s)", label, message, then, now, layer=LAYER)
+    return spec, notes

@@ -7024,6 +7024,29 @@ Plan `.claude/plan-library-file-sharing.md`. Setup: a project with a submodule t
 
 ---
 
+## Plot types and figure hooks — added 2026-12-02
+
+Plan `.claude/plan-plot-types-first-class.md`. Setup: a project with a scalar variable (StepLength) and a 1-D one; your branding hook (`/workspace/apply_branding.py` converted to one `apply_branding(fig, …)` function, see docs/claude/figure-hooks.md).
+
+1. Plot Studio on StepLength → Chart: **✚ New plot type…**, name `plot_mine`, a code folder → the file opens in the editor, the grid shows **This project → Mine**, selected, drawing dots and a mean line. The Edit-tab palette does NOT list `plot_mine`.
+2. Change **marker_size**, **style** (menu), **show_mean** (checkbox): the preview re-draws each time; ↺ resets one to its default.
+3. Click **Box** then **Mine** again: the options you set are kept for Mine while it's selected; Box draws normally.
+4. Open the 1-D variable: **Mine** is greyed out ("draws scalar data; this measure is 1d").
+5. Edit `plot_mine` (e.g. change the mean colour), **Refresh**: the preview shows the change.
+6. Save the figure as a saved plot; edit the function again; reopen the saved plot: a note says the code changed, and it draws with today's code.
+7. Save a preset from it; apply the preset to another scalar variable: it is drawn by Mine with the same options.
+8. Move `plot_mine` into one of your libraries' `src/<lib>/` folders, Refresh, reopen the saved plot: it opens on `<lib>.plot_mine` with a note.
+9. A two-slot type (`def plot_pair(y, x, ax)`): the grid lists it; choosing it shows an **x** picker and "choose a variable … under Data" until you pick one.
+10. **Export code**: the function imports `plot_mine` and calls `render(...)`. **Add to pipeline**, run it: the PNGs match the preview.
+11. Save data on a Mine figure: one CSV per slot.
+12. Appearance → **Figure hooks**: **✚ New hook…** writes a template; or add your `apply_branding` from the menu, set its options. The preview turns into the saved-file image with the branding; **Save** writes the branded file; scistack.toml has a `[[figure_hooks]]` block.
+13. Untick **Apply to this figure**: the preview is interactive again and unbranded.
+14. Run a pipeline `plot_` step: its files are branded; the PNG's stamp (`scidb inspect`) lists the hooks. Change a hook option: the plot step shows stale; re-run re-draws only figures.
+15. Rename the hook in scistack.toml to one that doesn't exist: the preview and the pipeline step fail naming it.
+16. scistack.log: `[plot-kinds]`, `[plot-kind-resolve]`, `[custom]` (options), `[figure-hooks]` (each hook, purpose, time), `[plot-code]`.
+
+---
+
 ## Done
 
 (Move items here once checked, with the date and anything noticed.)
@@ -7038,3 +7061,13 @@ Plan `.claude/plan-library-file-sharing.md`. Setup: a project with a submodule t
 - Comparisons tab and the wizard results step: "Show on figure" lands on the Figure with brackets on.
 - Refusals show a reason (compare-to-reference on, no significant comparison, a pending decision).
 - A `plot_` node opens with Statistics disabled and says why.
+
+## Plotting walkthrough and export of several-column variables — added 2026-12-03
+
+- Follow docs/plotting/walkthrough.ui.md on the Best Player project end to end: ✚ New plot type… writes `plot_game_dots.py` and opens it; after saving the pasted code, **Game dots** is under **This project** and draws one dot per game with the mean bar; `dot_size` / `show_mean` re-draw the preview.
+- After editing and saving the plot type's file, the next preview (change any setting) uses the new code.
+- **Add to pipeline** on the Game dots figure (GameStats filtered to `points`): a `plot_` node appears; running it writes ONE PNG and does not fail with "'ColName' is not a schema column". The same for a built-in Bar figure of GameStats filtered to `points`.
+- Filter `ColName` to two columns and click **Add to pipeline**: a message says one figure per ColName (naming both columns) cannot be one step; nothing is written.
+- ✚ New hook… `apply_branding`, paste the page's code, pick it in **— add a hook —**, **Add**: options `font_family`, `text_color`, `footer` show; the preview has the footer.
+- Re-run the pipeline unchanged: the `plot_` node is up to date (no re-draw). Change `footer`: the node goes stale and the re-run re-draws it.
+- With a hook listed, run a MATLAB `plot_` step: the log has one "[figure-hooks] … is a MATLAB plot_ function … saved WITHOUT them" line.

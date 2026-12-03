@@ -66,7 +66,7 @@ class Recorder:
     def panel(self, steps, mass, filename, ax, context=None):
         self.calls.append({"steps": steps, "mass": mass, "context": context})
         for _, row in steps.iterrows():
-            ax.plot([context.x(row)], [row["StepLength"]], "o", color=context.color_of(row.get(context.color)))
+            ax.plot([context.x(row)], [row["steps"]], "o", color=context.color_of(row.get(context.color)))
 
     def figure(self, steps, mass, filename):
         self.calls.append({"steps": steps, "mass": mass})
@@ -153,15 +153,15 @@ def test_each_input_is_its_own_table_collapsed_to_the_sample(scalar_table, mass_
     kwargs = figure.custom.arguments({})
     steps = kwargs["steps"]
     # trial averaged within subject; subject is the sample, session a group.
-    assert set(steps.columns) == {"subject", "session", "StepLength"}
+    assert set(steps.columns) == {"subject", "session", "steps"}  # the value column is named after the parameter
     assert len(steps) == len(SUBJECTS) * len(SESSIONS)
     expected = (
         scalar_table.frame.groupby(["subject", "session"])["StepLength"].mean()
     )
-    got = steps.set_index(["subject", "session"])["StepLength"]
+    got = steps.set_index(["subject", "session"])["steps"]
     pd.testing.assert_series_equal(got.sort_index(), expected.sort_index(), check_names=False)
     # The coarse input is passed whole, at its own level.
-    assert list(kwargs["mass"].columns) == ["subject", "Mass"]
+    assert list(kwargs["mass"].columns) == ["subject", "mass"]
     assert len(kwargs["mass"]) == len(SUBJECTS)
     assert kwargs["filename"] is None
 
@@ -221,7 +221,7 @@ def test_one_d_cells_average_sample_by_sample(series_table):
     one = series_table.frame
     rows = one[(one.subject == "01") & (one.session == figure.figure_key["session"])]
     expected = np.mean(np.stack([np.asarray(c) for c in rows["Signal"]]), axis=0)
-    got = signal[signal.subject == "01"]["Signal"].iloc[0]
+    got = signal[signal.subject == "01"]["signal"].iloc[0]
     np.testing.assert_allclose(got, expected)
 
 
@@ -236,7 +236,7 @@ def test_an_unwired_input_is_refused(scalar_table):
 
     call = CustomCall(fn=plot_two, inputs={"steps": scalar_table}, variables={"steps": "StepLength"})
     reason = custom_requirement(_spec("plot_two"), call)
-    assert reason is not None and "'other'" in reason and "canvas" in reason
+    assert reason is not None and "'other'" in reason and "under Data" in reason  # a plot type: picked under Data
 
 
 def test_a_figure_level_function_cannot_be_faceted(scalar_table, mass_table):
@@ -327,9 +327,12 @@ def test_a_figure_level_function_is_sized_to_the_spec(scalar_table, mass_table):
     spec = _spec(style=StyleOptions(width=4.0, height=2.5))
     figure = resolve_custom(spec, call)[0]
     payload = custom_preview(figure)
-    assert payload["kind"] == "image" and payload["mime"] == "image/png"
+    # A matplotlib figure previews interactively when it converts completely
+    # (render.mpl_plotly), else as the PNG; either way at the spec's size.
+    assert payload["kind"] == "plotly" and payload["converted"] is True
+    assert custom_preview(figure, interactive=False)["mime"] == "image/png"
     assert (payload["width_in"], payload["height_in"]) == pytest.approx((4.0, 2.5))
-    assert len(rec.calls) == 1
+    assert len(rec.calls) == 2  # one draw per preview
 
 
 def test_a_preview_can_be_drawn_at_the_pane_size(scalar_table, mass_table):

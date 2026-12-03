@@ -299,3 +299,70 @@ class TestDraftThroughBridge:
         assert len(db.list_versions(StatOut)) == 1
         rec = next(db.load(StatOut, {"subject": "S01"}, version_id="latest"))
         assert _json.loads(rec.data) == {"n": 2}
+
+
+# ---------------------------------------------------------------------------
+# Figure hooks do not reach MATLAB figures: said, not silent
+# ---------------------------------------------------------------------------
+
+
+def test_a_matlab_plot_step_says_the_figure_hooks_skip_it(db, tmp_path, monkeypatch):
+    """A project-wide branding hook finishes matplotlib figures only; a MATLAB
+    ``plot_`` figure is saved in MATLAB. Preparing its run logs that once,
+    naming the function and the hooks (scidb.figure_hooks.note_skipped_language)."""
+    from scifor.project import config_file
+    from scifor.project.root import set_project_root
+    from scistacklog import Log
+
+    from scidb import figure_hooks
+
+    (tmp_path / "scistack.toml").write_text(
+        '[[figure_hooks]]\nfunction = "apply_branding"\n', encoding="utf-8"
+    )
+    set_project_root(tmp_path)
+    config_file._forget_cached_reads()
+    figure_hooks._SKIP_NOTED.discard("plot_sig_hooked")
+    warned: list[str] = []
+    real_warn = Log.warn
+    monkeypatch.setattr(
+        Log, "warn",
+        lambda msg, *args, **kw: (warned.append(msg % args if args else msg), real_warn(msg, *args, **kw))[1],
+    )
+    register_matlab_variable("RawSignal_HK")
+    register_matlab_variable("PlotOut_HK")
+    try:
+        for _ in range(2):  # a second run does not repeat the note
+            prep = for_each_prepare(
+                "plot_sig_hooked",
+                "hash0",
+                {
+                    "signal": _var_spec("RawSignal_HK"),
+                    "filename": _po_spec(str(tmp_path / "{subject}.png")),
+                },
+                ["PlotOut_HK"],
+                {"subject": ["S01"], "session": ["1"]},
+                db=db,
+            )
+            for_each_save(prep["handle"], [], save=False)
+    finally:
+        set_project_root(None)
+        config_file._forget_cached_reads()
+    notes = [w for w in warned if "figure hooks" in w]
+    assert len(notes) == 1, warned
+    assert "plot_sig_hooked" in notes[0] and "MATLAB" in notes[0] and "apply_branding" in notes[0]
+
+
+def test_no_note_without_figure_hooks(db, tmp_path):
+    from scifor.project import config_file
+    from scifor.project.root import set_project_root
+
+    from scidb import figure_hooks
+
+    (tmp_path / "scistack.toml").write_text("modules = []\n", encoding="utf-8")
+    set_project_root(tmp_path)
+    config_file._forget_cached_reads()
+    try:
+        assert figure_hooks.note_skipped_language("plot_unhooked", "MATLAB") is False
+    finally:
+        set_project_root(None)
+        config_file._forget_cached_reads()

@@ -37,6 +37,10 @@ from .endpoint import (
     default_output_variable,
     default_path_template,
     generate_endpoint,
+    generate_plot_type_endpoint,
+    PlotTypeExportError,
+    EndpointExportError,
+    endpoint_iterate_keys,
 )
 from .hierarchy import join_frames, join_kind, joinable, joined_levels
 from .load import (
@@ -148,6 +152,10 @@ __all__ = [
     "join_frames",
     "joined_levels",
     "generate_endpoint",
+    "generate_plot_type_endpoint",
+    "PlotTypeExportError",
+    "EndpointExportError",
+    "endpoint_iterate_keys",
     "EndpointCode",
     "EndpointInput",
     "why_not_wireable",

@@ -86,7 +86,9 @@ def test_a_builtin_kind_naming_a_function_is_refused(scalar_table):
 # ---------------------------------------------------------------------------
 
 
-def test_the_kind_grid_never_offers_custom(scalar_table):
+def test_without_plot_types_the_grid_lists_the_builtins_only(scalar_table):
+    # User plot types join only when passed (test_plot_types.py).
+
     caps = capabilities(_box(), scalar_table)
     listed = {entry["kind"] for entry in caps["kinds"]}
     assert "custom" not in listed
@@ -112,31 +114,70 @@ def test_a_builtin_spec_writes_no_custom_block():
 
 
 # ---------------------------------------------------------------------------
-# Presets: the function is DATA, the kind follows it
+# Presets: the plot type is TEMPLATE, like the kind
+# (.claude/plan-plot-types-first-class.md; it was DATA before 2026-12-02)
 # ---------------------------------------------------------------------------
 
 
-def test_a_preset_does_not_change_what_draws_a_custom_plot():
-    target = _custom()
-    spec = apply_preset(make_template(_box(groups=[], roles={})), target).spec
+def plot_steps(steps, ax, size: float = 3.0):
+    pass
+
+
+def test_a_preset_carries_a_plot_type_and_its_options_to_another_variable():
+    template = make_template(
+        _custom(custom=CustomPlot(function="plot_steps", options={"size": 5.0}))
+    )
+    assert template["custom"]["function"] == "plot_steps"
+    spec = apply_preset(template, _box()).spec
     assert spec.kind is PlotKind.CUSTOM
-    assert spec.custom == target.custom
-    # ...while the template's other settings still apply.
-    assert spec.roles == {}
+    assert spec.custom.function == "plot_steps"
+    assert spec.custom.options == {"size": 5.0}
 
 
-def test_a_custom_template_never_makes_a_variable_plot_custom():
-    template = make_template(_custom())
-    assert "custom" not in template  # DATA: never stored in a preset
+def test_a_builtin_preset_replaces_a_plot_type():
+    spec = apply_preset(make_template(_box()), _custom()).spec
+    assert spec.kind is PlotKind.BOX
+    assert spec.custom is None
+
+
+def test_a_preset_naming_no_plot_type_falls_back_with_a_note():
+    """A preset saved while ``custom`` was DATA has the kind and no function."""
+    template = make_template(_box())
+    template["kind"] = "custom"
     result = apply_preset(template, _box())
-    assert result.spec.kind is not PlotKind.CUSTOM
-    assert result.spec.custom is None
+    assert result.spec.kind is not PlotKind.CUSTOM and result.spec.custom is None
     assert [n.path for n in result.notes if n.kind is NoteKind.KIND_UNAVAILABLE] == ["kind"]
 
 
-def test_a_custom_target_keeps_its_kind_when_checked_against_data(scalar_table: LongTable):
-    """``_fit_kind`` asks the kind grid, which never lists CUSTOM: it must not
-    'fall back' from the function the plot_ node draws with."""
-    result = apply_preset(make_template(_box()), _custom(), table=scalar_table)
-    assert result.spec.kind is PlotKind.CUSTOM
-    assert not [n for n in result.notes if n.kind is NoteKind.KIND_UNAVAILABLE]
+def test_a_preset_plot_type_is_checked_against_the_projects_types(scalar_table: LongTable):
+    from scistackplot import inspect_function
+
+    template = make_template(_custom())
+    kept = apply_preset(template, _box(), table=scalar_table, plot_types=[inspect_function(plot_steps)])
+    assert kept.spec.custom.function == "plot_steps"
+
+    moved = apply_preset(
+        template, _box(), table=scalar_table,
+        plot_types=[inspect_function(plot_steps, name="emg_tools.plot_steps")],
+    )
+    assert moved.spec.custom.function == "emg_tools.plot_steps"
+    assert any("emg_tools.plot_steps" in n.message for n in moved.notes)
+
+    missing = apply_preset(template, _box(), table=scalar_table, plot_types=[])
+    assert missing.spec.kind is not PlotKind.CUSTOM and missing.spec.custom is None
+    assert any("not found" in n.message for n in missing.notes)
+
+
+def test_a_preset_plot_type_the_target_cannot_take_falls_back(scalar_table: LongTable):
+    from scistackplot import inspect_function
+
+    def plot_series(y, ax):
+        pass
+
+    plot_series.accepts = {"shapes": ["1d"]}
+    template = make_template(_custom(custom=CustomPlot(function="plot_series")))
+    result = apply_preset(
+        template, _box(), table=scalar_table, plot_types=[inspect_function(plot_series)]
+    )
+    assert result.spec.kind is not PlotKind.CUSTOM
+    assert any("Series" in n.message for n in result.notes)

@@ -1173,17 +1173,16 @@ class VariantSet:
 @dataclass
 class CustomPlot:
     """
-    The user's ``plot_`` function that draws a :attr:`PlotKind.CUSTOM` figure.
+    The user's plot type (a ``plot_`` function) that draws a
+    :attr:`PlotKind.CUSTOM` figure (``.claude/plan-plot-types-first-class.md``).
+    The function is named, not stored: it is found by name in the project's
+    discovered functions (``lib.plot_x`` for a library's), the same identity a
+    ``Code:<fn>`` variant axis uses.
 
-    Plot Studio opens on it from the ``plot_`` node on the canvas
-    (``.claude/plan-custom-plot-kinds.md``). The function is named, not stored:
-    it is found by name in the project's discovered functions, the same
-    identity a ``Code:<fn>`` variant axis uses.
-
-    ``inputs`` is ``{parameter: variable}`` as last bound. It is a RECORD, not
-    the authority: the node's edges bind the inputs every time the plot is
-    drawn, and a difference from this record is reported, never obeyed.
-    It also lets a saved plot say what it drew after the node is gone.
+    ``inputs`` is ``{parameter: variable}`` for the data slots after the first;
+    the first slot is the plotted measure (``PlotSpec.measures``).
+    ``options`` is ``{parameter: value}`` for the options the user changed;
+    an option not named here takes the function's own default.
     """
 
     function: str = ""
@@ -1193,9 +1192,12 @@ class CustomPlot:
     as_table: bool | list[str] = True
     inputs: dict[str, str] = field(default_factory=dict)
     #: The ``plot_`` node (placement-qualified id) whose edges bind the
-    #: inputs. Which node, not which variables: the edges are read again on
-    #: every request, so a rewired node draws its new inputs.
+    #: inputs. Removed in stage 3 of the plot-types plan, when Plot Studio
+    #: binds slots from ``inputs`` instead.
     node: str = ""
+    #: The options the user set, by parameter name. JSON scalars only; read
+    #: against the function as it is today by ``custom.option_values``.
+    options: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -1205,6 +1207,7 @@ class CustomPlot:
                 list(self.as_table) if isinstance(self.as_table, list) else bool(self.as_table)
             ),
             "inputs": dict(self.inputs),
+            "options": dict(self.options),
         }
 
     @classmethod
@@ -1215,6 +1218,11 @@ class CustomPlot:
             as_table=[str(p) for p in as_table] if isinstance(as_table, list) else bool(as_table),
             inputs={str(p): str(v) for p, v in (raw.get("inputs") or {}).items()},
             node=str(raw.get("node") or ""),
+            options={
+                str(name): value
+                for name, value in (raw.get("options") or {}).items()
+                if value is None or isinstance(value, (bool, int, float, str))
+            },
         )
 
 
@@ -1458,6 +1466,10 @@ class PlotSpec:
     #: for every built-in kind. ``roles.validate`` refuses a CUSTOM kind
     #: without one.
     custom: CustomPlot | None = None
+    #: Whether the project's figure hooks finish this figure (`scidb.figure_hooks`,
+    #: `[[figure_hooks]]` in scistack.toml). Off for one figure only; a
+    #: pipeline function opts out with `plot_x.figure_hooks = False`.
+    hooks: bool = True
     aggregate: Aggregation = field(default_factory=Aggregation)
     #: How a 1-D measure's CELLS are reduced to one value each when a scalar
     #: kind is selected for it — the "measure of centre" a violin of per-trial
@@ -1785,6 +1797,7 @@ class PlotSpec:
             color=raw.get("color"),
             kind=PlotKind(raw.get("kind", PlotKind.SCATTER)),
             custom=CustomPlot.from_dict(raw["custom"]) if raw.get("custom") else None,
+            hooks=bool(raw.get("hooks", True)),
             cell_statistic=Statistic(raw.get("cell_statistic", Statistic.MEAN)),
             aggregate=Aggregation(
                 statistic=Statistic(agg.get("statistic", Statistic.MEAN)),

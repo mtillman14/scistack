@@ -4,7 +4,7 @@ Plot Studio opened on a plot_ node (services/custom_plot_service.py).
 Custom plot kinds (.claude/plan-custom-plot-kinds.md): the user's own plot_
 function draws the figure, and the node's edges bind its inputs. These tests
 check the GUI half: the wiring is read through the run's owners, the panel
-gets a custom spec and a capability report whose only kind is the function,
+gets a custom spec and a capability report listing the built-ins and the function,
 the preview is the function's drawing, Save writes it, and every refusal is a
 message rather than a 500.
 """
@@ -34,10 +34,11 @@ def _clear_source_cache():
 CALLS: list[dict] = []
 
 
-def plot_signals(signal, filtered, filename, ax, context=None):
+def plot_signals(signal, filtered, ax, context=None, filename=None):
     """A panel-level plot_ function: both inputs onto one axes."""
     CALLS.append({"signal": signal, "filtered": filtered, "filename": filename})
-    for frame, column in ((signal, "RawSignal"), (filtered, "FilteredSignal")):
+    # A plot type's value column is named after its parameter.
+    for frame, column in ((signal, "signal"), (filtered, "filtered")):
         for cell in frame[column]:
             ax.plot(cell)
 
@@ -83,20 +84,26 @@ def test_the_node_wiring_comes_from_its_edges(plot_node):
     assert wiring.variables == {"signal": "RawSignal", "filtered": "FilteredSignal"}
 
 
-def test_describe_opens_on_the_function(plot_node):
+def test_opening_a_plot_types_node_seeds_a_variable_figure(plot_node):
+    """A plot type is not bound to its node: opening the node opens its first
+    slot's variable with the type selected and the other slots filled
+    (.claude/plan-plot-types-first-class.md)."""
     result = custom_plot_service.describe_function(plot_node, NODE)
     json.dumps(result)
     spec = result["spec"]
+    assert result["variable"] == "RawSignal"
     assert spec["kind"] == "custom"
     assert spec["custom"]["function"] == "plot_signals"
-    assert spec["custom"]["node"] == NODE
+    assert spec["custom"]["inputs"] == {"filtered": "FilteredSignal"}
+    assert not spec["custom"].get("node")
+    assert "plot_node" not in result
     caps = result["capabilities"]
-    assert [k["kind"] for k in caps["kinds"]] == ["custom"]
+    # A plot type keeps the whole grid: the built-ins and the function.
+    assert [k["function"] for k in caps["kinds"] if "function" in k] == ["plot_signals"]
+    assert any("function" not in k for k in caps["kinds"])
     assert caps["custom"]["level"] == "panel"
     assert caps["custom"]["reason"] is None
-    assert result["plot_node"]["function"] == "plot_signals"
-    # The unwired output path is passed None, and said so.
-    assert any("filename" in note for note in result["plot_node"]["notes"])
+    assert caps["custom"]["slots"][0]["param"] == "filtered"
 
 
 def test_resolve_previews_the_functions_drawing(plot_node):
@@ -105,9 +112,9 @@ def test_resolve_previews_the_functions_drawing(plot_node):
     assert result["ok"] is True, result.get("error")
     figure = result["figures"][0]
     assert figure["figure"] is None
-    assert figure["custom_preview"]["kind"] == "image"
+    assert figure["custom_preview"]["kind"] == "plotly"  # the finished file, converted (render.mpl_plotly)
     assert figure["custom_preview"]["meta"]["preview"]["mode"] == "export"
-    assert CALLS and CALLS[-1]["filename"] is None
+    assert CALLS and CALLS[-1]["filename"] is None  # an option left at its default
     # The opening default iterates every key: one record per input per call.
     assert len(CALLS[-1]["signal"]) == 1
     json.dumps(result)
@@ -125,8 +132,8 @@ def test_a_pane_preview_is_drawn_at_the_pane_size(plot_node):
 def test_capabilities_route_to_the_function(plot_node):
     spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
     caps = plot_service.capabilities_for(plot_node, spec)
-    assert caps["available"] == ["custom"]
-    assert caps["data_export"]["available"] is False
+    assert "custom" in caps["available"]
+    assert caps["data_export"]["available"] is True  # what each slot received
 
 
 def test_save_writes_the_functions_figure(plot_node, tmp_path):
@@ -144,7 +151,7 @@ def test_a_figure_level_function_opens_and_saves(populated_db, tmp_path):
     assert described["capabilities"]["custom"]["level"] == "figure"
     result = plot_service.resolve_figures(populated_db, described["spec"], figure_index=0)
     assert result["ok"] is True, result.get("error")
-    assert result["figures"][0]["custom_preview"]["kind"] == "image"
+    assert result["figures"][0]["custom_preview"]["kind"] == "plotly"
 
 
 def test_a_function_that_raises_is_a_message(populated_db):
@@ -159,7 +166,7 @@ def test_a_function_that_raises_is_a_message(populated_db):
 def test_a_node_with_no_variable_wired_is_refused(populated_db):
     node = "fn__plot_signals__ffffff"
     _place(populated_db, "plot_signals", node=node, wires=())
-    with pytest.raises(custom_plot_service.CustomPlotError, match="no variable input"):
+    with pytest.raises(custom_plot_service.CustomPlotError, match="no variable wired"):
         custom_plot_service.describe_function(populated_db, node)
 
 
@@ -170,9 +177,21 @@ def test_only_plot_functions_open(populated_db):
         custom_plot_service.node_wiring(populated_db, node)
 
 
-def test_export_and_save_data_are_refused_for_a_custom_figure(plot_node, tmp_path):
+def test_a_plot_types_figure_exports_and_saves_its_data(plot_node, tmp_path):
+    """A plot type's figure exports as an endpoint calling the type, and Save
+    data writes what each slot received (.claude/plan-plot-types-first-class.md)."""
     spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    with pytest.raises(ValueError, match="plot_ function"):
-        plot_service.export_code(plot_node, spec)
+    exported = plot_service.export_code(plot_node, spec)
+    assert "render(tables, spec, plot_types=[plot_signals])" in exported["function_source"]
+    assert set(exported["foreach_source"].split('"')) >= {"signal", "filtered", "filename"}
     result = plot_service.save_plot_data(plot_node, spec, str(tmp_path / "data.csv"))
-    assert result["ok"] is False
+    assert result["ok"] is True, result.get("error")
+    assert sorted(p.rsplit("_", 1)[-1] for p in result["files"]) == ["filtered.csv", "signal.csv"]
+
+
+def test_a_figure_level_function_is_not_exported(populated_db):
+    node = "fn__plot_whole__d4e5f6"
+    _place(populated_db, "plot_whole", node=node, wires=(("RawSignal", "signal"),))
+    spec = custom_plot_service.describe_function(populated_db, node)["spec"]
+    with pytest.raises(ValueError, match="already in the"):
+        plot_service.export_code(populated_db, spec)

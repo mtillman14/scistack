@@ -1,6 +1,7 @@
 // PlotStudio: the wire types and the small pure helpers over them.
 // Moved verbatim out of PlotStudio.tsx (grug stage plotstudio_split,
 // docs/claude/grugbrain-principles.md); PlotStudio.tsx is the consumer.
+import type { PlotTypeSummary, SlotChoice } from './plotTypes'
 import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type VariantSet as GeneratedVariantSet, type PlotSpec } from '../../generated/api-types'
 import { type KindTile } from './kindTiles'
 import { type SampleOverlay } from './showSample'
@@ -161,6 +162,10 @@ export interface KindInfo extends KindTile {
   reason: string | null
   /** A plot_ function's name, for its one entry (custom plot kinds). */
   label?: string
+  /** A user plot type's function (`custom.plot_type_entries`); absent on a built-in. */
+  function?: string
+  /** A user plot type's summary: its section, description, options. */
+  type?: PlotTypeSummary
   /** Whether picking this kind reduces a 1-D measure to one value per record
    *  first. The kind IS the request to collapse; there is no separate toggle. */
   collapses?: boolean
@@ -307,6 +312,14 @@ export interface CustomCapabilities {
   inputs: { param: string; variable: string; shape: string; keys: string[]; as_table: boolean }[]
   constants: string[]
   notes?: string[]
+  /** The type's summary (`CustomSignature.summary`): options, slots, section. */
+  type?: PlotTypeSummary
+  /** The option values the call passes (the ones set, read against today's function). */
+  option_values?: Record<string, unknown>
+  /** A stored option the function no longer takes, or no longer of its type. */
+  option_notes?: string[]
+  /** The slots after the first, with the variables each may hold. */
+  slots?: SlotChoice[]
 }
 
 /** `describe_function`'s `plot_node`: the node Plot Studio opened on. */

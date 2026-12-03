@@ -88,6 +88,13 @@ def _build_stamp_blob(
         "database": _stamp_db_name(db),
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
+    from scidb.figure_hooks import applied_for
+
+    hooks = applied_for(fn_name)
+    if hooks:
+        # The figure hooks that finished this artifact (name, code hash,
+        # options): a branded file says which branding.
+        blob["hooks"] = hooks
     if record_id is not None:
         blob["record_id"] = str(record_id)
     else:

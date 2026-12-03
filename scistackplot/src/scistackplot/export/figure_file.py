@@ -66,6 +66,7 @@ def write_figure(
     target: str | PathLike | IO[bytes],
     *,
     dpi: float = 200,
+    finish=None,
     **savefig_kwargs: Any,
 ) -> WrittenFigure:
     """Render ``resolved`` with matplotlib and write it to ``target``.
@@ -78,6 +79,10 @@ def write_figure(
     A custom figure (``resolved.custom``) is drawn by the user's function
     (``custom.draw``). If that function returned a plotly figure, it is written
     through kaleido at the same size (``custom.write_plotly``).
+
+    ``finish(fig, resolved) -> fig`` runs on a matplotlib figure before it is
+    written: the project's figure hooks, passed in by the caller (this
+    package never reads a project). A plotly figure is not finished.
     """
     if "bbox_inches" in savefig_kwargs:
         raise ValueError(
@@ -97,6 +102,10 @@ def write_figure(
             return _write_plotly(fig, target, resolved, dpi, savefig_kwargs, started, write_plotly)
     else:
         fig = render_matplotlib(resolved)
+    if finish is not None:
+        # The figure hooks (scidb.figure_hooks), on the drawn figure before it
+        # is written: the same call the preview makes (custom.preview_payload).
+        fig = finish(fig, resolved)
     rendered = time.perf_counter()
     try:
         overflow = canvas_overflow(fig)

@@ -287,6 +287,12 @@ def for_each_prepare(
     endpoint_kind, endpoint_path_param, as_table_arg = external_loop.endpoint_policy(
         str(fn_name), inputs, bool(save), as_table_arg
     )
+    if endpoint_kind == "plot":
+        # Figure hooks finish matplotlib figures; a MATLAB figure is saved in
+        # MATLAB, so say so rather than leave it silently unbranded.
+        from scidb.figure_hooks import note_skipped_language
+
+        note_skipped_language(str(fn_name), "MATLAB")
 
     # Glue chains: MATLAB structs → GlueSpec. MATLAB bodies stay unexecuted
     # here (a .m function cannot run in Python); only their source hashes

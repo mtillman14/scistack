@@ -90,6 +90,7 @@ def full_spec() -> PlotSpec:
         join_sample=True,
         sample_color="subject",
         sample_in_legend=False,
+        hooks=False,
         show_missing_levels=False,
         time_zone="UTC",
         histogram=HistogramOptions(
@@ -247,6 +248,7 @@ def full_custom_spec() -> PlotSpec:
             as_table=["StepLength"],
             inputs={"StepLength": "StepLength", "Mass": "Mass"},
             node="fn__plot_speed_vs_mass__a1b2c3::main",
+            options={"marker_size": 12.0, "style": "lines", "show_mean": False},
         ),
     )
 

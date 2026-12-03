@@ -70,6 +70,8 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     # analysis kind, so a bar-vs-box choice never moves a number.
     "kind": _P,
     "custom": _P,
+    # Whether the project's figure hooks finish this figure: display only.
+    "hooks": _P,
     "aggregate.statistic": _P,
     "aggregate.error": _P,
     "aggregate.pooled": _D,

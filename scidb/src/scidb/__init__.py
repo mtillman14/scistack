@@ -65,6 +65,7 @@ from scidb.project.discover import (
     scan_project,
 )
 from scidb.model.roles import FUNCTION_ROLES, function_role
+from scidb.figure_hooks import FigureHookError, FigureInfo, apply_figure_hooks, is_figure_hook
 from scidb.model.exceptions import (
     AmbiguousParamError,
     AmbiguousVersionError,
@@ -234,6 +235,10 @@ __all__ = [
     "ModuleError",
     # Function role (process / plot / stat / glue) — one classifier, shared
     "function_role",
+    "FigureHookError",
+    "FigureInfo",
+    "apply_figure_hooks",
+    "is_figure_hook",
     "FUNCTION_ROLES",
     # Configuration
     "configure_database",

@@ -242,9 +242,19 @@ def get_registry() -> dict:
         logger.warning("get_registry: %d discovery load error(s): %s", len(load_errors), load_errors)
     all_fns = display_sorted(set(registry._functions) | set(library_fns))
     matlab_fns = display_sorted(matlab_fns)
+    # Plot types and figure hooks are not pipeline steps: they draw or finish
+    # figures (.claude/plan-plot-types-first-class.md), so the palette leaves
+    # them out. `functions` keeps them, so a node already on the canvas still
+    # resolves.
+    from scistack_gui.project.plot_types import plot_type_functions
+    from scistack_gui.project.figure_hooks import hook_candidates
+
+    not_steps = set(plot_type_functions()) | set(hook_candidates())
     # The sidebar's ONE list: Python and MATLAB ordered together, so a
     # MATLAB name isn't stranded after every Python one (display_order.py).
-    sidebar_functions = display_sorted({*all_fns, *matlab_fns})
+    sidebar_functions = display_sorted({*all_fns, *matlab_fns} - not_steps)
+    if not_steps:
+        logger.info("get_registry: kept off the palette (plot types / hooks): %s", sorted(not_steps))
     logger.debug("get_registry: sidebar function order %s", sidebar_functions)
     # Role (process / plot / stat / glue) comes from scidb, never re-derived
     # here or in the frontend: the prefixes already drive execution behaviour
@@ -259,6 +269,7 @@ def get_registry() -> dict:
         "variables": variables,
         "matlab_functions": matlab_fns,
         "sidebar_functions": sidebar_functions,
+        "plot_types": display_sorted(plot_type_functions()),
         "matlab_functions_mismatched": matlab_mismatched,
         "function_roles": {
             name: function_role(name) for name in [*all_fns, *matlab_fns]

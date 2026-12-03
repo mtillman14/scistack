@@ -79,7 +79,7 @@ from scidb.store.schema_values import schema_str, scidb_key_type_errors
 from scidb.model.variant import match_bare_name
 from scidb.model.filters import Filter, as_filter
 from scidb.run.foreach_call import ForEachCall, RunContext, RunSelection
-from scidb.run.foreach_config import ForEachConfig, RunOptions
+from scidb.run.foreach_config import ForEachConfig, RunOptions, _compute_fn_hash
 from scidb.model.log import Log
 from scifor.project.names import function_name as _function_name
 from scidb.run.per_combo import PerComboLoader, PerComboLoaderMerge
@@ -1386,11 +1386,11 @@ def _build_skip_hook(
 
     Binding parity with the save path holds by construction: the same
     ``full_combo`` whose ``__rid_*`` values feed this hook also feed the save
-    path's graph edges, ``compute_function_hash(fn)`` equals the save-side
+    path's graph edges, ``_compute_fn_hash(fn)`` equals the save-side
     ``__fn_hash``, and both sides derive selectors from ``compute_input_selectors``.
 
     ``fn`` is a plain pipeline function; its identity comes from
-    ``compute_function_hash(fn)`` (the same hash for_each writes to the graph).
+    ``_compute_fn_hash(fn)`` (the same hash for_each writes to the graph).
 
     ``fn_hash`` overrides that computation. The MATLAB-driven bridge passes a
     no-op sentinel for ``fn`` whose hash would never match what the MATLAB save
@@ -1453,7 +1453,11 @@ def _build_skip_hook(
     # Identity hash: use the caller-supplied override (MATLAB path passes its
     # source hash, since the sentinel ``fn`` has no meaningful bytecode hash);
     # otherwise compute from the plain Python function.
-    fn_hash = fn_hash if fn_hash is not None else compute_function_hash(fn, truncate=16)
+    # `_compute_fn_hash`, not `compute_function_hash`: the save side stores a
+    # plot_ function's hash with the project's figure hooks folded in, so the
+    # bare code hash never matched and every hooked figure re-drew on every
+    # skip_computed run (found 2026-12-03).
+    fn_hash = fn_hash if fn_hash is not None else _compute_fn_hash(fn)
     # Plain function name (``.fcn`` peel kept only for any legacy wrapped input).
     fn_name = _function_name(fn)
     selectors = compute_input_selectors(inputs)

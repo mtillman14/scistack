@@ -93,9 +93,100 @@ class CustomFunctionError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
+#: The controls an option can be shown as, from its annotation or default.
+TOGGLE, INTEGER, NUMBER, CHOICE, TEXT = "toggle", "integer", "number", "choice", "text"
+
+#: The function attribute that narrows where a plot type is offered
+#: (``plot_x.accepts = {"shapes": ["scalar"], "needs_sample": True}``). A plain
+#: attribute, not a decorator, so the file imports without scistack.
+ACCEPTS_ATTR = "accepts"
+
+
+@dataclass(frozen=True)
+class OptionInfo:
+    """One display option of a plot type: a parameter with a default.
+
+    The control is read from the annotation when there is one, else from the
+    default's type. ``nullable`` is an ``Optional[...]`` annotation or a
+    ``None`` default: the option may be left unset (``None``).
+    """
+
+    name: str
+    default: Any
+    control: str
+    choices: tuple = ()
+    nullable: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "default": self.default,
+            "control": self.control,
+            "choices": list(self.choices),
+            "nullable": self.nullable,
+        }
+
+    def coerce(self, value: Any) -> Any:
+        """``value`` as this option's type, or raise ``ValueError`` saying why.
+
+        Values arrive through JSON, so an integer may come as ``2.0`` and a
+        number as ``2``; anything else of the wrong type is refused rather than
+        guessed at."""
+        if value is None:
+            if self.nullable:
+                return None
+            raise ValueError(f"{self.name} cannot be empty")
+        if self.control == TOGGLE:
+            if isinstance(value, bool):
+                return value
+        elif self.control == INTEGER:
+            if isinstance(value, bool):
+                pass
+            elif isinstance(value, int):
+                return value
+            elif isinstance(value, float) and value.is_integer():
+                return int(value)
+        elif self.control == NUMBER:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+        elif self.control == CHOICE:
+            if value in self.choices:
+                return value
+            raise ValueError(
+                f"{self.name} must be one of {list(self.choices)}, not {value!r}"
+            )
+        elif self.control == TEXT:
+            if isinstance(value, str):
+                return value
+        raise ValueError(
+            f"{self.name} takes a {self.control} value, not {type(value).__name__} {value!r}"
+        )
+
+
+@dataclass(frozen=True)
+class Accepts:
+    """Where a plot type may be offered (``plot_x.accepts``). Empty = anywhere."""
+
+    #: The measure shapes it draws, or empty for every shape.
+    shapes: frozenset[Shape] = frozenset()
+    #: It draws a distribution, so some key must be averaged over.
+    needs_sample: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "shapes": sorted(str(s) for s in self.shapes),
+            "needs_sample": self.needs_sample,
+        }
+
+
 @dataclass(frozen=True)
 class CustomSignature:
-    """What the function's signature says about how to call it."""
+    """What the function's signature says about how to call it.
+
+    For a plot type (panel level) the signature is the whole declaration:
+    the parameters without a default are its data slots (the first is the
+    plotted measure), the ones with a default are its options
+    (``docs/claude/custom-plot-kinds.md``)."""
 
     function: str
     #: Every named parameter, in order (``*args`` / ``**kwargs`` excluded).
@@ -104,6 +195,13 @@ class CustomSignature:
     optional: frozenset[str] = frozenset()
     accepts_ax: bool = False
     accepts_context: bool = False
+    #: Options shown as controls, in signature order.
+    options: tuple[OptionInfo, ...] = ()
+    #: Options whose type has no control: they keep their default.
+    hidden_options: tuple[str, ...] = ()
+    accepts: Accepts = Accepts()
+    #: The docstring's first line, or "".
+    description: str = ""
 
     @property
     def level(self) -> str:
@@ -111,23 +209,198 @@ class CustomSignature:
         ``"figure"``."""
         return PANEL_LEVEL if self.accepts_ax else FIGURE_LEVEL
 
+    @property
+    def is_plot_type(self) -> bool:
+        """A ``plot_`` function that draws one panel: offered in every Chart
+        grid. A ``plot_`` function without ``ax`` stays a pipeline endpoint,
+        opened from its node."""
+        return self.accepts_ax and self.function.rsplit(".", 1)[-1].startswith("plot_")
 
-def inspect_function(fn: Callable) -> CustomSignature:
+    @property
+    def data_params(self) -> tuple[str, ...]:
+        """The data slots: parameters without a default, ``ax`` and
+        ``context`` excepted. The first is the plotted measure."""
+        return tuple(
+            p for p in self.parameters
+            if p not in self.optional and p not in RESERVED_PARAMS
+        )
+
+    @property
+    def label(self) -> str:
+        """What the plot type reads as: ``plot_rain_cloud`` → "Rain cloud"."""
+        return type_label(self.function)
+
+    def option(self, name: str) -> OptionInfo | None:
+        return next((o for o in self.options if o.name == name), None)
+
+    def summary(self) -> dict:
+        """JSON for the panel: what the type is and the controls it has."""
+        return {
+            "function": self.function,
+            "label": self.label,
+            "description": self.description,
+            "level": self.level,
+            "slots": list(self.data_params),
+            "options": [o.to_dict() for o in self.options],
+            "hidden_options": list(self.hidden_options),
+            "accepts": self.accepts.to_dict(),
+            "accepts_context": self.accepts_context,
+            "section": type_section(self.function),
+        }
+
+
+def type_label(function: str) -> str:
+    """``plot_rain_cloud`` (or ``lib.plot_rain_cloud``) → "Rain cloud"."""
+    bare = function.rsplit(".", 1)[-1]
+    if bare.startswith("plot_"):
+        bare = bare[len("plot_"):]
+    words = bare.replace("_", " ").strip()
+    return words[:1].upper() + words[1:] if words else function
+
+
+def type_section(function: str) -> str | None:
+    """The library a plot type comes from (``emg_tools.plot_x`` →
+    ``"emg_tools"``), or None for the project's own code. The grid's
+    sections are this, so the panel never parses a name."""
+    return function.rsplit(".", 1)[0] if "." in function else None
+
+
+def _option_for(param: inspect.Parameter, hint: Any) -> OptionInfo | None:
+    """The control for one defaulted parameter, or None when its type has none."""
+    import types
+    import typing
+
+    default = param.default
+    nullable = default is None
+    annotation = hint
+    origin = typing.get_origin(annotation)
+    # Optional[X] / X | None → X, nullable.
+    if origin is typing.Union or (hasattr(types, "UnionType") and origin is types.UnionType):
+        args = [a for a in typing.get_args(annotation) if a is not type(None)]
+        if len(args) == 1 and len(typing.get_args(annotation)) == 2:
+            annotation, nullable = args[0], True
+            origin = typing.get_origin(annotation)
+        else:
+            return None
+    if origin is typing.Literal:
+        choices = typing.get_args(annotation)
+        if choices and all(isinstance(c, (str, int, float, bool)) for c in choices):
+            return OptionInfo(param.name, default, CHOICE, tuple(choices), nullable)
+        return None
+    if annotation is inspect.Parameter.empty or annotation is None:
+        annotation = type(default) if default is not None else None
+    if annotation is bool:
+        return OptionInfo(param.name, default, TOGGLE, nullable=nullable)
+    if annotation is int:
+        return OptionInfo(param.name, default, INTEGER, nullable=nullable)
+    if annotation is float:
+        return OptionInfo(param.name, default, NUMBER, nullable=nullable)
+    if annotation is str:
+        return OptionInfo(param.name, default, TEXT, nullable=nullable)
+    return None
+
+
+def _read_accepts(fn: Callable) -> Accepts:
+    raw = getattr(fn, ACCEPTS_ATTR, None)
+    if raw is None:
+        return Accepts()
+    if not isinstance(raw, Mapping):
+        Log.warn(
+            "[plot-kinds] %s.accepts is %s, not a dict; ignored",
+            getattr(fn, "__name__", fn), type(raw).__name__, layer=LAYER,
+        )
+        return Accepts()
+    shapes = set()
+    for value in raw.get("shapes") or ():
+        try:
+            shapes.add(Shape(str(value)))
+        except ValueError:
+            Log.warn(
+                "[plot-kinds] %s.accepts names an unknown shape %r (known: %s); ignored",
+                getattr(fn, "__name__", fn), value, [str(s) for s in Shape], layer=LAYER,
+            )
+    return Accepts(shapes=frozenset(shapes), needs_sample=bool(raw.get("needs_sample", False)))
+
+
+def inspect_function(fn: Callable, *, name: str | None = None) -> CustomSignature:
     """Read ``fn``'s signature. The precedent is ``share_limits``: an argument
-    the call can supply is passed only when the signature names it."""
+    the call can supply is passed only when the signature names it.
+
+    ``name`` is the function's identity when it is not ``fn.__name__``: a
+    library function is known as ``lib.plot_x``."""
+    import typing
+
     params = inspect.signature(fn).parameters
     named = [
         p
         for p in params.values()
         if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
     ]
-    return CustomSignature(
-        function=getattr(fn, "__name__", repr(fn)),
+    try:
+        hints = typing.get_type_hints(fn)
+    except Exception as exc:  # an unresolvable string annotation
+        Log.debug(
+            "[plot-kinds] %s: annotations not resolvable (%s); options read from defaults",
+            getattr(fn, "__name__", fn), exc, layer=LAYER,
+        )
+        hints = {}
+    options: list[OptionInfo] = []
+    hidden: list[str] = []
+    for p in named:
+        if p.default is p.empty or p.name in RESERVED_PARAMS:
+            continue
+        option = _option_for(p, hints.get(p.name, p.annotation))
+        if option is None:
+            hidden.append(p.name)
+        else:
+            options.append(option)
+    doc = inspect.getdoc(fn) or ""
+    signature = CustomSignature(
+        function=name or getattr(fn, "__name__", repr(fn)),
         parameters=tuple(p.name for p in named),
         optional=frozenset(p.name for p in named if p.default is not p.empty),
         accepts_ax=AX_PARAM in params,
         accepts_context=CONTEXT_PARAM in params,
+        options=tuple(options),
+        hidden_options=tuple(hidden),
+        accepts=_read_accepts(fn),
+        description=doc.strip().splitlines()[0] if doc.strip() else "",
     )
+    if hidden:
+        Log.debug(
+            "[plot-kinds] %s: option(s) %s have no control (not bool/int/float/str/"
+            "Literal); they keep their defaults",
+            signature.function, hidden, layer=LAYER,
+        )
+    return signature
+
+
+def option_values(
+    signature: CustomSignature, stored: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """The option values a call passes, and a note for each stored value that
+    was dropped.
+
+    The ONE reading of ``CustomPlot.options`` against the function as it is
+    today: a value for an option the function no longer has, or of a type it
+    no longer takes, is dropped (the function's default applies) and named.
+    Values equal to nothing stored are not passed at all, so the function's
+    own default is the default."""
+    values: dict[str, Any] = {}
+    notes: list[str] = []
+    for name, value in stored.items():
+        option = signature.option(name)
+        if option is None:
+            notes.append(
+                f"{signature.label} has no option {name!r} any more; the setting "
+                f"{value!r} is ignored."
+            )
+            continue
+        try:
+            values[name] = option.coerce(value)
+        except ValueError as exc:
+            notes.append(f"{signature.label}: {exc}; its default {option.default!r} is used.")
+    return values, notes
 
 
 @dataclass
@@ -224,6 +497,9 @@ class Prepared:
     factors: dict[str, list[str]]
     tables: set[str]
     notes: list[str] = field(default_factory=list)
+    #: The option values every call passes (`option_values`): only the ones
+    #: the user set and the function still takes, coerced to its types.
+    options: dict[str, Any] = field(default_factory=dict)
 
     @property
     def level(self) -> str:
@@ -278,9 +554,14 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
         p for p in signature.parameters if p not in supplied and p not in signature.optional
     ]
     if unwired:
+        where = (
+            "Choose a variable for each under Data."
+            if signature.is_plot_type
+            else "Connect them on the canvas."
+        )
         raise RoleError(
             f"{signature.function}: input(s) {', '.join(repr(p) for p in unwired)} "
-            f"are not wired. Connect them on the canvas."
+            f"have no variable. {where}"
         )
 
     primary = call.primary
@@ -315,6 +596,10 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
     frames: dict[str, pd.DataFrame] = {}
     factors: dict[str, list[str]] = {}
     notes: list[str] = []
+    options, option_notes = option_values(signature, spec.custom.options)
+    notes.extend(option_notes)
+    for note in option_notes:
+        Log.info("[custom] %s: %s", signature.function, note, layer=LAYER)
     for param in call.variable_params:
         variable = call.variables[param]
         table = call.inputs[param]
@@ -341,6 +626,17 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
             columns = [name for name in columns if name not in empty]
         frames[param] = frame[[*columns, variable]]
         factors[param] = columns
+        if (
+            signature.is_plot_type
+            and param in columns
+            and param != variable
+            and param in call.as_table_params(spec.custom.as_table)
+        ):
+            raise RoleError(
+                f"{signature.function}: its input {param!r} would get a value column "
+                f"named {param!r}, but {variable} already has a schema key of that "
+                f"name. Rename the parameter."
+            )
 
         # --- D3: averaging needs numbers ---------------------------------
         averaged = [key for key in steps.pre if key in columns]
@@ -381,7 +677,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
 
     Log.info(
         "[custom] %s: %s-level, layout from %s (%s, drawn as %s), inputs %s, "
-        "as_table %s, collapse %s",
+        "as_table %s, collapse %s, options %s",
         signature.function,
         signature.level,
         primary,
@@ -390,6 +686,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
         {p: f"{call.variables[p]}[{len(frames[p])} row(s), keys {factors[p]}]" for p in frames},
         sorted(tables),
         steps.all or "nothing",
+        options or "defaults",
         layer=LAYER,
     )
     return Prepared(
@@ -403,6 +700,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
         factors=factors,
         tables=tables,
         notes=notes,
+        options=options,
     )
 
 
@@ -415,6 +713,217 @@ def custom_requirement(spec: PlotSpec, call: CustomCall) -> str | None:
     return None
 
 
+def find_plot_type(name: str, names) -> tuple[str | None, str | None]:
+    """Which of ``names`` the stored plot type ``name`` is, and a note when it
+    was found another way than by its exact name.
+
+    The ONE rule for finding a plot type by name (scripts, presets, saved
+    plots, the GUI):
+
+    1. the exact name (``plot_x``, or ``lib.plot_x`` for a library's);
+    2. else the one name with the same bare name: a type moved from the
+       project's code into a library (or back) is found, with a note;
+    3. else none, and the note says so (two candidates is none: guessing
+       between two functions would draw the wrong figure silently).
+    """
+    names = list(names)
+    if name in names:
+        return name, None
+    bare = name.rsplit(".", 1)[-1]
+    matches = [n for n in names if n.rsplit(".", 1)[-1] == bare]
+    if len(matches) == 1:
+        note = f"The plot type {name!r} is now {matches[0]!r}; drawn with it."
+        Log.info("[plot-kind-resolve] %s -> %s (bare-name match)", name, matches[0], layer=LAYER)
+        return matches[0], note
+    if matches:
+        note = (
+            f"The plot type {name!r} was not found, and {len(matches)} plot types share "
+            f"its name ({', '.join(sorted(matches))}); choose one in the Chart group."
+        )
+    else:
+        note = f"The plot type {name!r} was not found in this project or its libraries."
+    Log.info("[plot-kind-resolve] %s: not found (%s)", name, note, layer=LAYER)
+    return None, note
+
+
+def plot_type_call(data: Any, spec: PlotSpec, plot_types) -> CustomCall:
+    """The call for a script's plot type: ``spec.custom.function`` found among
+    ``plot_types`` (by name; a library's ``lib.plot_x`` matches ``plot_x``),
+    the first slot filled by the plotted measure and the others by
+    ``spec.custom.inputs``.
+
+    ``data`` is what :func:`scistackplot.render` takes. A DataSource loads
+    each slot's variable on its own, as Plot Studio does; a table or
+    DataFrame must hold every slot's column."""
+    from .. import as_table
+
+    problem = custom_kind_problem(spec)
+    if problem is not None:
+        raise RoleError(problem)
+    name = spec.custom.function
+    bare = name.rsplit(".", 1)[-1]
+    by_name = {getattr(f, "__name__", repr(f)): f for f in plot_types}
+    found, _note = find_plot_type(name, by_name)
+    if found is None:
+        raise ValueError(
+            f"The spec draws with {name!r}, which is not among plot_types "
+            f"({list(by_name) or 'none given'}). Pass it: render(..., plot_types=[{bare}])."
+        )
+    fn = by_name[found]
+    signature = inspect_function(fn, name=name)
+    slots = signature.data_params
+    if not signature.is_plot_type or not slots:
+        raise ValueError(
+            f"{name} is not a plot type: it needs an 'ax' parameter and at least one "
+            f"data parameter (one without a default)."
+        )
+    variables = {slots[0]: spec.y_measure}
+    variables.update({p: v for p, v in spec.custom.inputs.items() if p in slots[1:]})
+    unfilled = [p for p in slots if p not in variables]
+    if unfilled:
+        raise ValueError(
+            f"{name} also needs {', '.join(repr(p) for p in unfilled)}: name the "
+            f"variable(s) in CustomPlot(inputs={{{', '.join(repr(p) + ': ...' for p in unfilled)}}})."
+        )
+    is_source = hasattr(data, "describe") and hasattr(data, "get_table")
+    if isinstance(data, Mapping):
+        # ``{variable: table}``: each slot's own table (a generated pipeline
+        # endpoint builds one per for_each input).
+        absent = [v for v in variables.values() if v not in data]
+        if absent:
+            raise ValueError(
+                f"{name}: no table for {absent}; the tables given are {list(data)}."
+            )
+        inputs = {param: as_table(data[variable]) for param, variable in variables.items()}
+    else:
+        shared = None if is_source else as_table(data)
+        inputs = {
+            param: data.get_table([variable]) if is_source else shared
+            for param, variable in variables.items()
+        }
+    Log.info(
+        "[plot-kinds] script call of %s: slots %s, options %s",
+        name, variables, spec.custom.options or "defaults", layer=LAYER,
+    )
+    return CustomCall(fn=fn, inputs=inputs, variables=variables, signature=signature)
+
+
+#: The function "New plot type" writes: runnable as it is, with every part
+#: of the contract shown once. ``{name}`` is the function name.
+_TEMPLATE = '''\
+from typing import Literal
+
+
+def {name}(y, ax, context=None, marker_size: float = 30.0, show_mean: bool = True,
+           style: Literal["points", "lines"] = "points"):
+    """{label}: one line saying what it draws (shown in Plot Studio)."""
+    # `y` is a table: one row per sample, the schema keys as columns, and the
+    # values in the column "y" (named after this parameter, whatever the
+    # variable). Parameters with a default are options in Plot Studio.
+    # `context` is None when you call this yourself with a plain matplotlib ax.
+    groups = [g for g in (context.x_layers if context else []) if g in y.columns]
+    rows = y.groupby(groups, sort=False) if groups else [((), y)]
+    for i, (levels, part) in enumerate(rows):
+        levels = levels if isinstance(levels, tuple) else (levels,)
+        x = context.x(dict(zip(groups, levels))) if context and groups else i
+        colour = context.color_of(part[context.color].iloc[0]) if (
+            context and context.color in part.columns
+        ) else None
+        values = part["y"].to_numpy(dtype=float)
+        if style == "points":
+            ax.scatter([x] * len(values), values, s=marker_size, color=colour, alpha=0.6)
+        else:
+            ax.plot([x] * len(values), values, color=colour, alpha=0.6)
+        if show_mean and len(values):
+            ax.hlines(values.mean(), x - 0.3, x + 0.3, color=colour or "black", linewidth=2)
+
+
+# Optional: where Plot Studio offers this type. Remove it to offer it everywhere.
+{name}.accepts = {{"shapes": ["scalar"], "needs_sample": False}}
+'''
+
+
+def template_source(name: str) -> str:
+    """The source "New plot type" writes for a function called ``name``. The
+    ONE template: the GUI scaffold and any CLI read it from here."""
+    if not name.isidentifier() or not name.startswith("plot_"):
+        raise ValueError(
+            f"{name!r} is not a plot type name: it must be a Python name starting "
+            f"with 'plot_' (for example plot_raincloud)."
+        )
+    return _TEMPLATE.format(name=name, label=type_label(name))
+
+
+def plot_type_problem(
+    signature: CustomSignature, shape: Shape, roles: Mapping[str, Role]
+) -> str | None:
+    """Why this plot type cannot draw a measure of ``shape`` with ``roles``,
+    or None. The ONE availability rule for user plot types, as
+    ``why_unavailable`` is for the built-ins: it reads only what the function
+    declared (``accepts``), so a type that declares nothing is offered
+    everywhere and its own error shows if the data does not suit it."""
+    if not signature.is_plot_type:
+        return (
+            f"{signature.function} draws a whole figure (it has no 'ax' parameter); "
+            f"open it from its node on the canvas."
+        )
+    accepts = signature.accepts
+    if accepts.shapes and shape not in accepts.shapes:
+        allowed = ", ".join(sorted(str(s) for s in accepts.shapes))
+        return f"{signature.label} draws {allowed} data; this measure is {shape}."
+    if accepts.needs_sample and not any(r is Role.COLLAPSE for r in roles.values()):
+        return (
+            f"{signature.label} draws a distribution, so it needs a sample: set a "
+            f"key to 'Average over'."
+        )
+    return None
+
+
+def plot_type_entries(
+    signatures: "list[CustomSignature] | tuple[CustomSignature, ...]",
+    shape: Shape,
+    roles: Mapping[str, Role],
+) -> list[dict]:
+    """Kind-grid entries for the user's plot types, in the built-ins' entry
+    shape plus ``function`` and ``type`` (``CustomSignature.summary``), so the
+    grid renders one list. Figure-level functions are not plot types and are
+    left out."""
+    entries = []
+    for signature in signatures:
+        if not signature.is_plot_type:
+            continue
+        reason = plot_type_problem(signature, shape, roles)
+        entries.append(
+            {
+                "kind": str(PlotKind.CUSTOM),
+                # The tile's identity (`kindTiles.tileKey`): several tiles
+                # share the kind "custom".
+                "id": f"custom:{signature.function}",
+                "function": signature.function,
+                "available": reason is None,
+                "reason": reason,
+                # Whether the spec on screen IS this type; `custom_capabilities`
+                # sets it for the selected one.
+                "selected": False,
+                # What a click applies (`kindTiles.applyTile`): the function.
+                # Its options are kept when the same type is clicked again.
+                "custom": {"function": signature.function},
+                "collapses": False,
+                "assignment": None,
+                "label": signature.label,
+                "type": signature.summary(),
+            }
+        )
+    Log.debug(
+        "[plot-kinds] %d user plot type(s) for a %s measure: %s",
+        len(entries),
+        shape,
+        {e["function"]: e["reason"] or "available" for e in entries},
+        layer=LAYER,
+    )
+    return entries
+
+
 #: Why each built-in-only section of the panel is off for a custom figure.
 #: The function draws the marks, so settings that re-express or decorate the
 #: layout input's own values would draw over marks they know nothing about.
@@ -424,17 +933,23 @@ _NOT_FOR_CUSTOM = {
     "difference_bars": "Difference bars are placed on a built-in kind's marks.",
     "comparison": "Compare to reference re-expresses a built-in kind's values; "
     "compute the comparison in the plot_ function instead.",
-    "data_export": "Save data is not available for a plot_ function's figure yet.",
+    "data_export": "Save data is not available for a figure-level plot_ function's figure.",
 }
 
 
-def custom_capabilities(spec: PlotSpec, call: CustomCall) -> dict:
-    """The capability report for a custom figure.
+def custom_capabilities(
+    spec: PlotSpec,
+    call: CustomCall,
+    *,
+    plot_types: "list[CustomSignature] | tuple[CustomSignature, ...]" = (),
+) -> dict:
+    """The capability report for a figure a plot type draws.
 
     The roles, factors, grouping and variants are the LAYOUT input's
     (``capability.capabilities`` on it, so the panel's controls behave as
-    for any figure). The kind list is the function alone, so the panel's kind
-    grid cannot switch a ``plot_`` node's figure to a built-in kind, and
+    for any figure). The kind list is the same one a built-in figure gets,
+    built-ins and every plot type in ``plot_types`` (the selected function is
+    always listed, discovered or not), so the grid can switch to any of them.
     ``custom`` says how the function is called and why it cannot be, if so.
     """
     from ..model.capability import capabilities
@@ -443,21 +958,55 @@ def custom_capabilities(spec: PlotSpec, call: CustomCall) -> dict:
     variable = call.variables[primary]
     table = call.inputs[primary]
     kind = layout_kind(table.shape_of(variable))
-    caps = capabilities(_input_spec(spec, variable, variable, kind), table)
-    reason = custom_requirement(spec, call)
     signature = call.signature
-    entry = {
-        "kind": str(PlotKind.CUSTOM),
-        "available": reason is None,
-        "reason": reason,
-        "collapses": False,
-        "assignment": None,
-        "label": signature.function,
-    }
-    caps["kinds"] = [entry]
-    caps["available"] = [str(PlotKind.CUSTOM)]
+    reason = custom_requirement(spec, call)
+    if signature.is_plot_type:
+        listed = list(plot_types)
+        if not any(s.function == signature.function for s in listed):
+            listed.append(signature)
+        caps = capabilities(
+            _input_spec(spec, variable, variable, kind), table, plot_types=listed
+        )
+        # The selected entry's availability is the whole figure's: `prepare`
+        # knows about unfilled slots and value-mode refusals the grid rule
+        # does not.
+        for entry in caps["kinds"]:
+            if entry.get("function") != signature.function:
+                continue
+            entry["selected"] = True
+            if entry["available"]:
+                entry["available"] = reason is None
+                entry["reason"] = reason
+    else:
+        # A figure-level function draws a whole figure from its node's wiring;
+        # it is not a plot type, so the grid is the function alone (as before
+        # the plot-types plan, decision 4).
+        caps = capabilities(_input_spec(spec, variable, variable, kind), table)
+        caps["kinds"] = [
+            {
+                "kind": str(PlotKind.CUSTOM),
+                "id": f"custom:{signature.function}",
+                "function": signature.function,
+                "available": reason is None,
+                "reason": reason,
+                "selected": True,
+                "custom": {"function": signature.function},
+                "collapses": False,
+                "assignment": None,
+                "label": signature.function,
+            }
+        ]
+        caps["available"] = []
+    if reason is None:
+        caps["available"] = [*caps["available"], str(PlotKind.CUSTOM)]
     caps["default"] = str(PlotKind.CUSTOM)
+    values, value_notes = option_values(signature, spec.custom.options if spec.custom else {})
     for section, why in _NOT_FOR_CUSTOM.items():
+        if section == "data_export" and signature.is_plot_type:
+            # A plot type's Save data writes what each slot received
+            # (`plot_type_data`), not the built-in sample table.
+            caps[section] = {"available": True, "reason": None, "depths": [], "per_slot": True}
+            continue
         caps[section] = {**caps.get(section, {}), "available": False, "reason": why}
     tables = call.as_table_params(spec.custom.as_table if spec.custom else True)
     caps["custom"] = {
@@ -478,6 +1027,11 @@ def custom_capabilities(spec: PlotSpec, call: CustomCall) -> dict:
             for param in call.variable_params
         ],
         "constants": sorted(call.constants),
+        # The controls and the values they show: what the call passes, plus
+        # a note for each stored value it no longer can.
+        "type": signature.summary(),
+        "option_values": values,
+        "option_notes": value_notes,
     }
     return caps
 
@@ -587,6 +1141,8 @@ class PlotContext:
     #: Width and height in inches, text sizes, palette, weights.
     style: Any
     resolved: Any = field(default=None, repr=False)
+    #: Each data parameter's variable, so `label(param)` names what it holds.
+    variables: dict[str, str] = field(default_factory=dict)
 
     def x(self, levels: Mapping[str, Any] | pd.Series) -> float:
         """The x position of the mark for ``levels``."""
@@ -621,7 +1177,8 @@ class PlotContext:
         return palette_for(self.resolved, level, fallback)
 
     def label(self, thing: str) -> str:
-        """What a factor or variable reads as."""
+        """What a factor, a variable, or a data parameter (its variable) reads as."""
+        thing = self.variables.get(thing, thing)
         text = getattr(self.resolved, "text", None)
         return text.name(thing, thing) if text is not None else thing
 
@@ -682,10 +1239,20 @@ class CustomDraw:
     # --- arguments ------------------------------------------------------
 
     def arguments(self, panel_key: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        """The variable and constant arguments of the call for one panel."""
+        """The variable, constant and option arguments of the call for one panel.
+
+        For a plot type, a table's value column is named after the PARAMETER,
+        not the variable (``y["y"]``), so one plot type works on every
+        variable; the variable's display name is ``context.label(param)``. A
+        figure-level function is a pipeline endpoint that ``for_each`` also
+        calls, so it keeps the variable's name, as ``for_each`` passes it
+        (``test_custom_parity``)."""
         prepared = self.prepared
+        rename = prepared.call.signature.is_plot_type
         selection = {**self.figure_key, **dict(panel_key or {})}
-        kwargs: dict[str, Any] = dict(prepared.call.constants)
+        # An option the user set wins over a constant edge to the same
+        # parameter: the panel's control is what they see.
+        kwargs: dict[str, Any] = {**prepared.call.constants, **prepared.options}
         for param, frame in prepared.frames.items():
             variable = prepared.call.variables[param]
             columns = prepared.factors[param]
@@ -694,7 +1261,8 @@ class CustomDraw:
             if averaged:
                 rows = _average(rows, averaged, columns, variable, param)
             if param in prepared.tables:
-                kwargs[param] = rows.reset_index(drop=True)
+                rows = rows.reset_index(drop=True)
+                kwargs[param] = rows.rename(columns={variable: param}) if rename else rows
             else:
                 kwargs[param] = _single_value(rows, variable, param, selection)
         return kwargs
@@ -710,6 +1278,7 @@ class CustomDraw:
             sample=list(prepared.steps.sample),
             style=prepared.spec.style,
             resolved=resolved,
+            variables=dict(prepared.call.variables),
         )
 
     def _call(self, kwargs: dict[str, Any], where: str):
@@ -946,20 +1515,73 @@ def draw(resolved, *, width_in: float | None = None, height_in: float | None = N
 
 
 def preview_payload(
-    resolved, *, width_in: float | None = None, height_in: float | None = None
+    resolved,
+    *,
+    width_in: float | None = None,
+    height_in: float | None = None,
+    finish=None,
+    interactive: bool = True,
 ) -> dict:
-    """What the panel shows for a custom figure.
+    """What the panel shows for a figure drawn as the file is: a custom
+    figure, or any figure the project's figure hooks finish.
+
+    ``interactive`` converts the finished matplotlib figure to plotly
+    (``render.mpl_plotly.to_plotly``) so the preview can be zoomed and
+    hovered, **only when nothing is lost**: if any artist cannot be
+    converted, the payload stays the exact-file image and ``unconverted``
+    says what (lossless or image, user decision 2026-12-02).
 
     ``{"kind": "image", ...}``: a PNG of exactly what Save writes (matplotlib).
-    ``{"kind": "plotly", "figure": {...}}``: the plotly figure itself, which
-    the panel draws interactively.
+    ``{"kind": "plotly", "figure": {...}}``: the plotly figure a figure-level
+    function returned, which the panel draws interactively.
+
+    ``finish(fig, resolved) -> fig`` runs on the drawn matplotlib figure
+    before the PNG is made, as ``write_figure(finish=)`` does before the file
+    is written (the figure hooks; ``scidb.figure_hooks``), so the preview is
+    the file.
     """
     import base64
     import io
     import json
 
     started = time.perf_counter()
-    figure = draw(resolved, width_in=width_in, height_in=height_in)
+    if resolved.custom is not None:
+        figure = draw(resolved, width_in=width_in, height_in=height_in)
+    else:
+        from ..render import render_matplotlib
+
+        figure = render_matplotlib(resized(resolved, width_in, height_in))
+    if finish is not None and not is_plotly_figure(figure):
+        figure = finish(figure, resolved)
+    drawn_by = resolved.custom.function if resolved.custom is not None else str(resolved.spec.kind)
+    unconverted: list[str] = []
+    if interactive and not is_plotly_figure(figure):
+        from ..render.mpl_plotly import to_plotly
+
+        try:
+            converted = to_plotly(figure)
+        except Exception as exc:  # a converter bug must never cost the preview
+            Log.warn("[mpl-plotly] conversion failed (%s); showing the image", exc,
+                     layer=LAYER, exc_info=True)
+            unconverted = [f"conversion failed: {exc}"]
+        else:
+            if converted.complete:
+                import matplotlib.pyplot as plt
+
+                width, height = (float(v) for v in figure.get_size_inches())
+                plt.close(figure)
+                Log.info(
+                    "[custom] preview: %s as interactive plotly (%s) in %.3fs",
+                    drawn_by, converted.counts, time.perf_counter() - started, layer=LAYER,
+                )
+                return {
+                    "kind": "plotly",
+                    "figure": converted.figure,
+                    "converted": True,
+                    "width_in": width,
+                    "height_in": height,
+                }
+            unconverted = converted.unconverted
     if is_plotly_figure(figure):
         payload = {"kind": "plotly", "figure": json.loads(figure.to_json())}
         Log.info(
@@ -981,15 +1603,17 @@ def preview_payload(
     finally:
         plt.close(figure)
     Log.info(
-        "[custom] preview: %.2f x %.2f in PNG (%d bytes) from %s in %.3fs "
-        "(%d call(s), %.3fs in the function)",
+        "[custom] preview: %.2f x %.2f in PNG (%d bytes) from %s in %.3fs%s%s",
         width,
         height,
         buffer.tell(),
-        resolved.custom.function,
+        drawn_by,
         time.perf_counter() - started,
-        resolved.custom.calls,
-        resolved.custom.seconds,
+        (
+            f" ({resolved.custom.calls} call(s), {resolved.custom.seconds:.3f}s in the function)"
+            if resolved.custom is not None else ""
+        ),
+        ", finished by the figure hooks" if finish is not None else "",
         layer=LAYER,
     )
     return {
@@ -999,6 +1623,9 @@ def preview_payload(
         "width_in": width,
         "height_in": height,
         "dpi": PREVIEW_DPI,
+        # Why this is not interactive: the artists the plotly conversion
+        # could not carry over (empty when conversion was not asked for).
+        "unconverted": unconverted,
     }
 
 
@@ -1024,3 +1651,43 @@ def write_plotly(figure, target, *, width_in: float, height_in: float, dpi: floa
             Log.error("[custom] plotly write failed: %s", text, layer=LAYER)
             raise RuntimeError(f"{PLOTLY_EXPORT_FIX}. ({text})") from exc
         raise
+
+
+def plot_type_data(spec: PlotSpec, call: CustomCall) -> dict[str, pd.DataFrame]:
+    """What a plot type's figure was drawn from: ``{slot: table}``, every
+    figure's and panel's rows of that slot, exactly as the calls receive them
+    (``CustomDraw.arguments``), with the figure and panel keys as columns.
+
+    The ONE answer to "Save data" for a plot type: the statistics then run on
+    what the function drew. A slot passed as a bare value is one row per call.
+    """
+    started = time.perf_counter()
+    if not call.signature.is_plot_type:
+        raise RoleError("Save data is not available for a figure-level plot_ function's figure.")
+    figures = resolve_custom(spec, call)
+    parts: dict[str, list[pd.DataFrame]] = {p: [] for p in call.variable_params}
+    for figure in figures:
+        panels = figure.panels or [None]
+        for panel in panels:
+            key = dict(panel.key) if panel is not None else {}
+            kwargs = figure.custom.arguments(key)
+            where = {**figure.custom.figure_key, **key}
+            for param in call.variable_params:
+                value = kwargs.get(param)
+                frame = value.copy() if isinstance(value, pd.DataFrame) else pd.DataFrame({param: [value]})
+                for name, level in where.items():
+                    if name not in frame.columns:
+                        frame.insert(0, name, level)
+                parts[param].append(frame)
+    data = {
+        param: (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame())
+        for param, frames in parts.items()
+    }
+    Log.info(
+        "[custom] plot_type_data %s: %s in %.3fs",
+        spec.custom.function,
+        {p: len(f) for p, f in data.items()},
+        time.perf_counter() - started,
+        layer=LAYER,
+    )
+    return data

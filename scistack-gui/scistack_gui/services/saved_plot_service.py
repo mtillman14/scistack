@@ -115,6 +115,7 @@ def save(
             current_plot_id=current_plot_id,
             table_for=table_for,
             stats=_checked_stats(stats, spec),
+            plot_type_hash=_plot_type_hash(spec),
         )
     except SavedPlotExists as exists:
         return {"ok": False, "exists": exists.existing.to_dict(), "message": str(exists)}
@@ -143,7 +144,6 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
     Computing the capability report runs on the in-memory table after release,
     the same split as ``plot_service._load``.
     """
-    from scistackplot import capabilities
     from scistackplotdb import load_saved_plot
 
     from scistack_gui.runtime.db import db_connection
@@ -157,7 +157,14 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
             loaded["table"] = plot_service._table_for(source, spec)
             return loaded["table"]
 
-        saved = load_saved_plot(db, plot_id, version=version, table_for=table_for)
+        # Today's plot types and their code: a type that moved into a library
+        # is found, a changed one is named (scistackplotdb._check_plot_type).
+        from scistack_gui.project.plot_types import plot_type_hashes
+
+        saved = load_saved_plot(
+            db, plot_id, version=version, table_for=table_for,
+            plot_type_hashes=plot_type_hashes(),
+        )
         spec = saved.spec
 
     caps = None
@@ -169,7 +176,7 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
         table = None
     if table is not None:
         try:
-            caps = capabilities(spec, table)
+            caps = plot_service.capability_report(spec, table)
         except Exception:
             # The panel re-asks for capabilities on its first resolve anyway.
             # A spec that cannot be reported on here will say why there, on
@@ -236,3 +243,16 @@ def history(db, plot_id: str) -> dict:
     from scistackplotdb import saved_plot_history
 
     return {"plot_id": plot_id, "versions": [v.to_dict() for v in saved_plot_history(db, plot_id)]}
+
+
+def _plot_type_hash(spec) -> "str | None":
+    """The code hash of the plot type drawing ``spec`` (a dict or a PlotSpec),
+    recorded with the saved plot so opening it later can say the code changed."""
+    custom = spec.get("custom") if isinstance(spec, dict) else getattr(spec, "custom", None)
+    function = (custom or {}).get("function") if isinstance(custom, dict) else getattr(custom, "function", None)
+    if not function:
+        return None
+    from scistack_gui.project import plot_types
+
+    found, fn, _note = plot_types.find(function)
+    return plot_types.plot_type_hash(found, fn) if fn is not None else None

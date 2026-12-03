@@ -20,13 +20,14 @@ Everything else the endpoint needs already exists in scidb: artifact stamping, `
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from scistacklog import Log
 from scistackplot import LongTable, PlotSpec, default_function_name
 from scistackplot import generate_plot_function
 from scistackplot.export.codegen import group_param, variant_params
 from scistackplot.model.roles import fanout_keys
+from scistackplot.reduce.resolve import apply_filters
 from scistackplot.reduce.variants import defined_sets
 
 from .load import LATEST_COLUMN
@@ -57,6 +58,47 @@ class EndpointCode:
         return f"{self.function_source}\n\n{self.foreach_source}"
 
 
+class EndpointExportError(ValueError):
+    """A figure the pipeline cannot reproduce as one ``plot_`` step, with the reason."""
+
+
+def endpoint_iterate_keys(spec: PlotSpec, table: LongTable) -> list[str]:
+    """The ``for_each`` iteration keys of an exported figure: its fan-out
+    (:func:`fanout_keys`, the preview's own rule) without field factors.
+
+    A field factor (``ColName``: the columns of a several-column variable such
+    as ``GameStats``) lives INSIDE each record, so ``for_each`` cannot iterate
+    it: ``ColName=[]`` was written into the call and every run failed with
+    "'ColName' is not a schema column" (found 2026-12-03). The endpoint receives
+    the whole record and melts its fields itself, so a field factor the
+    filters narrow to ONE column is no fan-out at all. Several columns would
+    need one figure each from one call, which a ``plot_`` step cannot return:
+    that is refused, naming the columns."""
+    keys = fanout_keys(spec, table)
+    fields = {f.name for f in table.field_factors}
+    if not fields & set(keys):
+        return keys
+    kept_rows = apply_filters(table.frame, spec)
+    out = []
+    for key in keys:
+        if key not in fields:
+            out.append(key)
+            continue
+        kept = list(dict.fromkeys(kept_rows[key].dropna().astype(str)))
+        if len(kept) > 1:
+            raise EndpointExportError(
+                f"This figure makes one figure per {key} ({', '.join(kept)}), and a pipeline "
+                f"step can only draw one figure per location. Filter {key} to the one "
+                f"column to draw, then add it to the pipeline again (once per column)."
+            )
+        Log.info(
+            "[endpoint] %s is narrowed to %s by the filters: not an iteration key "
+            "(the step melts the record's fields itself)",
+            key, kept or "nothing", layer="scistackplotdb",
+        )
+    return out
+
+
 def generate_endpoint(
     spec: PlotSpec,
     table: LongTable,
@@ -81,7 +123,7 @@ def generate_endpoint(
     # because a nested key iterates, and runs in schema order. The preview and
     # the generated for_each have to agree on both — that is what
     # tests/test_fanout_parity.py checks.
-    iterate_keys = fanout_keys(spec, table)
+    iterate_keys = endpoint_iterate_keys(spec, table)
     output = output_variable or default_output_variable(input_variable)
     template = path_template or default_path_template(name, iterate_keys)
 
@@ -394,3 +436,165 @@ def required_declarations(code: EndpointCode) -> list[str]:
     type.
     """
     return [code.output_variable]
+
+
+# ---------------------------------------------------------------------------
+# A user plot type's endpoint (.claude/plan-plot-types-first-class.md, stage 5)
+# ---------------------------------------------------------------------------
+
+
+class PlotTypeExportError(EndpointExportError):
+    """A plot-type figure the pipeline cannot reproduce yet, with the reason."""
+
+
+def generate_plot_type_endpoint(
+    spec: PlotSpec,
+    tables: "dict[str, LongTable]",
+    *,
+    import_from: str | None,
+    first_slot: str = "y",
+    function_name: str | None = None,
+    output_variable: str | None = None,
+    path_template: str | None = None,
+) -> EndpointCode:
+    """The ``plot_`` endpoint for a figure a user plot type draws.
+
+    Not literal plotting code, unlike a built-in kind's: the plot type IS
+    code, so the endpoint embeds the spec and calls ``scistackplot.render``
+    with the type (user decision 2026-12-02). The preview and the pipeline
+    then draw with one renderer, so they cannot drift. ``tables`` maps each
+    slot's VARIABLE to the table the preview drew it from: the endpoint
+    rebuilds each slot's table from its ``for_each`` frame with the same
+    factors and schema levels.
+
+    ``import_from`` is the module the plot type is imported from (``None``:
+    it cannot be imported, and the generated source says so). The import is
+    at module level, so the endpoint's code hash follows the type's
+    (``scicanonicalhash`` recurses through module globals): editing the type
+    marks the endpoint stale.
+    """
+    from scistackplot import inspect_function  # noqa: F401  (signature owner, documented)
+    from scistackplot.export.custom import type_label
+
+    if spec.custom is None:
+        raise PlotTypeExportError("This figure is not drawn by a plot type.")
+    if len(defined_sets(spec.variant_sets)) > 1:
+        raise PlotTypeExportError(
+            "A plot type's figure with several variant rows cannot be added to the "
+            "pipeline yet: keep one row, or save the figure from Plot Studio."
+        )
+    if spec.joined_factor_variables:
+        raise PlotTypeExportError(
+            "A plot type's figure grouped by another variable cannot be added to the "
+            "pipeline yet: remove the grouping variable, or save the figure from Plot Studio."
+        )
+    type_name = spec.custom.function
+    bare = type_name.rsplit(".", 1)[-1]
+    first_variable = base_variable(spec.y_measure)
+    # The endpoint's parameters are the plot type's own slot names
+    # (`first_slot` is its first data parameter, `custom.inputs` the rest).
+    slots = {first_slot: first_variable}
+    for param, variable in spec.custom.inputs.items():
+        slots[param] = variable
+    missing = [v for v in slots.values() if v not in tables]
+    if missing:
+        raise PlotTypeExportError(f"No table was given for {missing}.")
+
+    slug = re.sub(r"[^0-9A-Za-z_]", "_", f"{bare}_{first_variable}".lower())
+    name = function_name or (slug if slug.startswith("plot_") else f"plot_{slug}")
+    if name == bare:
+        name = f"{name}_figure"
+    iterate_keys = endpoint_iterate_keys(spec, tables[first_variable])
+    output = output_variable or default_output_variable(first_variable)
+    template = path_template or default_path_template(name, iterate_keys)
+
+    # The data selection is the for_each input's (a Variant pin), so the
+    # embedded spec carries no variant rows of its own.
+    embedded = replace(spec, variant_sets=[]).to_dict()
+    lines: list[str] = []
+    if import_from:
+        lines.append(f"from {import_from} import {bare}")
+    else:
+        lines.append(
+            f"# {bare} could not be imported by module name: import it here so "
+            f"this function can call it."
+        )
+    lines += [
+        "",
+        "",
+        f"def {name}({', '.join(slots)}, filename):",
+        f'    """{first_variable} drawn by the plot type {type_label(type_name)} ({type_name}).',
+        "",
+        "    Generated by Plot Studio. The settings below are the figure's; the plot",
+        f"    type's own code is {bare}, so editing it re-draws this figure.",
+        '    """',
+        "    from scistackplot import LongTable, PlotSpec, render",
+        "",
+        f"    spec = PlotSpec.from_dict({embedded!r})",
+        "    tables = {",
+    ]
+    melts: list[str] = []
+    for param, variable in slots.items():
+        table = tables[variable]
+        factors = [f for f in table.factor_names]
+        field_names = [f.name for f in table.field_factors]
+        for info in table.field_factors:
+            # A several-column variable arrives as one column per field;
+            # ScidbSource.get_table melts it for the preview, so this does too.
+            levels = [str(level) for level in info.levels]
+            melts += [
+                f"    {param} = {param}.melt(",
+                f"        id_vars=[c for c in {param}.columns if c not in {levels!r}],",
+                f"        value_vars=[c for c in {levels!r} if c in {param}.columns],",
+                f"        var_name={info.name!r},",
+                f"        value_name={variable!r},",
+                "    )",
+            ]
+        extra = f", field_factors={field_names!r}" if field_names else ""
+        lines.append(
+            f"        {variable!r}: LongTable.from_frame({param}, factors={factors!r}, "
+            f"measures=[{variable!r}], name={variable!r}, "
+            f"schema_levels={list(table.schema_levels)!r}{extra}),"
+        )
+    if melts:
+        at = lines.index("    tables = {")
+        lines[at:at] = melts
+    lines += [
+        "    }",
+        f"    return render(tables, spec, plot_types=[{bare}])",
+    ]
+    if not spec.hooks:
+        lines += ["", "", f"{name}.figure_hooks = False  # this figure turned the project's hooks off"]
+    function_source = "\n".join(lines)
+
+    inputs: dict[str, EndpointInput] = {}
+    for param, variable in slots.items():
+        expression = (
+            _single_variant_expression(variable, spec, tables[variable])
+            if param == first_slot else variable
+        )
+        inputs[param] = EndpointInput(expression, variable=_bare(expression))
+    inputs["filename"] = EndpointInput(f'PathOutput("{template}")', template=template)
+    table_inputs = list(slots)
+    foreach_source = _foreach_call(
+        function_name=name,
+        inputs=inputs,
+        table_inputs=table_inputs,
+        output_variable=output,
+        iterate_keys=iterate_keys,
+    )
+    Log.info(
+        "[plot-kinds] generated endpoint %s for plot type %s: slots %s, iterate %s, hooks %s",
+        name, type_name, slots, iterate_keys or "none", "on" if spec.hooks else "off",
+        layer=LAYER,
+    )
+    return EndpointCode(
+        function_name=name,
+        function_source=function_source,
+        foreach_source=foreach_source,
+        iterate_keys=iterate_keys,
+        path_template=template,
+        output_variable=output,
+        inputs=inputs,
+        as_table=table_inputs,
+    )

@@ -23,7 +23,7 @@ import logging
 from dataclasses import replace
 from typing import Any
 
-from scistack_gui.services import custom_plot_service
+from scistack_gui.services import custom_plot_service, figure_finish
 
 # The Parameter input-port handle prefix (``param__{argument}``): the same
 # constant graph_builder writes edges with, so the two cannot drift.
@@ -67,6 +67,15 @@ def _resolved_keys(db, spec_payload, figure_index, budget, csv_path) -> tuple:
         budget,
     )
     return source, request
+
+
+def _preview(figure, preview: dict | None, render_plotly, finish) -> dict:
+    """The preview fields of one figure: the interactive plotly figure, or,
+    when the project's figure hooks finish it, the finished file as an image
+    (``figure_finish.preview_fields``)."""
+    if finish is not None:
+        return figure_finish.preview_fields(figure, preview, finish)
+    return {"figure": _render_preview(figure, preview, render_plotly)}
 
 
 def _render_preview(figure, preview: dict | None, render_plotly) -> dict:
@@ -409,7 +418,7 @@ def _describe(
     """
     from contextlib import nullcontext
 
-    from scistackplot import capabilities, presets_payload
+    from scistackplot import presets_payload
 
     def phase(name: str):
         return timing.phase(name) if timing is not None else nullcontext()
@@ -472,7 +481,7 @@ def _describe(
     with phase("joinable"):
         joinable = source.joinable_with(variable)
     with phase("capabilities"):
-        report = capabilities(spec, table)
+        report = capability_report(spec, table)
     # Which optional sections the panel can show, and why. Each of these gates a
     # control that is simply absent when the list is empty, so an empty list has
     # to be visible somewhere — otherwise "no other variable qualifies" and "the
@@ -556,7 +565,6 @@ def _ineligible_reason(table, variable: str) -> str | None:
 
 def capabilities_for(db, spec_payload: dict, *, csv_path: str | None = None) -> dict:
     """Recompute available plot kinds after the user moves a factor's role."""
-    from scistackplot import capabilities
 
     if custom_plot_service.is_custom(spec_payload):
         return custom_plot_service.capabilities_for(db, spec_payload)
@@ -564,7 +572,19 @@ def capabilities_for(db, spec_payload: dict, *, csv_path: str | None = None) -> 
     _, spec, table = _load(
         db, spec_payload, csv_path=csv_path, label="plot_capabilities"
     )
-    return capabilities(spec, table)
+    return capability_report(spec, table)
+
+
+def capability_report(spec, table) -> dict:
+    """``scistackplot.capabilities`` with the project's plot types in the kind
+    list: the ONE way the GUI builds a built-in figure's report (the panel's
+    request, describe, a saved plot opening, a preset applied), so the Chart
+    grid never shows the plot types on one path and not another."""
+    from scistackplot import capabilities
+
+    from scistack_gui.project.plot_types import plot_type_signatures
+
+    return capabilities(spec, table, plot_types=plot_type_signatures())
 
 
 def variant_graph(
@@ -1027,13 +1047,22 @@ def resolve_figures(
         except RoleError as exc:
             return _invalid_spec(exc)
 
+    # The project's figure hooks: a figure they finish previews as the file
+    # (figure_finish). A hook that cannot be found is shown, not skipped.
+    from scidb import FigureHookError
+
+    try:
+        finish = figure_finish.finisher(spec, purpose="preview")
+    except FigureHookError as exc:
+        return _invalid_spec(exc)
+
     if figure_index is not None:
         rendered = [
             {
                 "index": index,
                 "key": figure.to_dict()["figure_key"],
                 "label": figure.figure_label,
-                "figure": _render_preview(figure, preview, render_plotly),
+                **_preview(figure, preview, render_plotly, finish),
                 "row_count": figure.row_count,
                 "downsampled_from": figure.downsampled_from,
                 # What this figure leaves out (scistackplot.reduce.omissions): the
@@ -1070,7 +1099,7 @@ def resolve_figures(
             "index": position,
             "key": item.to_dict()["figure_key"],
             "label": item.figure_label,
-            "figure": _render_preview(item, preview, render_plotly),
+            **_preview(item, preview, render_plotly, finish),
             "row_count": item.row_count,
             "downsampled_from": item.downsampled_from,
             "omissions": item.omissions.to_dict() if item.omissions is not None else None,
@@ -1121,9 +1150,15 @@ def generate_code(
     from scistackplotdb import generate_endpoint
 
     if custom_plot_service.is_custom(spec_payload):
-        raise ValueError(
-            "This figure is drawn by your own plot_ function, which is already in the "
-            "pipeline: there is no code to export."
+        # A plot type's figure exports as an endpoint that calls the type
+        # (custom_plot_service.generate_code); a figure-level plot_ function
+        # is already a pipeline step.
+        return custom_plot_service.generate_code(
+            db,
+            spec_payload,
+            function_name=function_name,
+            output_variable=output_variable,
+            path_template=path_template,
         )
 
     _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_export")
@@ -1227,6 +1262,7 @@ def save_figure(
 
     from scidb.model.log import Log
     from scistackplot import CustomFunctionError, RoleError, resolve, resolve_one, write_figure
+    from scidb import FigureHookError
 
     def report(stage: str, done: int, total: int, detail: str | None = None) -> None:
         if on_progress is not None:
@@ -1371,10 +1407,14 @@ def save_figure(
                 # bbox_inches="tight", which cropped or grew every file around
                 # whatever stuck out. Rendering and writing are still timed apart.
                 try:
-                    done = write_figure(item, out, dpi=dpi)
-                except CustomFunctionError as exc:
-                    # The user's plot_ function raised (its traceback is in
-                    # scistack.log); the files already written stay.
+                    # The project's figure hooks finish the figure before it
+                    # is written, by the same call the preview makes.
+                    finish = figure_finish.finisher(spec, purpose="save", path=str(out))
+                    done = write_figure(item, out, dpi=dpi, finish=finish)
+                except (CustomFunctionError, FigureHookError) as exc:
+                    # The user's plot_ function or a figure hook raised (its
+                    # traceback is in scistack.log); the files already
+                    # written stay.
                     logger.info("[plot] save stopped: %s", exc)
                     return {"ok": False, "error": str(exc), "files": written}
 
@@ -1448,12 +1488,8 @@ def save_plot_data(
             on_progress(stage, done, total, detail)
 
     if custom_plot_service.is_custom(spec_payload):
-        # The capability report says so too (data_export unavailable).
-        return {
-            "ok": False,
-            "error": "Save data is not available for a plot_ function's figure yet.",
-            "files": [],
-        }
+        # What each slot of the plot type received (custom_plot_service).
+        return custom_plot_service.save_data(db, spec_payload, path)
 
     # The destination FIRST, before the database is touched — the same order
     # as save_figure, for the same reason: an unwritable folder found after

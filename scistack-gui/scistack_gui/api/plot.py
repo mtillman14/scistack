@@ -37,6 +37,8 @@ frontend's route map (``frontend/src/api.ts``) names the same paths, and
     POST /api/plot/presets/history          plot_preset_history
     POST /api/plot/project-alias            plot_project_alias_set
     POST /api/plot/project-color            plot_project_color_set
+    POST /api/plot/new-file                 plot_new_file
+    POST /api/plot/figure-hooks             plot_figure_hooks
     POST /api/client-error                  report_client_error
     POST /api/client-build                  report_client_build
     POST /api/client-timing                 report_client_timing
@@ -247,6 +249,24 @@ class ProjectAliasRequest(BaseModel):
     #: When given, ``alias`` replaces that level's alias ("" / None clears).
     level: str | None = None
     alias: str | None = None
+
+
+class NewFileRequest(BaseModel):
+    """"New plot type" / "New hook": write a starting template into a code folder."""
+
+    #: ``"plot_type"`` or ``"hook"`` (plot_code_service).
+    kind: str
+    #: The function's name (``plot_raincloud``, ``apply_branding``).
+    name: str
+    #: One of the folders ``plot_figure_hooks`` lists.
+    folder: str
+
+
+class FigureHooksRequest(BaseModel):
+    """The project's ``[[figure_hooks]]``: read it (no ``hooks``), or replace it."""
+
+    #: ``[{"function": name, <option>: value, ...}]`` in order; absent = read.
+    hooks: list[dict] | None = None
 
 
 class ProjectColorRequest(BaseModel):
@@ -623,6 +643,20 @@ def _project_alias_set(req: ProjectAliasRequest) -> dict:
     )
 
 
+def _new_file(req: NewFileRequest) -> dict:
+    from scistack_gui.runtime.db import get_db_path
+    from scistack_gui.services import plot_code_service
+
+    return plot_code_service.new_file(get_db_path(), req.kind, req.name, req.folder)
+
+
+def _figure_hooks(req: FigureHooksRequest) -> dict:
+    from scistack_gui.runtime.db import get_db_path
+    from scistack_gui.services import plot_code_service
+
+    return plot_code_service.figure_hooks(get_db_path(), req.hooks)
+
+
 def _project_color_set(req: ProjectColorRequest) -> dict:
     return plot_service.set_project_color(req.thing, level=req.level, color=req.color)
 
@@ -835,6 +869,19 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
     Handler(
         "plot_project_color_set", "/plot/project-color", ProjectColorRequest,
         _project_color_set, holds_db_lock=False, needs_db=False, undoable=True, undo_label="edit colour",
+    ),
+    # Plot types and figure hooks (.claude/plan-plot-types-first-class.md):
+    # write a starting template, and read / replace the project's hook list.
+    # Files and scistack.toml only; no database.
+    Handler(
+        "plot_new_file", "/plot/new-file", NewFileRequest, _new_file,
+        holds_db_lock=False, needs_db=False, undoable=False,
+        http_errors={ValueError: 400, FileExistsError: 409, FileNotFoundError: 404},
+    ),
+    Handler(
+        "plot_figure_hooks", "/plot/figure-hooks", FigureHooksRequest, _figure_hooks,
+        holds_db_lock=False, needs_db=False, undoable=True, undo_label="edit figure hooks",
+        http_errors={ValueError: 400, FileNotFoundError: 404},
     ),
     # Touches no database at all — it only writes a log line, and must still
     # work while MATLAB holds the file (that is exactly when a webview crash

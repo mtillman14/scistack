@@ -33,7 +33,7 @@ from __future__ import annotations
 import copy
 from dataclasses import fields, replace
 from enum import Enum
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from scistacklog import Log
 
@@ -48,6 +48,9 @@ from .spec import (
     YAxis,
 )
 from .table import LongTable
+
+if TYPE_CHECKING:
+    from ..export.custom import CustomSignature
 
 LAYER = "scistackplot"
 
@@ -87,10 +90,12 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "groups": _T,
     "color": _T,
     "kind": _T,
-    # The user's plot_ function belongs to the plot_ node the plot was made
-    # from, like the measure belongs to its variable. The kind follows it
-    # (`_kind_follows_function`).
-    "custom": _D,
+    # The plot type and its options are a way of DRAWING, like the kind, so
+    # they travel to any variable (.claude/plan-plot-types-first-class.md).
+    # `_fit_plot_type` checks the target can take them.
+    "custom": _T,
+    # Whether the project's figure hooks run: a way of drawing.
+    "hooks": _T,
     "aggregate": _T,
     "cell_statistic": _T,
     "index_column": _T,
@@ -300,8 +305,14 @@ def apply_preset(
     table: LongTable | None = None,
     table_for: Callable[[PlotSpec], LongTable] | None = None,
     name: str | None = None,
+    plot_types: "Sequence[CustomSignature] | None" = None,
 ) -> Restored:
     """*target*'s variable drawn with *template*'s settings.
+
+    *plot_types* are the project's plot types (`custom.inspect_function` of
+    each). A preset drawn by a plot type is checked against them: found by
+    `custom.find_plot_type`, then judged by `custom.plot_type_problem`.
+    Without them a plot type is kept unchecked.
 
     *target* is the panel's current spec for the variable the preset is being
     applied to. Its DATA and VARIABLE_TEXT settings are kept; every other
@@ -331,7 +342,7 @@ def apply_preset(
 
     raw = _strip(copy.deepcopy(template), None)
     _take_from_target(raw, target)
-    notes += _kind_follows_function(raw, target)
+    notes += _settle_custom(raw)
 
     restored = restore_spec(raw, fallback_measure=target.y_measure)
     spec, notes = restored.spec, notes + list(restored.notes)
@@ -344,47 +355,95 @@ def apply_preset(
     if table is not None:
         reconciled = reconcile(spec, table)
         spec, notes = reconciled.spec, notes + list(reconciled.notes)
-        spec, kind_notes = _fit_kind(spec, table)
+        spec, kind_notes = _fit_kind(spec, table, plot_types)
         notes += kind_notes
 
     _log_apply(label, spec, kind_before, notes, checked=table is not None)
     return Restored(spec=spec, notes=notes)
 
 
-def _kind_follows_function(raw: dict, target: PlotSpec) -> list[RestoreNote]:
-    """Make the applied kind agree with the target's ``custom`` (DATA).
+def _settle_custom(raw: dict) -> list[RestoreNote]:
+    """Make the template's kind and plot type agree.
 
-    ``kind`` is template and ``custom`` is data, so without this rule a
-    preset made on a bar plot would turn a ``plot_`` node's figure into a bar
-    plot that still names the function, and a preset made from a ``plot_``
-    node would make a variable's figure CUSTOM with no function to draw it.
-    ``roles.custom_kind_problem`` refuses both; here they are settled:
-    the target's function, when it has one, decides the kind.
+    Both are TEMPLATE since the plot-types plan (a preset can carry a plot type
+    to any variable). ``roles.custom_kind_problem`` refuses a built-in kind
+    naming a function and a plot-type kind naming none, so:
+
+    * a ``custom`` block beside a built-in kind is stale and dropped;
+    * a plot-type kind with no function (a preset saved while ``custom`` was
+      DATA, before 2026-12-02) falls back to the default kind, with a note.
     """
-    template_kind = raw.get("kind")
-    if target.custom is not None:
-        if template_kind != str(PlotKind.CUSTOM):
-            Log.debug(
-                "[preset] kind %s not applied: %s is drawn by %s",
-                template_kind,
-                target.y_measure,
-                target.custom.function,
-                layer=LAYER,
-            )
-        raw["kind"] = str(PlotKind.CUSTOM)
+    kind = raw.get("kind")
+    custom = raw.get("custom")
+    if kind != str(PlotKind.CUSTOM):
+        if custom is not None:
+            Log.debug("[preset] dropped a plot type beside the built-in kind %s", kind, layer=LAYER)
+            raw.pop("custom", None)
         return []
-    if template_kind == str(PlotKind.CUSTOM):
+    if not (isinstance(custom, dict) and custom.get("function")):
         raw.pop("kind", None)
+        raw.pop("custom", None)
         note = RestoreNote(
             "kind",
             NoteKind.KIND_UNAVAILABLE,
-            "the preset was made on a plot drawn by a plot_ function, which this "
-            "plot does not have; drawn with the default kind",
-            template_kind,
+            "the preset names no plot type (it was saved before plot types travelled "
+            "with presets); drawn with the default kind",
+            kind,
         )
         Log.warn("[apply_preset] kind (%s): %s", note.kind, note.message, layer=LAYER)
         return [note]
+    # A plot type is not bound to a canvas node any more (stage 3).
+    custom.pop("node", None)
     return []
+
+
+def _fit_plot_type(
+    spec: PlotSpec, table: LongTable, plot_types: "Sequence[CustomSignature]"
+) -> tuple[PlotSpec, list[RestoreNote]]:
+    """The preset's plot type on the target: found among *plot_types* and
+    able to draw the target's data, else the default kind with a note."""
+    from ..export.custom import find_plot_type, plot_type_problem
+    from .roles import complete_roles
+
+    by_name = {s.function: s for s in plot_types}
+    found, find_note = find_plot_type(spec.custom.function, by_name)
+    notes: list[RestoreNote] = []
+    if find_note:
+        notes.append(RestoreNote("custom.function", NoteKind.KIND_UNAVAILABLE, find_note, spec.custom.function))
+    if found is None:
+        return replace(spec, kind=_default_kind(spec, table), custom=None), notes
+    if found != spec.custom.function:
+        spec = replace(spec, custom=replace(spec.custom, function=found))
+    signature = by_name[found]
+    try:
+        roles = complete_roles(spec, table)
+    except Exception:  # roles that do not validate: let the panel say why
+        roles = dict(spec.roles)
+    problem = plot_type_problem(signature, table.shape_of(spec.y_measure), roles)
+    if problem is None:
+        return spec, notes
+    fallback = _default_kind(spec, table)
+    note = RestoreNote(
+        "kind",
+        NoteKind.KIND_UNAVAILABLE,
+        f"{spec.y_measure} cannot be drawn by {signature.label} ({problem}); drawn as {fallback}",
+        found,
+    )
+    Log.warn("[apply_preset] kind (%s): %s", note.kind, note.message, layer=LAYER)
+    return replace(spec, kind=fallback, custom=None), [*notes, note]
+
+
+def _default_kind(spec: PlotSpec, table: LongTable) -> PlotKind:
+    """The kind ``capabilities`` would open *spec*'s roles on."""
+    from .capability import capabilities
+
+    probe = replace(spec, kind=PlotKind.SCATTER, custom=None)
+    try:
+        default = capabilities(probe, table).get("default")
+    except Exception as exc:
+        Log.warn("[preset] %s: no default kind (%s); scatter", spec.y_measure, exc, layer=LAYER)
+        default = None
+    return PlotKind(default) if default else PlotKind.SCATTER
 
 
 def _take_from_target(raw: dict, target: PlotSpec) -> None:
@@ -490,18 +549,23 @@ def _load_table(
         ]
 
 
-def _fit_kind(spec: PlotSpec, table: LongTable) -> tuple[PlotSpec, list[RestoreNote]]:
+def _fit_kind(
+    spec: PlotSpec,
+    table: LongTable,
+    plot_types: "Sequence[CustomSignature] | None" = None,
+) -> tuple[PlotSpec, list[RestoreNote]]:
     """Keep the preset's plot kind if the target can draw it, else fall back
     to the default kind. ``capabilities`` is the one judge of which kinds a
     spec can draw, so the panel never shows a kind it then greys out.
 
-    A CUSTOM kind is kept: its function is the target's own (``custom`` is
-    DATA), and the kind grid never lists it, so asking the grid would always
-    "fall back"."""
+    A plot type is judged by `_fit_plot_type` among *plot_types*; without
+    them it is kept unchecked."""
     from .capability import capabilities
 
     if spec.kind is PlotKind.CUSTOM:
-        return spec, []
+        if plot_types is None:
+            return spec, []
+        return _fit_plot_type(spec, table, plot_types)
     try:
         caps = capabilities(spec, table)
     except Exception as exc:

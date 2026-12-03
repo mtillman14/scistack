@@ -884,6 +884,9 @@ def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
             return str(result)
         # Treat as a matplotlib Figure (duck-typed: has savefig).
         if hasattr(result, "savefig"):
+            # The project's figure hooks finish it before it is saved
+            # (scidb.figure_hooks); a plot_ function may opt out.
+            result = _finish_with_hooks(fn, result, path)
             if path is None:
                 raise ValueError(
                     f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' "
@@ -911,6 +914,30 @@ def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
         )
 
     return wrapped
+
+
+def _finish_with_hooks(fn: Any, fig: Any, path: Any) -> Any:
+    """``fig`` after the project's figure hooks, recording which ran (for the
+    artifact's stamp). ``plot_x.figure_hooks = False`` skips them."""
+    from scifor.project.names import function_name
+
+    from scidb import figure_hooks as _hooks
+
+    name = function_name(fn)
+    if _hooks.opted_out(fn):
+        Log.info("[figure-hooks] %s opted out (figure_hooks = False)", name)
+        _hooks.record_applied(name, None)
+        return fig
+    hooks = _hooks.resolve_hooks()
+    _hooks.record_applied(name, hooks)
+    if not hooks:
+        return fig
+    info = _hooks.FigureInfo(
+        drawn_by=name,
+        path=None if path is None else str(path),
+        purpose="pipeline",
+    )
+    return _hooks.finish(fig, info, hooks=hooks)
 
 
 def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table):

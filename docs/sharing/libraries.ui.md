@@ -38,6 +38,8 @@ There are two kinds of library in a project, and the **Libraries** list shows wh
 
 A library looks the same on every computer, however many times it was copied: `pyproject.toml`, and `src/<name>/` with its code, its pipelines and its declarations.
 
+A library can also carry **plot types** and **figure hooks**: any `plot_` function that takes an `ax`, or any function whose first parameter is `fig`, in its `src/<name>/` folder. Exported with the library, they appear in the **Chart** group (under the library's name) and in **Appearance → Figure hooks** of every project that uses it, named `<library>.<function>`. **✚ New plot type…** and **✚ New hook…** in Plot Studio can write straight into one of your library folders. See [Visualize](../gui/visualize.md#your-own-plot-types).
+
 ## Export a submodule as a library file
 
 1. In the sidebar's **Edit** tab, find the submodule under **Submodules** and click **⇧** on its row.

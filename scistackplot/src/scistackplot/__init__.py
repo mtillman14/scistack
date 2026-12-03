@@ -107,16 +107,24 @@ from .model.restore import NoteKind, RestoreError, RestoreNote, Restored, reconc
 from .model.presets import FieldClass, apply_preset, make_template, shape_warning
 from .reduce.compare import CompareMode, Comparison
 from .export.custom import (
+    Accepts,
     CustomCall,
     CustomFunctionError,
     CustomSignature,
+    OptionInfo,
     PlotContext,
     custom_capabilities,
     custom_requirement,
+    plot_type_data,
     inspect_function,
+    option_values,
+    find_plot_type,
+    plot_type_entries,
+    plot_type_problem,
     preview_payload as custom_preview,
     resolve_custom,
     resolve_custom_one,
+    template_source,
 )
 from .reduce.diffbars import (
     Derived,
@@ -294,7 +302,15 @@ __all__ = [
     # difference bars (.claude/plan-difference-bars.md)
     "CompareMode",
     "Comparison",
-    # custom plot kinds: a user plot_ function draws the figure
+    # plot types: a user plot_ function draws the marks (or the whole figure)
+    "Accepts",
+    "OptionInfo",
+    "option_values",
+    "find_plot_type",
+    "plot_type_entries",
+    "plot_type_problem",
+    "template_source",
+    "plot_type_data",
     "CustomCall",
     "CustomFunctionError",
     "CustomSignature",
@@ -497,7 +513,7 @@ def as_table(data: Any) -> LongTable:
     return LongTable.from_frame(data)
 
 
-def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib"):
+def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib", plot_types=()):
     """
     Resolve and render a single figure.
 
@@ -505,8 +521,15 @@ def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib"):
     fan-out belongs to ``for_each``'s iteration keys, not to one endpoint call,
     and silently returning only the first figure would hide the mistake.
     Use :func:`render_all` when you deliberately want the whole set.
+
+    ``plot_types`` are your own plot type functions: a spec with
+    ``kind=PlotKind.CUSTOM`` draws the one ``spec.custom.function`` names::
+
+        spec = PlotSpec(measures=["StepLength"], kind=PlotKind.CUSTOM,
+                        custom=CustomPlot("plot_raincloud", options={"bandwidth": 0.2}), ...)
+        render(source, spec, plot_types=[plot_raincloud])
     """
-    figures = render_all(data, spec, backend=backend)
+    figures = render_all(data, spec, backend=backend, plot_types=plot_types)
     if len(figures) > 1:
         raise ValueError(
             f"This spec produces {len(figures)} figures (iterating over "
@@ -517,8 +540,19 @@ def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib"):
     return figures[0]
 
 
-def render_all(data: Any, spec: PlotSpec, *, backend: str = "matplotlib") -> list:
+def render_all(
+    data: Any, spec: PlotSpec, *, backend: str = "matplotlib", plot_types=()
+) -> list:
     """Resolve and render every figure in the fan-out."""
+    if spec.kind is PlotKind.CUSTOM:
+        from .export.custom import draw, plot_type_call
+
+        if backend != "matplotlib":
+            raise ValueError(
+                "A plot type draws with matplotlib; render it with backend='matplotlib'."
+            )
+        call = plot_type_call(data, spec, plot_types)
+        return [draw(item) for item in resolve_custom(spec, call)]
     table = as_table(data)
     resolved = resolve(spec, table)
     renderer = render_plotly if backend == "plotly" else render_matplotlib

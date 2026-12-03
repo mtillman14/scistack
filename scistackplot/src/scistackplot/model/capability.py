@@ -16,6 +16,7 @@ here, not in TypeScript (CLAUDE.md NOTE 3).
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import TYPE_CHECKING, Sequence
 
 from scistacklog import Log
 
@@ -61,6 +62,9 @@ from .spec import (
 )
 from .table import CODE_FACTOR_PREFIX, RUN_FACTOR_PREFIX, LongTable
 from ..reduce.temporal import BAR_REASON, time_zone_summary
+
+if TYPE_CHECKING:
+    from ..export.custom import CustomSignature
 
 #: Kinds that summarize several rows per x position into one mark.
 DISTRIBUTION_KINDS = (PlotKind.BOX, PlotKind.VIOLIN, *BAR_KINDS, PlotKind.BAND)
@@ -385,9 +389,19 @@ def why_unavailable(
     return f"Not available for a {shape} measure."
 
 
-def capabilities(spec: PlotSpec, table: LongTable) -> dict:
+def capabilities(
+    spec: PlotSpec,
+    table: LongTable,
+    *,
+    plot_types: "Sequence[CustomSignature]" = (),
+) -> dict:
     """
     The full JSON-serializable capability report for the GUI.
+
+    ``plot_types`` are the user's plot types (`custom.inspect_function` of
+    each discovered panel-level `plot_` function). They join the kind list
+    after the built-ins, judged by `custom.plot_type_problem`, so the grid
+    renders built-in and user types from one list.
 
     One call gives the panel everything it needs to render its controls:
     which kinds are selectable, why the others are not, and what the default
@@ -503,6 +517,12 @@ def capabilities(spec: PlotSpec, table: LongTable) -> dict:
     allowed = list(
         dict.fromkeys(PlotKind(entry["kind"]) for entry in entries if entry["available"])
     )
+    # After `allowed`: that list names built-in kinds, and a user type is
+    # told apart by its `function`, not its kind.
+    if plot_types:
+        from ..export.custom import plot_type_entries
+
+        entries = [*entries, *plot_type_entries(list(plot_types), raw_shape, roles)]
 
     return {
         # What the FIGURE is — scalar while a cell collapse is in effect. The
