@@ -1,7 +1,11 @@
 # Libraries
 
-<!-- Ground truth: scistack-gui Sidebar/ShareLibraryButton.tsx (⇪ Share /
-     publish; no folder asked), services/library_authoring.py (share, publish,
+<!-- Ground truth: scistack-gui Sidebar/ExportLibraryButton.tsx (⇧ Export:
+     share / publish, then the .scimodule; services/library_authoring.export_library),
+     Sidebar/LibrariesSection.tsx Import (services/library_service.import_library_file,
+     scidb/project/library.py pack / unpack / changed_since_import),
+     scifor.project.discovery authored_library_dirs + is_library_folder (library
+     folders found in libs/ and inside modules folders), services/library_authoring.py (share, publish,
      copy: check_new_name -> plan_library -> write_library -> switch_project;
      refusals, collisions), scidb/project/library.py write_library (layout:
      pyproject.toml, src/<lib>/, generated __init__.py re-exports,
@@ -21,37 +25,37 @@ A **library** is a submodule packaged as an ordinary Python package, so that any
 
 Compared with sending a [submodule file](pipelines.md):
 
-| | Submodule file (`.json`) | Library |
+| | Submodule file (`.json`) | Library file (`.scimodule`) |
 | --- | --- | --- |
 | Carries the code | no | yes (Python and MATLAB) |
-| Recipient can edit it | yes, it's their copy | after **✎ Make my own copy** |
-| Gets your later changes | no, a file is a snapshot | yes, when they install the new version |
+| Recipient can edit it | yes, it's their copy | yes, it's an ordinary folder once imported |
+| Several of their projects can use one copy | no | yes: every project whose code folders include it |
 
 There are two kinds of library in a project, and the **Libraries** list shows which is which:
 
-- **Yours** (✏): you made it here, with **⇪ Share** or **✎ Make my own copy**. It lives in your project's `libs/` folder, you edit its pipelines on the canvas, and **⇪** publishes your changes into it.
+- **A library folder** (✏): one you made here with **⇧ Export** or **✎ Make my own copy** (in your project's `libs/` folder), one you **Import**ed, or any library folder inside one of the project's [code folders](../getting-started/project-files.md). You edit its pipelines on the canvas, and **⇧** exports your changes.
 - **Installed** (🔒): someone else's, installed with `pip`. Read-only; make your own copy to change it.
 
 A library looks the same on every computer, however many times it was copied: `pyproject.toml`, and `src/<name>/` with its code, its pipelines and its declarations.
 
-## Share a submodule as a library
+## Export a submodule as a library file
 
-1. In the sidebar's **Edit** tab, find the submodule under **Submodules** and click **⇪** on its row.
-2. Enter the **library name**: the name people will install and that its functions are called by (`emg_tools` → `emg_tools.bandpass`). Letters, digits and underscores, starting with a letter.
-3. Click **Share**.
+1. In the sidebar's **Edit** tab, find the submodule under **Submodules** and click **⇧** on its row.
+2. Enter the **library name**: the name its functions are called by (`emg_tools` → `emg_tools.bandpass`). Letters, digits and underscores, starting with a letter.
+3. Click **Export…** and choose where to save the file (`emg_tools.scimodule`).
 
-Sharing can't be undone with **Ctrl+Z**: it writes files and renames steps, not just the canvas.
+Exporting can't be undone with **Ctrl+Z**: it writes files and renames steps, not just the canvas.
 
-The library is written to `<your project>/libs/emg_tools/`, and your project switches to it straight away: the submodule is now the library's pipeline (the same one, wherever you placed it), its steps are called `emg_tools.…`, and it stays editable here. Nothing to install for the GUI; the report shows the `pip install -e` command for your own scripts.
+Two things happen. First the library is written to `<your project>/libs/emg_tools/`, and your project switches to it straight away: the submodule is now the library's pipeline (the same one, wherever you placed it), its steps are called `emg_tools.…`, and it stays editable here. Then that folder is saved, byte for byte, as the one `.scimodule` file. Send the file to whoever should have the library.
 
 **Your results stay current.** Renaming a step would normally mean running it again under its new name. When the step's code didn't change, SciStack copies its results over to the new name instead, without running anything: the canvas stays green. The report lists, for every renamed step, how many results were carried, or why not (its code changed, or it never ran), in which case it needs a run. The old name's results are kept as history, and the old step is hidden from the canvas, not deleted.
 
 /// info | 📷 Screenshot
-**Show:** the Submodules list in the Edit tab with the **⇪** button on one row highlighted, and the **Share as library** popover open with the name filled in and the `libs/` folder shown.
+**Show:** the Submodules list in the Edit tab with the **⇧** button on one row highlighted, and the **Export as a library** popover open with the name filled in and the `libs/` folder shown.
 ///
 
 /// info | 📷 Screenshot
-**Show:** the **Share as library** report: `filter_emg → emg_tools.filter_emg — results carried`, dependencies, step values, and the install command.
+**Show:** the Export report: `Saved emg_tools 0.1.0 to …/emg_tools.scimodule`, then `filter_emg → emg_tools.filter_emg — results carried`, and the dependencies.
 ///
 
 ### What goes in
@@ -66,7 +70,7 @@ What a library never holds: which subjects or sessions you ran it on, your run h
 
 The report also lists the **step values** you left unwired, like a function's `gain=1.0` default that no Parameter feeds. People who use the library can still set them per placement, but if a value is meant to be tuned, consider making it a Parameter before sharing.
 
-Some submodules can't be shared yet, and the message says why: one whose function code isn't found, one with another library's pipeline placed inside it, or one with a [glue](../gui/process.md) step in it.
+Some submodules can't be exported yet, and the message says why: one whose function code isn't found, one with another library's pipeline placed inside it, or one with a [glue](../gui/process.md) step in it.
 
 ### The library folder
 
@@ -82,33 +86,55 @@ libs/emg_tools/
     └── matlab/+emg_tools/      your MATLAB code, if any
 ```
 
-It's a standard Python package. Before sending it out, open `pyproject.toml` and check the dependency list, and add a `description` if you like.
+A `.scimodule` holds exactly this folder (build leftovers such as `dist/` and `__pycache__/` are left out). It's also a standard Python package. Before exporting, open `pyproject.toml` and check the dependency list, and add a `description` if you like.
 
-## Change your library and publish it
+## Import a library file
 
-Your own library's pipelines are edited like any submodule: open one from **Libraries** (✏), add or rewire steps, run them. The canvas is your working copy; the library's files change only when you publish.
+1. Under **Libraries** in the sidebar's **Edit** tab, click **â© Import**.
+2. Pick the `.scimodule` file.
+3. Pick the folder to unzip it into. The picker starts at your project folder every time; pick the folder where you keep your science code if other projects should use the library too. The library lands in `<that folder>/emg_tools/`.
+4. Confirm. If that folder isn't one of the project's code folders yet, it is added, so the project finds the library there.
 
-To publish, click **⇪** on the pipeline's row under **Libraries**. It writes the canvas into the library, together with any of your project's code it now uses, renamed into the library (`rectify` → `emg_tools.rectify`, with its results carried over). Code already in the library is never overwritten: edit it in `libs/emg_tools/src/emg_tools/` directly.
+The library then appears under **Libraries** with ✏: an ordinary library folder you can edit, run and export again. Unzipping runs none of its code, but the project then loads it, which does, so only import library files you trust.
 
-If two things would land on the same name, publishing stops and names both, and nothing is written: for example your project's own `filter_emg` and the library's `emg_tools.filter_emg`, or your project's `steps.py` and the library's `steps.py`. Rename one and publish again.
+**One copy, several projects.** Any project whose code folders include that folder finds the library there, with nothing more to do. They all use that one copy, so an edit made through one project is the code the others run next time (their affected steps show as out of date).
 
-## Package and distribute it
+**Where it came from** is kept in the folder (`.scimodule-origin.json`: the file, its version, each file as it was imported). The library's row says when files have changed since the import.
 
-Pick whichever fits who you're sharing with.
+**Importing never replaces a folder.** If `<folder>/emg_tools/` already exists, Import stops and says whether that copy was changed since it was imported. Move or rename it first.
+
+**Moving a library is cut and paste.** A library folder can be moved, for example from `libs/` into your code folder, by moving the folder. The project finds it by its folder and refers to it by name only, so placements and results stay as they were; click **Refresh** afterwards. The same library name in two folders the project can see is an error naming both, and neither is used until one is moved.
+
+## Change your library and export it again
+
+A library folder's pipelines are edited like any submodule: open one from **Libraries** (✏), add or rewire steps, run them. The canvas is your working copy; the library's files change only when you export.
+
+To export again, click **⇧** on the pipeline's row under **Libraries**. It first writes the canvas into the library's folder, together with any of your project's code it now uses, renamed into the library (`rectify` → `emg_tools.rectify`, with its results carried over), then saves the folder as a new `.scimodule`. Code already in the library is never overwritten: edit it in the library's `src/emg_tools/` folder directly.
+
+If two things would land on the same name, the export stops and names both, and nothing is written: for example your project's own `filter_emg` and the library's `emg_tools.filter_emg`, or your project's `steps.py` and the library's `steps.py`. Rename one and export again.
+
+### Releasing a new version
+
+Raise `version` in the library's `pyproject.toml` before exporting: the file, the Import confirmation and `.scimodule-origin.json` all show it.
+
+## Other ways to distribute it
+
+A library folder is also a standard Python package, for people who don't use SciStack's Import:
 
 | To share with… | Do this | They install with |
 | --- | --- | --- |
-| Yourself, in other projects | nothing more | `python -m pip install -e "<project>/libs/emg_tools"` (the command in the report) |
-| Your lab, through Git | put the library folder in its own Git repository (GitHub, GitLab…) | `python -m pip install "git+https://github.com/your-lab/emg_tools"` |
-| Anyone, as one file | build a wheel: in a terminal, `scistack library build "<library folder>"`. The `.whl` file appears in the folder's `dist/`. | `python -m pip install emg_tools-0.1.0-py3-none-any.whl` |
+| Your lab, through Git | put the library folder in its own Git repository (GitHub, GitLab…) | clone it into one of their code folders, or `python -m pip install "git+https://github.com/your-lab/emg_tools"` |
+| Anyone with pip | build a wheel: `scistack library build "<library folder>"` (the `.whl` appears in its `dist/`) | `python -m pip install emg_tools-0.1.0-py3-none-any.whl` |
 | Everyone | publish it to PyPI, like any Python package ([packaging.python.org](https://packaging.python.org/en/latest/tutorials/packaging-projects/)) | `python -m pip install emg_tools` |
-| Someone you're sending a whole project | tick **Wheelhouse** when you [export the project](export-import.md): a wheel of every library the project uses goes inside the `.scistack` file and is installed on import | nothing extra |
+| Someone you're sending a whole project | tick **Wheelhouse** when you [export the project](export-import.md) | nothing extra |
 
-Always install into the **project's** `.venv`: open a terminal in VS Code with the project open (the `.venv` is active there) and run the command.
+A library installed with pip is read-only (🔒) in their projects; see below.
 
-From a terminal, the same actions are `scistack library create --from-submodule <name> --name emg_tools` and `scistack library copy emg_tools --as my_emg`.
+From a terminal: `scistack library export --from-submodule <name> --name emg_tools --out emg_tools.scimodule`, `scistack library import emg_tools.scimodule --into <folder> --add-to-modules`, and `scistack library copy emg_tools --as my_emg`.
 
-## Use a library in a project
+## Use an installed library in a project
+
+A library installed with `pip` (not imported from a `.scimodule`):
 
 1. Install it into the project's `.venv` (above).
 2. In the sidebar's **Edit** tab, under **Libraries**, click **+**, type the library's name and press **Enter**.
@@ -159,15 +185,11 @@ Every time the project opens or you click **Refresh**, SciStack checks each inst
 - **Changed** (you installed a newer version): the library's pipelines are replaced with the new ones. Your placements, connections and tunable values stay.
 - **A pipeline the new version no longer has:** it stays on your canvas as it was, and SciStack reports it. Nothing is deleted.
 
-Your own libraries are never replaced from their files: your canvas is the working copy.
+Library folders (✏) are never replaced from their files: your canvas is the working copy.
 
 A new version whose **code** changed marks the steps that use it as out of date, as with any code change: run them to bring the results up to date.
 
 To get a newer version, install it again (`python -m pip install --upgrade emg_tools`, or the new wheel), then **Refresh**. With an `-e` install, edits to the library's code take effect at the next **Refresh**, without reinstalling.
-
-### Releasing a new version
-
-When your library is ready for others, raise `version` in its `pyproject.toml`, then push to Git, build a new wheel, or publish again.
 
 ## Make my own copy, or stop following
 
@@ -188,7 +210,7 @@ A copy can itself be copied, as many times as you like. Each copy adds its paren
 
 | Library | Made by | `derived_from` | Depends on |
 | --- | --- | --- | --- |
-| `emg_tools` | your lab, ⇪ Share | (none) | its own packages |
+| `emg_tools` | your lab, ⇧ Export | (none) | its own packages |
 | `my_emg` | a colleague, ✎ Make my own copy of `emg_tools` | `["emg_tools"]` | its own packages, not `emg_tools` |
 | `site_emg` | a student, ✎ Make my own copy of `my_emg` | `["my_emg", "emg_tools"]` | its own packages, not `my_emg` or `emg_tools` |
 

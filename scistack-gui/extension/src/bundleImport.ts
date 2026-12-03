@@ -21,6 +21,7 @@ import {
   BundleInfo,
   ImportReport,
   InstallResult,
+  PROJECT_BUNDLE_EXTENSION,
   buildImportArgs,
   buildInfoArgs,
   buildInstallArgs,
@@ -65,7 +66,7 @@ export async function importProjectBundle(
   const picked = await vscode.window.showOpenDialog({
     canSelectFiles: true,
     canSelectMany: false,
-    filters: { 'SciStack project bundle': ['scistack'] },
+    filters: { 'SciStack project': [PROJECT_BUNDLE_EXTENSION.slice(1)] },
     title: 'Import a SciStack project bundle',
   });
   if (!picked || picked.length === 0) return;
@@ -100,7 +101,7 @@ export async function importProjectBundle(
   if (!parent || parent.length === 0) return;
   const folderName = await vscode.window.showInputBox({
     prompt: 'New project folder name (must not hold a project yet)',
-    value: info.package ?? path.basename(bundle, '.scistack'),
+    value: info.package ?? path.basename(bundle, PROJECT_BUNDLE_EXTENSION),
     validateInput: (v) => (v.trim() && !/[\\/]/.test(v) ? null : 'A folder name, without separators'),
   });
   if (!folderName) return;

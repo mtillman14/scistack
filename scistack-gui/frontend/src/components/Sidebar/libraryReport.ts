@@ -1,5 +1,5 @@
 /**
- * What a ⇪ Share / publish / ✎ Make my own copy did, as the dialogs show it —
+ * What ⇧ Export (share / publish), Import and ✎ Make my own copy did, as the dialogs show it —
  * the pure half (no React), so `npm test` runs it
  * (.claude/plan-library-fork-chain.md O24/O26).
  *
@@ -61,4 +61,65 @@ export function suggestCopyName(library: string): string {
  *  a Python identifier, lower-case by convention. */
 export function isLibraryName(name: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name.trim())
+}
+
+/** What ⇧ Export wrote: `scidb.project.library.PackReport.to_dict()`. */
+export interface PackedFile {
+  path: string
+  library: string
+  version: string
+  files: string[]
+  bytes: number
+  sha256: string
+}
+
+/** The first line of the Export report: which file, how big. */
+export function exportedLine(f: PackedFile): string {
+  const kb = Math.max(1, Math.round(f.bytes / 1024))
+  return `Saved ${f.library}${f.version ? ` ${f.version}` : ''} to ${f.path} `
+    + `(${f.files.length} file(s), ${kb.toLocaleString('en-US')} KB)`
+}
+
+/** What Import would do: `library_service.describe_library_file`. */
+export interface LibraryFileInfo {
+  library: string
+  version: string
+  derived_from: string[]
+  exported_at: string
+  files: number
+  target: string
+  exists: boolean
+  /** Why the import would be refused (the folder exists), else null. */
+  problem: string | null
+  /** The project finds a library in that folder without adding it to `modules`. */
+  in_scope: boolean
+}
+
+/** The question asked before Import writes anything. Unzipping runs no code,
+ *  but the project then loads the library, which does: hence "trust". */
+export function importQuestion(info: LibraryFileInfo, intoDir: string): string {
+  const what = `${info.library}${info.version ? ` ${info.version}` : ''}`
+  const from = info.derived_from.length ? ` (copied from ${info.derived_from.join(' ← ')})` : ''
+  const scope = info.in_scope
+    ? ''
+    : ` ${intoDir} is not one of this project's code folders yet: it will be added, so the project finds the library there.`
+  return `Import ${what}${from} into ${info.target}?${scope} The project then loads the library's `
+    + `code, so only import a library file you trust.`
+}
+
+/** The Import result: `library_service.import_library_file`. */
+export interface ImportResult {
+  report: { folder: string; library: string; version: string; files: string[] }
+  used: boolean
+  added_to_modules: string | null
+  warnings: string[]
+}
+
+export function importLines(r: ImportResult): string[] {
+  const lines = [`Imported ${r.report.library} into ${r.report.folder} (${r.report.files.length} file(s))`]
+  if (r.added_to_modules) lines.push(`Added ${r.added_to_modules} to the project's code folders`)
+  lines.push(r.used
+    ? 'The project uses it now: its pipelines are under Libraries, editable here.'
+    : 'The project does not use it yet (see below).')
+  return [...lines, ...r.warnings]
 }

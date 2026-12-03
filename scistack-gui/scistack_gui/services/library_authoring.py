@@ -111,10 +111,17 @@ def _project_root() -> Path:
 
 
 def library_folder(name: str, root: "Path | None" = None) -> Path:
-    """Where library *name* lives when this project authors it (O1)."""
-    from scifor.project.discovery import AUTHORED_LIBRARIES_DIR
+    """Where library *name* lives when this project authors it (O1): the
+    folder it was FOUND in (``libs/<name>/``, or one inside a ``modules``
+    folder: ``scifor.project.discovery.authored_library_dirs``), else where a
+    new one is written, ``libs/<name>/``."""
+    from scifor.project.discovery import AUTHORED_LIBRARIES_DIR, authored_library_dirs
 
-    return (root or _project_root()) / AUTHORED_LIBRARIES_DIR / name
+    root = root or _project_root()
+    for found, folder in authored_library_dirs(root):
+        if found == name:
+            return folder
+    return root / AUTHORED_LIBRARIES_DIR / name
 
 
 def suggest_name(pipeline_name: str) -> str:
@@ -228,7 +235,7 @@ def _is_project_file(path: "str | None", root: Path) -> bool:
     """A file of the project's OWN code: under the project folder, outside
     any installed location and outside the libraries it authors (those are
     libraries, ``libs/<name>/``)."""
-    from scifor.project.discovery import AUTHORED_LIBRARIES_DIR
+    from scifor.project.discovery import AUTHORED_LIBRARIES_DIR, authored_library_dirs
 
     if not path:
         return False
@@ -239,7 +246,11 @@ def _is_project_file(path: "str | None", root: Path) -> bool:
         rel = p.relative_to(root.resolve())
     except ValueError:
         return False
-    return not (rel.parts and rel.parts[0] == AUTHORED_LIBRARIES_DIR)
+    if rel.parts and rel.parts[0] == AUTHORED_LIBRARIES_DIR:
+        return False
+    # A library folder found inside the project (an Import into the project
+    # root, say) is a library too, never the project's own code.
+    return not any(p.is_relative_to(folder.resolve()) for _, folder in authored_library_dirs(root))
 
 
 def _rel(path: Path, root: Path) -> str:
@@ -1014,6 +1025,32 @@ def _run(db, plan: LibraryPlan) -> AuthoringReport:
     for w in report.warnings:
         logger.warning("[library_authoring] %s", w)
     return report
+
+
+def export_library(db, pipeline_id: str, name: str, out_path: "str | Path") -> dict:
+    """Export: write the canvas into the library folder (⇪ Share on a project
+    submodule, which also switches the project to the new library; a publish
+    on a pipeline of a library this project authors), then zip that folder
+    as a ``.scimodule`` (``scidb.project.library.pack``). So the file is
+    exactly what this project now uses. Refused share/publish -> nothing is
+    packed. ``{"report": AuthoringReport, "file": PackReport}``."""
+    import time
+
+    from scidb.project.library import pack
+
+    out_path = Path(out_path)
+    if not out_path.is_absolute():
+        raise AuthoringRefused(f"the library file path must be absolute, not {str(out_path)!r}")
+    started = time.monotonic()
+    report = share(db, pipeline_id, name)
+    shared = time.monotonic()
+    packed = pack(report.folder, out_path)
+    logger.info(
+        "[library-export] %s %s: %s took %.2fs, pack %.2fs -> %s (%d file(s), %d bytes)",
+        report.action, report.library, report.action, shared - started,
+        time.monotonic() - shared, packed.path, len(packed.files), packed.bytes,
+    )
+    return {"report": report.to_dict(), "file": packed.to_dict()}
 
 
 def share(db, pipeline_id: str, name: str) -> AuthoringReport:

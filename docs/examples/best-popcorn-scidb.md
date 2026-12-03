@@ -819,15 +819,15 @@ In the `best-popcorn` folder, with your environment active:
 scistack export
 ```
 
-This writes `popcorn.scistack` next to the database. It holds your scripts (`best_popcorn.py`, `popcorn_variables.py`, or the `.m` files), the run history, and the exact version of every package you have installed. It does **not** hold `popcorn_ratings.csv`, or your results unless you add `--data`. Send the file to your colleague.
+This writes `popcorn.sciproject` next to the database. It holds your scripts (`best_popcorn.py`, `popcorn_variables.py`, or the `.m` files), the run history, and the exact version of every package you have installed. It does **not** hold `popcorn_ratings.csv`, or your results unless you add `--data`. Send the file to your colleague.
 
 ### What your colleague does: import
 
 They create and activate a new environment, install SciStack and SciPy into it (`pip install scipy`), then:
 
 ```bash
-scistack bundle-info popcorn.scistack                 # what's inside: schema, files, environment
-scistack import popcorn.scistack --into ~/best-popcorn-store2 --trust
+scistack bundle-info popcorn.sciproject                 # what's inside: schema, files, environment
+scistack import popcorn.sciproject --into ~/best-popcorn-store2 --trust
 ```
 
 `--into` names a new folder; an import never writes into an existing project. `--trust` says they trust your code. It also installs, at your versions, whatever a project's `pyproject.toml` lists; this folder has none, which is why they install SciPy themselves. Your history comes along, kept read-only for `scistack verify` (below).

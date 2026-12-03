@@ -19,7 +19,7 @@ OWNER = REPO / "scifor" / "src" / "scifor" / "project"
 
 #: Files that read TOML which is not a project config or entities file.
 ALLOWED = {
-    "scidb/src/scidb/project/bundle.py": "bundle manifest: the config bytes a .scistack "
+    "scidb/src/scidb/project/bundle.py": "bundle manifest: the config bytes a .sciproject "
     "bundle carries, and a bundled package's pyproject dependencies",
     "scidb/src/scidb/project/library.py": "an installed library's packaged files "
     "(entities defaults, pyproject metadata) read as raw data",

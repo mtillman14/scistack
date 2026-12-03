@@ -48,8 +48,8 @@ export const GITHUB_ATTACHMENT_LIMIT_BYTES = 25 * 1024 * 1024
 
 /**
  * The bug report's project file name, from the export dialog's default
- * (`<database>.scistack`, owned by the backend's get_export_options) and the
- * attachable suffix (`.scistack.zip`): `<database>-bug-report.scistack.zip`.
+ * (`<database>.sciproject`, owned by the backend's get_export_options) and the
+ * attachable suffix (`.sciproject.zip`): `<database>-bug-report.sciproject.zip`.
  */
 export function bugReportFileName(defaultName: string, extension: string): string {
   const stem = defaultName.endsWith(extension) ? defaultName.slice(0, -extension.length) : defaultName

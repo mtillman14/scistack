@@ -32,7 +32,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+import time
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from scistacklog import Log
@@ -577,3 +578,270 @@ def _read_folder_declarations(pkg: Path) -> dict:
     out["schema_keys"] = parse_library_table(data)[0]
     out["derived_from"] = parse_derived_from(data)[0]
     return out
+
+
+# ---------------------------------------------------------------------------
+# The .scimodule file: one library FOLDER, zipped (Export / Import)
+# ---------------------------------------------------------------------------
+#
+# A .scimodule is the library folder itself -- ``pyproject.toml`` and
+# ``src/<lib>/`` byte for byte -- in the archive format scidb.project.archive
+# owns (manifest + per-file SHA-256), under the one section "library". Not a
+# wheel: a wheel has no pyproject.toml and no src/ layout, so unzipping one
+# does not give back a folder you can edit and share on. Import unzips it into
+# a folder the user picks; from then on it is an ordinary library folder
+# (scifor.project.discovery.is_library_folder), found where it lies.
+
+SCIMODULE_EXTENSION = ".scimodule"
+SCIMODULE_FORMAT = "scimodule"
+#: Bumped on any incompatible change; a mismatch is refused (beta: no migration).
+SCIMODULE_FORMAT_VERSION = 1
+_SCIMODULE_SECTION = "library"
+#: Written into an imported folder: where it came from, and each file's hash
+#: as imported (what "changed since import" compares against). Never packed:
+#: it describes THIS copy, not the library.
+ORIGIN_FILE = ".scimodule-origin.json"
+#: Build and editor leftovers that are not the library.
+_PACK_SKIP_DIRS = frozenset({
+    "dist", "build", "__pycache__", ".git", ".venv", "venv", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", ".ipynb_checkpoints", ".idea", ".vscode",
+})
+_PACK_SKIP_FILES = frozenset({ORIGIN_FILE, ".DS_Store", "Thumbs.db"})
+
+
+@dataclass
+class PackReport:
+    path: Path
+    library: str
+    version: str
+    files: list[str]
+    bytes: int
+    sha256: str
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["path"] = str(self.path)
+        return d
+
+
+@dataclass
+class UnpackReport:
+    folder: Path
+    library: str
+    version: str
+    files: list[str]
+    source: str
+    derived_from: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["folder"] = str(self.folder)
+        return d
+
+
+def library_folder_files(folder: "Path | str") -> "dict[str, bytes]":
+    """``{posix relpath: bytes}`` of what a library folder IS: everything
+    under it except build/editor leftovers and the origin file. THE file set
+    both packing and "changed since import" read, so they cannot disagree."""
+    folder = Path(folder)
+    out: dict[str, bytes] = {}
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder)
+        if any(part in _PACK_SKIP_DIRS or part.endswith(".egg-info") for part in rel.parts[:-1]):
+            continue
+        if not path.is_file() or path.name in _PACK_SKIP_FILES or path.suffix in (".pyc", ".pyo"):
+            continue
+        out[rel.as_posix()] = path.read_bytes()
+    return out
+
+
+def _check_library_files(files: "dict[str, bytes]", name: str, where: str) -> None:
+    from scifor.project.entities_file import DEFAULT_ENTITIES_FILENAME
+
+    missing = [rel for rel in ("pyproject.toml", f"src/{name}/{DEFAULT_ENTITIES_FILENAME}") if rel not in files]
+    if missing:
+        raise LibraryError(f"{where} is not a SciStack library folder: no {', '.join(missing)}")
+
+
+def pack(folder: "Path | str", out_path: "Path | str") -> PackReport:
+    """Zip library *folder* (``pyproject.toml`` + ``src/<name>/``) to
+    *out_path* as a ``.scimodule`` (the extension is appended when missing).
+    The folder is read as it is on disk: the caller writes the canvas into it
+    first (``library_authoring.export_library``)."""
+    import datetime
+
+    from scidb.project import archive
+
+    started = time.monotonic()
+    folder = Path(folder).resolve()
+    name = folder.name
+    out_path = Path(out_path)
+    if out_path.suffix != SCIMODULE_EXTENSION:
+        out_path = out_path.with_name(out_path.name + SCIMODULE_EXTENSION)
+    files = library_folder_files(folder)
+    _check_library_files(files, name, str(folder))
+    project = _read_pyproject(folder)
+    declarations = _read_folder_declarations(folder / "src" / name)
+    sections = {_SCIMODULE_SECTION: files}
+    manifest = {
+        "format": SCIMODULE_FORMAT,
+        "format_version": SCIMODULE_FORMAT_VERSION,
+        "library": name,
+        "version": str(project.get("version") or ""),
+        "derived_from": declarations["derived_from"],
+        "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "scistack_version": _scistack_version(),
+        "sections": archive.section_hashes(sections),
+    }
+    archive.write_archive(out_path, manifest, sections)
+    data = out_path.read_bytes()
+    report = PackReport(
+        path=out_path, library=name, version=manifest["version"], files=sorted(files),
+        bytes=len(data), sha256=archive.sha256(data),
+    )
+    Log.info(
+        f"[library-export] packed {folder} -> {out_path}: {len(files)} file(s), "
+        f"{report.bytes} bytes, sha256 {report.sha256[:12]}, version {report.version or '-'}, "
+        f"in {time.monotonic() - started:.2f}s"
+    )
+    return report
+
+
+def _scistack_version() -> str:
+    try:
+        from scidb import __version__
+
+        return str(__version__)
+    except Exception:  # pragma: no cover
+        return ""
+
+
+def read_scimodule(path: "Path | str") -> "tuple[dict, dict[str, bytes]]":
+    """Open and check a ``.scimodule``: the archive checks
+    (``scidb.project.archive``), then that it holds one library folder.
+    Returns ``(manifest, {relpath: bytes})``."""
+    from scidb.project import archive
+    from scidb.project.init import validate_project_name
+
+    path = Path(path)
+    manifest, sections = archive.read_archive(
+        path, format_version=SCIMODULE_FORMAT_VERSION, what="SciStack library file",
+        error=LibraryError,
+    )
+    if manifest.get("format") != SCIMODULE_FORMAT or set(sections) != {_SCIMODULE_SECTION}:
+        raise LibraryError(f"{path} is not a SciStack library file (format {manifest.get('format')!r})")
+    name = str(manifest.get("library") or "")
+    try:
+        validate_project_name(name)
+    except ValueError as e:
+        raise LibraryError(f"{path}: library name {name!r} is not valid: {e}") from e
+    files = sections[_SCIMODULE_SECTION]
+    _check_library_files(files, name, str(path))
+    return manifest, files
+
+
+def describe_scimodule(path: "Path | str", into_dir: "Path | str") -> dict:
+    """What importing *path* into *into_dir* would do, without writing:
+    ``{"library", "version", "derived_from", "files", "target", "exists",
+    "problem"}``. ``problem`` is the refusal :func:`unpack` would raise."""
+    manifest, files = read_scimodule(path)
+    target = Path(into_dir).resolve() / manifest["library"]
+    problem = _target_problem(target) if target.exists() else None
+    return {
+        "library": manifest["library"],
+        "version": manifest.get("version") or "",
+        "derived_from": list(manifest.get("derived_from") or []),
+        "exported_at": manifest.get("exported_at") or "",
+        "files": len(files),
+        "target": str(target),
+        "exists": target.exists(),
+        "problem": problem,
+    }
+
+
+def _target_problem(target: Path) -> str:
+    changes = changed_since_import(target)
+    if changes is None:
+        state = "it was not imported from a library file"
+    elif changes:
+        state = f"it was changed since it was imported ({len(changes)} file(s): {', '.join(changes[:3])})"
+    else:
+        state = "unchanged since it was imported"
+    return (
+        f"{target} already exists ({state}). Nothing was written. Move or rename that "
+        "folder first, or import into another folder that no project you use can also see."
+    )
+
+
+def unpack(path: "Path | str", into_dir: "Path | str") -> UnpackReport:
+    """Write the library in ``.scimodule`` *path* to ``<into_dir>/<name>/``,
+    byte for byte, plus :data:`ORIGIN_FILE`. Refuses (nothing written) when
+    that folder already exists: an import never replaces a library. Runs
+    none of the library's code."""
+    import datetime
+
+    from scidb.project import archive
+
+    started = time.monotonic()
+    path = Path(path)
+    manifest, files = read_scimodule(path)
+    name = manifest["library"]
+    target = Path(into_dir).resolve() / name
+    if target.exists():
+        raise LibraryError(_target_problem(target))
+    tmp = target.with_name(f".{name}.importing")
+    if tmp.exists():
+        import shutil
+
+        shutil.rmtree(tmp)
+    for rel, data in files.items():
+        out = tmp / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+    origin = {
+        "library": name,
+        "version": manifest.get("version") or "",
+        "derived_from": list(manifest.get("derived_from") or []),
+        "file": path.name,
+        "archive_sha256": archive.sha256(path.read_bytes()),
+        "exported_at": manifest.get("exported_at") or "",
+        "imported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "files": {rel: archive.sha256(data) for rel, data in sorted(files.items())},
+    }
+    (tmp / ORIGIN_FILE).write_text(json.dumps(origin, indent=2, sort_keys=True), "utf-8")
+    tmp.replace(target)
+    Log.info(
+        f"[library-import] unpacked {path} -> {target}: {len(files)} file(s), version "
+        f"{origin['version'] or '-'}, archive sha256 {origin['archive_sha256'][:12]}, "
+        f"in {time.monotonic() - started:.2f}s"
+    )
+    return UnpackReport(
+        folder=target, library=name, version=origin["version"], files=sorted(files),
+        source=str(path), derived_from=origin["derived_from"],
+    )
+
+
+def read_origin(folder: "Path | str") -> "dict | None":
+    """The :data:`ORIGIN_FILE` of an imported library folder, or ``None``."""
+    path = Path(folder) / ORIGIN_FILE
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError) as e:
+        Log.warn(f"[library-import] unreadable {path}: {e}")
+        return None
+
+
+def changed_since_import(folder: "Path | str") -> "list[str] | None":
+    """The files of imported library *folder* that differ from what was
+    imported (changed, added or removed), sorted; ``[]`` when none; ``None``
+    when the folder was not imported from a ``.scimodule``."""
+    from scidb.project import archive
+
+    origin = read_origin(folder)
+    if origin is None:
+        return None
+    imported = origin.get("files") or {}
+    now = {rel: archive.sha256(data) for rel, data in library_folder_files(folder).items()}
+    return sorted(rel for rel in set(imported) | set(now) if imported.get(rel) != now.get(rel))

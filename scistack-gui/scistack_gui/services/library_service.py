@@ -27,6 +27,7 @@ REPORTED and left as it is (never deleted; the user can hide it).
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -183,14 +184,19 @@ def list_libraries(db) -> list[dict]:
     and anything wrong with it. ``[{"library", "schema_keys", "matlab",
     "authored", "derived_from", "pipelines": [{"name", "pipeline_id",
     "seeded"}], "errors"}]``."""
-    from scidb.project.library import read_library
+    from scidb.project.library import changed_since_import, read_library, read_origin
+    from scifor.project.discovery import authored_library_dirs, library_dir_conflicts
     from scifor.project.names import authored_libraries, library_packages
+    from scifor.project.root import project_root
 
     from scistack_gui.stores import pipeline_store as ps
 
+    root = project_root()
     authored = authored_libraries()
+    folders = dict(authored_library_dirs(root))
+    conflicts = library_dir_conflicts(root)
     out = []
-    for lib in sorted(library_packages()):
+    for lib in sorted(set(library_packages()) - set(conflicts)):
         info = read_library(lib)
         pipelines = []
         for lp in info.pipelines:
@@ -202,6 +208,8 @@ def list_libraries(db) -> list[dict]:
                     "seeded": ps.library_owner(db, root) is not None,
                 }
             )
+        folder = folders.get(lib)
+        origin = read_origin(folder) if folder is not None else None
         out.append(
             {
                 "library": lib,
@@ -211,14 +219,131 @@ def list_libraries(db) -> list[dict]:
                 "derived_from": info.derived_from,
                 "pipelines": pipelines,
                 "errors": info.errors,
+                #: Where a library FOLDER of this project is (None: installed).
+                "folder": str(folder) if folder is not None else None,
+                #: Imported from a .scimodule: its file, version, and the
+                #: files changed since (None: not imported).
+                "origin": None if origin is None else {
+                    "file": origin.get("file"),
+                    "version": origin.get("version"),
+                    "imported_at": origin.get("imported_at"),
+                    "changed": changed_since_import(folder) or [],
+                },
             }
         )
+    for lib, places in sorted(conflicts.items()):
+        out.append({
+            "library": lib, "schema_keys": None, "matlab": False, "authored": False,
+            "derived_from": [], "pipelines": [], "folder": None, "origin": None,
+            "errors": [
+                f"{lib} is in {len(places)} folders: " + ", ".join(str(p) for p in places)
+                + ". Neither is used until one is moved or deleted."
+            ],
+        })
     logger.info(
         "[library_service] list_libraries: %d librar(ies), %d pipeline(s)",
         len(out),
         sum(len(x["pipelines"]) for x in out),
     )
     return out
+
+
+def describe_library_file(path: str, into_dir: str) -> dict:
+    """What Import would do with ``.scimodule`` *path* into folder
+    *into_dir*, before anything is written (the GUI's confirm step):
+    ``scidb.project.library.describe_scimodule`` plus ``in_scope``, whether
+    this project would find it there without adding *into_dir* to
+    ``modules``."""
+    from scidb.project.library import describe_scimodule
+    from scifor.project.discovery import library_parent_in_scope
+    from scifor.project.root import project_root
+
+    _absolute(path, "library file")
+    _absolute(into_dir, "folder")
+    info = describe_scimodule(path, into_dir)
+    info["in_scope"] = library_parent_in_scope(project_root(), Path(into_dir))
+    logger.info("[library-import] describe %s into %s: %s", path, into_dir, info)
+    return info
+
+
+def _absolute(raw: str, what: str) -> Path:
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError(f"the {what} must be an absolute path, not {raw!r}")
+    return path
+
+
+def import_library_file(db, path: str, into_dir: str, add_to_modules: bool = False) -> dict:
+    """Import: unzip ``.scimodule`` *path* into ``<into_dir>/<name>/``
+    (``scidb.project.library.unpack``; refuses an existing folder), add
+    *into_dir* to ``modules`` when asked and needed, then reload, so the
+    project finds the library by its folder like any other
+    (``scifor.project.discovery.authored_library_dirs``). The unzip runs no
+    code; the reload imports the library (the GUI asks for trust first)."""
+    import time
+
+    from scidb.project.library import unpack
+    from scifor.project import names as project_names
+    from scifor.project.discovery import (
+        authored_library_dirs,
+        ensure_authored_libraries_importable,
+        library_dir_conflicts,
+        library_parent_in_scope,
+    )
+    from scifor.project.root import project_root
+
+    from scistack_gui.project.config import add_path
+    from scistack_gui.runtime.db import get_db_path
+    from scistack_gui.services.registry_reload_service import reload_registries_from_disk
+
+    started = time.monotonic()
+    into = _absolute(into_dir, "folder")
+    _absolute(path, "library file")
+    root = project_root()
+    report = unpack(path, into)
+    unpacked = time.monotonic()
+    warnings: list[str] = []
+    added_to_modules = None
+    if not library_parent_in_scope(root, into):
+        if add_to_modules:
+            add_path(get_db_path(), into)
+            added_to_modules = str(into)
+            logger.info("[library-import] added %s to modules", into)
+        else:
+            warnings.append(
+                f"{into} is not one of this project's code folders, so the project does not "
+                f"use {report.library}. Add that folder to the project's code folders to use it."
+            )
+    project_names.clear_cache()
+    ensure_authored_libraries_importable(root)
+    reload_registries_from_disk(get_db_path())
+    sync = sync_libraries(db)
+    # Used = THIS folder is the one the project finds under that name (a
+    # same-named library elsewhere would not make the import used).
+    used = dict(authored_library_dirs(root)).get(report.library) == report.folder
+    conflict = library_dir_conflicts(root).get(report.library)
+    if conflict:
+        warnings.append(
+            f"{report.library} is now in {len(conflict)} folders: "
+            + ", ".join(str(p) for p in conflict) + ". Neither is used until one is moved or deleted."
+        )
+    logger.info(
+        "[library-import] %s -> %s: used=%s, added_to_modules=%s, unpack %.2fs, reload+sync "
+        "%.2fs, %d warning(s)",
+        path, report.folder, used, added_to_modules, unpacked - started,
+        time.monotonic() - unpacked, len(warnings),
+    )
+    for w in warnings:
+        logger.warning("[library-import] %s", w)
+    return {
+        "ok": True,
+        "report": report.to_dict(),
+        "used": used,
+        "added_to_modules": added_to_modules,
+        "warnings": warnings,
+        "sync": sync,
+        "libraries": list_libraries(db),
+    }
 
 
 def suggest_key_map(db, pipeline_id: str) -> dict:

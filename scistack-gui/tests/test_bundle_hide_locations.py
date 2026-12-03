@@ -47,7 +47,7 @@ def raw_on_canvas(client, pinned_root):  # noqa: F811
 
 
 def _export(client, root, *, hide, data=False, name="out"):
-    out = root / f"{name}.scistack"
+    out = root / f"{name}.sciproject"
     r = client.post("/api/bundles/export", json={
         "out_path": str(out),
         "options": {"hide_path_locations": hide, "include_data": data},

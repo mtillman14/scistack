@@ -9,7 +9,7 @@ global regardless of how a pipeline got onto a canvas.
 ## The three sizes
 
 ```
-Project            .scistack bundle (scidb/project/bundle.py; GUI ⇩ export project)
+Project            .sciproject bundle (scidb/project/bundle.py; GUI ⇧ export project)
 └── Hypothesis     a pipeline tagged in _hypotheses (a tab)
     └── Submodule  a pipeline placed via _pipeline_uses (child_pipeline_id)
 ```
@@ -24,17 +24,18 @@ decides tab vs Submodules list. Sharing one moves the same document shape.
 | Place a submodule twice (drag from Submodules) | two `_pipeline_uses` rows, same `child_pipeline_id`; one set of port connections (`submodule-ports.md`), `binding` per placement | yes, one pipeline | `add_pipeline_use` |
 | ⎘ Duplicate (submodule node) | its OWN nodes copied with fresh ids; nested placements keep the same `child_pipeline_id` (fresh use_id, binding copied); THIS placement then points at the copy, same use id and connections | own steps no; nested submodules still shared | `scope_service.duplicate_placement` |
 | ⎘ on a hypothesis tab | `duplicate_pipeline` + `tag_as_hypothesis` | same as above | `duplicate_hypothesis` |
-| ⇩ / ⇧ import `.json` | closure document; `pipeline_id` preserved | no: snapshot | `portability_service` |
+| ⇧ / ⇩ import `.json` | closure document; `pipeline_id` preserved | no: snapshot | `portability_service` |
 | Import, id known locally, identical content (recursive `canvas_snapshot.signature`) | local pipeline REUSED (unhidden) | n/a | `_resolve_pipeline` |
 | Import, id known locally, content differs | FORK: fresh id, "(imported)" name suffix; local untouched | no | `_resolve_pipeline` |
 | Import, globals (Parameter/PathInput/Sweep) by name | local REUSED; missing PathInput/Sweep materialised into source | n/a | `portability_service` |
-| Import `.scistack` | always a NEW project, code copied into `src/<pkg>/` | no | `scidb.project.bundle.import_project` |
+| Import `.sciproject` | always a NEW project, code copied into `src/<pkg>/` | no | `scidb.project.bundle.import_project` |
 | Library pipeline (🔒, installed) | seeded with ids from existing `_library_pipelines` rows, else DERIVED (`local_pipeline_ids`, O11); re-synced when the document's `definition_hash` changes; project placements + bindings untouched | yes, follows installed version | `library_service.sync_libraries` |
-| Library pipeline (✏, AUTHORED: `libs/<name>/`, `scifor.project.names.authored_libraries`) | the canvas is the working copy; NEVER re-synced from its files (O12); editable (`library_lock` skips it) | no: the files are output, written by ⇪ publish | `library_authoring.share` (publish) |
+| Library pipeline (✏, a library FOLDER: `libs/<name>/` or one in/directly inside a `modules` folder, `scifor.project.discovery.authored_library_dirs`) | the canvas is the working copy; NEVER re-synced from its files (O12); editable (`library_lock` skips it) | the FOLDER is shared by every project that sees it (an edit through one is what the others run next, code-hash staleness marks their steps); the canvas is per project, written to the folder by ⇧ Export | `library_authoring.export_library` (share/publish + pack) |
 | Edit inside a library pipeline | refused (`LibraryPipelineReadOnly`) during a user edit only | — | `library_lock` |
-| ⇪ Share a submodule | library written to `libs/<name>/`; project lists it; its pipelines OWNED by it with the SAME ids; canvas relabelled `fn` -> `name.fn`; results carried (`scidb.rename_functions`) where the code hash is unchanged | the project now uses its own library | `library_authoring.share` |
+| ⇧ Export a submodule (formerly ⇪ Share) | library written to `libs/<name>/`; project lists it; its pipelines OWNED by it with the SAME ids; canvas relabelled `fn` -> `name.fn`; results carried (`scidb.rename_functions`) where the code hash is unchanged | the project now uses its own library | `library_authoring.share` |
 | ✎ Make my own copy | NEW name: library written to `libs/<new>/` (same layout, `derived_from`), old unlisted, ALL placements re-owned (same ids), labels `old.fn` -> `new.fn`, results carried | unlinked, all-or-nothing per library | `library_authoring.copy` |
-| × remove library | unlisted from `packages`; pipelines stay as they are; stays installed | unlinked | `config.remove_package` |
+| × remove library | unlisted from `packages`; pipelines stay as they are; stays installed. REFUSED for a library folder (found by folder, not list: move the folder) | unlinked | `config.remove_package`, `api/libraries._remove_library` |
+| Import a `.scimodule` | unzipped byte for byte into `<dir>/<name>/` + `.scimodule-origin.json`; never over an existing folder; `<dir>` added to `modules` if needed | no link to the sender (a copy); linked between the recipient's projects that see `<dir>` | `scidb.project.library.unpack`, `library_service.import_library_file` |
 | Library drops a pipeline in a new version | reported as orphaned, left in place | no longer updates | `sync_libraries` |
 
 ## What a `.json` file does NOT carry

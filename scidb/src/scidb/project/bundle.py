@@ -1,5 +1,5 @@
 """
-The ``.scistack`` bundle: exporting and importing a whole project.
+The ``.sciproject`` bundle: exporting and importing a whole project.
 
 Plan ``.claude/plan-portability.md`` Stage 4; design
 ``docs/claude/portability.md``. A bundle is an ordinary zip with a different
@@ -33,7 +33,6 @@ provider imports.
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import re
@@ -45,13 +44,14 @@ from typing import Any, Callable, Protocol
 
 from scistacklog import Log
 
+from scidb.project import archive
 from scidb.store import tables as table_registry
 
 #: Bumped on any incompatible change; a mismatch is refused (beta: no migration).
 FORMAT_VERSION = 1
 
-EXTENSION = ".scistack"
-MANIFEST = "manifest.json"
+EXTENSION = ".sciproject"
+MANIFEST = archive.MANIFEST
 CONFIG_SECTION = "config"
 ENV_SECTION = "env"
 ENV_FILE = "environment.json"
@@ -347,10 +347,6 @@ class ImportReport:
         }, default=str))
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _scistack_version() -> str:
     from scidb import __version__
 
@@ -537,14 +533,6 @@ def _canonical_dist(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _check_safe(bundle_path: Path, rel: str) -> None:
-    """Refuse a member path that would land outside the target folder
-    (absolute, a drive, or a ``..`` part): bundle paths become files on disk."""
-    parts = rel.replace("\\", "/").split("/")
-    if rel.startswith(("/", "\\")) or (len(rel) > 1 and rel[1] == ":") or ".." in parts:
-        raise BundleError(f"{bundle_path}: unsafe path in bundle: {rel!r}")
-
-
 def check_environment(root: Path, env: dict) -> dict:
     """Compare the project's DECLARED dependencies (its ``pyproject.toml``)
     with what is installed here, using the versions the exporter ran.
@@ -658,7 +646,7 @@ def export_project(
     report: "ExportReport | None" = None,
 ) -> Path:
     """Write the project at *root* (whose database *db* the caller opened) to
-    *out_path* (``.scistack`` appended when missing). Returns the path; *report*,
+    *out_path* (``.sciproject`` appended when missing). Returns the path; *report*,
     when given, is filled with what else the export did.
 
     With ``options.hide_path_locations`` the PathInput folders are removed
@@ -741,10 +729,7 @@ def export_project(
         #: Of those, the rows naming the exporter's values (_value_free): what
         #: an import onto other data (value_rules=False) leaves out.
         "value_rule_rows": _value_rule_rows(db._duck, list(db.dataset_schema_keys)),
-        "sections": {
-            name: {"files": {rel: _sha256(data) for rel, data in sorted(files.items())}}
-            for name, files in sections.items()
-        },
+        "sections": archive.section_hashes(sections),
     }
 
     if redaction is not None:
@@ -770,14 +755,7 @@ def export_project(
                     "for folder names"
                 )
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_name(out_path.name + ".tmp")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(MANIFEST, json.dumps(manifest, indent=2, sort_keys=True))
-        for name, files in sections.items():
-            for rel, data in sorted(files.items()):
-                zf.writestr(f"{name}/{rel}", data)
-    tmp.replace(out_path)
+    archive.write_archive(out_path, manifest, sections)
     Log.info(
         f"[bundle] wrote {out_path}: sections {sorted(sections)}, "
         f"{sum(len(f) for f in sections.values())} file(s)"
@@ -788,7 +766,7 @@ def export_project(
 
 
 #: What :func:`zip_for_attachment` writes. GitHub (and most issue trackers and
-#: mail filters) refuse an unknown extension such as ``.scistack`` but take a
+#: mail filters) refuse an unknown extension such as ``.sciproject`` but take a
 #: ``.zip``.
 ATTACHMENT_EXTENSION = EXTENSION + ".zip"
 
@@ -796,7 +774,7 @@ ATTACHMENT_EXTENSION = EXTENSION + ".zip"
 def zip_for_attachment(bundle_path: "Path | str", out_path: "Path | str") -> Path:
     """Wrap the bundle at *bundle_path* in a plain ``.zip`` at *out_path*
     (``.zip`` appended when missing), holding the bundle as its one member.
-    Unzipping it gives back the ``.scistack`` byte for byte, so the receiver
+    Unzipping it gives back the ``.sciproject`` byte for byte, so the receiver
     imports it as usual -- nothing on the import side knows about this.
 
     The member is STORED: a bundle is already deflated."""
@@ -823,42 +801,12 @@ def zip_for_attachment(bundle_path: "Path | str", out_path: "Path | str") -> Pat
 
 def read_bundle(path: "Path | str") -> Bundle:
     """Open and check a bundle: format version, every listed file present
-    with the hash the manifest recorded, nothing unlisted."""
+    with the hash the manifest recorded, nothing unlisted
+    (``scidb.project.archive``, the one owner of those checks)."""
     path = Path(path)
-    try:
-        zf = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, FileNotFoundError) as e:
-        raise BundleError(f"{path} is not a SciStack bundle: {e}") from e
-    with zf:
-        names = set(zf.namelist())
-        if MANIFEST not in names:
-            raise BundleError(f"{path} has no {MANIFEST}")
-        manifest = json.loads(zf.read(MANIFEST))
-        version = manifest.get("format_version")
-        if version != FORMAT_VERSION:
-            raise BundleError(
-                f"{path} is bundle format {version!r}; this SciStack reads format "
-                f"{FORMAT_VERSION}. Re-export it with an up-to-date SciStack."
-            )
-        sections: dict[str, dict[str, bytes]] = {}
-        listed = {MANIFEST}
-        for name, info in (manifest.get("sections") or {}).items():
-            files: dict[str, bytes] = {}
-            _check_safe(path, name)
-            for rel, digest in (info.get("files") or {}).items():
-                _check_safe(path, rel)
-                member = f"{name}/{rel}"
-                listed.add(member)
-                if member not in names:
-                    raise BundleError(f"{path}: {member} is listed but missing")
-                data = zf.read(member)
-                if _sha256(data) != digest:
-                    raise BundleError(f"{path}: {member} does not match its recorded hash")
-                files[rel] = data
-            sections[name] = files
-        unlisted = sorted(n for n in names - listed if not n.endswith("/"))
-        if unlisted:
-            raise BundleError(f"{path}: files not in the manifest: {unlisted[:5]}")
+    manifest, sections = archive.read_archive(
+        path, format_version=FORMAT_VERSION, what="SciStack bundle", error=BundleError
+    )
     Log.info(f"[bundle] read {path}: sections {sorted(sections)}")
     return Bundle(manifest=manifest, sections=sections)
 

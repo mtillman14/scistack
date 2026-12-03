@@ -80,7 +80,7 @@ below); that's enough, and doesn't justify a separate file.
 
 ## Bundle
 
-A `.scistack` file. It is an ordinary zip with a different extension.
+A `.sciproject` file. It is an ordinary zip with a different extension.
 
 ```
 manifest.json   format_version, scistack version, export options used,
@@ -231,13 +231,19 @@ restructure code by hand.
 
 | | How | When | Names |
 |---|---|---|---|
-| **Copy** | Source written into the project: a whole-project bundle into `src/<pkg>/`; a library submodule the user chose to edit into `src/<pkg>/<lib>/` | Importing a `.scistack` (handoff, reuse on new data): always a copy. "Make my own copy" on a library submodule. | The project's own top-level code is bare; a copied subpackage's functions are qualified by it (`preprocessing.filter_emg`), so two copies' `filter` cannot clash. |
+| **Copy** | Source written into the project: a whole-project bundle into `src/<pkg>/`; a library submodule the user chose to edit into `src/<pkg>/<lib>/` | Importing a `.sciproject` (handoff, reuse on new data): always a copy. "Make my own copy" on a library submodule. | The project's own top-level code is bare; a copied subpackage's functions are qualified by it (`preprocessing.filter_emg`), so two copies' `filter` cannot clash. |
 | **Use** | An installed library; its submodule is placed read-only | Placing a library submodule (the default) | Functions qualified by the library (`preprocessing.filter_emg`), like library functions (`pandas.read_csv`, `library-function-name-identity.md`). |
 
 Nobody is asked "dependency or copy?" in the abstract: they get **use** by
 default and **copy** when they try to change something.
 
 ### "Share as library" (portability Stage 10)
+
+> **Superseded in the GUI 2026-12-02** (`D-2026-12-02`): ⇪ Share became
+> **⇧ Export**, which shares (or publishes) and then writes a `.scimodule`;
+> **Import** unzips one into a folder, and a library folder is found where it
+> lies (`libs/`, or in/directly inside a `modules` folder). See
+> `.claude/plan-library-file-sharing.md`.
 
 On a submodule tab: generate a package from it — the functions it uses,
 their declarations, and the submodule itself as a source-defined pipeline
@@ -275,7 +281,7 @@ Status as of 2026-10-08.
 | # | Step | Status | Notes |
 |---|---|---|---|
 | E0 | Open the project without the GUI | ✅ | `headless.open_for_export`: bootstrap WITH discovery (the canvas needs the registry; the code is the exporter's own) (Stage 3). |
-| E1 | GUI button + CLI command | ✅ | `scistack export` and the GUI's ⇩ export project button, both through `headless.export_open_project`; options from `bundle_cli.export_choices` (Stage 8). Single pipeline: the GUI's JSON export. |
+| E1 | GUI button + CLI command | ✅ | `scistack export` and the GUI's ⇧ export project button, both through `headless.export_open_project`; options from `bundle_cli.export_choices` (Stage 8). Single pipeline: the GUI's JSON export. |
 | E2 | Pre-export checks | ❌ | Nothing running; disconnected edges settled at export time (`gui-export-to-plain-python.md`). |
 | E3 | One list of what is exported | ✅ | Every GUI table classified canvas / global / history in its owner's `PORTABILITY`; guard `test_every_gui_table_is_classified` (Stage 2). |
 | E4 | Nodes, edges, sub-pipelines, hidden ports, hypothesis | ✅ | `services/canvas_snapshot.capture`, shared with duplicate/paste (Stage 2). |
@@ -290,7 +296,7 @@ Status as of 2026-10-08.
 | E13 | Run history | ✅ | `history` section (default on): provenance tables + `_schema` + dataset intent (exclusions, schema key types; `scidb.store.tables` `BUNDLE_INTENT`), variant pins, tombstones, via `scidb.project.table_copy` (DDL + Parquet) (Stage 7). |
 | E14 | Derived variable data | ✅ | `data` section (opt-in, requires history): every variable table with its DDL and view, `_record_save`, variable metadata (Stage 7). |
 | E15 | Subset of locations | ❌ | Stage 9b: `ExportOptions.locations` (a `LocationFilter`), owner `scidb.subset`. Anonymizing was DROPPED (user, 2026-10-08): subject codes are normally pseudonyms already, real identifiers belong upstream of the raw files, data content would not be covered, and pseudonyms would defeat `verify`. |
-| E16 | Manifest, format version, `.scistack` archive | ✅ | `scidb/project/bundle.py`: manifest with per-file SHA-256, plain zip, `ExportOptions` as the one owner of defaults (Stage 4). |
+| E16 | Manifest, format version, `.sciproject` archive | ✅ | `scidb/project/bundle.py`: manifest with per-file SHA-256, plain zip, `ExportOptions` as the one owner of defaults (Stage 4). |
 | E17 | Plain-script export | ✅ | `code_export_service.py`. |
 | E18 | Hide PathInput locations | ✅ (pytest unrun, GUI unchecked) | `ExportOptions.hide_path_locations`, `scidb/project/path_redaction.py`; see "Hiding PathInput locations". |
 

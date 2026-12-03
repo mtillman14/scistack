@@ -8,7 +8,7 @@ live history with the exporter's.
 
 **The exporter's side** is either the imported run history kept as files in
 ``.scistack/imported/run-history/`` (an import without data, or into another
-schema; ``scidb.project.imported``), a run-history folder, or a ``.scistack``
+schema; ``scidb.project.imported``), a run-history folder, or a ``.sciproject``
 bundle file (``against=``). It is loaded from its Parquet
 files into a separate in-memory DuckDB, never into the live database.
 

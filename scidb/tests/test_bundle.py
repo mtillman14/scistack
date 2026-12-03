@@ -1,4 +1,4 @@
-"""scidb.project.bundle: the .scistack format, with a fake section provider.
+"""scidb.project.bundle: the .sciproject format, with a fake section provider.
 
 The format's own promises: one owner of the export defaults, a manifest that
 lists exactly what is in the zip with hashes, a reader that refuses a
@@ -75,7 +75,7 @@ class TestOptions:
 class TestExport:
     def test_writes_a_zip_with_manifest_config_and_sections(self, project, tmp_path):
         out = _export(project, tmp_path, providers=[FakeSection()])
-        assert out.suffix == ".scistack"
+        assert out.suffix == ".sciproject"
         with zipfile.ZipFile(out) as zf:
             names = set(zf.namelist())
             manifest = json.loads(zf.read("manifest.json"))
@@ -168,16 +168,16 @@ class TestExport:
         report_db(report).close()
 
     def test_zip_for_attachment_unzips_to_the_same_bundle(self, project, tmp_path):
-        """Issue #20: GitHub refuses .scistack; the .zip it takes gives back
+        """Issue #20: GitHub refuses .sciproject; the .zip it takes gives back
         the bundle byte for byte, and that bundle still reads."""
         out = _export(project, tmp_path, providers=[FakeSection()])
-        wrapped = bundle.zip_for_attachment(out, tmp_path / "attach" / "gait.scistack")
+        wrapped = bundle.zip_for_attachment(out, tmp_path / "attach" / "gait.sciproject")
         assert wrapped.name == "gait" + bundle.ATTACHMENT_EXTENSION
         with zipfile.ZipFile(wrapped) as zf:
-            assert zf.namelist() == ["gait.scistack"]
-            inner = zf.read("gait.scistack")
+            assert zf.namelist() == ["gait.sciproject"]
+            inner = zf.read("gait.sciproject")
         assert inner == out.read_bytes()
-        unpacked = tmp_path / "unpacked" / "gait.scistack"
+        unpacked = tmp_path / "unpacked" / "gait.sciproject"
         unpacked.parent.mkdir()
         unpacked.write_bytes(inner)
         assert read_bundle(unpacked).manifest["project"]["package"] == "gait"
@@ -248,7 +248,7 @@ class TestRead:
             read_bundle(out)
 
     def test_not_a_zip(self, tmp_path):
-        bad = tmp_path / "x.scistack"
+        bad = tmp_path / "x.sciproject"
         bad.write_text("nope")
         with pytest.raises(BundleError, match="not a SciStack bundle"):
             read_bundle(bad)

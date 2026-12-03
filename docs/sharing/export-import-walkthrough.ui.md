@@ -1,7 +1,7 @@
 # Export & Import Walkthrough
 
 <!-- GUI variant of sharing/export-import-walkthrough.md. Ground truth:
-     scistack-gui ProjectExportButton.tsx (⇩ export project; History / Data /
+     scistack-gui ProjectExportButton.tsx (⇧ export project; History / Data /
      Wheelhouse from bundle_cli.export_choices, defaults from ExportOptions),
      extension/src/bundleImport.ts (folder, schema keys, "Which of your keys
      is …", PathInput Choose my folder / Keep the exporter's folder / Decide
@@ -33,21 +33,21 @@ The assistant coach wants to look through the results on their own laptop: the f
 
 ### What you do
 
-1. Click **⇩ export project** at the right end of the hypothesis tab strip.
+1. Click **⇧ export project** at the right end of the hypothesis tab strip.
 2. Tick **History** and **Data**. Leave **Wheelhouse** off: it's only for [libraries](libraries.md).
-3. Click **Export…** and save `best_player.scistack`. Send it to the coach.
+3. Click **Export…** and save `best_player.sciproject`. Send it to the coach.
 
 `data/game_stats.csv` is **not** in the file: raw data never travels. The coach doesn't need it, because they won't re-run `read_csv`.
 
 /// info | 📷 Screenshot
-**Show:** the **Export project** popover open under **⇩ export project**, with **History** and **Data** ticked and **Wheelhouse** unticked. Save as `docs/images/sharing__export-import-walkthrough/export_popover_history_data.png`.
+**Show:** the **Export project** popover open under **⇧ export project**, with **History** and **Data** ticked and **Wheelhouse** unticked. Save as `docs/images/sharing__export-import-walkthrough/export_popover_history_data.png`.
 ///
 
 ### What the assistant coach does
 
 They need VS Code, the SciStack extension and a virtual environment with SciStack installed ([New to Coding?](../getting-started/new-to-coding.md) steps 4 and 7). Then:
 
-1. Open the Command Palette (**View → Command Palette…**), run **SciStack: Import Project Bundle…** and pick `best_player.scistack`.
+1. Open the Command Palette (**View → Command Palette…**), run **SciStack: Import Project Bundle…** and pick `best_player.sciproject`.
 2. **Where should the new project go?** Pick a parent folder and accept the folder name. An import always creates a new folder.
 3. **Your schema keys.** Keep the suggested `player, game`.
 4. **PathInput "game_stats_csv": data/game_stats.csv.** Choose **Decide later**. They won't re-run the import step, so it doesn't matter where the CSV is.
@@ -72,8 +72,8 @@ The league wants an independent check before the awards are announced. The stati
 
 ### What you do
 
-1. Click **⇩ export project**, tick **History** only, and click **Export…**.
-2. Send them `best_player.scistack` **and** `data/game_stats.csv`. The CSV has to be sent separately.
+1. Click **⇧ export project**, tick **History** only, and click **Export…**.
+2. Send them `best_player.sciproject` **and** `data/game_stats.csv`. The CSV has to be sent separately.
 
 ### What the statistician does
 

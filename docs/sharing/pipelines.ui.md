@@ -1,8 +1,8 @@
 # Share a Hypothesis or Submodule
 
-<!-- Ground truth: scistack-gui HypothesisTabs.tsx (⎘ duplicate, ⇩ export,
-     </> script, ⇧ import + its report alert), DAG/PipelineNode.tsx
-     (⎘ Duplicate, ⇩, </>), services/portability_service.py (closure export,
+<!-- Ground truth: scistack-gui HypothesisTabs.tsx (⎘ duplicate, ⇧ export,
+     </> script, ⇩ import + its report alert), DAG/PipelineNode.tsx
+     (⎘ Duplicate, ⇧, </>), services/portability_service.py (closure export,
      reuse identical / fork "(imported)" by pipeline_id, globals reused by
      name, missing PathInput/Sweep materialised, hides not applied, no
      code/data/history), scope_service.duplicate_pipeline,
@@ -16,25 +16,25 @@ A hypothesis or submodule file holds the canvas: which steps, how they're connec
 
 ## Export a hypothesis
 
-Hover over the hypothesis tab and click **⇩**. The file is saved with the hypothesis's name, and a message says where.
+Hover over the hypothesis tab and click **⇧**. The file is saved with the hypothesis's name, and a message says where.
 
 The file carries the tab's research question and hypothesis statement too, so it arrives as a hypothesis tab.
 
 /// info | 📷 Screenshot
-**Show:** a hypothesis tab hovered, with the **⇩** button highlighted and its tooltip ("Export this hypothesis…") visible.
+**Show:** a hypothesis tab hovered, with the **⇧** button highlighted and its tooltip ("Export this hypothesis…") visible.
 ///
 
 ## Export a submodule
 
-Click **⇩** in the row of buttons on the submodule node (next to **▶ Run** and **⎘ Duplicate**). It arrives on the other end as a submodule, listed under **Submodules** in the sidebar, ready to drag onto a canvas.
+Click **⇧** in the row of buttons on the submodule node (next to **▶ Run** and **⎘ Duplicate**). It arrives on the other end as a submodule, listed under **Submodules** in the sidebar, ready to drag onto a canvas.
 
 /// info | 📷 Screenshot
-**Show:** a submodule node with its **▶ Run**, **⎘ Duplicate**, **⇩** and **`</>`** buttons, **⇩** highlighted.
+**Show:** a submodule node with its **▶ Run**, **⎘ Duplicate**, **⇧** and **`</>`** buttons, **⇧** highlighted.
 ///
 
 ## Import
 
-Click **⇧ import** in the hypothesis tab strip and pick the `.json` file. SciStack adds it to your project and opens it.
+Click **⇩ import** in the hypothesis tab strip and pick the `.json` file. SciStack adds it to your project and opens it.
 
 /// info | 📷 Screenshot
 **Show:** the message shown after an import that reused one submodule and found one function name missing.

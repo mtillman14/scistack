@@ -18,6 +18,7 @@ from pathlib import Path
 from scifor.project.discovery import (
     authored_library_dirs,
     ensure_authored_libraries_importable,
+    library_dir_conflicts,
     is_test_path,
     own_package_dir,
 )
@@ -551,6 +552,17 @@ def load_config(project_path: Path | None, db_path: Path) -> SciStackConfig:
     logger.info("[config] Processing packages list")
     packages = list(project.packages)
     logger.debug("[config] Found %d packages: %s", len(packages), packages)
+    # A library FOLDER the project can see (libs/<name>/, or one inside a
+    # `modules` folder) is used without being listed: finding it is the step
+    # (scifor.project.discovery.authored_library_dirs, the one owner).
+    found = [n for n, _ in authored_library_dirs(project_root) if n not in packages]
+    if found:
+        logger.info("[config] library folder(s) found, used without a packages entry: %s", found)
+        packages += found
+    conflicting = [n for n in packages if n.split(".")[0] in library_dir_conflicts(project_root)]
+    if conflicting:
+        logger.error("[config] library(ies) %s are in two folders: not loaded (see the Libraries list)", conflicting)
+        packages = [n for n in packages if n not in conflicting]
 
     library_packages = list(packages)  # as listed: the project's libraries
     packages = _with_own_package(project_root, packages)
@@ -574,8 +586,10 @@ def load_config(project_path: Path | None, db_path: Path) -> SciStackConfig:
     # reachable from an explicit config too. This is what lets a single
     # GUI-added directory work for MATLAB without the user having to
     # declare "functions" vs. "variables" up front.
-    matlab_sources = _resolve_glob_paths(
-        project_root, list(matlab_section.sources), "matlab.sources"
+    matlab_sources = _without_library_files(
+        project_root,
+        _resolve_glob_paths(project_root, list(matlab_section.sources), "matlab.sources"),
+        "matlab.sources",
     )
     matlab_sources += _library_matlab_sources(project_root, library_packages)
     matlab_variable_dir: Path | None = None
@@ -1022,6 +1036,30 @@ def _own_package_dir(project_root: Path) -> "tuple[str, Path] | None":
     return own
 
 
+def _library_folders(project_root: Path) -> "list[tuple[str, Path]]":
+    """Every library FOLDER the project can see
+    (``scifor.project.discovery.authored_library_dirs``), plus those of a
+    name found twice (used from neither, but their files are still never
+    loose project code)."""
+    folders = list(authored_library_dirs(project_root))
+    folders += [(n, p) for n, places in library_dir_conflicts(project_root).items() for p in places]
+    return folders
+
+
+def _without_library_files(project_root: Path, files: list, what: str) -> list:
+    """*files* minus those inside a library folder: a library's ``.m`` files
+    come in once, through :func:`_library_matlab_sources`, even when a
+    ``[matlab] sources`` folder also holds the library."""
+    folders = _library_folders(project_root)
+    kept = [p for p in files if not any(_is_under(p, d) for _, d in folders)]
+    if len(kept) != len(files):
+        logger.info(
+            "[config] %s: %d file(s) of library folder(s) %s left to the library loader",
+            what, len(files) - len(kept), [n for n, _ in folders],
+        )
+    return kept
+
+
 def _without_own_package_files(project_root: Path, files: list, what: str) -> list:
     """*files* minus those inside the project's own package.
 
@@ -1034,7 +1072,7 @@ def _without_own_package_files(project_root: Path, files: list, what: str) -> li
     ``scifor.project.discovery.authored_library_dirs``) are packages too, loaded by
     name when listed: never as loose files.
     """
-    packaged = [(name, folder) for name, folder in authored_library_dirs(project_root)]
+    packaged = _library_folders(project_root)
     own = _own_package_dir(project_root)
     if own is not None:
         packaged.append(own)

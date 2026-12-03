@@ -6,7 +6,7 @@ Usage:
     scistack export [OUT] [--db DB] [--data] [--no-history]
     scistack import BUNDLE [--into DIR] [--schema ...] [--map OLD=NEW] ...
     scistack bundle-info BUNDLE
-    scistack library [list | add NAME | remove NAME | create ... | copy NAME | build DIR]
+    scistack library [list | add NAME | remove NAME | create ... | export ... | import FILE --into DIR | copy NAME | build DIR]
     scistack install [PROJECT]    # what an imported project needs (after trust)
     scistack verify [--against X] # = scidb verify: your re-run vs the exporter's history
     scistack db <command> ...      # alias for the ``scidb`` CLI

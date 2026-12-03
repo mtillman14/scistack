@@ -1227,7 +1227,7 @@ def _add_commands(
         help="Compare your re-run with the exporter's history (never runs code).",
     )
     p.add_argument("--against", default=None,
-                   help="A run-history folder or a .scistack bundle (default: the imported run "
+                   help="A run-history folder or a .sciproject bundle (default: the imported run "
                    "history in .scistack/imported/run-history/).")
     p.add_argument("--project", default=None, help="Project folder (default: the database's folder).")
     p.add_argument("--rtol", type=float, default=DEFAULT_RTOL,

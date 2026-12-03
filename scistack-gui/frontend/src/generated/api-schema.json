@@ -2765,6 +2765,26 @@
       "title": "ImportPipeline",
       "type": "object"
     },
+    "ImportRequest": {
+      "properties": {
+        "add_to_modules": {
+          "default": false,
+          "type": "boolean"
+        },
+        "into_dir": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "into_dir"
+      ],
+      "title": "ImportRequest",
+      "type": "object"
+    },
     "InventoryRequest": {
       "properties": {
         "collapse": {
@@ -2970,6 +2990,22 @@
         "source"
       ],
       "title": "LevelGroup",
+      "type": "object"
+    },
+    "LibraryFileRef": {
+      "properties": {
+        "into_dir": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "into_dir"
+      ],
+      "title": "LibraryFileRef",
       "type": "object"
     },
     "LibraryName": {
@@ -6514,6 +6550,26 @@
       "title": "FunctionName",
       "type": "object"
     },
+    "scistack_gui__api__libraries__ExportRequest": {
+      "properties": {
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "out_path": {
+          "type": "string"
+        },
+        "pipeline_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pipeline_id",
+        "out_path"
+      ],
+      "title": "ExportRequest",
+      "type": "object"
+    },
     "scistack_gui__api__pipeline__FunctionName": {
       "properties": {
         "name": {
@@ -6953,6 +7009,9 @@
     "delete_variant_plan": {
       "$ref": "#/$defs/DeletePlanRequest"
     },
+    "describe_library_file": {
+      "$ref": "#/$defs/LibraryFileRef"
+    },
     "duplicate_hypothesis": {
       "$ref": "#/$defs/PipelineRename"
     },
@@ -6970,6 +7029,9 @@
     },
     "expectation_coverage": {
       "$ref": "#/$defs/CoverageQuery"
+    },
+    "export_library": {
+      "$ref": "#/$defs/scistack_gui__api__libraries__ExportRequest"
     },
     "export_pipeline": {
       "$ref": "#/$defs/PipelineRef"
@@ -7066,6 +7128,9 @@
     },
     "history_undo": {
       "$ref": "#/$defs/ChangeRef"
+    },
+    "import_library_file": {
+      "$ref": "#/$defs/ImportRequest"
     },
     "import_pipeline": {
       "$ref": "#/$defs/ImportPipeline"
@@ -7459,12 +7524,14 @@
     "delete_pipeline",
     "delete_variant",
     "delete_variant_plan",
+    "describe_library_file",
     "duplicate_hypothesis",
     "duplicate_pipeline",
     "duplicate_placement",
     "exclude_schema_combo",
     "expectation_badges",
     "expectation_coverage",
+    "export_library",
     "export_pipeline",
     "export_pipeline_code",
     "export_project_bundle",
@@ -7497,6 +7564,7 @@
     "history_recent",
     "history_redo",
     "history_undo",
+    "import_library_file",
     "import_pipeline",
     "include_schema_combo",
     "inventory_row_override",

@@ -1,6 +1,6 @@
 # Export & Import Projects
 
-<!-- Ground truth: scistack-gui ProjectExportButton.tsx (⇩ export project;
+<!-- Ground truth: scistack-gui ProjectExportButton.tsx (⇧ export project;
      choices from bundle_cli.export_choices / EXPORT_FLAGS, defaults from
      scidb.project.bundle.ExportOptions), extension command scistack.importProjectBundle
      (extension/src/bundleImport.ts: folder, schema, key map, PathInput roots,
@@ -8,7 +8,7 @@
      VerifyButton.tsx (✓ verify, compares only), scidb/project/bundle.py,
      scidb/project/environment.py, design docs/claude/portability.md. -->
 
-A whole project (its code, settings, every hypothesis, saved plots and run history) can be exported as one `.scistack` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
+A whole project (its code, settings, every hypothesis, saved plots and run history) can be exported as one `.sciproject` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
 
 To share less than a whole project, see [Share a Hypothesis or Submodule](pipelines.md). For worked examples, see the [Export & Import Walkthrough](export-import-walkthrough.md) (three typical hand-offs of one project) and [Best Popcorn, Step 14](../examples/best-popcorn.md#step-14-optional-share-the-project-with-a-colleague) (importing into a schema with a renamed key).
 
@@ -28,7 +28,7 @@ To share less than a whole project, see [Share a Hypothesis or Submodule](pipeli
 
 Raw data files are never copied. The person importing says where their own copy is.
 
-A `.scistack` file is an ordinary zip of JSON, TOML and Parquet files, so it can be opened without SciStack.
+A `.sciproject` file is an ordinary zip of JSON, TOML and Parquet files, so it can be opened without SciStack.
 
 ## Before you export: list your dependencies
 
@@ -58,12 +58,12 @@ MATLAB itself and its toolboxes aren't installed by an import. The export record
 ## Export
 
 1. Let any run finish first, so the export doesn't catch a run halfway through.
-2. Click **⇩ export project** at the right end of the hypothesis tab strip.
+2. Click **⇧ export project** at the right end of the hypothesis tab strip.
 3. Tick what to include besides the code, settings and canvases: **History**, **Data**, **Wheelhouse** and **Logs**, and whether to **Hide PathInput folders** (see below).
 4. Click **Export…** and choose where to save the file.
 
 /// info | 📷 Screenshot
-**Show:** the **Export project** popover open under the **⇩ export project** button, with the History, Data and Wheelhouse checkboxes (History ticked) and the **Export…** button.
+**Show:** the **Export project** popover open under the **⇧ export project** button, with the History, Data and Wheelhouse checkboxes (History ticked) and the **Export…** button.
 ///
 
 ### Which boxes to tick
@@ -92,7 +92,7 @@ An import always makes a **new** project folder. It runs none of the bundle's co
 
 1. Create and activate a virtual environment for the new project, on a [local disk](../getting-started/installation.md#keep-the-project-on-a-local-disk), and install SciStack into it ([New to Coding?](../getting-started/new-to-coding.md) steps 4 and 7).
 2. In VS Code, open the Command Palette (**View → Command Palette…**) and run **SciStack: Import Project Bundle…**.
-3. Pick the `.scistack` file and answer the questions:
+3. Pick the `.sciproject` file and answer the questions:
     - **The new project's folder.**
     - **Your schema.** Keep the exporter's schema, or enter your own keys. With your own schema the exporter's history isn't loaded (it describes a dataset of a different shape), and every node starts as not run.
     - **Which of your keys each of the exporter's keys is**, for every exporter key that isn't in your schema: pick one of yours, or **drop it** if there's no counterpart. Path input templates, saved plots, saved tables and iteration settings that mention the key are renamed to yours; anything mentioning a dropped key loses that mention and is listed in the report.
@@ -118,7 +118,7 @@ The imported project is a copy. Nothing links it back to the exporter's project:
 
 ## Check that the results reproduce
 
-After running the imported pipelines on your copy of the raw data, click **✓ verify** in the hypothesis tab strip. It compares your results with the ones the exporter recorded, using the history that came in the bundle (or a `.scistack` file you name).
+After running the imported pipelines on your copy of the raw data, click **✓ verify** in the hypothesis tab strip. It compares your results with the ones the exporter recorded, using the history that came in the bundle (or a `.sciproject` file you name).
 
 It runs no code. It reports, step by step, which results match, which differ (and whether the difference starts at that step or upstream), and which steps' code changed or haven't been run yet.
 

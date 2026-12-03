@@ -10,7 +10,7 @@
      scistack-gui/tests/test_bundle_hide_locations.py. -->
 
 
-A whole project (its code, settings, pipelines and run history) can be exported as one `.scistack` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
+A whole project (its code, settings, pipelines and run history) can be exported as one `.sciproject` file and imported on another computer. Use it to hand a project to a labmate, move to a new machine, or publish an analysis so others can reproduce it.
 
 To share less than a whole project, see [Share Part of a Project](pipelines.md). For a step-by-step example with three typical hand-offs, see the [Export & Import Walkthrough](export-import-walkthrough.md).
 
@@ -31,7 +31,7 @@ To share less than a whole project, see [Share Part of a Project](pipelines.md).
 
 Raw data files are never copied. The person importing says where their own copy is.
 
-A `.scistack` file is an ordinary zip of JSON, TOML and Parquet files, so it can be opened without SciStack.
+A `.sciproject` file is an ordinary zip of JSON, TOML and Parquet files, so it can be opened without SciStack.
 
 ## List your dependencies
 
@@ -64,7 +64,7 @@ MATLAB itself and its toolboxes aren't installed by an import. The export record
 
 /// tab | GUI
 
-Click **⇩ export project** in the bar above the canvas. Tick whether to include the run history and the saved results, then choose where to save the file.
+Click **⇧ export project** in the bar above the canvas. Tick whether to include the run history and the saved results, then choose where to save the file.
 
 ///
 
@@ -73,8 +73,8 @@ Click **⇩ export project** in the bar above the canvas. Tick whether to includ
 From the project root, with the project's `.venv` active:
 
 ```bash
-scistack export                          # writes <database name>.scistack here
-scistack export my_study.scistack --data # also include every saved result
+scistack export                          # writes <database name>.sciproject here
+scistack export my_study.sciproject --data # also include every saved result
 scistack export --no-history             # code, settings and pipelines only
 scistack export --wheelhouse             # also a wheel of each library the project uses
 scistack export --no-logs                # leave out the end of the logs
@@ -111,16 +111,16 @@ Before importing, create and activate a virtual environment for the new project,
 
 /// tab | GUI (VS Code)
 
-Run **SciStack: Import Project Bundle…** from the Command Palette (**View → Command Palette…**). Pick the `.scistack` file and answer the questions: the new project's folder, your schema (and, for each of the exporter's keys that isn't in it, which of yours it is, or drop it), where your copy of each raw data folder is, and whether to import the history. A report opens when it's done. **Trust, Install and Open** installs the missing packages and opens the project; **Trust and Open** opens it without installing anything.
+Run **SciStack: Import Project Bundle…** from the Command Palette (**View → Command Palette…**). Pick the `.sciproject` file and answer the questions: the new project's folder, your schema (and, for each of the exporter's keys that isn't in it, which of yours it is, or drop it), where your copy of each raw data folder is, and whether to import the history. A report opens when it's done. **Trust, Install and Open** installs the missing packages and opens the project; **Trust and Open** opens it without installing anything.
 
 ///
 
 /// tab | Terminal
 
 ```bash
-scistack bundle-info my_study.scistack   # what's inside: schema, PathInputs, sections, environment
+scistack bundle-info my_study.sciproject   # what's inside: schema, PathInputs, sections, environment
 
-scistack import my_study.scistack --into ~/projects/my_study \
+scistack import my_study.sciproject --into ~/projects/my_study \
     --path-root emg_file=/data/my_study/raw \
     --trust --check-code
 ```
@@ -139,7 +139,7 @@ scistack import my_study.scistack --into ~/projects/my_study \
 After running the imported pipelines on your copy of the raw data, compare your results with the ones the exporter recorded:
 
 ```bash
-scistack verify --against my_study.scistack
+scistack verify --against my_study.sciproject
 ```
 
 It runs no code. It reports, step by step, which results match, which differ (and whether the difference starts at that step or upstream), and which steps' code changed or haven't been run.

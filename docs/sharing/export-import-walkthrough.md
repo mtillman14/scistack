@@ -61,20 +61,20 @@ scistack export --data
 
 ```text
 exported /home/you/best-player/best_player.duckdb (single *.duckdb in cwd)
-      to /home/you/best-player/best_player.scistack (… bytes)
+      to /home/you/best-player/best_player.sciproject (… bytes)
  options include_history=True, include_data=True, include_wheelhouse=False
 ```
 
 `--data` adds every saved result. History is on by default, and data can't travel without it, because a result whose history is missing couldn't say where it came from. `game_stats.csv` is **not** in the file: raw data never travels. The coach doesn't need it, because they won't re-run the import step.
 
-Send them `best_player.scistack`.
+Send them `best_player.sciproject`.
 
 ### What the assistant coach does
 
 They create and activate a new environment and install SciStack into it ([New to Coding?](../getting-started/new-to-coding.md) steps 4 and 7). Then they look inside the file, which runs nothing:
 
 ```bash
-scistack bundle-info best_player.scistack
+scistack bundle-info best_player.sciproject
 ```
 
 It lists the package, the schema (`player, game`), which sections are inside (`code`, `config`, `env`, `history`, `data`…), and what would need installing.
@@ -82,7 +82,7 @@ It lists the package, the schema (`player, game`), which sections are inside (`c
 Then they import it into a **new** folder:
 
 ```bash
-scistack import best_player.scistack --into ~/best-player --trust
+scistack import best_player.sciproject --into ~/best-player --trust
 ```
 
 - `--into` names the new folder. An import never writes into an existing project.
@@ -113,14 +113,14 @@ The league wants an independent check before the awards are announced. The stati
 scistack export
 ```
 
-The defaults: code, settings and history, no data. Send them `best_player.scistack` **and** `game_stats.csv`. The CSV has to be sent separately, because raw data never travels in the bundle.
+The defaults: code, settings and history, no data. Send them `best_player.sciproject` **and** `game_stats.csv`. The CSV has to be sent separately, because raw data never travels in the bundle.
 
 ### What the statistician does
 
 In a fresh environment with SciStack installed:
 
 ```bash
-scistack import best_player.scistack --into ~/best-player-check --trust
+scistack import best_player.sciproject --into ~/best-player-check --trust
 cp ~/Downloads/game_stats.csv ~/best-player-check/
 cd ~/best-player-check
 ```
@@ -158,7 +158,7 @@ verified against /home/them/best-player-check/.scistack/imported/run-history
 OK: everything reproduced
 ```
 
-Without your data in the bundle, the comparison is exact. If you export with `--data` instead, they can run `scistack verify --against best_player.scistack` to compare the values with a tolerance (`--rtol`, `--atol`), which is the better choice when results come from floating-point arithmetic on different computers.
+Without your data in the bundle, the comparison is exact. If you export with `--data` instead, they can run `scistack verify --against best_player.sciproject` to compare the values with a tolerance (`--rtol`, `--atol`), which is the better choice when results come from floating-point arithmetic on different computers.
 
 When something differs, `verify` names the first step where it does (`first divergence: season_totals -> SeasonStats at player=Avery`), and marks the steps after it as differing *downstream*, so they know where to look. It exits with code 2, so it can be used in a script.
 
@@ -167,7 +167,7 @@ When something differs, `verify` names the first step where it does (`first dive
 A year later, you want the same analysis on the new season's box scores. Morgan isn't on the team any more, and last season's results shouldn't mix with the new ones. Import your own bundle into a new folder:
 
 ```bash
-scistack import best_player.scistack --into ~/best-player-2027 --no-history
+scistack import best_player.sciproject --into ~/best-player-2027 --no-history
 cp ~/new-season/game_stats.csv ~/best-player-2027/
 ```
 
@@ -195,7 +195,7 @@ A decision written in code travels with the code, and an import can't tell that 
 If next season's file names its columns differently, say `athlete` instead of `player`, give the import your schema and say which key is which:
 
 ```bash
-scistack import best_player.scistack --into ~/best-player-2027 \
+scistack import best_player.sciproject --into ~/best-player-2027 \
     --schema athlete game --map player=athlete
 ```
 

@@ -1,5 +1,5 @@
 /**
- * "Export project…" — the whole project as a .scistack bundle
+ * "Export project…" — the whole project as a .sciproject bundle
  * (.claude/plan-portability.md Stage 8).
  *
  * The checkboxes, their labels and their defaults all come from the backend
@@ -86,10 +86,10 @@ export default function ProjectExportButton() {
       <button
         style={styles.trigger}
         onClick={e => (open ? setOpen(null) : show(e))}
-        title="Export the whole project (code, config, canvas, history; data optional) as one .scistack file"
+        title="Export the whole project (code, config, canvas, history; data optional) as one .sciproject file"
         type="button"
       >
-        ⇩ export project
+        ⇧ export project
       </button>
       {error && !open && <span style={styles.errorText}>{error}</span>}
       {open && spec && (

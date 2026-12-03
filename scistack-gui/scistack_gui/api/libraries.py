@@ -8,6 +8,9 @@ Libraries: list, add, remove, sync, and placing their pipelines
     GET    /api/libraries/share-defaults  share_library_defaults -- name, folder, publish?
     POST   /api/libraries/share           share_as_library -- a submodule -> libs/<name>/, or
                                           publish a pipeline of a library the project authors
+    POST   /api/libraries/export          export_library -- share/publish, then the folder -> a .scimodule
+    GET    /api/libraries/file-info       describe_library_file -- what importing a .scimodule would do
+    POST   /api/libraries/import          import_library_file -- unzip a .scimodule into a folder
     POST   /api/libraries/copy            make_library_copy -- an installed library -> libs/<new_name>/
     POST   /api/libraries                 add_library     -- lists it in scistack.toml packages
     DELETE /api/libraries                 remove_library  -- unlists it (seeded pipelines stay)
@@ -48,9 +51,12 @@ class LibraryPipelineRef(BaseModel):
 
 
 def _list_libraries(db) -> dict:
+    from scifor.project.root import project_root
+
     from scistack_gui.services.library_service import list_libraries
 
-    return {"libraries": list_libraries(db)}
+    #: project_root: where Import's folder picker starts (user, 2026-12-02).
+    return {"libraries": list_libraries(db), "project_root": str(project_root())}
 
 
 class DeclareRequirements(BaseModel):
@@ -63,6 +69,29 @@ class ShareRequest(BaseModel):
     pipeline_id: str
     #: The new library's name; for a publish, the library's own (or empty).
     name: str = ""
+
+
+class ExportRequest(BaseModel):
+    pipeline_id: str
+    #: The new library's name; for a library the project authors, its own (or empty).
+    name: str = ""
+    #: Absolute path of the .scimodule to write.
+    out_path: str
+
+
+class LibraryFileRef(BaseModel):
+    #: Absolute path of a .scimodule.
+    path: str
+    #: Absolute folder the library folder is unzipped INTO (<into_dir>/<name>/).
+    into_dir: str
+
+
+class ImportRequest(BaseModel):
+    path: str
+    into_dir: str
+    #: Add *into_dir* to scistack.toml ``modules`` when the project would not
+    #: otherwise find a library there.
+    add_to_modules: bool = False
 
 
 class CopyRequest(BaseModel):
@@ -96,6 +125,26 @@ def _share_as_library(db, req: ShareRequest) -> dict:
 
     report = share(db, req.pipeline_id, req.name.strip()).to_dict()
     return {"ok": True, "report": report, "libraries": list_libraries(db)}
+
+
+def _export_library(db, req: ExportRequest) -> dict:
+    from scistack_gui.services.library_authoring import export_library
+    from scistack_gui.services.library_service import list_libraries
+
+    out = export_library(db, req.pipeline_id, req.name.strip(), req.out_path)
+    return {"ok": True, **out, "libraries": list_libraries(db)}
+
+
+def _describe_library_file(db, req: LibraryFileRef) -> dict:
+    from scistack_gui.services.library_service import describe_library_file
+
+    return describe_library_file(req.path, req.into_dir)
+
+
+def _import_library_file(db, req: ImportRequest) -> dict:
+    from scistack_gui.services.library_service import import_library_file
+
+    return import_library_file(db, req.path, req.into_dir, req.add_to_modules)
 
 
 def _reload_and_sync(db) -> dict:
@@ -142,6 +191,16 @@ def _remove_library(db, req: LibraryName) -> dict:
     from scistack_gui.runtime.db import get_db_path
     from scistack_gui.services.library_service import list_libraries
 
+    from scifor.project.discovery import authored_library_dirs
+    from scifor.project.root import project_root
+
+    folder = dict(authored_library_dirs(project_root())).get(req.name.strip().split(".")[0])
+    if folder is not None:
+        # Found by its folder, not by the list: unlisting would change nothing.
+        raise ValueError(
+            f"{req.name} is used because its folder is at {folder}. To stop using it, move "
+            "that folder out of this project's code folders (or delete it)."
+        )
     remove_package(get_db_path(), req.name)
     sync = _reload_and_sync(db)
     logger.info("[libraries] remove_library %s: sync=%s", req.name, sync)
@@ -213,6 +272,10 @@ LIBRARY_HANDLERS: tuple[Handler, ...] = (
     Handler("share_library_defaults", "/libraries/share-defaults", LibraryPipelineRef, _share_defaults, http_method="GET", http_errors=_BAD_REQUEST),
     # Not undoable: they write a library's source tree and re-record history; the report lists every file.
     Handler("share_as_library", "/libraries/share", ShareRequest, _share_as_library, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=False),
+    Handler("export_library", "/libraries/export", ExportRequest, _export_library, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=False),
+    Handler("describe_library_file", "/libraries/file-info", LibraryFileRef, _describe_library_file, http_method="GET", http_errors=_BAD_REQUEST),
+    # Not undoable: it writes a library folder (and maybe a modules entry).
+    Handler("import_library_file", "/libraries/import", ImportRequest, _import_library_file, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=False),
     Handler("add_library", "/libraries", LibraryName, _add_library, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=True, undo_label="add library"),
     Handler("remove_library", "/libraries", LibraryName, _remove_library, http_method="DELETE", body=False, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=True, undo_label="remove library"),
     Handler("make_library_copy", "/libraries/copy", CopyRequest, _make_copy, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=False),

@@ -1143,3 +1143,38 @@ import always makes a new project, so the `<export time>` level was never more
 than one folder. The import report's `history.archived` became
 `history.kept_at`. Beta: no migration; a project imported earlier needs
 `verify --against <its old folder>`.
+
+## D-2026-12-02: `.sciproject` and `.scimodule`; libraries are found by their folder
+
+User, 2026-12-02 (plan `.claude/plan-library-file-sharing.md`). Sharing a
+library now works like sharing a project: one **⇧ Export** button on a
+submodule makes one file, one **Import** button opens it.
+
+- The project bundle extension is `.sciproject` (was `.scistack`, which also
+  named the `.scistack/` folder inside every project). Clean break: no alias.
+  Owner `scidb.project.bundle.EXTENSION`; the extension's TS copy is guarded by
+  `test_extension_bundle_extension_matches_its_owner`.
+- A library file is a `.scimodule`: the library FOLDER (`pyproject.toml` +
+  `src/<lib>/`) zipped byte for byte, NOT a wheel. A wheel has no
+  `pyproject.toml` or `src/` layout, so unzipping it does not give back a
+  folder you can edit and share on. Both file types use one archive format,
+  owned by `scidb.project.archive` (manifest + per-file SHA-256, version
+  refusal, safe paths).
+- Export = ⇪ Share (or publish) and then pack, so the file is exactly what the
+  exporter's project uses. ⇪ Share and ⇪ publish are gone from the GUI; one ⇧.
+- Import unzips into a folder the user picks (picker starts at the project
+  root, every time). It never replaces an existing folder; it says whether that
+  copy was changed since its import (`.scimodule-origin.json`). Renaming on
+  import (`--as`) was DROPPED for now: a same-named library already importable
+  makes the Make-my-own-copy machinery read the wrong package.
+- **A library is found by its folder, not by a list.** `libs/<name>/`, plus
+  any library-shaped folder (`scifor.project.discovery.is_library_folder`:
+  `pyproject.toml` + `src/<name>/scistack_entities.toml` with `[library]`) that
+  is a `modules` folder entry or directly inside one. No `library_dirs` key and
+  no "use" step: the project's `modules` stays the one owner of "where is my
+  code". So moving `libs/<name>/` into a code folder is a cut and paste, and
+  the moved library is re-imported from its new place in a running session.
+- The same name in two folders is used from neither (logged, and an error row
+  in the Libraries list) rather than silently picking one.
+- × Stop using is refused for a library folder (unlisting changes nothing).
+

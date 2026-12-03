@@ -365,7 +365,7 @@ export default function HypothesisTabs() {
                 title="Export this hypothesis (+ everything it uses) as a portable file to share with another SciStack user"
                 onClick={() => handleExport(h.pipeline_id, h.name)}
               >
-                ⇩
+                ⇧
               </button>
               <button
                 style={styles.rowBtn}
@@ -424,7 +424,7 @@ export default function HypothesisTabs() {
         onClick={() => importFileRef.current?.click()}
         title="Import a pipeline exported by another SciStack user"
       >
-        ⇧ import
+        ⇩ import
       </button>
       <ProjectExportButton />
       <VerifyButton />

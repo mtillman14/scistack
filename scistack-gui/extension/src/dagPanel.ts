@@ -183,6 +183,43 @@ export class DagPanel {
           }
           return;
         }
+        if (method === 'pick_open_path') {
+          // Import a library: pick the .scimodule file, then the folder to
+          // unzip it into. Only the host can show an open dialog.
+          try {
+            const params = (msg.params ?? {}) as {
+              folders?: boolean;
+              formats?: string[];
+              filterName?: string;
+              title?: string;
+              openLabel?: string;
+              defaultPath?: string;
+            };
+            const uris = await vscode.window.showOpenDialog({
+              canSelectFiles: !params.folders,
+              canSelectFolders: !!params.folders,
+              canSelectMany: false,
+              title: params.title,
+              openLabel: params.openLabel,
+              defaultUri: params.defaultPath
+                ? vscode.Uri.file(params.defaultPath)
+                : vscode.workspace.workspaceFolders?.[0]?.uri,
+              filters: params.folders || !params.formats
+                ? undefined
+                : { [params.filterName ?? 'Files']: params.formats },
+            });
+            this.panel.webview.postMessage({
+              id: msg.id,
+              result: { path: uris?.[0]?.fsPath ?? null },
+            });
+          } catch (err) {
+            this.panel.webview.postMessage({
+              id: msg.id,
+              error: { message: String(err) },
+            });
+          }
+          return;
+        }
         if (method === 'stop_waiting_for_matlab') {
           // The user has decided a run is not coming back. Drop the watcher
           // (no verdict — theirs stands) and resolve the node here, because

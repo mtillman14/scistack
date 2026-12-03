@@ -179,12 +179,14 @@ export interface ApiParams {
   delete_pipeline: PipelineRef
   delete_variant: DeleteRequest
   delete_variant_plan: DeletePlanRequest
+  describe_library_file: LibraryFileRef
   duplicate_hypothesis: PipelineRename
   duplicate_pipeline: PipelineRename
   duplicate_placement: PlacementDuplicate
   exclude_schema_combo: InventoryRowChange
   expectation_badges: BadgeQuery
   expectation_coverage: CoverageQuery
+  export_library: ExportRequest
   export_pipeline: PipelineRef
   export_pipeline_code: PipelineRef
   export_project_bundle: ExportBundle
@@ -217,6 +219,7 @@ export interface ApiParams {
   history_recent: RecentQuery
   history_redo: ChangeRef
   history_undo: ChangeRef
+  import_library_file: ImportRequest
   import_pipeline: ImportPipeline
   include_schema_combo: InventoryRowChange
   inventory_row_override: InventoryRow
@@ -232,11 +235,11 @@ export interface ApiParams {
   pin_variant: PinRequest
   placement_tunables: UseRef
   plan_column_groups: ColumnGroupsPlanRequest
-  plot_add_to_pipeline: ExportRequest
+  plot_add_to_pipeline: ExportRequest1
   plot_capabilities: SpecRequest
   plot_describe: DescribeRequest
   plot_describe_function: DescribeFunctionRequest
-  plot_export: ExportRequest
+  plot_export: ExportRequest1
   plot_grouping_columns: GroupingColumnsRequest
   plot_grouping_default_variant: GroupingDefaultVariantRequest
   plot_grouping_graph: GroupingGraphRequest
@@ -305,7 +308,7 @@ export interface ApiParams {
   start_run: RunRequest
   stats_add_to_pipeline: AddRequest
   stats_compute: ComputeRequest
-  stats_export: ExportRequest1
+  stats_export: ExportRequest2
   stats_export_code: ComputeRequest
   stats_formula_apply: FormulaRequest
   stats_formula_check: FormulaRequest
@@ -574,6 +577,14 @@ export interface DeletePlanRequest {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "LibraryFileRef".
+ */
+export interface LibraryFileRef {
+  into_dir: string
+  path: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "PipelineRename".
  */
 export interface PipelineRename {
@@ -612,6 +623,15 @@ export interface BadgeQuery {
 export interface CoverageQuery {
   by: string[]
   variables?: string[] | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "scistack_gui__api__libraries__ExportRequest".
+ */
+export interface ExportRequest {
+  name?: string
+  out_path: string
+  pipeline_id: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -808,6 +828,15 @@ export interface ChangeRef {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "ImportRequest".
+ */
+export interface ImportRequest {
+  add_to_modules?: boolean
+  into_dir: string
+  path: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "ImportPipeline".
  */
 export interface ImportPipeline {
@@ -917,7 +946,7 @@ export interface ColumnGroupsPlanRequest {
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "scistack_gui__api__plot__ExportRequest".
  */
-export interface ExportRequest {
+export interface ExportRequest1 {
   csv_path?: string | null
   derived?: Derived | null
   function_name?: string | null
@@ -2092,7 +2121,7 @@ export interface ComputeRequest {
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "scistack_gui__api__stats__ExportRequest".
  */
-export interface ExportRequest1 {
+export interface ExportRequest2 {
   csv_path?: string | null
   fmt: string
   path?: string | null

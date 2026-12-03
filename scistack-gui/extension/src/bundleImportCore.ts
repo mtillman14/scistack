@@ -72,6 +72,10 @@ export interface ImportReport {
 
 export const BUNDLE_CLI_MODULE = 'scistack_gui.bundle_cli';
 
+/** The project bundle's extension. Owned by scidb.project.bundle.EXTENSION;
+ *  a pytest (test_bundle_cli.py) fails if this copy drifts from it. */
+export const PROJECT_BUNDLE_EXTENSION = '.sciproject';
+
 export function buildInfoArgs(bundle: string): string[] {
   return ['-m', BUNDLE_CLI_MODULE, 'bundle-info', bundle, '--json'];
 }

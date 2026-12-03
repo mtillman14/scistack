@@ -9,21 +9,34 @@
  * project lacks), or click to look inside.
  *
  * Two kinds, one list: a library you INSTALLED is read-only (🔒, refused by
- * library_lock); a library this project AUTHORS (✏, `authored`: made by ⇪
- * Share or ✎ Make my own copy, in libs/<name>/) is edited here and ⇪
- * publishes it. ✎ on an installed one copies it under a new name.
+ * library_lock); a library FOLDER this project can see (✏, `authored`: made by
+ * ⇧ Export or ✎ Make my own copy in libs/<name>/, or unzipped by Import, or
+ * any library folder inside one of the project's code folders) is edited here
+ * and ⇧ exports it. ✎ on an installed one copies it under a new name.
  *
- * Adding a library only LISTS it: SciStack never installs anything. A name
- * that is not importable comes back with the backend's hint.
+ * Import (header) unzips a .scimodule into a folder you pick
+ * (.claude/plan-library-file-sharing.md): the picker starts at the project
+ * root, asks every time, and never replaces an existing folder. Adding a
+ * library by name (+) only LISTS an installed package: SciStack never
+ * installs anything.
  */
 
 import { askConfirm, askText } from '../dialogs'
 import { useCallback, useEffect, useState } from 'react'
-import { callBackend } from '../../api'
+import { callBackend, pickOpenPath } from '../../api'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import ProjectTunables from '../Tunables/ProjectTunables'
-import ShareLibraryButton from './ShareLibraryButton'
-import { isLibraryName, reportLines, suggestCopyName, type AuthoringReport } from './libraryReport'
+import ExportLibraryButton from './ExportLibraryButton'
+import {
+  importLines,
+  importQuestion,
+  isLibraryName,
+  reportLines,
+  suggestCopyName,
+  type AuthoringReport,
+  type ImportResult,
+  type LibraryFileInfo,
+} from './libraryReport'
 
 export interface LibraryPipelineRow {
   name: string
@@ -35,11 +48,15 @@ export interface LibraryRow {
   library: string
   schema_keys: string[] | null
   matlab: boolean
-  /** Made here (⇪ Share / ✎ copy): editable, ⇪ publishes (B4). */
+  /** A library FOLDER this project can see (⇧ Export / ✎ copy / Import): editable, ⇧ exports it. */
   authored: boolean
   derived_from?: string[]
   pipelines: LibraryPipelineRow[]
   errors: string[]
+  /** Where a library folder of this project is (null: installed). */
+  folder?: string | null
+  /** Imported from a .scimodule: its file, version and the files changed since. */
+  origin?: { file: string; version: string; imported_at: string; changed: string[] } | null
 }
 
 interface Props {
@@ -56,6 +73,8 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [hint, setHint] = useState('')
+  const [projectRoot, setProjectRoot] = useState('')
+  const [importing, setImporting] = useState(false)
 
   const apply = useCallback((rows: LibraryRow[]) => {
     setLibraries(rows)
@@ -64,7 +83,11 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
 
   const fetchLibraries = useCallback(() => {
     callBackend('list_libraries')
-      .then(d => apply((d as { libraries: LibraryRow[] }).libraries))
+      .then(d => {
+        const r = d as { libraries: LibraryRow[]; project_root?: string }
+        apply(r.libraries)
+        if (r.project_root) setProjectRoot(r.project_root)
+      })
       .catch(err => setError((err as Error).message))
   }, [apply])
 
@@ -121,6 +144,37 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
       .catch(err => setError((err as Error).message))
   }
 
+  const importFile = async () => {
+    setError('')
+    setHint('')
+    const path = await pickOpenPath({
+      title: 'Import a library file', openLabel: 'Import', formats: ['scimodule'],
+      filterName: 'SciStack library', defaultPath: projectRoot || undefined,
+    })
+    if (!path) return
+    // Asked every time, starting at the project root (user, 2026-12-02).
+    const intoDir = await pickOpenPath({
+      folders: true, title: 'Unzip the library into this folder', openLabel: 'Unzip here',
+      defaultPath: projectRoot || undefined,
+    })
+    if (!intoDir) return
+    try {
+      const info = await callBackend('describe_library_file', { path, into_dir: intoDir }) as LibraryFileInfo
+      if (info.problem) { setError(info.problem); return }
+      if (!(await askConfirm(importQuestion(info, intoDir)))) return
+      setImporting(true)
+      const r = await callBackend('import_library_file', {
+        path, into_dir: intoDir, add_to_modules: !info.in_scope,
+      }) as ImportResult & { libraries: LibraryRow[] }
+      apply(r.libraries)
+      setHint(importLines(r).join(' · '))
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const onDragStart = (e: React.DragEvent, lib: LibraryRow, p: LibraryPipelineRow) => {
     e.dataTransfer.setData(
       'application/scistack-pipeline',
@@ -132,8 +186,16 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
   return (
     <div style={styles.wrap}>
       <div style={styles.header}>
-        <span>Libraries</span>
-        <button style={styles.addBtn} onClick={() => setAdding(true)} title="Use a library (list an installed package)">
+        <span style={{ flex: 1 }}>Libraries</span>
+        <button
+          style={styles.importBtn}
+          onClick={importFile}
+          disabled={importing}
+          title="Import a library file (.scimodule): unzip it into a folder this project uses"
+        >
+          {importing ? 'Importing…' : '⇩ Import'}
+        </button>
+        <button style={styles.addBtn} onClick={() => setAdding(true)} title="Use an installed package as a library (by name)">
           +
         </button>
       </div>
@@ -152,12 +214,19 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
         />
       )}
       {libraries.length === 0 && !adding && (
-        <div style={styles.empty}>No libraries. + lists an installed package.</div>
+        <div style={styles.empty}>No libraries. Import opens a .scimodule; + lists an installed package.</div>
       )}
       {libraries.map(lib => (
         <div key={lib.library} style={styles.library}>
           <div style={styles.libRow}>
-            <span style={{ flex: 1 }} title={lib.schema_keys ? `schema: ${lib.schema_keys.join(', ')}` : 'declares no schema keys'}>
+            <span
+              style={{ flex: 1 }}
+              title={[
+                lib.schema_keys ? `schema: ${lib.schema_keys.join(', ')}` : 'declares no schema keys',
+                lib.folder ? `folder: ${lib.folder}` : 'installed package',
+                lib.origin ? `imported from ${lib.origin.file}${lib.origin.version ? ` (${lib.origin.version})` : ''}` : '',
+              ].filter(Boolean).join('\n')}
+            >
               📦 {lib.library}{lib.matlab ? ' (MATLAB)' : ''}{lib.authored ? ' · yours' : ''}
             </span>
             {!lib.authored && (
@@ -184,13 +253,18 @@ export default function LibrariesSection({ currentScope, onLibraryPipelineIds, o
               title={!p.seeded
                 ? 'Not loaded yet: Refresh'
                 : lib.authored
-                  ? 'Your library: edit it here, ⇪ publishes. Drag onto the canvas to place.'
+                  ? 'Your library: edit it here, ⇧ exports it. Drag onto the canvas to place.'
                   : 'Read-only (from the library). Drag onto the canvas to place; click to look inside.'}
             >
               {lib.authored ? '✏' : '🔒'} ⧉ {p.name}
-              {lib.authored && p.seeded && <ShareLibraryButton pipelineId={p.pipeline_id} />}
+              {lib.authored && p.seeded && <ExportLibraryButton pipelineId={p.pipeline_id} />}
             </div>
           ))}
+          {lib.origin && lib.origin.changed.length > 0 && (
+            <div style={styles.note} title={lib.origin.changed.join('\n')}>
+              changed since import: {lib.origin.changed.length} file(s)
+            </div>
+          )}
           {lib.errors.map((e, i) => (
             <div key={i} style={styles.errorText}>{e}</div>
           ))}
@@ -211,6 +285,11 @@ const styles: Record<string, React.CSSProperties> = {
     marginBottom: 4,
   },
   addBtn: { background: 'transparent', border: 'none', color: '#888', cursor: 'pointer', fontSize: 14 },
+  importBtn: {
+    background: 'transparent', border: '1px solid #3a3a5a', borderRadius: 3, color: '#aaa',
+    cursor: 'pointer', fontSize: 10, padding: '1px 6px', marginRight: 4, textTransform: 'none',
+  },
+  note: { fontSize: 11, color: '#888', padding: '2px 10px' },
   input: {
     width: '100%', boxSizing: 'border-box', background: '#1a1a2e', border: '1px solid #7b68ee',
     borderRadius: 3, color: '#ccc', fontSize: 12, padding: '4px 6px', outline: 'none', marginBottom: 4,

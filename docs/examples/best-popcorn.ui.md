@@ -587,12 +587,12 @@ Their data differs from yours in three ways, all common in practice:
 ### What you do: export
 
 1. **Check the dependencies.** The project's only code is `pandas.read_csv`, and pandas comes with SciStack, so `pyproject.toml` needs nothing more. In your own projects, add every package your code imports (see [Before you export](../sharing/export-import.md#before-you-export-list-your-dependencies)).
-2. Click **⇩ export project** at the right end of the hypothesis tab strip.
+2. Click **⇧ export project** at the right end of the hypothesis tab strip.
 3. Choose what goes in besides the code, settings and canvas:
     - **History**: tick it. It costs little and lets anyone check the results later.
     - **Data**: leave it off. Your colleague will run the pipeline on their own ratings, so they don't need your results.
     - **Wheelhouse**: leave it off. It's only for [libraries](../sharing/libraries.md), and this project uses none.
-4. Click **Export…** and save `best-popcorn.scistack`. Send it to your colleague.
+4. Click **Export…** and save `best-popcorn.sciproject`. Send it to your colleague.
 
 The file holds the canvas, the `data` path input, the `SEP` Parameter with its value, the `Rating` variable, the saved figure `Ratings by brand` and the saved table `Popcorn statistics`. It does **not** hold `popcorn_ratings.csv`: raw data files never travel. Send the CSV separately if your colleague should reproduce your results too (see [Reproducing your results](#reproducing-your-results) below).
 
@@ -600,7 +600,7 @@ The file holds the canvas, the `data` path input, the `SEP` Parameter with its v
 
 They need VS Code, the SciStack extension and a virtual environment with SciStack installed ([New to Coding?](../getting-started/new-to-coding.md) steps 4 and 7). Then:
 
-1. Open the Command Palette (**View → Command Palette…**), run **SciStack: Import Project Bundle…** and pick `best-popcorn.scistack`.
+1. Open the Command Palette (**View → Command Palette…**), run **SciStack: Import Project Bundle…** and pick `best-popcorn.sciproject`.
 2. **Where should the new project go?** Pick a parent folder, then accept the folder name `best_popcorn` or type another, such as `best-popcorn-store2`. An import always creates a new folder.
 3. **Your schema keys.** The box suggests yours, `participant, brand`. Their CSV says `shopper`, so they change it to:
 
@@ -672,7 +672,7 @@ Here's how the same analysis looks in code and in the GUI:
 | Overall test | A `friedman_test` function | Stat Studio Step by step: within-subject from the design; the recommended repeated-measures ANOVA |
 | Which is best | A `compare_to_best` function, Wilcoxon, Bonferroni | Stat Studio pairwise paired t-tests, Holm |
 | Afterwards | `load(...)` any result; `get_provenance` | Saved plot and saved table; **Add to pipeline** for recorded steps |
-| Sharing | `scistack export` / `scistack import` / `scistack verify` | **⇩ export project**; **SciStack: Import Project Bundle…**; **✓ verify** |
+| Sharing | `scistack export` / `scistack import` / `scistack verify` | **⇧ export project**; **SciStack: Import Project Bundle…**; **✓ verify** |
 
 ## Conclusion
 

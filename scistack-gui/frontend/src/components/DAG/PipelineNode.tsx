@@ -213,7 +213,7 @@ export default function PipelineNode({ id, data }: Props) {
           type="button"
           title="Export this submodule as a portable file to share with another SciStack user"
         >
-          ⇩
+          ⇧
         </button>
         <button
           style={styles.button}

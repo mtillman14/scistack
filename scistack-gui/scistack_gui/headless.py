@@ -96,7 +96,7 @@ def bundle_providers() -> list:
 
 
 def export_open_project(out_path: "Path | str", *, options=None, db=None, report=None) -> Path:
-    """Write the project THIS process has open as a ``.scistack``. The one
+    """Write the project THIS process has open as a ``.sciproject``. The one
     export composition: the terminal reaches it through
     :func:`export_project_bundle` (which opens first), the GUI's
     ``export_project_bundle`` handler calls it on the session's own,
@@ -118,7 +118,7 @@ def export_open_project(out_path: "Path | str", *, options=None, db=None, report
 def export_project_bundle(
     db_path: "Path | str", out_path: "Path | str", *, options=None, report=None
 ) -> Path:
-    """Open the project WITH discovery and write it as a ``.scistack``."""
+    """Open the project WITH discovery and write it as a ``.sciproject``."""
     open_for_export(db_path)
     return export_open_project(out_path, options=options, report=report)
 
@@ -142,7 +142,7 @@ def import_project_bundle(
     import_history: bool = True,
     value_rules: bool = True,
 ):
-    """Make a NEW project at *target_root* from a ``.scistack``, opening it
+    """Make a NEW project at *target_root* from a ``.sciproject``, opening it
     WITHOUT discovery (the bundle's code never runs here). *schema_keys*,
     *key_map* (exporter key -> yours, or None), *path_roots* (PathInput
     name -> your folder), *import_history* and *value_rules* as in

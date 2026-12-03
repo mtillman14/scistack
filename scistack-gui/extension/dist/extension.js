@@ -111,6 +111,7 @@ function isBranched2(schema) {
   return schema.length > 0 && Array.isArray(schema[0]);
 }
 var BUNDLE_CLI_MODULE = "scistack_gui.bundle_cli";
+var PROJECT_BUNDLE_EXTENSION = ".sciproject";
 function buildInfoArgs(bundle) {
   return ["-m", BUNDLE_CLI_MODULE, "bundle-info", bundle, "--json"];
 }
@@ -1022,6 +1023,30 @@ var DagPanel = class {
             this.panel.webview.postMessage({
               id: msg.id,
               result: { path: uri?.fsPath ?? null }
+            });
+          } catch (err) {
+            this.panel.webview.postMessage({
+              id: msg.id,
+              error: { message: String(err) }
+            });
+          }
+          return;
+        }
+        if (method === "pick_open_path") {
+          try {
+            const params = msg.params ?? {};
+            const uris = await vscode3.window.showOpenDialog({
+              canSelectFiles: !params.folders,
+              canSelectFolders: !!params.folders,
+              canSelectMany: false,
+              title: params.title,
+              openLabel: params.openLabel,
+              defaultUri: params.defaultPath ? vscode3.Uri.file(params.defaultPath) : vscode3.workspace.workspaceFolders?.[0]?.uri,
+              filters: params.folders || !params.formats ? void 0 : { [params.filterName ?? "Files"]: params.formats }
+            });
+            this.panel.webview.postMessage({
+              id: msg.id,
+              result: { path: uris?.[0]?.fsPath ?? null }
             });
           } catch (err) {
             this.panel.webview.postMessage({
@@ -3362,7 +3387,7 @@ async function importProjectBundle(log, openProject) {
   const picked = await vscode7.window.showOpenDialog({
     canSelectFiles: true,
     canSelectMany: false,
-    filters: { "SciStack project bundle": ["scistack"] },
+    filters: { "SciStack project": [PROJECT_BUNDLE_EXTENSION.slice(1)] },
     title: "Import a SciStack project bundle"
   });
   if (!picked || picked.length === 0)
@@ -3395,7 +3420,7 @@ async function importProjectBundle(log, openProject) {
     return;
   const folderName = await vscode7.window.showInputBox({
     prompt: "New project folder name (must not hold a project yet)",
-    value: info.package ?? path7.basename(bundle, ".scistack"),
+    value: info.package ?? path7.basename(bundle, PROJECT_BUNDLE_EXTENSION),
     validateInput: (v) => v.trim() && !/[\\/]/.test(v) ? null : "A folder name, without separators"
   });
   if (!folderName)

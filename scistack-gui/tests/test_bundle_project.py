@@ -1,4 +1,4 @@
-"""A whole project through a .scistack bundle (portability Stage 4).
+"""A whole project through a .sciproject bundle (portability Stage 4).
 
 Export: the GUI section (every visible pipeline's canvas + global GUI state)
 and the plots section, through scidb.project.bundle. Import: a NEW project, opened

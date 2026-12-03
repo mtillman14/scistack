@@ -2,10 +2,12 @@
 
 <!-- Code variant of sharing/libraries.ui.md. Ground truth:
      scistack-gui/scistack_gui/library_cli.py (`scistack library
-     list|add|remove|create|copy|build`, --project/--json before the
+     list|add|remove|create|export|import|copy|build`, --project/--json before the
      subcommand, --db), scidb/project/library.py (layout, read_library,
-     write_library/create_library, [library] derived_from),
-     scifor.project.discovery authored_library_dirs (libs/<name>/src/<name>/) and
+     write_library/create_library, [library] derived_from, pack/unpack of the
+     .scimodule, changed_since_import), scifor.project.discovery is_library_folder
+     and authored_library_dirs (libs/<name>/src/<name>/, plus library folders in or
+     directly inside a `modules` folder) and
      ensure_authored_libraries_importable, scifor.project.names.library_of (recorded
      names lib.fn), scidb/store/rename.py rename_functions + foreach_config.
      function_hash_for, scidb/run/pipeline.py Pipeline.bind (params "fn.param" step
@@ -24,8 +26,10 @@ Compared with copying a `.py` file between projects:
 
 There are two kinds of library in a project:
 
-- **Yours**: it lives in the project's `libs/<name>/` folder. You edit its code there.
+- **A library folder**: in the project's `libs/<name>/`, or a library folder that is (or is directly inside) one of the project's [`modules`](../getting-started/project-files.md) folders, for example one unzipped from a `.scimodule` with `scistack library import`. You edit its code there. It needs no `packages` entry: SciStack finds it by its folder, so moving it from `libs/` into a code folder is a cut and paste.
 - **Installed**: someone else's, installed with `pip`. Change it by making your own copy (below).
+
+A library folder outside `libs/` is recognised by its shape: `pyproject.toml` beside `src/<name>/scistack_entities.toml`, and that file has a `[library]` table (SciStack writes one; add an empty `[library]` to a hand-made library). The same name in two folders the project can see is an error naming both, and neither is used until one is moved.
 
 ## What's in a library
 
@@ -122,7 +126,7 @@ my_study/
 
 1. Move the general functions (see [Reusable code and project-specific code](../getting-started/writing-functions.md#reusable-code-and-project-specific-code)) into `libs/emg_tools/src/emg_tools/`, and import them from `__init__.py`.
 2. Write `libs/emg_tools/pyproject.toml` with a `name`, a `version` (start at `0.1.0`) and the packages the code imports as `dependencies`. [packaging.python.org](https://packaging.python.org/en/latest/tutorials/packaging-projects/) has a template.
-3. `scistack library add emg_tools`.
+3. Nothing to list: SciStack finds `libs/emg_tools/` by itself. (`scistack library add emg_tools` is only for an installed package.)
 4. `python -m pip install -e libs/emg_tools`, so your scripts can `import emg_tools`. (The GUI and `scidb.scan_project` find `libs/<name>/` by themselves; a script started with `python` doesn't.)
 
 SciStack treats any `libs/<name>/` folder holding `src/<name>/` as a library this project authors: its code is yours to edit, and nothing replaces it from an installed copy.
@@ -151,13 +155,29 @@ Results are carried only when the function's code hash under its new name is the
 
 ### Releasing a new version
 
-Edit the code in `libs/emg_tools/src/emg_tools/`, raise `version` in its `pyproject.toml`, then share it again (next section). Changed functions mark the steps that use them out of date in every project that installs the new version.
+Edit the code in `libs/emg_tools/src/emg_tools/`, raise `version` in its `pyproject.toml`, then export it again (next section). Changed functions mark the steps that use them out of date in every project that installs the new version.
 
 ## Package and distribute it
 
+The SciStack way is one file, a `.scimodule`: the library folder zipped byte for byte, with each file's hash.
+
+```bash
+scistack library export --from-submodule preprocessing --name emg_tools --out emg_tools.scimodule
+```
+
+`export` first writes the submodule into `libs/emg_tools/` and switches the project to it (exactly as `create`), or, for a pipeline of a library the project already has as a folder, writes the canvas into that folder; then it zips the folder. The recipient unzips it into a folder of theirs:
+
+```bash
+scistack library import emg_tools.scimodule --into ~/science-code --add-to-modules
+```
+
+That writes `~/science-code/emg_tools/` (never over an existing folder: it stops and says whether that copy was changed since its import), records where it came from in `~/science-code/emg_tools/.scimodule-origin.json`, and with `--add-to-modules` adds `~/science-code` to the project's `modules` when it isn't there yet. Every project whose `modules` include `~/science-code` then uses that one copy, and an edit to it is what they all run next. Unzipping runs none of its code; the next open of the project does, so only import files you trust.
+
+The other ways, for people who install with pip:
+
 | To share with… | Do this | They install with |
 | --- | --- | --- |
-| Yourself, in other projects | nothing more | `python -m pip install -e "<project>/libs/emg_tools"` |
+| Yourself, in other projects | put it in a folder those projects list under `modules` | nothing |
 | Your lab, through Git | put the library folder in its own Git repository | `python -m pip install "git+https://github.com/your-lab/emg_tools"` |
 | Anyone, as one file | `scistack library build libs/emg_tools` (the `.whl` appears in its `dist/`; `--out` puts it elsewhere) | `python -m pip install emg_tools-0.1.0-py3-none-any.whl` |
 | Everyone | publish it to PyPI, like any Python package | `python -m pip install emg_tools` |

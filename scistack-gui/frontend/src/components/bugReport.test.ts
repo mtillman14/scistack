@@ -46,8 +46,8 @@ test('a long body is cut to fit the URL limit, says so, and keeps the footer', (
 })
 
 test('a saved project file is named in the body, above the footer', () => {
-  const body = params(bugReportLink('t', 'b', BUILD, 'gait-bug-report.scistack.zip').url).get('body')!
-  const hint = body.indexOf('drag `gait-bug-report.scistack.zip` into this box')
+  const body = params(bugReportLink('t', 'b', BUILD, 'gait-bug-report.sciproject.zip').url).get('body')!
+  const hint = body.indexOf('drag `gait-bug-report.sciproject.zip` into this box')
   assert.ok(hint > 0)
   assert.ok(hint < body.indexOf('GUI version'))
   const without = params(bugReportLink('t', 'b', BUILD).url).get('body')!
@@ -55,11 +55,11 @@ test('a saved project file is named in the body, above the footer', () => {
 })
 
 test('the file name comes from the export default plus the attachable suffix', () => {
-  assert.equal(bugReportFileName('gait.scistack', '.scistack'), 'gait-bug-report.scistack.zip')
-  assert.equal(bugReportFileName('gait', '.scistack'), 'gait-bug-report.scistack.zip')
+  assert.equal(bugReportFileName('gait.sciproject', '.sciproject'), 'gait-bug-report.sciproject.zip')
+  assert.equal(bugReportFileName('gait', '.sciproject'), 'gait-bug-report.sciproject.zip')
 })
 
 test('fileNameOf reads either separator', () => {
-  assert.equal(fileNameOf('C:\\Users\\me\\x.scistack.zip'), 'x.scistack.zip')
-  assert.equal(fileNameOf('/home/me/x.scistack.zip'), 'x.scistack.zip')
+  assert.equal(fileNameOf('C:\\Users\\me\\x.sciproject.zip'), 'x.sciproject.zip')
+  assert.equal(fileNameOf('/home/me/x.sciproject.zip'), 'x.sciproject.zip')
 })

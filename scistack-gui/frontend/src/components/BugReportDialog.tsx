@@ -7,7 +7,7 @@
  * "Export project" (backend `get_export_options`, owned by
  * scidb.project.bundle.ExportOptions: history on, data off).
  *
- * Step "attach": the project was written as `<db>-bug-report.scistack.zip`
+ * Step "attach": the project was written as `<db>-bug-report.sciproject.zip`
  * (`export_project_bundle` with `attachable`, a plain zip GitHub accepts) and
  * the popup says where it is, why attaching it helps, and how. Open on GitHub
  * opens the prefilled new-issue page (bugReport.ts owns the link). No token,
@@ -186,7 +186,7 @@ export default function BugReportDialog({ onClose }: { onClose: () => void }) {
               />
               <span>
                 <b>Save my project to attach to the issue</b> (recommended): a
-                <code> .scistack.zip</code> file with your code, canvas and run
+                <code> .sciproject.zip</code> file with your code, canvas and run
                 history, so the bug can be reproduced.
               </span>
             </label>

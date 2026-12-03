@@ -1,21 +1,28 @@
 /**
- * ⇪ on a submodule row: "Share as library…" (.claude/plan-portability.md
- * Stage 10b; .claude/plan-library-fork-chain.md R1/R2).
+ * ⇧ Export on a submodule row (up: the library goes out; ⇩ Import brings one in): the submodule as ONE library file, a
+ * `.scimodule` (.claude/plan-library-file-sharing.md). It replaced ⇪ Share
+ * and ⇪ publish: one button, matching Import in the Libraries header.
  *
- * No folder is asked: the backend (services/library_authoring.py) writes the
- * library to <project>/libs/<name>/ and switches the project to it — the
- * pipeline is now the library's (same id, still editable here), its
- * functions are named <name>.fn, and results whose code did not change are
- * carried over under the new names. On a pipeline of a library this project
- * AUTHORS the same button PUBLISHES: it writes the canvas (and any project
- * code it now uses) into that library. The terminal user is shown the
- * `pip install -e` command for their own scripts.
+ * The backend (services/library_authoring.export_library) first writes the
+ * canvas into the library folder, exactly as ⇪ Share did: a project submodule
+ * becomes the library <project>/libs/<name>/ and the project switches to it
+ * (its functions are named <name>.fn; results whose code did not change are
+ * carried over); a pipeline of a library this project authors is published
+ * into that library's folder, wherever it was found. Then it zips that
+ * folder (scidb.project.library.pack), so the file is exactly what this
+ * project now uses, and what an Import unzips byte for byte.
  */
 
 import { showMessage } from '../dialogs'
 import { useState } from 'react'
-import { callBackend } from '../../api'
-import { isLibraryName, reportLines, type AuthoringReport } from './libraryReport'
+import { callBackend, pickSavePath } from '../../api'
+import {
+  exportedLine,
+  isLibraryName,
+  reportLines,
+  type AuthoringReport,
+  type PackedFile,
+} from './libraryReport'
 
 interface Defaults {
   name: string
@@ -24,19 +31,19 @@ interface Defaults {
   publish: boolean
 }
 
-export default function ShareLibraryButton({ pipelineId }: { pipelineId: string }) {
+export default function ExportLibraryButton({ pipelineId }: { pipelineId: string }) {
   const [open, setOpen] = useState<null | { top: number; left: number }>(null)
   const [defaults, setDefaults] = useState<Defaults | null>(null)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [report, setReport] = useState<AuthoringReport | null>(null)
+  const [result, setResult] = useState<null | { report: AuthoringReport; file: PackedFile }>(null)
 
   const show = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation()
     const r = e.currentTarget.getBoundingClientRect()
     setError('')
-    setReport(null)
+    setResult(null)
     callBackend('share_library_defaults', { pipeline_id: pipelineId })
       .then(d => {
         const s = d as Defaults
@@ -47,11 +54,19 @@ export default function ShareLibraryButton({ pipelineId }: { pipelineId: string 
       .catch(err => void showMessage((err as Error).message))
   }
 
-  const share = () => {
+  const doExport = async () => {
+    const lib = name.trim()
+    const outPath = await pickSavePath({
+      defaultName: `${lib}.scimodule`,
+      formats: ['scimodule'],
+      filterName: 'SciStack library',
+      prompt: 'Save the library file as (absolute path):',
+    })
+    if (!outPath) return // cancelled
     setBusy(true)
     setError('')
-    callBackend('share_as_library', { pipeline_id: pipelineId, name: name.trim() })
-      .then(d => setReport((d as { report: AuthoringReport }).report))
+    callBackend('export_library', { pipeline_id: pipelineId, name: lib, out_path: outPath })
+      .then(d => setResult(d as { report: AuthoringReport; file: PackedFile }))
       .catch(err => setError((err as Error).message))
       .finally(() => setBusy(false))
   }
@@ -61,48 +76,49 @@ export default function ShareLibraryButton({ pipelineId }: { pipelineId: string 
 
   return (
     <>
-      <button style={styles.rowBtn} title={publish ? 'Publish to its library…' : 'Share as library…'} onClick={show} type="button">
-        ⇪
+      <button style={styles.rowBtn} title="Export as a library file (.scimodule)…" onClick={show} type="button">
+        ⇧
       </button>
       {open && (
         <div style={{ ...styles.popover, top: open.top, left: open.left }} onClick={e => e.stopPropagation()}>
-          <div style={styles.title}>{publish ? `Publish to ${defaults?.name}` : 'Share as library'}</div>
-          {!report && !publish && (
+          <div style={styles.title}>{publish ? `Export ${defaults?.name}` : 'Export as a library'}</div>
+          {!result && !publish && (
             <>
               <label style={styles.label}>Library name (its import name)</label>
               <input style={styles.input} value={name} onChange={e => setName(e.target.value)} disabled={busy} />
               <div style={styles.note}>
-                Written to <code>{folder}</code>. This project then uses it: the pipeline, the code it
-                runs (Python and MATLAB), its Variables and its Parameters / PathInputs as defaults.
-                Results whose code is unchanged carry over under the new names.
+                First written to <code>{folder}</code>, and this project then uses it: the pipeline, the
+                code it runs (Python and MATLAB), its Variables and its Parameters / PathInputs as
+                defaults. Results whose code is unchanged carry over under the new names. Then that
+                folder is saved as one <code>.scimodule</code> file.
               </div>
             </>
           )}
-          {!report && publish && (
+          {!result && publish && (
             <div style={styles.note}>
-              Writes this canvas into <code>{defaults?.folder}</code>, with any project code it now
-              uses (renamed into the library). Code already in the library is never overwritten.
+              Writes this canvas into <code>{defaults?.folder}</code> (with any project code it now
+              uses, renamed into the library; code already in the library is never overwritten),
+              then saves that folder as one <code>.scimodule</code> file.
             </div>
           )}
-          {report && (
+          {result && (
             <div style={styles.report}>
-              {reportLines(report).map((line, i) => <div key={i}>{line}</div>)}
-              {report.warnings.map((w, i) => <div key={`w${i}`} style={styles.warn}>{w}</div>)}
-              <div style={{ marginTop: 6 }}>To use it from your own scripts:</div>
-              <code style={styles.code}>{report.install}</code>
+              <div style={styles.ok}>{exportedLine(result.file)}</div>
+              {reportLines(result.report).map((line, i) => <div key={i}>{line}</div>)}
+              {result.report.warnings.map((w, i) => <div key={`w${i}`} style={styles.warn}>{w}</div>)}
             </div>
           )}
           {error && <div style={styles.error}>{error}</div>}
           <div style={styles.actions}>
             <button style={styles.btn} onClick={() => setOpen(null)} type="button">Close</button>
-            {!report && (
+            {!result && (
               <button
                 style={styles.primary}
-                onClick={share}
+                onClick={doExport}
                 disabled={busy || (!publish && !isLibraryName(name))}
                 type="button"
               >
-                {busy ? (publish ? 'Publishing…' : 'Sharing…') : (publish ? 'Publish' : 'Share')}
+                {busy ? 'Exporting…' : 'Export…'}
               </button>
             )}
           </div>
@@ -127,11 +143,8 @@ const styles: Record<string, React.CSSProperties> = {
   },
   note: { color: '#888', fontSize: 11, marginTop: 8 },
   report: { display: 'flex', flexDirection: 'column', gap: 3, wordBreak: 'break-word' },
+  ok: { color: '#86efac' },
   warn: { color: '#fbbf24' },
-  code: {
-    display: 'block', background: '#111127', padding: 6, borderRadius: 3, fontSize: 11,
-    wordBreak: 'break-all', userSelect: 'all',
-  },
   error: { marginTop: 8, color: '#f87171', wordBreak: 'break-word' },
   actions: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
   btn: { background: 'transparent', border: '1px solid #3a3a5a', borderRadius: 3, color: '#ccc', padding: '4px 10px', cursor: 'pointer' },

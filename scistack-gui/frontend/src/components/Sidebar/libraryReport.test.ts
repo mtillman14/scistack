@@ -6,7 +6,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isLibraryName, reportLines, suggestCopyName, type AuthoringReport } from './libraryReport.js'
+import {
+  exportedLine,
+  importLines,
+  importQuestion,
+  isLibraryName,
+  reportLines,
+  suggestCopyName,
+  type AuthoringReport,
+  type LibraryFileInfo,
+} from './libraryReport.js'
 
 const report: AuthoringReport = {
   action: 'copy',
@@ -43,4 +52,31 @@ test('copy names', () => {
   assert.equal(isLibraryName('emg_bob'), true)
   assert.equal(isLibraryName('emg-bob'), false)
   assert.equal(isLibraryName('1lib'), false)
+})
+
+test('export and import report lines', () => {
+  assert.equal(
+    exportedLine({ path: '/out/emg.scimodule', library: 'emg', version: '0.1.0', files: ['a', 'b'], bytes: 4096, sha256: 'x' }),
+    'Saved emg 0.1.0 to /out/emg.scimodule (2 file(s), 4 KB)',
+  )
+  const info: LibraryFileInfo = {
+    library: 'emg', version: '0.1.0', derived_from: ['lab_emg'], exported_at: '', files: 5,
+    target: '/code/emg', exists: false, problem: null, in_scope: false,
+  }
+  const q = importQuestion(info, '/code')
+  assert.match(q, /Import emg 0\.1\.0 \(copied from lab_emg\) into \/code\/emg\?/)
+  assert.match(q, /\/code is not one of this project's code folders yet/)
+  assert.match(q, /only import a library file you trust/)
+  assert.doesNotMatch(importQuestion({ ...info, in_scope: true }, '/code'), /not one of/)
+  assert.deepEqual(
+    importLines({
+      report: { folder: '/code/emg', library: 'emg', version: '0.1.0', files: ['a'] },
+      used: true, added_to_modules: '/code', warnings: [],
+    }),
+    [
+      'Imported emg into /code/emg (1 file(s))',
+      "Added /code to the project's code folders",
+      'The project uses it now: its pipelines are under Libraries, editable here.',
+    ],
+  )
 })

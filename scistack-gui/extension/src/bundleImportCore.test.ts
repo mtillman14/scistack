@@ -20,7 +20,7 @@ import {
 
 test('import args carry every choice as a CLI flag', () => {
   const args = buildImportArgs({
-    bundle: '/b/study.scistack',
+    bundle: '/b/study.sciproject',
     into: '/p/study',
     schema: ['participant', 'trial'],
     keyMap: { subject: 'participant', session: null },
@@ -28,7 +28,7 @@ test('import args carry every choice as a CLI flag', () => {
     importHistory: false,
   });
   assert.deepStrictEqual(args.slice(0, 7), [
-    '-m', BUNDLE_CLI_MODULE, 'import', '/b/study.scistack', '--into', '/p/study', '--json',
+    '-m', BUNDLE_CLI_MODULE, 'import', '/b/study.sciproject', '--into', '/p/study', '--json',
   ]);
   const joined = args.join(' ');
   assert.ok(joined.includes('--schema participant trial'));
@@ -68,7 +68,7 @@ test('same-or-other data is asked only when a value rule would apply', () => {
 });
 
 test('info args', () => {
-  assert.deepStrictEqual(buildInfoArgs('x.scistack'), ['-m', BUNDLE_CLI_MODULE, 'bundle-info', 'x.scistack', '--json']);
+  assert.deepStrictEqual(buildInfoArgs('x.sciproject'), ['-m', BUNDLE_CLI_MODULE, 'bundle-info', 'x.sciproject', '--json']);
 });
 
 test('the answer is the last JSON line, whatever was printed before', () => {

@@ -293,7 +293,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
   );
 
-  // A .scistack bundle becomes a NEW project, imported in its own process
+  // A .sciproject bundle becomes a NEW project, imported in its own process
   // (bundleImport.ts); opening it afterwards is the trust prompt.
   const importBundle = vscode.commands.registerCommand(
     'scistack.importProjectBundle',

@@ -80,11 +80,13 @@ truncated to 16 chars as `__fn_hash` in scidb's version keys.
 (`pyproject.toml` + `src/<name>/` holding its code, pipelines and entities file),
 so many projects can install it. Its functions are named after it
 (`emg_tools.bandpass`). *Installed* libraries (🔒, from `pip`) are read-only
-in a project; *authored* libraries (✏) live in the project's `libs/<name>/`, made
-by **⇪ Share as library** or **✎ Make my own copy**, and are edited on the canvas
-and published with **⇪**. A copy records its ancestors in `[library] derived_from`
-and depends on none of them. From a terminal: `scistack library create`, `scistack
-library copy <name> --as <new>`, `scistack library build`. → [Libraries](../sharing/libraries.md)
+in a project; *library folders* (✏) are found by their folder: the project's
+`libs/<name>/` (made by **⇧ Export** or **✎ Make my own copy**), or a library folder
+in one of the project's code folders (for example unzipped by **Import**). They are
+edited on the canvas and exported with **⇧** as one `.scimodule` file. A copy records
+its ancestors in `[library] derived_from` and depends on none of them. From a
+terminal: `scistack library export`, `scistack library import <file> --into <dir>`,
+`scistack library copy <name> --as <new>`, `scistack library build`. → [Libraries](../sharing/libraries.md)
 
 **Lineage** — The recorded provenance of a value: the function, its inputs, and
 its function hash. → [Lineage & Provenance](lineage.md)

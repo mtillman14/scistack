@@ -1,8 +1,10 @@
 """
-``scistack library list | add NAME | remove NAME | create | copy | build``: the
-project's libraries from the terminal (portability Stage 10a;
-plan-library-fork-chain: ``create`` and ``copy`` write ``libs/<name>/`` and
-switch the project to it, through the same service the GUI calls).
+``scistack library list | add NAME | remove NAME | create | export | import |
+copy | build``: the project's libraries from the terminal (portability Stage
+10a; plan-library-fork-chain: ``create`` and ``copy`` write ``libs/<name>/``
+and switch the project to it, through the same service the GUI calls;
+plan-library-file-sharing: ``export`` is ``create`` then a ``.scimodule``,
+``import`` unzips one into a folder, exactly as the GUI's Export / Import).
 
 The same owners as the GUI's Libraries list: ``config.add_package`` /
 ``remove_package`` (the ``packages`` list in scistack.toml) and
@@ -22,7 +24,7 @@ from pathlib import Path
 
 
 def add_library_subparsers(sub: argparse._SubParsersAction) -> None:
-    lib = sub.add_parser("library", help="List, add or remove the project's libraries.")
+    lib = sub.add_parser("library", help="List, add, remove, export or import the project's libraries.")
     lib.add_argument(
         "--project", type=Path, default=None,
         help="Project folder (default: the current directory).",
@@ -43,6 +45,27 @@ def add_library_subparsers(sub: argparse._SubParsersAction) -> None:
                         help="The submodule's name (or pipeline id when names repeat).")
     create.add_argument("--name", default=None, help="Library (import) name; default from the submodule's name.")
     create.add_argument("--db", default=None, help="Project database (default: as scistack export finds it).")
+    export = cmds.add_parser(
+        "export",
+        help="Export a submodule as a library file (.scimodule): writes libs/<name>/ (or "
+             "publishes into a library this project authors), then zips that folder.",
+    )
+    export.add_argument("--from-submodule", required=True, metavar="NAME_OR_ID",
+                        help="The submodule's name (or pipeline id when names repeat).")
+    export.add_argument("--name", default=None, help="Library (import) name; default from the submodule's name.")
+    export.add_argument("--out", type=Path, required=True, help="The .scimodule file to write.")
+    export.add_argument("--db", default=None, help="Project database (default: as scistack export finds it).")
+    imp = cmds.add_parser(
+        "import",
+        help="Unzip a library file (.scimodule) into DIR/<name>/. Never replaces an existing "
+             "folder; runs none of its code.",
+    )
+    imp.add_argument("file", type=Path, help="The .scimodule file.")
+    imp.add_argument("--into", type=Path, required=True, metavar="DIR",
+                     help="The folder to unzip into (the library lands in DIR/<name>/).")
+    imp.add_argument("--add-to-modules", action="store_true",
+                     help="Add DIR to scistack.toml modules when the project would not otherwise find it.")
+    imp.add_argument("--db", default=None, help="Project database (for --add-to-modules).")
     build = cmds.add_parser("build", help="Build a library folder into a wheel (pip wheel, no deps).")
     build.add_argument("folder", type=Path, help="The library folder (holds pyproject.toml).")
     build.add_argument("--out", type=Path, default=None, help="Where the wheel goes (default: FOLDER/dist).")
@@ -74,9 +97,13 @@ def _describe(project: Path) -> list[dict]:
     from scifor.project.discovery import authored_library_dirs, ensure_authored_libraries_importable
 
     ensure_authored_libraries_importable(project)
-    authored = {n for n, _ in authored_library_dirs(project)}
+    folders = dict(authored_library_dirs(project))
+    authored = set(folders)
     out = []
-    for name in _listed(project):
+    # Listed under packages, plus every library FOLDER the project can see
+    # (used without a packages entry: scifor.project.names.library_packages).
+    listed = _listed(project)
+    for name in [*listed, *sorted(n for n in folders if n not in listed)]:
         top = name.split(".")[0]
         if importlib.util.find_spec(top) is None:
             out.append({"library": name, "installed": False, "pipelines": [], "schema_keys": None,
@@ -88,6 +115,7 @@ def _describe(project: Path) -> list[dict]:
             "library": name,
             "installed": True,
             "authored": top in authored,
+            "folder": str(folders[top]) if top in folders else None,
             "derived_from": info.derived_from,
             "schema_keys": info.schema_keys,
             "pipelines": [p.name for p in info.pipelines],
@@ -97,14 +125,15 @@ def _describe(project: Path) -> list[dict]:
     return out
 
 
-def _create(args: argparse.Namespace) -> dict:
-    """Open the project WITH discovery (the generator needs the registry,
-    as export does) and share the submodule."""
+def _open_submodule(args: argparse.Namespace) -> "tuple[object, str, str]":
+    """``(db, pipeline id, library name)`` for ``create`` / ``export``: the
+    project opened WITH discovery (the generator needs the registry, as
+    export does) and the submodule named by ``--from-submodule``."""
     from scidb.inspect.cli import CLIError, resolve_db_path
 
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.headless import open_for_export
-    from scistack_gui.services.library_authoring import share, share_defaults
+    from scistack_gui.services.library_authoring import share_defaults
 
     try:
         db_path, _ = resolve_db_path(args.db)
@@ -122,7 +151,56 @@ def _create(args: argparse.Namespace) -> dict:
         )
     pid = matches[0]["pipeline_id"]
     name = args.name or share_defaults(db, pid)["name"]
+    return db, pid, name
+
+
+def _create(args: argparse.Namespace) -> dict:
+    from scistack_gui.services.library_authoring import share
+
+    db, pid, name = _open_submodule(args)
     return share(db, pid, name).to_dict()
+
+
+def _export(args: argparse.Namespace) -> dict:
+    from scistack_gui.services.library_authoring import export_library
+
+    db, pid, name = _open_submodule(args)
+    return export_library(db, pid, name, args.out.resolve())
+
+
+def _import(args: argparse.Namespace, project: Path) -> dict:
+    """Unzip, then (asked) add the folder to ``modules``. The project is not
+    opened: finding the library is the next open's job, as for any folder."""
+    from scidb.project.library import unpack
+    from scifor.project.discovery import authored_library_dirs, library_dir_conflicts, library_parent_in_scope
+
+    into = args.into.resolve()
+    report = unpack(args.file, into).to_dict()
+    in_scope = library_parent_in_scope(project, into)
+    added = None
+    if not in_scope and args.add_to_modules:
+        from scidb.inspect.cli import CLIError, resolve_db_path
+
+        from scistack_gui.project.config import add_path
+
+        try:
+            db_path, _ = resolve_db_path(args.db)
+        except CLIError as e:
+            raise ValueError(str(e)) from e
+        add_path(Path(db_path), into)
+        added = str(into)
+    used = str(dict(authored_library_dirs(project)).get(report["library"])) == report["folder"]
+    warnings = []
+    if not used and not in_scope and not added:
+        warnings.append(
+            f"{into} is not one of this project's code folders, so it does not use "
+            f"{report['library']}; rerun with --add-to-modules, or add the folder yourself"
+        )
+    conflict = library_dir_conflicts(project).get(report["library"])
+    if conflict:
+        warnings.append(f"{report['library']} is now in {len(conflict)} folders: "
+                        + ", ".join(map(str, conflict)) + "; neither is used until one is moved")
+    return {"report": report, "used": used, "added_to_modules": added, "warnings": warnings}
 
 
 def _print_report(report: dict) -> None:
@@ -189,6 +267,30 @@ def dispatch(args: argparse.Namespace) -> int:
             return 0
         _print_report(report)
         return 0
+    if cmd in ("export", "import"):
+        try:
+            out = _export(args) if cmd == "export" else _import(args, project)
+        except (ValueError, OSError) as e:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(e)}))
+            else:
+                print(f"Error: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps({"ok": True, **out}, default=str))
+        elif cmd == "export":
+            _print_report(out["report"])
+            f = out["file"]
+            print(f"saved {f['path']} ({len(f['files'])} file(s), {f['bytes']} bytes)")
+        else:
+            r = out["report"]
+            print(f"imported {r['library']} into {r['folder']} ({len(r['files'])} file(s))")
+            if out["added_to_modules"]:
+                print(f"added {out['added_to_modules']} to modules")
+            print("the project uses it" if out["used"] else "the project does not use it yet")
+            for w in out["warnings"]:
+                print(f"warning: {w}", file=sys.stderr)
+        return 0
     if cmd == "create":
         try:
             report = _create(args)
@@ -207,6 +309,14 @@ def dispatch(args: argparse.Namespace) -> int:
         if cmd == "add":
             add_package(None, args.name, project=project)
         elif cmd == "remove":
+            from scifor.project.discovery import authored_library_dirs
+
+            folder = dict(authored_library_dirs(project)).get(args.name.split(".")[0])
+            if folder is not None:
+                raise ValueError(
+                    f"{args.name} is used because its folder is at {folder}; to stop using it, "
+                    "move that folder out of this project's code folders (or delete it)"
+                )
             remove_package(None, args.name, project=project)
     except (ValueError, FileNotFoundError, OSError) as e:
         if args.json:
@@ -226,7 +336,7 @@ def dispatch(args: argparse.Namespace) -> int:
         print("no libraries listed")
     for lib in libraries:
         status = "" if lib["installed"] else "  (NOT INSTALLED)"
-        mine = "  (authored here: libs/)" if lib.get("authored") else ""
+        mine = f"  (library folder: {lib['folder']})" if lib.get("folder") else ""
         print(f"{lib['library']}{status}{mine}")
         if lib["schema_keys"]:
             print(f"  schema: {', '.join(lib['schema_keys'])}")

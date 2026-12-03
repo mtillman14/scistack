@@ -101,6 +101,24 @@ def _files_under(root: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def test_extension_bundle_extension_matches_its_owner():
+    """The VS Code extension's open dialog filters on its own copy of the
+    project bundle extension (TypeScript cannot import the Python constant).
+    The owner is scidb.project.bundle.EXTENSION; this fails if the copy drifts
+    (it once hard-coded '.scistack' in two places)."""
+    import re
+
+    from scidb.project.bundle import EXTENSION
+
+    core = Path(__file__).resolve().parents[1] / "extension" / "src" / "bundleImportCore.ts"
+    match = re.search(r"export const PROJECT_BUNDLE_EXTENSION = '([^']+)'", core.read_text())
+    assert match, f"PROJECT_BUNDLE_EXTENSION not found in {core}"
+    assert match.group(1) == EXTENSION
+    assert EXTENSION == ".sciproject"
+    importer = core.with_name("bundleImport.ts").read_text()
+    assert "'scistack'" not in importer and "'.scistack'" not in importer
+
+
 def test_export_flags_default_to_export_options():
     from scidb.project.bundle import ExportOptions
 
@@ -117,16 +135,16 @@ def test_import_history_defaults_to_import_projects_default():
     from scidb.project.bundle import import_project
 
     default = inspect.signature(import_project).parameters["import_history"].default
-    assert _parser().parse_args(["import", "b.scistack"]).import_history is default
-    assert _parser().parse_args(["import", "b.scistack", "--no-history"]).import_history is False
+    assert _parser().parse_args(["import", "b.sciproject"]).import_history is default
+    assert _parser().parse_args(["import", "b.sciproject", "--no-history"]).import_history is False
 
 
 def test_value_rules_defaults_to_import_projects_default():
     from scidb.project.bundle import import_project
 
     default = inspect.signature(import_project).parameters["value_rules"].default
-    assert _parser().parse_args(["import", "b.scistack"]).value_rules is default
-    assert _parser().parse_args(["import", "b.scistack", "--no-value-rules"]).value_rules is False
+    assert _parser().parse_args(["import", "b.sciproject"]).value_rules is default
+    assert _parser().parse_args(["import", "b.sciproject", "--no-value-rules"]).value_rules is False
 
 
 def test_the_gui_offers_exactly_the_cli_options(client):
@@ -172,19 +190,19 @@ def test_the_gui_handler_and_headless_export_write_the_same_bundle(client, pinne
     from scistack_gui.headless import export_open_project
 
     _build_source(client)
-    out_gui = pinned_root / "gui" / "study.scistack"
+    out_gui = pinned_root / "gui" / "study.sciproject"
     r = client.post("/api/bundles/export", json={"out_path": str(out_gui), "options": None})
     assert r.status_code == 200, r.text
     assert r.json()["path"] == str(out_gui)
     assert r.json()["bytes"] == out_gui.stat().st_size
 
-    out_headless = export_open_project(pinned_root / "cli" / "study.scistack")
+    out_headless = export_open_project(pinned_root / "cli" / "study.sciproject")
     assert _bundle_contents(out_gui) == _bundle_contents(out_headless)
 
 
 def test_the_gui_handler_honours_options_and_refuses_unknown_ones(client, pinned_root):
     _build_source(client)
-    out = pinned_root / "nohist.scistack"
+    out = pinned_root / "nohist.sciproject"
     r = client.post("/api/bundles/export", json={
         "out_path": str(out), "options": {"include_history": False},
     })
@@ -194,43 +212,43 @@ def test_the_gui_handler_honours_options_and_refuses_unknown_ones(client, pinned
     assert "history" not in sections
 
     bad = client.post("/api/bundles/export", json={
-        "out_path": str(pinned_root / "x.scistack"), "options": {"include_everything": True},
+        "out_path": str(pinned_root / "x.sciproject"), "options": {"include_everything": True},
     })
     assert bad.status_code == 400 and "unknown export option" in bad.text
-    rel = client.post("/api/bundles/export", json={"out_path": "relative.scistack"})
+    rel = client.post("/api/bundles/export", json={"out_path": "relative.sciproject"})
     assert rel.status_code == 400 and "absolute" in rel.text
 
 
 def test_attachable_export_writes_only_a_zip_holding_the_same_bundle(client, pinned_root):
-    """Issue #20, the bug reporter: GitHub refuses .scistack, so the handler
-    writes <name>.scistack.zip — and nothing else — whose one member is the
+    """Issue #20, the bug reporter: GitHub refuses .sciproject, so the handler
+    writes <name>.sciproject.zip — and nothing else — whose one member is the
     bundle a plain export writes."""
     from scistack_gui.headless import export_open_project
 
     _build_source(client)
     folder = pinned_root / "bug"
     r = client.post("/api/bundles/export", json={
-        "out_path": str(folder / "study.scistack.zip"), "options": None, "attachable": True,
+        "out_path": str(folder / "study.sciproject.zip"), "options": None, "attachable": True,
     })
     assert r.status_code == 200, r.text
     out = Path(r.json()["path"])
-    assert out == folder / "study.scistack.zip"
+    assert out == folder / "study.sciproject.zip"
     assert r.json()["bytes"] == out.stat().st_size
-    assert sorted(p.name for p in folder.iterdir()) == ["study.scistack.zip"]
+    assert sorted(p.name for p in folder.iterdir()) == ["study.sciproject.zip"]
 
     with zipfile.ZipFile(out) as zf:
-        assert zf.namelist() == ["study.scistack"]
+        assert zf.namelist() == ["study.sciproject"]
         (folder / "unpacked").mkdir()
-        zf.extract("study.scistack", folder / "unpacked")
-    plain = export_open_project(pinned_root / "plain" / "study.scistack")
-    assert _bundle_contents(folder / "unpacked" / "study.scistack") == _bundle_contents(plain)
+        zf.extract("study.sciproject", folder / "unpacked")
+    plain = export_open_project(pinned_root / "plain" / "study.sciproject")
+    assert _bundle_contents(folder / "unpacked" / "study.sciproject") == _bundle_contents(plain)
 
     # A name typed without the double suffix still gets it.
     r2 = client.post("/api/bundles/export", json={
         "out_path": str(folder / "other"), "attachable": True,
     })
     assert r2.status_code == 200, r2.text
-    assert r2.json()["path"] == str(folder / "other.scistack.zip")
+    assert r2.json()["path"] == str(folder / "other.sciproject.zip")
 
 
 # ---------------------------------------------------------------------------

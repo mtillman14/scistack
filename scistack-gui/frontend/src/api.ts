@@ -83,6 +83,26 @@ export async function pickSavePath(opts: {
 }
 
 /**
+ * Ask for an existing file, or (folders: true) a folder. VS Code shows the
+ * host's open dialog (`pick_open_path`, dagPanel.ts); the browser build
+ * cannot, so the user types an absolute path. null = cancelled.
+ */
+export async function pickOpenPath(opts: {
+  folders?: boolean;
+  formats?: string[];
+  filterName?: string;
+  title: string;
+  openLabel?: string;
+  defaultPath?: string;
+}): Promise<string | null> {
+  if (vscode) {
+    const picked = await callVSCode('pick_open_path', opts);
+    return (picked as { path: string | null }).path;
+  }
+  return askText(`${opts.title} (absolute path):`, opts.defaultPath ?? '');
+}
+
+/**
  * Show a saved file in the OS file manager (VS Code only: `reveal_in_os`,
  * dagPanel.ts). The browser build cannot reach the file system; callers
  * show the path instead.
@@ -418,6 +438,9 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     declare_library_requirements: { path: '/api/libraries/declare', method: 'POST', body: true },
     share_library_defaults:  { path: (p) => `/api/libraries/share-defaults?pipeline_id=${encodeURIComponent(p.pipeline_id as string)}` },
     share_as_library:        { path: '/api/libraries/share', method: 'POST', body: true },
+    export_library:          { path: '/api/libraries/export', method: 'POST', body: true },
+    describe_library_file:   { path: (p) => `/api/libraries/file-info?path=${encodeURIComponent(p.path as string)}&into_dir=${encodeURIComponent(p.into_dir as string)}` },
+    import_library_file:     { path: '/api/libraries/import', method: 'POST', body: true },
     add_library:             { path: '/api/libraries', method: 'POST', body: true },
     remove_library:          { path: (p) => `/api/libraries?name=${encodeURIComponent(p.name as string)}`, method: 'DELETE' },
     sync_libraries:          { path: '/api/libraries/sync', method: 'POST' },

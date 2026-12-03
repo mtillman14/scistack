@@ -37,9 +37,9 @@ class ExportBundle(BaseModel):
     out_path: str
     #: ``{option name: bool}``; an option left out takes its default.
     options: dict[str, bool] | None = None
-    #: Write ``<name>.scistack.zip`` (the bundle wrapped in a plain zip,
+    #: Write ``<name>.sciproject.zip`` (the bundle wrapped in a plain zip,
     #: ``scidb.project.bundle.zip_for_attachment``) instead of the bare
-    #: ``.scistack``: the bug reporter's file, which GitHub must accept as an
+    #: ``.sciproject``: the bug reporter's file, which GitHub must accept as an
     #: attachment (issue #20).
     attachable: bool = False
 
@@ -91,7 +91,7 @@ def _export_project_bundle(db, req: ExportBundle) -> dict:
 def _export_attachable(out: Path, options, db, report) -> Path:
     """The bundle goes to a temporary folder and only the ``.zip`` lands at
     *out*, so the user's folder holds the one file to attach. The inner
-    bundle is named after *out* without its ``.zip``/``.scistack``."""
+    bundle is named after *out* without its ``.zip``/``.sciproject``."""
     import tempfile
 
     from scidb.project.bundle import EXTENSION, zip_for_attachment
@@ -110,7 +110,7 @@ def _export_attachable(out: Path, options, db, report) -> Path:
 
 
 class VerifyRequest(BaseModel):
-    #: A run-history folder or a .scistack file; None = the imported run history (scidb.project.imported).
+    #: A run-history folder or a .sciproject file; None = the imported run history (scidb.project.imported).
     against: str | None = None
     rtol: float | None = None
     atol: float | None = None

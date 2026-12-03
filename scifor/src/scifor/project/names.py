@@ -17,8 +17,10 @@ functions. So every recording site and the GUI registry ask
 :func:`function_name`.
 
 **Which packages are libraries -- opt-in, never guessed.** A package is a
-library when the project lists it under ``packages`` in ``scistack.toml`` or
-it advertises a ``scistack.plugins`` entry point, and it is not the
+library when the project lists it under ``packages`` in ``scistack.toml``,
+its FOLDER is one the project can see (``libs/<name>/``, or a library
+folder inside a ``modules`` folder: ``scifor.project.discovery.authored_library_dirs``),
+or it advertises a ``scistack.plugins`` entry point, and it is not the
 project's own package (``scifor.project.discovery.own_package_dir``). "Anything
 installed" would be wrong: stubs and wrappers built inside SciStack's own
 packages (a MATLAB proxy, ``state.py``'s stub) carry the user function's
@@ -43,7 +45,7 @@ import time
 
 from scistacklog import Log
 
-from .discovery import authored_library_dirs, own_package_dir
+from .discovery import authored_library_dirs, library_dir_conflicts, own_package_dir
 from .config import read_scistack_section
 from .root import project_root
 from .schema_order import locate_config
@@ -90,6 +92,12 @@ def library_packages() -> frozenset[str]:
         packages |= _entry_point_packages()
     except Exception as e:  # never let naming fail a run
         Log.warn(f"[names] could not read {ENTRY_POINT_GROUP} entry points: {e}")
+    # A library FOLDER the project can see (libs/<name>/, or one inside a
+    # `modules` folder) is used without being listed: finding it is the step.
+    packages |= {n for n, _ in authored_library_dirs(root)}
+    # A library found in two folders is used from neither, listed or not:
+    # which copy would run is exactly what the user has to decide.
+    packages -= set(library_dir_conflicts(root))
     own = own_package_dir(root)
     if own is not None:
         packages.discard(own[0])
@@ -103,7 +111,8 @@ def library_packages() -> frozenset[str]:
 
 def authored_libraries() -> frozenset[str]:
     """The libraries of THIS project (:func:`library_packages`) that it
-    AUTHORS: those whose folder is ``<root>/libs/<name>/``
+    AUTHORS: those found as a FOLDER (``<root>/libs/<name>/``, or inside a
+    ``modules`` folder)
     (``scifor.project.discovery.authored_library_dirs``). Derived from the two
     owners every time -- no stored flag, no second list. Their pipelines are
     editable here (``scistack_gui.stores.library_lock``) and never re-synced over

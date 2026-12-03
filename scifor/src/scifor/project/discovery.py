@@ -112,22 +112,127 @@ the ones it made with Share as library or Make my own copy
 ``scidb.project.library`` writes (``pyproject.toml``, ``src/<name>/``)."""
 
 
-def authored_library_dirs(project_root: Path) -> "list[tuple[str, Path]]":
-    """``[(name, <root>/libs/<name>)]`` for every library this project
-    authors, sorted by name: a folder of ``libs/`` holding ``src/<name>/``.
+def is_library_folder(folder: Path) -> bool:
+    """Whether *folder* has the SHAPE of a SciStack library: a
+    ``pyproject.toml`` beside ``src/<folder name>/scistack_entities.toml``
+    holding a ``[library]`` table (``scidb.project.library.write_library``
+    always writes one). THE shape test: library discovery below and the GUI's
+    loose-code walk (which must not load a library's files as bare project
+    code) both ask here. Reads two small files; runs nothing."""
+    from .entities_file import DEFAULT_ENTITIES_FILENAME, LIBRARY
 
-    THE answer to "where are this project's own libraries?" -- naming
-    (``scifor.project.names.authored_libraries``), making them importable
-    (:func:`ensure_authored_libraries_importable`) and the authoring service
-    all ask here. Reads the folder layout only, never config."""
-    libs = Path(project_root) / AUTHORED_LIBRARIES_DIR
-    if not libs.is_dir():
+    folder = Path(folder)
+    entities = folder / "src" / folder.name / DEFAULT_ENTITIES_FILENAME
+    if not (folder / "pyproject.toml").is_file() or not entities.is_file():
+        return False
+    try:
+        data = tomllib.loads(entities.read_text("utf-8"))
+    except Exception as e:
+        logger.warning("[library-discovery] %s: unreadable %s (%s); not a library", folder, entities, e)
+        return False
+    return isinstance(data.get(LIBRARY), dict)
+
+
+def _module_dirs(project_root: Path) -> "list[tuple[str, Path]]":
+    """``[(entry as written, folder)]`` for each ``modules`` entry of the
+    project's ``scistack.toml`` that is a folder on this machine (globs and
+    files are not searched for libraries; an entry whose ``{root}`` this
+    machine does not define is skipped, and logged)."""
+    from .config import project_config_at, read_scistack_section, resolve_config_path
+
+    config = project_config_at(Path(project_root))
+    if config is None:
         return []
+    raw = (read_scistack_section(config) or {}).get("modules") or []
     out = []
-    for folder in sorted(libs.iterdir(), key=lambda p: p.name):
-        if folder.is_dir() and (folder / "src" / folder.name).is_dir():
-            out.append((folder.name, folder))
+    for entry in raw if isinstance(raw, list) else []:
+        entry = str(entry)
+        if any(c in entry for c in ("*", "?", "[")):
+            continue
+        try:
+            folder = resolve_config_path(config.parent, entry)
+        except Exception as e:  # an unresolvable {root} on this machine
+            logger.debug("[library-discovery] modules entry %r not searched: %s", entry, e)
+            continue
+        if folder.is_dir():
+            out.append((entry, folder))
     return out
+
+
+def _scan_library_dirs(project_root: Path) -> "tuple[list[tuple[str, Path]], dict[str, list[Path]]]":
+    """``(libraries, conflicts)``: see :func:`authored_library_dirs` and
+    :func:`library_dir_conflicts`, the two views of this one scan."""
+    root = Path(project_root)
+    found: dict[str, list[Path]] = {}
+
+    def add(folder: Path, where: str) -> None:
+        resolved = folder.resolve()
+        places = found.setdefault(folder.name, [])
+        if resolved not in places:
+            places.append(resolved)
+            logger.debug("[library-discovery] %s found at %s (%s)", folder.name, resolved, where)
+
+    libs = root / AUTHORED_LIBRARIES_DIR
+    if libs.is_dir():
+        for folder in sorted(libs.iterdir(), key=lambda p: p.name):
+            # libs/ is the project's own: its layout alone makes a library
+            # (folders written before the [library] table was required).
+            if folder.is_dir() and (folder / "src" / folder.name).is_dir():
+                add(folder, AUTHORED_LIBRARIES_DIR)
+    for entry, directory in _module_dirs(root):
+        # The entry itself, or a folder directly inside it: where Import
+        # unpacks one and where a cut-and-paste puts it. Deeper is not searched.
+        for folder in [directory, *sorted(p for p in directory.iterdir() if p.is_dir())]:
+            if folder.name != AUTHORED_LIBRARIES_DIR and is_library_folder(folder):
+                add(folder, f"modules entry {entry!r}")
+
+    libraries, conflicts = [], {}
+    for name in sorted(found):
+        places = found[name]
+        if len(places) == 1:
+            libraries.append((name, places[0]))
+        else:
+            conflicts[name] = places
+            logger.error(
+                "[library-discovery] library %s is in %d folders: %s. Neither is used "
+                "until one is moved or deleted.",
+                name, len(places), ", ".join(str(p) for p in places),
+            )
+    return libraries, conflicts
+
+
+def authored_library_dirs(project_root: Path) -> "list[tuple[str, Path]]":
+    """``[(name, folder)]`` for every library FOLDER this project uses,
+    sorted by name: each folder of ``<root>/libs/`` holding ``src/<name>/``,
+    plus every library-shaped folder (:func:`is_library_folder`) that is a
+    ``modules`` folder entry or directly inside one.
+
+    THE answer to "where are this project's own (editable) libraries?" --
+    naming (``scifor.project.names``), making them importable
+    (:func:`ensure_authored_libraries_importable`), the GUI's loose-code walk
+    and the authoring service all ask here. A library is found by its folder,
+    never by a list: moving ``libs/<name>/`` into a ``modules`` folder is a
+    cut and paste. A name found in two folders is in neither result (see
+    :func:`library_dir_conflicts`)."""
+    return _scan_library_dirs(project_root)[0]
+
+
+def library_parent_in_scope(project_root: Path, parent: Path) -> bool:
+    """Whether a library folder put directly inside *parent* is found
+    (:func:`authored_library_dirs`): *parent* is ``<root>/libs`` or a
+    ``modules`` folder entry. What Import asks before offering to add
+    *parent* to ``modules``."""
+    parent = Path(parent).resolve()
+    if parent == (Path(project_root) / AUTHORED_LIBRARIES_DIR).resolve():
+        return True
+    return any(parent == d.resolve() for _, d in _module_dirs(project_root))
+
+
+def library_dir_conflicts(project_root: Path) -> "dict[str, list[Path]]":
+    """``{name: [folders]}`` for each library name found in more than one
+    folder. Such a library is not used at all (picking one silently would
+    hide which copy runs); the library list reports it."""
+    return _scan_library_dirs(project_root)[1]
 
 
 def ensure_authored_libraries_importable(project_root: Path) -> list[str]:
@@ -138,10 +243,27 @@ def ensure_authored_libraries_importable(project_root: Path) -> list[str]:
 
     Deliberately not a :class:`PathInsert` block: a library's code is
     imported lazily long after discovery (``importlib.resources`` reads, the
-    MATLAB path lookup, a run), exactly as an installed package is."""
+    MATLAB path lookup, a run), exactly as an installed package is.
+
+    A library whose folder MOVED during the session (a cut and paste, then
+    Refresh) is imported from its new place: the ``src/`` this function put
+    on ``sys.path`` for it before is taken off, and its cached modules are
+    dropped, so nothing keeps reading the old folder."""
     added = []
     for name, folder in authored_library_dirs(project_root):
         src = str((folder / "src").resolve())
+        old = _library_src_on_path.get(name)
+        if old is not None and old != src:
+            if old in sys.path:
+                sys.path.remove(old)
+            purge_module(name)
+            logger.info("[library-discovery] library %s moved: %s -> %s; old modules dropped", name, old, src)
+        loaded = sys.modules.get(name)
+        loaded_file = getattr(loaded, "__file__", None) if loaded is not None else None
+        if loaded_file and not Path(loaded_file).resolve().is_relative_to(src):
+            purge_module(name)
+            logger.info("[library-discovery] library %s was loaded from %s, not %s; reloading", name, loaded_file, src)
+        _library_src_on_path[name] = src
         if src not in sys.path:
             sys.path.insert(0, src)
             added.append(src)
@@ -149,6 +271,11 @@ def ensure_authored_libraries_importable(project_root: Path) -> list[str]:
     if added:
         importlib.invalidate_caches()
     return added
+
+
+#: ``{library name: the src/ dir ensure_authored_libraries_importable put on
+#: sys.path for it}``, so a moved library's old entry can be taken off.
+_library_src_on_path: dict[str, str] = {}
 
 
 @dataclass

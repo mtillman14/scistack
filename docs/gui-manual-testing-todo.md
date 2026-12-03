@@ -300,14 +300,14 @@ EMPTY project with keys `[subject, session]` and, for the rename check, a scista
 **What changed:** The pipeline header has a **🐞 Report bug** button (after Clear Data). It opens a
 **Report a bug** popup: **Title**, **Description**, and **Save my project to attach to the issue**
 (ticked), with the same checkboxes as Export project (history on, data off, **Logs** on). **Save
-project & continue** asks where to save `<db>-bug-report.scistack.zip` (a plain zip holding the
-`.scistack`, because GitHub refuses `.scistack` attachments), then shows a second step: where the
+project & continue** asks where to save `<db>-bug-report.sciproject.zip` (a plain zip holding the
+`.sciproject`, because GitHub refuses `.sciproject` attachments), then shows a second step: where the
 file is, why attaching it helps, how to drag it in, with **Back**, **Show in folder** (VS Code),
 **Close** and **Open on GitHub**. The issue body names the file ("drag `…` into this box") above an
 **Environment** footer (GUI version, commit, build time, target) and gets the `bug` label.
 Unticking the project box makes the button **Open on GitHub** directly.
 Every project export now also carries the last 5,000 lines of `scistack.log` and
-`scistack-debug.log` (`logs/` in the bundle; the **⇩ export project** popover shows a **Logs:**
+`scistack-debug.log` (`logs/` in the bundle; the **⇧ export project** popover shows a **Logs:**
 checkbox; CLI `--no-logs`). Owners: link `frontend/src/components/bugReport.ts`; logs
 `scidb.project.bundle` (`LOG_TAIL_LINES`, `_logs_section`) + `scistacklog.tail_lines`; zip
 `zip_for_attachment`; VS Code opens links via `open_external` (GitHub https only,
@@ -319,14 +319,14 @@ the extension. Run a pipeline once first so the logs have content.
 **Frontend steps:**
 1. Click **🐞 Report bug**. The main button is disabled until the title has text.
 2. Type a title and description; leave **Save my project…** ticked; click **Save project & continue**.
-3. Accept the suggested `…-bug-report.scistack.zip` name in the save dialog.
+3. Accept the suggested `…-bug-report.sciproject.zip` name in the save dialog.
 4. On the second step, click **Show in folder**: the OS file manager opens on the file.
 5. Click **Open on GitHub** (allow VS Code to open the site). Drag the file into the description box.
-6. Unzip the file locally: it holds one `.scistack`; unzip that and look in `logs/`.
+6. Unzip the file locally: it holds one `.sciproject`; unzip that and look in `logs/`.
 7. Repeat with **Hide PathInput folders** ticked: the logs show `<PathInput RAW>` / `<project>` instead of folders.
 8. Untick **Save my project…**: the button reads **Open on GitHub** and skips the file.
 9. Paste a very long description (thousands of lines) and open again.
-10. Open **⇩ export project** (hypothesis tab strip): it has a **Logs:** checkbox, ticked.
+10. Open **⇧ export project** (hypothesis tab strip): it has a **Logs:** checkbox, ticked.
 
 **Expected:** Only the `.zip` appears in the chosen folder. GitHub accepts it as an attachment. The
 body has the title/description, the "Project file: drag `…` into this box" line, and the Environment
@@ -523,7 +523,7 @@ checks its steps and labels against the GUI. Each screenshot goes in
 
 | # | Hand-off | Steps | Screenshot file |
 | --- | --- | --- | --- |
-| 1 | 1 | Click **⇩ export project**, tick **History** and **Data**, leave **Wheelhouse** off. Capture the popover before clicking **Export…**. | `export_popover_history_data.png` |
+| 1 | 1 | Click **⇧ export project**, tick **History** and **Data**, leave **Wheelhouse** off. Capture the popover before clicking **Export…**. | `export_popover_history_data.png` |
 | 2 | 1 | **SciStack: Import Project Bundle…** on that file: keep `player, game`, **Decide later** for `game_stats_csv`, **Import history**. Capture the report with the Trust prompt over it. | `import_report_trust_prompt.png` |
 | 3 | 1 | **Trust, Install and Open**. Open Plot Studio on `GameStats`, pick `Points per game` from **Saved plots**. Capture the canvas and Plot Studio side by side. | `imported_canvas_green_saved_plot.png` |
 | 4 | 2 | Export with **History** only. Import into a folder holding `data/game_stats.csv`: **Choose my folder…**, **Import history**, **Trust and Open**. Click **▶ Run** on `read_csv`, then **✓ verify**. Capture the popover. | `verify_all_reproduced.png` |
@@ -531,7 +531,7 @@ checks its steps and labels against the GUI. Each screenshot goes in
 | 6 | 3 | Import the Best Player - scidb bundle, keep the schema, **Import history**. Capture the question. | `same_data_other_data_picker.png` |
 
 **You should see:**
-- Every label the page names matches the GUI: **⇩ export project**, **Export project**, **History** /
+- Every label the page names matches the GUI: **⇧ export project**, **Export project**, **History** /
   **Data** / **Wheelhouse**, the import questions (*Where should the new project go?*, the schema
   keys box, *PathInput "game_stats_csv": data/game_stats.csv*, *History (with data)* /
   *History (without data)*), **Trust, Install and Open** / **Trust and Open**, **Verify
@@ -3287,7 +3287,7 @@ in this canvas places that node here. Reload the VS Code window.
 
 ## 0zzzl. ✓ verify: your re-run vs the exporter — added 2026-10-09
 
-New: **✓ verify** in the tab strip (beside ⇩ export project). Reload the
+New: **✓ verify** in the tab strip (beside ⇧ export project). Reload the
 VS Code window.
 
 1. **Exact (archive):** in project A run a small pipeline and export it
@@ -3337,7 +3337,7 @@ Python is never installed into.
 4. **Trust and Open** (without install) opens without installing.
    `scistack install <folder>` later does the same check and install from
    the terminal (it asks to trust; `--yes` skips the question).
-5. Terminal: `scistack import X.scistack --trust` installs after the
+5. Terminal: `scistack import X.sciproject --trust` installs after the
    import; `--trust --no-install` does not. `scistack library build DIR`
    writes `DIR/dist/*.whl`.
 
@@ -3446,16 +3446,16 @@ Backend setup (until Stage 10b can generate one):
 
 ## 0zzzg. Whole-project export + "Import Project Bundle…" — added 2026-10-08
 
-New: an **⇩ export project** button in the tab strip (beside ⇧ import), and a
+New: an **⇧ export project** button in the tab strip (beside ⇩ import), and a
 VS Code command **SciStack: Import Project Bundle…**. Both frontend bundles
 and the extension are rebuilt; reload the VS Code window.
 
-1. **Export dialog:** click ⇩ export project. Two checkboxes: *History*
+1. **Export dialog:** click ⇧ export project. Two checkboxes: *History*
    (ticked) and *Data* (unticked). These defaults come from Python
    (`ExportOptions`); `scistack export --help` shows the same two with the
    same defaults.
-2. Click **Export…**: a save dialog filtered to `.scistack`, suggesting
-   `<database name>.scistack`. Save. The popover shows the path and size.
+2. Click **Export…**: a save dialog filtered to `.sciproject`, suggesting
+   `<database name>.sciproject`. Save. The popover shows the path and size.
    `scistack.log`: `[bundles] export_project_bundle -> ...` and `[bundle]
    export ...` lines.
 3. Untick History and tick Data, then Export: an error says data needs its
@@ -3478,8 +3478,8 @@ and the extension are rebuilt; reload the VS Code window.
 7. **Refusals:** import into the folder from step 4 again: an error says
    import makes a NEW project. Open a non-bundle file: an error names the
    file.
-8. Terminal (same code): `scistack bundle-info X.scistack`, `scistack import
-   X.scistack --into /tmp/t --schema subject --path-root RAW=/data`, then
+8. Terminal (same code): `scistack bundle-info X.sciproject`, `scistack import
+   X.sciproject --into /tmp/t --schema subject --path-root RAW=/data`, then
    `scistack import ... --check-code` (asks to trust; `--trust` skips the
    question) lists canvas nodes whose code is missing.
 9. The SciStack output channel logs the exact `python -m
@@ -6991,7 +6991,7 @@ Setup: a NEW project database with schema keys `subject` only, a PathInput `{sub
 Setup: a project whose PathInput has a `root_folder` (entities file) and at least one run with it.
 
 1. Export project: the dialog lists **Hide PathInput folders (for a public release)**, unticked.
-2. Tick it and export. Unzip the `.scistack`: `grep -r` for the root folder and for your project folder finds nothing; `code/.../scistack_entities.toml` keeps the PathInput with no `root_folder`.
+2. Tick it and export. Unzip the `.sciproject`: `grep -r` for the root folder and for your project folder finds nothing; `code/.../scistack_entities.toml` keeps the PathInput with no `root_folder`.
 3. Add `root_folder="/your/folder"` to a PathInput in a `.py` file and export with the box ticked: the export is refused, the message names the file and the PathInput (not the folder), and no file is written.
 4. Import the hidden bundle: the report flags each PathInput "the exporter hid its folder"; importing with a path root for one fills it in.
 
@@ -7005,6 +7005,22 @@ Setup: a submodule with at least two steps that have run, placed on main with it
 4. Inside the submodule, remove the line from the input port into a step. That step shows 🔌 disconnected. Back on main, the submodule shows **⚠ 1 step(s) disconnected inside** (amber) if another input→output route is still whole, or a red 🔌 badge if none is. The tooltip names the step.
 5. With a submodule nested inside another, break the only route through the inner one: the outer placement's inside badge turns red.
 6. In scistack.log, find `[ports] runnable_routes(...)` and `placement ... badges:`. They list the routes found and the disconnected steps.
+
+## Library files: ⇧ Export / Import (.scimodule), and .sciproject — added 2026-12-02
+
+Plan `.claude/plan-library-file-sharing.md`. Setup: a project with a submodule that has run (Python and, if you can, a MATLAB step), and a second, empty project.
+
+1. **Export project** saves `<db>.sciproject` (not `.scistack`); **SciStack: Import Project Bundle…** offers only `.sciproject` files. The bug reporter writes `…-bug-report.sciproject.zip`.
+2. Edit tab → Submodules: the row shows **⇧** (no ⇪). Click it, keep the name, **Export…**, save `emg.scimodule`. The report starts with `Saved emg 0.1.0 to …`, then the renames and `results carried`. The canvas stays green; the library appears under **Libraries** with ✏ and its row tooltip shows `folder: …/libs/emg`.
+3. Change a step inside the library pipeline, click **⇧** on its row under Libraries: it exports again (publish) without asking for a name.
+4. In the second project: **Libraries → ⇩ Import**. The file picker, then a folder picker, both start at the project folder. Pick a folder outside the project. The confirm says the folder will be added to the code folders and asks for trust. Confirm: the library appears with ✏, and the folder is now under `modules` in scistack.toml (and `[matlab] sources`).
+5. Its pipeline drags onto the canvas and runs. MATLAB steps run (the `+emg` folder is on MATLAB's path).
+6. Edit a `.py` file in the imported folder, **Refresh**: the library row says `changed since import: 1 file(s)` (tooltip names it).
+7. **Import** the same file into the same folder again: refused, says the copy was changed since import; nothing is overwritten.
+8. Open a third project whose `modules` include that same folder: the library is there with no Import, same pipelines.
+9. Cut and paste: in the first project, move `libs/emg/` into a folder listed in its `modules`, **Refresh**: same library, same placements, steps still green. Copy it back into `libs/` too (two copies): the Libraries list shows `emg is in 2 folders: …` and neither is used.
+10. **×** on a library folder's row: refused, saying to move the folder.
+11. In scistack.log: `[library-export]` (share / pack timing, size, sha256), `[library-import]` (unpacked, used=, added_to_modules=), `[library-discovery]` (found at …, moved …, in 2 folders).
 
 ---
 

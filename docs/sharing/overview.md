@@ -19,16 +19,16 @@ Project                    everything: code, settings, pipelines, run history
 
 | You want to share… | Use | What the other person gets | Page |
 | --- | --- | --- | --- |
-| **A whole project**: hand off a study, move computers, publish an analysis | `scistack export` → a `.scistack` file | A new project folder with your code, settings, pipelines and (optionally) your run history and results | [Export & Import Projects](export-import.md) |
+| **A whole project**: hand off a study, move computers, publish an analysis | `scistack export` → a `.sciproject` file | A new project folder with your code, settings, pipelines and (optionally) your run history and results | [Export & Import Projects](export-import.md) |
 | **One pipeline** with the functions and Variables it uses | The `.py` (or `.m`) files that define them | A copy they run inside **their** project, adapted to their schema keys with `bind` | [Share Part of a Project](pipelines.md) |
-| **Functions or a pipeline that several projects reuse**, and that you'll keep improving | A library: an installable package | Code they install and use, and that updates when they install your new version | [Libraries](libraries.md) |
+| **Functions or a pipeline that several projects reuse**, and that you'll keep improving | A library file (`.scimodule`), or an installable package | A library folder their projects use (or an installed package that updates when they install your new version) | [Libraries](libraries.md) |
 | **Plain functions**, for someone who doesn't use SciStack | The functions' file | Ordinary Python or MATLAB functions | [Share Part of a Project](pipelines.md#for-someone-who-doesnt-use-scistack) |
 
 ## What travels with each
 
 Your **raw data files** never travel, whichever way you share. The person you share with keeps their own copy and tells SciStack where it is.
 
-| | Project (`.scistack`) | Copied files | Library (package) |
+| | Project (`.sciproject`) | Copied files | Library (`.scimodule` or package) |
 | --- | --- | --- | --- |
 | Your function code (Python and MATLAB) | ✅ | ✅ the files you send | ✅ |
 | Pipelines (`for_each` calls) | ✅ | ✅ when the file defines them | ✅ |
@@ -52,7 +52,7 @@ Some ways of reusing code keep it **linked** to where it came from: change the o
 | `pipe.use(other)` or `uses=[other]` inside one project | `other` itself: its steps join the graph, nothing is copied | never: an edit to `other`'s steps shows everywhere it's used |
 | `pipe.use(other.bind(key_map=..., params=...))` | `other`, adapted for this one use | never for its steps. `bind` never changes `other` itself, so two pipelines can bind it differently. |
 | Copied `.py` / `.m` files | nothing | at once. Your later edits don't reach their copy. |
-| An imported `.scistack` project | nothing | at once: it's a new project, a copy. |
+| An imported `.sciproject` project | nothing | at once: it's a new project, a copy. |
 | An installed library | the version they installed | when they run `scistack library copy` to make their own copy. Until then they edit nothing in it, and installing your new version brings your changes. |
 
 Results are a different matter. SciStack never runs the same step twice on the same inputs with the same code and settings: a reused pipeline that matches what has already run shows as up to date. Linking is only about the **code**: whether an edit made here also changes it there.

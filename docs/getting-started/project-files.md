@@ -199,7 +199,7 @@ Installed packages to scan, by their import name (`"lab_emg_tools"`, not a path)
 
 The package must be installed in the project's virtual environment (`pip install ...`). **Used by:** GUI discovery, `scidb.scan_project`, and function naming in history. **Written by:** the GUI's library panel.
 
-A library listed here can also be one of **your own**: one you made with the GUI's **⇪ Share as library** or **✎ Make my own copy**. It lives in the project's `libs/<name>/` folder, which SciStack makes importable for the project by itself (no install needed in the GUI; run `pip install -e libs/<name>` to use it from your own scripts). Its pipelines are editable in the project.
+A **library folder** needs no entry here: one you made with the GUI's **⇧ Export** or **✎ Make my own copy** (in the project's `libs/<name>/`), one unzipped by **Import**, or any library folder that is (or is directly inside) a folder listed under [`modules`](#modules). SciStack finds it by its folder and makes it importable for the project by itself (no install needed in the GUI; run `pip install -e <the folder>` to use it from your own scripts). Its pipelines are editable in the project. Because it is found by its folder, moving it (say from `libs/` into your code folder) is a cut and paste. The same library name in two such folders is an error naming both, and neither is used until one is moved.
 
 #### `auto_discover`
 

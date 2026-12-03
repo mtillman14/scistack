@@ -202,8 +202,8 @@ Removing a node or edge from the canvas never deletes data. A step you remove is
 ## Sharing and reporting
 
 - **📄 Report** collects every saved figure and statistical result into one web page, each labelled with where it came from.
-- **⇩ export project** packs the project into a single bundle file. A colleague opens it with **SciStack: Import Project Bundle…** from the Command Palette.
-- **⇩** on a hypothesis tab or submodule node saves just that piece; **⇧ import** adds one to your project.
+- **⇧ export project** packs the project into a single bundle file. A colleague opens it with **SciStack: Import Project Bundle…** from the Command Palette.
+- **⇧** on a hypothesis tab or submodule node saves just that piece; **⇩ import** adds one to your project.
 - **⇪ Share as library** packages a submodule so other projects can install it and get your updates. The library lives in your project's `libs/` folder and stays editable; **⇪** on its row under **Libraries** publishes your later changes into it.
 - **Libraries** in the sidebar lists the libraries the project uses: yours (✏) and installed ones (🔒, read-only). **✎ Make my own copy** turns an installed library into one of yours under a new name. Steps renamed by any of these keep their results when their code didn't change.
 - **⚙** on a placed library pipeline shows its **tunables**: the Parameters and path inputs it needs (your project's values win) and step values you can set for that placement only.
