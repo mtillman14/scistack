@@ -219,7 +219,7 @@ logger = logging.getLogger(__name__)
 def for_each(
     fn: Callable,
     inputs: dict[str, Any],
-    outputs: list[type],
+    outputs: "list[type] | None" = None,
     dry_run: bool = False,
     save: bool = True,
     as_table: list[str] | bool | None = None,
@@ -260,7 +260,9 @@ def for_each(
             lineage tracking internally).
         inputs: Dict mapping parameter names to variable types, Fixed wrappers,
                 Merge wrappers, ColumnSelection wrappers, PathInput, or constants.
-        outputs: List of output types/objects with ``.save()``.
+        outputs: List of output types/objects with ``.save()``. A ``plot_``
+                    step takes none: its figure is recorded under its
+                    PathOutput's name (``scidb.load_figure``).
         dry_run: If True, only print what would happen without executing.
         save: If True (default), save each function run's output. If False,
                     nothing is written to the database. For an endpoint
@@ -659,9 +661,21 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     endpoint_kind, path_param, as_table = _endpoint_policy(
         getattr(fn, "__name__", ""), inputs, save, call.run.as_table
     )
+    outputs = call.outputs
+    if endpoint_kind == "plot":
+        # A plot_ step declares no output variable (D6/D11): its figure is
+        # recorded into the implicit FigureRecord under its PathOutput's name.
+        from scidb.model.figure_identity import plot_step_outputs
+
+        outputs = plot_step_outputs(getattr(fn, "__name__", ""), outputs, inputs)
     run = replace(call.run, as_table=as_table)
     if endpoint_kind == "plot":
-        fn = _make_plot_wrapper(fn, path_param)
+        # {param: variable} as scidb resolved it: the FigureInfo a plot_
+        # function's `context` (and every hook) is told what it drew.
+        from scidb.model.input_spec import type_name as _type_name
+
+        inputs_map = {p: _type_name(s) for p, s in inputs.items() if _type_name(s)}
+        fn = _make_plot_wrapper(fn, path_param, inputs_map)
         context = replace(context, inject_combo_metadata=True)
     elif endpoint_kind == "stat":
         fn = _make_stat_wrapper(fn, path_param, save)
@@ -685,7 +699,6 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     # Expand empty columns ([] / all) -> all data columns and validate the shared column
     # axis BEFORE version keys are built and before dry-run display,
     # so caching reflects the concrete column set.
-    outputs = call.outputs
     inputs = _resolve_for_columns(
         inputs, call.db, [_output_column_name(o) for o in outputs] if outputs else None
     )
@@ -1234,6 +1247,7 @@ def _find_skip_gate_record(
     fixed_rids=frozenset(),
     target_glue_rids=None,
     target_selection=None,
+    target_path_outputs=None,
 ):
     """Latest output record of ``type_name`` at ``schema_combo`` produced by an
     invocation of ``fn_name`` whose constants match ``target_const_hashes``
@@ -1244,6 +1258,10 @@ def _find_skip_gate_record(
     consumer's edge (not a constant): a candidate matches only when it bound
     exactly that record — so distinct Parameter values, an edited glue body
     and a changed glued value each disambiguate here, as plain constants do.
+
+    ``target_path_outputs`` (``{param: PathOutput name}``): a candidate must
+    be the SAME named figure (scidb.model.figure_identity) — another instance of
+    the function on the same inputs is another figure, never "already computed".
 
     ``target_selection`` is what this call narrowed (``SelectionAxis.to_json``, or
     None). A candidate must agree: the same rows under another axis (a subject that
@@ -1310,6 +1328,13 @@ def _find_skip_gate_record(
                 f"{rid[:12]}: Parameter-fed glue mismatch (stored={stored_glue}, "
                 f"target={dict(target_glue_rids or {})}) — the value, glue body "
                 f"or glued value differs"
+            )
+            continue
+        stored_names = sig.get("path_outputs") or {}
+        if stored_names != dict(target_path_outputs or {}):
+            _rejections.append(
+                f"{rid[:12]}: PathOutput name mismatch (stored={stored_names}, "
+                f"target={dict(target_path_outputs or {})})"
             )
             continue
         if sig.get("selection") != target_selection:
@@ -1417,9 +1442,18 @@ def _build_skip_hook(
 
     schema_keys: set = set(db.dataset_schema_keys)
 
-    # Pre-compute scalar constant inputs (mirrors ForEachConfig._get_direct_constants
-    # so skip-side and save-side constant bindings agree).
-    constant_values: dict = {}
+    # Constant inputs from THE owner (ForEachConfig: same classification and
+    # Parameter unwrap as the save side), split into identity constants and
+    # display-only text (scidb.model.display). Display text never decides
+    # WHICH figure the gate finds; a change of it makes the figure stale.
+    from scidb.model.display import split_constants
+    from scidb.model.figure_identity import path_output_names
+    from scidb.run.foreach_config import ForEachConfig as _Cfg
+
+    constant_values, display_values = split_constants(
+        fn, _Cfg(fn, inputs)._all_constants()
+    )
+    target_path_outputs = path_output_names(inputs)
     try:
         from scifor import PathInput as _PathInput
     except ImportError:
@@ -1448,7 +1482,6 @@ def _build_skip_hook(
             continue
         if isinstance(value, ColName):
             continue
-        constant_values[name] = value
 
     # Identity hash: use the caller-supplied override (MATLAB path passes its
     # source hash, since the sentinel ``fn`` has no meaningful bytecode hash);
@@ -1500,6 +1533,10 @@ def _build_skip_hook(
         Log.debug(f"[recompute] {combo_str} — {why}")
         return False
 
+    Log.debug(
+        f"[figure] _build_skip_hook: display-only={sorted(display_values)}, "
+        f"names={target_path_outputs}"
+    )
     Log.debug(
         f"_build_skip_hook: constants={list(constant_values.keys())}, "
         f"fn_hash={fn_hash[:12]}, selectors={ {k: v for k, v in selectors.items() if v} }"
@@ -1569,6 +1606,7 @@ def _build_skip_hook(
                 target_selection=(
                     _sel.axis.to_json() if _sel is not None and _sel.axis is not None else None
                 ),
+                target_path_outputs=target_path_outputs,
             )
             if rid is None:
                 Log.debug(
@@ -1641,6 +1679,17 @@ def _build_skip_hook(
                     return _recompute(combo_str, f"new constant {name}")
             elif stored_hash != cur_hash:
                 return _recompute(combo_str, f"constant {name} changed")
+
+        # Display-only text (a title, axis labels): same figure, new look.
+        cur_display = {n: _chash(v) for n, v in display_values.items()}
+        stored_display = sig.get("display_hashes") or {}
+        if stored_display != cur_display:
+            Log.info(
+                f"[figure] {fn_name} {combo_str}: display text changed "
+                f"(stored {sorted(stored_display)} vs current {sorted(cur_display)}: "
+                f"{ {k: v for k, v in display_values.items()} }) — re-drawing"
+            )
+            return _recompute(combo_str, "display text changed")
 
         # PathInputs: the spec that fed the stored record vs the one now.
         stored_pi = sig.get("path_inputs") or {}

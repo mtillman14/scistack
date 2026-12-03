@@ -105,8 +105,7 @@ def _run(fn, root, db, **kwargs):
     (root / "plots").mkdir(exist_ok=True)
     return for_each(
         fn,
-        inputs={"signal": HookSignal, "filename": PathOutput(str(root / "plots" / "{subject}.png"))},
-        outputs=[HookFigure],
+        inputs={"signal": HookSignal, "filename": PathOutput(str(root / "plots" / "{subject}.png"), name="out")},
         subject=["1", "2"],
         db=db,
         **kwargs,

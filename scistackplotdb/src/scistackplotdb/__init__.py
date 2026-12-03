@@ -41,6 +41,11 @@ from .endpoint import (
     PlotTypeExportError,
     EndpointExportError,
     endpoint_iterate_keys,
+    output_name_for,
+)
+from .figure_endpoint import (
+    AgnosticExportError,
+    generate_figure_endpoint,
 )
 from .hierarchy import join_frames, join_kind, joinable, joined_levels
 from .load import (
@@ -160,6 +165,9 @@ __all__ = [
     "EndpointInput",
     "why_not_wireable",
     "default_output_variable",
+    "output_name_for",
+    "AgnosticExportError",
+    "generate_figure_endpoint",
     "default_path_template",
 ]
 

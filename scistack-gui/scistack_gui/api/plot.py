@@ -127,6 +127,9 @@ class ExportRequest(BaseModel):
     spec: PlotSpecParam
     csv_path: str | None = None
     function_name: str | None = None
+    #: Ignored since 2026-12-03: a plot_ step declares no output variable (its
+    #: figure is recorded under its PathOutput name). Kept so an older panel
+    #: build's request still validates.
     output_variable: str | None = None
     path_template: str | None = None
     derived: DerivedParam | None = None
@@ -225,6 +228,26 @@ class SavedSaveRequest(BaseModel):
     add_to_pipeline: bool | None = False
     #: The canvas scope to place them on; None = the root canvas.
     pipeline_id: str | None = None
+    #: The instance node Plot Studio was opened from: re-saving updates THAT
+    #: node (plan F4). None = the only instance, or a new one.
+    node_id: str | None = None
+
+
+class DuplicateInstanceRequest(BaseModel):
+    """Plot Studio's Duplicate: copy the instance node Plot Studio was opened
+    from (plot_instance_service.duplicate_instance)."""
+
+    node_id: str
+    pipeline_id: str | None = None
+
+
+def _duplicate_instance(db, req: DuplicateInstanceRequest) -> dict:
+    from scistack_gui.ids import ROOT_SCOPE
+    from scistack_gui.services import plot_instance_service
+
+    return {"ok": True, **plot_instance_service.duplicate_instance(
+        db, req.node_id, req.pipeline_id or ROOT_SCOPE
+    )}
 
 
 class SavedOpenRequest(BaseModel):
@@ -504,7 +527,6 @@ def _export(db, req: ExportRequest) -> dict:
         db,
         _with_derived(req.spec, req.derived),
         function_name=req.function_name,
-        output_variable=req.output_variable,
         path_template=req.path_template,
         csv_path=req.csv_path,
     )
@@ -515,7 +537,6 @@ def _add_to_pipeline(db, req: ExportRequest) -> dict:
         db,
         _with_derived(req.spec, req.derived),
         function_name=req.function_name,
-        output_variable=req.output_variable,
         path_template=req.path_template,
     )
 
@@ -579,6 +600,7 @@ def _saved_save(db, req: SavedSaveRequest) -> dict:
         stats=req.stats,
         add_to_pipeline=bool(req.add_to_pipeline),
         pipeline_id=req.pipeline_id,
+        node_id=req.node_id,
     )
 
 
@@ -778,6 +800,11 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
     Handler(
         "plot_add_to_pipeline", "/plot/add-to-pipeline", ExportRequest,
         _add_to_pipeline, http_errors=_BAD_REQUEST, undoable=True, undo_label="add plot to pipeline",
+    ),
+    Handler(
+        "plot_duplicate_instance", "/plot/duplicate-instance", DuplicateInstanceRequest,
+        _duplicate_instance, http_errors=_BAD_REQUEST, undoable=True,
+        undo_label="duplicate plot instance",
     ),
     Handler(
         "plot_variant_sets_save", "/plot/variant-sets", VariantSetsRequest,

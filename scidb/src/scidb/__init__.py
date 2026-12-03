@@ -52,6 +52,7 @@ from scifor import (
 
 from scidb.model.across_variants import AcrossVariants
 from scidb.artifact_stamp import read_artifact_stamp, stamp_artifact
+from scidb.model.figure_identity import FigureRecord, load_figure
 from scidb.model.column_selection import ColumnSelection
 from scidb.model.parameter import Parameter
 from scidb.store.database import configure_database, get_database, is_empty, using_db
@@ -275,6 +276,8 @@ __all__ = [
     "AcrossVariants",
     "stamp_artifact",
     "read_artifact_stamp",
+    "FigureRecord",
+    "load_figure",
     "branch_param",
     "Merge",
     "ColumnSelection",

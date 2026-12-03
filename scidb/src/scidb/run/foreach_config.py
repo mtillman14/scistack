@@ -15,6 +15,12 @@ from scifor.project.names import function_name
 # Hoisted from function bodies (grug follow-up): no cycle, and already
 # loaded by `import scidb`, so this changes neither import order risk nor cost.
 from scidb.model.across_variants import AcrossVariants
+from scidb.model.display import DISPLAY_KEY, split_constants
+from scidb.model.figure_identity import (
+    PATH_OUTPUTS_KEY,
+    path_output_names,
+    path_outputs_term,
+)
 from scidb.model.filters import RawFilter
 from scidb.model.input_spec import is_loadable
 from scidb.model.input_spec import type_name
@@ -173,6 +179,9 @@ _CALL_ID_INCLUDED_KEYS = (
     "__as_table",
     "__across_variants",
     "__glue",
+    # A named PathOutput's NAME (scidb.model.figure_identity): which figure
+    # this is. Present only when the call has a PathOutput.
+    "__path_outputs",
 )
 
 
@@ -278,6 +287,8 @@ class CallSite:
     constants: Mapping[str, Any] = field(default_factory=dict)
     options: RunOptions = field(default_factory=lambda: RunOptions())
     glue: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    #: ``{param: PathOutput name}`` (figure_identity.path_output_names).
+    path_outputs: Mapping[str, str] = field(default_factory=dict)
 
     def call_site_keys(self) -> dict:
         """The call-site keys, spelled the one way ``call_id`` hashes them."""
@@ -304,6 +315,9 @@ class CallSite:
             keys["__across_variants"] = pooled
         if self.glue:
             keys["__glue"] = {p: list(self.glue[p]) for p in sorted(self.glue)}
+        named = path_outputs_term(self.path_outputs)
+        if named:
+            keys[PATH_OUTPUTS_KEY] = named
         return keys
 
     @property
@@ -370,6 +384,7 @@ class ForEachConfig:
             constants=self._get_direct_constants(),
             options=self.options,
             glue={p: chain_names(c) for p, c in self.glue.items()},
+            path_outputs=path_output_names(self.inputs),
         )
 
     def to_config_keys(self) -> dict:
@@ -390,6 +405,11 @@ class ForEachConfig:
         """
         keys = self.call_site().call_site_keys()
         keys["__fn_hash"] = _compute_fn_hash(self.fn)
+        # Display-only constants (scidb.model.display): in the record id, never
+        # in the call site or the branch params.
+        display = self.display_constants()
+        if display:
+            keys[DISPLAY_KEY] = display
         inputs_dict = self._serialize_inputs()
         if inputs_dict:
             keys["__inputs"] = inputs_dict
@@ -499,6 +519,18 @@ class ForEachConfig:
                     result[name] = repr(spec)
         return result
 
+    def _all_constants(self) -> dict:
+        """Every constant input, display-only ones included (unwrapped)."""
+        return {
+            k: single_value(v)
+            for k, v in self.inputs.items()
+            if not is_loadable(v) and not isinstance(v, (ColName, PathOutput, PathInput))
+        }
+
+    def display_constants(self) -> dict:
+        """The display-only constants (``fn.display_params``), sorted."""
+        return split_constants(self.fn, self._all_constants())[1]
+
     def _get_direct_constants(self) -> dict:
         """Return scalar constant inputs (non-loadable values).
 
@@ -530,11 +562,8 @@ class ForEachConfig:
         """
 
 
-        return {
-            k: single_value(v)
-            for k, v in self.inputs.items()
-            if not is_loadable(v) and not isinstance(v, (ColName, PathOutput, PathInput))
-        }
+        # Display-only constants are not identity constants (scidb.model.display).
+        return split_constants(self.fn, self._all_constants())[0]
 
     def _serialize_inputs(self) -> dict:
         """Serialize loadable inputs to a dict.

@@ -236,6 +236,7 @@ def compute_invocation_id(
     across_variants: Iterable[str] | None = None,
     iteration_level: Iterable[str] | None = None,
     function_name: str | None = None,
+    path_outputs: "dict | None" = None,
 ) -> str:
     """Content-addressed id for a unique function call (an *activity*).
 
@@ -268,6 +269,12 @@ def compute_invocation_id(
             history and its node could never go green. Folded in whenever it
             is not None; ``None`` only for activities with no function of their
             own (glue hops, the synthetic ``__save__``).
+        path_outputs: ``{param: PathOutput name}`` (scidb.model.figure_identity):
+            which named figure or report the call writes. Identity-bearing
+            (2026-12-03): two named instances of one function on the same
+            inputs are two activities. Folded in ONLY when non-empty, so every
+            id computed for a call without a PathOutput is unchanged. Stored in
+            ``_invocation_path_output`` for the backward readers.
         input_bindings: Iterable of input edges, one per realized input (variable
             *and* constant): ``bindings.Binding`` objects, or the legacy
             ``(param_name, input_record_id)`` / ``(param_name, input_record_id,
@@ -304,6 +311,11 @@ def compute_invocation_id(
         parts.append(f"level:{canonical_hash(level)}")
     if function_name is not None:
         parts.append(f"fn:{function_name}")
+    from scidb.model.figure_identity import path_outputs_term
+
+    named = path_outputs_term(path_outputs)
+    if named:
+        parts.append(f"path_outputs:{canonical_hash(named)}")
     inv_id = _sha16(*parts)
     logger.debug(
         "compute_invocation_id(fn=%s, fn_hash=%s, as_table=%s, distribute=%s, level=%s, "
@@ -718,6 +730,9 @@ def compute_wiring_id(
     A single-type input hashes the same whether it is spelled ``"X"`` or
     ``["X"]`` (:func:`_wiring_input_term`). History always spells it bare,
     while an edge-derived candidate list spells it as a one-item list; the
+    A named ``plot_`` figure needs no term here: each name records into its own
+    implicit type (``scidb.model.figure_identity.figure_type``), so two named
+    instances already differ by their OUTPUT type (2026-12-03).
     equivalence lives here so no caller has to remember to flatten first.
     """
     import json as _json

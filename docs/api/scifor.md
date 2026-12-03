@@ -312,20 +312,20 @@ A single spelling may be a bare string. Single-quote regex patterns so TOML keep
 ### PathOutput
 
 ```python
-PathOutput(template)
+PathOutput(template, *, name)
 ```
 
-Resolves the path of a file for `fn` to write. `{key}` takes the current combination's value. `{ColName}` takes the current column in a per-column run, so it needs an input with `iterate=True`. A `str` template gives a `str`, a `pathlib.Path` gives a `Path`.
+Resolves the path of a file for `fn` to write. `name` is required: it is the output's identity (which figure or report this is), the way a `PathInput`'s name is, so moving the output folder changes no id. `{name}` in the template takes the name. `{key}` takes the current combination's value. `{ColName}` takes the current column in a per-column run, so it needs an input with `iterate=True`. A `str` template gives a `str`, a `pathlib.Path` gives a `Path`.
 
 /// tab | Python
 ```python
-inputs={"x": df, "out": PathOutput("figures/{subject}_{session}.png")}
+inputs={"x": df, "out": PathOutput("figures/{name}/{subject}_{session}.png", name="trace")}
 ```
 ///
 
 /// tab | MATLAB
 ```matlab
-struct('x', tbl, 'out', scifor.PathOutput("figures/{subject}_{session}.png"))
+struct('x', tbl, 'out', scifor.PathOutput("figures/{name}/{subject}_{session}.png", name="trace"))
 ```
 ///
 

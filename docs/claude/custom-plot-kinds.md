@@ -90,6 +90,12 @@ Plot types and hook candidates are off the sidebar palette
 
 ## The pipeline
 
+**A saved plot on the canvas (2026-12-03)** uses the variable-agnostic
+generator instead (`custom_plot_service.generate_pipeline_code` →
+`scistackplotdb.generate_figure_endpoint`, each slot an input, the type imported
+at module level): one function per saved plot, drawing whatever each instance
+is fed. What follows is "Export code".
+
 Export code / Add to pipeline embed the spec (variant rows removed: the
 `for_each` input's `Variant(...)` pins the data) and call
 `scistackplot.render(tables, spec, plot_types=[fn])`, rebuilding each slot's

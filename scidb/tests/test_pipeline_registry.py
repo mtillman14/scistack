@@ -15,6 +15,7 @@ the non-executing dry run. Design: docs/claude/endpoint-first-pipelines.md.
 import numpy as np
 import pytest
 
+from scidb.model.figure_identity import figure_type
 from scidb import (
     BaseVariable,
     NotFoundError,
@@ -647,8 +648,8 @@ class TestEndpointRuns:
 
         from scidb import PathOutput
 
-        class GaitFigure(BaseVariable):
-            schema_version = 1
+        # A plot_ step records into its name's implicit figure type (no outputs=).
+        GaitFigure = figure_type("out")
 
         def plot_filtered(filtered, filename):
             fig, ax = plt.subplots()
@@ -671,9 +672,8 @@ class TestEndpointRuns:
             plot_filtered,
             {
                 "filtered": Filtered,
-                "filename": PathOutput(str(plots / "{subject}_{trial}.png")),
+                "filename": PathOutput(str(plots / "{subject}_{trial}.png"), name="out"),
             },
-            [GaitFigure],
             subject=SUBJECTS,
             trial=TRIALS,
             db=db,
@@ -1097,7 +1097,7 @@ class TestBinding:
 
         for_each(
             halve,
-            {"signal": RawSignal, "out": PathOutput("figs/{session}_{trial}.png")},
+            {"signal": RawSignal, "out": PathOutput("figs/{session}_{trial}.png", name="out")},
             [Filtered],
             session=SUBJECTS,
             trial=TRIALS,
@@ -1249,8 +1249,8 @@ class TestEndpointVerbs:
 
         from scidb import PathOutput
 
-        class VerbFigure(BaseVariable):
-            schema_version = 1
+        # A plot_ step records into its name's implicit figure type (no outputs=).
+        VerbFigure = figure_type("out")
 
         def plot_filtered(filtered, filename):
             fig, ax = plt.subplots()
@@ -1272,9 +1272,8 @@ class TestEndpointVerbs:
             plot_filtered,
             {
                 "filtered": Filtered,
-                "filename": PathOutput(str(plots / "{subject}_{trial}.png")),
+                "filename": PathOutput(str(plots / "{subject}_{trial}.png"), name="out"),
             },
-            [VerbFigure],
             subject=SUBJECTS,
             trial=TRIALS,
             db=db,

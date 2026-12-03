@@ -105,7 +105,6 @@ def generate_endpoint(
     *,
     input_variable: str,
     function_name: str | None = None,
-    output_variable: str | None = None,
     path_template: str | None = None,
     x_variable: str | None = None,
 ) -> EndpointCode:
@@ -124,7 +123,9 @@ def generate_endpoint(
     # the generated for_each have to agree on both — that is what
     # tests/test_fanout_parity.py checks.
     iterate_keys = endpoint_iterate_keys(spec, table)
-    output = output_variable or default_output_variable(input_variable)
+    # A plot_ step declares no output variable: scidb records the figure
+    # under its PathOutput's name (scidb.model.figure_identity).
+    output = ""
     template = path_template or default_path_template(name, iterate_keys)
 
     function_source = generate_plot_function(spec, table, function_name=name)
@@ -134,20 +135,19 @@ def generate_endpoint(
         input_variable=input_variable,
         x_variable=x_variable,
         path_template=template,
+        output_name=output_name_for(name),
     )
     foreach_source = _foreach_call(
         function_name=name,
         inputs=inputs,
         table_inputs=table_inputs,
-        output_variable=output,
         iterate_keys=iterate_keys,
     )
 
     Log.info(
-        "generated endpoint %s: input=%s output=%s iterate=%s",
+        "generated endpoint %s: input=%s iterate=%s",
         name,
         input_variable,
-        output,
         iterate_keys or "none",
         layer=LAYER,
     )
@@ -161,6 +161,12 @@ def generate_endpoint(
         inputs=inputs,
         as_table=table_inputs,
     )
+
+
+def output_name_for(function_name: str) -> str:
+    """The PathOutput name a generated step's first instance takes: the
+    function's bare name (``plot_my_thing`` -> ``my_thing``, plan D8)."""
+    return re.sub(r"^plot_", "", function_name)
 
 
 def default_output_variable(input_variable: str) -> str:
@@ -318,6 +324,7 @@ def endpoint_inputs(
     input_variable: str,
     x_variable: str | None,
     path_template: str,
+    output_name: str = "figure",
 ) -> "tuple[dict[str, EndpointInput], list[str]]":
     """``({param: EndpointInput}, as_table params)`` — THE owner of what the
     generated endpoint is fed. The ``for_each`` snippet (:func:`_foreach_call`)
@@ -377,7 +384,7 @@ def endpoint_inputs(
         inputs[group_param(group)] = EndpointInput(expression, **wire)
         table_inputs.append(group_param(group))
     inputs["filename"] = EndpointInput(
-        f'PathOutput("{path_template}")', template=path_template
+        f'PathOutput("{path_template}", name="{output_name}")', template=path_template
     )
     return inputs, table_inputs
 
@@ -405,7 +412,6 @@ def _foreach_call(
     function_name: str,
     inputs: "dict[str, EndpointInput]",
     table_inputs: list[str],
-    output_variable: str,
     iterate_keys: list[str],
 ) -> str:
     lines = [
@@ -414,7 +420,6 @@ def _foreach_call(
         "    inputs={",
         *(f'        "{param}": {inp.expression},' for param, inp in inputs.items()),
         "    },",
-        f"    outputs=[{output_variable}],",
         # A plot_ function receives the long-format table (schema keys as
         # columns) — as_table defaults ON only for stat_, so say it explicitly.
         f"    as_table={table_inputs!r},",
@@ -435,7 +440,7 @@ def required_declarations(code: EndpointCode) -> list[str]:
     writing the code, so a generated endpoint never references an undeclared
     type.
     """
-    return [code.output_variable]
+    return [code.output_variable] if code.output_variable else []
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +459,6 @@ def generate_plot_type_endpoint(
     import_from: str | None,
     first_slot: str = "y",
     function_name: str | None = None,
-    output_variable: str | None = None,
     path_template: str | None = None,
 ) -> EndpointCode:
     """The ``plot_`` endpoint for a figure a user plot type draws.
@@ -505,7 +509,7 @@ def generate_plot_type_endpoint(
     if name == bare:
         name = f"{name}_figure"
     iterate_keys = endpoint_iterate_keys(spec, tables[first_variable])
-    output = output_variable or default_output_variable(first_variable)
+    output = ""
     template = path_template or default_path_template(name, iterate_keys)
 
     # The data selection is the for_each input's (a Variant pin), so the
@@ -574,13 +578,14 @@ def generate_plot_type_endpoint(
             if param == first_slot else variable
         )
         inputs[param] = EndpointInput(expression, variable=_bare(expression))
-    inputs["filename"] = EndpointInput(f'PathOutput("{template}")', template=template)
+    inputs["filename"] = EndpointInput(
+        f'PathOutput("{template}", name="{output_name_for(name)}")', template=template
+    )
     table_inputs = list(slots)
     foreach_source = _foreach_call(
         function_name=name,
         inputs=inputs,
         table_inputs=table_inputs,
-        output_variable=output,
         iterate_keys=iterate_keys,
     )
     Log.info(

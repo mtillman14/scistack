@@ -55,8 +55,7 @@ def _run(code, inputs, tmp_path):
     keys = {key: [] for key in code.iterate_keys}
     result = for_each(
         namespace[code.function_name],
-        inputs={**inputs, "filename": PathOutput(str(tmp_path / "{subject}.png"))},
-        outputs=[StepLengthFigure],
+        inputs={**inputs, "filename": PathOutput(str(tmp_path / "{subject}.png"), name="out")},
         as_table=code.as_table,
         save=False,
         **keys,

@@ -194,6 +194,8 @@ class _Input:
     merge_name: str = ""
     how: str = "exact"
     template: str = ""
+    #: A path_output input's NAME (its identity; required, like the template).
+    output_name: str = ""
     text: str = ""
     path_input: Any = None
 
@@ -402,6 +404,7 @@ def _decode_input(raw: Any, numbers: np.ndarray, path_inputs: dict) -> _Input:
         merge_name=str(raw.get("merge_name") or ""),
         how=str(raw.get("how") or "exact"),
         template=str(raw.get("template") or ""),
+        output_name=str(raw.get("output_name") or ""),
         text=str(raw.get("text") or ""),
         path_input=path_input,
     )
@@ -534,7 +537,7 @@ def _surrogate(item: _Input, *, extents_for: "set[str] | None" = None) -> Any:
     if kind == "path_input":
         return item.path_input
     if kind == "path_output":
-        return PathOutput(item.template)
+        return PathOutput(item.template, name=item.output_name or None)
     if kind == "colname_deferred":
         return ColName()
     if kind == "colname_static" and item.table is not None:
@@ -882,7 +885,7 @@ def _constant_delivery(item: _Input, run: RunPlan, combos: "list[dict]",
         if given is not None and sources is not None:
             paths = [str(given[s]) for s in sources]
         else:
-            paths = [str(PathOutput(item.template).resolve(c, None)) for c in combos]
+            paths = [str(PathOutput(item.template, name=item.output_name or None).resolve(c, None)) for c in combos]
         return _path_delivery(item.name, paths, [("", "")] * len(paths), "char")
     if item.kind in ("path_input", "fixed_path_input"):
         if not options.get("resolve_pathinput", True):

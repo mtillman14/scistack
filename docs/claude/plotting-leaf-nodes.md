@@ -33,7 +33,11 @@ instead of silently becoming an iteration key.
 ## Plotting leaves (`plot_`)
 
 A `plot_` function must be given a `PathOutput` input naming where the figure
-goes (required — raises without it), and returns a matplotlib `Figure`:
+goes and WHICH figure it is (`name=`, required — raises without it), and returns
+a matplotlib `Figure`. It declares **no output variable** (2026-12-03): scidb
+records the figure into an implicit type per name (`figure_type(name)`), loaded
+with `scidb.load_figure(name, **location)`; passing `outputs=` raises `TypeError`
+naming the fix (`display-only-parameters.md`):
 
 ```python
 def plot_timeseries(signal, filename, subject=None, signal_limits=None):
@@ -44,13 +48,12 @@ def plot_timeseries(signal, filename, subject=None, signal_limits=None):
 for_each(
     plot_timeseries,
     inputs={"signal": RawSignal,
-            "filename": PathOutput("plots/{subject}_{trial}.png")},
-    outputs=[PlotFigure],
+            "filename": PathOutput("plots/{subject}_{trial}.png", name="timeseries")},
     share_limits={"signal": ["subject"]},
     subject=["1", "2"], trial=["1", "2", "3"],
 )
 
-PlotFigure.load(subject="1", trial="2")   # -> "plots/1_2.png"
+load_figure("timeseries", subject="1", trial="2").data   # -> "plots/1_2.png"
 ```
 
 - **Figure wrapper** (`_make_plot_wrapper`): saves the returned Figure to the
@@ -58,6 +61,12 @@ PlotFigure.load(subject="1", trial="2")   # -> "plots/1_2.png"
   across combos), and returns the path **string** — which in record mode flows
   through the normal lineage + save path as a queryable `VARCHAR` record. A
   `str`/`Path` return passes through (fn saved it itself).
+- **`context`**: a `plot_` function that declares a `context` parameter receives
+  a `scidb.figure_hooks.FigureInfo` whose `inputs` is `{param: variable}` as scidb
+  resolved the edges — how a generated function draws whatever its instance is
+  fed (`scistackplotdb.figure_endpoint`).
+- **Display-only text**: `plot_x.display_params = ("title",)` keeps a title out
+  of the call id and the branch params; editing it replaces that named figure.
 - **`share_limits={"input": [keys_to_hold_fixed]}`** — scifor prepass giving
   every combo in a group a shared `{input}_limits=(min, max)` kwarg (only
   injected if the signature accepts it). General, not plot-specific.
@@ -84,7 +93,7 @@ def stat_step_length(df, filename):
 
 for_each(stat_step_length,
          inputs={"df": StepLength,
-                 "filename": PathOutput("reports/step_length_ttest.pdf")},
+                 "filename": PathOutput("reports/step_length_ttest.pdf", name="step_length_ttest")},
          outputs=[StepLengthTTest])   # no iteration kwargs: grand aggregation fans in
 ```
 
@@ -169,10 +178,13 @@ one place. MATLAB specifics:
 ```matlab
 scidb.for_each(@plot_timeseries, ...
     struct('signal', RawSignal(), ...
-           'filename', scifor.PathOutput("plots/{subject}_{low_hz}.png")), ...
+           'filename', scifor.PathOutput("plots/{subject}_{low_hz}.png", name="timeseries")), ...
     {PlotFigure()}, subject=["1" "2"], trial=["1" "2" "3"]);
 ```
 
+- A MATLAB `plot_` step still lists its output (`{PlotFigure()}`): only the
+  Python path records into the implicit per-name type. The name still reaches
+  every id through the bridge (`PathOutput.m` requires `name=`).
 - Endpoint detection needs a **NAMED** `plot_*`/`stat_*` function handle
   (`func2str(@(x)...)` starts with `@`).
 - A `plot_` fn returns a graphics handle → exported via `exportgraphics`

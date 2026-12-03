@@ -288,6 +288,7 @@ def compute_call_id(
     from scistack_gui.domain.edge_resolver import (
         BINDING_MERGE,
         BINDING_PATHINPUT,
+        BINDING_PATHOUTPUT,
         BINDING_VARIABLE,
         merge_binding_key,
         path_input_names,
@@ -297,6 +298,7 @@ def compute_call_id(
 
     inputs: dict = {}
     across_variants: list = []
+    path_outputs: dict = {}
     for param, binding in (target.get("bindings") or {}).items():
         kind = binding.get("kind")
         if kind == BINDING_VARIABLE:
@@ -333,6 +335,12 @@ def compute_call_id(
                 )
                 return None
             inputs[param] = pi_key
+        elif kind == BINDING_PATHOUTPUT:
+            # The output's NAME is call-site identity (scidb.model.
+            # figure_identity); the template is not.
+            from scidb.model.figure_identity import default_output_name
+
+            path_outputs[param] = binding.get("name") or default_output_name(function_name)
         # BINDING_PARAMETER contributes nothing: its concrete values travel
         # in __constants, exactly as in scidb's ForEachConfig.
 
@@ -349,6 +357,7 @@ def compute_call_id(
             across_variants=tuple(across_variants),
         ),
         glue={p: list(names) for p, names in (target.get("glue_chains") or {}).items()},
+        path_outputs=path_outputs,
     ).call_id
 
 

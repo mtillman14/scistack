@@ -22,6 +22,10 @@
     "types": ["node"]
   },
   "include": [
+    "src/components/PlotStudio/plotInstance.ts",
+    "src/components/PlotStudio/plotInstance.test.ts",
+    "src/components/Sidebar/outputName.ts",
+    "src/components/Sidebar/outputName.test.ts",
     "src/components/DAG/stepVerdict.ts",
     "src/components/DAG/stepVerdict.test.ts",
     "src/components/DataView/dataView.ts",

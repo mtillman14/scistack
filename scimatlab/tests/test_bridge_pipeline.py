@@ -222,6 +222,7 @@ class TestExecutionOrder:
                 "filename": {
                     "kind": "path_output",
                     "template": "figs/{subject}_{trial}.png",
+                    "name": "fig",
                 },
             },
             output_class_names=["MFig"],
@@ -255,6 +256,7 @@ class TestBindingBridge:
                 "out": {
                     "kind": "path_output",
                     "template": "figs/{session}_{trial}.png",
+                    "name": "fig",
                 },
             },
             output_class_names=["MFilt"],
@@ -303,7 +305,7 @@ class TestForwarders:
             fn_hash="plot-hash",
             inputs_spec={
                 "x": {"kind": "var_type", "type_name": "MFilt"},
-                "filename": {"kind": "path_output", "template": "figs/{subject}.png"},
+                "filename": {"kind": "path_output", "template": "figs/{subject}.png", "name": "fig"},
             },
             output_class_names=["MFig"],
             metadata_iterables={"subject": SUBJECTS},

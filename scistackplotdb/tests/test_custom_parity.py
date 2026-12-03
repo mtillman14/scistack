@@ -49,9 +49,8 @@ def _pipeline(tmp_path) -> dict[str, dict]:
         inputs={
             "steps": StepLength,
             "mass": Mass,
-            "filename": PathOutput(str(tmp_path / "parity_{subject}.png")),
+            "filename": PathOutput(str(tmp_path / "parity_{subject}.png"), name="out"),
         },
-        outputs=[StepLengthFigure],
         as_table=True,
         save=False,
         subject=[],

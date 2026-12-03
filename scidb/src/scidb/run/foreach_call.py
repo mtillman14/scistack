@@ -182,7 +182,7 @@ class ForEachCall:
         return cls(
             fn=fn,
             inputs=inputs,
-            outputs=outputs,
+            outputs=list(outputs or []),
             run=RunOptions(**bundles["run"]),
             selection=RunSelection(**bundles["selection"]),
             context=RunContext(**bundles["context"]),

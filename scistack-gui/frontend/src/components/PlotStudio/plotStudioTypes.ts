@@ -4,6 +4,7 @@
 import type { PlotTypeSummary, SlotChoice } from './plotTypes'
 import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type VariantSet as GeneratedVariantSet, type PlotSpec } from '../../generated/api-types'
 import { type KindTile } from './kindTiles'
+import { type PlotInstance } from './plotInstance'
 import { type SampleOverlay } from './showSample'
 import { type CompareCapability } from './compare'
 import { type TimeZoneCapability } from './timeZone'
@@ -516,6 +517,8 @@ export function applyPickedLocation(spec: Spec, path: PathStep[], schemaKeys: st
 }
 
 export interface DescribeResponse {
+  /** Opened on an instance of a saved plot's generated function (plotInstance.ts). */
+  plot_instance?: PlotInstance
   catalog: {
     measures: {
       name: string

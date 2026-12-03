@@ -301,8 +301,16 @@ def _parse_json_dict(val: Any) -> dict:
 
 
 def _constant_bindings(meta: dict) -> dict[str, Any]:
-    """Constant inputs from ``__constants`` → ``{param_name: value}``."""
-    return _parse_json_dict(meta.get("__constants"))
+    """Constant inputs from ``__constants`` → ``{param_name: value}``, plus the
+    display-only ones from ``__display`` (scidb.model.display): those are not
+    call-site identity, but they ARE edges of the invocation (marked with
+    ``DISPLAY_SELECTOR``), so the invocation id moves when they change and
+    every backward reader that rebuilds the id from stored edges agrees."""
+    from scidb.model.display import DISPLAY_KEY
+
+    out = _parse_json_dict(meta.get("__constants"))
+    out.update(_parse_json_dict(meta.get(DISPLAY_KEY)))
+    return out
 
 
 def _constant_glue(meta: dict) -> dict[str, dict]:
@@ -311,6 +319,21 @@ def _constant_glue(meta: dict) -> dict[str, dict]:
     from scidb.run.glue import CONSTANT_GLUE_KEY
 
     return _parse_json_dict(meta.get(CONSTANT_GLUE_KEY))
+
+
+def _display_names(meta: dict) -> frozenset:
+    """The params of ``__display`` (display-only constants)."""
+    from scidb.model.display import DISPLAY_KEY
+
+    return frozenset(_parse_json_dict(meta.get(DISPLAY_KEY)))
+
+
+def constant_selector(param: str, display: "frozenset | set") -> "str | None":
+    """The selector of a constant edge: ``DISPLAY_SELECTOR`` for a
+    display-only one, else None. THE one rule (save identity, record_run)."""
+    from scidb.model.display import DISPLAY_SELECTOR
+
+    return DISPLAY_SELECTOR if param in display else None
 
 
 def constant_edge_rid(raw_record_id: str, entry: "dict | None") -> str:
@@ -332,12 +355,17 @@ def constant_edge_rid(raw_record_id: str, entry: "dict | None") -> str:
     return constant_glue_rid(raw_record_id, entry) if entry else raw_record_id
 
 
-def constant_bindings(constants: dict, constant_glue: dict) -> list[Binding]:
+def constant_bindings(
+    constants: dict, constant_glue: dict, display: "frozenset | set" = frozenset()
+) -> list[Binding]:
     """The input edges a call's constants contribute (``constants`` holds RAW
-    values; ``constant_glue`` is the call's ``__constant_glue`` value)."""
+    values; ``constant_glue`` is the call's ``__constant_glue`` value;
+    ``display`` names the display-only ones, whose edges carry
+    ``DISPLAY_SELECTOR``)."""
     return [
         Binding(param, constant_edge_rid(compute_constant_record_id(value),
-                                         constant_glue.get(param)), None)
+                                         constant_glue.get(param)),
+                constant_selector(param, display))
         for param, value in constants.items()
     ]
 
@@ -505,7 +533,7 @@ def invocation_identity(meta: dict, bindings) -> str:
     as_table = _normalize_as_table(meta, loadable_params)
     distribute = bool(meta.get("__distribute", False))
     edges: list[Binding] = list(var_b)
-    edges.extend(constant_bindings(const_b, _constant_glue(meta)))
+    edges.extend(constant_bindings(const_b, _constant_glue(meta), _display_names(meta)))
     edges.extend(_pathinput_bindings(meta))
     edges.extend(_selection_bindings(meta))
     edges.extend(_merge_bindings(meta))
@@ -517,6 +545,7 @@ def invocation_identity(meta: dict, bindings) -> str:
         across_variants=_across_variants(meta),
         iteration_level=_iteration_level(meta),
         function_name=meta.get("__fn"),
+        path_outputs=_path_outputs(meta),
     )
 
 
@@ -566,6 +595,15 @@ def _across_variants(meta: dict) -> list[str]:
         except (json.JSONDecodeError, TypeError):
             raw = []
     return sorted(str(p) for p in (raw or []))
+
+
+def _path_outputs(meta: dict) -> dict[str, str]:
+    """``{param: PathOutput name}`` from ``__path_outputs`` (scidb.model.
+    figure_identity), or ``{}``. The ONE save-side reader, so the invocation id,
+    the cache key and the stored ``_invocation_path_output`` rows agree."""
+    from scidb.model.figure_identity import PATH_OUTPUTS_KEY
+
+    return {str(k): str(v) for k, v in _parse_json_dict(meta.get(PATH_OUTPUTS_KEY)).items()}
 
 
 def _iteration_level(meta: dict) -> "list[str] | None":
@@ -709,6 +747,8 @@ def record_run(
     # (inv, param) inputs pooled with no where= (``_invocation_pooled``). Written
     # even when the invocation already exists: a re-run of an older one gains it.
     pooled_rows: set[tuple[str, str]] = set()
+    # (inv, param, name) of each named PathOutput (``_invocation_path_output``).
+    path_output_rows: set[tuple[str, str, str]] = set()
     # param -> invocations whose Parameter-fed glue hop this run wrote
     constant_glue_hops: dict[str, int] = {}
     # param -> invocations whose PathInput-fed glue hop this run wrote
@@ -741,6 +781,8 @@ def record_run(
             tuple(sorted(tuple(b) for b in g.bindings)),
             repr(meta.get("__inputs")),
             repr(meta.get("__constants")),
+            repr(meta.get("__display")),
+            repr(meta.get("__path_outputs")),
             repr(meta.get(CONSTANT_GLUE_KEY)),
             repr(meta.get(PATHINPUT_GLUE_KEY)),
             repr(meta.get("__as_table")),
@@ -763,6 +805,7 @@ def record_run(
             distribute = bool(meta.get("__distribute", False))
             across_variants = _across_variants(meta)
             iteration_level = _iteration_level(meta)
+            path_outputs = _path_outputs(meta)
 
             # Assemble the full binding set (variables + constants) and the
             # constant entity/value rows it implies; constants carry no selector.
@@ -770,6 +813,7 @@ def record_run(
             # and its raw constant feeds the glue hop (glued_hops below).
             bindings: list[Binding] = list(var_b)
             const_glue = _constant_glue(meta)
+            display_names = _display_names(meta)
             glued_hops: dict[str, tuple[str, str, dict]] = {}  # param -> (crid, vrid, entry)
             for param, value in const_b.items():
                 # canonical_hash drives the record id too, so hash once and derive
@@ -779,7 +823,7 @@ def record_run(
                 crid = constant_record_id_from_hash(ch)
                 entry = const_glue.get(param)
                 rid = constant_edge_rid(crid, entry)
-                bindings.append(Binding(param, rid, None))
+                bindings.append(Binding(param, rid, constant_selector(param, display_names)))
                 if entry:
                     glued_hops[param] = (crid, rid, entry)
                 constant_rows[crid] = (
@@ -840,6 +884,7 @@ def record_run(
                 across_variants=across_variants,
                 iteration_level=iteration_level,
                 function_name=meta.get("__fn"),
+                path_outputs=path_outputs,
             )
             stamped = g.invocation_id or meta.get("__invocation_id")
             if stamped and stamped != inv_id:
@@ -879,6 +924,9 @@ def record_run(
             for b in bindings:
                 input_edges[(inv_id, b.param, b.rid)] = b.selector
             pooled_rows.update((inv_id, str(p)) for p in g.pooled_params)
+            path_output_rows.update((inv_id, p, n) for p, n in path_outputs.items())
+            if path_outputs:
+                logger.debug("[figure] fn=%s: invocation %s writes %s", fn_name, inv_id, path_outputs)
             for param in const_b:
                 declared = parameter_names.get(param)
                 if param in glued_hops:
@@ -1135,6 +1183,7 @@ def record_run(
         output_types=output_types,
         output_params=output_params,
         pooled_rows=pooled_rows,
+        path_output_rows=path_output_rows,
     )
     timings["3_commit"] = time.perf_counter() - _t_commit
     timings["total"] = time.perf_counter() - _t_start
@@ -1364,6 +1413,7 @@ def _commit_graph(
     output_types: "list[str] | None" = None,
     output_params: "list[str] | None" = None,
     pooled_rows: "set[tuple[str, str]] | None" = None,
+    path_output_rows: "set[tuple[str, str, str]] | None" = None,
 ) -> None:
     """Transactionally insert the assembled graph rows + the append-only run.
 
@@ -1454,6 +1504,16 @@ def _commit_graph(
                     "_invocation_pooled",
                     ("invocation_id", "param_name"),
                     sorted(pooled_rows),
+                    conflict_cols=["invocation_id", "param_name"],
+                ),
+            )
+        if path_output_rows:
+            _timed(
+                "3c_invocation_path_output",
+                lambda: duck.bulk_insert(
+                    "_invocation_path_output",
+                    ("invocation_id", "param_name", "name"),
+                    sorted(path_output_rows),
                     conflict_cols=["invocation_id", "param_name"],
                 ),
             )

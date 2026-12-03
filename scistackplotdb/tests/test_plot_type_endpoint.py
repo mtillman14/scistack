@@ -60,8 +60,7 @@ def _run_generated(code, inputs, tmp_path):
     fn = namespace[code.function_name]
     for_each(
         fn,
-        inputs={**inputs, "filename": PathOutput(str(tmp_path / "{subject}.png"))},
-        outputs=[StepLengthFigure],
+        inputs={**inputs, "filename": PathOutput(str(tmp_path / "{subject}.png"), name="out")},
         as_table=code.as_table,
         save=False,
         subject=[],

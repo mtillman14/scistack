@@ -488,6 +488,7 @@ def _clone_nodes(
     node_ids: "list[str] | None",
     target_pid: str,
     anchor: "tuple[float, float] | None" = None,
+    name_instances: bool = False,
 ) -> "tuple[dict[str, str], int, int]":
     """Copy a set of ``source_pid``'s nodes (``node_ids=None`` means every
     node in the scope) into ``target_pid`` with fresh ids. Shared by
@@ -592,6 +593,15 @@ def _clone_nodes(
             solidified_id, solidify_pos["x"], solidify_pos["y"], pipeline_id=source_pid
         )
 
+    if name_instances:
+        # A copied output-path node is a new INSTANCE: the next free name of
+        # its function (plan D8/D10), so the copy is another figure.
+        from scistack_gui.ids import FN_ID_PREFIX
+        from scistack_gui.services import plot_instance_service
+
+        for new_id in old_to_new.values():
+            if str(new_id).startswith(FN_ID_PREFIX):
+                plot_instance_service.name_instance(db, new_id)
     n_edges = sum(1 for e in snap.edges if e.source in old_to_new and e.target in old_to_new)
     return old_to_new, len(old_to_new), n_edges
 
@@ -692,7 +702,7 @@ def paste_nodes(
 
     db = get_db()
     old_to_new, n_nodes, n_edges = _clone_nodes(
-        db, source_pipeline_id, node_ids, target_pipeline_id, anchor=(x, y)
+        db, source_pipeline_id, node_ids, target_pipeline_id, anchor=(x, y), name_instances=True
     )
     logger.info(
         "[scope_service] paste_nodes: %d node(s) from '%s' -> '%s' (%d "

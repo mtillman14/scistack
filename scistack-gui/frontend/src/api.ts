@@ -487,6 +487,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     plot_location_tree:     { path: '/api/plot/locations', method: 'POST', body: true },
     plot_export:            { path: '/api/plot/export', method: 'POST', body: true },
     plot_add_to_pipeline:   { path: '/api/plot/add-to-pipeline', method: 'POST', body: true },
+    plot_duplicate_instance: { path: '/api/plot/duplicate-instance', method: 'POST', body: true },
     // Named variant pins, saved as statements about the plotted variable.
     plot_variant_sets_save: { path: '/api/plot/variant-sets', method: 'POST', body: true },
     // Returns a job id immediately; progress arrives as notifications. One

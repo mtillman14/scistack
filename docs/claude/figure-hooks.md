@@ -20,13 +20,19 @@ font_dir = "{root}/branding/fonts"       # options = every other key
 
 - Edits `fig` in place (returns None) or returns a matplotlib Figure.
   Anything else is a `FigureHookError` naming the hook.
-- Optional `context`: `scidb.FigureInfo(drawn_by, variables, figure_key, path,
+- Optional `context`: `scidb.FigureInfo(drawn_by, variables, inputs, figure_key, path,
   purpose ∈ preview|save|pipeline|script, project_root)`.
 - Parameters with defaults are options, shown with scistackplot's controls
   (`inspect_function`), values from the config entry.
 - While it runs, `fig` is pyplot's current figure (`_make_current`), so code
   written with `plt.gcf()` / `plt.tight_layout()` (as in the user's
   `brand_figure`) acts on it.
+
+`inputs` (2026-12-03) is `{param: variable}` as scidb resolved a `plot_` step's
+edges, and `variables` is now filled from it in the pipeline (it was always
+empty there). The same `FigureInfo` is passed to a `plot_` function that
+declares a `context` parameter, which is how a generated function draws the
+variable its canvas instance is fed (`display-only-parameters.md`).
 
 ## One phase: after drawing (decision 2026-12-02)
 

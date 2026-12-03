@@ -264,10 +264,11 @@ classdef Pipeline < handle
                 inputs.(nm) = scidb.internal.from_python(ci{nm});
             end
             pt = d{'path_templates'};
+            pn = d{'path_output_names'};
             pt_keys = cell(py.list(pt.keys()));
             for k = 1:numel(pt_keys)
                 nm = char(pt_keys{k});
-                inputs.(nm) = scifor.PathOutput(char(pt{nm}));
+                inputs.(nm) = scifor.PathOutput(char(pt{nm}), name=char(pn{nm}));
             end
 
             % Post-binding metadata iterables.

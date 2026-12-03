@@ -3722,6 +3722,8 @@ _SAVED_CONFIG_KEYS = (
     # Parameters that receive an output path (PathOutput) — {param: template}.
     # See domain/pathoutput_inputs.py.
     "pathOutputs",
+    # Each output path's NAME (the figure's identity) — {param: name}.
+    "pathOutputNames",
     # Optional arguments the user revealed with "+ argument" (a list of
     # names); port_visibility draws them even while nothing feeds them.
     "shownArguments",

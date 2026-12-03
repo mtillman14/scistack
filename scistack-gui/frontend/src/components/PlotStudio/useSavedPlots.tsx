@@ -10,6 +10,7 @@ import type { CombinesState } from './useCombines'
 import type { PinReportState } from './usePinReport'
 import type { FigureSizeState } from './useFigureSize'
 import type { ExportState } from './useExport'
+import { instanceSaveParams } from './plotInstance'
 
 /** PlotStudio: saved plots. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
@@ -104,6 +105,9 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
           // One record per tab: the table's test settings go with the figure.
           ...(statsSettings ? { stats: statsSettings } : {}),
           add_to_pipeline: canAddToPipeline && addToPipeline,
+          // Opened on a plot instance: the save edits its saved plot's shared
+          // look and updates THAT node (plotInstance.ts).
+          ...instanceSaveParams(describe?.plot_instance),
         })) as { ok: boolean; plot?: SavedPlotInfo; plots?: SavedPlotInfo[]; exists?: SavedPlotInfo; pipeline?: PipelinePlacement[] }
         if (!result.ok) return { ok: false, exists: result.exists }
         setSavedPlots(result.plots ?? [])
@@ -121,7 +125,7 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
         setSavedBusy(false)
       }
     },
-    [spec, savedVariable, previewMode, figureIndex, loadedPlot, statsSettings, canAddToPipeline, addToPipeline]
+    [spec, savedVariable, previewMode, figureIndex, loadedPlot, statsSettings, canAddToPipeline, addToPipeline, describe]
   )
 
   /** Put an opened saved plot on screen — shared by Open and by answering

@@ -116,6 +116,9 @@ def _pathoutput_placeholders(inputs: dict, exclude_keys: set) -> "tuple[set, lis
             path_outputs.append(v)
             names |= set(_PLACEHOLDER_RE.findall(str(v.template)))
     names.discard("ColName")
+    # {name} is the PathOutput's own name (scifor.pathoutput.NAME_TOKEN),
+    # resolved by PathOutput.resolve itself.
+    names.discard("name")
     return {n for n in names if n not in exclude_keys}, path_outputs
 
 

@@ -47,7 +47,11 @@ def _target(**extra) -> dict:
 class TestApplyToTarget:
     def test_an_unwired_param_is_bound_to_its_template(self):
         out = po.apply_to_target(_target(), {"filename": "plots/{subject}.png"})
-        assert out["bindings"]["filename"] == {"kind": BINDING_PATHOUTPUT, "ref": "plots/{subject}.png"}
+        assert out["bindings"]["filename"] == {
+            "kind": BINDING_PATHOUTPUT, "ref": "plots/{subject}.png", "name": None
+        }
+        named = po.apply_to_target(_target(), {"filename": "x.png"}, names={"filename": "fig_2"})
+        assert named["bindings"]["filename"]["name"] == "fig_2"
 
     def test_no_iterate_input_is_needed(self):
         """Unlike ColName, an output path resolves from the combo alone."""
@@ -135,14 +139,25 @@ class TestDerivation:
         assert isinstance(inputs["filename"], PathOutput)
         assert str(inputs["filename"].template) == "plots/{subject}.png"
 
-    def test_the_call_id_does_not_change(self):
-        """scidb leaves PathOutput out of version keys; the GUI's prediction
-        must agree, or stating a path would move the node's id."""
+    def test_the_template_is_not_identity_but_the_name_is(self):
+        """scidb keys a PathOutput by its NAME (figure_identity), never its
+        template; the GUI's prediction must agree with ForEachConfig."""
+        from scidb import PathOutput
+        from scidb.run.foreach_config import ForEachConfig
+
         from scistack_gui.domain.variant_resolver import compute_call_id
 
         base = _target()
-        stated = po.apply_to_target(base, {"filename": "x.png"})
-        assert compute_call_id("plot_x", base) == compute_call_id("plot_x", stated)
+        a = po.apply_to_target(base, {"filename": "x.png"})
+        moved = po.apply_to_target(base, {"filename": "elsewhere/x.png"})
+        renamed = po.apply_to_target(base, {"filename": "x.png"}, names={"filename": "x_2"})
+        assert compute_call_id("plot_x", a) == compute_call_id("plot_x", moved)
+        assert compute_call_id("plot_x", a) != compute_call_id("plot_x", renamed)
+        # An unnamed statement is named by the function, exactly as the run names it.
+        fwd = ForEachConfig(
+            lambda: None, {"filename": PathOutput("x.png", name="x")}
+        ).call_site().path_outputs
+        assert fwd == {"filename": "x"}
 
     def test_matlab_runs_say_they_drop_it(self, caplog):
         with caplog.at_level(logging.WARNING):

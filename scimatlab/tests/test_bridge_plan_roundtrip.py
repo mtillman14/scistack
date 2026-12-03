@@ -181,7 +181,8 @@ def test_scidb_row_selection_and_locations_keep_each_combo_place():
     plan, _ = _plan(
         *d.run(
             [{"name": "x", "kind": "table", "table": tbl},
-             {"name": "out", "kind": "path_output", "template": "/p/{subject}"}],
+             {"name": "out", "kind": "path_output", "template": "/p/{subject}",
+              "output_name": "out"}],
             {"subject": [1, 2], "trial": [1]},
             record_id_column="x__record_id",
             locations=json.dumps({"include": [[["subject", 2]]]}),

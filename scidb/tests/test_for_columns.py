@@ -246,7 +246,7 @@ class TestForColumnsPathOutput:
             capture_filename,
             inputs={
                 "value": GaitData.for_columns(),
-                "filename": PathOutput(root / "{subject}_{ColName}_anova2way.pdf"),
+                "filename": PathOutput(root / "{subject}_{ColName}_anova2way.pdf", name="out"),
             },
             outputs=[DeltaGait],
             db=db,
@@ -275,7 +275,7 @@ class TestForColumnsPathOutput:
                 capture_filename,
                 inputs={
                     "value": GaitData["StepLength"],
-                    "filename": PathOutput("{ColName}.pdf"),
+                    "filename": PathOutput("{ColName}.pdf", name="out"),
                 },
                 outputs=[DeltaGait],
                 db=db,

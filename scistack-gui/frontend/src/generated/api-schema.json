@@ -1670,6 +1670,30 @@
       "title": "DistributeOption",
       "type": "object"
     },
+    "DuplicateInstanceRequest": {
+      "description": "Plot Studio's Duplicate: copy the instance node Plot Studio was opened\nfrom (plot_instance_service.duplicate_instance).",
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "pipeline_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "DuplicateInstanceRequest",
+      "type": "object"
+    },
     "EdgeCreate": {
       "properties": {
         "edge_id": {
@@ -6824,6 +6848,17 @@
         "name": {
           "type": "string"
         },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "overwrite": {
           "anyOf": [
             {
@@ -7258,6 +7293,9 @@
     "plot_describe_function": {
       "$ref": "#/$defs/DescribeFunctionRequest"
     },
+    "plot_duplicate_instance": {
+      "$ref": "#/$defs/DuplicateInstanceRequest"
+    },
     "plot_export": {
       "$ref": "#/$defs/scistack_gui__api__plot__ExportRequest"
     },
@@ -7659,6 +7697,7 @@
     "plot_capabilities",
     "plot_describe",
     "plot_describe_function",
+    "plot_duplicate_instance",
     "plot_export",
     "plot_figure_hooks",
     "plot_grouping_columns",

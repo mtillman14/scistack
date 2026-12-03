@@ -320,6 +320,10 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
     with db_connection("plot_describe_function", needed=True):
         source = plot_service.get_source(db, refresh=refresh)
         wiring = node_wiring(db, node_id)
+        instance = _seed_instance(db, wiring, refresh=refresh)
+    if instance is not None:
+        return instance
+    with db_connection("plot_describe_function", needed=True):
         seeded = _seed_plot_type(db, wiring, refresh=refresh)
     if seeded is not None:
         if seeded.get("eligible") and seeded.get("spec"):
@@ -374,6 +378,28 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
         "capabilities": caps,
         "plot_node": _plot_node(wiring, call, notes),
     }
+
+
+def _seed_instance(db, wiring: NodeWiring, *, refresh: bool) -> "dict | None":
+    """Opening an INSTANCE of a saved plot's generated function: Plot Studio
+    opens on the node's variable with the saved plot's shared look and the
+    node's wired text (``plot_instance_service.open_instance``). The reply's
+    ``plot_instance`` names the node (re-saving targets it, plan F4) and the
+    read-only fields (D9). None for any other plot_ function."""
+    from scistack_gui.services import plot_instance_service, plot_service
+
+    if not wiring.variables:
+        return None
+    variable = next(iter(wiring.variables.values()))
+    opened = plot_instance_service.open_instance(
+        db, wiring.node_id, wiring.function, variable, wiring.constants
+    )
+    if opened is None:
+        return None
+    described = plot_service._describe(db, variable, refresh=refresh, csv_path=None)
+    if not described.get("eligible"):
+        return described
+    return {**described, "spec": opened["spec"], "plot_instance": opened}
 
 
 def _seed_plot_type(db, wiring: NodeWiring, *, refresh: bool) -> "dict | None":
@@ -588,8 +614,7 @@ def _name(entry) -> str:
     return entry.get("name") if isinstance(entry, dict) else str(entry)
 
 
-def generate_code(db, spec_payload: dict, *, function_name=None, output_variable=None,
-                  path_template=None):
+def generate_code(db, spec_payload: dict, *, function_name=None, path_template=None):
     """The ``EndpointCode`` for a plot type's figure
     (``scistackplotdb.generate_plot_type_endpoint``): the endpoint embeds the
     spec and calls the type through ``scistackplot.render``. A figure-level
@@ -612,7 +637,6 @@ def generate_code(db, spec_payload: dict, *, function_name=None, output_variable
             import_from=import_from,
             first_slot=signature.data_params[0],
             function_name=function_name,
-            output_variable=output_variable,
             path_template=path_template,
         )
     except PlotTypeExportError as exc:
@@ -659,3 +683,33 @@ def save_data(db, spec_payload: dict, path: str) -> dict:
         "rows": sum(len(f) for f in data.values()),
         "columns": sorted({c for f in data.values() for c in f.columns}),
     }
+
+
+def generate_pipeline_code(db, spec_payload: dict, *, function_name=None, path_template=None):
+    """A plot type's figure as ONE variable-agnostic pipeline function
+    (``scistackplotdb.generate_figure_endpoint``, plan D7): each data slot is
+    an input, and the type is imported at module level. Raises
+    ``scistackplotdb.AgnosticExportError`` for what it cannot draw yet."""
+    from scistackplotdb import generate_figure_endpoint
+
+    _, spec, call, _notes = _load(db, spec_payload, label="plot_pipeline_code")
+    signature = call.signature
+    if not signature.is_plot_type:
+        raise ValueError(
+            "This figure is drawn by your own plot_ function, which is already in the "
+            "pipeline: there is no code to export."
+        )
+    module = getattr(call.fn, "__module__", None)
+    import_from = module if module and not module.startswith(("<", "__main__")) else None
+    tables = {call.variables[p]: call.inputs[p] for p in call.variable_params}
+    first = signature.data_params[0]
+    return generate_figure_endpoint(
+        spec,
+        tables[call.variables[first]],
+        input_variable=call.variables[first],
+        function_name=function_name,
+        path_template=path_template,
+        tables=tables,
+        import_from=import_from,
+        first_slot=first,
+    )

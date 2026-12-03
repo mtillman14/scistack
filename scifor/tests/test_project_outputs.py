@@ -48,18 +48,18 @@ def _config(root: Path, body: str) -> Path:
 def test_unset_means_no_folder_and_relative_paths_stay_relative(_project):
     _config(_project, "")
     assert outputs.output_folder() is None
-    assert PathOutput("plots/{subject}.png").resolve({"subject": 1}) == "plots/1.png"
+    assert PathOutput("plots/{subject}.png", name="out").resolve({"subject": 1}) == "plots/1.png"
 
 
 def test_no_config_at_all_means_no_folder(_project):
     assert outputs.output_folder() is None
-    assert PathOutput("a.png").resolve({}) == "a.png"
+    assert PathOutput("a.png", name="out").resolve({}) == "a.png"
 
 
 def test_a_relative_folder_is_under_the_project_root(_project):
     _config(_project, '[outputs]\nfolder = "outputs"\n')
     assert outputs.output_folder() == _project / "outputs"
-    assert PathOutput("plots/{subject}.png").resolve({"subject": 1}) == str(
+    assert PathOutput("plots/{subject}.png", name="out").resolve({"subject": 1}) == str(
         _project / "outputs" / "plots" / "1.png"
     )
 
@@ -67,7 +67,7 @@ def test_a_relative_folder_is_under_the_project_root(_project):
 def test_an_absolute_folder_is_used_as_is(_project, tmp_path_factory):
     elsewhere = tmp_path_factory.mktemp("results")
     _config(_project, f'[outputs]\nfolder = "{elsewhere.as_posix()}"\n')
-    assert PathOutput("x_{subject}.pdf").resolve({"subject": "S1"}) == str(elsewhere / "x_S1.pdf")
+    assert PathOutput("x_{subject}.pdf", name="out").resolve({"subject": "S1"}) == str(elsewhere / "x_S1.pdf")
 
 
 def test_a_machine_root_expands(_project):
@@ -83,12 +83,12 @@ def test_a_machine_root_expands(_project):
 def test_an_absolute_template_is_never_moved(_project, tmp_path_factory):
     _config(_project, '[outputs]\nfolder = "outputs"\n')
     absolute = tmp_path_factory.mktemp("abs") / "{subject}.png"
-    assert PathOutput(str(absolute)).resolve({"subject": 2}) == str(absolute).replace("{subject}", "2")
+    assert PathOutput(str(absolute), name="out").resolve({"subject": 2}) == str(absolute).replace("{subject}", "2")
 
 
 def test_a_path_template_keeps_its_type(_project):
     _config(_project, '[outputs]\nfolder = "outputs"\n')
-    resolved = PathOutput(Path("figs") / "{subject}.png").resolve({"subject": 1})
+    resolved = PathOutput(Path("figs") / "{subject}.png", name="out").resolve({"subject": 1})
     assert isinstance(resolved, Path)
     assert resolved == _project / "outputs" / "figs" / "1.png"
 
@@ -139,7 +139,7 @@ def test_for_each_hands_the_function_a_path_under_the_folder(_project):
         fn,
         inputs={
             "velocity": ColumnSelection(df, ["velocity"]),
-            "filename": PathOutput("plots/subject_{subject}.pdf"),
+            "filename": PathOutput("plots/subject_{subject}.pdf", name="out"),
         },
         subject=[1, 2],
     )

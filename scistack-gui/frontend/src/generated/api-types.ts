@@ -239,6 +239,7 @@ export interface ApiParams {
   plot_capabilities: SpecRequest
   plot_describe: DescribeRequest
   plot_describe_function: DescribeFunctionRequest
+  plot_duplicate_instance: DuplicateInstanceRequest
   plot_export: ExportRequest1
   plot_figure_hooks: FigureHooksRequest
   plot_grouping_columns: GroupingColumnsRequest
@@ -1435,6 +1436,17 @@ export interface DescribeFunctionRequest {
   refresh?: boolean | null
 }
 /**
+ * Plot Studio's Duplicate: copy the instance node Plot Studio was opened
+ * from (plot_instance_service.duplicate_instance).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "DuplicateInstanceRequest".
+ */
+export interface DuplicateInstanceRequest {
+  node_id: string
+  pipeline_id?: string | null
+}
+/**
  * The project's ``[[figure_hooks]]``: read it (no ``hooks``), or replace it.
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1646,6 +1658,7 @@ export interface SavedSaveRequest {
   add_to_pipeline?: boolean | null
   current_plot_id?: string | null
   name: string
+  node_id?: string | null
   overwrite?: boolean | null
   pipeline_id?: string | null
   spec: PlotSpec

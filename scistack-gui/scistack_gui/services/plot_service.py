@@ -1140,7 +1140,6 @@ def generate_code(
     spec_payload: dict,
     *,
     function_name: str | None = None,
-    output_variable: str | None = None,
     path_template: str | None = None,
     csv_path: str | None = None,
 ):
@@ -1157,7 +1156,6 @@ def generate_code(
             db,
             spec_payload,
             function_name=function_name,
-            output_variable=output_variable,
             path_template=path_template,
         )
 
@@ -1169,8 +1167,47 @@ def generate_code(
         input_variable=spec.measures[0],
         x_variable=spec.x_measure,
         function_name=function_name,
-        output_variable=output_variable,
         path_template=path_template,
+    )
+
+
+def generate_pipeline_code(
+    db,
+    spec_payload: dict,
+    *,
+    function_name: str | None = None,
+    path_template: str | None = None,
+):
+    """The ``EndpointCode`` a saved plot puts on the CANVAS: one
+    variable-agnostic function (``scistackplotdb.generate_figure_endpoint``,
+    plan D7) that every instance of the plot shares. A figure it cannot draw
+    from one input yet falls back to the literal function of
+    :func:`generate_code`, bound to its variable; the reason is logged."""
+    from scistackplotdb import AgnosticExportError, generate_figure_endpoint
+
+    if custom_plot_service.is_custom(spec_payload):
+        try:
+            return custom_plot_service.generate_pipeline_code(
+                db, spec_payload, function_name=function_name, path_template=path_template
+            )
+        except AgnosticExportError as exc:
+            reason = str(exc)
+    else:
+        _, spec, table = _load(db, spec_payload, csv_path=None, label="plot_pipeline_code")
+        try:
+            return generate_figure_endpoint(
+                spec,
+                table,
+                input_variable=spec.measures[0],
+                x_variable=spec.x_measure,
+                function_name=function_name,
+                path_template=path_template,
+            )
+        except AgnosticExportError as exc:
+            reason = str(exc)
+    logger.info("[figure] %s: literal function instead (%s)", function_name, reason)
+    return generate_code(
+        db, spec_payload, function_name=function_name, path_template=path_template
     )
 
 
@@ -1179,7 +1216,6 @@ def export_code(
     spec_payload: dict,
     *,
     function_name: str | None = None,
-    output_variable: str | None = None,
     path_template: str | None = None,
     csv_path: str | None = None,
 ) -> dict:
@@ -1188,7 +1224,6 @@ def export_code(
         db,
         spec_payload,
         function_name=function_name,
-        output_variable=output_variable,
         path_template=path_template,
         csv_path=csv_path,
     )
@@ -2055,7 +2090,6 @@ def add_to_pipeline(
     spec_payload: dict,
     *,
     function_name: str | None = None,
-    output_variable: str | None = None,
     path_template: str | None = None,
 ) -> dict:
     """
@@ -2079,11 +2113,11 @@ def add_to_pipeline(
         db,
         spec_payload,
         function_name=function_name,
-        output_variable=output_variable,
         path_template=path_template,
     )
     try:
-        _endpoints.declare_output(generated["output_variable"])
+        if generated.get("output_variable"):
+            _endpoints.declare_output(generated["output_variable"])
         written = _endpoints.write_function(
             "plot", generated["function_name"], generated["function_source"]
         )

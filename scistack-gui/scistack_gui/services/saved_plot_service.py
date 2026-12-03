@@ -77,6 +77,7 @@ def save(
     stats: dict | None = None,
     add_to_pipeline: bool = False,
     pipeline_id: str | None = None,
+    node_id: str | None = None,
 ) -> dict:
     """Save the panel's spec, view settings and the table's test settings
     (*stats*, one record per tab) under *name*.
@@ -96,6 +97,15 @@ def save(
     before resending with ``overwrite=True``.
     """
     from scistackplotdb import SavedPlotExists, save_plot
+
+    if node_id:
+        # Opened on an instance: edit the shared look of ITS saved plot (F4).
+        from scistack_gui.services import plot_instance_service
+
+        variable, name, spec, current_plot_id = plot_instance_service.rebase_save(
+            db, node_id, variable, name, spec, current_plot_id
+        )
+        overwrite = True
 
     source = plot_service.get_source(db)
 
@@ -131,6 +141,7 @@ def save(
             spec_payload=spec,
             stats=_checked_stats(stats, spec),
             scope=pipeline_id or ROOT_SCOPE,
+            node_id=node_id,
         )
         logger.info("[saved_plot] %s (%s) onto the canvas: %s", name, info.plot_id, reply["pipeline"])
     return reply

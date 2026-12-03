@@ -353,6 +353,9 @@ def aggregate_pipeline_variants(variants: list[dict]) -> dict:
             # (cleanup-audit F38) — what `provenance.call_site_wiring_ids`
             # groups steps by.
             "path_input_names": {},
+            # {argument: PathOutput name} — which named figure (identity; part
+            # of the call id, so every variant of one call site agrees).
+            "path_outputs": {},
             # {argument: [glue node names]} the recorded runs passed the
             # argument through — either head (a variable or a Parameter).
             # Glue names are part of the call_id, so every variant of one
@@ -417,6 +420,7 @@ def aggregate_pipeline_variants(variants: list[dict]) -> dict:
 
         for param_name, names in (v.get("glue_chains") or {}).items():
             functions[fkey]["glue_chains"][param_name] = list(names)
+        functions[fkey]["path_outputs"].update(v.get("path_outputs") or {})
         for step in v.get("steps") or ():
             if step not in functions[fkey]["steps"]:
                 functions[fkey]["steps"].append(step)
@@ -498,6 +502,7 @@ def aggregate_pipeline_variants(variants: list[dict]) -> dict:
             "constants": {k: list(v) for k, v in data["constants"].items()},
             "parameter_names": dict(data["parameter_names"]),
             "path_input_names": dict(data["path_input_names"]),
+            "path_outputs": dict(data["path_outputs"]),
             "glue_chains": {p: list(n) for p, n in data["glue_chains"].items()},
             "steps": list(data["steps"]),
             "variant_count": data["variant_count"],

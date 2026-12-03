@@ -17,6 +17,7 @@
  */
 
 import { useState } from 'react'
+import { canvasFieldState, type PlotInstance } from './plotInstance'
 import {
   aliasedCount,
   placeholderFor,
@@ -55,6 +56,9 @@ interface Props {
   onProject: (edit: ProjectAliasEdit) => Promise<string | null>
   /** False for a CSV plot: no project to write to, so no project buttons. */
   projectEnabled?: boolean
+  /** Opened on a plot instance: the text its canvas Parameters set is shown
+   *  read-only (plotInstance.ts, D9). */
+  instance?: PlotInstance | null
   /** Where the figure draws its x / y titles (`layout.meta.axis_sides`): said
    *  beside the labels when they are not the usual bottom / left. */
   axisSides?: { x: string; y: string }
@@ -69,6 +73,7 @@ export default function LabelsSection({
   onProject,
   projectEnabled = true,
   axisSides,
+  instance,
 }: Props) {
   // "X label (left)" on a horizontal bar: the x title names the categories,
   // which it draws down the left.
@@ -107,6 +112,7 @@ export default function LabelsSection({
           value={titles[key] ?? null}
           placeholder="automatic"
           onChange={value => onTitle(key, value)}
+          state={canvasFieldState(instance, key)}
         />
       ))}
       {labelable.map(entry => (
@@ -256,28 +262,34 @@ function TextRow({
   value,
   placeholder,
   onChange,
+  state,
 }: {
   label: string
   value: string | null
   placeholder: string
   onChange: (value: string | null) => void
+  state?: { readOnly: boolean; hint: string | null }
 }) {
   return (
-    <div style={styles.row}>
+    <div style={styles.row} title={state?.hint ?? undefined}>
       <span style={styles.raw}>{label}</span>
       <input
         type="text"
         value={value ?? ''}
         placeholder={placeholder}
-        onChange={e => onChange(e.target.value === '' ? null : e.target.value)}
-        style={styles.input}
+        readOnly={state?.readOnly}
+        aria-readonly={state?.readOnly}
+        onChange={e => !state?.readOnly && onChange(e.target.value === '' ? null : e.target.value)}
+        style={state?.readOnly ? { ...styles.input, opacity: 0.6 } : styles.input}
       />
+      {state?.readOnly && <span style={styles.canvasNote}>Set on the canvas</span>}
     </div>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
   hint: { fontSize: 10, color: 'var(--ps-text-faint)', marginBottom: 6, fontStyle: 'italic' },
+  canvasNote: { fontSize: 9, color: 'var(--ps-text-faint)', fontStyle: 'italic', flex: '0 0 auto' },
   error: { fontSize: 10, color: 'var(--ps-caution)', marginTop: 6, lineHeight: 1.4 },
   factor: { borderTop: '1px solid var(--ps-border)', paddingTop: 6, marginTop: 6 },
   factorHeader: { display: 'flex', flexDirection: 'column', gap: 2 },

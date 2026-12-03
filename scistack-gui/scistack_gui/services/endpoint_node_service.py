@@ -241,15 +241,23 @@ def stat_wires(code) -> "list[Wire]":
 def _canvas(db, scope: str) -> "tuple[dict[tuple[str, str], str], list[dict]]":
     """``({(node type, label): node id}, edges)`` of what *scope*'s canvas shows
     — history-derived edges included, which the stored edge rows are not."""
+    found, edges, _all = _canvas_nodes(db, scope)
+    return found, edges
+
+
+def _canvas_nodes(db, scope: str):
+    """``(first id per (type, label), edges, every id per (type, label))``."""
     from scistack_gui.services.pipeline_service import get_pipeline_graph
 
     graph = get_pipeline_graph(db, scope, run_states=False)
     found: dict[tuple[str, str], str] = {}
+    every: dict[tuple[str, str], list[str]] = {}
     for node in graph.get("nodes", []):
         label = (node.get("data") or {}).get("label")
         if label:
             found.setdefault((node.get("type"), label), node["id"])
-    return found, list(graph.get("edges", []))
+            every.setdefault((node.get("type"), label), []).append(node["id"])
+    return found, list(graph.get("edges", [])), every
 
 
 def _next_column_x(scope: str) -> "tuple[float, float]":
@@ -271,8 +279,15 @@ def place(
     as_table: "list[str]",
     iterate_keys: "list[str]",
     scope: str = ROOT_SCOPE,
+    node_id: "str | None" = None,
 ) -> dict:
     """Put *function_name* on *scope*'s canvas, wired and configured.
+
+    *node_id* is the instance to update (Plot Studio opened from that node,
+    plan F4). Without it: no instance yet places one (named by
+    ``plot_instance_service.name_instance``, plan D8); exactly one is updated;
+    several are left alone (their shared function block is already rewritten,
+    so every instance re-draws) and the reply says so.
 
     Idempotent: a function node already showing *function_name* is reused,
     and an input already wired on it is left alone. The settings derived from
@@ -286,10 +301,20 @@ def place(
     from scistack_gui.services import layout_service
     from scistack_gui.stores import pipeline_store
 
-    nodes, drawn = _canvas(db, scope)
+    nodes, drawn, every = _canvas_nodes(db, scope)
     x0, y0 = _next_column_x(scope)
-    fn_id = nodes.get(("functionNode", function_name))
+    instances = every.get(("functionNode", function_name), [])
+    if node_id is None and len(instances) > 1:
+        logger.info(
+            "[endpoint-node] %s: %d instances on scope %r and none named as the target: "
+            "the shared block was rewritten (every instance re-draws); node settings "
+            "left as they are",
+            function_name, len(instances), scope,
+        )
+        return {"node_id": None, "placed": False, "edges": 0, "instances": len(instances)}
+    fn_id = node_id or (instances[0] if instances else None)
     placed = fn_id is None
+    logger.info("[endpoint-node] %s: re-save target %s", function_name, fn_id or "(new node)")
     if placed:
         fn_id = ids.new_manual_node_id("functionNode", function_name)
         layout_service.put_layout(fn_id, x0 + 260, y0, "functionNode", function_name, scope)
@@ -318,7 +343,7 @@ def place(
         source = variable_node(wire.variable, x0, y0 + 110 * row)
         layout_service.put_edge(db, ids.new_manual_edge_id(), source, fn_id, None, handle)
         n_edges += 1
-    if not has_output_edge:
+    if output_variable and not has_output_edge:
         target = variable_node(output_variable, x0 + 560, y0)
         layout_service.put_edge(
             db, ids.new_manual_edge_id(), fn_id, target, ids.out_handle(output_variable), None
@@ -343,6 +368,10 @@ def place(
     }
     config = {k: v for k, v in config.items() if v is not None}
     layout_service.put_node_config(db, fn_id, config)
+    if placed and config.get("pathOutputs"):
+        from scistack_gui.services import plot_instance_service
+
+        plot_instance_service.name_instance(db, fn_id, function_name)
     layout_service._notify_dag_updated("endpoint_node_service.place")
     logger.info(
         "[endpoint-node] %s %s on scope %r as %s: %d edge(s) drawn, level=%s, as_table=%s, "
@@ -364,14 +393,16 @@ def place(
 # ---------------------------------------------------------------------------
 
 
-def _plot_onto_canvas(db, plot_id: str, saved_name: str, spec_payload: dict, scope: str) -> dict:
+def _plot_onto_canvas(
+    db, plot_id: str, saved_name: str, spec_payload: dict, scope: str, node_id: "str | None" = None
+) -> dict:
     from scistack_gui.services import plot_service
 
     name = generated_function_name("plot", plot_id) or function_name_for("plot", saved_name)
-    code = plot_service.generate_code(
-        db, spec_payload, function_name=name, output_variable=output_variable_for("plot", saved_name)
-    )
-    declare_output(code.output_variable)
+    # ONE function per saved plot, shared by every instance (plan D7).
+    code = plot_service.generate_pipeline_code(db, spec_payload, function_name=name)
+    if code.output_variable:
+        declare_output(code.output_variable)
     written = write_function("plot", code.function_name, code.function_source, owner_id=plot_id)
     wires, reason = plot_wires(code)
     result = {"kind": "plot", "function_name": code.function_name, "output_variable": code.output_variable,
@@ -380,7 +411,7 @@ def _plot_onto_canvas(db, plot_id: str, saved_name: str, spec_payload: dict, sco
         logger.warning("[endpoint-node] %s not placed: %s", code.function_name, reason)
         return {**result, "placed": False, "skipped": reason}
     placed = place(db, function_name=code.function_name, output_variable=code.output_variable, wires=wires,
-                   as_table=code.as_table, iterate_keys=code.iterate_keys, scope=scope)
+                   as_table=code.as_table, iterate_keys=code.iterate_keys, scope=scope, node_id=node_id)
     return {**result, **placed}
 
 
@@ -417,6 +448,7 @@ def save_onto_canvas(
     spec_payload: dict,
     stats: "dict | None" = None,
     scope: str = ROOT_SCOPE,
+    node_id: "str | None" = None,
 ) -> list[dict]:
     """The saved plot (and its statistics, if any) as nodes on *scope*'s canvas.
 
@@ -426,7 +458,7 @@ def save_onto_canvas(
     beside it rather than failing the save.
     """
     results: list[dict] = []
-    steps = [("plot", lambda: _plot_onto_canvas(db, plot_id, saved_name, spec_payload, scope))]
+    steps = [("plot", lambda: _plot_onto_canvas(db, plot_id, saved_name, spec_payload, scope, node_id))]
     if stats:
         steps.append(("stat", lambda: _stats_onto_canvas(db, plot_id, saved_name, spec_payload, stats, scope)))
     for kind, step in steps:
@@ -439,3 +471,28 @@ def save_onto_canvas(
             logger.exception("[endpoint-node] %s for saved plot %s (%s) failed", kind, saved_name, plot_id)
             results.append({"kind": kind, "placed": False, "error": f"{type(exc).__name__}: {exc}"})
     return results
+
+
+_START_RE = re.compile(r"^# scistack:generated (\w+) id=(\S+)", re.MULTILINE)
+
+
+def owner_of_function(kind: str, function_name: str) -> "str | None":
+    """The saved plot whose generated block defines *function_name*, or None
+    (a hand-written function). The marker is the link (module docstring)."""
+    try:
+        path = endpoint_file(kind)
+    except EndpointWriteRefused:
+        return None  # no entities file: nothing was ever generated
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    for match in _START_RE.finditer(text):
+        if match.group(1) != kind:
+            continue
+        span = _block_span(text, kind, match.group(2))
+        if span is None:
+            continue
+        found = _DEF_RE.search(text[span[0] : span[1]])
+        if found and found.group(1) == function_name:
+            return match.group(2)
+    return None

@@ -859,7 +859,7 @@ def _get_loadable_class_from_spec(spec: Any) -> Any:
     return variable_type(spec)
 
 
-def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
+def _make_plot_wrapper(fn: Any, path_param: str, inputs_map: "dict | None" = None) -> Any:
     """Wrap a plotting (``plot_``) function so it saves its Figure and returns a path.
 
     The wrapped function receives the same kwargs as ``fn`` — including the
@@ -869,14 +869,29 @@ def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
     across many combos), and the path string is returned. If ``fn`` already
     returns a str/Path (it saved the figure itself), that is passed through.
 
+    ``inputs_map`` is ``{param: variable}`` (scidb resolved the edges). A
+    ``plot_`` function that declares a ``context`` parameter receives a
+    ``scidb.figure_hooks.FigureInfo`` carrying it (the hook convention), so a
+    generated function can draw whichever variable its instance is fed.
+
     ``functools.wraps`` preserves the original name, signature, and
     ``__wrapped__`` so combo-metadata injection and function hashing
     (skip_computed / lineage) all resolve to the user's function.
     """
     import functools
+    import inspect
+
+    inputs_map = dict(inputs_map or {})
+    try:
+        wants_context = "context" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        wants_context = False
 
     @functools.wraps(fn)
     def wrapped(**kwargs):
+        if wants_context and kwargs.get("context") is None:
+            kwargs["context"] = _figure_info(fn, kwargs.get(path_param), inputs_map)
+            Log.debug(f"[figure] context for {getattr(fn, '__name__', 'plot_fn')}: inputs={inputs_map}")
         result = fn(**kwargs)
         path = kwargs.get(path_param)
         # Already a path-like return: the function saved it itself.
@@ -886,7 +901,7 @@ def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
         if hasattr(result, "savefig"):
             # The project's figure hooks finish it before it is saved
             # (scidb.figure_hooks); a plot_ function may opt out.
-            result = _finish_with_hooks(fn, result, path)
+            result = _finish_with_hooks(fn, result, path, inputs_map)
             if path is None:
                 raise ValueError(
                     f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' "
@@ -916,7 +931,24 @@ def _make_plot_wrapper(fn: Any, path_param: str) -> Any:
     return wrapped
 
 
-def _finish_with_hooks(fn: Any, fig: Any, path: Any) -> Any:
+def _figure_info(fn: Any, path: Any, inputs_map: dict):
+    """The ``FigureInfo`` a ``plot_`` step's figure is described by — what
+    its ``context`` parameter and the project's hooks both receive. Fills
+    ``variables`` and ``inputs`` from the resolved edges (plan F5)."""
+    from scifor.project.names import function_name
+
+    from scidb import figure_hooks as _hooks
+
+    return _hooks.FigureInfo(
+        drawn_by=function_name(fn),
+        variables=list(dict.fromkeys(inputs_map.values())),
+        inputs=dict(inputs_map),
+        path=None if path is None else str(path),
+        purpose="pipeline",
+    )
+
+
+def _finish_with_hooks(fn: Any, fig: Any, path: Any, inputs_map: "dict | None" = None) -> Any:
     """``fig`` after the project's figure hooks, recording which ran (for the
     artifact's stamp). ``plot_x.figure_hooks = False`` skips them."""
     from scifor.project.names import function_name
@@ -932,11 +964,7 @@ def _finish_with_hooks(fn: Any, fig: Any, path: Any) -> Any:
     _hooks.record_applied(name, hooks)
     if not hooks:
         return fig
-    info = _hooks.FigureInfo(
-        drawn_by=name,
-        path=None if path is None else str(path),
-        purpose="pipeline",
-    )
+    info = _figure_info(fn, path, dict(inputs_map or {}))
     return _hooks.finish(fig, info, hooks=hooks)
 
 
@@ -962,7 +990,8 @@ def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table):
             raise ValueError(
                 f"Plotting function '{fn_name}' (plot_ prefix) requires a "
                 f"PathOutput input naming where to save the figure, e.g. "
-                f"inputs={{..., 'filename': PathOutput('plots/{{subject}}.png')}}."
+                f"inputs={{..., 'filename': PathOutput('plots/{{name}}/{{subject}}.png', "
+                f"name='my_plot')}}."
             )
         Log.info(
             f"'{fn_name}' detected as plotting function; "

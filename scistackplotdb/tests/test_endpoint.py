@@ -83,10 +83,12 @@ def test_path_template_names_every_iterate_key():
     assert "{session}" in template
 
 
-def test_output_variable_defaults_from_the_input(table, iterating_spec):
+def test_a_plot_step_declares_no_output_variable(table, iterating_spec):
+    """D6/D11: the figure is recorded under its PathOutput's name."""
     code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
-    assert code.output_variable == "StepLengthFigure"
-    assert "outputs=[StepLengthFigure]" in code.foreach_source
+    assert code.output_variable == ""
+    assert "outputs=" not in code.foreach_source
+    assert 'name="steplength"' in code.foreach_source
 
 
 def test_generated_source_compiles(table, iterating_spec):
@@ -300,7 +302,8 @@ def test_the_snippet_is_rendered_from_the_inputs_map(table, iterating_spec):
     lines = code.foreach_source.splitlines()
     start = lines.index("    inputs={") + 1
     assert lines[start : start + len(rendered)] == rendered
-    assert f'"filename": PathOutput("{code.path_template}")' in code.foreach_source
+    name = code.function_name.removeprefix("plot_")
+    assert f'"filename": PathOutput("{code.path_template}", name="{name}")' in code.foreach_source
 
 
 def test_a_variant_pin_is_not_wireable_and_says_which_input(table, comparison_spec):

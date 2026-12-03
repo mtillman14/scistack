@@ -32,6 +32,14 @@ exactly the ids marked **yes** changed. Design review 04b, W4.*
 | iteration level (per subject vs once over the dataset) | yes | yes | no | no |
 | output types (save into another variable) | yes | no | no | yes |
 | PathInput names (same files, another name) | yes | yes | yes | yes |
+| display params (`fn.display_params`: a title edited) | yes | yes | no | no |
+| PathOutput name (another `name=`) | yes | yes | yes | no* |
+| PathOutput template only (the file moves, same name) | no | no | no | no |
+
+\* A `plot_` step's name DOES move its wiring: each name records into its own
+implicit figure type (`scidb.model.figure_identity.figure_type`), and output
+types are in the wiring. The row is measured on a non-plot step
+(`display-only-parameters.md`).
 
 Reading it:
 

@@ -105,6 +105,7 @@ from .model.roles import (
 )
 from .model.restore import NoteKind, RestoreError, RestoreNote, Restored, reconcile, restore_spec
 from .model.presets import FieldClass, apply_preset, make_template, shape_warning
+from .model import CANVAS_TEXT_FIELDS
 from .reduce.compare import CompareMode, Comparison
 from .export.custom import (
     Accepts,
@@ -266,6 +267,7 @@ __all__ = [
     "NoteKind",
     # presets: settings without the data (docs/claude/plot-presets.md)
     "make_template",
+    "CANVAS_TEXT_FIELDS",
     "apply_preset",
     "shape_warning",
     "FieldClass",

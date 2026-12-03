@@ -63,6 +63,10 @@ class FigureInfo:
     drawn_by: str = ""
     #: The variables drawn.
     variables: list[str] = field(default_factory=list)
+    #: ``{param: variable}`` — which variable fed which input of a ``plot_``
+    #: step (scidb resolved the edges, so it owns this). A generated plot
+    #: function reads it to draw whatever variable its canvas instance is fed.
+    inputs: dict[str, str] = field(default_factory=dict)
     #: This figure's location (the iterated schema keys), e.g. ``{"subject": "01"}``.
     figure_key: dict[str, Any] = field(default_factory=dict)
     #: Where the figure is being written, or None (a preview).

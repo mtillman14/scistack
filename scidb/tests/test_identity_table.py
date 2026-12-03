@@ -32,7 +32,7 @@ from scidb import BaseVariable, configure_database, for_each
 from scidb.model.across_variants import AcrossVariants
 from scidb.provenance.graph import compute_wiring_id
 from scidb.run.foreach_config import ForEachConfig
-from scifor import PathInput
+from scifor import PathInput, PathOutput
 from scifor.project.names import function_name
 
 R, I, C, W = "record_id", "invocation_id", "call_id", "wiring_id"
@@ -52,6 +52,12 @@ IDENTITY_TABLE: "dict[str, dict[str, bool]]" = {
     "iteration level": {R: True, I: True, C: False, W: False},
     "output types": {R: True, I: False, C: False, W: True},
     "PathInput names": {R: True, I: True, C: True, W: True},
+    "display params": {R: True, I: True, C: False, W: False},
+    # A non-plot step's name is a variant of one canvas node; a plot_ step's
+    # name ALSO moves its wiring, through its implicit figure type
+    # (test_figure_identity.test_backward_ids_match_forward).
+    "PathOutput name": {R: True, I: True, C: True, W: False},
+    "PathOutput template only": {R: False, I: False, C: False, W: False},
 }
 
 
@@ -114,6 +120,15 @@ def path_len(path, k):
     return float(len(Path(path).name)) * k
 
 
+def labelled(x, k, out, title=None):
+    return float(np.sum(_flat(x))) * k
+
+
+labelled.display_params = ("title",)
+
+LABELLED = {"x": IdIn, "k": 2, "out": ("o/{subject}.txt", "fig"), "title": "A"}
+
+
 @dataclass(frozen=True)
 class Call:
     fn: Any = total
@@ -152,6 +167,18 @@ CALLS: "dict[str, tuple[Call, Call]]" = {
         replace(BASE, fn=path_len, inputs={"path": "raw", "k": 2}),
         replace(BASE, fn=path_len, inputs={"path": "raw2", "k": 2}),
     ),
+    "display params": (
+        replace(BASE, fn=labelled, inputs=LABELLED),
+        replace(BASE, fn=labelled, inputs={**LABELLED, "title": "B"}),
+    ),
+    "PathOutput name": (
+        replace(BASE, fn=labelled, inputs=LABELLED),
+        replace(BASE, fn=labelled, inputs={**LABELLED, "out": ("o/{subject}.txt", "fig_2")}),
+    ),
+    "PathOutput template only": (
+        replace(BASE, fn=labelled, inputs=LABELLED),
+        replace(BASE, fn=labelled, inputs={**LABELLED, "out": ("moved/{subject}.txt", "fig")}),
+    ),
 }
 
 
@@ -171,6 +198,8 @@ def _materialize(inputs: dict, files: Path) -> dict:
     for param, spec in inputs.items():
         if param == "path":
             out[param] = PathInput("s{subject}.txt", root_folder=files, name=spec)
+        elif param == "out":
+            out[param] = PathOutput(str(files / spec[0]), name=spec[1])
         else:
             out[param] = spec
     return out

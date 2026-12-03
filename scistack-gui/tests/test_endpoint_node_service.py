@@ -111,19 +111,26 @@ class TestSaveOntoCanvas:
         assert placed.get("error") is None, placed
         assert placed["placed"] is True
         assert placed["function_name"] == "plot_raw_gait"
-        assert placed["output_variable"] == "RawGaitFigure"
-        assert "# scistack:generated plot id=" in (tmp_path / "scistack_plots.py").read_text()
+        # A plot_ step declares no output variable: its figure is recorded under
+        # its PathOutput's name (plan D6/D11).
+        assert placed["output_variable"] == ""
+        text = (tmp_path / "scistack_plots.py").read_text()
+        assert "# scistack:generated plot id=" in text
+        # ONE variable-agnostic function: the text is display-only (D7).
+        assert "plot_raw_gait.display_params" in text
 
         nodes, edges = _fn_node(populated_db, "plot_raw_gait")
         assert len(nodes) == 1
         node_id = nodes[0]["id"]
         into = [e for e in edges if e["target"] == node_id]
         assert any(e.get("targetHandle") == "in__df" for e in into)
-        assert any(e["source"] == node_id for e in edges)
 
-        code = plot_service.generate_code(populated_db, spec, function_name="plot_raw_gait")
+        code = plot_service.generate_pipeline_code(populated_db, spec, function_name="plot_raw_gait")
         cfg = pipeline_store.get_node_config(populated_db, node_id)
         assert cfg["pathOutputs"] == {"filename": code.path_template}
+        assert "{name}" in code.path_template
+        # The first instance takes the function's bare name (D8).
+        assert cfg["pathOutputNames"] == {"filename": "raw_gait"}
         assert cfg["schemaLevel"] == code.iterate_keys
         assert cfg["runOptions"]["as_table"] == ["df"]
 
@@ -166,21 +173,20 @@ class TestSaveOntoCanvas:
         still succeeds, the function is written, and the reply says why."""
         from scistackplotdb import EndpointCode, EndpointInput
 
-        def pinned_code(db, spec_payload, *, function_name=None, output_variable=None, **_):
+        def pinned_code(db, spec_payload, *, function_name=None, **_):
             return EndpointCode(
                 function_name=function_name,
                 function_source=f"def {function_name}(df, filename):\n    return None\n",
                 foreach_source="for_each(...)",
                 path_template="x.png",
-                output_variable=output_variable,
                 inputs={
                     "df": EndpointInput("Variant(RawSignal, code_version='latest')"),
-                    "filename": EndpointInput('PathOutput("x.png")', template="x.png"),
+                    "filename": EndpointInput('PathOutput("x.png", name="out")', template="x.png"),
                 },
                 as_table=["df"],
             )
 
-        monkeypatch.setattr(plot_service, "generate_code", pinned_code)
+        monkeypatch.setattr(plot_service, "generate_pipeline_code", pinned_code)
         reply = self._save(populated_db, _pooled_spec(populated_db))
         assert reply["ok"] is True
         [result] = reply["pipeline"]

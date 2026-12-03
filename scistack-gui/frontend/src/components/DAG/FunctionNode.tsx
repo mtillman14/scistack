@@ -88,6 +88,7 @@ interface FunctionNodeData {
   // Parameters that receive an output path (PathOutput): {param: template}.
   // Display only here; written by the Inputs section's output-path field.
   pathOutputs?: Record<string, string>
+  pathOutputNames?: Record<string, string>
   // Per-parameter "stated here, not used by the last run" — see
   // FunctionSettingsPanel.UnusedIntent and docs/claude/intent-and-fact.md §7.
   unusedIntent?: Record<string, { reason: string; origin: string | null }>
@@ -433,7 +434,7 @@ function PipelineFunctionNode({ id, data }: Props) {
     colNameInputs.has(param)
       ? 'ColName'
       : pathOutputs[param] !== undefined
-        ? `\u2192 ${pathOutputs[param]}`
+        ? `\u2192 ${pathOutputs[param]}${data.pathOutputNames?.[param] ? ` (${data.pathOutputNames[param]})` : ''}`
         : describeColumns(columnSelections[param])
   const leftHandles = inputPorts(data).map(({ name: param, type }) => {
     const cols = describePort(param)

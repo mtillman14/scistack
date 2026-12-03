@@ -17,6 +17,7 @@ import json
 import logging
 from dataclasses import dataclass
 
+from scidb.model.display import DISPLAY_SELECTOR, is_display_selector
 from scidb.run.bindings import signature_conflicts_with, variant_signature
 from scidb.run.selection_axis import SELECTION_PARAM as _SELECTION_PARAM, SelectionAxis
 from scidb.store.schema_values import from_schema_str
@@ -500,7 +501,8 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
 
         in_rows = _chunked_in(
             duck,
-            "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, r.type, c.value_repr "
+            "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, r.type, c.value_repr, "
+            "ii.selector "
             "FROM _invocation_input ii "
             "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
             "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
@@ -519,7 +521,11 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
         const_glue_src = glue_source_batch(
             duck, [row[2] for row in in_rows if row[3] == CONSTANT_GLUE_TYPE]
         )
-        for inv_id, param_name, in_rid, rtype, value_repr in in_rows:
+        for inv_id, param_name, in_rid, rtype, value_repr, selector in in_rows:
+            if rtype == CONSTANT_TYPE and is_display_selector(selector):
+                # Display-only text (scidb.model.display) is never a branch
+                # param: editing it is a newer version, not another variant.
+                continue
             if rtype in (PATHINPUT_TYPE, PATHINPUT_GLUE_TYPE):
                 # PathInput spec (glued or not) — neither variable nor sweep
                 # constant, and nothing upstream to walk into.
@@ -1849,7 +1855,16 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
                 "merges": {},
                 # The axis JSON of a call that narrowed below its level, or None.
                 "selection": None,
+                # {param: value} of display-only constants (scidb.model.display).
+                "display": {},
             }
+        # A display-only constant (scidb.model.display): its own bucket, never
+        # an identity constant nor a selector the call site compares.
+        if rtype == CONSTANT_TYPE and is_display_selector(selector):
+            edges["display"][param_name] = _safe_literal(value_repr)
+            if declared is not None:
+                edges["declared_names"][param_name] = declared
+            continue
         if selector is not None:
             edges["selectors"][param_name] = selector
         if declared is not None:
@@ -1975,6 +1990,7 @@ def invocation_id_is_current(duck, invocation_id: str) -> bool:
         across_variants=list(across or []),
         iteration_level=None if level is None else list(level),
         function_name=fn_name,
+        path_outputs=path_outputs_batch(duck, [invocation_id]).get(invocation_id),
     )
     if recomputed != invocation_id:
         logger.debug(
@@ -2027,9 +2043,15 @@ def stored_invocation_signature(duck, record_id: str):
     const_hashes: dict[str, str] = {}
     path_inputs: dict[str, str] = {}
     constant_glue: dict[str, str] = {}
+    display_hashes: dict[str, str] = {}
     merges: dict[str, str] = {}
     selection = None
     for param, in_rid, selector, rtype, chash, value_repr in rows:
+        if rtype == CONSTANT_TYPE and is_display_selector(selector):
+            # Display-only text (scidb.model.display): compared on its own, so
+            # the gate still finds the figure and staleness says why.
+            display_hashes[param] = chash
+            continue
         if rtype == SELECTION_TYPE:
             selection = value_repr
             continue
@@ -2058,6 +2080,8 @@ def stored_invocation_signature(duck, record_id: str):
         "function_hash": fn_hash,
         "var_inputs": var_inputs,
         "const_hashes": const_hashes,
+        "display_hashes": display_hashes,
+        "path_outputs": path_outputs_batch(duck, [inv_id]).get(inv_id) or {},
         "path_inputs": path_inputs,
         "constant_glue": constant_glue,
         "selection": selection,
@@ -2594,6 +2618,8 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
     # Every edge of every invocation in one read — this ran three queries per
     # invocation, once per call site on every canvas build (cleanup-audit F15).
     edges_by_inv = invocation_edges_batch(duck, [row[0] for row in inv_rows])
+    # {inv: {param: PathOutput name}} — which named figure each call wrote.
+    names_by_inv = path_outputs_batch(duck, [row[0] for row in inv_rows])
     for inv_id, as_table, distribute, across_variants, iteration_level in inv_rows:
         edges = edges_by_inv.get(inv_id) or {}
         # None (no level recorded) stays None and is inferred below.
@@ -2641,9 +2667,16 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 if g.get("glue_chain")
             }
         )
+        display = dict(edges.get("display") or {})
+        path_outputs = dict(names_by_inv.get(inv_id) or {})
         path_inputs = dict(edges.get("path_inputs", {}))
         at = sorted(as_table) if as_table else []
         key = (
+            # Named outputs are which figure (identity); display text is a
+            # newer version of it, but its invocations carry other ids, so the
+            # predictor needs each set as recorded.
+            tuple(sorted(path_outputs.items())),
+            constants_identity_key(display),
             tuple(sorted(input_types.items())),
             tuple(sorted(selectors.items())),
             constants_identity_key(constants),
@@ -2672,6 +2705,10 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 "path_inputs": path_inputs,
                 "glue_chains": glue_chains,
                 "as_table": at,
+                # {param: PathOutput name} (scidb.model.figure_identity).
+                "path_outputs": path_outputs,
+                # {param: value} of display-only constants (scidb.model.display).
+                "display": display,
                 "distribute": bool(distribute),
                 # The inputs this call pooled across every variant group
                 # (AcrossVariants) — the stored fact the predictor and the
@@ -2991,6 +3028,7 @@ def config_call_id(fn_name: str, cfg: dict) -> str:
         constants=cfg.get("constants", {}),
         options=RunOptions.from_config(cfg),
         glue={p: names for p, (_h, names) in (cfg.get("glue_chains") or {}).items()},
+        path_outputs=cfg.get("path_outputs") or {},
     ).call_id
 
 
@@ -3055,6 +3093,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
     _t = _time.perf_counter()
     steps_by_inv = run_steps_by_invocation(duck)
     _add("steps", _t)
+    names_by_inv = path_outputs_batch(duck, step_ids)
     _no_edges = {
         "var_inputs": [],
         "constants": {},
@@ -3112,6 +3151,8 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                     if g.get("glue_chain")
                 }
             )
+        # {param: PathOutput name}: which named figure (scidb.model.figure_identity).
+        path_outputs = dict(names_by_inv.get(inv_id) or {})
         at = sorted(as_table) if as_table else []
 
         # NB: where= is NOT part of config-variant identity. A where= filter's
@@ -3147,6 +3188,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                 tuple(at),
                 bool(distribute),
                 tuple(pooled),
+                tuple(sorted(path_outputs.items())),
             )
             if gkey not in groups:
                 site = CallSite(
@@ -3159,6 +3201,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                         across_variants=pooled,
                     ),
                     glue=glue_names,
+                    path_outputs=path_outputs,
                 )
                 groups[gkey] = {
                     "function_name": fn_name,
@@ -3206,6 +3249,8 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                     # {argument: declared PathInput name} where recorded.
                     # Like parameter_names, not in the group key.
                     "path_input_names": path_input_names,
+                    # {param: PathOutput name} — identity (call id, wiring id).
+                    "path_outputs": path_outputs,
                     "output_num": output_num,
                     # The source that produced this variant. Reported so a
                     # reader can tell two variants apart when NOTHING else
@@ -3478,17 +3523,43 @@ def variant_keys_batch(
     if bp_map is None:
         bp_map = branch_params_batch(duck, ids)
     consumed_map = _variant_consumed_batch(duck, ids)
+    names_map = path_outputs_batch(duck, {inv[0] for inv in inv_map.values() if inv})
     out: dict = {}
     for rid in ids:
         inv = inv_map.get(rid)
         if inv is None:
             out[rid] = RAW_VARIANT
             continue
-        out[rid] = (
+        key = (
             inv[1],
             variant_signature(bp_map.get(rid, {})),
             consumed_map.get(rid, ()),
         )
+        # A named PathOutput is WHICH figure this is (figure_identity): two
+        # instances never supersede each other. Appended only when present,
+        # so every other key is unchanged.
+        names = names_map.get(inv[0])
+        if names:
+            key = key + (tuple(sorted(names.items())),)
+        out[rid] = key
+    return out
+
+
+def path_outputs_batch(duck, invocation_ids) -> dict:
+    """``{invocation_id: {param: PathOutput name}}`` from
+    ``_invocation_path_output`` -- THE backward reader of a call's named
+    outputs (scidb.model.figure_identity). Invocations without one are absent."""
+    ids = [i for i in dict.fromkeys(invocation_ids) if i]
+    if not ids:
+        return {}
+    out: dict = {}
+    for inv_id, param, name in _chunked_in(
+        duck,
+        "SELECT invocation_id, param_name, name FROM _invocation_path_output "
+        "WHERE invocation_id IN ({ph})",
+        ids,
+    ):
+        out.setdefault(inv_id, {})[param] = name
     return out
 
 
@@ -4085,6 +4156,13 @@ def _predict_config_invocations(
         (p, recorded_glue.get(p) or compute_constant_record_id(v))
         for p, v in cfg["constants"].items()
     ]
+    # Display-only constants are edges too, carrying their marker selector
+    # (scidb.model.display), exactly as the save path wrote them.
+    display_bindings = [
+        (p, compute_constant_record_id(v), DISPLAY_SELECTOR)
+        for p, v in sorted((cfg.get("display") or {}).items())
+    ]
+    path_outputs = cfg.get("path_outputs") or None
     # PathInput edges are identity (provenance_save._pathinput_bindings): the
     # stored spec is the verbatim `to_key()` the save path hashed. A
     # PathInput-fed glue's edge binds the virtual glue record the config
@@ -4151,6 +4229,7 @@ def _predict_config_invocations(
                 (p, rid, selectors.get(p)) for p, rids in combo for rid in rids
             ]
             bindings += [(p, crid, None) for p, crid in const_bindings]
+            bindings += display_bindings
             inv_id = compute_invocation_id(
                 fn_hash,
                 cfg["as_table"],
@@ -4163,6 +4242,7 @@ def _predict_config_invocations(
                 iteration_level=cfg.get("iteration_level"),
                 # The recorded name is identity too (compute_invocation_id).
                 function_name=fn_name,
+                path_outputs=path_outputs,
             )
             if location is None:
                 into.add((inv_id, sid))

@@ -82,10 +82,6 @@ import matplotlib.pyplot as plt
 from scidb import PathOutput
 
 
-class PointsFigure(BaseVariable):
-    """One player's points, game by game."""
-
-
 def plot_player_points(games, filename):
     """Points in each of one player's games."""
     fig, ax = plt.subplots(figsize=(4, 3))
@@ -97,8 +93,10 @@ def plot_player_points(games, filename):
 
 scidb.for_each(
     plot_player_points,
-    inputs={"games": GameStats, "filename": PathOutput("figures/{player}.png")},
-    outputs=[PointsFigure],
+    inputs={
+        "games": GameStats,
+        "filename": PathOutput("figures/{player}.png", name="player_points"),
+    },
     player=[],
     skip_computed=True,
 )
@@ -119,13 +117,13 @@ end
 ```matlab
 scidb.for_each(@plot_player_points, ...
     struct("games", GameStats(), ...
-           "filename", scifor.PathOutput("figures/{player}.png")), ...
+           "filename", scifor.PathOutput("figures/{player}.png", name="player_points")), ...
     {PointsFigure()}, player=[], skip_computed=true);
 ```
 ///
 
 - **The name starts with `plot_`.** That tells `for_each` the function draws a figure. It returns the figure, and `for_each` saves it to the `filename` path.
-- **`PathOutput("figures/{player}.png")`** names each file after its location: `figures/Avery.png`, `figures/Blake.png`, and so on.
+- **`PathOutput("figures/{player}.png", name="player_points")`** names each file after its location: `figures/Avery.png`, `figures/Blake.png`, and so on. The `name` is which figure this is: `scidb.load_figure("player_points", player="Avery")` loads it back. A `plot_` step declares no output variable (in MATLAB it still lists one).
 - **`player=[]`** draws one figure per player (all of a player's games arrive together as one table).
 - **`skip_computed=True`** re-draws only the figures whose data or code changed. Run the script again unchanged and all nine are skipped.
 - **Each file is stamped.** The PNG carries a record of the code and data that drew it, so `scidb report` can tell you, months later, where a figure in your paper came from.

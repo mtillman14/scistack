@@ -438,6 +438,7 @@ function [d, numbers, path_inputs] = describe_input(name, v, candidates, opts, w
     elseif isa(v, 'scifor.PathOutput')
         d.kind = 'path_output';
         d.template = char(v.template);
+        d.output_name = char(v.name);
     elseif isa(v, 'scifor.ColName') && v.is_deferred()
         d.kind = 'colname_deferred';
     elseif isa(v, 'scifor.ColName')

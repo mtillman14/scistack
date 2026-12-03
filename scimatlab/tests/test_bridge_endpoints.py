@@ -65,7 +65,7 @@ def _var_spec(type_name):
 
 
 def _po_spec(template):
-    return {"kind": "path_output", "template": template}
+    return {"kind": "path_output", "template": template, "name": "out"}
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ class TestEndpointPolicy:
     def test_kinds_and_path_param(self):
         from scifor import PathOutput
 
-        inputs = {"df": object(), "filename": PathOutput("r_{subject}.pdf")}
+        inputs = {"df": object(), "filename": PathOutput("r_{subject}.pdf", name="out")}
 
         assert _endpoint_policy("stat_x", inputs, False, None) == ("stat", "filename", True)
         assert _endpoint_policy("stat_x", inputs, True, False) == ("stat", "filename", False)

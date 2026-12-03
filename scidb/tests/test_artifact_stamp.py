@@ -19,6 +19,7 @@ import pytest
 from scidb.store.database import _local
 
 import scifor as _scifor
+from scidb.model.figure_identity import figure_type
 from scidb import (
     BaseVariable,
     PathOutput,
@@ -46,8 +47,8 @@ class RawSignal(BaseVariable):
     pass
 
 
-class PlotFigure(BaseVariable):
-    pass
+# A plot_ step records into its name's implicit figure type (no outputs=).
+PlotFigure = figure_type("out")
 
 
 class StatResult(BaseVariable):
@@ -172,9 +173,8 @@ class TestPlotStamping:
             plot_sig,
             {
                 "signal": RawSignal,
-                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png")),
+                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png"), name="out"),
             },
-            [PlotFigure],
             subject=["S01", "S02"],
             trial=["1"],
         )
@@ -204,9 +204,8 @@ class TestPlotStamping:
             plot_sig,
             {
                 "signal": RawSignal,
-                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png")),
+                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png"), name="out"),
             },
-            [PlotFigure],
             save=False,
             subject=["S01", "S02"],
             trial=["1"],
@@ -234,9 +233,8 @@ class TestPlotStamping:
         kwargs = {
             "inputs": {
                 "signal": RawSignal,
-                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png")),
+                "filename": PathOutput(str(tmp_path / "{subject}_{trial}.png"), name="out"),
             },
-            "outputs": [PlotFigure],
             "subject": ["S01"],
             "trial": ["1"],
         }
@@ -273,7 +271,7 @@ class TestStatReportStamping:
 
         for_each(
             stat_summary,
-            {"df": RawSignal, "filename": PathOutput(str(report))},
+            {"df": RawSignal, "filename": PathOutput(str(report), name="out")},
             [StatResult],
         )  # grand aggregation
 
@@ -304,7 +302,7 @@ class TestStatReportStamping:
 
         for_each(
             stat_summary,
-            {"df": RawSignal, "filename": PathOutput(str(report))},
+            {"df": RawSignal, "filename": PathOutput(str(report), name="out")},
             [StatResult],
             save=False,
         )

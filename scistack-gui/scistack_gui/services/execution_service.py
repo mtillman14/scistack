@@ -570,19 +570,20 @@ def _attach_pathoutput_inputs(
     from scistack_gui.stores import pipeline_store
     from scistack_gui.domain import pathoutput_inputs as _po
 
-    stated = _po.normalize(
-        (pipeline_store.get_node_config(db, node_id) or {}).get("pathOutputs")
-    )
+    config = pipeline_store.get_node_config(db, node_id) or {}
+    stated = _po.normalize(config.get("pathOutputs"))
     if not stated:
         return targets
+    names = dict(config.get("pathOutputNames") or {})
     context = f"'{function_name or '?'}' (node {node_id})"
-    out = [_po.apply_to_target(t, stated, context=context) for t in targets]
+    out = [_po.apply_to_target(t, stated, context=context, names=names) for t in targets]
     # Its ABSENCE is the diagnostic when a plot_ node fails with "no path was
     # resolved" although the panel shows a template.
     logger.info(
-        "[execution] %s: output path(s) stated %s on %d target(s)",
+        "[execution] %s: output path(s) stated %s, names %s on %d target(s)",
         context,
         stated,
+        names or "(the function's default)",
         len(out),
     )
     return out
@@ -1924,12 +1925,17 @@ def build_run_inputs(
             # resolves {keys}/{ColName} and the [outputs] folder.
             from scifor import PathOutput
 
-            inputs[param] = PathOutput(str(ref))
+            from scidb.model.figure_identity import default_output_name
+
+            name = binding.get("name") or default_output_name(function_name)
+            inputs[param] = PathOutput(str(ref), name=name)
             logger.info(
-                "[execution] '%s': input '%s' receives output path %r",
+                "[execution] '%s': input '%s' receives output path %r named %r%s",
                 function_name,
                 param,
                 ref,
+                name,
+                "" if binding.get("name") else " (the function's default name)",
             )
 
         else:

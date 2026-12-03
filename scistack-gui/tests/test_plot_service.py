@@ -528,7 +528,9 @@ def test_export_generates_a_plot_function_and_call(populated_db):
 
     assert result["function_name"].startswith("plot_")
     assert "for_each(" in result["foreach_source"]
-    assert "outputs=[RawSignalFigure]" in result["foreach_source"]
+    # A plot_ step declares no output: the figure is recorded under its name.
+    assert "outputs=" not in result["foreach_source"]
+    assert 'name="' in result["foreach_source"]
     compile(result["source"], "<generated>", "exec")
 
 

@@ -546,6 +546,9 @@ def normalize_pathoutput_inputs(raw: Any) -> dict[str, str]:
     THE owner of this shape. Tolerates what crosses the JSON boundary:
 
     * ``{"filename": "figures/{subject}.png", ...}`` — the canonical map;
+    * ``{"filename": {"template": "...", "name": "my_thing"}}`` — a template
+      with its PathOutput NAME (the output's identity; read by
+      :func:`normalize_pathoutput_names`);
     * ``None`` — none.
 
     A blank template means "not an output path" and is dropped, so clearing
@@ -565,12 +568,41 @@ def normalize_pathoutput_inputs(raw: Any) -> dict[str, str]:
         return {}
     out: dict[str, str] = {}
     for param, template in raw.items():
+        if isinstance(template, Mapping):
+            template = template.get("template")
         if not param or template is None:
             continue
         text = str(template).strip()
         if text:
             out[str(param)] = text
     return dict(sorted(out.items()))
+
+
+def normalize_pathoutput_names(raw: Any) -> dict[str, str]:
+    """``{param: PathOutput name}`` of the stated output paths that carry a
+    name (the ``{"template", "name"}`` form of
+    :func:`normalize_pathoutput_inputs`), sorted. A plain template has none:
+    the run then names it by the function (``figure_identity.default_output_name``).
+    The same statement is read by both functions, so a template and its name
+    can never come from two places."""
+    if not isinstance(raw, Mapping):
+        return {}
+    templates = normalize_pathoutput_inputs(raw)
+    out: dict[str, str] = {}
+    for param, value in raw.items():
+        if str(param) not in templates or not isinstance(value, Mapping):
+            continue
+        name = str(value.get("name") or "").strip()
+        if name:
+            out[str(param)] = name
+    return dict(sorted(out.items()))
+
+
+def pathoutput_statement(template: str, name: "str | None") -> Any:
+    """The stored value of one output-path statement: the template alone, or
+    ``{"template", "name"}`` when it is named."""
+    name = str(name or "").strip()
+    return {"template": template, "name": name} if name else template
 
 
 #: ``{aspect: normalizer}`` — a value entering resolution is normalized by

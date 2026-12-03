@@ -702,6 +702,9 @@ def _remove_rows(duck, plan: DeletePlan, writer) -> dict:
     deleted["_invocation_output"] += move("_invocation_output", "invocation_id", plan.invocation_ids)
     deleted["_run_invocation"] = move("_run_invocation", "invocation_id", plan.invocation_ids)
     deleted["_invocation_pooled"] = move("_invocation_pooled", "invocation_id", plan.invocation_ids)
+    deleted["_invocation_path_output"] = move(
+        "_invocation_path_output", "invocation_id", plan.invocation_ids
+    )
     deleted["_invocation"] = move("_invocation", "invocation_id", plan.invocation_ids)
     deleted["_run_outputs"] = move("_run_outputs", "run_id", plan.run_ids)
     deleted["_run"] = move("_run", "run_id", plan.run_ids)
@@ -861,7 +864,10 @@ def _restore_conflicts(db, e) -> list[str]:
             )
     # Edges must point at something: a restored row or a live one.
     restored_invs = set(e.invocation_ids)
-    for table in ("_invocation_input", "_invocation_output", "_run_invocation", "_invocation_pooled"):
+    for table in (
+        "_invocation_input", "_invocation_output", "_run_invocation", "_invocation_pooled",
+        "_invocation_path_output",
+    ):
         wanted = trash.distinct_in_files(duck, e, table, "invocation_id") - restored_invs
         gone = wanted - _live(duck, "_invocation", "invocation_id", wanted)
         if gone:

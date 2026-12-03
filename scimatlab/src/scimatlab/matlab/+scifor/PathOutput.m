@@ -8,7 +8,12 @@ classdef PathOutput < handle
 %   discovery, no regex, and no file reading; the function decides what
 %   to write where.
 %
-%   PO = scifor.PathOutput(TEMPLATE)
+%   PO = scifor.PathOutput(TEMPLATE, name=NAME)
+%
+%   NAME is required (like scifor.PathInput): it is the output's
+%   identity, and the template is only where the file goes. A {name}
+%   token in the template resolves to it. Identity is computed
+%   Python-side; MATLAB only carries the name across the bridge.
 %
 %   Substitution is a literal string replacement of each {key}:
 %     - Combo metadata: {subject}, {session}, ... (schema keys).
@@ -24,24 +29,32 @@ classdef PathOutput < handle
 %   Example:
 %       scidb.for_each(@plot_timeseries, ...
 %           struct('signal', RawSignal(), ...
-%                  'filename', scifor.PathOutput("plots/{subject}_{trial}.png")), ...
+%                  'filename', scifor.PathOutput("plots/{subject}_{trial}.png", name="timeseries")), ...
 %           {PlotFigure()}, ...
 %           subject=["1" "2"], trial=["1" "2" "3"]);
 
     properties (SetAccess = private)
         template  string   % Path template with {key} placeholders
+        name      string   % Identity of this output (required)
     end
 
     methods
-        function obj = PathOutput(template)
-        %PATHOUTPUT  Construct an output-path template.
+        function obj = PathOutput(template, opts)
+        %PATHOUTPUT  Construct a named output-path template.
             arguments
                 template  string
+                opts.name string = ""
             end
             if strlength(template) == 0
                 error('scifor:PathOutput', 'PathOutput template must be non-empty.');
             end
+            if strlength(strtrim(opts.name)) == 0
+                error('scifor:PathOutput', ['PathOutput requires name=, e.g. ' ...
+                    'scifor.PathOutput("plots/{name}/{subject}.png", name="step_length"). ' ...
+                    'The name is the output''s identity; the template is only where the file goes.']);
+            end
             obj.template = template;
+            obj.name = opts.name;
         end
 
         function resolved = resolve(obj, metadata, column)
@@ -54,7 +67,7 @@ classdef PathOutput < handle
                 metadata  struct = struct()
                 column    string = ""
             end
-            resolved = char(obj.template);
+            resolved = strrep(char(obj.template), '{name}', char(obj.name));
             fields = fieldnames(metadata);
             for i = 1:numel(fields)
                 key = fields{i};

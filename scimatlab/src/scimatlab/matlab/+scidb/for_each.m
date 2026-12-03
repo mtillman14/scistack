@@ -1386,7 +1386,7 @@ function val = build_scifor_input_from_desc(desc)
             % prepare's resolved_path_outputs (Python pre-resolves so
             % branch_param placeholder keys never cross the bridge); the
             % MATLAB scifor.PathOutput is the native-resolution fallback.
-            val = scifor.PathOutput(char(desc{'template'}));
+            val = scifor.PathOutput(char(desc{'template'}), name=char(desc{'name'}));
 
         case 'raw'
             val = scidb.internal.from_python(desc{'value'});
@@ -1585,7 +1585,7 @@ function spec = describe_input_for_python(val)
         % injection, and the collision guard all run; the finished per-combo
         % paths come back via resolved_path_outputs.
         spec = py.dict(pyargs('kind', 'path_output', ...
-            'template', char(val.template)));
+            'template', char(val.template), 'name', char(val.name)));
 
     elseif isa(val, 'scidb.Variant')
         % Variant is an orthogonal, load-time branch_params filter. Ship the

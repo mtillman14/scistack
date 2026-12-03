@@ -24,6 +24,7 @@ import PanelsSection from './PanelsSection'
 import { weightTitle } from './markWeights'
 import { Fragment } from 'react'
 import LabelsSection from './LabelsSection'
+import InstanceBar from './InstanceBar'
 import { type Labelable } from './aliasEdit'
 import ColorsSection from './ColorsSection'
 import FigureHooksSection from './FigureHooksSection'
@@ -939,6 +940,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
 export function AppearanceGroup({ s }: { s: PlotStudioState }) {
   const {
     csvPath,
+    describe,
     spec,
     capabilities,
     figures,
@@ -1366,6 +1368,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
       {/* Titles and display aliases. A CSV plot has no project, so it gets
           the plot's own aliases without the project buttons. */}
       <Section title="Labels">
+        {describe?.plot_instance && <InstanceBar instance={describe.plot_instance} />}
         <LabelsSection
           labelable={
             (figures[0]?.figure?.layout?.meta as { labelable?: Labelable[] } | undefined)
@@ -1382,6 +1385,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
           onProject={writeProjectAlias}
           projectEnabled={!csvPath}
           axisSides={gridMeta.axis_sides}
+          instance={describe?.plot_instance}
         />
       </Section>
 

@@ -125,7 +125,8 @@ def _copy_data_rows(duck, type_name: str, old_rid: str, new_rid: str) -> int:
 
 
 def _write(
-    db, records, invocation_rows, input_rows, output_rows, new_inv_of, report, pooled_rows=()
+    db, records, invocation_rows, input_rows, output_rows, new_inv_of, report, pooled_rows=(),
+    path_output_rows=(),
 ) -> None:
     """Write a pass in ONE transaction. Each new record's save event is NOW,
     in the order its original was saved (a microsecond apart), so the new
@@ -171,6 +172,12 @@ def _write(
             duck.execute(
                 "INSERT INTO _invocation_pooled (invocation_id, param_name) "
                 "VALUES (?, ?) ON CONFLICT DO NOTHING",
+                list(row),
+            )
+        for row in path_output_rows:
+            duck.execute(
+                "INSERT INTO _invocation_path_output (invocation_id, param_name, name) "
+                "VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                 list(row),
             )
         for row in output_rows:
@@ -268,6 +275,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
     invocation_rows: list[tuple] = []
     input_rows: list[tuple] = []
     output_rows: list[tuple] = []
+    path_output_rows: list[tuple] = []
     pooled_rows: list[tuple] = []
     new_inv_of: dict[str, str] = {}  # new invocation -> new name
     while pending:
@@ -299,6 +307,9 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
                 )
                 continue
             edges = [Binding(p, rid_map.get(rid, rid), sel) for p, rid, sel, _d, _t in ins]
+            from scidb.provenance.query import path_outputs_batch
+
+            named = path_outputs_batch(duck, [inv_id]).get(inv_id) or {}
             new_inv = compute_invocation_id(
                 fn_hash,
                 list(as_table or []),
@@ -307,6 +318,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
                 across_variants=list(across or []),
                 iteration_level=None if level is None else list(level),
                 function_name=new,
+                path_outputs=named,
             )
             outs = _outputs(duck, inv_id)
             exists = db.invocation_exists(new_inv)
@@ -339,6 +351,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
                 (new_inv, p, edge.rid, sel, declared)
                 for (p, _rid, sel, declared, _t), edge in zip(ins, edges)
             ]
+            path_output_rows += [(new_inv, p, n) for p, n in sorted(named.items())]
             pooled_rows += [
                 (new_inv, param)
                 for (param,) in duck.fetchall(
@@ -369,7 +382,10 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
             [old, new, renamed_at],
         )
     if invocation_rows:
-        _write(db, records, invocation_rows, input_rows, output_rows, new_inv_of, report, pooled_rows)
+        _write(
+            db, records, invocation_rows, input_rows, output_rows, new_inv_of, report,
+            pooled_rows, path_output_rows,
+        )
 
     for new in sorted(set(blocked.values())):
         if new not in counts:

@@ -21,6 +21,7 @@ import pytest
 from scidb.store.database import _local
 
 import scifor as _scifor
+from scidb.model.figure_identity import figure_type
 from scidb import (
     BaseVariable,
     PathOutput,
@@ -108,7 +109,7 @@ class TestAggregationPlaceholders:
             stat_summary,
             {
                 "df": Filtered,
-                "filename": PathOutput(str(tmp_path / "report_{low_hz}.pdf")),
+                "filename": PathOutput(str(tmp_path / "report_{low_hz}.pdf"), name="out"),
             },
             [StatOut],
             subject=["S01"],
@@ -141,7 +142,7 @@ class TestAggregationPlaceholders:
             stat_summary,
             {
                 "df": Filtered,
-                "filename": PathOutput(str(tmp_path / "r_{bandpass.low_hz}.pdf")),
+                "filename": PathOutput(str(tmp_path / "r_{bandpass.low_hz}.pdf"), name="out"),
             },
             [StatOut],
             subject=["S01"],
@@ -170,10 +171,10 @@ class TestFullIterationPlaceholders:
             {
                 "signal": Filtered,
                 "filename": PathOutput(
-                    str(tmp_path / "{subject}_{session}_{low_hz}.png")
+                    str(tmp_path / "{subject}_{session}_{low_hz}.png"), name="out"
                 ),
             },
-            [PlotOut],
+            [],
             subject=["S01"],
             session=["1"],
         )
@@ -225,7 +226,7 @@ class TestAmbiguity:
         with pytest.raises(ValueError, match="ambiguous"):
             for_each(
                 stat_summary,
-                {"df": Chained, "filename": PathOutput(str(tmp_path / "r_{cut}.pdf"))},
+                {"df": Chained, "filename": PathOutput(str(tmp_path / "r_{cut}.pdf"), name="out")},
                 [StatOut],
                 subject=["S01"],
             )
@@ -250,7 +251,7 @@ class TestVariantToken:
         kwargs = {
             "inputs": {
                 "df": Filtered,
-                "filename": PathOutput(str(tmp_path / "r_{variant}.pdf")),
+                "filename": PathOutput(str(tmp_path / "r_{variant}.pdf"), name="out"),
             },
             "outputs": [StatOut],
             "subject": ["S01"],
@@ -278,7 +279,7 @@ class TestVariantToken:
             stat_summary,
             {
                 "df": RawSignal,
-                "filename": PathOutput(str(tmp_path / "r_{variant}.pdf")),
+                "filename": PathOutput(str(tmp_path / "r_{variant}.pdf"), name="out"),
             },
             [StatOut],
             subject=["S01"],
@@ -307,7 +308,7 @@ class TestCollisionGuard:
                 stat_summary,
                 {
                     "df": Filtered,
-                    "filename": PathOutput(str(tmp_path / "report_{subject}.pdf")),
+                    "filename": PathOutput(str(tmp_path / "report_{subject}.pdf"), name="out"),
                 },
                 [StatOut],
                 subject=["S01"],
@@ -334,7 +335,7 @@ class TestCollisionGuard:
             stat_summary,
             {
                 "df": Filtered,
-                "filename": PathOutput(str(tmp_path / "report_{subject}.pdf")),
+                "filename": PathOutput(str(tmp_path / "report_{subject}.pdf"), name="out"),
             },
             [StatOut],
             subject=["S01"],
@@ -354,9 +355,9 @@ class TestCollisionGuard:
             plot_sig,
             {
                 "signal": RawSignal,
-                "filename": PathOutput(str(tmp_path / "{subject}.png")),
+                "filename": PathOutput(str(tmp_path / "{subject}.png"), name="out"),
             },
-            [PlotOut],
+            [],
             subject=["S01"],
             session=["1", "2"],
         )  # no raise
@@ -383,7 +384,7 @@ class TestMissingPlaceholder:
                 stat_summary,
                 {
                     "df": RawSignal,
-                    "filename": PathOutput(str(tmp_path / "r_{nope}.pdf")),
+                    "filename": PathOutput(str(tmp_path / "r_{nope}.pdf"), name="out"),
                 },
                 [StatOut],
                 subject=["S01"],
@@ -410,7 +411,7 @@ class TestPlaceholderHygiene:
 
         result = for_each(
             stat_summary,
-            {"df": Filtered, "filename": PathOutput(str(tmp_path / "r_{low_hz}.pdf"))},
+            {"df": Filtered, "filename": PathOutput(str(tmp_path / "r_{low_hz}.pdf"), name="out")},
             [StatOut],
             subject=["S01"],
             introspect=True,
@@ -441,15 +442,15 @@ class TestDraftPlaceholders:
             plot_sig,
             {
                 "signal": Filtered,
-                "filename": PathOutput(str(tmp_path / "{subject}_{low_hz}.png")),
+                "filename": PathOutput(str(tmp_path / "{subject}_{low_hz}.png"), name="out"),
             },
-            [PlotOut],
+            [],
             save=False,
             subject=["S01"],
             session=["1"],
         )
 
-        assert db.list_versions(PlotOut) == []
+        assert db.list_versions(figure_type("out")) == []
         for low_hz in [20, 30]:
             blob = read_artifact_stamp(tmp_path / f"S01_{low_hz}.png")
             assert blob is not None and blob.get("draft") is True
@@ -484,7 +485,7 @@ class TestSanitization:
 
         for_each(
             stat_summary,
-            {"df": Filtered, "filename": PathOutput(str(tmp_path / "r_{label}.pdf"))},
+            {"df": Filtered, "filename": PathOutput(str(tmp_path / "r_{label}.pdf"), name="out")},
             [StatOut],
             subject=["S01"],
         )
@@ -515,7 +516,7 @@ class TestVariantTokenIsOneDigest:
             stat_summary,
             inputs={
                 "df": Filtered,
-                "filename": PathOutput(str(out_dir / "r_{variant}.pdf")),
+                "filename": PathOutput(str(out_dir / "r_{variant}.pdf"), name="out"),
             },
             outputs=[StatOut],
             **iterate,

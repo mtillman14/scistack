@@ -139,7 +139,9 @@ any row that already has one. This is the ColName machinery with a value:
 - it replaces a Parameter/PathInput/ColName/recorded-constant binding with a
   WARN, and never replaces a variable;
 - it counts as "fed" for port visibility, and the canvas port reads `→ <template>`;
-- it is not part of call identity, like ColName;
+- its template is not part of call identity, but its NAME is: stated beside the
+  template (`{"template", "name"}`, blob key `pathOutputNames`), carried on the
+  binding, and defaulted to the function's bare name (`default_output_name`);
 - **MATLAB v1:** `variable_inputs_view` WARNs and leaves the argument unbound.
 
 ## How PathOutput resolves (scifor only)
@@ -165,7 +167,18 @@ Because it has no `.load`, is not in `_is_loadable`'s tuple, and is not a
 it through as a constant into `scifor.for_each`, and `state.full_combos` carries
 the schema-key metadata it substitutes.
 
-## Version keys: ColName and PathOutput are excluded
+## Version keys: ColName excluded; PathOutput counts by its NAME (2026-12-03)
+
+`PathOutput(template, *, name)` requires a name (clean break, like `PathInput`).
+The name is identity: `ForEachConfig.call_site()` puts it in `CallSite.path_outputs`
+(`__path_outputs`), so it reaches the call id, the record id, the invocation id
+(stored in `_invocation_path_output`) and the latest-collapse key. The TEMPLATE
+stays out of every id, so moving the output folder changes nothing. A `{name}`
+token in the template resolves to the name. Details: `display-only-parameters.md`.
+
+The section below is the older reasoning for keeping the marker OBJECTS out of
+`__constants`, which still holds:
+
 
 `scidb/src/scidb/run/foreach_config.py` `_get_direct_constants` excludes **both**
 `ColName` and `PathOutput`. Reasons:

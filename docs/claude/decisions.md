@@ -1178,3 +1178,34 @@ submodule makes one file, one **Import** button opens it.
   in the Libraries list) rather than silently picking one.
 - × Stop using is refused for a library folder (unlisting changes nothing).
 
+
+## D-2026-12-03: named outputs; one plot function, many instances
+
+Context: one plotting function had to be placed several times on the canvas,
+each instance with its own input variable and its own title / axis labels from
+Parameter edges. Aliases could not do it (one variable needs different labels
+in different plots), and a title as an ordinary constant forked a rival variant
+on every typo fix. Plan `.claude/plan-plot-canvas-display-text.md`; concept
+`display-only-parameters.md`.
+
+- `PathOutput(template, *, name)` requires a name in Python and MATLAB, like
+  `PathInput`. The name is identity (call, record, invocation, latest
+  collapse); the template is not. Clean break: no migration code, the error
+  message is the guide, old figure records keep their old ids.
+- A Python `plot_` step takes no `outputs=`. scidb records each figure into an
+  implicit type per name (`Figure_<name>`), loaded with `scidb.load_figure`.
+  One type per name was chosen over one shared type so that two instances
+  differ by output type, which every wiring-id reader already counts
+  (a separate wiring term was tried and reverted).
+- Display text is declared by the function (`fn.display_params`): out of the
+  call id and the branch params, in the record id and the invocation id (as a
+  marked edge). Only generated plot functions declare it.
+- A saved plot puts ONE variable-agnostic function on the canvas, drawing with
+  `scistackplot.render` for whichever variable scidb says fed it
+  (`FigureInfo.inputs` as `context`). Grouping variables, x variables and
+  several variant rows fall back to the literal function for now.
+- GUI: instances are named `name`, `name_2`, ...; paste and Plot Studio's
+  Duplicate share `_clone_nodes`; re-save targets the node it was opened from;
+  canvas-set text is read-only in Plot Studio.
+- Not done: MATLAB `plot_` steps keep their declared output; `stat_` names do
+  not split canvas nodes; no "show node" link from Plot Studio.

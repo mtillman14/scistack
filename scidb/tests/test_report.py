@@ -20,6 +20,7 @@ import pytest
 from scidb.store.database import _local
 
 import scifor as _scifor
+from scidb.model.figure_identity import figure_type
 from scidb import (
     BaseVariable,
     PathOutput,
@@ -39,8 +40,8 @@ class Filtered(BaseVariable):
     pass
 
 
-class PlotOut(BaseVariable):
-    pass
+# A plot_ step records into its name's implicit figure type (no outputs=).
+PlotOut = figure_type("out")
 
 
 class StatOut(BaseVariable):
@@ -83,9 +84,8 @@ def seeded(tmp_path):
         plot_sig,
         {
             "signal": Filtered,
-            "filename": PathOutput(str(art / "{subject}_{low_hz}.png")),
+            "filename": PathOutput(str(art / "{subject}_{low_hz}.png"), name="out"),
         },
-        [PlotOut],
         subject=["S01", "S02"],
         session=["1"],
     )
@@ -107,7 +107,7 @@ def seeded(tmp_path):
 
     for_each(
         stat_mean,
-        {"df": Filtered, "filename": PathOutput(str(report_pdf))},
+        {"df": Filtered, "filename": PathOutput(str(report_pdf), name="out")},
         [StatOut],
     )  # grand aggregation, per variant
 
@@ -274,7 +274,7 @@ class TestWriteReport:
 
         for_each(
             stat_mean,
-            {"df": Filtered, "filename": PathOutput(str(art / "stat_{low_hz}.pdf"))},
+            {"df": Filtered, "filename": PathOutput(str(art / "stat_{low_hz}.pdf"), name="out")},
             [StatOut],
         )
 

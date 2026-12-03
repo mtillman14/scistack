@@ -29,6 +29,7 @@ import {
 import { openDataPreview } from '../DataPreview/dataPreview'
 import { colNamesAfterSelectionChange, hasIterateInput, withColName } from './colNameInputs'
 import { currentPorts, movePort, newPortName, renamePort } from './outputPorts'
+import { defaultOutputName, outputNameProblem } from './outputName'
 import {
   addColumnToGroup,
   describeOverlaps,
@@ -205,6 +206,8 @@ interface Props {
   // Parameters that receive an output path (PathOutput) — the `pathoutput`
   // intent aspect, blob key `pathOutputs`: {param: template}.
   pathOutputs?: Record<string, string>
+  // Each output path's NAME (the figure's identity), blob key `pathOutputNames`.
+  pathOutputNames?: Record<string, string>
   unusedIntent?: UnusedIntentMap
 }
 
@@ -315,17 +318,49 @@ function WhereFilterRow({ nodeId, index, filter, variableNames, onUpdateCanvas, 
  * clears it. Shown on a plot_ node's unwired rows and on any row that
  * already has one (backend: domain/pathoutput_inputs.py).
  */
-function OutputPathField({ param, template, onCommit }: {
+function OutputPathField({ param, template, onCommit, name, onCommitName }: {
   param: string
   template: string
   onCommit: (param: string, template: string) => void
+  /** The output's NAME (its identity); editable once a template is stated. */
+  name?: string
+  onCommitName?: (param: string, name: string) => void
 }) {
   const [draft, setDraft] = useState(template)
   useEffect(() => { setDraft(template) }, [template])
+  const [nameDraft, setNameDraft] = useState(name ?? '')
+  useEffect(() => { setNameDraft(name ?? '') }, [name])
+  const nameProblem = outputNameProblem(nameDraft)
   const commit = () => {
     if (draft.trim() !== template) onCommit(param, draft)
   }
+  const commitName = () => {
+    if (!onCommitName || nameProblem || nameDraft === name) return
+    onCommitName(param, nameDraft)
+  }
   return (
+    <>
+    {onCommitName && (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '2px 0 2px 0' }}>
+        <span style={{ fontSize: 11, color: '#888', whiteSpace: 'nowrap' }}>name</span>
+        <input
+          type="text"
+          value={nameDraft}
+          title={nameProblem ?? 'Which figure this is. Renaming makes a new figure; the old one stays in history.'}
+          onChange={e => setNameDraft(e.target.value)}
+          onBlur={commitName}
+          onKeyDown={e => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+            if (e.key === 'Escape') setNameDraft(name ?? '')
+          }}
+          style={{
+            flex: 1, minWidth: 0, background: '#0e0e20', color: '#ccc',
+            border: `1px solid ${nameProblem ? '#a55' : '#3a3a5a'}`, borderRadius: 4,
+            padding: '2px 6px', fontSize: 11, fontFamily: 'monospace',
+          }}
+        />
+      </div>
+    )}
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '2px 0 6px 0' }}>
       <span style={{ fontSize: 11, color: '#888', whiteSpace: 'nowrap' }}>output path</span>
       <input
@@ -356,6 +391,7 @@ function OutputPathField({ param, template, onCommit }: {
         }}
       />
     </div>
+    </>
   )
 }
 
@@ -792,7 +828,7 @@ const unusedIntentBadgeStyle: React.CSSProperties = {
   marginRight: 4,
 }
 
-export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
+export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, pathOutputNames = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
   const { setNodes } = useReactFlow()
   const { markNodeDirty, clearNodeDirty } = useScope()
   const [schema, setSchema] = useState<SchemaInfo | null>(null)
@@ -937,6 +973,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
         if (d.columnSelections) config.columnSelections = d.columnSelections
         if (d.colNameInputs) config.colNameInputs = d.colNameInputs
         if (d.pathOutputs) config.pathOutputs = d.pathOutputs
+        if (d.pathOutputNames) config.pathOutputNames = d.pathOutputNames
         callBackend('put_node_config', { node_id: id, config })
           .then(() => clearNodeDirty(id))
           .catch(err => console.error('[FunctionSettings] save error:', err))
@@ -1027,6 +1064,13 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
     console.info('[FunctionSettings] output path for', param, '->', next[param] ?? '(cleared)')
     updateNodeData({ pathOutputs: next })
   }, [pathOutputs, updateNodeData])
+
+  // Rename one output (plan D8): a new name is a new figure; old records stay.
+  const setPathOutputName = useCallback((param: string, name: string) => {
+    const next = { ...pathOutputNames, [param]: name.trim() }
+    console.info('[FunctionSettings] output name for', param, '->', next[param])
+    updateNodeData({ pathOutputNames: next })
+  }, [pathOutputNames, updateNodeData])
 
   // Toggle a run option.
   const toggleRunOption = useCallback((opt: BooleanRunOption) => {
@@ -1194,7 +1238,13 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
                   outputNames={outputTypes}
                 />
                 {(pathOutputs[param] !== undefined || (endpointKind === 'plot' && !type)) && (
-                  <OutputPathField param={param} template={pathOutputs[param] ?? ''} onCommit={setPathOutput} />
+                  <OutputPathField
+                    param={param}
+                    template={pathOutputs[param] ?? ''}
+                    onCommit={setPathOutput}
+                    name={pathOutputNames[param] ?? defaultOutputName(label)}
+                    onCommitName={pathOutputs[param] !== undefined ? setPathOutputName : undefined}
+                  />
                 )}
                 {unusedIntent?.[param] && (
                   <UnusedIntentNote param={param} note={unusedIntent[param]} />

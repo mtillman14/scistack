@@ -446,6 +446,25 @@ _core(
     bundle=BUNDLE_HISTORY, cleared=True,
 )
 
+# The NAME of each PathOutput an invocation wrote (scidb.model.figure_identity):
+# which named figure or report it is. Identity: folded into invocation_id
+# (``path_outputs``), the call id, the wiring id and the latest-collapse key, so
+# two named instances of one function never supersede each other. Stored so
+# every backward reader rebuilds the same ids. Its own table so an existing
+# database gains it on open.
+_core(
+    "_invocation_path_output",
+    """
+    CREATE TABLE IF NOT EXISTS _invocation_path_output (
+        invocation_id VARCHAR NOT NULL,
+        param_name    VARCHAR NOT NULL,
+        name          VARCHAR NOT NULL,
+        PRIMARY KEY (invocation_id, param_name)
+    )
+    """,
+    bundle=BUNDLE_HISTORY, cleared=True,
+)
+
 # The code behind a ``function_hash``. Purely additive: the hash is already
 # the key, so nothing about identity changes and an absent row means only
 # "not captured", never "different code".

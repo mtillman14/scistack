@@ -226,6 +226,15 @@ stores travel in project bundles (`scistackstatsdb.bundle_section`, the
 
 ## Saved plots on the DAG (2026-11-16, GitHub issue #19)
 
+**Since 2026-12-03 (plan `.claude/plan-plot-canvas-display-text.md`):** the
+written function is ONE variable-agnostic function per saved plot
+(`plot_service.generate_pipeline_code` → `scistackplotdb.generate_figure_endpoint`),
+no output variable is declared (step 2 below is gone for plots: the figure is
+recorded under its `PathOutput` name), the template is `plots/{name}/...`, and
+the node is an **instance**: named `raw_gait`, copies `raw_gait_2`, ... Re-saving
+targets the node Plot Studio was opened from; with several instances and no
+target only the block is rewritten. See `display-only-parameters.md` § GUI.
+
 A saved plot is a bookmark in the Studio. For reproducibility, **Save** can
 also put the figure on the pipeline canvas as permanent nodes. The rail's
 **Add to pipeline** checkbox is on by default. It is not offered for a CSV

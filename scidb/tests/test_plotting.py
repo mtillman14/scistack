@@ -4,7 +4,8 @@ share_limits, and draft (save=False) vs. record (D3).
 A function whose name starts with ``plot_`` is treated as a plotting leaf:
 scidb.for_each saves its returned matplotlib Figure to the combo's PathOutput
 path, and the path string is stored as a normal (queryable) record with
-lineage. With ``save=False`` it is a DRAFT — the figure file is still rendered (the user needs to look at it) but
+lineage. A plot_ step declares no output: the figure is recorded as
+scidb's implicit FigureRecord under its PathOutput's name (load_figure). With ``save=False`` it is a DRAFT — the figure file is still rendered (the user needs to look at it) but
 nothing is written to the database. ``share_limits`` lets every plot in a
 group share one axis range.
 """
@@ -17,7 +18,14 @@ import numpy as np
 import pytest
 from scidb.store.database import _local
 
-from scidb import BaseVariable, PathOutput, configure_database, for_each
+from scidb.model.figure_identity import figure_type
+from scidb import (
+    BaseVariable,
+    PathOutput,
+    configure_database,
+    for_each,
+    load_figure,
+)
 
 SCHEMA = ["subject", "trial"]
 
@@ -33,12 +41,6 @@ def db(tmp_path):
 
 
 class RawSignal(BaseVariable):
-    schema_version = 1
-
-
-class PlotFigure(BaseVariable):
-    """Stores the saved plot's file path (a string)."""
-
     schema_version = 1
 
 
@@ -70,9 +72,8 @@ def test_plot_saves_files_and_registers_paths(db, tmp_path):
         plot_timeseries,
         inputs={
             "signal": RawSignal,
-            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png")),
+            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png"), name="out"),
         },
-        outputs=[PlotFigure],
         subject=["1", "2"],
         trial=["1", "2", "3"],
         db=db,
@@ -84,7 +85,7 @@ def test_plot_saves_files_and_registers_paths(db, tmp_path):
             assert (plots_dir / f"{subj}_{trial}.png").exists()
 
     # (b) The stored record holds the path string.
-    rec = PlotFigure.load(subject="1", trial="2")
+    rec = load_figure("out", subject="1", trial="2")
     path = rec.data if hasattr(rec, "data") else rec
     assert isinstance(path, str)
     assert path.endswith("1_2.png")
@@ -111,9 +112,8 @@ def test_plot_draft_renders_but_records_nothing(db, tmp_path):
         plot_timeseries,
         inputs={
             "signal": RawSignal,
-            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png")),
+            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png"), name="out"),
         },
-        outputs=[PlotFigure],
         save=False,
         subject=["1", "2"],
         trial=["1", "2", "3"],
@@ -127,7 +127,7 @@ def test_plot_draft_renders_but_records_nothing(db, tmp_path):
     # ...the in-memory result table is still returned...
     assert result is not None and len(result) == 6
     # ...but nothing was recorded.
-    assert len(db.list_versions(PlotFigure)) == 0
+    assert len(db.list_versions(figure_type("out"))) == 0
 
 
 def test_share_limits_per_subject(db, tmp_path):
@@ -149,9 +149,8 @@ def test_share_limits_per_subject(db, tmp_path):
         plot_timeseries,
         inputs={
             "signal": RawSignal,
-            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png")),
+            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png"), name="out"),
         },
-        outputs=[PlotFigure],
         share_limits={"signal": ["subject"]},
         subject=["1", "2"],
         trial=["1", "2", "3"],
@@ -186,9 +185,8 @@ def test_second_run_skips_rerender(db, tmp_path):
     kwargs = {
         "inputs": {
             "signal": RawSignal,
-            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png")),
+            "filename": PathOutput(str(plots_dir / "{subject}_{trial}.png"), name="out"),
         },
-        "outputs": [PlotFigure],
         "skip_computed": True,
         "subject": ["1", "2"],
         "trial": ["1", "2", "3"],

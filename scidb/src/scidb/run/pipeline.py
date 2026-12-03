@@ -151,6 +151,14 @@ class StepSpec:
         return classes
 
     def output_classes(self) -> set[type]:
+        from scidb.model.roles import endpoint_kind
+
+        if not self.outputs and endpoint_kind(self.name) == "plot":
+            # A plot_ step records into its name's implicit figure type.
+            from scidb.model.figure_identity import path_output_names, figure_type
+
+            names = list(path_output_names(self.inputs).values())
+            return {figure_type(names[0])} if names else set()
         return {o for o in self.outputs if isinstance(o, type)}
 
     def to_manifest(self) -> dict:
@@ -280,7 +288,7 @@ def _rewrite_input(val: Any, key_map: dict):
     from scifor import Fixed, PathOutput
 
     if isinstance(val, PathOutput):
-        return PathOutput(_rewrite_template(val.template, key_map))
+        return PathOutput(_rewrite_template(val.template, key_map), name=val.name)
     if isinstance(val, PathInput):
         return PathInput(
             _rewrite_template(val.path_template, key_map),
@@ -872,6 +880,7 @@ class Pipeline:
             metadata_iterables=dict(metadata_iterables),
             options=dict(options),
         )
+        _refuse_duplicate_named_step(self, spec)
         self.steps.append(spec)
         Log.info(
             f"pipeline_step_registered: '{spec.name}' -> pipeline "
@@ -1261,7 +1270,7 @@ class Pipeline:
         driver-side lookup of what could not cross a language boundary),
         ``is_matlab``, ``skip_computed``,
         ``metadata_iterables``/``constant_inputs``/``path_templates``
-        (the POST-binding surface as plain data).
+        (the POST-binding surface as plain data), ``path_output_names``.
         """
         from scifor import PathOutput
 
@@ -1288,6 +1297,12 @@ class Pipeline:
                     },
                     "path_templates": {
                         k: str(v.template)
+                        for k, v in spec.inputs.items()
+                        if isinstance(v, PathOutput)
+                    },
+                    # Each PathOutput's NAME (its identity), beside its template.
+                    "path_output_names": {
+                        k: v.name
                         for k, v in spec.inputs.items()
                         if isinstance(v, PathOutput)
                     },
@@ -1437,3 +1452,26 @@ class Pipeline:
         # exists as a dependency should not warn at session end.
         owner._acknowledged = True
         return result
+
+
+def _refuse_duplicate_named_step(pipe: "Pipeline", spec: "StepSpec") -> None:
+    """Two steps of one pipeline with the same function, the same inputs and
+    the same PathOutput name would fight over one figure (one identity,
+    scidb.model.figure_identity): refuse the second at registration."""
+    from scidb.model.figure_identity import path_output_names
+    from scidb.run.foreach_config import ForEachConfig
+
+    names = path_output_names(spec.inputs)
+    if not names:
+        return
+    mine = ForEachConfig(spec.fn, spec.inputs).call_site_inputs()
+    for other in pipe.steps:
+        if other.name != spec.name or path_output_names(other.inputs) != names:
+            continue
+        if ForEachConfig(other.fn, other.inputs).call_site_inputs() == mine:
+            raise ValueError(
+                f"pipeline '{pipe.name}': two '{spec.name}' steps on the same inputs "
+                f"share the PathOutput name(s) {names} — they would write one figure. "
+                f"Give one a different name, e.g. PathOutput(..., name="
+                f"'{next(iter(names.values()))}_2')."
+            )

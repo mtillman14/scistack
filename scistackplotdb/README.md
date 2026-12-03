@@ -98,9 +98,8 @@ for_each(
     plot_steplength,
     inputs={
         "df": StepLength,
-        "filename": PathOutput("plots/steplength_{subject}.png"),
+        "filename": PathOutput("plots/steplength_{subject}.png", name="steplength"),
     },
-    outputs=[StepLengthFigure],
     as_table=['df'],
     subject=[],
 )
@@ -112,6 +111,20 @@ The one translation that has to be exactly right is `Role.ITERATE` → a
 those disagree, the exported pipeline is not what you previewed —
 `tests/test_fanout_parity.py` runs both paths against the same database and
 compares the figure sets.
+
+A `plot_` step declares no output variable: scidb records the figure under
+its `PathOutput` name (`scidb.load_figure("steplength", subject="01")`).
+
+**One function, any variable.** What a saved plot puts on the canvas is not
+this literal code but one variable-agnostic function
+(`scistackplotdb.generate_figure_endpoint`): it holds only the plot's shared
+look and draws with `scistackplot.render` at run time for whichever variable
+scidb says fed it (`context.inputs`). Its `title` / `x_label` / `y_label`
+arguments are display-only (`fn.display_params`): editing a title replaces
+that named figure rather than adding a variant. A figure it cannot draw from
+one input yet (a grouping variable, an x variable, several variant rows)
+falls back to the literal function. See
+`docs/claude/display-only-parameters.md`.
 
 Everything about *recording* the figure — artifact stamping,
 `skip_computed`, `scidb report` — is SciDB's existing endpoint machinery and is

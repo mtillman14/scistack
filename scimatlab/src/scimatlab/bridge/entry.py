@@ -842,7 +842,7 @@ def for_each_describe_loaded_input(val):
         # so injected branch_param placeholder keys never cross the bridge).
         # MATLAB rebuilds scifor.PathOutput(template) as the fallback for
         # pure-MATLAB resolution.
-        return {"kind": "path_output", "template": str(val.template)}
+        return {"kind": "path_output", "template": str(val.template), "name": val.name}
     return {"kind": "raw", "value": val}
 
 

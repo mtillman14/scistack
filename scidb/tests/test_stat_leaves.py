@@ -160,7 +160,7 @@ class TestStatPathOutput:
 
         for_each(
             stat_summary,
-            {"df": StepLen, "filename": PathOutput(str(tmp_path / "report.pdf"))},
+            {"df": StepLen, "filename": PathOutput(str(tmp_path / "report.pdf"), name="out")},
             [TTestResult],
             save=False,
         )
@@ -182,7 +182,7 @@ class TestStatPathOutput:
 
         for_each(
             stat_summary,
-            {"df": StepLen, "filename": PathOutput(str(tmp_path / "report.pdf"))},
+            {"df": StepLen, "filename": PathOutput(str(tmp_path / "report.pdf"), name="out")},
             [TTestResult],
         )
 
@@ -397,7 +397,7 @@ class TestCsvStatsIntegration:
 
         result = for_each(
             stat_step_ttest,
-            {"df": StepLen, "filename": PathOutput(str(report))},
+            {"df": StepLen, "filename": PathOutput(str(report), name="out")},
             [TTestResult],
         )
         assert len(result) == 1
@@ -429,7 +429,7 @@ class TestCsvStatsIntegration:
 
         for_each(
             stat_step_ttest,
-            {"df": StepLen, "filename": PathOutput(str(report))},
+            {"df": StepLen, "filename": PathOutput(str(report), name="out")},
             [TTestResult],
             save=False,
         )

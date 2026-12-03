@@ -17,9 +17,10 @@ owns it; this module is the binding-shaped adapter.
 under the project's ``[outputs] folder`` (``scifor.project.outputs``) when
 scifor resolves it, and stays relative to the project root otherwise.
 
-**Not part of call identity.** scidb leaves ``PathOutput`` out of version
-keys, so stating or editing a template never moves a node id or makes a node
-stale.
+**The template is not identity; the NAME is** (2026-12-03, plan
+``.claude/plan-plot-canvas-display-text.md``): editing a template never moves
+a node id, while renaming the output makes a new figure. The name rides on the
+binding (``name``) and is stated beside the template (``pathOutputNames``).
 
 No I/O — plain dicts, so every rule is pinned by unit tests without a DB.
 """
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["apply_to_target", "normalize"]
 
 
-def apply_to_target(target: dict, templates, context: str = "") -> dict:
+def apply_to_target(target: dict, templates, context: str = "", names=None) -> dict:
     """A COPY of *target* whose stated parameters are bound to their output path.
 
     Copies rather than mutates (targets share a base dict; see
@@ -46,6 +47,9 @@ def apply_to_target(target: dict, templates, context: str = "") -> dict:
     * A variable-bound parameter is **not** replaced: the variable wins and
       the stale statement is dropped with a WARN, so a data input is never
       silently discarded.
+
+    *names* (``{param: PathOutput name}``) name each output; a parameter with
+    none is named by the function at run time.
     """
     from scistack_gui.domain.edge_resolver import BINDING_VARIABLE, pathoutput_binding
 
@@ -87,7 +91,7 @@ def apply_to_target(target: dict, templates, context: str = "") -> dict:
                 constants[param],
             )
             del constants[param]
-        bindings[param] = pathoutput_binding(template)
+        bindings[param] = pathoutput_binding(template, (names or {}).get(param))
 
     out["bindings"] = bindings
     out["constants"] = constants
