@@ -17,6 +17,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from scistack_gui.stores import history
+
 logger = logging.getLogger(__name__)
 
 PLOT_TYPE = "plot_type"
@@ -64,7 +66,7 @@ def new_file(db_path: Path, kind: str, name: str, folder: str) -> dict:
     return ``{path, function, folders}``. Refused when the file exists or the
     folder is not one of :func:`code_folders` (a file outside them would never
     be discovered)."""
-    from scidb.figure_hooks import template_source as hook_template
+    from scidb import figure_hook_template as hook_template
     from scistackplot import template_source as plot_type_template
 
     if kind == PLOT_TYPE:
@@ -86,6 +88,7 @@ def new_file(db_path: Path, kind: str, name: str, folder: str) -> dict:
     path = target_folder / f"{name}.py"
     if path.exists():
         raise FileExistsError(f"{path} already exists; choose another name.")
+    history.note_write(path)  # Ctrl Z removes the new file
     path.write_text(source, encoding="utf-8")
     logger.info("[plot-code] wrote a new %s %s at %s", kind, name, path)
 

@@ -217,3 +217,23 @@ def test_new_file_refuses_a_folder_outside_the_project_code(project, tmp_path_fa
 def test_opening_a_figure_level_node_is_unchanged(project):
     """Decision 4: a figure-level plot_ function still opens from its node."""
     assert custom_plot_service.is_custom({"kind": "custom"})
+
+
+def test_undo_removes_a_new_plot_type_file(project, monkeypatch):
+    """new_file notes its write (history guard test), so Ctrl Z takes the
+    file away again and redo brings it back."""
+    from scistack_gui.stores import history
+
+    _db, path, root = project
+    monkeypatch.setattr(pipeline_service, "refresh_module", lambda: {"ok": True})
+    history.clear()
+    folder = plot_code_service.code_folders(path)[0]["path"]
+    with history.recording("new-plot-file", label="new plot code file", method="plot_new_file"):
+        plot_code_service.new_file(path, "plot_type", "plot_undone", folder)
+    written = root / "plot_undone.py"
+    assert written.exists()
+    assert history.undo("new-plot-file")["status"] == "ok"
+    assert not written.exists()
+    assert history.redo("new-plot-file")["status"] == "ok"
+    assert written.exists()
+    history.clear()

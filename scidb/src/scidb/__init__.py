@@ -66,6 +66,12 @@ from scidb.project.discover import (
 )
 from scidb.model.roles import FUNCTION_ROLES, function_role
 from scidb.figure_hooks import FigureHookError, FigureInfo, apply_figure_hooks, is_figure_hook
+# Public names for the GUI (scidb.figure_hooks is not in SUPPORTED_MODULES):
+# finishing a figure with given hooks, resolving the project's, and the
+# "New hook" starting file.
+from scidb.figure_hooks import finish as finish_figure
+from scidb.figure_hooks import resolve_hooks as resolve_figure_hooks
+from scidb.figure_hooks import template_source as figure_hook_template
 from scidb.model.exceptions import (
     AmbiguousParamError,
     AmbiguousVersionError,
@@ -238,6 +244,9 @@ __all__ = [
     "FigureHookError",
     "FigureInfo",
     "apply_figure_hooks",
+    "finish_figure",
+    "resolve_figure_hooks",
+    "figure_hook_template",
     "is_figure_hook",
     "FUNCTION_ROLES",
     # Configuration

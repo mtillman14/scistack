@@ -37,7 +37,7 @@ def hook_candidates() -> dict:
 
 def resolved_hooks():
     """The project's hooks, each with its function (registry lookup)."""
-    from scidb.figure_hooks import resolve_hooks
+    from scidb import resolve_figure_hooks as resolve_hooks
 
     return resolve_hooks(lookup=lookup)
 

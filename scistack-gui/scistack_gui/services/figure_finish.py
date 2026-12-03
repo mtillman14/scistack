@@ -26,7 +26,8 @@ def finisher(spec, *, purpose: str, path: str | None = None) -> Callable | None:
     Raises ``scidb.FigureHookError`` when a configured hook cannot be found:
     the panel shows it, rather than a figure silently missing its branding.
     """
-    from scidb.figure_hooks import FigureInfo, finish
+    from scidb import FigureInfo
+    from scidb import finish_figure as finish
 
     from scistack_gui.project.figure_hooks import resolved_hooks
     from scistack_gui.project.registry import get_project_root

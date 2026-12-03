@@ -875,7 +875,7 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
     # Files and scistack.toml only; no database.
     Handler(
         "plot_new_file", "/plot/new-file", NewFileRequest, _new_file,
-        holds_db_lock=False, needs_db=False, undoable=False,
+        holds_db_lock=False, needs_db=False, undoable=True, undo_label="new plot code file",
         http_errors={ValueError: 400, FileExistsError: 409, FileNotFoundError: 404},
     ),
     Handler(
