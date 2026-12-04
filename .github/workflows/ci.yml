@@ -74,11 +74,12 @@ jobs:
           # >=0.4.2 matches scistackplot's pin (lazy scipy import).
           pip install "csv-stats[full]>=0.4.2"
           pip install pytest pytest-cov matplotlib seaborn plotly tomli-w
-          # scistack-gui: fastapi/uvicorn are runtime deps; httpx is what
-          # fastapi.testclient.TestClient runs on, and conftest.py builds one
+          # scistack-gui: fastapi/uvicorn are runtime deps; httpx2 is what
+          # fastapi.testclient.TestClient runs on (starlette >=1.9 deprecates plain
+          # httpx there; test_testclient_transport.py holds it), and conftest.py builds one
           # for nearly every test in that suite. pydantic arrives with fastapi.
           # opentelemetry-api<1.46: see the pin in scistack-gui/pyproject.toml.
-          pip install fastapi "uvicorn[standard]" httpx "opentelemetry-api<1.46"
+          pip install fastapi "uvicorn[standard]" httpx2 "opentelemetry-api<1.46"
           # tomli is a real runtime dependency of scidb/scifor/scistack/
           # scistack-gui on the 3.10 leg (they fall back to it when tomllib is
           # missing). It has been reaching CI only as a transitive dep of
@@ -119,7 +120,7 @@ jobs:
           bash dev-install.sh
           # Same third-party set as the test job (see its comments).
           pip install pandas numpy duckdb "csv-stats[full]>=0.4.2"
-          pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx "opentelemetry-api<1.46"
+          pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx2 "opentelemetry-api<1.46"
           pip install playwright
           playwright install --with-deps chromium
           # Diagnostics: same version list as the test job.
