@@ -91,6 +91,7 @@ Rules:
 - [How run options reach a run (GUI -> Python, GUI -> MATLAB)](gui-run-options-flow.md) — `gui-run-options-flow.md`
 - [Left panel: Runs / Data / Steps tabs (VS Code Activity Bar)](left-panel.md) — `left-panel.md`
 - [Multi-session GUI: one tab per database](gui-multi-session.md) — `gui-multi-session.md`
+- [Node click → right-sidebar settings panel](node-click-to-sidebar.md) — `node-click-to-sidebar.md`
 - [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md`
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`

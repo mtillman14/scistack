@@ -72,7 +72,7 @@ import { useSidebarSelection } from '../../context/SidebarSelectionContext'
 import { useScope } from '../../context/ScopeContext'
 import { usePlanRun } from '../../context/PlanRunContext'
 import { useClipboard } from '../../context/ClipboardContext'
-import { SELECTION_CSS, carrySelection } from './nodeSelection'
+import { SELECTION_CSS, carrySelection, opensSidebarPanel } from './nodeSelection'
 import { publishRootGraph } from '../../sidePanel/rootGraphStore'
 
 // Tell React Flow which React component to render for each node "type" string.
@@ -467,10 +467,14 @@ export default function PipelineDAG() {
 
   const onNodeClick = useCallback((_: unknown, node: Node) => {
     setContextMenu(null)
-    if (node.type === 'functionNode' || node.type === 'glueNode' || node.type === 'parameterNode' || node.type === 'variableNode' || node.type === 'pathInputNode' || node.type === 'pipelineNode') {
+    if (opensSidebarPanel(node.type)) {
       setSelectedNode(node)
       setSidebarSelectedItem(null)
     } else {
+      // Not a bug by itself (port nodes have no panel), but a node kind that
+      // was meant to have one and is missing from SIDEBAR_NODE_TYPES shows up
+      // here as "the click did nothing".
+      console.debug(`[sidebar] ${node.type ?? '(no type)'} node ${node.id} has no settings panel; selection cleared`)
       setSelectedNode(null)
     }
   }, [setSelectedNode, setSidebarSelectedItem])

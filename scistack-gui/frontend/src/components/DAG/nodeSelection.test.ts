@@ -51,3 +51,32 @@ test('with nothing selected the snapshot passes through untouched', () => {
   const next = [{ id: 'a' }]
   assert.strictEqual(carrySelection([{ id: 'a' }], next), next)
 })
+
+// ── Which node kinds open a sidebar panel ───────────────────────────────────
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { SIDEBAR_NODE_TYPES, opensSidebarPanel } from './nodeSelection.js'
+
+/** Kinds Sidebar.tsx has a type guard for (`node?.type === '...'`). */
+function sidebarGuardKinds(): Set<string> {
+  const text = readFileSync(join(process.cwd(), 'src', 'components', 'Sidebar', 'Sidebar.tsx'), 'utf8')
+  return new Set([...text.matchAll(/node\?\.type === '(\w+)'/g)].map(m => m[1]))
+}
+
+test('every node kind with a Sidebar panel opens it on click, and no other', () => {
+  const guards = sidebarGuardKinds()
+  assert.ok(guards.size > 0, 'found no type guards in Sidebar.tsx; did the pattern change?')
+  assert.deepStrictEqual([...SIDEBAR_NODE_TYPES].sort(), [...guards].sort())
+})
+
+test('a Merge node opens its panel (regression: it was missing from both lists)', () => {
+  assert.strictEqual(opensSidebarPanel('mergeNode'), true)
+})
+
+test('port nodes and missing types open no panel', () => {
+  assert.strictEqual(opensSidebarPanel('inputPortNode'), false)
+  assert.strictEqual(opensSidebarPanel('outputPortNode'), false)
+  assert.strictEqual(opensSidebarPanel(undefined), false)
+  assert.strictEqual(opensSidebarPanel(null), false)
+})

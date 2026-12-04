@@ -1,7 +1,7 @@
 /**
  * Sidebar — right-panel, no tab bar. Shows the Edit palette by default;
- * as soon as a function/constant/variable/path-input/sweep/pipeline node
- * is selected, the palette is replaced by that node's settings panel, and
+ * as soon as a node with a panel (nodeSelection.SIDEBAR_NODE_TYPES) is
+ * selected, the palette is replaced by that node's settings panel, and
  * reverts automatically on deselect. There's nothing left to click to
  * switch views — Hypothesis (statement + Research Question) and the old
  * Runs/Project tabs have all moved out (Research Question lives in
@@ -31,6 +31,7 @@ import EndpointPanel from './EndpointPanel'
 import type { PipelineNodeData } from '../DAG/PipelineNode'
 import type { PathInputNodeData } from '../DAG/PathInputNode'
 import { useSelectedNode } from '../../context/SelectedNodeContext'
+import { opensSidebarPanel } from '../DAG/nodeSelection'
 import type { Node } from '@xyflow/react'
 import type { ParameterValue } from '../DAG/ParameterNode'
 
@@ -113,7 +114,8 @@ export default function Sidebar() {
   const nodes = useStore(s => s.nodes)
   const edges = useStore(s => s.edges)
 
-  const hasNodeSelection = isFunctionNode(selectedNode) || isGlueNode(selectedNode) || isParameterNode(selectedNode) || isVariableNode(selectedNode) || isPathInputNode(selectedNode) || isPipelineNode(selectedNode)
+  // The node kinds with a panel are owned by nodeSelection.SIDEBAR_NODE_TYPES.
+  const hasNodeSelection = opensSidebarPanel(selectedNode?.type)
 
   // Compute variant combinations from constant nodes and multi-wired variable inputs
   // connected to the selected function node.

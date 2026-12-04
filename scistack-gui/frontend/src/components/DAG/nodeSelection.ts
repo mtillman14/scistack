@@ -65,3 +65,31 @@ export function carrySelection<T extends { id: string; selected?: boolean }>(
   if (selected.size === 0) return next
   return next.map(n => (selected.has(n.id) ? { ...n, selected: true } : n))
 }
+
+/**
+ * The node kinds that open a settings panel in the right sidebar when clicked.
+ *
+ * The one owner of that list. PipelineDAG's click handler decides from it
+ * whether a click selects the node, and Sidebar decides from it whether to
+ * hide the palette. Each kind here must have a render branch in Sidebar.tsx,
+ * and each render branch must have its kind here: nodeSelection.test.ts reads
+ * Sidebar.tsx and fails on any difference. (Before this existed, the two files
+ * each kept their own list and both forgot mergeNode, so clicking a Merge node
+ * did nothing.)
+ *
+ * Port nodes (inputPortNode / outputPortNode) have no panel on purpose.
+ */
+export const SIDEBAR_NODE_TYPES: ReadonlySet<string> = new Set([
+  'functionNode',
+  'glueNode',
+  'parameterNode',
+  'variableNode',
+  'pathInputNode',
+  'mergeNode',
+  'pipelineNode',
+])
+
+/** True when clicking a node of this kind should open its sidebar panel. */
+export function opensSidebarPanel(type: string | undefined | null): boolean {
+  return !!type && SIDEBAR_NODE_TYPES.has(type)
+}
