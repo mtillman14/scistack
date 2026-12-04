@@ -77,12 +77,16 @@ jobs:
           # scistack-gui: fastapi/uvicorn are runtime deps; httpx is what
           # fastapi.testclient.TestClient runs on, and conftest.py builds one
           # for nearly every test in that suite. pydantic arrives with fastapi.
-          pip install fastapi "uvicorn[standard]" httpx
+          # opentelemetry-api<1.46: see the pin in scistack-gui/pyproject.toml.
+          pip install fastapi "uvicorn[standard]" httpx "opentelemetry-api<1.46"
           # tomli is a real runtime dependency of scidb/scifor/scistack/
           # scistack-gui on the 3.10 leg (they fall back to it when tomllib is
           # missing). It has been reaching CI only as a transitive dep of
           # coverage; name it so the 3.10 job does not depend on that accident.
           pip install "tomli ; python_version < '3.11'"
+          # Diagnostics: which third-party versions this run got, so an upstream
+          # release that breaks CI shows up in the log, not as a guess.
+          pip list 2>/dev/null | grep -iE "fastapi|starlette|opentelemetry|uvicorn|httpx|pydantic"
       - name: Run tests
         # One matrix entry = one shard: its packages run one pytest process
         # each (never two tests/ dirs in one session), and a split package
@@ -115,9 +119,11 @@ jobs:
           bash dev-install.sh
           # Same third-party set as the test job (see its comments).
           pip install pandas numpy duckdb "csv-stats[full]>=0.4.2"
-          pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx
+          pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx "opentelemetry-api<1.46"
           pip install playwright
           playwright install --with-deps chromium
+          # Diagnostics: same version list as the test job.
+          pip list 2>/dev/null | grep -iE "fastapi|starlette|opentelemetry|uvicorn|httpx|pydantic"
       - name: Browser tests
         env:
           SCISTACK_E2E_REQUIRED: '1'

@@ -23,6 +23,11 @@ license = {text = "MIT"}
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.100.0",
+    # fastapi 0.165's telemetry module calls opentelemetry._logs.get_logger
+    # with 3 positional args; opentelemetry-api 1.46.0 cut that to 1, so every
+    # request 500s ("get_logger() takes 1 positional argument"). Found
+    # 2026-12-04 (CI). Lift when fastapi catches up.
+    "opentelemetry-api<1.46",
     # [standard] pulls in a WebSocket protocol library — bare uvicorn
     # rejects /ws upgrades ("Unsupported upgrade request") and the GUI
     # silently never receives run_output/run_done/dag_updated pushes.
