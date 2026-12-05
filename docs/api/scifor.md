@@ -307,6 +307,21 @@ A single spelling may be a bare string. Single-quote regex patterns so TOML keep
 
 **`key_regex`.** By default each placeholder takes as many characters as it can, so `"{speed}{trial}"` splits `SSV10` as `SSV1` + `0`. `key_regex={"speed": r"[A-Za-z]+", "trial": r"\d+"}` gives `SSV` + `10`. A file that doesn't fit the pattern is skipped rather than split wrongly. When the same key also has aliases, a file matches if it fits the pattern **or** one of the alias spellings, and the match is then mapped to its canonical value.
 
+**Pin a key to one value.** A pattern can also be a single value. To load only one task's files, keep `{task}` in the template and pin it:
+
+```python
+emg_10 = PathInput("{subject}/{session}/{task}/{trial}.mat", name="emg_10MWT",
+                   key_regex={"task": "10MWT"})
+emg_6  = PathInput("{subject}/{session}/{task}/{trial}.mat", name="emg_6MWT",
+                   key_regex={"task": "6MWT"})
+```
+
+- Only `10MWT/` folders match, and every location is still saved with `task="10MWT"`.
+- Files of other tasks are not counted as missing, and neither is a subject that has no folder for the task.
+- Both PathInputs can feed the same function and save to the same variable. The records don't overwrite each other because their `task` differs, so you can compare tasks directly.
+- Each path part is matched whole, so `10MWT` doesn't match `10MWT_old`. Use `(?:10MWT|6MWT)` to allow several values.
+- Don't write the value as plain text (`"{subject}/{session}/10MWT/{trial}.mat"`). That finds the same files but drops `task` from every location.
+
 **Helpers.** `.discover()` lists every combination the files on disk provide. The project root: `set_project_root(path)`, `get_project_root()`, `project_root()`, `clear_project_root()`. Directory listings are cached; `clear_listing_cache()` resets the cache after files change.
 
 ### PathOutput

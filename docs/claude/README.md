@@ -126,6 +126,7 @@ Rules:
 - [PathInput: the directory listing cache and its timestamp limit](pathinput-listing-cache.md) — `pathinput-listing-cache.md`
 - [PathInput spelling aliases](pathinput-folder-aliases.md) — `pathinput-folder-aliases.md`
 - [PathInput: disambiguating adjacent placeholders with `key_regex`](pathinput-key-regex.md) — `pathinput-key-regex.md`
+- [PathInput: pinning a schema key to one value with `key_regex` (one PathInput per task, one variable)](pathinput-filtering-one-key-value.md) — `pathinput-filtering-one-key-value.md`
 - [PathInput: zero-padded numeric filename matching](pathinput-zero-padded-matching.md) — `pathinput-zero-padded-matching.md`
 - [How a PathInput loader's node colour is decided (discovery gate + spelling rule)](pathinput-discovery-state.md) — `pathinput-discovery-state.md`
 - [Three identity layers, and how a PathInput-fed step moves through them](identity-layers-pathinput.md) — `identity-layers-pathinput.md`

@@ -354,6 +354,7 @@ Each entry declares a [`PathInput`](../api/scifor.md#input-wrappers): a template
 | `{ template = "...", root_folder = "D:/study/raw" }` | A template inside another folder, such as a data drive. |
 | `{ template = "...", aliases = { session = { BL = ["Baseline"] } } }` | One value spelled several ways on disk. A folder named `Baseline` is stored as session `BL`. |
 | `{ template = "...", key_regex = { subject = 'R2_\d{3}' } }` | What a placeholder matches on disk, as a regular expression. Use it when a value contains a separator (`R2_001` in `{subject}_{session}.xlsx`), or when two placeholders touch (`{speed}{trial}`: `speed = '[A-Za-z]+'`). Write patterns in single quotes so `\d` stays as typed. Plain `( )` groups aren't allowed; use `(?: )`. If the key also has aliases, the alias spellings match too and are stored as the value on the left. |
+| `{ template = "{subject}/{task}/{trial}.mat", key_regex = { task = '10MWT' } }` | Only one value of a key. This finds `10MWT` folders only, and still saves `task = "10MWT"` with every location. Other tasks' files are not counted as missing. Several such entries, one per task, can feed the same step and save to the same variable. |
 | `["{subject}/a.csv", "{subject}/b.csv"]` | Alternatives: a step using it runs once per template. |
 
 ### Using the declarations
