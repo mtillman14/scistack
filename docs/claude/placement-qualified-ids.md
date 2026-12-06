@@ -28,7 +28,8 @@ Helpers, all in `scistack_gui/domain/graph_builder.py`:
 `placement_id`, `parse_placement_id`, `strip_placement`, `PLACEMENT_SEP`.
 `::` never appears in a pipeline_id or a label, so the split is unambiguous.
 
-A node is qualified when `layout.json` holds its position under the qualified
+A node is qualified when `_pipeline_node_positions` (DuckDB; the `layout.json`
+sidecar until 2026-10-21) holds its position under the qualified
 key (graduation writes it that way; dragging an existing DB-derived node onto a
 sub-canvas can still write a *bare* key — both are legal, see
 `scope_filter._resolve_in_scope`).

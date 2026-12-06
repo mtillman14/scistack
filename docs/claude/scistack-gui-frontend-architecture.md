@@ -165,7 +165,8 @@ backend emits in `GET /api/pipeline`.
 Scope-fetch invariants (easy to regress):
 
 1. Graph BEFORE layout: `get_pipeline` runs graduation side effects
-   that rewrite layout.json; `get_layout` must be awaited after it.
+   that rewrite `_pipeline_node_positions` (DuckDB; the `layout.json`
+   sidecar until 2026-10-21); `get_layout` must be awaited after it.
 2. Both calls carry `pipeline_id: currentScope`; so does EVERY
    `put_layout` (palette drop AND drag-stop). For DB-derived nodes the
    saved position's scope IS the membership record (backend decision,

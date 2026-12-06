@@ -122,7 +122,7 @@ Node ids come in **three** shapes and all must work as keys:
   with history.
 - `fn__{fn_name}__{call_id}::{scope}` — the **placement-qualified** form, which
   is what the canvas actually shows (and therefore what the panel saves under)
-  whenever the node has a qualified placement in `layout.json`. Rehydration of
+  whenever the node has a qualified placement in `_pipeline_node_positions`. Rehydration of
   this shape happens in a second pass, `graph_builder.apply_placement_configs`,
   AFTER `scope_filter.resolve_scope_view` — `build_function_nodes` only ever
   sees the bare id. See `docs/claude/placement-qualified-ids.md`.

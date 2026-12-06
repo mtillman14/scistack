@@ -165,6 +165,7 @@ Rules:
 - [NULL ≡ NaN: how a missing number survives the round trip](null-nan-roundtrip.md) — `null-nan-roundtrip.md`
 - [Pipeline Import/Export Identity Model](pipeline-import-identity.md) — `pipeline-import-identity.md`
 - [Portability: exporting and importing whole projects](portability.md) — `portability.md`
+- [Where a project's state lives (and what git can diff)](project-state-locations.md) — `project-state-locations.md`
 - [Project & Library Structure](project-library-structure.md) — `project-library-structure.md`
 - [Run options (`distribute` / `as_table`) as the third variant dimension](run-option-variants.md) — `run-option-variants.md`
 - [Schema ID Allocation](schema-id-allocation.md) — `schema-id-allocation.md`

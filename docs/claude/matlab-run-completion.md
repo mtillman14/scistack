@@ -105,9 +105,8 @@ statement about a scidb run, not about a webview (CLAUDE.md NOTE 3).
 * `<db stem>.runs/<run_id>.done` — `ok`, `interrupted`, MATLAB's
   `identifier` and `message`.
 
-Beside the database, matching `scistack.log` and `<stem>.layout.json`:
-per-database by construction, and it still works when MATLAB runs on a
-different machine as long as the project path is shared.
+Beside the database, matching `scistack.log`: per-database by construction,
+and it still works when MATLAB runs on a different machine as long as the project path is shared.
 
 One line of JSON, written to a temp file and renamed, so a polling reader
 sees a complete file or none. The reader tolerates a half-written file

@@ -42,8 +42,7 @@ my_study/
 │   ├── __init__.py
 │   ├── <your modules>.py           # functions, hand-written declarations
 │   └── scistack_entities.toml      # Variables/Parameters/PathInputs (GUI-written)
-├── my_study.duckdb                 # data + history (not committed)
-└── my_study.layout.json            # canvas positions (beside the database)
+└── my_study.duckdb                 # data, history AND all GUI canvas state (not committed)
 ```
 
 - **`pyproject.toml`** is packaging metadata. SciStack reads only

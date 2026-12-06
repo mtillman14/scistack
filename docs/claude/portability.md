@@ -60,7 +60,7 @@ Live collaboration (two people merging back and forth) is **out of scope**.
 | Dependencies | `pyproject.toml` `[project]` | always (the file travels with the code) + record of exact resolved versions |
 | Environment | not recorded today | always: Python version, platform, MATLAB release and toolboxes |
 | Project config | `scistack.toml` (the only config file) | always |
-| GUI state | `_pipeline_*`, `_node_config`, `_intent`, `_node_wiring`, `_hypotheses`, `<db>.layout.json`, `_variant_pin`, scistackplotdb saved plots and presets | always, when the project has any |
+| GUI state | `_pipeline_*`, `_node_config`, `_intent`, `_node_wiring`, `_hypotheses`, `_pipeline_node_positions` / `_pipeline_palette_parameters` / `_pipeline_notes` (the `<db>.layout.json` sidecar until 2026-10-21), `_variant_pin`, scistackplotdb saved plots and presets | always, when the project has any |
 | Run history | `_record`, `_invocation*`, `_run`, `_run_invocation`, `_function_source`, `_constant`, `_schema` | default on |
 | Derived variable data | the variable tables + `_record_save` | opt-in |
 | Raw input files | wherever the user keeps them | **never** |
@@ -289,7 +289,7 @@ Status as of 2026-10-08.
 | E6 | Other GUI state | 🔧 | Notes, built-in function references, parameter value groups: ✅ (Stage 2). `_node_wiring`, PathInput rename history: history-only (Stage 7). `_variant_pin`, saved plots/presets: Stage 4. |
 | E7 | Hidden nodes/edges/combos | ✅ | Snapshot path: captured, applied only with live history. Verbatim path (history + data live): every GUI table copied exactly (Stage 7). |
 | E8 | Positions | ✅ | In the snapshot. |
-| E9 | Parameters / Sweeps / PathInput values | 🔧 | Bundled by registry lookup. Replace with the entities file travelling in the wheel; check the `layout.json` constants palette as an owner. |
+| E9 | Parameters / Sweeps / PathInput values | 🔧 | Bundled by registry lookup. Replace with the entities file travelling in the wheel; the palette (`_pipeline_palette_parameters`, formerly `layout.json`) holds only names and order, so it is not an owner of values. |
 | E10 | Project config | 🔧 | `scistack.toml` is the bundle's `config` section (scidb). Copied verbatim; absolute first-write seeds still need Stage 6. |
 | E11 | Code + entities file | ✅ | `bundle_section.CodeSection`: the files discovery loads (the config loader's list), `pyproject.toml`, the own package with its data; code from outside the root is listed, not copied (Stage 5). |
 | E12 | Wheel + resolved versions + environment | 🔧 | Environment ✅ (`scidb.project.bundle` env section: Python, platform, every distribution's version, MATLAB if already loaded; Stage 5). Wheels: Stage 10 (libraries only). |
@@ -328,8 +328,10 @@ Status as of 2026-10-08.
 
 1. Installed packages' entities files: not read today (only the project's own
    file is loaded). Stage 5 adds it, under the merge rule in "Reusing code".
-2. Constants path (E9): is the `layout.json` palette still a real owner, or
-   leftover from before Parameters moved into the entities TOML?
+2. Constants path (E9): the palette is now `_pipeline_palette_parameters
+   (name, seq)` in DuckDB (`stores/layout.py`): names and order only, values
+   live in the entities TOML. Remaining question: does the export need the
+   order at all?
 
 ## Related docs
 
