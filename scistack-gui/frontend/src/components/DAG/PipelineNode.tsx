@@ -6,7 +6,10 @@
  *
  * data comes from GET /api/pipeline:
  *   { label, child_pipeline_id, binding, inputs, outputs, run_state,
- *     open_ports, disconnected_members, disconnected_severity }
+ *     open_ports, disconnected_members, disconnected_severity,
+ *     port_defaults, defaults_in_use }
+ * port_defaults / defaults_in_use: input ports' defaults and which of them feed
+ * something now (portDefaults.ts words them; a defaulted port is never "open").
  * inputs/outputs are variable-type name lists — the node's connection ports
  * (rendered like a function node's handles). A non-empty binding renders as
  * a compact badge. Double-click (handled at canvas level) descends into the
@@ -26,8 +29,9 @@ import { useScope, bindingSummary, type BindingSpec } from '../../context/ScopeC
 import TunablesPanel from '../Tunables/TunablesPanel'
 import { STATE_STYLES, type RunState } from './runStateStyles'
 import { placementBadges, type PlacementBadgeData } from './placementBadges'
+import { defaultsInUseLines, inputHandleTitle, type PortDefaultsData } from './portDefaults'
 
-export interface PipelineNodeData extends PlacementBadgeData {
+export interface PipelineNodeData extends PlacementBadgeData, PortDefaultsData {
   label: string
   child_pipeline_id: string
   binding: BindingSpec | null
@@ -176,12 +180,17 @@ export default function PipelineNode({ id, data }: Props) {
           type="target"
           position={Position.Left}
           style={handleStyle(i, data.inputs.length, 'left')}
-          title={name}
+          title={inputHandleTitle(name, data)}
         />
       ))}
 
       <div style={styles.kind}>⧉ pipeline</div>
       <div style={styles.label}>{data.label}</div>
+      {defaultsInUseLines(data).map(line => (
+        <div key={line} style={styles.defaultLine} title="An input port's default, used because nothing is connected to it">
+          {line}
+        </div>
+      ))}
       {placementBadges(data).map(b => (
         <div
           key={b.kind}
@@ -283,6 +292,7 @@ const styles: Record<string, React.CSSProperties> = {
     letterSpacing: 0.8,
     textAlign: 'center',
   },
+  defaultLine: { fontSize: 10, fontFamily: 'monospace', color: '#6b7280' },
   label: {
     fontWeight: 600,
     color: '#701a75',

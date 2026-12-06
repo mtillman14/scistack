@@ -4512,6 +4512,38 @@
       "title": "PlotSpec",
       "type": "object"
     },
+    "PortDefault": {
+      "properties": {
+        "clear": {
+          "default": false,
+          "type": "boolean"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "value": {
+          "default": null,
+          "tsType": "unknown"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "PortDefault",
+      "type": "object"
+    },
+    "PortRef": {
+      "properties": {
+        "node_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "PortRef",
+      "type": "object"
+    },
     "PortRename": {
       "properties": {
         "name": {
@@ -7221,6 +7253,9 @@
     "get_pipeline_plan": {
       "$ref": "#/$defs/PipelinePlanQuery"
     },
+    "get_port_default_info": {
+      "$ref": "#/$defs/PortRef"
+    },
     "get_schema_level": {
       "$ref": "#/$defs/SchemaLevelRequest"
     },
@@ -7491,6 +7526,9 @@
     "set_parameter_group_checked": {
       "$ref": "#/$defs/ParameterGroupChecked"
     },
+    "set_port_default": {
+      "$ref": "#/$defs/PortDefault"
+    },
     "set_schema_key_type": {
       "$ref": "#/$defs/SchemaKeyTypeUpdate"
     },
@@ -7684,6 +7722,7 @@
     "get_pipeline",
     "get_pipeline_interface",
     "get_pipeline_plan",
+    "get_port_default_info",
     "get_schema_level",
     "get_variable_columns",
     "get_variable_plot_data",
@@ -7774,6 +7813,7 @@
     "set_output_folder",
     "set_output_ports",
     "set_parameter_group_checked",
+    "set_port_default",
     "set_schema_key_type",
     "set_shown_argument",
     "set_step_value",

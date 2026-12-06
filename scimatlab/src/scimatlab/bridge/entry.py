@@ -67,6 +67,7 @@ def for_each_prepare(
     glue=None,
     locations=None,
     parameter_names=None,
+    declared_values=None,
     source_text=None,
     schema_key_types=None,
     project_root=None,
@@ -239,7 +240,15 @@ def for_each_prepare(
     # in place before it is built, not only inside prepare. One owner:
     # scidb.project.entities.declared_spelling.
     merged_parameter_names = _parameter_names_from_matlab(parameter_names)
-    inputs = external_loop.declared_spelling(inputs, merged_parameter_names)
+    # A value the GUI declared outside the entities file (a submodule port
+    # default) arrives as Python-literal TEXT, because MATLAB would turn a
+    # declared 6 into 6.0 too: same owner, same rule.
+    declared_values_arg = external_loop.declared_values_from_text(
+        dict(declared_values) if declared_values else None
+    )
+    inputs = external_loop.declared_spelling(
+        inputs, merged_parameter_names, declared_values=declared_values_arg
+    )
 
     # Resolve output class names → surrogate classes
     outputs = [get_surrogate_class(str(n)) for n in list(output_class_names)]
@@ -450,7 +459,9 @@ def for_each_prepare(
         # this call, so the names only arrive stated; the same owner as the
         # Python path merges them (scidb.model.parameter.declared_input_names).
         context=external_loop.RunContext(
-            pre_combo_hook=pre_combo_hook, parameter_names=merged_parameter_names
+            pre_combo_hook=pre_combo_hook,
+            parameter_names=merged_parameter_names,
+            declared_values=declared_values_arg,
         ),
         glue=glue_arg,
         glue_language="matlab",

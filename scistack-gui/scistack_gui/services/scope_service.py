@@ -476,6 +476,192 @@ def rename_port(node_id: str, name: str) -> dict:
     return {"ok": True}
 
 
+def set_port_default(node_id: str, value=None, clear: bool = False) -> dict:
+    """Set or clear the default of an input node: the value its port feeds
+    while no placement connects anything to it. Part of the submodule's
+    definition, so every placement shares it. Set by a person only, never by
+    a run (docs/claude/defaults-and-port-defaults.md)."""
+    import json
+
+    from scistack_gui.domain.edge_view import port_targets
+    from scistack_gui.runtime.db import get_db
+    from scistack_gui.stores import pipeline_store as ps
+
+    db = get_db()
+    meta = ps.get_manual_nodes(db).get(node_id)
+    if meta is None or meta.get("type") != ports.INPUT_PORT_NODE:
+        raise PortError(f"'{node_id}' is not an input node. Only an input port has a default.")
+    config = ps.get_node_config(db, node_id)
+    had, old = ports.port_default(config)
+    if clear:
+        new_config = ports.with_port_default(config)
+    else:
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise PortError(f"A default must be a plain value (number, text, list, table): {exc}") from exc
+        targets = port_targets(db, node_id, caller=f"set_port_default({node_id})")
+        reason = ports.default_target_reason(targets, ps.get_manual_nodes(db))
+        if reason is not None:
+            logger.info(
+                "[scope_service] set_port_default %s refused: %s (targets %s)",
+                node_id, reason, targets,
+            )
+            raise PortError(f"Port '{meta['label']}' can't have a default: {reason}.")
+        new_config = ports.with_port_default(config, value)
+    ps.update_node_config(db, node_id, new_config)
+    logger.info(
+        "[scope_service] set_port_default %s.%s: %s -> %s",
+        meta.get("pipeline_id"), meta.get("label"),
+        repr(old) if had else "(none)",
+        "(none)" if clear else repr(value),
+    )
+    _notify_scope_changed("set_port_default")
+    return {"ok": True, "has_default": not clear, "default": None if clear else value}
+
+
+def port_default_info(node_id: str) -> dict:
+    """What an input node's sidebar panel shows (read only): its default,
+    what its port feeds right now, and values a person may promote to the
+    default. Suggestions never set anything: only :func:`set_port_default`
+    writes (docs/claude/defaults-and-port-defaults.md, "How a default gets set").
+
+    ``feeding.source``: ``connected`` (a placement connects the port; one
+    wiring, so any placement counts), ``default``, ``open`` or ``nothing``
+    (the port feeds no argument yet). ``suggestions``: ``[{value, source,
+    arguments, invocations}]`` with source ``connected`` (the connected
+    Parameter's values), ``history`` (values recorded for the arguments it
+    feeds, from scidb's ``function_variant_configs``; ports never reached
+    identity, so this includes runs from before an extract) or ``signature``
+    (the function's own default)."""
+    from scistack_gui.domain.edge_view import effective_edges, port_targets
+    from scistack_gui.ids import IN_HANDLE_PREFIX, handle_name, strip_placement
+    from scistack_gui.runtime.db import get_db
+    from scistack_gui.stores import pipeline_store as ps
+
+    db = get_db()
+    manual_nodes = ps.get_manual_nodes(db)
+    meta = manual_nodes.get(node_id)
+    if meta is None or meta.get("type") != ports.INPUT_PORT_NODE:
+        raise PortError(f"'{node_id}' is not an input node.")
+    has_default, default = ports.port_default(ps.get_node_config(db, node_id))
+    targets = port_targets(db, node_id, caller=f"port_default_info({node_id})")
+    arguments = []  # (bare target id, function label, argument)
+    for target, handle in targets:
+        argument = handle_name(handle, IN_HANDLE_PREFIX) if handle else None
+        bare = str(strip_placement(target))
+        label = (manual_nodes.get(target) or manual_nodes.get(bare) or {}).get("label") or bare
+        if argument:
+            arguments.append((bare, label, argument))
+
+    view = effective_edges(db, None, caller=f"port_default_info({node_id})")
+    wiring = view.port_wiring
+    sources = _connected_sources(view, {(b, a) for b, _l, a in arguments})
+    if not arguments:
+        feeding = {"source": "nothing"}
+    elif sources:
+        feeding = {"source": "connected", "from": sorted({manual_nodes.get(s, {}).get("label") or s
+                                                          for s in sources})}
+    elif wiring is not None and any(
+        (b, a) in wiring.defaulted_inputs for b, _l, a in arguments
+    ):
+        used = next(wiring.defaulted_inputs[(b, a)] for b, _l, a in arguments
+                    if (b, a) in wiring.defaulted_inputs)
+        feeding = {"source": "default", "port": used.port, "own": used.port_id == node_id}
+    else:
+        feeding = {"source": "open"}
+
+    suggestions = _port_default_suggestions(db, arguments, sources, manual_nodes)
+    out = {
+        "node_id": node_id,
+        "name": meta.get("label"),
+        "pipeline_id": meta.get("pipeline_id"),
+        "has_default": has_default,
+        "default": default,
+        "feeding": feeding,
+        "arguments": [{"node_id": b, "function": label, "argument": a} for b, label, a in arguments],
+        "suggestions": suggestions,
+        "illegal_reason": ports.default_target_reason(targets, manual_nodes),
+    }
+    logger.debug(
+        "[ports] port_default_info %s.%s: feeding %s, %d suggestion(s) (%s)",
+        meta.get("pipeline_id"), meta.get("label"), feeding["source"], len(suggestions),
+        ", ".join(f"{k} {sum(1 for x in suggestions if x['source'] == k)}"
+                  for k in ("connected", "history", "signature")),
+    )
+    return out
+
+
+def _connected_sources(view, arguments: "set[tuple[str, str]]") -> set[str]:
+    """Source node ids of the resolved connections that reach *arguments*
+    (``{(bare target id, argument)}``) through a port."""
+    from scistack_gui.ids import IN_HANDLE_PREFIX, handle_name, strip_placement
+
+    if view.port_wiring is None:
+        return set()
+    return {
+        w.edge.get("source") or ""
+        for w in view.port_wiring.wires
+        if w.traced
+        and (str(strip_placement(w.edge.get("target") or "")),
+             handle_name(w.edge.get("targetHandle"), IN_HANDLE_PREFIX)) in arguments
+    }
+
+
+def _port_default_suggestions(db, arguments, sources, manual_nodes) -> list[dict]:
+    """See :func:`port_default_info`. Deduplicated per source by the value's
+    recorded spelling (``constant_value_repr``), so a dict value is fine."""
+    from scidb.provenance.graph import constant_value_repr
+    from scidb.provenance.query import function_variant_configs
+
+    from scistack_gui.ids import PARAM_ID_PREFIX, strip_placement
+    from scistack_gui.project import registry
+
+    found: dict[tuple[str, str], dict] = {}
+
+    def add(source: str, value, argument: str, invocations: "int | None" = None) -> None:
+        try:
+            key = (source, constant_value_repr(value))
+        except Exception:  # an unrepresentable value is no suggestion
+            return
+        row = found.setdefault(key, {"value": value, "source": source, "arguments": [],
+                                     "invocations": None})
+        if argument not in row["arguments"]:
+            row["arguments"].append(argument)
+        if invocations is not None:
+            row["invocations"] = (row["invocations"] or 0) + invocations
+
+    params = registry.get_parameters_registry()
+    for source in sorted(sources):
+        meta = manual_nodes.get(source) or manual_nodes.get(str(strip_placement(source))) or {}
+        if meta.get("type") != "parameterNode" and not str(source).startswith(PARAM_ID_PREFIX):
+            continue
+        name = meta.get("label") or str(source)[len(PARAM_ID_PREFIX):]
+        p = params.get(name)
+        for value in list(p.values) if p is not None else []:
+            for _b, _l, argument in arguments:
+                add("connected", value, argument)
+
+    for _bare, label, argument in arguments:
+        try:
+            configs = function_variant_configs(db._duck, label)
+        except Exception:  # a suggestion must never break the panel
+            logger.warning("[ports] history for %s.%s unreadable", label, argument, exc_info=True)
+            configs = []
+        for config in configs:
+            constants = config.get("constants") or {}
+            if argument in constants:
+                add("history", constants[argument], argument, len(config.get("invocation_ids") or ()))
+
+    for _bare, label, argument in arguments:
+        for a in registry.function_arguments(label) or []:
+            if a.name == argument and a.has_default:
+                add("signature", a.default, argument)
+    order = {"connected": 0, "history": 1, "signature": 2}
+    return sorted(found.values(), key=lambda r: (order[r["source"]], -(r["invocations"] or 0),
+                                                 constant_value_repr(r["value"])))
+
+
 def _notify_scope_changed(source: str) -> None:
     from scistack_gui.services.layout_service import _notify_dag_updated
 
@@ -820,6 +1006,7 @@ def build_pipeline_nodes(
     canvas_edges=(),
     fn_disconnected: "dict | None" = None,
     inner: "tuple[dict, dict] | None" = None,
+    port_wiring=None,
 ) -> list[dict]:
     """The pipelineNode entries for one canvas: one per use row on
     ``scope_id``, carrying the child's name, binding, ports and, given the
@@ -830,7 +1017,13 @@ def build_pipeline_nodes(
     The two badges (GitHub #27):
 
     - ``open_ports``: this placement's ports with no line in *canvas_edges*
-      (what ``scope_id``'s canvas draws), ``ports.open_ports_of_placement``;
+      (what ``scope_id``'s canvas draws), ``ports.open_ports_of_placement``.
+      An input port with a default is never open: it feeds its default;
+
+    Port defaults, for the handle labels: ``port_defaults`` (``{port name:
+    value}``, the definition) and ``defaults_in_use`` (the names whose
+    default actually feeds something, from *port_wiring*, the resolver's
+    answer: a port another placement connects is not using its default).
     - ``disconnected_members``: the labels of the steps inside, nested
       placements included, that *fn_disconnected* (``{function node id:
       label}``, every canvas) names, with ``disconnected_severity``
@@ -863,6 +1056,9 @@ def build_pipeline_nodes(
         off_by_canvas = _steps_by_canvas(fn_disconnected, vis)
     canvases, child_of_use = inner if inner is not None else ({}, {})
     route_memo: dict = {}
+    from scistack_gui.domain.edge_view import load_port_defaults
+
+    defaults_by_id = load_port_defaults(db, manual_nodes)
 
     nodes = []
     for use in uses:
@@ -898,7 +1094,20 @@ def build_pipeline_nodes(
                 len(steps),
                 f"; {state}: {deciding}" if deciding else "",
             )
-        open_ports = ports.open_ports_of_placement(use["use_id"], iface, canvas_edges)
+        port_defaults = {
+            manual_nodes[nid]["label"]: value
+            for nid, value in defaults_by_id.items()
+            if manual_nodes.get(nid, {}).get("pipeline_id") == child_id
+            and manual_nodes[nid].get("label") in iface["inputs"]
+        }
+        if port_defaults:
+            data["port_defaults"] = port_defaults
+            data["defaults_in_use"] = (
+                port_wiring.defaults_in_use(child_id) if port_wiring is not None else []
+            )
+        open_ports = ports.open_ports_of_placement(
+            use["use_id"], iface, canvas_edges, defaulted=set(port_defaults)
+        )
         if open_ports["inputs"] or open_ports["outputs"]:
             data["open_ports"] = open_ports
         off_inside = _steps_inside(child_id, off_by_canvas, children_of) if off_by_canvas else {}

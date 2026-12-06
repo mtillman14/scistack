@@ -77,7 +77,8 @@ export function carrySelection<T extends { id: string; selected?: boolean }>(
  * each kept their own list and both forgot mergeNode, so clicking a Merge node
  * did nothing.)
  *
- * Port nodes (inputPortNode / outputPortNode) have no panel on purpose.
+ * An input node's panel holds its default (docs/claude/defaults-and-port-defaults.md).
+ * Output nodes have no panel: there is nothing to set on one.
  */
 export const SIDEBAR_NODE_TYPES: ReadonlySet<string> = new Set([
   'functionNode',
@@ -87,6 +88,7 @@ export const SIDEBAR_NODE_TYPES: ReadonlySet<string> = new Set([
   'pathInputNode',
   'mergeNode',
   'pipelineNode',
+  'inputPortNode',
 ])
 
 /** True when clicking a node of this kind should open its sidebar panel. */

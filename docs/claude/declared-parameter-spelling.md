@@ -35,6 +35,16 @@ Owner: `scidb.project.entities.declared_spelling(inputs, parameter_names, declar
 - Each substitution logs `[parameter] <name> (argument 'x'): recording the
   declared value 6 (int) for the passed 6.0 (float)`.
 
+## Values declared outside the entities file (2026-12-06)
+
+A GUI submodule port default is a declaration too, made on the canvas rather
+than in the entities file. The caller states it with the `for_each` option
+`declared_values` (`{argument: value}`), and `declared_spelling` applies the
+same rule to it. MATLAB receives it as Python-literal text, parsed by
+`declared_values_from_text`, because a value would arrive as a double. A
+declared Parameter wins if both name one argument. See
+[defaults-and-port-defaults.md](defaults-and-port-defaults.md).
+
 ## Where it is applied
 
 - **The top of `foreach._for_each_prepare`**, before glue normalisation, iterable

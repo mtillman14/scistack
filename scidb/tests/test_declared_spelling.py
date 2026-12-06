@@ -140,3 +140,90 @@ class TestRunRecordsTheDeclaredValue:
         assert [v["value"] for v in values] == ["6"]
         scale_sites = [k for k in agg["functions"] if k[0] == "scale"]
         assert len(scale_sites) == 1
+
+
+# ---------------------------------------------------------------------------
+# A value declared outside the entities file: a GUI submodule port default
+# (docs/claude/defaults-and-port-defaults.md). Same owner, same rule.
+# ---------------------------------------------------------------------------
+
+from scidb.project.entities import declared_values_from_text  # noqa: E402
+
+
+class TestDeclaredValues:
+    def test_a_double_takes_the_declared_int(self):
+        out = declared_spelling({"n": 6.0}, None, declared_values={"n": 6})
+        assert out["n"] == 6 and type(out["n"]) is int
+
+    def test_a_nested_table_takes_the_declared_spelling(self):
+        out = declared_spelling({"c": {"hz": 30.0, "ch": [1.0]}}, None,
+                                declared_values={"c": {"hz": 30, "ch": [1]}})
+        assert out["c"] == {"hz": 30, "ch": [1]} and type(out["c"]["hz"]) is int
+
+    def test_a_different_value_is_untouched(self):
+        out = declared_spelling({"n": 7.0}, None, declared_values={"n": 6})
+        assert type(out["n"]) is float
+
+    def test_bool_never_matches_a_number(self):
+        out = declared_spelling({"n": 1.0}, None, declared_values={"n": True})
+        assert out["n"] == 1.0 and type(out["n"]) is float
+
+    def test_a_declared_parameter_wins(self):
+        out = declared_spelling({"n": 6.0}, {"n": "x"}, _declared("x", 6.0),
+                                declared_values={"n": 6})
+        assert type(out["n"]) is float
+
+    def test_an_argument_not_passed_is_ignored(self):
+        assert declared_spelling({"n": 6.0}, None, declared_values={"m": 6}) == {"n": 6.0}
+
+    def test_it_is_idempotent(self):
+        once = declared_spelling({"n": 6.0}, None, declared_values={"n": 6})
+        assert declared_spelling(once, None, declared_values={"n": 6}) == once
+
+
+class TestDeclaredValuesFromText:
+    def test_literals_parse(self):
+        assert declared_values_from_text({"n": "6", "c": "{'hz': 30}", "s": "'a'"}) == {
+            "n": 6, "c": {"hz": 30}, "s": "a",
+        }
+
+    def test_a_value_that_is_not_text_is_kept(self):
+        assert declared_values_from_text({"n": 6}) == {"n": 6}
+
+    def test_text_that_is_not_a_literal_is_skipped(self):
+        assert declared_values_from_text({"n": "not a literal("}) is None
+
+    def test_nothing_is_none(self):
+        assert declared_values_from_text(None) is None
+        assert declared_values_from_text({}) is None
+
+
+def _run_declared(n, declared):
+    for_each(
+        scale,
+        inputs={"signal": SpellRaw, "n": n},
+        outputs=[SpellOut],
+        subject=[1],
+        declared_values=declared,
+    )
+
+
+def _recorded_n(db):
+    return sorted({r[0] for r in db._duck.fetchall("SELECT value_repr FROM _constant")})
+
+
+class TestRunRecordsTheDeclaredDefault:
+    def test_a_matlab_style_double_is_recorded_as_declared(self, project_db):
+        _run_declared(6.0, {"n": 6})
+        assert _recorded_n(project_db) == ["6"]
+
+    def test_matlab_and_python_runs_of_one_default_are_one_variant(self, project_db):
+        _run_declared(6.0, {"n": 6})
+        _run_declared(6, {"n": 6})
+        assert _recorded_n(project_db) == ["6"]
+        agg = project_db.get_aggregated_variants()
+        assert len([k for k in agg["functions"] if k[0] == "scale"]) == 1
+
+    def test_without_the_declaration_the_double_is_kept(self, project_db):
+        _run_declared(6.0, None)
+        assert _recorded_n(project_db) == ["6.0"]

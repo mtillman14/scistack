@@ -179,6 +179,13 @@ class _Topology:
             return
         yield edge, via
 
+    def port_targets(self, port_id: str):
+        """Every ``(final edge, via)`` an input node's inner edges reach,
+        through nested placements: what the port FEEDS. The one walk behind
+        ``open_inputs`` and :func:`port_targets`."""
+        for inner in self.outgoing.get(port_id, []):
+            yield from self.walk(inner)
+
 
 def _node_kind(node_id: str, topology: _Topology) -> "str | None":
     node_type = topology.type_of(node_id)
@@ -229,6 +236,11 @@ class Wiring:
     dangling: tuple[dict, ...]
     #: ``(source, target, reason, stored edge ids)`` for connections refused.
     illegal: tuple[tuple[str, str, str, tuple[str, ...]], ...]
+    #: ``{(bare node id, argument): PortDefault}``: fed by a port with nothing
+    #: connected that has a default, so the default is the argument's value.
+    #: Never in ``open_inputs``: every "is this port open?" reader reads that
+    #: set, so a defaulted port counts as fed without each of them knowing.
+    defaulted_inputs: dict = field(default_factory=dict)
 
     @property
     def edges(self) -> list[dict]:
@@ -239,14 +251,40 @@ class Wiring:
         bare = strip_placement(node_id)
         return sorted(arg for node, arg in self.open_inputs if node == bare)
 
+    def defaulted_arguments(self, node_id: str) -> "dict[str, PortDefault]":
+        """``{argument: PortDefault}`` of *node_id* fed by a port default."""
+        bare = strip_placement(node_id)
+        return {arg: d for (node, arg), d in sorted(self.defaulted_inputs.items()) if node == bare}
+
+    def defaults_in_use(self, scope_id: str) -> list[str]:
+        """Names of *scope_id*'s input ports whose default feeds something."""
+        return sorted({d.port for d in self.defaulted_inputs.values() if d.scope == scope_id})
+
+
+@dataclass(frozen=True)
+class PortDefault:
+    """A port default feeding one argument: the value and the port it came from."""
+
+    value: object
+    port: str
+    scope: str
+    port_id: str
+
 
 def resolve_wiring(
     edges,
     manual_nodes: dict,
     uses: list,
     hidden_node_ids: "set[str] | frozenset" = frozenset(),
+    port_defaults: "dict | None" = None,
 ) -> Wiring:
-    """Trace *edges* through every port: see the module docstring."""
+    """Trace *edges* through every port: see the module docstring.
+
+    *port_defaults* is ``{input node id: value}`` for the input nodes that
+    have a default (:func:`port_defaults_of`). An argument a port feeds is
+    resolved as: a connection reaches it (on any placement) > a default >
+    open. Nested, the OUTERMOST default met walking inward wins: an outer
+    port with no default falls through to an inner one's."""
     from scistack_gui.domain.graph_builder import connection_id
 
     topology = _Topology(edges, manual_nodes, uses, hidden_node_ids)
@@ -288,24 +326,154 @@ def resolve_wiring(
         (strip_placement(w.edge.get("target") or ""), w.edge.get("targetHandle"))
         for w in wires.values()
     }
-    open_inputs: set[tuple[str, str]] = set()
-    for (_scope, node_type, _name), port in topology.ports.items():
+    port_defaults = port_defaults or {}
+    unfed: set[tuple[str, str]] = set()
+    #: (target, argument) -> (depth, PortDefault): the deepest walk is the outermost port.
+    candidates: dict[tuple[str, str], tuple[int, PortDefault]] = {}
+    for (scope, node_type, name), port in topology.ports.items():
         if node_type != INPUT_PORT_NODE:
             continue
-        for inner in topology.outgoing.get(port, []):
-            for last, _via in topology.walk(inner):
-                target = strip_placement(last.get("target") or "")
-                handle = last.get("targetHandle")
-                argument = handle_name(handle, IN_HANDLE_PREFIX)
-                if argument and (target, handle) not in arrived:
-                    open_inputs.add((target, argument))
+        reached = list(topology.port_targets(port))
+        default = _usable_default(port, name, reached, port_defaults, manual_nodes)
+        for last, via in reached:
+            target = strip_placement(last.get("target") or "")
+            handle = last.get("targetHandle")
+            argument = handle_name(handle, IN_HANDLE_PREFIX)
+            if not argument or (target, handle) in arrived:
+                continue
+            unfed.add((target, argument))
+            if default is None:
+                continue
+            held = candidates.get((target, argument))
+            if held is None or len(via) > held[0]:
+                candidates[(target, argument)] = (
+                    len(via),
+                    PortDefault(value=port_defaults[port], port=name, scope=scope, port_id=port),
+                )
+    defaulted = {key: d for key, (_depth, d) in candidates.items()}
+    open_inputs = unfed - set(defaulted)
+    for (target, argument), d in sorted(defaulted.items()):
+        logger.info(
+            "[ports] resolve_wiring: port %s on %s -> %s.%s uses its default %r "
+            "(nothing connected)",
+            d.port, d.scope, target, argument, d.value,
+        )
 
     return Wiring(
         wires=tuple(wires.values()),
         open_inputs=open_inputs,
         dangling=tuple(topology.dangling),
         illegal=tuple(illegal),
+        defaulted_inputs=defaulted,
     )
+
+
+def _usable_default(port: str, name: str, reached, port_defaults: dict, manual_nodes: dict):
+    """``True`` when input node *port* has a default it may use, else ``None``.
+    A default that an inner edit made illegal (the port now also feeds a
+    variable) is ignored with a WARN, never half-applied."""
+    if port not in port_defaults:
+        return None
+    targets = [(last.get("target") or "", last.get("targetHandle")) for last, _via in reached]
+    reason = default_target_reason(targets, manual_nodes)
+    if reason is not None:
+        logger.warning("[ports] port %s: default ignored, %s", name, reason)
+        return None
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Port defaults (plan-submodule-port-defaults.md, docs/claude/defaults-and-port-defaults.md)
+# ---------------------------------------------------------------------------
+
+#: Key of an input node's default in its saved config (``_node_config``). The
+#: value is wrapped, ``{"value": x}``, because ``None`` is a valid default and
+#: "no default" has to be a different state. Stored in the config blob so
+#: duplicate, canvas snapshots (and so ``definition_hash``), export and undo
+#: carry it with no code of their own.
+PORT_DEFAULT_KEY = "portDefault"
+
+_NO_DEFAULT = object()
+
+
+def port_default(config: "dict | None"):
+    """``(has_default, value)`` for an input node's saved *config*. The one
+    reader of the stored shape."""
+    held = (config or {}).get(PORT_DEFAULT_KEY)
+    if not isinstance(held, dict) or "value" not in held:
+        if held is not None:
+            logger.warning(
+                "[ports] malformed %s %r in an input node's config; read as no default",
+                PORT_DEFAULT_KEY, held,
+            )
+        return False, None
+    return True, held["value"]
+
+
+def with_port_default(config: "dict | None", value=_NO_DEFAULT) -> dict:
+    """*config* with the default set to *value*, or cleared when *value* is
+    omitted. The one writer of the stored shape."""
+    out = {k: v for k, v in (config or {}).items() if k != PORT_DEFAULT_KEY}
+    if value is not _NO_DEFAULT:
+        out[PORT_DEFAULT_KEY] = {"value": value}
+    return out
+
+
+def port_defaults_of(port_node_ids, configs: dict) -> dict:
+    """``{input node id: value}`` for the input nodes in *port_node_ids* that
+    have a default, from their saved *configs* (``{node id: config}``)."""
+    out = {}
+    for node_id in port_node_ids:
+        has, value = port_default(configs.get(node_id))
+        if has:
+            out[node_id] = value
+    return out
+
+
+def port_targets(
+    port_id: str,
+    edges,
+    manual_nodes: dict,
+    uses: list,
+    hidden_node_ids: "set[str] | frozenset" = frozenset(),
+) -> list[tuple[str, "str | None"]]:
+    """What the input node *port_id* feeds: ``[(target node id, targetHandle)]``,
+    traced through nested placements, in a stable order. The same walk that
+    finds open inputs, so "what a port feeds" has one answer."""
+    topology = _Topology(edges, manual_nodes, uses, hidden_node_ids)
+    found = {
+        (last.get("target") or "", last.get("targetHandle"))
+        for last, _via in topology.port_targets(port_id)
+    }
+    return sorted(found, key=lambda t: (t[0], t[1] or ""))
+
+
+#: Node types a literal default can feed: a function's argument.
+_ARGUMENT_NODE_TYPES = frozenset({"functionNode", "glueNode"})
+
+
+def default_target_reason(
+    targets: "list[tuple[str, str | None]]", manual_nodes: dict
+) -> "str | None":
+    """Why a port feeding *targets* can't hold a default, or ``None``. A
+    literal value can only be a function's argument: a port that feeds a
+    variable node, a Merge or anything else has no argument to put it in.
+    A port that feeds nothing yet may hold one (it binds nothing until it
+    does)."""
+    for target, handle in targets:
+        meta = manual_nodes.get(target) or manual_nodes.get(strip_placement(target)) or {}
+        node_type = meta.get("type")
+        is_function = node_type in _ARGUMENT_NODE_TYPES or (
+            node_type is None and strip_placement(target).startswith(FN_ID_PREFIX)
+        )
+        argument = handle_name(handle, IN_HANDLE_PREFIX) if handle else None
+        if not is_function or not argument:
+            label = meta.get("label") or strip_placement(target)
+            return (
+                f"it feeds '{label}', which is not a function argument. A default "
+                "is a value, so it can only go into a function's argument"
+            )
+    return None
 
 
 def placement_conflict(edge: dict, edges, manual_nodes: dict, uses: list) -> "str | None":
@@ -607,14 +775,17 @@ PATH_INPUT_NODE = "pathInputNode"
 FUNCTION_NODE = "functionNode"
 
 
-def open_ports_of_placement(use_id: str, interface: dict, edges) -> dict:
+def open_ports_of_placement(
+    use_id: str, interface: dict, edges, defaulted: "set[str] | frozenset" = frozenset()
+) -> dict:
     """``{"inputs": [...], "outputs": [...]}``: the ports of placement *use_id*
     with no line on the canvas that places it.
 
     *interface* is :func:`ports_of_scope` for the placement's submodule (its
     order is kept); *edges* is what that parent canvas draws. Per placement, by
     what the parent canvas shows: a second placement's lines don't fill this
-    one's ports on screen, even though one wiring is shared."""
+    one's ports on screen, even though one wiring is shared. An input port
+    named in *defaulted* has a default, so it is never open."""
     fed_in: set[str] = set()
     fed_out: set[str] = set()
     for edge in edges:
@@ -627,7 +798,9 @@ def open_ports_of_placement(use_id: str, interface: dict, edges) -> dict:
             if name:
                 fed_out.add(name)
     return {
-        "inputs": [p for p in interface.get("inputs", []) if p not in fed_in],
+        "inputs": [
+            p for p in interface.get("inputs", []) if p not in fed_in and p not in defaulted
+        ],
         "outputs": [p for p in interface.get("outputs", []) if p not in fed_out],
     }
 

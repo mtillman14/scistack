@@ -7,17 +7,22 @@
  * An output node has only a left handle: what reaches it leaves the submodule.
  * Double-click the name to rename. Ports run top to bottom in the order these
  * nodes do, so drag one up or down to reorder them.
+ *
+ * An input node with a default shows `= value` (set in its sidebar panel),
+ * dimmed and struck through while a connection overrides it
+ * (docs/claude/defaults-and-port-defaults.md).
  */
 
 import { showMessage } from '../dialogs'
 import { useState } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import { callBackend } from '../../api'
+import { formatDefault } from './portDefaults'
 
 interface Props {
   id: string
   type?: string
-  data: { label: string }
+  data: { label: string; port_default?: { value: unknown }; default_in_use?: boolean }
 }
 
 export default function PortNode({ id, type, data }: Props) {
@@ -61,6 +66,16 @@ export default function PortNode({ id, type, data }: Props) {
           }}
         />
       )}
+      {isInput && data.port_default && (
+        <span
+          style={data.default_in_use ? styles.default : styles.overridden}
+          title={data.default_in_use
+            ? 'Default: used because nothing is connected to this port'
+            : 'Default: not used, because something is connected to this port'}
+        >
+          = {formatDefault(data.port_default.value, 20)}
+        </span>
+      )}
       {isInput && <Handle type="source" position={Position.Right} />}
     </div>
   )
@@ -81,4 +96,6 @@ const styles: Record<string, React.CSSProperties> = {
   kind: { fontSize: 10, color: '#6b7280' },
   label: { fontWeight: 600 },
   input: { width: 90, fontSize: 12 },
+  default: { fontSize: 11, fontFamily: 'monospace', color: '#0369a1' },
+  overridden: { fontSize: 11, fontFamily: 'monospace', color: '#9ca3af', textDecoration: 'line-through' },
 }

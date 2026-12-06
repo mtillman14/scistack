@@ -5,6 +5,8 @@ Python owns the graph; MATLAB owns the execution of MATLAB steps, driving each
 through its two-pass ``scidb.for_each`` (``bridge.entry``).
 """
 
+from scidb.project.entities import declared_values_from_text
+
 from .crossing import matlab_entry
 from .wire import (
     _locations_from_matlab,
@@ -97,6 +99,7 @@ def pipeline_register_step(
     glue=None,
     parameter_names=None,
     locations=None,
+    declared_values=None,
 ) -> int:
     """Register one MATLAB for_each call as a deferred step; returns the
     step's index in the pipeline's own step list (MATLAB stores the fn
@@ -138,6 +141,9 @@ def pipeline_register_step(
             "schema_filter": schema_filter_arg,
             "glue": _reconstruct_glue_chains(glue) or None,
             "parameter_names": _parameter_names_from_matlab(parameter_names),
+            "declared_values": declared_values_from_text(
+                dict(declared_values) if declared_values else None
+            ),
             "locations": _locations_from_matlab(locations),
             "__matlab__": True,
             "__matlab_fn_hash__": fn_hash,

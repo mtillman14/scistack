@@ -1148,6 +1148,7 @@ def generate_matlab_command(
     locations: "dict | None" = None,
     step: "str | None" = None,
     where: "str | None" = None,
+    declared_values: "dict | None" = None,
 ) -> str:
     """Generate a complete MATLAB script to run a pipeline function.
 
@@ -1336,6 +1337,9 @@ def generate_matlab_command(
         template_names_str = _format_parameter_names_pair(parameter_names)
         if template_names_str:
             template_tail += f", ...\n        {template_names_str}"
+        template_declared_str = _format_declared_values_pair(declared_values)
+        if template_declared_str:
+            template_tail += f", ...\n        {template_declared_str}"
         template_locations_str = _format_locations_pair(locations)
         if template_locations_str:
             template_tail += f", ...\n        {template_locations_str}"
@@ -1417,6 +1421,7 @@ def generate_matlab_command(
             parameter_names=parameter_names,
             locations=locations,
             where=where,
+            declared_values=declared_values,
         )
     )
 
@@ -1598,6 +1603,7 @@ def _for_each_call_lines(
     parameter_names: "dict[str, str] | None" = None,
     locations: "dict | None" = None,
     where: "str | None" = None,
+    declared_values: "dict | None" = None,
 ) -> list[str]:
     """One (indented) ``<matlab_fn>(@function_name, ...)`` block per grouped
     (inputs, constants) entry — the call body shared between a single
@@ -1684,6 +1690,11 @@ def _for_each_call_lines(
         names_str = _format_parameter_names_pair(parameter_names)
         if names_str:
             opts_str = f"{opts_str}, ...\n{indent}    {names_str}" if opts_str else names_str
+        # Port defaults as literal text: MATLAB would pass a default of 6 as
+        # 6.0; the bridge records the declared spelling (declared_spelling).
+        declared_str = _format_declared_values_pair(declared_values)
+        if declared_str:
+            opts_str = f"{opts_str}, ...\n{indent}    {declared_str}" if opts_str else declared_str
         # The EXACT location selection, applied by the bridge to the combos it
         # hands MATLAB (cleanup-audit F6). schema_filter above is only its
         # per-key projection, which can run more than was selected.
@@ -1751,6 +1762,21 @@ def _format_parameter_names_pair(parameter_names: "dict[str, str] | None") -> st
         for arg, declared in sorted(parameter_names.items())
     )
     return f"'parameter_names', struct({fields})"
+
+
+def _format_declared_values_pair(declared_values: "dict | None") -> str:
+    """``'declared_values', struct('arg', '<python literal>', ...)`` for
+    ``+scidb/for_each.m``, or ``""``. Each value is its Python ``repr`` as
+    TEXT: as a value it would cross MATLAB as a double and lose the spelling
+    it states (``scidb.project.entities.declared_values_from_text`` parses it).
+    Sorted, so the generated script is stable."""
+    if not declared_values:
+        return ""
+    fields = ", ".join(
+        f"{_format_matlab_value(arg)}, {_format_matlab_value(repr(value))}"
+        for arg, value in sorted(declared_values.items())
+    )
+    return f"'declared_values', struct({fields})"
 
 
 def _format_glue_struct(glue: dict[str, list[dict]] | None) -> str:
@@ -1986,6 +2012,7 @@ def generate_matlab_pipeline_command(
                 parameter_names=step.get("parameter_names"),
                 locations=step.get("locations"),
                 where=step.get("where"),
+                declared_values=step.get("declared_values"),
             )
         )
     for comment in skip_comments:
@@ -2445,6 +2472,7 @@ MATLAB_OPTION_EMISSION: dict[str, str] = {
     "on_error": RUN_OPTION,
     "glue": BINDING,  # _format_glue_struct
     "parameter_names": BINDING,  # _format_parameter_names_pair
+    "declared_values": BINDING,  # _format_declared_values_pair (port defaults)
     "locations": BINDING,  # _format_locations_pair
     "schema_filter": "projected onto the metadata iterables (_format_schema_kwargs)",
     "schema_keys": "emitted as key=[] metadata iterables (_format_schema_kwargs)",

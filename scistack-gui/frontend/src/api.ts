@@ -426,6 +426,8 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     delete_hypothesis:      { path: (p) => `/api/hypotheses/${encodeURIComponent(p.pipeline_id as string)}`, method: 'DELETE' },
     get_pipeline_interface: { path: (p) => `/api/pipelines/${encodeURIComponent(p.pipeline_id as string)}/interface` },
     rename_port:            { path: () => `/api/ports/rename`, method: 'POST', body: true },
+    set_port_default:       { path: () => `/api/ports/default`, method: 'POST', body: true },
+    get_port_default_info:  { path: (p) => `/api/ports/${encodeURIComponent(p.node_id as string)}/default` },
     duplicate_placement:    { path: (p) => `/api/pipeline-uses/${encodeURIComponent(p.use_id as string)}/duplicate`, method: 'POST', body: true },
     extract_to_submodule:   { path: (p) => `/api/pipelines/${encodeURIComponent(p.pipeline_id as string)}/extract`, method: 'POST', body: true },
     duplicate_pipeline:     { path: (p) => `/api/pipelines/${encodeURIComponent(p.pipeline_id as string)}/duplicate`, method: 'POST', body: true },

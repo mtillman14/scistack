@@ -246,11 +246,13 @@ def declared_spelling(
     inputs: "dict[str, Any]",
     parameter_names: "dict[str, str] | None",
     declared: "dict[str, Parameter] | None" = None,
+    declared_values: "dict[str, Any] | None" = None,
 ) -> "dict[str, Any]":
-    """*inputs* with each Parameter-fed value replaced by the DECLARED value
-    it equals, when the two are spelled differently.
+    """*inputs* with each declared value's spelling restored: a passed value
+    that EQUALS the declared value but is spelled differently is replaced by
+    the declared one.
 
-    THE owner of "is this the same Parameter value" for recording. MATLAB has
+    THE owner of "is this the same declared value" for recording. MATLAB has
     no integers: a declared ``formulaNum = 6`` reaches ``for_each`` from MATLAB
     as ``6.0``. Recorded as given, that value was ``"6.0"`` in history but
     ``6`` in the declaration, so the canvas drew two "6" rows
@@ -259,48 +261,85 @@ def declared_spelling(
     declared ``6``. The declaration owns the value; the transport's spelling
     is not part of it.
 
+    Two kinds of declaration:
+
+    * a declared **Parameter**: *parameter_names* maps the argument to its
+      name, looked up in *declared* (``{declared name: Parameter}``, default
+      the project's entities file, :func:`load_for_project`);
+    * a value declared for one argument outside the entities file
+      (*declared_values*, ``{argument: value}``): a GUI submodule port default
+      (docs/claude/defaults-and-port-defaults.md). An argument is fed by one
+      or the other, never both; were it both, the Parameter wins.
+
     Applied wherever a call's identity is first derived from its inputs: the
     top of ``_for_each_prepare`` (both run paths), and the MATLAB bridge
     before it builds its skip hook. It is idempotent, so applying it twice is
-    harmless.
-
-    *declared* is ``{declared name: Parameter}``; it defaults to the project's
-    entities file (:func:`load_for_project`), the only place a
-    MATLAB project declares Parameters. A value with no declared Parameter,
-    no equal declared value, or one already spelled as declared is left
-    exactly as it is.
+    harmless. A value with no declaration, no equal declared value, or one
+    already spelled as declared is left exactly as it is.
     """
-    if not parameter_names:
+    if not parameter_names and not declared_values:
         return inputs
-    if declared is None:
-        try:
-            declared = load_for_project().parameters
-        except Exception as exc:  # noqa: BLE001 - recording must not fail on this
-            Log.warn(
-                f"[parameter] declared_spelling: could not read declared "
-                f"Parameters ({type(exc).__name__}: {exc}); values recorded as passed"
-            )
-            return inputs
     out = dict(inputs)
-    for arg, name in parameter_names.items():
-        if arg not in out:
-            continue
-        value = out[arg]
-        if isinstance(value, EachOf):
-            continue
-        param = declared.get(name)
-        if param is None:
-            continue
-        match = _declared_equal(value, param.values)
-        if match is _NO_MATCH:
-            continue
-        out[arg] = match
-        Log.info(
-            f"[parameter] {name} (argument {arg!r}): recording the declared "
-            f"value {match!r} ({type(match).__name__}) for the passed "
-            f"{value!r} ({type(value).__name__})"
-        )
+    by_parameter: set[str] = set()
+    if parameter_names:
+        if declared is None:
+            try:
+                declared = load_for_project().parameters
+            except Exception as exc:  # noqa: BLE001 - recording must not fail on this
+                Log.warn(
+                    f"[parameter] declared_spelling: could not read declared "
+                    f"Parameters ({type(exc).__name__}: {exc}); values recorded as passed"
+                )
+                declared = {}
+        for arg, name in parameter_names.items():
+            param = declared.get(name)
+            if arg not in out or param is None:
+                continue
+            by_parameter.add(arg)
+            _respell(out, arg, list(param.values), f"[parameter] {name} (argument {arg!r})")
+    for arg, value in (declared_values or {}).items():
+        if arg in out and arg not in by_parameter:
+            _respell(out, arg, [value], f"[declared] argument {arg!r}")
     return out
+
+
+def _respell(out: dict, arg: str, declared_values: list, label: str) -> None:
+    """Replace ``out[arg]`` by the declared value it equals, logging it."""
+    value = out[arg]
+    if isinstance(value, EachOf):
+        return
+    match = _declared_equal(value, declared_values)
+    if match is _NO_MATCH:
+        return
+    out[arg] = match
+    Log.info(
+        f"{label}: recording the declared value {match!r} "
+        f"({type(match).__name__}) for the passed {value!r} ({type(value).__name__})"
+    )
+
+
+def declared_values_from_text(texts: "dict | None") -> "dict[str, Any] | None":
+    """``{argument: Python literal text}`` -> ``{argument: value}``, for a
+    transport that cannot keep a value's spelling (MATLAB has no integers, so
+    the GUI states a port default of 6 as the text ``"6"``). A value that is
+    not text is kept as it is; text that is not a literal is skipped with a
+    WARN rather than recorded as a string the caller never declared."""
+    import ast
+
+    if not texts:
+        return None
+    out: dict[str, Any] = {}
+    for arg, text in dict(texts).items():
+        if not isinstance(text, str):
+            out[str(arg)] = text
+            continue
+        try:
+            out[str(arg)] = ast.literal_eval(text)
+        except (ValueError, SyntaxError) as exc:
+            Log.warn(f"[declared] argument {arg!r}: {text!r} is not a Python literal ({exc}); ignored")
+    if out:
+        Log.info(f"[declared] declared values (argument -> value): {out}")
+    return out or None
 
 
 _NO_MATCH = object()

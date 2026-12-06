@@ -99,6 +99,7 @@ Rules:
 - [SciStack Project Setup Guide](scistack-gui-project-setup-guide.md) — `scistack-gui-project-setup-guide.md`
 - [SciStack-GUI: per-handle manual-edge coverage clears "disconnected" wiring](scistack-gui-disconnected-wiring-reconnect.md) — `scistack-gui-disconnected-wiring-reconnect.md`
 - [Submodule ports](submodule-ports.md) — `submodule-ports.md`
+- [Four kinds of "default": signature, step value, library Parameter, port](defaults-and-port-defaults.md) — `defaults-and-port-defaults.md`
 - [The canvas as a document, explained from the ground up](canvas-as-document-explained.md) — `canvas-as-document-explained.md`
 - [The edge model: one id, one view, one port per argument](edge-model.md) — `edge-model.md`
 - [Visibility: what is hidden, on which canvas](visibility-model.md) — `visibility-model.md`

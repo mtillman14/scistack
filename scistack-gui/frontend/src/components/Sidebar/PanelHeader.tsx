@@ -33,7 +33,7 @@ import type { Badge, BadgeSection } from './sidebarBadges'
 
 export type PanelKind =
   | 'function' | 'plot' | 'stat' | 'glue'
-  | 'variable' | 'parameter' | 'pathInput' | 'merge' | 'submodule'
+  | 'variable' | 'parameter' | 'pathInput' | 'merge' | 'submodule' | 'port'
 
 const KIND_DISPLAY: Record<PanelKind, { icon: string; label: string; color: string }> = {
   function: { icon: 'f(x)', label: 'Function', color: '#7b68ee' },
@@ -45,6 +45,7 @@ const KIND_DISPLAY: Record<PanelKind, { icon: string; label: string; color: stri
   pathInput: { icon: '📁', label: 'Path Input', color: '#d97706' },
   merge: { icon: '⋈', label: 'Merge', color: '#0d9488' },
   submodule: { icon: '⧉', label: 'Submodule', color: '#a21caf' },
+  port: { icon: '⇥', label: 'Input port', color: '#0369a1' },
 }
 
 /** DOM attribute a panel puts on each section so a badge chip can find it. */

@@ -97,6 +97,21 @@ class EdgeView:
             return []
         return self.port_wiring.open_arguments(node_id)
 
+    def port_fed_arguments(self, node_id: str) -> list[str]:
+        """Arguments of *node_id* a submodule port feeds with nothing
+        connected, whether open or through its default. Either way the step
+        traces back to an input port, so the argument is not disconnected
+        (``graph_builder.hidden_wirings``): an open one is the placement's
+        problem, a defaulted one is fed."""
+        return sorted(set(self.open_arguments(node_id)) | set(self.defaulted_arguments(node_id)))
+
+    def defaulted_arguments(self, node_id: str) -> dict:
+        """``{argument: ports.PortDefault}`` of *node_id*: fed by a port with
+        nothing connected, through that port's default."""
+        if self.port_wiring is None:
+            return {}
+        return self.port_wiring.defaulted_arguments(node_id)
+
 
 def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
     """The edges *scope*'s canvas draws: see the module docstring.
@@ -282,11 +297,12 @@ def _trace_ports(
         )
     logger.info(
         "[edge_view] ports: %d connection(s) (%d traced), %d severed, %d open "
-        "input(s), %d dangling, %d illegal",
+        "input(s), %d defaulted, %d dangling, %d illegal",
         len(wiring.wires),
         sum(1 for w in wiring.wires if w.traced),
         len(severed),
         len(wiring.open_inputs),
+        len(wiring.defaulted_inputs),
         len(wiring.dangling),
         len(wiring.illegal),
     )
@@ -338,7 +354,43 @@ def trace_through_ports(
             len(removed),
             removed[:20],
         )
-    return ports.resolve_wiring(live, manual_nodes, uses, vis.hidden_port_ids())
+    return ports.resolve_wiring(
+        live, manual_nodes, uses, vis.hidden_port_ids(), load_port_defaults(db, manual_nodes)
+    )
+
+
+def load_port_defaults(db, manual_nodes: dict) -> dict:
+    """``{input node id: value}`` for every input node with a default: the
+    one loader, so the resolver and the canvas read the same values."""
+    from scistack_gui.stores import pipeline_store
+
+    port_ids = [
+        node_id for node_id, meta in manual_nodes.items()
+        if meta.get("type") == ports.INPUT_PORT_NODE
+    ]
+    defaults = ports.port_defaults_of(port_ids, pipeline_store.get_saved_configs(db, port_ids))
+    if defaults:
+        logger.debug("[edge_view] port defaults: %s", defaults)
+    return defaults
+
+
+def port_targets(db, port_id: str, *, caller: str) -> list[tuple[str, "str | None"]]:
+    """What the input node *port_id* feeds (``ports.port_targets``), over the
+    live edges of every canvas, with removed ports ending the trace as
+    everywhere else."""
+    from scistack_gui.stores import pipeline_store
+
+    view = effective_edges(db, None, caller=caller)
+    vis = view.visibility or Visibility.load(db, view.manual_nodes)
+    targets = ports.port_targets(
+        port_id,
+        view.drawn_list,
+        view.manual_nodes,
+        pipeline_store.get_pipeline_uses(db),
+        vis.hidden_port_ids(),
+    )
+    logger.debug("[edge_view] port_targets(%s): %s", port_id, targets)
+    return targets
 
 
 #: Messages already logged by :func:`_warn_once`.

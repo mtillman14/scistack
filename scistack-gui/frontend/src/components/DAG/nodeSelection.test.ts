@@ -74,8 +74,8 @@ test('a Merge node opens its panel (regression: it was missing from both lists)'
   assert.strictEqual(opensSidebarPanel('mergeNode'), true)
 })
 
-test('port nodes and missing types open no panel', () => {
-  assert.strictEqual(opensSidebarPanel('inputPortNode'), false)
+test('an input node opens its default panel; output nodes and missing types open none', () => {
+  assert.strictEqual(opensSidebarPanel('inputPortNode'), true)
   assert.strictEqual(opensSidebarPanel('outputPortNode'), false)
   assert.strictEqual(opensSidebarPanel(undefined), false)
   assert.strictEqual(opensSidebarPanel(null), false)

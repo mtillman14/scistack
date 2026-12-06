@@ -237,6 +237,7 @@ def for_each(
     project_root: "str | _Path | None" = None,
     glue: "dict[str, Any] | None" = None,
     parameter_names: "dict[str, str] | None" = None,
+    declared_values: "dict[str, Any] | None" = None,
     step: "str | None" = None,
     pipeline: Any = UNSET,
     hooks: "LoopHooks | None" = None,
@@ -343,6 +344,11 @@ def for_each(
                     the caller knows it and the value does not carry it (a
                     bare value, or a value recorded in history). Recorded on
                     the constant's provenance edge, never part of identity.
+        declared_values: Optional ``{argument: value}``: a value the caller
+                    declared for an argument outside the entities file (the
+                    GUI's submodule port default). A passed value equal to it
+                    but spelled differently is recorded as declared, as for a
+                    declared Parameter: MATLAB passes a default of 6 as 6.0.
                     A named ``Parameter`` input supplies its own; see
                     ``scidb.model.parameter.declared_input_names``.
         step: A name for this pipeline STEP, recorded on the run (`_run_step`).
@@ -401,6 +407,7 @@ def for_each(
         project_root=project_root,
         glue=glue,
         parameter_names=parameter_names,
+        declared_values=declared_values,
         step=step,
         pipeline=pipeline,
         hooks=hooks,

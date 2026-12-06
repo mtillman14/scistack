@@ -591,6 +591,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     # Node-scoped when the request names a node, name-scoped otherwise —
     # the same distinction the Python run draws.
     from scistack_gui.services.execution_service import (
+        declared_values_of,
         default_schema_level,
         derive_fn_targets,
         derive_target_for_node,
@@ -844,6 +845,8 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
             function_name, manual_edges, manual_nodes
         )
         or None,
+        # Port defaults, stated so the bridge records their spelling.
+        declared_values=declared_values_of(_targets),
         # The exact selection, beside the schema_filter projection above.
         locations=params.get("schema_selection") or None,
         # The node's stored filters, as every other run path reads them.
@@ -1010,6 +1013,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     from scistack_gui.services.execution_service import (
         _scope_function_node_ids,
         apply_pending_overrides,
+        declared_values_of,
         default_schema_level,
         derive_target_for_node,
         variable_inputs_view,
@@ -1209,6 +1213,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
                     fn_label, manual_edges, manual_nodes
                 )
                 or None,
+                "declared_values": declared_values_of(targets),
                 "variable_inputs": (
                     step_variable_inputs if step_variable_inputs else None
                 ),

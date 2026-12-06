@@ -60,6 +60,14 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
 %                       after a run; never part of identity. See
 %                       scidb.model.parameter.declared_input_names (Python),
 %                       which also names PathInputs (cleanup-audit F38).
+%       declared_values - struct: input name -> a value declared for it
+%                       outside the entities file, as Python-literal TEXT
+%                       (e.g. struct('low_hz', '6')). The GUI writes it for a
+%                       submodule port default. MATLAB has no integers, so a
+%                       default of 6 arrives as 6.0; the passed value is
+%                       recorded in the declared spelling, as for a declared
+%                       Parameter. Never identity itself. See
+%                       scidb.project.entities.declared_spelling (Python).
 %       locations     - JSON text: the schema location selection
 %                       {"include": [[[key, value], ...], ...],
 %                        "exclude_levels": {key: [values]}} — ragged prefixes
@@ -319,6 +327,8 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
 
     % --- parameter_names: struct (input -> declared Parameter) -> py.dict ---
     py_parameter_names = parameter_names_to_python(opts.parameter_names);
+    % --- declared_values: struct (input -> literal text) -> py.dict ---
+    py_declared_values = declared_values_to_python(opts.declared_values);
 
     % --- locations: JSON text, parsed by the bridge (or py.None) ---
     if isempty(opts.locations) || strlength(string(opts.locations)) == 0
@@ -360,6 +370,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
                        'schema_filter', py_schema_filter, ...
                        'glue', py_glue, ...
                        'parameter_names', py_parameter_names, ...
+                       'declared_values', py_declared_values, ...
                        'locations', py_locations)));
             target_pipe.store_step(step_index, fn, inputs, outputs, opts);
             scifor.Log.info(['pipeline_step_registered (MATLAB): %s -> ' ...
@@ -401,6 +412,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
                'schema_filter', py_schema_filter, ...
                'glue', py_glue, ...
                'parameter_names', py_parameter_names, ...
+               'declared_values', py_declared_values, ...
                'locations', py_locations, ...
                'schema_key_types', scifor.key_types_to_py(opts.schema_key_types), ...
                'project_root', project_root_to_py(opts.project_root), ...
@@ -2122,6 +2134,8 @@ function [meta_args, opts] = split_options(varargin)
     opts.glue = struct();
     % Input name -> declared Parameter name (see the parameter_names help).
     opts.parameter_names = struct();
+    % Input name -> declared value as literal text (see the declared_values help).
+    opts.declared_values = struct();
     % The step name ('' = none). See the step help.
     opts.step = "";
     % Schema location selection as JSON text ('' = none). See the help.
@@ -2203,6 +2217,8 @@ function [meta_args, opts] = split_options(varargin)
                 opts.glue = val;
             case "parameter_names"
                 opts.parameter_names = val;
+            case "declared_values"
+                opts.declared_values = val;
             case "step"
                 opts.step = string(val);
             case "locations"
@@ -2251,6 +2267,31 @@ function py_names = parameter_names_to_python(names)
     end
     scifor.Log.debug('parameter_names (input -> declared): %s', ...
         char(py.str(py_names)));
+end
+
+
+function py_values = declared_values_to_python(values)
+%DECLARED_VALUES_TO_PYTHON  struct (input -> Python-literal text) -> py.dict
+%   of str -> str, or py.None when empty. Text, not a value: a value would
+%   cross as a double and lose the very spelling it states. Python parses it
+%   (scidb.project.entities.declared_values_from_text).
+    if isempty(values) || ~isstruct(values) || isempty(fieldnames(values))
+        py_values = py.None;
+        return;
+    end
+    py_values = py.dict();
+    fns = fieldnames(values);
+    for k = 1:numel(fns)
+        v = values.(fns{k});
+        if ~(ischar(v) || (isstring(v) && isscalar(v)))
+            error('scidb:for_each:declaredValues', ...
+                ['declared_values.%s must be the value as Python-literal ' ...
+                 'text (e.g. ''6''), got a %s'], fns{k}, class(v));
+        end
+        py_values{fns{k}} = char(v);
+    end
+    scifor.Log.debug('declared_values (input -> literal): %s', ...
+        char(py.str(py_values)));
 end
 
 

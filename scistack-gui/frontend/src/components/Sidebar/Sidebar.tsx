@@ -25,6 +25,7 @@ import ParameterSettingsPanel from './ParameterSettingsPanel'
 import VariableSettingsPanel from './VariableSettingsPanel'
 import PathInputSettingsPanel from './PathInputSettingsPanel'
 import MergeSettingsPanel from './MergeSettingsPanel'
+import PortSettingsPanel from './PortSettingsPanel'
 import type { MergeNodeData } from '../DAG/MergeNode'
 import PipelineSettingsPanel from './PipelineSettingsPanel'
 import EndpointPanel from './EndpointPanel'
@@ -92,6 +93,13 @@ function isPathInputNode(node: Node | null): node is Node & { data: PathInputNod
 
 function isMergeNode(node: Node | null): node is Node & { data: MergeNodeData } {
   return node?.type === 'mergeNode'
+}
+
+/** A submodule input node: its default (output nodes have no panel). */
+function isInputPortNode(
+  node: Node | null,
+): node is Node & { data: { label: string; port_default?: { value: unknown }; default_in_use?: boolean } } {
+  return node?.type === 'inputPortNode'
 }
 
 function isPipelineNode(node: Node | null): node is Node & { data: PipelineNodeData } {
@@ -285,6 +293,15 @@ export default function Sidebar() {
             recordedHow={(selectedNode.data as MergeNodeData).recorded_how}
             conflict={!!(selectedNode.data as MergeNodeData).conflict}
             inputs={(selectedNode.data as MergeNodeData).inputs}
+          />
+        )}
+        {isInputPortNode(selectedNode) && (
+          <PortSettingsPanel
+            key={selectedNode.id}
+            id={selectedNode.id}
+            label={selectedNode.data.label}
+            portDefault={selectedNode.data.port_default}
+            defaultInUse={selectedNode.data.default_in_use}
           />
         )}
         {isPipelineNode(selectedNode) && (

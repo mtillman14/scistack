@@ -2100,10 +2100,11 @@ def _for_each_prepare(
     where, metadata_iterables = selection.where, dict(selection.metadata_iterables)
     pre_combo_hook, parameter_names = context.pre_combo_hook, context.parameter_names
 
-    # A Parameter value is recorded as DECLARED, not as the transport spelled
-    # it (MATLAB passes a declared 6 as 6.0). Before anything below derives
+    # A Parameter value (or a value the caller declared, such as a GUI port
+    # default) is recorded as DECLARED, not as the transport spelled it
+    # (MATLAB passes a declared 6 as 6.0). Before anything below derives
     # identity, version keys or metadata from the inputs.
-    inputs = declared_spelling(inputs, parameter_names)
+    inputs = declared_spelling(inputs, parameter_names, declared_values=context.declared_values)
 
     # Where a rootless PathInput resolves, decided once for the whole call:
     # the caller's root, else the process-wide one (the MATLAB bridge entry

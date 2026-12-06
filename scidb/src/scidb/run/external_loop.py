@@ -35,7 +35,7 @@ from scidb.run.foreach import _endpoint_policy as endpoint_policy
 from scidb.run.foreach import _for_each_prepare as prepare
 from scidb.run.foreach import _for_each_save_resolved as save_resolved
 from scidb.run.foreach import _resolve_for_columns as resolve_for_columns
-from scidb.project.entities import declared_spelling
+from scidb.project.entities import declared_spelling, declared_values_from_text
 from scidb.model.parameter import declared_input_names
 
 # The run's record (counts, timing, failed locations): an external loop makes
@@ -51,6 +51,7 @@ __all__ = [
     "build_skip_hook",
     "declared_input_names",
     "declared_spelling",
+    "declared_values_from_text",
     "endpoint_policy",
     "prepare",
     "resolve_for_columns",

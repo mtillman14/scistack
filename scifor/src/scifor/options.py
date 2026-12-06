@@ -102,6 +102,7 @@ FOR_EACH_OPTIONS: "tuple[OptionSpec, ...]" = (
     OptionSpec("project_root", None, "path"),
     OptionSpec("glue", None, "mapping", db_only=True),
     OptionSpec("parameter_names", None, "mapping", "context", db_only=True),
+    OptionSpec("declared_values", None, "mapping", "context", db_only=True),
     OptionSpec("step", None, "str", "context", db_only=True),
     OptionSpec("pipeline", UNSET, "object", "context", db_only=True),
 )

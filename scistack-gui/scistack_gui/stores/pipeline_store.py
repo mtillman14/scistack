@@ -630,6 +630,32 @@ def _with_graduated_aspects(db, node_id: str, config: dict) -> dict:
     return out
 
 
+def get_saved_configs(db, node_ids) -> dict[str, dict]:
+    """``{node_id: config}`` for *node_ids*, the stored blob only (no
+    graduated aspects). For readers that need a key that never graduates,
+    such as an input node's default, without building the intent overlay on
+    every edge view."""
+    node_ids = list(node_ids)
+    if not node_ids:
+        return {}
+    _ensure_tables(db)
+    marks = ", ".join("?" for _ in node_ids)
+    out: dict[str, dict] = {}
+    for node_id, raw in _duck(db).fetchall(
+        f"SELECT node_id, config FROM _node_config WHERE node_id IN ({marks})", node_ids
+    ):
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except (ValueError, TypeError):
+            logger.warning(
+                "[pipeline_store] node %r has unparseable config JSON — ignoring it", node_id
+            )
+            continue
+        if parsed:
+            out[node_id] = parsed
+    return out
+
+
 def get_node_configs(db, pipeline_id: "str | None" = None) -> dict[str, dict]:
     """``{node_id: config}`` for every node that has one.
 

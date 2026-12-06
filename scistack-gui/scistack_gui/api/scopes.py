@@ -12,6 +12,8 @@ transports (``api/handlers.py``; plan-gui-nested-pipelines.md Part A).
     GET    /api/pipelines/{pipeline_id}/interface    get_pipeline_interface — the scope's ports
     POST   /api/pipelines/{pipeline_id}/extract      extract_to_submodule — a move, not a copy
     POST   /api/ports/rename                         rename_port
+    POST   /api/ports/default                        set_port_default — an input port's default
+    GET    /api/ports/{node_id}/default              get_port_default_info — its sidebar panel
     POST   /api/pipeline-uses/{use_id}/duplicate     duplicate_placement
     POST   /api/pipelines/{pipeline_id}/duplicate    duplicate_pipeline — fork its own nodes
     POST   /api/pipelines/{pipeline_id}/paste-nodes  paste_nodes
@@ -36,6 +38,7 @@ message; the RPC transport reports them through its one error frame.
 """
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -90,6 +93,17 @@ class ImportPipeline(BaseModel):
 class PortRename(BaseModel):
     node_id: str
     name: str
+
+
+class PortRef(BaseModel):
+    node_id: str
+
+
+class PortDefault(BaseModel):
+    node_id: str
+    #: Any plain (JSON) value; None is a valid default. ``clear`` removes it.
+    value: Any = None
+    clear: bool = False
 
 
 class PlacementDuplicate(BaseModel):
@@ -184,6 +198,14 @@ def _get_pipeline_interface(req: PipelineRef) -> dict:
 
 def _rename_port(req: PortRename) -> dict:
     return scope_service.rename_port(req.node_id, req.name)
+
+
+def _set_port_default(req: PortDefault) -> dict:
+    return scope_service.set_port_default(req.node_id, req.value, req.clear)
+
+
+def _get_port_default_info(req: PortRef) -> dict:
+    return scope_service.port_default_info(req.node_id)
 
 
 def _duplicate_placement(req: PlacementDuplicate) -> dict:
@@ -289,6 +311,8 @@ SCOPE_HANDLERS: tuple[Handler, ...] = (
     Handler("delete_hypothesis", "/hypotheses/{pipeline_id}", PipelineRef, _delete_hypothesis, http_method="DELETE", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="remove hypothesis"),
     Handler("get_pipeline_interface", "/pipelines/{pipeline_id}/interface", PipelineRef, _get_pipeline_interface, http_method="GET", **_NO_DB),
     Handler("rename_port", "/ports/rename", PortRename, _rename_port, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="rename port"),
+    Handler("get_port_default_info", "/ports/{node_id}/default", PortRef, _get_port_default_info, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
+    Handler("set_port_default", "/ports/default", PortDefault, _set_port_default, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="set port default"),
     Handler("duplicate_placement", "/pipeline-uses/{use_id}/duplicate", PlacementDuplicate, _duplicate_placement, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate submodule"),
     Handler("extract_to_submodule", "/pipelines/{pipeline_id}/extract", ExtractToSubmodule, _extract_to_submodule, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="extract to submodule"),
     Handler("duplicate_pipeline", "/pipelines/{pipeline_id}/duplicate", PipelineRename, _duplicate_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="duplicate pipeline"),

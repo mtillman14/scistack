@@ -745,7 +745,11 @@ def derive_fn_targets(db, function_name: str) -> list[dict]:
 
 
 def document_disconnected_ports(
-    node_id: str, hidden_edge_ids, resolved, manual_nodes: "dict | None" = None
+    node_id: str,
+    hidden_edge_ids,
+    resolved,
+    manual_nodes: "dict | None" = None,
+    port_fed=(),
 ) -> list[str]:
     """Input ports of *node_id* whose edge is HIDDEN with no visible stored
     edge covering the port: the node is disconnected and must not run.
@@ -757,6 +761,10 @@ def document_disconnected_ports(
     __{port}``). A port fed by another visible edge is covered. A port that
     is no longer an argument of the node's function is not an input at all
     (``edge_view.removed_argument``), so its hidden edge disconnects nothing.
+    An argument in *port_fed* (``EdgeView.port_fed_arguments``: a submodule
+    port feeds it, through its default or with nothing connected) is covered
+    too: removing the Parameter's line into a port that has a default leaves
+    the argument fed by the default, not disconnected.
     """
     from scistack_gui.domain.edge_view import removed_argument
     from scistack_gui.domain.graph_builder import endpoint_ref
@@ -764,6 +772,7 @@ def document_disconnected_ports(
     ref = endpoint_ref(node_id, manual_nodes)
     marker = f"__{ref}__"
     covered = set(resolved.bindings) if resolved is not None else set()
+    covered |= set(port_fed or ())
     ports: set[str] = set()
     gone: dict[str, list[str]] = {}
     signatures: dict = {}
@@ -805,7 +814,8 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
         )
     else:
         disconnected = document_disconnected_ports(
-            node_id, view.hidden_edge_ids, resolved, view.manual_nodes
+            node_id, view.hidden_edge_ids, resolved, view.manual_nodes,
+            port_fed=view.port_fed_arguments(node_id),
         )
         if disconnected:
             reason = (
@@ -943,6 +953,16 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     )
     if _wiring_blocker(node_id, function_name, view, resolved) is not None:
         return []
+    # Arguments fed by a submodule port with nothing connected that has a
+    # default (ports.Wiring.defaulted_inputs): the default is the value, a
+    # constant like any Parameter-fed one (docs/claude/defaults-and-port-defaults.md).
+    port_defaults = {arg: d.value for arg, d in view.defaulted_arguments(node_id).items()}
+    if port_defaults:
+        logger.info(
+            "[execution] node %s ('%s'): argument(s) fed by a port default: %s",
+            node_id, function_name,
+            {arg: f"{d.port}={d.value!r}" for arg, d in view.defaulted_arguments(node_id).items()},
+        )
     # The variable_types_view shape — the same one record_dispatch_wirings
     # hashes, and the one history records.
     stated_inputs = {p: t for p, t in resolved.input_types.items() if t}
@@ -965,7 +985,11 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     # site's outputs split by Run claims).
     pi_by_call = _db_path_input_params(db, function_name)
     candidate_wirings = history_variant_wirings(db, function_name, fn_variants, pi_by_call)
-    matching = [v for v, wid in candidate_wirings if wid == stated_wiring]
+    matching = _with_port_defaults(
+        [v for v, wid in candidate_wirings if wid == stated_wiring],
+        port_defaults,
+        f"node {node_id} ('{function_name}')",
+    )
     logger.info(
         "[execution] node %s ('%s'): stated wiring %s (inputs=%s, outputs=%s, "
         "path inputs=%s) — %d recorded row(s) of it among %d of this function%s",
@@ -986,6 +1010,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         for t in matching:
             if resolved.glue_chains and not t.get("glue_chains"):
                 t["glue_chains"] = dict(resolved.glue_chains)
+        _attach_declared_values(matching, port_defaults)
         return _attach_stated_inputs(
             db,
             node_id,
@@ -1011,9 +1036,11 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
             stated=pipeline_store.get_stated_constants(db),
             log_context=f"'{function_name}' (node {node_id})",
         )
+    for arg, value in port_defaults.items():
+        inferred_constants[arg] = [value]
 
     inferred = _apply_node_pooling(
-        _inferred_targets(resolved, inferred_constants),
+        _attach_declared_values(_inferred_targets(resolved, inferred_constants), port_defaults),
         RunOptions.from_config(
             (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
         ).across_variants,
@@ -1030,6 +1057,53 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         ),
         function_name,
     )
+
+
+def _attach_declared_values(targets: list[dict], port_defaults: dict) -> list[dict]:
+    """Stamp each target with ``declared_values`` (``{argument: value}``):
+    the port defaults it runs with, so a run states them to scidb's
+    ``declared_spelling`` and MATLAB's 6.0 is recorded as the declared 6.
+    Absent when the node has none."""
+    if port_defaults:
+        for t in targets:
+            t["declared_values"] = dict(port_defaults)
+    return targets
+
+
+def declared_values_of(targets: list[dict]) -> "dict | None":
+    """The ``declared_values=`` for a call made from *targets* (one node's,
+    so they agree), or ``None``."""
+    merged: dict = {}
+    for t in targets:
+        merged.update(t.get("declared_values") or {})
+    return merged or None
+
+
+def _with_port_defaults(rows: list[dict], port_defaults: dict, log_context: str) -> list[dict]:
+    """The recorded *rows* of a wiring that ran with every port default's
+    value. A wiring id leaves constants out, so a step that once ran with
+    other values (say through a connected Parameter) has rows for those too;
+    while its port feeds a default, only the default's rows are this node's.
+    None left means the default never ran: the caller builds it from edges."""
+    if not port_defaults or not rows:
+        return rows
+    from scidb.provenance.graph import constant_value_repr
+
+    wanted = {arg: constant_value_repr(v) for arg, v in port_defaults.items()}
+    kept = [
+        r for r in rows
+        if all(
+            arg in (r.get("constants") or {})
+            and constant_value_repr(r["constants"][arg]) == want
+            for arg, want in wanted.items()
+        )
+    ]
+    logger.info(
+        "[execution] %s: %d of %d recorded row(s) ran with the port default(s) %s%s",
+        log_context, len(kept), len(rows), port_defaults,
+        "" if kept else "; the default runs from the edges",
+    )
+    return kept
 
 
 def _apply_node_pooling(targets: list[dict], pooled, log_context: str) -> list[dict]:
@@ -1193,7 +1267,10 @@ def disconnected_reason(db, function_name: str, node_id: "str | None" = None) ->
             manual_nodes=view.manual_nodes,
             existing_node_labels={},
         )
-        ports = document_disconnected_ports(nid, hidden_edge_ids, resolved, view.manual_nodes)
+        ports = document_disconnected_ports(
+            nid, hidden_edge_ids, resolved, view.manual_nodes,
+            port_fed=view.port_fed_arguments(nid),
+        )
         if ports:
             return (
                 f"input '{ports[0]}' is disconnected — reconnect it before running"
@@ -1311,10 +1388,12 @@ def disconnected_report_entries(db, pipeline_id: str) -> list[dict]:
         is_current=identity.is_current,
         fn_parameter_names=agg.fn_parameter_names,
         hidden_edge_ids_of=view.hidden_edge_ids_of_node,
-        # No open_arguments here, on purpose: this report asks "can it run?",
-        # and a step fed by an input port with nothing connected can't. The
-        # canvas passes it, because the step itself is connected (#27); the
-        # reason below names the port instead.
+        # Only DEFAULTED port arguments are covered here, on purpose: this
+        # report asks "can it run?". A step fed by a port default can; one fed
+        # by an input port with nothing connected and no default can't. The
+        # canvas passes both (EdgeView.port_fed_arguments), because the step
+        # itself is connected (#27); the reason below names the open port.
+        open_arguments=lambda nid: sorted(view.defaulted_arguments(nid)),
     )
     if not seed:
         return []
@@ -2638,6 +2717,7 @@ def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
                 pipeline=pipe,
                 glue=build_run_glue(target, fn_label) or None,
                 parameter_names=build_run_declared_names(target) or None,
+                declared_values=target.get("declared_values") or None,
                 # This node's own location selection, as its Run button uses
                 # (cleanup-audit F36: pipeline runs ignored it).
                 locations=(pipeline_store.get_node_config(db, node_id) or {}).get(

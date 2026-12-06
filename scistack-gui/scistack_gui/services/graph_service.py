@@ -751,6 +751,30 @@ def _matlab_param_to_class_from_db(
     return from_db
 
 
+def _annotate_port_defaults(db, nodes: list[dict], manual_nodes: dict, port_wiring) -> None:
+    """An input node's default on its own canvas: ``data.port_default``
+    (``{"value": x}``, absent with none) and ``data.default_in_use`` (whether
+    the resolver feeds it to anything, ``ports.Wiring.defaulted_inputs``)."""
+    from scistack_gui.domain.edge_view import load_port_defaults
+    from scistack_gui.domain.ports import INPUT_PORT_NODE
+    from scistack_gui.ids import strip_placement
+
+    defaults = load_port_defaults(db, manual_nodes)
+    if not defaults:
+        return
+    in_use = (
+        {d.port_id for d in port_wiring.defaulted_inputs.values()}
+        if port_wiring is not None else set()
+    )
+    for node in nodes:
+        if node.get("type") != INPUT_PORT_NODE:
+            continue
+        bare = str(strip_placement(node["id"]))
+        if bare in defaults:
+            node["data"]["port_default"] = {"value": defaults[bare]}
+            node["data"]["default_in_use"] = bare in in_use
+
+
 def build_graph(
     db: DatabaseManager, pipeline_id: str = ROOT_SCOPE, *, run_states: bool = True
 ) -> dict:
@@ -891,7 +915,7 @@ def build_graph(
         # Each node by its OWN canvas's hides: one colour from every canvas.
         hidden_edge_ids_of=edge_view.hidden_edge_ids_of_node,
         # A step fed by an input port is connected on its own canvas (#27).
-        open_arguments=edge_view.open_arguments,
+        open_arguments=edge_view.port_fed_arguments,
     )
     disconnected_fkeys = gb.wiring_disconnected_fkeys(
         agg.fn_input_params,
@@ -1797,7 +1821,9 @@ def build_graph(
         canvas_edges=edges,
         fn_disconnected=fn_disconnected,
         inner=inner,
+        port_wiring=edge_view.port_wiring,
     )
+    _annotate_port_defaults(db, nodes, manual_nodes, edge_view.port_wiring)
     from scistack_gui.domain.scope_filter import warn_dangling_edges
 
     warn_dangling_edges(pipeline_id, nodes, edges)

@@ -314,6 +314,8 @@ class _TargetCall:
     inputs: dict
     glue: dict | None
     parameter_names: dict | None
+    #: Port defaults this target runs with (``derive_target_for_node``).
+    declared_values: dict | None
     step: str | None
     output_classes: list
     declared_ports: list | None
@@ -883,6 +885,7 @@ def _build_target_call(
         inputs=inputs,
         glue=glue_arg,
         parameter_names=parameter_names_arg,
+        declared_values=v.get("declared_values") or None,
         step=step_arg,
         output_classes=output_classes,
         declared_ports=declared_ports,
@@ -1057,6 +1060,7 @@ def _run_target(
                 on_error=prep.on_error,
                 glue=call.glue,
                 parameter_names=call.parameter_names,
+                declared_values=call.declared_values,
                 step=call.step,
                 hooks=LoopHooks(progress_fn=_progress_fn, cancel_check=run.is_cancelled),
                 # The picker's pair, applied to the COMBO list by scifor.

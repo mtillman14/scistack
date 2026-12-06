@@ -211,6 +211,7 @@ export interface ApiParams {
   get_pipeline: PipelineQuery
   get_pipeline_interface: PipelineRef
   get_pipeline_plan: PipelinePlanQuery
+  get_port_default_info: PortRef
   get_schema_level: SchemaLevelRequest
   get_variable_columns: VariableColumnsQuery
   get_variable_plot_data: VariableName
@@ -301,6 +302,7 @@ export interface ApiParams {
   set_output_folder: PathBody
   set_output_ports: OutputPorts
   set_parameter_group_checked: ParameterGroupChecked
+  set_port_default: PortDefault
   set_schema_key_type: SchemaKeyTypeUpdate
   set_shown_argument: ShownArgument
   set_step_value: StepValueSet
@@ -776,6 +778,13 @@ export interface PipelineQuery {
 export interface PipelinePlanQuery {
   pipeline_id: string
   target?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PortRef".
+ */
+export interface PortRef {
+  node_id: string
 }
 /**
  * What the settings panel asks: the level a Run of this node would use,
@@ -1980,6 +1989,15 @@ export interface ParameterGroupChecked {
   name: string
   pipeline_id?: string | null
   values?: string[]
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "PortDefault".
+ */
+export interface PortDefault {
+  clear?: boolean
+  node_id: string
+  value?: unknown
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

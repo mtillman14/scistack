@@ -154,6 +154,8 @@ own copy of the glue, and that copy feeds its placement just as well.
 | A placement's open ports (badge) | `ports.open_ports_of_placement`, called by `scope_service.build_pipeline_nodes` |
 | Whether anything inside runs end to end | `ports.runnable_routes`, over `scope_service.submodule_canvases` |
 | An argument fed by an open input port | `ports.Wiring.open_inputs`, read through `EdgeView.open_arguments` by `hidden_wirings` (connected) and `_wiring_blocker` (can't run) |
+| An input port's default, and whether it feeds an argument | `ports.Wiring.defaulted_inputs` (connected > default > open, outermost default wins). See [defaults-and-port-defaults.md](defaults-and-port-defaults.md) |
+| What an input port feeds | `ports.port_targets` (`_Topology.port_targets`, the walk `open_inputs` uses too) |
 
 With no input/output node on any canvas, `port_wiring` is `None` and
 `wiring_list` is exactly `drawn_list`.
@@ -215,6 +217,9 @@ The canvas replaces its nodes with each response, and those can come back out of
 - **Removing a line:** a segment lives on one canvas, so its hide applies
   whichever canvas is asking. Its traced connection joins `hidden_edge_ids`, so a
   node with recorded history really disconnects. Redrawing the line restores it.
+- **Open input with a default:** not open. The default feeds the argument as
+  a constant (`Wiring.defaulted_inputs`), so no 🔌 badge and no blocker. See
+  [defaults-and-port-defaults.md](defaults-and-port-defaults.md).
 - **Open input:** steps fed by it have no targets (log: "fed by a submodule port
   with nothing connected"), but they are **not** disconnected: a step that
   traces back to an input port is connected on its own canvas (GitHub #27, user
