@@ -161,6 +161,19 @@ collapse trap (`variant.pin_loads_uncollapsed`) is respected.
 - **History.** `_variant_pin(variable, selection_json, reason,
   pinned_at, released_at)`. Moving or releasing a pin sets `released_at` and
   never removes the row.
+- **Code versions are stored by hash, read as labels** (2026-12-06). A card
+  names a code version by ordinal (`__code__.fn: "v2"`), and ordinals are
+  recomputed from the versions that still have records, so deleting or
+  restoring a version renumbers the others. A pin stored as `"v2"` used to
+  silently select different code after a delete, and the pin could even be
+  released because of the wrong variant's deletion. Now `pin_variant` stores
+  `"sha:<function_hash>"` (`_stored_form`), and `active_pins` / `pin_history`
+  turn it back into today's label (`_live_form`). Every consumer still sees
+  labels. Two edge cases: a function with one version left has no code axis,
+  so the key is dropped on read; a hash with no records left stays `"sha:…"`
+  and matches nothing (a strict gap). Rows written before this fix still hold
+  labels and behave as before (beta: no migration). Tests:
+  `scidb/tests/test_pin_code_version_stability.py`.
 
 ## 3. Delete: real deletion, the one sanctioned exception
 

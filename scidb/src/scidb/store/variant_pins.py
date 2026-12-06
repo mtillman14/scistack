@@ -27,6 +27,17 @@ about what the default is.
 Storage: ``_variant_pin``, one row per pin ever made. Moving or releasing a pin
 sets ``released_at`` on the old row and never removes it, so the history of
 "what was the default, when, and why" stays in the database.
+
+**A stored pin names code by HASH, a pin in memory by label.** A card names a
+code version by ordinal (``__code__.fn: "v2"``), and ordinals are recomputed
+from the versions that still have records
+(:func:`~scidb.provenance.query.function_versions`). Deleting or restoring a
+version renumbers the others, so a stored ``"v2"`` would silently move to other
+code. The row therefore stores ``"sha:<function_hash>"``
+(:func:`_stored_form`, on write), and every read turns it back into today's
+label (:func:`_live_form`). Everything that consumes a pin keeps seeing the
+label vocabulary, numbered for the database as it is now. Tests:
+``tests/test_pin_code_version_stability.py``.
 """
 
 from __future__ import annotations
@@ -68,12 +79,91 @@ class VariantPin:
 # ---------------------------------------------------------------------------
 
 
-def _row_to_pin(row) -> VariantPin:
+#: Prefix of a code version stored by function hash (see the module docstring).
+HASH_PREFIX = "sha:"
+
+
+def _code_fn(key: str) -> str | None:
+    """The function a ``__code__.<fn>`` key names, or None for any other key
+    (including a bare ``__code__``, which names no function to look up)."""
+    from scidb.model.variant import CODE_PIN_PREFIX
+
+    if key.startswith(f"{CODE_PIN_PREFIX}."):
+        return key[len(CODE_PIN_PREFIX) + 1 :]
+    return None
+
+
+def _versions_of(duck, selection: dict) -> dict:
+    """``{fn: [{"version", "function_hash", ...}]}`` for the functions the
+    selection's code keys name. No query when it names none (every load reads
+    the pins, and most pins name no code version)."""
+    fns = [fn for fn in map(_code_fn, selection) if fn]
+    if not fns:
+        return {}
+    from scidb.provenance.query import function_versions
+
+    return function_versions(duck, fns)
+
+
+def _stored_form(duck, selection: dict) -> dict:
+    """``selection`` as the row stores it: each ``__code__.<fn>: "vN"`` becomes
+    ``"sha:<hash>"``. ``"latest"``, a value already stored by hash, and a label
+    no version carries are kept as they are."""
+    versions = _versions_of(duck, selection)
+    out = dict(selection)
+    for key, value in selection.items():
+        fn = _code_fn(key)
+        if fn is None or not isinstance(value, str):
+            continue
+        for v in versions.get(fn, []):
+            if v["version"] == value:
+                out[key] = HASH_PREFIX + v["function_hash"]
+                break
+    return out
+
+
+def _live_form(duck, selection: dict, *, pin_id: str = "") -> dict:
+    """``selection`` as consumers see it: each ``"sha:<hash>"`` becomes the
+    label that code version has NOW.
+
+    * A function with one version left has no code axis (``code_version_ordinals``
+      omits it, and so do the cards), so the key is dropped: every record of
+      that function is that version.
+    * A hash with no records left (its version was deleted) stays
+      ``"sha:<hash>"``. It matches no record, which is the strict-gap rule;
+      ``delete_variant`` releases such a pin itself.
+    """
+    versions = _versions_of(duck, selection)
+    out = dict(selection)
+    for key, value in selection.items():
+        fn = _code_fn(key)
+        if fn is None or not (isinstance(value, str) and value.startswith(HASH_PREFIX)):
+            continue
+        fn_hash = value[len(HASH_PREFIX) :]
+        known = {v["function_hash"]: v["version"] for v in versions.get(fn, [])}
+        if fn_hash not in known:
+            Log.info(
+                f"variant_pins: pin {pin_id} names {fn} code {fn_hash}, which has "
+                f"no records now; it matches nothing"
+            )
+        elif len(known) < 2:
+            del out[key]
+            Log.debug(
+                f"variant_pins: pin {pin_id}: {fn} code {fn_hash} is its only "
+                f"version, so {key} is not an axis now; dropped"
+            )
+        else:
+            out[key] = known[fn_hash]
+            Log.debug(f"variant_pins: pin {pin_id}: {fn} code {fn_hash} is {known[fn_hash]} now")
+    return out
+
+
+def _row_to_pin(row, duck) -> VariantPin:
     pin_id, variable, selection_json, reason, at, released, rel_reason = row
     return VariantPin(
         pin_id=pin_id,
         variable=variable,
-        selection=json.loads(selection_json),
+        selection=_live_form(duck, json.loads(selection_json), pin_id=pin_id),
         reason=reason,
         pinned_at=at,
         released_at=released,
@@ -102,7 +192,7 @@ def active_pins(db: "DatabaseManager") -> dict[str, VariantPin]:
     )
     out: dict[str, VariantPin] = {}
     for row in rows:
-        pin = _row_to_pin(row)
+        pin = _row_to_pin(row, duck)
         if pin.variable in out:
             # pin_variant releases the old row before writing the new one, so
             # this is another writer's doing. Newest wins, and say so.
@@ -126,7 +216,7 @@ def pin_history(db: "DatabaseManager", variable: str | None = None) -> list[Vari
             f"SELECT {_COLUMNS} FROM {TABLE} WHERE variable = ? ORDER BY pinned_at",
             [variable],
         )
-    return [_row_to_pin(r) for r in rows]
+    return [_row_to_pin(r, duck) for r in rows]
 
 
 def _now() -> str:
@@ -151,7 +241,11 @@ def pin_variant(
     name = getattr(variable, "__name__", variable)
     if not reason or not str(reason).strip():
         raise ValueError("pin_variant needs a reason; it is the audit trail")
-    canonical = normalize_selection(selection or {})
+    # Stored by hash; validated and returned as today's labels. A selection
+    # that already holds "sha:" values (restore_deleted re-pinning a released
+    # pin) goes through the same two steps.
+    stored = _stored_form(db._duck, normalize_selection(selection or {}))
+    canonical = _live_form(db._duck, stored)
 
     rids = set(records_for_variant(db, name, canonical))
     if not rids:
@@ -183,14 +277,14 @@ def pin_variant(
         [
             pin.pin_id,
             pin.variable,
-            json.dumps(pin.selection, sort_keys=True, default=str),
+            json.dumps(stored, sort_keys=True, default=str),
             pin.reason,
             pin.pinned_at,
         ],
     )
     Log.info(
         f"variant_pins: pinned {name} -> card {hit[0].card_id} "
-        f"selection={canonical} ({len(rids)} record(s) now the default"
+        f"selection={canonical} stored={stored} ({len(rids)} record(s) now the default"
         f"{'; replaced pin ' + previous.pin_id if previous else ''}) reason={reason!r}"
     )
     return pin
