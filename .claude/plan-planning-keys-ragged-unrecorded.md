@@ -181,8 +181,10 @@ bug as Case 2.
 ## Status (2026-12-06)
 
 All stages written in one pass (stage 3 needed stage 1's `key_roles` for the
-ragged role, so 1 landed with it). Python suites NOT run here (no Python in
-this environment); frontend `tsc` + `npm test` (645) pass. Extra fixes found
+ragged role, so 1 landed with it). Run 2026-12-06 in `.venv-linux`: the whole scidb suite (sharded), scifor
+(1113) and the touched GUI tests pass; frontend `tsc` + `npm test` (645) pass.
+One fix from that run: a resolved output's notes (the two warnings) now reach
+the step verdict (`step_status`). Extra fixes found
 while reading the run path: numeric canonicalization passes `None` through
 (`scifor.schema_types`), the skip-computed gate compares a blank key with
 `IS NULL` (`foreach._find_skip_gate_record`), merge lineage spells a blank

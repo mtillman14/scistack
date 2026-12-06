@@ -1047,6 +1047,11 @@ def step_status(
     v.level = step.level
     v.level_rule = step.level_rule
     v.notes.extend(n for n in step.notes if n not in v.notes)
+    # Each output's own notes (the planning-keys warnings: a group mixing
+    # blank and named values, data at an excluded location) belong on the
+    # step too; verdict_of only carried them for an unresolved output.
+    for o in outs:
+        v.notes.extend(n for n in o.notes if n not in v.notes)
     Log.info(
         f"[status] {step.fn_name} call_id={call_id or '-'}: {v.status_line()} "
         f"(needs_running={v.needs_running})"
