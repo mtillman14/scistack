@@ -1691,23 +1691,23 @@ class Inspector:
 
     @_timed
     def inventory(
-        self, keys: list[str] | None = None, within: list[str] | None = None
+        self, keys: list[str] | None = None, planning: list[str] | None = None
     ):
         """Every combination of the chosen schema keys with its status
-        (present / missing / excluded), optionally run separately within each
-        combination of the ``within`` keys. Owner: ``scidb.provenance.inventory``.
+        (present / missing / excluded), optionally run separately for each
+        combination of the ``planning`` keys. Owner: ``scidb.provenance.inventory``.
 
-        ``within=None`` defaults to the declared between keys
-        (``scidb.store.between_keys``) that are not crossed in *keys*;
-        ``within=[]`` asks for no strata."""
+        ``planning=None`` defaults to the declared planning keys
+        (``scidb.store.key_roles``) that are not crossed in *keys*;
+        ``planning=[]`` asks for no strata."""
         from scidb.provenance.inventory import schema_inventory
-        from scidb.store.between_keys import between_keys
+        from scidb.store.key_roles import planning_keys
 
-        if within is None:
-            within = [k for k in between_keys(self._db) if keys is None or k not in keys]
-            if within:
-                Log.debug(f"inspect.inventory: Within defaults to the between keys {within}")
-        return schema_inventory(self._db, keys, within or None)
+        if planning is None:
+            planning = [k for k in planning_keys(self._db) if keys is None or k not in keys]
+            if planning:
+                Log.debug(f"inspect.inventory: planning keys default to the declared ones {planning}")
+        return schema_inventory(self._db, keys, planning or None)
 
     @_timed
     def step_status(self, fn, outputs=None, **kwargs):

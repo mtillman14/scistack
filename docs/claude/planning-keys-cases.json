@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "about": [
+    "THE planned-locations rule (docs/claude/planning-keys.md), as data.",
+    "Owner: scidb.provenance.status.planned_locations (key roles from",
+    "scidb.store.key_roles, not-recorded locations from scidb.store.unrecorded).",
+    "Reader: scidb/tests/test_planning_keys_cases.py.",
+    "",
+    "records: one saved record each (one variable, 'V'); a key left out is",
+    "  blank (not named). roles: the planning and ragged keys; every other",
+    "  key is crossed. expect: every planned location at all schema keys, in",
+    "  any order. null = not recorded (shown '—'); a key LEFT OUT of an",
+    "  expected location = every value (a ragged key's 'all' row, '(all)')."
+  ],
+  "cases": [
+    {
+      "id": 1,
+      "name": "blank_in_a_whole_group_is_planned_as_not_recorded",
+      "why": "P3 recorded no shoes value; P1 did. P3 is expected at shoes '—' only, never at shoes=off.",
+      "schema": ["subject", "shoes", "trial"],
+      "roles": {"planning": ["subject"], "ragged": []},
+      "records": [
+        {"subject": "P1", "shoes": "on", "trial": "1"},
+        {"subject": "P1", "shoes": "off", "trial": "1"},
+        {"subject": "P3", "trial": "1"},
+        {"subject": "P3", "trial": "2"}
+      ],
+      "expect": [
+        {"subject": "P1", "shoes": "on", "trial": "1"},
+        {"subject": "P1", "shoes": "off", "trial": "1"},
+        {"subject": "P3", "shoes": null, "trial": "1"},
+        {"subject": "P3", "shoes": null, "trial": "2"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "not_recorded_is_found_never_crossed",
+      "why": "One group mixes blank and named shoes (data added later). The blank records are planned where they sit; '—' is never crossed with trial 2.",
+      "schema": ["subject", "shoes", "trial"],
+      "roles": {"planning": ["subject"], "ragged": []},
+      "records": [
+        {"subject": "P4", "trial": "1"},
+        {"subject": "P4", "shoes": "on", "trial": "1"},
+        {"subject": "P4", "shoes": "on", "trial": "2"}
+      ],
+      "expect": [
+        {"subject": "P4", "shoes": "on", "trial": "1"},
+        {"subject": "P4", "shoes": "on", "trial": "2"},
+        {"subject": "P4", "shoes": null, "trial": "1"}
+      ]
+    },
+    {
+      "id": 3,
+      "name": "ragged_takes_what_each_condition_has",
+      "why": "Trial counts differ per condition; a condition with no trial at all is ONE location that leaves trial out.",
+      "schema": ["subject", "eyes", "shoes", "trial"],
+      "roles": {"planning": ["subject"], "ragged": ["trial"]},
+      "records": [
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "1"},
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "2"},
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "3"},
+        {"subject": "S3", "eyes": "open", "shoes": "off", "trial": "1"},
+        {"subject": "S3", "eyes": "closed", "shoes": "on", "trial": "1"}
+      ],
+      "expect": [
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "1"},
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "2"},
+        {"subject": "S3", "eyes": "open", "shoes": "on", "trial": "3"},
+        {"subject": "S3", "eyes": "open", "shoes": "off", "trial": "1"},
+        {"subject": "S3", "eyes": "closed", "shoes": "on", "trial": "1"},
+        {"subject": "S3", "eyes": "closed", "shoes": "off"}
+      ]
+    },
+    {
+      "id": 4,
+      "name": "crossed_trial_reports_uneven_counts",
+      "why": "The same records with trial crossed: every condition expects trials 1-3.",
+      "schema": ["subject", "eyes", "trial"],
+      "roles": {"planning": ["subject"], "ragged": []},
+      "records": [
+        {"subject": "S3", "eyes": "open", "trial": "1"},
+        {"subject": "S3", "eyes": "open", "trial": "2"},
+        {"subject": "S3", "eyes": "closed", "trial": "1"}
+      ],
+      "expect": [
+        {"subject": "S3", "eyes": "open", "trial": "1"},
+        {"subject": "S3", "eyes": "open", "trial": "2"},
+        {"subject": "S3", "eyes": "closed", "trial": "1"},
+        {"subject": "S3", "eyes": "closed", "trial": "2"}
+      ]
+    },
+    {
+      "id": 5,
+      "name": "a_coarser_record_in_the_same_variable_is_its_own_location",
+      "why": "A per-subject summary saved in the trial-level variable: planned once at (—, —), never crossed.",
+      "schema": ["subject", "eyes", "trial"],
+      "roles": {"planning": ["subject"], "ragged": []},
+      "records": [
+        {"subject": "P1", "eyes": "open", "trial": "1"},
+        {"subject": "P1"}
+      ],
+      "expect": [
+        {"subject": "P1", "eyes": "open", "trial": "1"},
+        {"subject": "P1", "eyes": null, "trial": null}
+      ]
+    },
+    {
+      "id": 6,
+      "name": "planning_groups_keep_one_arm_out_of_another",
+      "why": "The classic two-arm case: group is a planning key, so T01 is never expected at FIT.",
+      "schema": ["group", "subject", "session"],
+      "roles": {"planning": ["group"], "ragged": []},
+      "records": [
+        {"group": "T", "subject": "T01", "session": "BL"},
+        {"group": "C", "subject": "C01", "session": "BL"},
+        {"group": "C", "subject": "C01", "session": "FIT"}
+      ],
+      "expect": [
+        {"group": "T", "subject": "T01", "session": "BL"},
+        {"group": "C", "subject": "C01", "session": "BL"},
+        {"group": "C", "subject": "C01", "session": "FIT"}
+      ]
+    }
+  ]
+}

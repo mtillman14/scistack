@@ -24,7 +24,7 @@ DISCONNECTED_REASON = {"kind": "disconnected", "count": None, "glyph": "✂", "t
 #: Variable nodes whose outdated variants are counted on a canvas build.
 OUTDATED_VARIABLE_CAP = 200
 
-PARTS = ("view", "step", "outdated", "cleanup_plan", "between", "cell")
+PARTS = ("view", "step", "outdated", "cleanup_plan", "roles", "cell")
 
 
 def _compact(v) -> dict:
@@ -160,7 +160,8 @@ def data_view(
       reasons and the Activity Bar tree's expansion);
     * ``outdated`` — one variable's cards, outdated or not;
     * ``cleanup_plan`` — every outdated variant with what deleting it removes;
-    * ``between`` — the declared between keys;
+    * ``roles`` — each schema key's role (crossed / planning / ragged) and
+      the one-sentence meaning of each role;
     * ``cell`` — what made one cell's record(s) ("made by f v3 with …").
     """
     from scidb.inspect import Inspector
@@ -177,10 +178,11 @@ def data_view(
         if not variable:
             raise ValueError("data_view part 'cell' needs a variable")
         out = cell_detail(db, variable, list(record_ids or []))
-    elif part == "between":
-        from scidb.store.between_keys import between_keys
+    elif part == "roles":
+        from scidb.store.key_roles import MEANINGS, key_roles
 
-        out = {"between": between_keys(db), "schema_keys": list(db.dataset_schema_keys)}
+        out = {"roles": key_roles(db), "meanings": dict(MEANINGS),
+               "schema_keys": list(db.dataset_schema_keys)}
     elif part == "view":
         from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
         from scidb.provenance.status import _producers
@@ -245,9 +247,10 @@ def cleanup_outdated(db, targets: list[dict], reason: str) -> dict:
     return _jsonable(result)
 
 
-def set_between_keys(db, keys: list[str]) -> dict:
-    """The Schema Keys dialog's between boxes (scidb owns the setting)."""
-    from scidb.store.between_keys import between_keys, set_between_keys as _set
+def set_key_roles(db, planning: list[str], ragged: list[str]) -> dict:
+    """The Schema Keys dialog's role choice per key (scidb.store.key_roles
+    owns the setting)."""
+    from scidb.store.key_roles import key_roles, set_key_roles as _set
 
-    changed = _set(db, list(keys), source="gui")
-    return {"between": between_keys(db), "changed": changed}
+    changed = _set(db, planning=list(planning), ragged=list(ragged), source="gui")
+    return {"roles": key_roles(db), "changed": changed}

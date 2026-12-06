@@ -2984,16 +2984,32 @@ def _distinct_values_from_inputs(inputs: dict, key: str) -> list:
     unresolved key warns, is dropped, or errors.
     """
     all_values = set()
+    unrecorded = False
     for _param_name, var_spec in inputs.items():
         df = _get_raw_df(var_spec)
         if df is not None and key in df.columns:
-            all_values.update(df[key].dropna().unique().tolist())
+            col = df[key]
+            all_values.update(col.dropna().unique().tolist())
+            # Blank in SOME rows of this input: those rows sit at "not
+            # recorded" (None), a value of its own (scifor.keys). Blank in
+            # every row: the input does not have the key; nothing to add.
+            blank = col.isna()
+            if blank.any() and not blank.all():
+                unrecorded = True
     if not all_values:
         return []
     try:
-        return sorted(all_values)
+        values = sorted(all_values)
     except TypeError:
-        return list(all_values)
+        values = list(all_values)
+    if unrecorded:
+        Log.debug(
+            "resolve '%s': some input rows leave it blank; adding 'not recorded' (None)",
+            key,
+            layer="scifor",
+        )
+        values.append(None)
+    return values
 
 
 def _find_pathinput(inputs: dict) -> "PathInput | None":

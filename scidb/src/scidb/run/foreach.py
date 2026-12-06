@@ -1297,8 +1297,15 @@ def _find_skip_gate_record(
         "COALESCE(r.excluded, FALSE) = FALSE",
     ]
     params: list = [fn_name, type_name]
+    from scidb.store.unrecorded import is_unrecorded
+
     for k, v in schema_combo.items():
         if k in schema_keys:
+            if is_unrecorded(v):
+                # Not recorded (scidb.store.unrecorded): the output was saved
+                # with this key blank; "= 'None'" would never match it.
+                conds.append(f's."{k}" IS NULL')
+                continue
             conds.append(f's."{k}" = ?')
             params.append(schema_str(v))
     # LEFT JOIN _schema: a grand-aggregation output (zero iterated schema keys)

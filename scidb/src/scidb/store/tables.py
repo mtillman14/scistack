@@ -710,22 +710,23 @@ SCHEMA_KEY_TYPE = _core(
     bundle=BUNDLE_INTENT, kept="schema key types (declarations)",
 )
 
-# Between keys (scidb.store.between_keys, the one owner; GitHub #28): a
-# key whose levels are taken separately within each stratum of the between
-# keys when planned locations are built (a study arm, a site). Declared
-# explicitly, never worked out from the data. Append-only: the newest row per
-# key is current. Stored with the key types, in the dataset intent.
-SCHEMA_KEY_BETWEEN = _core(
-    "_schema_key_between",
+# Key roles (scidb.store.key_roles, the one owner; docs/claude/planning-keys.md):
+# each schema key is crossed (default), planning or ragged when planned
+# locations are built. Declared explicitly, never worked out from the data.
+# Append-only: the newest row per key is current. Stored with the key types,
+# in the dataset intent. Replaced `_schema_key_between` on 2026-12-06 (beta:
+# no migration; a declaration there is simply no longer read).
+SCHEMA_KEY_ROLE = _core(
+    "_schema_key_role",
     """
-    CREATE TABLE IF NOT EXISTS _schema_key_between (
+    CREATE TABLE IF NOT EXISTS _schema_key_role (
         key         VARCHAR NOT NULL,
-        is_between  BOOLEAN NOT NULL,
+        role        VARCHAR NOT NULL,
         declared_at VARCHAR NOT NULL,
         source      VARCHAR NOT NULL
     )
     """,
-    bundle=BUNDLE_INTENT, kept="between keys (declarations)",
+    bundle=BUNDLE_INTENT, kept="key roles: planning / ragged (declarations)",
 )
 
 # Each schema key's PARENT (scidb.store.schema_tree_store, the one owner;

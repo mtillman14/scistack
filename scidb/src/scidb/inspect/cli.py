@@ -617,7 +617,7 @@ def _cmd_inventory(insp: Inspector, args) -> None:
     def _split(text):
         return None if text is None else [k.strip() for k in text.split(",") if k.strip()]
 
-    inv = insp.inventory(_split(args.keys), _split(args.within))
+    inv = insp.inventory(_split(args.keys), _split(args.planning))
     missing_only = not args.all
     collapse = not args.expand
     if args.csv:
@@ -1745,14 +1745,15 @@ def _add_commands(
         "--keys",
         default=None,
         help="Comma-separated schema keys to cross (default: every schema key "
-        "not in --within).",
+        "not in --planning).",
     )
     p.add_argument(
-        "--within",
+        "--planning",
         default=None,
-        help="Comma-separated schema keys to run the inventory within: one "
-        "stratum per existing combination of their values (e.g. a study arm), "
-        "never crossed. Each stratum crosses only the values found in it.",
+        help="Comma-separated planning keys: the inventory runs separately for "
+        "each existing combination of their values (e.g. a study arm), never "
+        "crossed. Each group crosses only the values found in it. Default: "
+        "the declared planning keys (Schema Keys dialog).",
     )
     p.add_argument(
         "--all",

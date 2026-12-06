@@ -109,6 +109,13 @@ the caller's key list is stale, so reopen it (the GUI reopens itself).
 - **Location trees** (picker, coverage, inventory): built from the VARIABLE's own
   populated keys in flat order, so a person-level variable never shows `category`.
 
+## Appending a key to data that exists
+
+Old records leave the new key blank. Where the new key is named by some of a
+variable's records, the old ones are **not recorded** at it (`—`): still
+processed and expected where they sit, and planned exactly as if the key had
+been declared in place ([planning-keys.md](planning-keys.md)).
+
 ## Not in the plan (backlog)
 
 - A key with two parents (`parent_of` stays single-valued).

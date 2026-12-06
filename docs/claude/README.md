@@ -95,6 +95,7 @@ Rules:
 - [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md`
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`
+- [Planning keys, ragged keys and "not recorded"](planning-keys.md) — `planning-keys.md`
 - [Schema keys: order, contiguity and gaps](schema-hierarchy-contiguity.md) — `schema-hierarchy-contiguity.md`
 - [SciStack Project Setup Guide](scistack-gui-project-setup-guide.md) — `scistack-gui-project-setup-guide.md`
 - [SciStack-GUI: per-handle manual-edge coverage clears "disconnected" wiring](scistack-gui-disconnected-wiring-reconnect.md) — `scistack-gui-disconnected-wiring-reconnect.md`

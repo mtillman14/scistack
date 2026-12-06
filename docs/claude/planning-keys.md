@@ -1,0 +1,141 @@
+# Planning keys, ragged keys and "not recorded"
+
+*Written 2026-12-06. Plan: `.claude/plan-planning-keys-ragged-unrecorded.md`.
+Rules as data: `docs/claude/planning-keys-cases.json` (read by
+`scidb/tests/test_planning_keys_cases.py`). Scenario tests:
+`scidb/tests/test_unrecorded_key.py`.*
+
+Formerly "between keys" (and the inventory's "Within"): the same setting,
+renamed because "between" is a statistics word and the setting has nothing to
+do with statistics.
+
+## The one idea
+
+Each schema key has a **role** that decides which data is **expected**:
+
+| Role | Meaning (the words every surface shows: `key_roles.MEANINGS`) |
+|---|---|
+| **crossed** (default) | every value is expected under every combination of the other crossed keys |
+| **planning** | each combination of these keys has its own expected values |
+| **ragged** | only the values found under each condition are expected (e.g. trial counts) |
+
+And a record that leaves a key blank, while other records of the same
+variable name it, sits at the value **not recorded** (shown `—`). It is
+processed like any other value.
+
+## What reads the roles, and what does not
+
+**Only planned locations read them**: the data view's `present/expected`
+footer, each step's verdict (✅ / ✕ N missing), and the inventory's default
+grouping. **Runs, plots and Stat Studio never read them.** Declaring
+`subject, task` planning keys does not change how a step pools subjects, how
+a plot groups by task, or how Stat Studio classifies a factor as within- or
+between-subject (Stat Studio derives that from the data itself).
+
+"Not recorded" is different: it changes **runs** too, because before it
+existed such records were never processed at all.
+
+## The rule (exact)
+
+`scidb.provenance.status.planned_locations(db, keys, variables=)`:
+
+1. **Planning groups.** Each existing combination of the planning keys'
+   values. With no planning key, the whole dataset is one group.
+2. **Crossed keys.** Inside a group, the product of each crossed key's
+   values found in that group (blank cells contribute no value).
+3. **Ragged keys.** Under each crossed combination (a *condition*), only the
+   combinations of the ragged keys found there. A condition with none is ONE
+   location that **leaves the ragged keys out**: "all trials", shown
+   `(all)`.
+4. **Not recorded is found, never expected.** Every location of the step's
+   variables' records with a not-recorded key is added as it is, never
+   crossed with other values.
+
+Two spellings, never confused:
+
+| In a location dict | Means | Shown |
+|---|---|---|
+| key holds `None` | not recorded (the record leaves this key blank) | `—` |
+| key left out | every value (a ragged key's empty condition) | `(all)` |
+
+Everything is decided by **key sets, not key positions**: a key appended
+after `trial` with `extend_schema_keys` (`knee_height`) plans exactly as if
+it had been declared before `trial` (`TestKeyAddedLater`).
+
+## "Not recorded" (`scidb.store.unrecorded`)
+
+For one variable V and one key k:
+
+| V's records | What it means | Effect |
+|---|---|---|
+| k blank in **every** record | V does not have k (a task-level result) | unchanged: the coarse-input rule drops the column and V's value is reused for every k below it (`coarse-level-inputs.md`) |
+| k blank in **some** records | those records do not name k | they sit at k = `None`: iterated, matched, saved blank, planned where found |
+
+The run (all in `scidb/run/foreach_prepare.py` and the key-match owner):
+
+- **Values.** A key resolved from the database (`[]`) gets `None` added when
+  an input has it blank in some records (`_add_unrecorded_values`, Step 5b,
+  after stringification so `None` is never spelled).
+- **Matching.** `scifor.keys`: a missing combo value selects exactly the
+  missing cells (`key-match-cases.json` 19-21). A real value still never
+  matches a blank cell.
+- **Existence.** Combinations with a `None` are checked against the input
+  variables' own records (`blank_combinations`), never the whole `_schema`,
+  whose coarse rows of other variables are blank everywhere.
+- **Record index.** `groupby(..., dropna=False)`; a blank cell is `""` in the
+  location tuples, the same `""` a coarse input's missing axis uses
+  (`location_text`, THE spelling, also used by `RecordPool`).
+- **Save.** `_split_metadata` leaves a blank schema-key value out, so the
+  output is stored NULL, never the text "None".
+
+## Worked example: the balance study
+
+Schema `[subject, session, task, eyes, shoes, trial]`, task "single-leg
+balance". Roles: `subject, session, task` planning; `trial` ragged; `eyes`,
+`shoes` crossed.
+
+| Group | Records | Planned |
+|---|---|---|
+| S1 (eyes only) | open: trials 1-3, closed: 1-2 | the 5 recorded trials at shoes `—` |
+| S2 (shoes only) | on: 1-2, off: 1-3 | the 5 recorded trials at eyes `—` |
+| S3 (both) | open-on 1-3, open-off 1-2, closed-on 1-2 | those 7, plus closed-off `(all)` |
+
+S3 closed-off reads ↓ missing input. If that condition was not done, click it
+in the data view and **Exclude here…** with a reason: the exclusion names
+every key but `trial`, so it covers any trial there, and the step reads ✅.
+
+## Warnings (notes on the step and the data view column)
+
+- **A group mixing blank and named values** for one key (P4 has 6 records
+  with no shoes value and 12 with): usually new sessions that added a
+  condition, or the same trials saved twice (a correction; a save with a
+  different key set never replaces a record). Re-save with the key or
+  exclude the old ones. (`unrecorded.mixed_groups`)
+- **Data at an excluded location**: runs skip it; include it again if it
+  belongs in the analysis.
+
+## Owners (NOTE 4)
+
+| Concept | Owner | Consumers |
+|---|---|---|
+| a key's role | `scidb.store.key_roles` (table `_schema_key_role`) | planned locations, inventory default, Schema Keys dialog (`data_view` part `roles`, handler `set_key_roles`), bundle |
+| which keys are blank in some records | `scidb.store.unrecorded.partial_keys` | run value resolution, planned locations, status matching |
+| a not-recorded location's spelling | `unrecorded.location_text` (`""`), `UNRECORDED_TEXT` (`—`) | rid index, `RecordPool`, data view |
+| what a combo value selects | `scifor.keys` | `for_each` (both languages), CSV export |
+| planning groups and crossed values | `inventory.strata_of` | `planned_locations`, inventory |
+| planned locations | `status.planned_locations` | step verdict, data view |
+
+## Limits
+
+- An exclusion cannot name "blank": excluding a `—` cell leaves that key out
+  of the exclusion, so it covers every value of the key at the rest of the
+  location. Exact when the group has no other value for that key (the usual
+  case, and your consistency rule); in a mixed group it also excludes the
+  named values.
+- Not built: re-keying existing records (`—` → a value), a fill value at
+  load time, inserting an unused key between used keys, a per-group "ragged
+  ok" mark. The hidden Expected Locations feature (`expectation.py`,
+  `sharing = per_parent`) holds a ragged-like idea of its own; it stays
+  hidden and must read `key_roles` if it is ever shown again.
+- The MATLAB loop uses the same Python masks, but no MATLAB test passes a
+  missing combo value (cases 19-21 are Python only).

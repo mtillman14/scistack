@@ -112,10 +112,17 @@ class SchemaKeysMixin:
 
         Keys in schema_keys go to "schema", all other keys go to "version".
         """
+        from scidb.store.unrecorded import is_unrecorded
+
         schema = {}
         version = {}
         for key, value in flat_metadata.items():
             if key in self.dataset_schema_keys:
+                if is_unrecorded(value):
+                    # "Not recorded" (scidb.store.unrecorded): the record does
+                    # not name this key. Stored NULL, never the text "None"
+                    # that schema_str(None) would give.
+                    continue
                 # A date or datetime enters the record id as its one spelling,
                 # so a value and its loaded copy are one record.
                 text = datetime_key_text(value)

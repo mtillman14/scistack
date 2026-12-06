@@ -43,7 +43,7 @@ import scifor as _scifor
 from scidb import BaseVariable, NotFoundError, configure_database, for_each
 from scidb.provenance import status as st
 from scidb.store import exclusions as ex
-from scidb.store.between_keys import set_between_keys
+from scidb.store.key_roles import set_key_roles
 from scidb.store.database import clear_current_database
 from scidb.store.schema_keys_change import extend_schema_keys
 from scifor.project import schema_order
@@ -85,13 +85,9 @@ def uk_pair(signal, mean):
 
 
 def _roles(db, planning, ragged=()):
-    """Set the key roles. THE one place the tests name the setting's API, so
-    the rename stage (between keys -> planning keys) edits only this."""
-    set_between_keys(db, list(planning))
-    if ragged:
-        from scidb.store.key_roles import set_key_roles  # not built yet
-
-        set_key_roles(db, planning=list(planning), ragged=list(ragged))
+    """Set the key roles (``scidb.store.key_roles``). THE one place the tests
+    name the setting's API."""
+    set_key_roles(db, planning=list(planning), ragged=list(ragged))
 
 
 def _run(fn=uk_scale, inputs=None, outputs=(UkFilt,), keys=SCHEMA):
@@ -321,6 +317,17 @@ class TestDataAddedLater:
         _show("planned", planned)
         assert len(_at(planned, shoes=None)) == 6 and len(_at(planned, shoes="on")) == 6, planned
         assert len(_rows(UkFilt, subject="P4")) == 12
+        v = st.step_status(p4_db, uk_scale, [UkFilt])
+        print(f"\nnotes: {v.notes}")
+        assert any("have no shoes value" in n and "6 do" in n for n in v.notes), (
+            f"a planning group mixing blank and named shoes is warned about; notes: {v.notes}"
+        )
+
+    def test_a_consistent_group_is_not_warned_about(self, db):
+        """P3 leaves shoes blank in EVERY record of its group: no warning."""
+        _run()
+        v = st.step_status(db, uk_scale, [UkFilt])
+        assert not [n for n in v.notes if "no shoes value" in n], v.notes
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +401,15 @@ class TestBalanceDesign:
         gap = _at(v.outputs[0].locations, subject="S3", eyes="closed", shoes="off")
         assert gap[0].state == st.EXCLUDED, gap
         assert v.word == st.SUCCEEDED, v.status_line()
+
+        # Data then arrives for the excluded condition: runs skip it, and the
+        # status says so instead of staying silent.
+        for t in ("1", "2"):
+            UkRaw.save(np.array([1.0, 2.0]), subject="S3", session="1", task="slb",
+                       eyes="closed", shoes="off", trial=t)
+        v = st.step_status(balance_db, uk_scale, [UkFilt])
+        print(f"\nnotes: {v.notes}")
+        assert any("excluded location(s) hold data" in n for n in v.notes), v.notes
 
 
 # ---------------------------------------------------------------------------

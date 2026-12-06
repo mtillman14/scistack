@@ -104,7 +104,10 @@ def canonicalize_values(key: str, values: list, key_type: "str | None") -> list:
     (first spelling's position kept) when ``numeric``, unchanged otherwise."""
     if key_type != "numeric":
         return list(values)
-    return list(dict.fromkeys(canonical_numeric_value(key, v) for v in values))
+    # None is "not recorded" (scifor.keys), a value of its own, not a number.
+    return list(dict.fromkeys(
+        None if v is None else canonical_numeric_value(key, v) for v in values
+    ))
 
 
 def canonicalize_combos(
@@ -133,7 +136,7 @@ def canonicalize_combos(
         new = dict(combo)
         for key, value in combo.items():
             key_type = key_types.get(key)
-            if key_type == "string":
+            if key_type == "string" or value is None:  # None: not recorded
                 continue
             if key_type == "numeric" or (
                 condense_undeclared and isinstance(value, str) and value.isdigit()

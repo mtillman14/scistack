@@ -3,7 +3,7 @@
 Plan: ``.claude/plan-pipeline-introspection.md``. Doc: ``docs/claude/pipeline-status.md``.
 
 Stage 1  scoped exclusions (``variable=``), the mark presets, for_each honouring them
-Stage 2  between keys and planned locations within strata
+Stage 2  key roles (planning keys; formerly between keys) and planned locations
 Stage 3  ``scidb.provenance.status``: location states and the step verdict, with
          parity against ``check_node_state`` (needs running) and
          ``check_combo_state`` (each state)
@@ -20,7 +20,7 @@ from scidb.provenance import findings as fnd
 from scidb.provenance import status as st
 from scidb.provenance.state import check_combo_state, check_node_state
 from scidb.store import exclusions as ex
-from scidb.store.between_keys import between_keys, set_between, set_between_keys
+from scidb.store.key_roles import key_roles, planning_keys, set_key_role, set_key_roles
 from scifor.project import schema_order
 
 SCHEMA = ["subject", "trial"]
@@ -192,32 +192,45 @@ class TestScopedExclusions:
 
 
 # ---------------------------------------------------------------------------
-# Stage 2: between keys
+# Stage 2: key roles (planning keys)
 # ---------------------------------------------------------------------------
 
 
-class TestBetweenKeys:
+class TestKeyRoles:
     def test_declared_explicitly_and_read_in_schema_order(self, db):
-        assert between_keys(db) == []
-        assert set_between(db, "subject", True) is True
-        assert set_between(db, "subject", True) is False
-        assert between_keys(db) == ["subject"]
-        assert set_between_keys(db, []) == ["subject"]
-        assert between_keys(db) == []
-        with pytest.raises(ValueError):
-            set_between_keys(db, ["subject", "trial"])
+        assert planning_keys(db) == []
+        assert key_roles(db) == {"subject": "crossed", "trial": "crossed"}
+        assert set_key_role(db, "subject", "planning") is True
+        assert set_key_role(db, "subject", "planning") is False
+        assert planning_keys(db) == ["subject"]
+        assert set_key_roles(db) == ["subject"]
+        assert planning_keys(db) == []
+        with pytest.raises(ValueError, match="at least one must be crossed"):
+            set_key_roles(db, planning=["subject", "trial"])
+        with pytest.raises(ValueError, match="one role"):
+            set_key_roles(db, planning=["subject"], ragged=["subject"])
+        with pytest.raises(ValueError, match="not a key role"):
+            set_key_role(db, "trial", "between")
 
-    def test_planned_locations_take_levels_within_each_stratum(self, db):
+    def test_planned_locations_take_levels_within_each_group(self, db):
         PsRaw.save(1.0, subject="S01", trial="t1")
         PsRaw.save(1.0, subject="S01", trial="t2")
         PsRaw.save(1.0, subject="S02", trial="t3")
         crossed = st.planned_locations(db, SCHEMA)
         assert len(crossed) == 6
-        set_between(db, "subject", True)
+        set_key_role(db, "subject", "planning")
         within = st.planned_locations(db, SCHEMA)
         assert sorted((p["subject"], p["trial"]) for p in within) == [
             ("S01", "t1"), ("S01", "t2"), ("S02", "t3"),
         ]
+
+    def test_a_ragged_key_needs_no_planning_key(self, db):
+        """Ragged alone: trials found under each subject, never crossed."""
+        PsRaw.save(1.0, subject="S01", trial="t1")
+        PsRaw.save(1.0, subject="S02", trial="t2")
+        set_key_role(db, "trial", "ragged")
+        got = sorted((p["subject"], p["trial"]) for p in st.planned_locations(db, SCHEMA))
+        assert got == [("S01", "t1"), ("S02", "t2")]
 
     def test_one_call_has_one_planned_location(self, db):
         assert st.planned_locations(db, []) == [{}]

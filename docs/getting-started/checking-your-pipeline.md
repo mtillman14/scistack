@@ -38,15 +38,20 @@ New data never makes a finished step look broken. If new subjects arrive after a
 
 A step's **planned locations** are every combination of the levels of the keys it runs once per. With schema keys `subject, trial` and a step that runs once per trial, two subjects with trials `t1, t2` plan four locations.
 
-That assumes every subject has every trial. When they don't, because each subject has their own trials, or a site has its own subjects, declare that key as a **between key**:
+That assumes every subject has every trial. When they don't, give keys a **role**:
+
+- a **planning** key splits the study into groups that each have their own expected values (each subject, each task, each study arm);
+- a **ragged** key takes only the values found under each condition, so trial counts may differ between conditions.
 
 ```python
-from scidb.store.between_keys import set_between_keys
+from scidb.store.key_roles import set_key_roles
 
-set_between_keys(get_database(), ["subject"])
+set_key_roles(get_database(), planning=["subject"], ragged=["trial"])
 ```
 
-Levels are then combined within each subject: if S01 has `t1, t2` and S02 has `t3`, the step plans three locations, not six. At least one key must stay crossed. In the GUI, between keys are set in the **Schema keys** dialog.
+With `subject` a planning key, levels are combined within each subject: if S01 has `t1, t2` and S02 has `t3`, the step plans three locations, not six. At least one key must stay crossed or ragged. Roles only change what is *expected*; runs, plots and statistics never read them. In the GUI, set them in the **Schema keys** dialog.
+
+A record that leaves a key blank while others name it (one person was never tested with shoes off) is **not recorded** at that key, shown `—`: it is still processed, and it is expected only where it sits. The exact rule is in the repository's `docs/claude/planning-keys.md`.
 
 ## Each location's state
 

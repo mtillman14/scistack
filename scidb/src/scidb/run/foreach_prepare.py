@@ -45,6 +45,7 @@ from scidb.run.selection_axis import selection_axes_of
 from scidb.store.database import database_or_none
 from scidb.store.database import dataset_schema_keys_of
 from scidb.store.schema_values import schema_str
+from scidb.store.unrecorded import location_text
 from scidb.store.schema_values import canonical_discovered_combos, scidb_key_type_errors
 from scifor import ColName
 from scifor import Fixed
@@ -629,7 +630,38 @@ def _resolve_iterables(
             )
     else:
         Log.debug("no database available for schema stringification, skipping")
+    _add_unrecorded_values(metadata_iterables, inputs, needs_resolve, resolved_db or db)
     return metadata_iterables, _discovered_combos, needs_resolve, resolved_db
+
+
+def _add_unrecorded_values(
+    metadata_iterables: dict, inputs: dict, needs_resolve: list, db
+) -> None:
+    """Step 5b: a key resolved from the database (``[]``) that an input leaves
+    blank in SOME of its records also iterates "not recorded" (``None``,
+    ``scidb.store.unrecorded``). Without it those records match no value and
+    never run (diagnosed 2026-12-06, ``test_unrecorded_key.py``). Added after
+    Step 5 so ``None`` is never stringified. Explicit values are never touched.
+    """
+    if not needs_resolve or db is None or not hasattr(db, "dataset_schema_keys"):
+        return
+    from scidb.store.unrecorded import partial_keys
+
+    keys = [k for k in needs_resolve if k in set(db.dataset_schema_keys)]
+    if not keys:
+        return
+    partial = partial_keys(db, _step_variables(inputs, None), keys)
+    added = sorted({k for ks in partial.values() for k in ks})
+    for key in added:
+        values = metadata_iterables.get(key)
+        if isinstance(values, list) and None not in values:
+            values.append(None)
+    if added:
+        # Changes what is iterated, once per run: INFO.
+        Log.info(
+            f"[unrecorded] added 'not recorded' to {added}: blank in some records of "
+            f"{ {v: ks for v, ks in partial.items()} }"
+        )
 
 
 def _existing_combos(
@@ -666,11 +698,30 @@ def _existing_combos(
 
             existing = filter_db.distinct_schema_combinations(filter_keys)
             existing_set = set(existing)
+            # Combinations with a "not recorded" key (None): checked against
+            # the INPUT variables' own records, never the whole _schema, whose
+            # coarse rows of other variables are blank everywhere
+            # (scidb.store.unrecorded.blank_combinations).
+            if any(None in metadata_iterables[k] for k in filter_keys):
+                from scidb.store.unrecorded import blank_combinations
+
+                blank = blank_combinations(
+                    filter_db, _step_variables(inputs, None), filter_keys
+                )
+                existing_set |= blank
+                Log.debug(
+                    f"[unrecorded] {len(blank)} existing combination(s) with a "
+                    f"not-recorded key over {filter_keys}"
+                )
 
             filtered = [
                 dict(zip(keys, combo, strict=False))
                 for combo in raw_combos
-                if tuple(schema_str(combo[i]) for i in schema_indices) in existing_set
+                if tuple(
+                    None if combo[i] is None else schema_str(combo[i])
+                    for i in schema_indices
+                )
+                in existing_set
             ]
             removed = len(raw_combos) - len(filtered)
             if removed > 0:
@@ -1122,6 +1173,14 @@ class _RidIndex:
         return True
 
 
+def _location_cell(value) -> str:
+    """A loaded key cell as a rid-index position: ``""`` when blank (not
+    recorded, or a key the input lacks), the schema spelling otherwise."""
+    from scidb.store.unrecorded import is_unrecorded
+
+    return "" if is_unrecorded(value) else schema_str(value)
+
+
 def _build_rid_index(
     loaded_inputs: dict, tracked_params: list, colsel_params: list, _lookup_keys: list
 ) -> _RidIndex:
@@ -1186,11 +1245,14 @@ def _build_rid_index(
         # produce N duplicate combos. We preserve insertion order via
         # dict.fromkeys.
         if schema_cols_in_df:
-            for combo_vals, group in df.groupby(schema_cols_in_df, sort=False):
+            # dropna=False: a record that leaves a populated key blank ("not
+            # recorded", scidb.store.unrecorded) is a location of its own, spelled
+            # "" there; pandas' default would drop it and it would never run.
+            for combo_vals, group in df.groupby(schema_cols_in_df, sort=False, dropna=False):
                 raw_key = combo_vals if isinstance(combo_vals, tuple) else (combo_vals,)
                 # Expand to ALL _lookup_keys, filling missing cols with ""
                 col_val = {
-                    sk: ("" if v is None else schema_str(v))
+                    sk: _location_cell(v)
                     for sk, v in zip(schema_cols_in_df, raw_key, strict=False)
                 }
                 key = tuple(col_val.get(sk, "") for sk in _lookup_keys)
@@ -1228,10 +1290,10 @@ def _build_rid_index(
         ]
         present: set = set()
         if schema_cols_in_df:
-            for combo_vals, _group in df.groupby(schema_cols_in_df, sort=False):
+            for combo_vals, _group in df.groupby(schema_cols_in_df, sort=False, dropna=False):
                 raw_key = combo_vals if isinstance(combo_vals, tuple) else (combo_vals,)
                 col_val = {
-                    sk: ("" if v is None else schema_str(v))
+                    sk: _location_cell(v)
                     for sk, v in zip(schema_cols_in_df, raw_key, strict=False)
                 }
                 present.add(tuple(col_val.get(sk, "") for sk in _lookup_keys))
@@ -1731,7 +1793,7 @@ def _expand_full_iteration(
     full_combos: list = []
     _pruned_colsel = 0
     for combo in base_combos:
-        schema_vals = tuple(str(combo.get(k, "")) for k in _lookup_keys)
+        schema_vals = tuple(location_text(combo.get(k)) for k in _lookup_keys)
 
         # Prune Cartesian combos that no ColumnSelection input has data for.
         # (Plain DataFrame inputs prune via the rid-validity check below;

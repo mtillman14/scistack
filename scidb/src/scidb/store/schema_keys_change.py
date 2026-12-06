@@ -359,22 +359,23 @@ def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None
                 "INSERT INTO _schema_key_type (key, key_type, declared_at, source) VALUES (?, NULL, ?, ?)",
                 [old, now, source],
             )
-    if duck.table_exists("_schema_key_between"):
-        # Between keys (scidb.store.between_keys) are keyed by name too.
+    if duck.table_exists("_schema_key_role"):
+        # Key roles (scidb.store.key_roles) are keyed by name too: a renamed
+        # key keeps its role, a renamed or deleted old name goes back to crossed.
         for old in list(renames) + list(deleted):
             row = duck.fetchone(
-                "SELECT is_between FROM _schema_key_between WHERE key = ? "
+                "SELECT role FROM _schema_key_role WHERE key = ? "
                 "ORDER BY declared_at DESC LIMIT 1", [old]
             )
-            if row is None or not row[0]:
+            if row is None or row[0] in (None, "crossed"):
                 continue
             if old in renames:
                 duck.execute(
-                    "INSERT INTO _schema_key_between (key, is_between, declared_at, source) VALUES (?, TRUE, ?, ?)",
-                    [renames[old], now, source],
+                    "INSERT INTO _schema_key_role (key, role, declared_at, source) VALUES (?, ?, ?, ?)",
+                    [renames[old], row[0], now, source],
                 )
             duck.execute(
-                "INSERT INTO _schema_key_between (key, is_between, declared_at, source) VALUES (?, FALSE, ?, ?)",
+                "INSERT INTO _schema_key_role (key, role, declared_at, source) VALUES (?, 'crossed', ?, ?)",
                 [old, now, source],
             )
     if duck.table_exists("_schema_key_expectation"):

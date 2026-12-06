@@ -7,9 +7,10 @@ data view and the Activity Bar tree. Companion doc:
 
 **Planned locations** of a step's output (the denominator, no guessing): the
 Cartesian product of the levels of the step's iteration keys, where a key's
-levels are every value it has in ``_schema``, taken separately within each
-stratum of the between keys (``scidb.store.between_keys``,
-``scidb.provenance.inventory.strata_of``). Never derived from the output's
+levels are every value it has in ``_schema``, taken by each key's role
+(``scidb.store.key_roles``: planning groups, crossed, ragged) with
+not-recorded locations found, never expected (:func:`planned_locations`,
+docs/claude/planning-keys.md). Never derived from the output's
 own records (Resolved 5): the keys come from the step's iteration level
 (``scidb.run.schema_level.resolve_schema_level``, the owner ``for_each``
 uses), the levels live from ``_schema`` on every call. Exclusions that govern
@@ -351,52 +352,124 @@ class StepVerdict:
 
 
 def planned_locations(
-    db: "DatabaseManager", keys: list[str], *, max_planned: int = MAX_PLANNED
-) -> list[dict[str, str]]:
-    """The planned locations at *keys* (schema order), live from ``_schema``,
-    the between keys among *keys* taken as strata. ``[{}]`` for no keys (one
-    call over the whole dataset). Raises ``ValueError`` above *max_planned*.
+    db: "DatabaseManager",
+    keys: list[str],
+    *,
+    variables: "list[str] | None" = None,
+    max_planned: int = MAX_PLANNED,
+) -> list[dict[str, Any]]:
+    """The planned locations at *keys* (schema order), live from ``_schema``.
+    THE rule (docs/claude/planning-keys.md), by key ROLE
+    (``scidb.store.key_roles``):
+
+    1. **Planning groups:** each existing combination of the planning keys
+       among *keys* (one group, the whole dataset, when there are none).
+    2. **Crossed keys:** inside a group, the product of each crossed key's
+       values found in that group.
+    3. **Ragged keys:** under each crossed combination (a condition), only
+       the combinations of the ragged keys found there. A condition with none
+       is ONE location that leaves the ragged keys out ("all trials"). An
+       absent key means every value; ``None`` means not recorded.
+    4. **Not recorded is found, never expected:** every location of
+       *variables*' records with a not-recorded key
+       (``scidb.store.unrecorded.blank_combinations``) is added as is, never
+       crossed. ``variables=None``: every variable.
+
+    Decided by key sets, not positions. ``[{}]`` for no keys (one call over
+    the whole dataset). Raises ``ValueError`` above *max_planned*.
     """
     from scidb.provenance.inventory import strata_of
-    from scidb.store.between_keys import between_keys
+    from scidb.store.key_roles import PLANNING, RAGGED, key_roles
+    from scidb.store.unrecorded import blank_combinations
 
     order = list(db.dataset_schema_keys)
     keys = [k for k in order if k in set(keys)]
     if not keys:
         return [{}]
-    between = [k for k in between_keys(db) if k in keys]
-    cross = [k for k in keys if k not in between]
+    roles = key_roles(db)
+    planning = [k for k in keys if roles.get(k) == PLANNING]
+    ragged = [k for k in keys if roles.get(k) == RAGGED]
+    crossed = [k for k in keys if k not in planning and k not in ragged]
     levels = {k: [str(v) for v in db.distinct_schema_values(k)] for k in keys}
-    if between and cross:
-        strata = [(s.values, s.levels) for s in strata_of(db, between, cross, levels)]
-    elif between:
-        # Every key is between: the existing combinations themselves.
+
+    # 1-2: the groups and each one's crossed values.
+    if planning and crossed:
+        strata = [(s.values, s.levels) for s in strata_of(db, planning, crossed, levels)]
+    elif planning:
         strata = [
-            (dict(zip(between, (str(v) for v in combo))), {})
-            for combo in db.distinct_schema_combinations(between)
+            (dict(zip(planning, (str(v) for v in combo))), {})
+            for combo in db.distinct_schema_combinations(planning)
         ]
     else:
-        strata = [({}, levels)]
-    size = sum(math.prod(len(lv.get(k, [])) for k in cross) for _v, lv in strata)
+        strata = [({}, {k: levels[k] for k in crossed})]
+
+    # 3: the ragged combinations found under each (group, condition).
+    ragged_at: dict[tuple, list[tuple]] = {}
+    if ragged:
+        head = planning + crossed
+        rank = {k: {v: i for i, v in enumerate(levels[k])} for k in ragged}
+        for combo in db.distinct_schema_combinations(head + ragged):
+            combo = tuple(str(v) for v in combo)
+            ragged_at.setdefault(combo[: len(head)], []).append(combo[len(head):])
+        for found in ragged_at.values():
+            found.sort(key=lambda t: tuple(rank[k].get(v, 0) for k, v in zip(ragged, t)))
+
+    size = sum(math.prod(len(lv.get(k, [])) for k in crossed) for _v, lv in strata)
+    if ragged:
+        size += sum(len(v) for v in ragged_at.values())
     if size > max_planned:
         raise ValueError(
             f"{size:,} planned locations at {keys} (above {max_planned:,}); "
-            f"declare a between key or iterate fewer keys"
+            f"declare a planning or ragged key, or iterate fewer keys"
         )
-    out: list[dict[str, str]] = []
+
+    out: list[dict[str, Any]] = []
+    seen: set[tuple] = set()
+
+    def _add(loc: dict) -> None:
+        mark = _loc_key(loc, keys)
+        if mark not in seen:
+            seen.add(mark)
+            out.append({k: loc[k] for k in keys if k in loc})
+
+    n_all_rows = 0
     for values, lv in strata:
-        for combo in itertools.product(*(lv.get(k, []) for k in cross)):
-            loc = {**values, **dict(zip(cross, combo))}
-            out.append({k: loc[k] for k in keys})
+        for combo in itertools.product(*(lv.get(k, []) for k in crossed)):
+            loc = {**values, **dict(zip(crossed, combo))}
+            if not ragged:
+                _add(loc)
+                continue
+            found = ragged_at.get(tuple(loc[k] for k in planning + crossed), [])
+            if not found:
+                n_all_rows += 1
+                _add(loc)  # the ragged keys left out: every value
+            for r in found:
+                _add({**loc, **dict(zip(ragged, r))})
+
+    # 4: not recorded, found where a record actually sits.
+    blank = sorted(
+        blank_combinations(db, variables, keys),
+        key=lambda t: tuple((v is None, v or "") for v in t),
+    )
+    n_before = len(out)
+    for combo in blank:
+        _add(dict(zip(keys, combo)))
     Log.debug(
-        f"[status] planned_locations({keys}): between={between} strata={len(strata)} "
-        f"-> {len(out)} location(s)"
+        f"[status] planned_locations({keys}): planning={planning} crossed={crossed} "
+        f"ragged={ragged} groups={len(strata)} all-rows={n_all_rows} "
+        f"not-recorded={len(out) - n_before} -> {len(out)} location(s)"
     )
     return out
 
 
+#: Stands for a key a planned location leaves out (a ragged key's "all"
+#: row) in comparison tuples, so it is never confused with ``None`` (not
+#: recorded). No record ever carries it.
+_ALL = object()
+
+
 def _loc_key(loc: dict, keys: list[str]) -> tuple:
-    return tuple(loc.get(k) for k in keys)
+    return tuple(loc.get(k, _ALL) for k in keys)
 
 
 # ---------------------------------------------------------------------------
@@ -599,11 +672,15 @@ def _records_by_location(db, variable: str) -> dict[str, dict]:
     return out
 
 
-def _project(loc: dict, keys: list[str]) -> tuple | None:
-    """A record's location at *keys*, or None when it lacks one of them."""
-    if any(loc.get(k) is None for k in keys):
+def _project(loc: dict, keys: list[str], partial: "set[str] | frozenset" = frozenset()) -> tuple | None:
+    """A record's location at *keys* (``None`` at a not-recorded key), or
+    None when it lacks a key that is not *partial* for its variable (a
+    coarser record; ``scidb.store.unrecorded``)."""
+    if any(loc.get(k) is None and k not in partial for k in keys):
         return None
-    return tuple(loc[k] for k in keys)
+    if all(loc.get(k) is None for k in keys):
+        return None
+    return tuple(loc.get(k) for k in keys)
 
 
 class _InputPresence:
@@ -677,7 +754,7 @@ def variable_status(
 
     t0 = time.perf_counter()
     try:
-        planned = planned_locations(db, keys)
+        planned = planned_locations(db, keys, variables=[variable, *step.inputs])
     except ValueError as e:
         vs.resolved = False
         vs.notes.append(str(e))
@@ -685,6 +762,13 @@ def variable_status(
         return vs
     if location_filter is not None:
         planned = [p for p in planned if location_filter.matches(p)]
+    from scidb.store.key_roles import planning_keys as _planning_keys
+    from scidb.store.unrecorded import mixed_groups
+
+    vs.notes.extend(
+        mixed_groups(db, [variable, *step.inputs], keys,
+                     [k for k in _planning_keys(db) if k in keys])
+    )
     _tick("planned", t0)
 
     t0 = time.perf_counter()
@@ -710,9 +794,12 @@ def variable_status(
         n_before = len(mine)
         mine = {r: loc for r, loc in mine.items() if r in keep}
         Log.debug(f"[status] {variable}: variant {variant} keeps {len(mine)} of {n_before} record(s)")
+    from scidb.store.unrecorded import partial_keys
+
+    partial = set(partial_keys(db, [variable], keys).get(variable, ()))
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in mine.items():
-        proj = _project(loc, keys)
+        proj = _project(loc, keys, partial)
         if proj is not None:
             at_loc.setdefault(proj, []).append(rid)
     _tick("present", t0)
@@ -737,10 +824,13 @@ def variable_status(
 
     t0 = time.perf_counter()
     last_run = _as_naive_utc(step.last_run_utc)
+    excluded_with_data: list[dict] = []
     for loc, excl in zip(planned, exclusions):
         key = _loc_key(loc, keys)
         rids = at_loc.get(key, [])
         if excl is not None:
+            if rids or any(p.newest_save(loc)[0] for p in presences.values()):
+                excluded_with_data.append(loc)
             vs.locations.append(LocationStatus(
                 location=loc, state=EXCLUDED, record_ids=rids,
                 detail=excl.describe(variable), exclusion=excl.to_dict(variable),
@@ -818,6 +908,13 @@ def variable_status(
                     else f"no {variable} here"
                 ),
             ))
+    if excluded_with_data:
+        first = ", ".join(f"{k}={v}" for k, v in excluded_with_data[0].items() if v is not None)
+        vs.notes.append(
+            f"{len(excluded_with_data)} excluded location(s) hold data (e.g. {first}); "
+            f"runs skip them. Include them again if the data belongs in the analysis."
+        )
+        Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
     _tick("states", t0)
     return vs
 
@@ -1037,10 +1134,13 @@ def _raw_status(db, name: str) -> VariableStatus:
     if not records:
         vs.resolved = False
         return vs
-    planned = planned_locations(db, keys)
+    from scidb.store.unrecorded import partial_keys
+
+    planned = planned_locations(db, keys, variables=[name])
+    partial = set(partial_keys(db, [name], keys).get(name, ()))
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in records.items():
-        proj = _project(loc, keys)
+        proj = _project(loc, keys, partial)
         if proj is not None:
             at_loc.setdefault(proj, []).append(rid)
     for loc, excl in zip(planned, governing_exclusions(planned, schema_keys, db, variables=[name])):

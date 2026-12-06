@@ -37,7 +37,11 @@ there is no per-Variable mode.
    the same rule `for_each` applies when it iterates a subset of keys.
 5. **Missing.** Neither of the above.
 
-## Within keys
+## Planning keys (formerly Within)
+
+> **Renamed 2026-12-06:** `within=` is now `planning=` (CLI `--planning`), the
+> same setting as the declared planning keys ([planning-keys.md](planning-keys.md)),
+> which are the default. Below, "Within" reads "planning".
 
 Plan: `.claude/plan-inventory-within.md`. Each schema key has one role:
 

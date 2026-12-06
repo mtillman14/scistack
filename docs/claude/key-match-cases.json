@@ -11,7 +11,11 @@
     "Decided 2026-11-02 (plan stage 2): MATLAB's rule in both languages.",
     "  numeric column (int/float/bool): compare numbers, text values parsed",
     "  text column: exact text; numbers spelled as MATLAB string() does",
-    "  missing cells match nothing",
+    "  missing cells match no real value",
+    "Decided 2026-12-06 (plan-planning-keys-ragged-unrecorded, stage 2): a",
+    "  missing combo value (null) selects exactly the missing cells: 'not",
+    "  recorded' is a value of its own. Python only here: the MATLAB loop uses",
+    "  the same Python masks, but a MATLAB test cannot pass a missing k=value.",
     "",
     "column.class: int | float | text | bool | categorical (both languages),",
     "object_mixed (pandas object column of mixed Python values; python only).",
@@ -37,6 +41,9 @@
     {"id": 15, "name": "text_is_case_sensitive", "column": {"class": "text", "values": ["a", "b"]}, "value": "A", "expect": []},
     {"id": 16, "name": "categorical_by_text", "column": {"class": "categorical", "values": ["L", "R"]}, "value": "R", "expect": [1]},
     {"id": 17, "name": "text_by_fraction", "column": {"class": "text", "values": ["1.5", "2"]}, "value": 1.5, "expect": [0], "today": "python: no rows"},
-    {"id": 18, "name": "object_mixed_spells_cells", "applies_to": ["python"], "column": {"class": "object_mixed", "values": [1, "1", "01"]}, "value": 1, "expect": [0, 1], "today": "python: [0]"}
+    {"id": 18, "name": "object_mixed_spells_cells", "applies_to": ["python"], "column": {"class": "object_mixed", "values": [1, "1", "01"]}, "value": 1, "expect": [0, 1], "today": "python: [0]"},
+    {"id": 19, "name": "text_missing_selects_missing", "applies_to": ["python"], "column": {"class": "text", "values": ["a", null, "b", null]}, "value": null, "expect": [1, 3], "today": "no rows"},
+    {"id": 20, "name": "float_missing_selects_missing", "applies_to": ["python"], "column": {"class": "float", "values": [1, null, 2]}, "value": null, "expect": [1], "today": "no rows"},
+    {"id": 21, "name": "int_column_has_no_missing", "applies_to": ["python"], "column": {"class": "int", "values": [1, 2]}, "value": null, "expect": []}
   ]
 }

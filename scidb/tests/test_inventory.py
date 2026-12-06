@@ -325,7 +325,7 @@ class TestCli:
 
 
 # ---------------------------------------------------------------------------
-# Within keys (.claude/plan-inventory-within.md)
+# Planning keys (.claude/plan-inventory-within.md; renamed planning keys 2026-12-06)
 # ---------------------------------------------------------------------------
 
 ARM_SCHEMA = ["group", "subject", "session", "minute"]
@@ -384,7 +384,7 @@ def arm_db(tmp_path):
 
 class TestWithin:
     def test_without_within_the_arms_cross_into_false_gaps(self, arm_db):
-        # Why Within exists: crossing group reports CBrace subjects missing
+        # Why Planning exists: crossing group reports CBrace subjects missing
         # in Traditional, and Traditional subjects missing at FIT.
         inv = schema_inventory(arm_db)
         s = by_values(inv)
@@ -394,8 +394,8 @@ class TestWithin:
         assert inv.counts == {PRESENT: 19, MISSING: 29, EXCLUDED: 0}
 
     def test_within_group_reports_only_the_real_gap(self, arm_db):
-        inv = schema_inventory(arm_db, within=["group"])
-        assert inv.within == ["group"]
+        inv = schema_inventory(arm_db, planning=["group"])
+        assert inv.planning == ["group"]
         assert inv.keys == ["subject", "session", "minute"]
         assert inv.columns == ARM_SCHEMA
         assert inv.product_size == 8 + 12
@@ -404,7 +404,7 @@ class TestWithin:
         assert rows == [("CBrace", "C02", "FIT", "2")]
 
     def test_per_stratum_values_and_counts(self, arm_db):
-        inv = schema_inventory(arm_db, within=["group"])
+        inv = schema_inventory(arm_db, planning=["group"])
         # Strata in the group key's global order; values keep the global order.
         assert [s.values for s in inv.strata] == [
             {"group": "CBrace"}, {"group": "Traditional"},
@@ -425,28 +425,28 @@ class TestWithin:
         assert inv.levels["group"] == ["CBrace", "Traditional"]
 
     def test_rows_are_grouped_by_stratum(self, arm_db):
-        inv = schema_inventory(arm_db, within=["group"])
+        inv = schema_inventory(arm_db, planning=["group"])
         groups = [r[0] for r in inv.rows]
         assert groups == ["CBrace"] * 12 + ["Traditional"] * 8
         assert inv.rows[0][:4] == ("CBrace", "C01", "BL", "1")
 
     def test_keys_none_with_within_crosses_every_other_key(self, arm_db):
         explicit = schema_inventory(
-            arm_db, ["subject", "session", "minute"], within=["group"]
+            arm_db, ["subject", "session", "minute"], planning=["group"]
         )
-        default = schema_inventory(arm_db, within=["group"])
+        default = schema_inventory(arm_db, planning=["group"])
         assert default.keys == explicit.keys
         assert default.rows == explicit.rows
 
     def test_within_with_fewer_cross_keys(self, arm_db):
-        inv = schema_inventory(arm_db, ["session"], within=["group"])
+        inv = schema_inventory(arm_db, ["session"], planning=["group"])
         assert inv.columns == ["group", "session"]
         assert inv.product_size == 3 + 2
         assert inv.counts[MISSING] == 0
 
     def test_no_within_has_no_strata(self, arm_db):
         inv = schema_inventory(arm_db, ["subject"])
-        assert inv.within == []
+        assert inv.planning == []
         assert inv.strata == []
         assert inv.columns == ["subject"]
 
@@ -460,8 +460,8 @@ class TestWithinNonAdjacent:
         database.close()
 
     def test_same_statuses_and_columns_in_schema_order(self, arm_db, db2):
-        a = schema_inventory(arm_db, within=["group"])
-        b = schema_inventory(db2, within=["group"])
+        a = schema_inventory(arm_db, planning=["group"])
+        b = schema_inventory(db2, planning=["group"])
         assert b.columns == ARM_SCHEMA_NONADJACENT
         assert by_values(a) == by_values(b)
         columns, rows = inventory_table(b, missing_only=True)
@@ -473,25 +473,25 @@ class TestWithinNonAdjacent:
     def test_row_null_at_the_within_key_adds_nothing(self, db2):
         # X99 exists only at subject level: group is NULL, so no stratum.
         ArmSubject.save(1.0, subject="X99")
-        inv = schema_inventory(db2, within=["group"])
+        inv = schema_inventory(db2, planning=["group"])
         assert all("X99" not in s.levels["subject"] for s in inv.strata)
         assert inv.product_size == 20
         assert inv.counts == {PRESENT: 19, MISSING: 1, EXCLUDED: 0}
-        # Without Within it is a subject like any other.
+        # Without Planning it is a subject like any other.
         assert "X99" in schema_inventory(db2).levels["subject"]
 
 
 class TestWithinExclusions:
     def test_group_exclusion_marks_the_whole_stratum(self, arm_db):
         exclude_schema("arm dropped", db=arm_db, group="CBrace")
-        inv = schema_inventory(arm_db, within=["group"])
+        inv = schema_inventory(arm_db, planning=["group"])
         cb, trad = inv.strata
         assert cb.counts == {PRESENT: 0, MISSING: 0, EXCLUDED: 12}
         assert trad.counts == {PRESENT: 8, MISSING: 0, EXCLUDED: 0}
 
     def test_subject_exclusion_marks_only_that_subject(self, arm_db):
         exclude_schema("withdrew", db=arm_db, subject="C02")
-        inv = schema_inventory(arm_db, within=["group"])
+        inv = schema_inventory(arm_db, planning=["group"])
         s = by_values(inv)
         assert s[at(group="CBrace", subject="C02", session="FIT", minute="2")] == EXCLUDED
         assert s[at(group="CBrace", subject="C01", session="FIT", minute="2")] == PRESENT
@@ -502,30 +502,30 @@ class TestWithinExclusions:
 
 class TestWithinValidation:
     def test_key_both_cross_and_within(self, arm_db):
-        with pytest.raises(ValueError, match="both Cross and Within"):
-            schema_inventory(arm_db, ["group", "subject"], within=["group"])
+        with pytest.raises(ValueError, match="both Cross and Planning"):
+            schema_inventory(arm_db, ["group", "subject"], planning=["group"])
 
     def test_unknown_within_key(self, arm_db):
-        with pytest.raises(ValueError, match="Unknown Within schema key"):
-            schema_inventory(arm_db, within=["arm"])
+        with pytest.raises(ValueError, match="Unknown Planning schema key"):
+            schema_inventory(arm_db, planning=["arm"])
 
     def test_no_cross_key_left(self, arm_db):
         with pytest.raises(ValueError, match="at least one must be crossed"):
-            schema_inventory(arm_db, within=ARM_SCHEMA)
+            schema_inventory(arm_db, planning=ARM_SCHEMA)
 
     def test_size_guard_sums_the_strata(self, arm_db):
         # The largest stratum (12) fits; the sum (20) does not.
         with pytest.raises(ValueError, match="20 combinations") as err:
-            schema_inventory(arm_db, within=["group"], max_combinations=15)
+            schema_inventory(arm_db, planning=["group"], max_combinations=15)
         assert "group=CBrace: 12" in str(err.value)
         assert schema_inventory(
-            arm_db, within=["group"], max_combinations=20
+            arm_db, planning=["group"], max_combinations=20
         ).product_size == 20
 
 
 class TestWithinTableAndCsv:
     def test_csv_includes_the_within_column(self, arm_db, tmp_path):
-        inv = schema_inventory(arm_db, within=["group"])
+        inv = schema_inventory(arm_db, planning=["group"])
         out = tmp_path / "arms.csv"
         assert write_inventory_csv(inv, out, missing_only=False, collapse=False) == 20
         with out.open(newline="", encoding="utf-8") as fh:
@@ -534,8 +534,8 @@ class TestWithinTableAndCsv:
         assert ["CBrace", "C02", "FIT", "2", MISSING] in got
 
     def test_to_dict_has_within_and_strata(self, arm_db):
-        d = schema_inventory(arm_db, within=["group"]).to_dict()
-        assert d["within"] == ["group"]
+        d = schema_inventory(arm_db, planning=["group"]).to_dict()
+        assert d["planning"] == ["group"]
         assert d["columns"] == ARM_SCHEMA
         assert d["rows"] == [["CBrace", "C02", "FIT", "2"]]
         assert d["strata"] == [
@@ -548,7 +548,7 @@ class TestWithinTableAndCsv:
 
     def test_to_dict_without_within(self, db):
         d = schema_inventory(db).to_dict()
-        assert d["within"] == []
+        assert d["planning"] == []
         assert d["strata"] == []
 
 
@@ -564,11 +564,11 @@ class TestWithinCli:
     def test_within_json(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--within", "group", "--json"])
+        rc = main(["--db", str(db_path), "inventory", "--planning", "group", "--json"])
         out = capsys.readouterr().out
         assert rc == 0, out
         payload = json.loads(out)
-        assert payload["within"] == ["group"]
+        assert payload["planning"] == ["group"]
         assert payload["keys"] == ["subject", "session", "minute"]
         assert payload["rows"] == [["CBrace", "C02", "FIT", "2"]]
         assert len(payload["strata"]) == 2
@@ -576,19 +576,19 @@ class TestWithinCli:
     def test_human_render_has_one_line_per_stratum(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--within", "group"])
+        rc = main(["--db", str(db_path), "inventory", "--planning", "group"])
         out = capsys.readouterr().out
         assert rc == 0, out
-        assert "within group (2 strata): 19 present, 1 missing, 0 excluded" in out
+        assert "for each group (2 groups): 19 present, 1 missing, 0 excluded" in out
         assert "group=CBrace: 12 combination(s): 11 present, 1 missing, 0 excluded" in out
         assert "group=Traditional: 8 combination(s): 8 present, 0 missing, 0 excluded" in out
 
     def test_cross_and_within_overlap_is_an_error(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--keys", "group,subject", "--within", "group"])
+        rc = main(["--db", str(db_path), "inventory", "--keys", "group,subject", "--planning", "group"])
         assert rc == 1
-        assert "both Cross and Within" in capsys.readouterr().err
+        assert "both Cross and Planning" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +631,7 @@ def gap_db(tmp_path):
 
 class TestCollapse:
     def test_missing_session_and_subject_collapse(self, gap_db):
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         columns, rows = inventory_table(inv, missing_only=True)
         assert columns == ARM_SCHEMA
         assert rows == [
@@ -641,17 +641,17 @@ class TestCollapse:
         ]
 
     def test_counts_stay_per_combination(self, gap_db):
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         assert inv.counts == {PRESENT: 17, MISSING: 9, EXCLUDED: 0}
         assert len(inventory_table(inv, missing_only=True, collapse=False)[1]) == 9
 
     def test_expand_is_one_row_per_combination(self, gap_db):
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         _, rows = inventory_table(inv, missing_only=False, collapse=False)
         assert rows == inv.rows
 
     def test_all_view_collapses_every_uniform_status(self, gap_db):
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         _, rows = inventory_table(inv, missing_only=False)
         assert rows == [
             ("CBrace", "C01", ALL, ALL, PRESENT),
@@ -660,13 +660,13 @@ class TestCollapse:
             ("CBrace", "C02", "POST", "1", PRESENT),
             ("CBrace", "C02", "POST", "2", MISSING),
             ("CBrace", "C03", ALL, ALL, MISSING),
-            # A whole stratum: every Cross column collapses, Within stays.
+            # A whole stratum: every Cross column collapses, Planning stays.
             ("Traditional", ALL, ALL, ALL, PRESENT),
         ]
 
     def test_all_is_per_stratum(self, gap_db):
         # Traditional's (all) covers BL and POST only; CBrace's covers FIT too.
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         cb, trad = inv.strata
         assert trad.levels["session"] == ["BL", "POST"]
         assert cb.levels["session"] == ["BL", "FIT", "POST"]
@@ -683,16 +683,16 @@ class TestCollapse:
         assert len(rows) < len(expanded) == inv.counts[MISSING]
 
     def test_a_single_level_key_shows_its_value(self, gap_db):
-        # Within subject × session, C02/POST has only minute 1: the
+        # Planning subject × session, C02/POST has only minute 1: the
         # collapsed row says "1", not "(all)"; C01/BL has 1 and 2.
-        inv = schema_inventory(gap_db, ["minute"], within=["subject", "session"])
+        inv = schema_inventory(gap_db, ["minute"], planning=["subject", "session"])
         _, rows = inventory_table(inv, missing_only=False)
         assert ("C02", "POST", "1", PRESENT) in rows
         assert ("C01", "BL", ALL, PRESENT) in rows
 
     def test_excluded_row_blocks_a_missing_collapse(self, gap_db):
         exclude_schema("bad", db=gap_db, subject="C02", session="FIT", minute="1")
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         _, rows = inventory_table(inv, missing_only=True)
         assert ("CBrace", "C02", "FIT", "2") in rows
         assert ("CBrace", "C02", "FIT", ALL) not in rows
@@ -701,7 +701,7 @@ class TestCollapse:
 
     def test_excluded_subject_collapses_as_excluded(self, gap_db):
         exclude_schema("withdrew", db=gap_db, subject="C03")
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         _, rows = inventory_table(inv, missing_only=False)
         assert ("CBrace", "C03", ALL, ALL, EXCLUDED) in rows
         assert all(r[1] != "C03" for r in inventory_table(inv, missing_only=True)[1])
@@ -710,7 +710,7 @@ class TestCollapse:
         database = configure_database(tmp_path / "gaps2.duckdb", ARM_SCHEMA_NONADJACENT)
         populate_gaps()
         try:
-            inv = schema_inventory(database, within=["group"])
+            inv = schema_inventory(database, planning=["group"])
             columns, rows = inventory_table(inv, missing_only=True)
         finally:
             database.close()
@@ -722,7 +722,7 @@ class TestCollapse:
         ]
 
     def test_csv_and_to_dict_follow_the_flag(self, gap_db, tmp_path):
-        inv = schema_inventory(gap_db, within=["group"])
+        inv = schema_inventory(gap_db, planning=["group"])
         out = tmp_path / "c.csv"
         assert write_inventory_csv(inv, out, missing_only=True) == 3
         assert write_inventory_csv(inv, out, missing_only=True, collapse=False) == 9
@@ -747,7 +747,7 @@ class TestCollapseCli:
     def test_collapsed_by_default(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--within", "group", "--json"])
+        rc = main(["--db", str(db_path), "inventory", "--planning", "group", "--json"])
         payload = json.loads(capsys.readouterr().out)
         assert rc == 0
         assert payload["rows"] == [
@@ -759,7 +759,7 @@ class TestCollapseCli:
     def test_expand(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--within", "group", "--expand", "--json"])
+        rc = main(["--db", str(db_path), "inventory", "--planning", "group", "--expand", "--json"])
         payload = json.loads(capsys.readouterr().out)
         assert rc == 0
         assert payload["collapse"] is False
@@ -768,7 +768,7 @@ class TestCollapseCli:
     def test_human_table_shows_the_marker(self, db_path, capsys):
         from scidb.inspect.cli import main
 
-        rc = main(["--db", str(db_path), "inventory", "--within", "group"])
+        rc = main(["--db", str(db_path), "inventory", "--planning", "group"])
         out = capsys.readouterr().out
         assert rc == 0, out
         assert ALL in out

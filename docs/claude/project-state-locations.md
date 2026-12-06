@@ -40,7 +40,7 @@ should happen, and "fact" means what actually ran (`intent-and-fact.md`).
 | **Variant choices** | `_variant_pin`, `_variant_tombstone`, `_trash` | `scidb/store/tables.py` |
 | **Saved plots and presets** | `_saved_plot`, `_plot_preset` | `scistackplotdb/saved.py`, `presets.py` |
 | **Saved stats and presets** | `_stats_spec`, `_stats_preset` | `scistackstatsdb/saved.py` |
-| **Schema** | `_schema`, `_schema_key_type`, `_schema_key_parent`, `_schema_key_between`, `_schema_key_expectation`, `_expectation_mark`, `__scidb_schema_overrides` | `scidb/store/tables.py` |
+| **Schema** | `_schema`, `_schema_key_type`, `_schema_key_parent`, `_schema_key_role`, `_schema_key_expectation`, `_expectation_mark`, `__scidb_schema_overrides` | `scidb/store/tables.py` |
 | **Run history (fact)** | `_record`, `_record_save`, `_constant`, `_invocation*`, `_function_source`, `_function_rename`, `_run*` | `scidb/store/tables.py`; see `database-model.md` |
 | **Derived data** | one table per variable type, plus `_variables`, `_variable_groups`, `_registered_types` | `scidb` |
 

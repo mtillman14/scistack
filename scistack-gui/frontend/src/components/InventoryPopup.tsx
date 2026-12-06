@@ -9,7 +9,7 @@
  * CSV export always writes every row.
  *
  * Each key has one role: Cross (every value expected at every combination),
- * Within (the inventory runs separately per combination of these keys'
+ * Planning (the inventory runs separately per combination of these keys'
  * values, e.g. a study arm), or Off (projected out).
  *
  * Each row has Exclude… (Include… on an excluded row). The backend turns the
@@ -25,11 +25,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { callBackend, isVSCodeMode } from '../api'
 import * as modalStyles from './modalStyles'
 
-type Role = 'cross' | 'within' | 'off'
+type Role = 'cross' | 'planning' | 'off'
 
 const ROLES: { role: Role; label: string; title: string }[] = [
   { role: 'cross', label: 'Cross', title: 'Every value is expected at every combination' },
-  { role: 'within', label: 'Within', title: 'Run the inventory separately for each value (e.g. a study arm); never crossed' },
+  { role: 'planning', label: 'Planning', title: 'Run the inventory separately for each value (e.g. a study arm); never crossed' },
   { role: 'off', label: 'Off', title: 'Projected out' },
 ]
 
@@ -43,7 +43,7 @@ interface StratumSummary {
 
 interface InventoryResult {
   keys: string[]
-  within: string[]
+  planning: string[]
   strata: StratumSummary[]
   levels: Record<string, string[]>
   columns: string[]
@@ -160,14 +160,14 @@ export default function InventoryPopup({
   const queryId = useRef(0)
 
   const keys = schemaKeys.filter(k => roles[k] === 'cross')
-  const within = schemaKeys.filter(k => roles[k] === 'within')
+  const planning = schemaKeys.filter(k => roles[k] === 'planning')
 
   const run = useCallback(() => {
     if (keys.length === 0) return
     const id = ++queryId.current
     setLoading(true)
     setError('')
-    callBackend('schema_inventory', { keys, within, missing_only: missingOnly, collapse })
+    callBackend('schema_inventory', { keys, planning, missing_only: missingOnly, collapse })
       .then(d => {
         if (id === queryId.current) setResult(d as InventoryResult)
       })
@@ -179,9 +179,9 @@ export default function InventoryPopup({
       .finally(() => {
         if (id === queryId.current) setLoading(false)
       })
-    // keys/within are derived from roles; joining keeps the dependency stable.
+    // keys/planning are derived from roles; joining keeps the dependency stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys.join('\u0000'), within.join('\u0000'), missingOnly, collapse])
+  }, [keys.join('\u0000'), planning.join('\u0000'), missingOnly, collapse])
 
   useEffect(() => { run() }, [run])
 
@@ -205,7 +205,7 @@ export default function InventoryPopup({
     try {
       const r = await callBackend('export_schema_inventory', {
         keys,
-        within,
+        planning,
         missing_only: missingOnly,
         collapse,
         out_path: path,
@@ -261,7 +261,7 @@ export default function InventoryPopup({
         </div>
         <div style={styles.note}>
           Every combination of the Cross keys' values, against the rows the
-          database holds. A deeper row counts for the keys you choose. Within
+          database holds. A deeper row counts for the keys you choose. Planning
           keys (e.g. a study arm) run the inventory separately for each of
           their values, crossing only the values found there.
         </div>
@@ -335,7 +335,7 @@ export default function InventoryPopup({
               {result.product_size.toLocaleString()} combination(s):{' '}
               <Tally counts={result.counts} />
             </div>
-            {result.within.length > 0 && result.strata.map(s => (
+            {result.planning.length > 0 && result.strata.map(s => (
               <div key={Object.values(s.values).join('\u0000')} style={styles.stratum}>
                 {Object.entries(s.values).map(([k, v]) => `${k}=${v}`).join(', ')}:{' '}
                 {s.product_size.toLocaleString()} combination(s):{' '}

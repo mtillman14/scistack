@@ -237,21 +237,6 @@
       "title": "BarOptions",
       "type": "object"
     },
-    "BetweenKeysUpdate": {
-      "properties": {
-        "keys": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "keys"
-      ],
-      "title": "BetweenKeysUpdate",
-      "type": "object"
-    },
     "BinMode": {
       "description": "How a histogram's bins are chosen (``scistackplot.reduce.bins`` owns the rule).",
       "enum": [
@@ -2032,7 +2017,7 @@
         "out_path": {
           "type": "string"
         },
-        "within": {
+        "planning": {
           "anyOf": [
             {
               "items": {
@@ -2882,7 +2867,7 @@
           "default": true,
           "type": "boolean"
         },
-        "within": {
+        "planning": {
           "anyOf": [
             {
               "items": {
@@ -3022,6 +3007,26 @@
         "key"
       ],
       "title": "KeyExpectationUpdate",
+      "type": "object"
+    },
+    "KeyRolesUpdate": {
+      "properties": {
+        "planning": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ragged": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "KeyRolesUpdate",
       "type": "object"
     },
     "LevelGroupWire": {
@@ -7502,9 +7507,6 @@
     "schema_key_type_impact": {
       "$ref": "#/$defs/SchemaKeyTypeQuery"
     },
-    "set_between_keys": {
-      "$ref": "#/$defs/BetweenKeysUpdate"
-    },
     "set_distribute": {
       "$ref": "#/$defs/DistributeOption"
     },
@@ -7513,6 +7515,9 @@
     },
     "set_key_expectation": {
       "$ref": "#/$defs/KeyExpectationUpdate"
+    },
+    "set_key_roles": {
+      "$ref": "#/$defs/KeyRolesUpdate"
     },
     "set_note": {
       "$ref": "#/$defs/NoteUpdate"
@@ -7805,10 +7810,10 @@
     "schema_inventory",
     "schema_key_proposal",
     "schema_key_type_impact",
-    "set_between_keys",
     "set_distribute",
     "set_entities_file",
     "set_key_expectation",
+    "set_key_roles",
     "set_note",
     "set_output_folder",
     "set_output_ports",

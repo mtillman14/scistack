@@ -259,7 +259,7 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
         {dropped.length > 0 && (
           <div style={styles.note}>Removed: {dropped.join(', ')}</div>
         )}
-        {!nodeId && !loading && <BetweenKeys />}
+        {!nodeId && !loading && <KeyRoles />}
         {error && <div style={styles.error}>{error}</div>}
         <div style={styles.footer}>
           <button type="button" style={styles.button} onClick={onClose} disabled={busy}>Cancel</button>
@@ -277,35 +277,45 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
   )
 }
 
+type KeyRole = 'crossed' | 'planning' | 'ragged'
+const ROLE_ORDER: KeyRole[] = ['crossed', 'planning', 'ragged']
+const ROLE_LABEL: Record<KeyRole, string> = { crossed: 'Crossed', planning: 'Planning', ragged: 'Ragged' }
+
 /**
- * Between keys (GitHub #28): a key whose levels are taken within each
- * stratum of the between keys when planned locations are built (a study
- * arm, a site). Declared explicitly, never worked out from the data; an
- * undeclared key is crossed. scidb owns the setting
- * (`scidb.store.between_keys`); a tick saves it at once.
+ * Key roles (docs/claude/planning-keys.md): how each schema key takes part
+ * in the EXPECTED locations (the data view's present/expected, a step's
+ * verdict). Crossed (default), planning (each combination of these keys has
+ * its own expected values: a subject, a task, a study arm) or ragged (only
+ * the values found under each condition: trial counts). Runs, plots and
+ * Stat Studio never read it. scidb owns the setting (`scidb.store.key_roles`)
+ * and every word of the meanings; a change saves at once.
  */
-function BetweenKeys() {
+function KeyRoles() {
   const [keys, setKeys] = useState<string[]>([])
-  const [between, setBetween] = useState<string[]>([])
+  const [roles, setRoles] = useState<Record<string, KeyRole>>({})
+  const [meanings, setMeanings] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    callBackend('data_view', { part: 'between' })
+    callBackend('data_view', { part: 'roles' })
       .then(r => {
-        const d = r as { between: string[]; schema_keys: string[] }
+        const d = r as { roles: Record<string, KeyRole>; meanings: Record<string, string>; schema_keys: string[] }
         setKeys(d.schema_keys)
-        setBetween(d.between)
+        setRoles(d.roles)
+        setMeanings(d.meanings)
       })
       .catch(err => setError((err as Error).message))
   }, [])
 
-  const toggle = async (key: string) => {
-    const next = between.includes(key) ? between.filter(k => k !== key) : [...between, key]
+  const change = async (key: string, role: KeyRole) => {
+    const next = { ...roles, [key]: role }
+    const planning = keys.filter(k => next[k] === 'planning')
+    const ragged = keys.filter(k => next[k] === 'ragged')
     try {
-      const r = await callBackend('set_between_keys', { keys: next }) as { between: string[] }
-      setBetween(r.between)
+      const r = await callBackend('set_key_roles', { planning, ragged }) as { roles: Record<string, KeyRole> }
+      setRoles(r.roles)
       setError(null)
-      console.info('[SchemaKeys] between keys now', r.between)
+      console.info('[SchemaKeys] key roles now', r.roles)
     } catch (err) {
       setError((err as Error).message)
     }
@@ -314,15 +324,24 @@ function BetweenKeys() {
   if (keys.length === 0) return null
   return (
     <div style={{ marginTop: 10 }}>
-      <div style={styles.heading}>Between keys</div>
+      <div style={styles.heading}>Key roles (expected data)</div>
       <div style={styles.note}>
-        Tick a key that splits the study into groups (an arm, a site). Other keys' levels are then
-        expected only within each group, so a subject of one arm is never missing at another arm's
-        sessions. An unticked key is crossed with every other.
+        How each key decides which data is expected. Only the expected counts read this; runs,
+        plots and statistics do not.
       </div>
+      {ROLE_ORDER.map(role => (
+        <div key={role} style={styles.note}><b>{ROLE_LABEL[role]}</b>: {meanings[role] ?? ''}</div>
+      ))}
       {keys.map(k => (
         <label key={k} style={{ ...styles.mono, display: 'inline-flex', gap: 4, marginRight: 12 }}>
-          <input type="checkbox" checked={between.includes(k)} onChange={() => void toggle(k)} /> {k}
+          {k}
+          <select
+            value={roles[k] ?? 'crossed'}
+            onChange={e => void change(k, e.target.value as KeyRole)}
+            title={meanings[roles[k] ?? 'crossed']}
+          >
+            {ROLE_ORDER.map(role => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}
+          </select>
         </label>
       ))}
       {error && <div style={styles.error}>{error}</div>}

@@ -53,13 +53,13 @@ class _Constituent:
     _index: dict = field(default_factory=dict)  # frozenset(keys) -> {values: rids}
 
     def rids_at(self, combo: Mapping[str, Any]) -> list[str]:
-        effective = {k: schema_str(v) for k, v in combo.items() if k in self.keys}
+        effective = {k: _key_cell(v) for k, v in combo.items() if k in self.keys}
         effective.update({k: v for k, v in self.pinned.items() if k in self.keys})
         used = tuple(k for k in self.keys if k in effective)
         index = self._index.get(used)
         if index is None:
             index = {}
-            cols = [self.frame[k].map(schema_str) for k in used]
+            cols = [self.frame[k].map(_key_cell) for k in used]
             for i, rid in enumerate(self.frame[RECORD_ID_COLUMN]):
                 if rid is None:
                     continue
@@ -68,6 +68,15 @@ class _Constituent:
             self._index[used] = {k: list(dict.fromkeys(v)) for k, v in index.items()}
             index = self._index[used]
         return index.get(tuple(effective[k] for k in used), [])
+
+
+def _key_cell(value: Any) -> str:
+    """One spelling for a combo value and a frame cell: "" when not recorded
+    (``scidb.store.unrecorded``; a frame's NaN and a combo's None agree),
+    the schema spelling otherwise."""
+    from scidb.store.unrecorded import is_unrecorded
+
+    return "" if is_unrecorded(value) else schema_str(value)
 
 
 class MergeLineage:

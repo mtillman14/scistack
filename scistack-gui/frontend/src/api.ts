@@ -311,7 +311,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     include_schema_combo:   { path: '/api/inventory/include', method: 'POST', body: true },
     data_view:              { path: '/api/data-view', method: 'POST', body: true },
     cleanup_outdated:       { path: '/api/data-view/cleanup-outdated', method: 'POST', body: true },
-    set_between_keys:       { path: '/api/schema/between', method: 'POST', body: true },
+    set_key_roles:          { path: '/api/schema/roles', method: 'POST', body: true },
     variable_expectation:   { path: '/api/expectation', method: 'POST', body: true },
     expectation_badges:     { path: '/api/expectation/badges', method: 'POST', body: true },
     expectation_coverage:   { path: '/api/expectation/coverage', method: 'POST', body: true },

@@ -69,10 +69,10 @@ def _get_variables_list() -> list:
 
 
 class InventoryRequest(BaseModel):
-    #: Schema keys to cross; None = every schema key not in ``within``.
+    #: Schema keys to cross; None = every schema key not in ``planning``.
     keys: list[str] | None = None
-    #: Schema keys to run the inventory within (one stratum per combination).
-    within: list[str] | None = None
+    #: Planning keys: the inventory runs separately for each combination.
+    planning: list[str] | None = None
     missing_only: bool = True
     #: Fold uniform blocks into one row with "(all)" (scidb.provenance.inventory).
     collapse: bool = True
@@ -81,7 +81,7 @@ class InventoryRequest(BaseModel):
 
 class ExportInventory(BaseModel):
     keys: list[str] | None = None
-    within: list[str] | None = None
+    planning: list[str] | None = None
     missing_only: bool = True
     #: Fold uniform blocks into one row with "(all)" (scidb.provenance.inventory).
     collapse: bool = True
@@ -95,13 +95,13 @@ def _schema_inventory(db, req: InventoryRequest) -> dict:
     """
     from scidb.provenance.inventory import schema_inventory
 
-    inv = schema_inventory(db, req.keys, req.within)
+    inv = schema_inventory(db, req.keys, req.planning)
     out = inv.to_dict(
         missing_only=req.missing_only, limit=max(0, req.limit), collapse=req.collapse
     )
     logger.info(
-        "[schema] schema_inventory keys=%s within=%s strata=%d missing_only=%s collapse=%s -> %d/%d row(s) sent%s",
-        out["keys"], out["within"], len(out["strata"]), req.missing_only, req.collapse, len(out["rows"]), out["total_rows"],
+        "[schema] schema_inventory keys=%s planning=%s strata=%d missing_only=%s collapse=%s -> %d/%d row(s) sent%s",
+        out["keys"], out["planning"], len(out["strata"]), req.missing_only, req.collapse, len(out["rows"]), out["total_rows"],
         " (truncated)" if out["truncated"] else "",
     )
     return out
@@ -114,7 +114,7 @@ def _export_schema_inventory(db, req: ExportInventory) -> dict:
     out = Path(req.out_path).expanduser()
     if not out.is_absolute():
         raise ValueError(f"export path must be absolute, got {req.out_path!r}")
-    inv = schema_inventory(db, req.keys, req.within)
+    inv = schema_inventory(db, req.keys, req.planning)
     n = write_inventory_csv(
         inv, out, missing_only=req.missing_only, collapse=req.collapse
     )
@@ -189,7 +189,7 @@ def _include_schema_combo(db, req: InventoryRowChange) -> dict:
 
 
 class DataViewQuery(BaseModel):
-    # "view" | "step" | "outdated" | "cleanup_plan" | "between"
+    # "view" | "step" | "outdated" | "cleanup_plan" | "roles" | "cell"
     # (services/step_status_service.data_view).
     part: str
     variables: list[str] | None = None
@@ -226,15 +226,17 @@ def _cleanup_outdated(db, req: CleanupOutdatedRequest) -> dict:
     return cleanup_outdated(db, req.targets, req.reason)
 
 
-class BetweenKeysUpdate(BaseModel):
-    #: Exactly the keys that are between (every other key is crossed).
-    keys: list[str]
+class KeyRolesUpdate(BaseModel):
+    #: Exactly the planning keys and the ragged keys; every other key is
+    #: crossed (scidb.store.key_roles).
+    planning: list[str] = []
+    ragged: list[str] = []
 
 
-def _set_between_keys(db, req: BetweenKeysUpdate) -> dict:
-    from scistack_gui.services.step_status_service import set_between_keys
+def _set_key_roles(db, req: KeyRolesUpdate) -> dict:
+    from scistack_gui.services.step_status_service import set_key_roles
 
-    return set_between_keys(db, req.keys)
+    return set_key_roles(db, req.planning, req.ragged)
 
 
 class SchemaKeyTypeQuery(BaseModel):
@@ -382,7 +384,7 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     # The data view and step verdicts (GitHub #28): one read endpoint with parts.
     Handler("data_view", "/data-view", DataViewQuery, _data_view, http_errors=_BAD_REQUEST, undoable=False),
     Handler("cleanup_outdated", "/data-view/cleanup-outdated", CleanupOutdatedRequest, _cleanup_outdated, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=True, undo_label="clean up outdated"),
-    Handler("set_between_keys", "/schema/between", BetweenKeysUpdate, _set_between_keys, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
+    Handler("set_key_roles", "/schema/roles", KeyRolesUpdate, _set_key_roles, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
     Handler("variable_expectation", "/expectation", ExpectationQuery, _variable_expectation, http_errors=_EXPECTATION_ERRORS, undoable=False),
     Handler("expectation_badges", "/expectation/badges", BadgeQuery, _expectation_badges, http_errors=_BAD_REQUEST, undoable=False),
     Handler("expectation_coverage", "/expectation/coverage", CoverageQuery, _expectation_coverage, http_errors=_BAD_REQUEST, undoable=False),

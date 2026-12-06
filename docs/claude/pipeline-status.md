@@ -29,11 +29,13 @@ here sits on top of it.
 
 ## Vocabulary (one owner each)
 
-**Planned locations** of a step's output (`status.planned_locations`): the
-product of the levels of the step's iteration keys, each key's levels every
-value it has in `_schema`, taken separately within each stratum of the
-**between keys** (`scidb.store.between_keys`, declared explicitly in the
-Schema Keys dialog; strata by `inventory.strata_of`). The keys come from the
+**Planned locations** of a step's output (`status.planned_locations`): built
+from the step's iteration keys by each key's **role** (`scidb.store.key_roles`,
+declared explicitly in the Schema Keys dialog): planning groups, crossed
+values found in each group, ragged values found under each condition, plus
+the not-recorded (`—`) locations that exist. The exact rule is
+[planning-keys.md](planning-keys.md) (formerly "between keys"; strata by
+`inventory.strata_of`). The keys come from the
 step's iteration level (`run.schema_level.resolve_schema_level`: stated >
 recorded > inputs). Never from the output's own records. Read live on every
 call; nothing is cached (Stage 0 decided: measure first, the `[timing]
@@ -158,8 +160,8 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
   connected" is prepended in the same chip. The graph also carries
   `exclusions` for the tree.
 - One read handler `data_view` with parts `view` / `step` / `cell` /
-  `outdated` / `cleanup_plan` / `between`; writes: `cleanup_outdated`,
-  `set_between_keys`, and `exclude_schema_combo` / `include_schema_combo`
+  `outdated` / `cleanup_plan` / `roles`; writes: `cleanup_outdated`,
+  `set_key_roles`, and `exclude_schema_combo` / `include_schema_combo`
   with an optional `variable`.
 - Hidden, not deleted: `SHOW_LEGACY_DATA_ENTRIES` (Inventory, Coverage, View
   Schema Locations) in `DataView/openDataView.ts`; `SHOW_EXPECTED_LOCATIONS`

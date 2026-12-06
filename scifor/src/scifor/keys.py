@@ -17,7 +17,13 @@ The rule is MATLAB's, adopted for both languages on 2026-11-02 (plan
   MATLAB's ``string()`` does (``1`` -> ``"1"``, ``1.5`` -> ``"1.5"``,
   ``True`` -> ``"true"``), so ``"01"`` never matches ``1`` — zero padding is
   part of the value;
-* a missing cell (None / NaN) matches nothing;
+* a missing cell (None / NaN) matches no real value;
+* a **missing combo value** (None / NaN) selects exactly the missing cells:
+  "not recorded" is a value of its own (2026-12-06, plan
+  .claude/plan-planning-keys-ragged-unrecorded.md; docs/claude/planning-keys.md).
+  A record that leaves a key blank, while other records of the same variable
+  name it, sits at ``key=None``. Before this a blank cell matched nothing, so
+  such records were silently never processed;
 * any other column (datetimes, ...) compares by plain equality.
 """
 
@@ -71,13 +77,21 @@ def key_number(value: Any) -> float:
 
 
 def numeric_mask(numbers: np.ndarray, value: Any) -> np.ndarray:
-    """Rows of a numeric key column (float64, NaN = missing) equal to *value*."""
-    return np.asarray(numbers, dtype="float64") == key_number(value)
+    """Rows of a numeric key column (float64, NaN = missing) equal to *value*;
+    a missing *value* selects the missing rows."""
+    numbers = np.asarray(numbers, dtype="float64")
+    if _is_missing(value):
+        return np.isnan(numbers)
+    return numbers == key_number(value)
 
 
 def text_mask(texts: np.ndarray, value: Any) -> np.ndarray:
-    """Rows of a text key column (object array of str / None) equal to *value*."""
-    return np.asarray(texts, dtype=object) == key_text(value)
+    """Rows of a text key column (object array of str / None) equal to *value*;
+    a missing *value* selects the missing rows."""
+    texts = np.asarray(texts, dtype=object)
+    if _is_missing(value):
+        return np.array([_is_missing(v) for v in texts], dtype=bool)
+    return texts == key_text(value)
 
 
 def column_kind(series) -> str:
@@ -105,7 +119,8 @@ def series_mask(series, value: Any) -> np.ndarray:
     import pandas as pd
 
     if _is_missing(value):
-        return np.zeros(len(series), dtype=bool)
+        # "Not recorded" is a value: it selects the blank cells (rule above).
+        return series.isna().to_numpy(dtype=bool)
     kind = column_kind(series)
     if kind == "numeric":
         try:

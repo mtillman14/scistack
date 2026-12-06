@@ -219,11 +219,12 @@ SUPPORTED_MODULES: tuple[str, ...] = (
     "scidb.store.variant_delete",
     "scidb.store.trash",
     # Step verdicts and the data view (GitHub #28): status owns a step's
-    # verdict, data_view the variables x locations grid, between_keys the
-    # declared between keys, try_step the dry run of one step.
+    # verdict, data_view the variables x locations grid, key_roles the
+    # declared planning / ragged keys, try_step the dry run of one step.
     "scidb.provenance.status",
     "scidb.provenance.data_view",
-    "scidb.store.between_keys",
+    "scidb.store.key_roles",
+    "scidb.store.unrecorded",
     "scidb.run.try_step",
     "scidb.store.versioned_store",
     "scidb.provenance.wirings",

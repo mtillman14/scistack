@@ -1111,10 +1111,10 @@ def render_inventory(inv, missing_only: bool, collapse: bool = True) -> str:
     def tally(c):
         return f"{c[PRESENT]} present, {c[MISSING]} missing, {c[EXCLUDED]} excluded"
 
-    if inv.within:
+    if inv.planning:
         head = (
-            f"{inv.product_size} combination(s) of {', '.join(inv.keys)} within "
-            f"{', '.join(inv.within)} ({len(inv.strata)} strata): {tally(inv.counts)}"
+            f"{inv.product_size} combination(s) of {', '.join(inv.keys)} for each "
+            f"{', '.join(inv.planning)} ({len(inv.strata)} groups): {tally(inv.counts)}"
         )
         head += "".join(
             f"\n  {s.label()}: {s.product_size} combination(s): {tally(s.counts)}"

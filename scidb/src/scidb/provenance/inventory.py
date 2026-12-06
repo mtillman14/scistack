@@ -17,13 +17,13 @@ value it has anywhere in ``_schema`` (``DatabaseManager.distinct_schema_values``
 which also applies the declared ``[schema_keys]`` level order), so a subject
 that exists only at subject level shows every deeper combination as missing.
 
-**Within keys.** Each chosen key is either *crossed* (``keys``) or *within*
-(``within``). The inventory runs separately for every combination of the
-Within keys' values that exists in ``_schema`` (a *stratum*); inside a
+**Planning keys** (``scidb.store.key_roles``; formerly "Within"). Each chosen
+key is either *crossed* (``keys``) or *planning* (``planning``). The inventory runs separately for every combination of the
+Planning keys' values that exists in ``_schema`` (a *stratum*); inside a
 stratum the universe is the product of each Cross key's values **found in
-that stratum's rows**. So in a two-arm study, ``within=["group"]`` stops a
+that stratum's rows**. So in a two-arm study, ``planning=["group"]`` stops a
 CBrace subject from being reported missing at Traditional-only sessions. A
-row NULL at a Within key belongs to no stratum. Limitation: a value only
+row NULL at a Planning key belongs to no stratum. Limitation: a value only
 counts as expected in a stratum if something in that stratum has it.
 
 **Collapsed blocks.** A view collapses by default: when every combination
@@ -77,7 +77,7 @@ def _zero_counts() -> dict[str, int]:
 
 @dataclass
 class StratumSummary:
-    """One combination of the Within keys' values and its own inventory.
+    """One combination of the Planning keys' values and its own inventory.
 
     ``levels`` holds each Cross key's values seen in this stratum, in the
     global (declared) order.
@@ -103,26 +103,26 @@ class StratumSummary:
 class SchemaInventory:
     """Every combination of the chosen keys, each with its status.
 
-    ``keys`` are the Cross keys and ``within`` the Within keys (both in schema
-    order). ``columns`` — every Cross and Within key, in schema order — is the
+    ``keys`` are the Cross keys and ``planning`` the Planning keys (both in schema
+    order). ``columns`` — every Cross and Planning key, in schema order — is the
     one owner of column order. ``rows`` holds one tuple per combination: the
     values in ``columns`` order (as stored — always strings) followed by the
     status. Rows are grouped by stratum, then in product order of the
     declared level order.
 
     ``levels`` is each column's global value list. ``strata`` is empty when
-    there are no Within keys; ``product_size`` and ``counts`` are totals over
+    there are no Planning keys; ``product_size`` and ``counts`` are totals over
     all strata.
 
     ``row_blocks`` is how ``rows`` is laid out: consecutive runs of
     ``product_size`` rows, one per block, in order. It equals ``strata`` with
-    Within keys and is one stratum (no values, global levels) without them.
+    Planning keys and is one stratum (no values, global levels) without them.
     :func:`_collapse_rows` reads it.
     """
 
     keys: list[str]
     levels: dict[str, list[str]]
-    within: list[str] = field(default_factory=list)
+    planning: list[str] = field(default_factory=list)
     columns: list[str] = field(default_factory=list)
     strata: list[StratumSummary] = field(default_factory=list)
     rows: list[tuple] = field(default_factory=list)
@@ -147,7 +147,7 @@ class SchemaInventory:
             rows = rows[:limit]
         return {
             "keys": list(self.keys),
-            "within": list(self.within),
+            "planning": list(self.planning),
             "levels": {k: list(v) for k, v in self.levels.items()},
             "columns": columns,
             "rows": [list(r) for r in rows],
@@ -165,7 +165,7 @@ class SchemaInventory:
 def schema_inventory(
     db: DatabaseManager,
     keys: list[str] | None = None,
-    within: list[str] | None = None,
+    planning: list[str] | None = None,
     *,
     max_combinations: int = MAX_COMBINATIONS,
 ) -> SchemaInventory:
@@ -174,31 +174,31 @@ def schema_inventory(
     Args:
         db: DatabaseManager.
         keys: Schema keys to cross. ``None`` = every schema key not in
-            ``within``. Returned in schema order whatever order they are
+            ``planning``. Returned in schema order whatever order they are
             given in.
-        within: Schema keys to run the inventory within (one stratum per
+        planning: Planning keys: the inventory runs separately for each (one stratum per
             existing combination of their values). ``None``/empty = no strata.
         max_combinations: Refuse (ValueError) when the product (summed over
             strata) would be larger.
 
     Raises:
         ValueError: ``keys`` is empty, names an unknown key, a key is both
-            Cross and Within, no Cross key is left, or the product exceeds
+            Cross and Planning, no Cross key is left, or the product exceeds
             ``max_combinations``.
     """
     from scidb.store.exclusions import exclusion_status
 
     t0 = time.perf_counter()
     schema_keys = list(db.dataset_schema_keys)
-    within_keys = _resolve_within(schema_keys, within)
-    chosen = _resolve_cross(schema_keys, keys, within_keys)
-    columns = [k for k in schema_keys if k in chosen or k in within_keys]
+    planning_keys = _resolve_planning(schema_keys, planning)
+    chosen = _resolve_cross(schema_keys, keys, planning_keys)
+    columns = [k for k in schema_keys if k in chosen or k in planning_keys]
 
     levels = {k: [str(v) for v in db.distinct_schema_values(k)] for k in columns}
     sizes = {k: len(levels[k]) for k in chosen}
 
-    if within_keys:
-        strata = strata_of(db, within_keys, chosen, levels)
+    if planning_keys:
+        strata = strata_of(db, planning_keys, chosen, levels)
     else:
         strata = [StratumSummary(values={}, levels={k: levels[k] for k in chosen})]
     for s in strata:
@@ -206,10 +206,10 @@ def schema_inventory(
     product_size = sum(s.product_size for s in strata)
 
     if product_size > max_combinations:
-        if within_keys:
+        if planning_keys:
             largest = sorted(strata, key=lambda s: -s.product_size)[:3]
             detail = (
-                f"{len(strata)} strata of {within_keys}; largest: "
+                f"{len(strata)} strata of {planning_keys}; largest: "
                 + "; ".join(f"{s.label()}: {s.product_size:,}" for s in largest)
             )
         else:
@@ -218,7 +218,7 @@ def schema_inventory(
             f"Inventory of {chosen} would have {product_size:,} combinations "
             f"({detail}), above the limit of {max_combinations:,}. "
             f"Uncheck a key to cross fewer"
-            + (", or make a key Within." if not within_keys else ".")
+            + (", or make a key Planning." if not planning_keys else ".")
         )
         Log.warn(f"schema_inventory: refused — {msg}")
         raise ValueError(msg)
@@ -226,15 +226,15 @@ def schema_inventory(
     inv = SchemaInventory(
         keys=chosen,
         levels=levels,
-        within=within_keys,
+        planning=planning_keys,
         columns=columns,
-        strata=strata if within_keys else [],
+        strata=strata if planning_keys else [],
         product_size=product_size,
         row_blocks=strata,
     )
     if product_size == 0:
         Log.info(
-            f"schema_inventory: keys={chosen} within={within_keys} "
+            f"schema_inventory: keys={chosen} planning={planning_keys} "
             f"strata={len(inv.strata)} values={sizes} product=0 "
             f"(no _schema values) in {(time.perf_counter() - t0) * 1000:.1f} ms"
         )
@@ -278,7 +278,7 @@ def schema_inventory(
             f"missing={s.counts[MISSING]} excluded={s.counts[EXCLUDED]}"
         )
     Log.info(
-        f"schema_inventory: keys={chosen} within={within_keys} "
+        f"schema_inventory: keys={chosen} planning={planning_keys} "
         f"strata={len(inv.strata)} values={sizes} product={product_size} "
         f"present={inv.counts[PRESENT]} missing={inv.counts[MISSING]} "
         f"excluded={inv.counts[EXCLUDED]} "
@@ -289,42 +289,42 @@ def schema_inventory(
 
 def strata_of(
     db: DatabaseManager,
-    within: list[str],
+    planning: list[str],
     cross: list[str],
     levels: dict[str, list[str]],
 ) -> list[StratumSummary]:
-    """The strata (existing combinations of the Within keys' values) and each
+    """The strata (existing combinations of the Planning keys' values) and each
     one's Cross-key values. The one owner of both, public since GitHub #28:
     planned locations (``scidb.provenance.status``) take a variable's levels
-    within each stratum of the between keys (``scidb.store.between_keys``)
+    within each group of the planning keys (``scidb.store.key_roles``)
     through this, as the inventory does.
 
-    Strata are in product order of the Within keys' global values; a stratum's
-    values for a key keep the global (declared) order. A row NULL at a Within
+    Strata are in product order of the Planning keys' global values; a stratum's
+    values for a key keep the global (declared) order. A row NULL at a Planning
     key or at the Cross key belongs to no stratum (``distinct_schema_combinations``
     skips NULLs).
     """
     existing = {
         tuple(str(v) for v in combo)
-        for combo in db.distinct_schema_combinations(within)
+        for combo in db.distinct_schema_combinations(planning)
     }
     keys_in_stratum: dict[tuple, dict[str, set[str]]] = {
         combo: {k: set() for k in cross} for combo in existing
     }
-    n = len(within)
+    n = len(planning)
     for key in cross:
-        for combo in db.distinct_schema_combinations([*within, key]):
+        for combo in db.distinct_schema_combinations([*planning, key]):
             combo = tuple(str(v) for v in combo)
             keys_in_stratum[combo[:n]][key].add(combo[n])
 
     strata = []
-    for combo in itertools.product(*(levels[k] for k in within)):
+    for combo in itertools.product(*(levels[k] for k in planning)):
         if combo not in existing:
             continue
         seen = keys_in_stratum[combo]
         strata.append(
             StratumSummary(
-                values=dict(zip(within, combo)),
+                values=dict(zip(planning, combo)),
                 levels={k: [v for v in levels[k] if v in seen[k]] for k in cross},
             )
         )
@@ -338,7 +338,7 @@ def inventory_table(
 
     ``missing_only``: only ``missing`` rows, key columns only (no status —
     every row would say the same thing). Otherwise every row plus a
-    ``status`` column. Key columns are ``inv.columns`` (Cross and Within keys
+    ``status`` column. Key columns are ``inv.columns`` (Cross and Planning keys
     in schema order).
 
     ``collapse``: each block of combinations that share a prefix of the Cross
@@ -361,7 +361,8 @@ def row_keyset(
 
     *columns* and *row* are one view's header and row as
     :func:`inventory_table` (or ``to_dict``) produced them. The ``status``
-    cell is dropped, and so is every *all_marker* cell: a collapsed row
+    cell is dropped, and so is every *all_marker* cell (and every
+    not-recorded ``—`` cell, see below): a collapsed row
     ``subject=C03, session=(all)`` stands for every session of C03, which is
     the wildcard ``{subject: C03}``. Keys not in the view (Off) are absent,
     so they are wildcards too.
@@ -375,10 +376,16 @@ def row_keyset(
             f"row has {len(row)} cell(s) but there are {len(columns)} column(s): "
             f"{columns}"
         )
+    from scidb.store.unrecorded import UNRECORDED_TEXT
+
+    # A not-recorded cell ("—", scidb.store.unrecorded) is dropped too: an
+    # exclusion cannot name "blank", so it leaves the key out (every value of
+    # it at the rest of the row's keys). Fine where the group has no other
+    # value for that key (the usual case); docs/claude/planning-keys.md.
     keys = {
         c: str(v)
         for c, v in zip(columns, row)
-        if c != "status" and str(v) != all_marker
+        if c != "status" and str(v) not in (all_marker, UNRECORDED_TEXT)
     }
     if not keys:
         raise ValueError(
@@ -396,7 +403,7 @@ def _collapse_rows(inv: SchemaInventory) -> list[tuple]:
     of the Cross-key values. Walking prefixes shallow-to-deep in level order,
     the first prefix whose rows all have one status becomes one row: its own
     values, :data:`ALL_LEVELS` in the deeper Cross columns (the value itself
-    for a key with one level in the stratum), the Within values of the
+    for a key with one level in the stratum), the Planning values of the
     stratum, and that status. Otherwise it recurses one key deeper. A
     single combination is always uniform, so every row is accounted for, and
     rows keep product order. O(rows × Cross keys).
@@ -534,25 +541,25 @@ def write_inventory_csv(
     return len(rows)
 
 
-def _resolve_within(schema_keys: list[str], within: list[str] | None) -> list[str]:
-    if not within:
+def _resolve_planning(schema_keys: list[str], planning: list[str] | None) -> list[str]:
+    if not planning:
         return []
-    unknown = [k for k in within if k not in schema_keys]
+    unknown = [k for k in planning if k not in schema_keys]
     if unknown:
         raise ValueError(
-            f"Unknown Within schema key(s): {unknown}. Schema keys: {schema_keys}"
+            f"Unknown Planning schema key(s): {unknown}. Schema keys: {schema_keys}"
         )
-    return [k for k in schema_keys if k in within]
+    return [k for k in schema_keys if k in planning]
 
 
 def _resolve_cross(
-    schema_keys: list[str], keys: list[str] | None, within: list[str]
+    schema_keys: list[str], keys: list[str] | None, planning: list[str]
 ) -> list[str]:
     if keys is None:
-        chosen = [k for k in schema_keys if k not in within]
+        chosen = [k for k in schema_keys if k not in planning]
         if not chosen:
             raise ValueError(
-                f"Every schema key is Within {within}; at least one must be "
+                f"Every schema key is Planning {planning}; at least one must be "
                 f"crossed. Schema keys: {schema_keys}"
             )
         return chosen
@@ -566,10 +573,10 @@ def _resolve_cross(
         raise ValueError(
             f"Unknown schema key(s): {unknown}. Schema keys: {schema_keys}"
         )
-    both = [k for k in schema_keys if k in keys and k in within]
+    both = [k for k in schema_keys if k in keys and k in planning]
     if both:
         raise ValueError(
-            f"Schema key(s) {both} are both Cross and Within; choose one role."
+            f"Schema key(s) {both} are both Cross and Planning; choose one role."
         )
     return [k for k in schema_keys if k in keys]
 

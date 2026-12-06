@@ -294,10 +294,10 @@ export interface ApiParams {
   schema_inventory: InventoryRequest
   schema_key_proposal: SchemaKeyProposalRequest
   schema_key_type_impact: SchemaKeyTypeQuery
-  set_between_keys: BetweenKeysUpdate
   set_distribute: DistributeOption
   set_entities_file: PathBody
   set_key_expectation: KeyExpectationUpdate
+  set_key_roles: KeyRolesUpdate
   set_note: NoteUpdate
   set_output_folder: PathBody
   set_output_ports: OutputPorts
@@ -659,7 +659,7 @@ export interface ExportInventory {
   keys?: string[] | null
   missing_only?: boolean
   out_path: string
-  within?: string[] | null
+  planning?: string[] | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1919,7 +1919,7 @@ export interface InventoryRequest {
   keys?: string[] | null
   limit?: number
   missing_only?: boolean
-  within?: string[] | null
+  planning?: string[] | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1939,13 +1939,6 @@ export interface SchemaKeyTypeQuery {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "BetweenKeysUpdate".
- */
-export interface BetweenKeysUpdate {
-  keys: string[]
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "DistributeOption".
  */
 export interface DistributeOption {
@@ -1960,6 +1953,14 @@ export interface KeyExpectationUpdate {
   key: string
   sharing?: string | null
   values_text?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyRolesUpdate".
+ */
+export interface KeyRolesUpdate {
+  planning?: string[]
+  ragged?: string[]
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

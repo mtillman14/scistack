@@ -31,8 +31,26 @@ if TYPE_CHECKING:
 
 def location_key(location: dict, keys: list[str]) -> str:
     """THE text key of a location at *keys*: ``subject=01|trial=3``. The GUI
-    builds the same string for a row's projection onto a column's keys."""
-    return "|".join(f"{k}={location[k]}" for k in keys if location.get(k) is not None)
+    builds the same string for a row's projection onto a column's keys.
+
+    A key the location holds as ``None`` is not recorded and is spelled
+    ``—`` (``scidb.store.unrecorded``); a key of *keys* the location leaves
+    out is a ragged key's "all" row, spelled ``(all)``
+    (``inventory.ALL_LEVELS``, the word the inventory already uses). Both
+    are words the backend owns; the GUI shows them as they are.
+    """
+    from scidb.provenance.inventory import ALL_LEVELS
+    from scidb.store.unrecorded import UNRECORDED_TEXT
+
+    parts = []
+    for k in keys:
+        if k not in location:
+            parts.append(f"{k}={ALL_LEVELS}")
+        elif location[k] is None:
+            parts.append(f"{k}={UNRECORDED_TEXT}")
+        else:
+            parts.append(f"{k}={location[k]}")
+    return "|".join(parts)
 
 
 def data_view(
@@ -80,7 +98,7 @@ def data_view(
         timings[name] = time.perf_counter() - t1
         columns.append({**_column(vs), "data_kind": _data_kind(db, name)})
     focused = variables is not None
-    locations = _row_locations(db, schema_keys, columns if focused else None)
+    locations = _row_locations(db, schema_keys, columns if focused else None, columns)
     Log.info(
         f"[data_view] {len(columns)} column(s), {len(locations)} row location(s) "
         f"({'focused on ' + str(order) if focused else 'every variable'})"
@@ -255,7 +273,9 @@ def _newest_run(db, record_ids: list[str]) -> dict | None:
     return {"run_id": run_id, "function_name": fn}
 
 
-def _row_locations(db, schema_keys: list[str], columns: list[dict] | None) -> list[str]:
+def _row_locations(
+    db, schema_keys: list[str], columns: list[dict] | None, columns_all: list[dict] | None = None
+) -> list[str]:
     """The locations the view lists as rows (location keys, schema order).
 
     *columns* None (every variable): every location where anything is saved.
@@ -263,11 +283,20 @@ def _row_locations(db, schema_keys: list[str], columns: list[dict] | None) -> li
     expected or excluded), so a focused view lists that variable's rows only.
     """
     if columns is None:
-        out = []
+        out: dict[str, None] = {}
         for combo in db.distinct_schema_combinations(schema_keys) if schema_keys else []:
             loc = {k: str(v) for k, v in zip(schema_keys, combo) if v is not None}
-            out.append(location_key(loc, schema_keys))
-        return out
+            out[location_key(loc, schema_keys)] = None
+        # Locations the full-depth combinations cannot list: a not-recorded
+        # key (``—``) or a ragged "all" row. Only rows at every schema key, so
+        # a coarser column's cells never become rows of their own.
+        for col in columns_all or ():
+            if list(col.get("keys") or []) != list(schema_keys):
+                continue
+            for key in col.get("cells", {}):
+                if key:
+                    out[key] = None
+        return list(out)
     seen: dict[str, None] = {}
     for col in columns:
         for key in col.get("cells", {}):

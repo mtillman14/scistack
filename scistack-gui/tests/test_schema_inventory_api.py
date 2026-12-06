@@ -78,12 +78,12 @@ def test_export_refuses_a_relative_path(inv_client):
 
 
 def test_within_passes_through(inv_client):
-    # Within subject: each subject crosses only its own sessions, so subject
+    # Planning subject: each subject crosses only its own sessions, so subject
     # 3 (only "pre") has nothing missing.
-    r = inv_client.post("/api/inventory", json={"keys": None, "within": ["subject"]})
+    r = inv_client.post("/api/inventory", json={"keys": None, "planning": ["subject"]})
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["within"] == ["subject"]
+    assert d["planning"] == ["subject"]
     assert d["keys"] == ["session"]
     assert d["columns"] == ["subject", "session"]
     assert d["rows"] == []
@@ -95,17 +95,17 @@ def test_within_passes_through(inv_client):
 
 def test_within_overlap_is_a_400(inv_client):
     r = inv_client.post(
-        "/api/inventory", json={"keys": ["subject", "session"], "within": ["subject"]}
+        "/api/inventory", json={"keys": ["subject", "session"], "planning": ["subject"]}
     )
     assert r.status_code == 400
-    assert "both Cross and Within" in r.text
+    assert "both Cross and Planning" in r.text
 
 
 def test_export_with_within(inv_client, tmp_path):
-    out = tmp_path / "within.csv"
+    out = tmp_path / "planning.csv"
     r = inv_client.post(
         "/api/inventory/export",
-        json={"within": ["subject"], "missing_only": False, "collapse": False,
+        json={"planning": ["subject"], "missing_only": False, "collapse": False,
               "out_path": str(out)},
     )
     assert r.status_code == 200, r.text

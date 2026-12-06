@@ -97,11 +97,13 @@ def test_exclude_for_one_variable_reaches_the_step(client):
     assert _fn_node(graph)["data"]["verdict"]["chip"] == "⊘ 1 excluded"
 
 
-def test_between_keys_round_trip(client):
-    assert post(client, "/api/data-view", {"part": "between"})["between"] == []
-    out = post(client, "/api/schema/between", {"keys": ["subject"]})
-    assert out["between"] == ["subject"] and out["changed"] == ["subject"]
-    assert post(client, "/api/data-view", {"part": "between"})["between"] == ["subject"]
+def test_key_roles_round_trip(client):
+    roles = post(client, "/api/data-view", {"part": "roles"})
+    assert set(roles["roles"].values()) == {"crossed"}
+    assert set(roles["meanings"]) == {"crossed", "planning", "ragged"}
+    out = post(client, "/api/schema/roles", {"planning": ["subject"], "ragged": []})
+    assert out["roles"]["subject"] == "planning" and out["changed"] == ["subject"]
+    assert post(client, "/api/data-view", {"part": "roles"})["roles"]["subject"] == "planning"
 
 
 def test_cleanup_plan_has_nothing_when_the_code_is_current(client):

@@ -300,7 +300,11 @@ class RecordPool:
     split: bool = True
 
     def location_of(self, combo: Mapping[str, Any]) -> tuple:
-        return tuple(str(combo.get(k, "")) for k in self.location_keys)
+        # THE spelling of a location position (scidb.store.unrecorded): a
+        # not-recorded key (None) is "", as in the rid index it was built from.
+        from scidb.store.unrecorded import location_text
+
+        return tuple(location_text(combo.get(k)) for k in self.location_keys)
 
     def groups_at(self, combo: Mapping[str, Any]) -> dict[str, VariantGroup]:
         return self.groups_by_location.get(self.location_of(combo), {})

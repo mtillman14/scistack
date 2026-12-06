@@ -178,6 +178,19 @@ bug as Case 2.
   `branched-schema-keys.md` (appended keys and `—`), `key-match-cases.json`
   `about`.
 
+## Status (2026-12-06)
+
+All stages written in one pass (stage 3 needed stage 1's `key_roles` for the
+ragged role, so 1 landed with it). Python suites NOT run here (no Python in
+this environment); frontend `tsc` + `npm test` (645) pass. Extra fixes found
+while reading the run path: numeric canonicalization passes `None` through
+(`scifor.schema_types`), the skip-computed gate compares a blank key with
+`IS NULL` (`foreach._find_skip_gate_record`), merge lineage spells a blank
+cell and a `None` combo value the same (`merge_lineage._key_cell`).
+Open risk: `check_node_state` (`expected_invocations_for_function`) may not
+predict not-recorded combos, so its red/green could differ from the step
+verdict for such locations; no test covers it yet.
+
 ## Not built (backlog)
 
 - Re-key existing records (`—` → a value). Fix at the source instead; today:
