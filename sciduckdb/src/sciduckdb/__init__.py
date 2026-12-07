@@ -6,7 +6,12 @@ included, are scidb's (`scidb.store.tables`, `scidb.store.sciduck.SciDuck`). Thi
 facade; import from `sciduckdb`, not from the modules.
 """
 
-from .connection import DuckConnection, TransactionRolledBackError
+from .connection import (
+    DatabaseFileTooNewError,
+    DuckConnection,
+    TransactionRolledBackError,
+    connect_file,
+)
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -39,6 +44,8 @@ from .datetimes import (
 __all__ = [
     "schema_str",
     "DuckConnection",
+    "DatabaseFileTooNewError",
+    "connect_file",
     "TransactionRolledBackError",
     "array_from_storage",
     "count_null_list_elements",

@@ -1,7 +1,9 @@
 # Libraries
 
-<!-- Ground truth: scistack-gui Sidebar/ExportLibraryButton.tsx (⇧ Export:
-     share / publish, then the .scimodule; services/library_authoring.export_library),
+<!-- Ground truth: scistack-gui Sidebar/ExportLibraryButton.tsx (⇧ Export on the
+     sidebar row and on the canvas node DAG/PipelineNode.tsx: a temporary folder
+     zipped, project untouched; publish then zip for a library folder;
+     services/library_authoring.export_library),
      Sidebar/LibrariesSection.tsx Import (services/library_service.import_library_file,
      scidb/project/library.py pack / unpack / changed_since_import),
      scifor.project.discovery authored_library_dirs + is_library_folder (library
@@ -23,17 +25,11 @@
 
 A **library** is a submodule packaged as an ordinary Python package, so that any number of projects can install it and use it. Use one when a group of steps (your lab's EMG preprocessing, say) belongs in several projects and you'll keep improving it: everyone who uses it gets your new version by installing it, the same way they'd update `numpy`.
 
-Compared with sending a [submodule file](pipelines.md):
-
-| | Submodule file (`.json`) | Library file (`.scimodule`) |
-| --- | --- | --- |
-| Carries the code | no | yes (Python and MATLAB) |
-| Recipient can edit it | yes, it's their copy | yes, it's an ordinary folder once imported |
-| Several of their projects can use one copy | no | yes: every project whose code folders include it |
+A library file (`.scimodule`) is how a submodule is shared: it carries the code (Python and MATLAB), the recipient can edit it once imported, and several of their projects can use one copy.
 
 There are two kinds of library in a project, and the **Libraries** list shows which is which:
 
-- **A library folder** (✏): one you made here with **⇧ Export** or **✎ Make my own copy** (in your project's `libs/` folder), one you **Import**ed, or any library folder inside one of the project's [code folders](../getting-started/project-files.md). You edit its pipelines on the canvas, and **⇧** exports your changes.
+- **A library folder** (✏): one you made here with **✎ Make my own copy** (in your project's `libs/` folder), one you **Import**ed, or any library folder inside one of the project's [code folders](../getting-started/project-files.md). You edit its pipelines on the canvas, and **⇧** exports your changes.
 - **Installed** (🔒): someone else's, installed with `pip`. Read-only; make your own copy to change it.
 
 A library looks the same on every computer, however many times it was copied: `pyproject.toml`, and `src/<name>/` with its code, its pipelines and its declarations.
@@ -42,22 +38,20 @@ A library can also carry **plot types** and **figure hooks**: any `plot_` functi
 
 ## Export a submodule as a library file
 
-1. In the sidebar's **Edit** tab, find the submodule under **Submodules** and click **⇧** on its row.
+1. Click **⇧** on the submodule's node on the canvas, or on its row under **Submodules** in the sidebar's **Edit** tab. Both open the same dialog.
 2. Enter the **library name**: the name its functions are called by (`emg_tools` → `emg_tools.bandpass`). Letters, digits and underscores, starting with a letter.
 3. Click **Export…** and choose where to save the file (`emg_tools.scimodule`).
 
-Exporting can't be undone with **Ctrl+Z**: it writes files and renames steps, not just the canvas.
+Only the file is written. **Your project stays exactly as it is**: the submodule, its steps' names and its results don't change. Send the file to whoever should have the library. In the file, the steps are called `emg_tools.…`, and that is what the recipient sees when they import it as a library they can edit.
 
-Two things happen. First the library is written to `<your project>/libs/emg_tools/`, and your project switches to it straight away: the submodule is now the library's pipeline (the same one, wherever you placed it), its steps are called `emg_tools.…`, and it stays editable here. Then that folder is saved, byte for byte, as the one `.scimodule` file. Send the file to whoever should have the library.
-
-**Your results stay current.** Renaming a step would normally mean running it again under its new name. When the step's code didn't change, SciStack copies its results over to the new name instead, without running anything: the canvas stays green. The report lists, for every renamed step, how many results were carried, or why not (its code changed, or it never ran), in which case it needs a run. The old name's results are kept as history, and the old step is hidden from the canvas, not deleted.
+Exporting the same submodule again writes a fresh file from the canvas as it is then.
 
 /// info | 📷 Screenshot
-**Show:** the Submodules list in the Edit tab with the **⇧** button on one row highlighted, and the **Export as a library** popover open with the name filled in and the `libs/` folder shown.
+**Show:** a submodule node on the canvas with its **⇧** button highlighted, and the **Export as a library** popover open with the name filled in.
 ///
 
 /// info | 📷 Screenshot
-**Show:** the Export report: `Saved emg_tools 0.1.0 to …/emg_tools.scimodule`, then `filter_emg → emg_tools.filter_emg — results carried`, and the dependencies.
+**Show:** the Export report: `Saved emg_tools 0.1.0 to …/emg_tools.scimodule`, `Packed as the library emg_tools. This project is unchanged.`, then `filter_emg → emg_tools.filter_emg (its name in the library)`, and the dependencies.
 ///
 
 ### What goes in

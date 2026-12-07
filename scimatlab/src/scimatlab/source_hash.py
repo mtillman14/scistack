@@ -13,10 +13,17 @@ decodes the file exactly as UTF-8 — a BOM, a non-ASCII character read under a
 Windows code page, or non-UTF-8 bytes made every MATLAB node permanently red
 ("the function's source has changed since it last ran") with nothing edited.
 
-**The recipe: SHA-256 of the file's raw bytes**, read here, in Python, by both.
-MATLAB no longer reads the file for hashing at all — it resolves the path with
-``which`` and calls :func:`matlab_function_source`. Bytes are the only form
-both sides see identically: no decoding, no line-ending normalisation.
+**The recipe: SHA-256 of the file's raw bytes, with CRLF folded to LF**, read
+here, in Python, by both. MATLAB no longer reads the file for hashing at all —
+it resolves the path with ``which`` and calls :func:`matlab_function_source`.
+Bytes are the only form both sides see identically: no decoding.
+
+Why fold CRLF (2026-12-06, afl_from_PC.duckdb): git checks a ``.m`` out CRLF on
+Windows and LF on a Mac, so moving a project between machines made every
+MATLAB record read "code changed" with nothing edited. The fold happens on the
+bytes, inside :func:`hash_source_bytes`, which every reader calls, so the
+readers still cannot disagree. A Python function never had this problem: it is
+hashed from its AST (``scidb.run.foreach_config._compute_fn_hash``).
 
 :func:`text_hashes_to` is the same recipe in text form, for the one caller
 that holds text rather than a path (the bridge, deciding whether the source
@@ -36,7 +43,7 @@ class MatlabSource:
     """One ``.m`` file's bytes, read once: its hash and its text."""
 
     path: str
-    #: 64-hex SHA-256 of the raw bytes — the stored ``function_hash``.
+    #: 64-hex :func:`hash_source_bytes` of the bytes — the stored ``function_hash``.
     hash: str
     #: The bytes decoded as UTF-8 (``errors="replace"``: for display and
     #: parsing; :attr:`faithful` says whether it re-encodes to the bytes).
@@ -54,12 +61,14 @@ class MatlabSource:
         return (
             f"{self.hash[:12]} ({self.size} bytes, crlf={self.crlf}, bom={self.bom}, "
             f"non_ascii={self.non_ascii}, utf8={self.faithful})"
+            + (" [CRLF folded to LF for the hash]" if self.crlf else "")
         )
 
 
 def hash_source_bytes(raw: bytes) -> str:
-    """THE recipe: SHA-256 hex of a MATLAB source file's raw bytes."""
-    return sha256(raw).hexdigest()
+    """THE recipe: SHA-256 hex of a MATLAB source file's bytes, CRLF folded
+    to LF so a Windows and a Mac checkout of one file hash the same."""
+    return sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def text_hashes_to(text: str, digest: str) -> bool:

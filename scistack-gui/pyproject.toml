@@ -53,7 +53,7 @@ dependencies = [
     # plot_service.py imports matplotlib directly for PNG export, on top of
     # whatever scistackplot[mpl] pulls in.
     "matplotlib>=3.8",
-    "duckdb>=0.9.0",
+    "duckdb",  # imported directly; version floor owned by sciduckdb
     # server.py starts a debugpy listener when scistack.debug is on; without
     # it every Run's debugger attach fails with "connection refused".
     "debugpy>=1.6",

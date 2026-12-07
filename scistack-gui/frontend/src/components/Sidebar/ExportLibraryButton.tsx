@@ -3,18 +3,20 @@
  * `.scimodule` (.claude/plan-library-file-sharing.md). It replaced ⇪ Share
  * and ⇪ publish: one button, matching Import in the Libraries header.
  *
- * The backend (services/library_authoring.export_library) first writes the
- * canvas into the library folder, exactly as ⇪ Share did: a project submodule
- * becomes the library <project>/libs/<name>/ and the project switches to it
- * (its functions are named <name>.fn; results whose code did not change are
- * carried over); a pipeline of a library this project authors is published
- * into that library's folder, wherever it was found. Then it zips that
- * folder (scidb.project.library.pack), so the file is exactly what this
- * project now uses, and what an Import unzips byte for byte.
+ * The one export dialog for a submodule: its sidebar row and the ⇧ on its
+ * canvas node both render this component.
+ *
+ * The backend (services/library_authoring.export_library): a project
+ * submodule is built as a library in a temporary folder and zipped; THIS
+ * project is left exactly as it was (user decision 2026-12-06). A pipeline of
+ * a library this project authors is published into that library's folder
+ * first (the folder is the library), then that folder is zipped. An Import
+ * unzips the file byte for byte into a library folder the recipient edits.
  */
 
 import { showMessage } from '../dialogs'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { callBackend, pickSavePath } from '../../api'
 import {
   exportedLine,
@@ -31,7 +33,11 @@ interface Defaults {
   publish: boolean
 }
 
-export default function ExportLibraryButton({ pipelineId }: { pipelineId: string }) {
+export default function ExportLibraryButton({ pipelineId, buttonStyle }: {
+  pipelineId: string
+  /** The canvas node passes its own button style; the sidebar row uses the default. */
+  buttonStyle?: React.CSSProperties
+}) {
   const [open, setOpen] = useState<null | { top: number; left: number }>(null)
   const [defaults, setDefaults] = useState<Defaults | null>(null)
   const [name, setName] = useState('')
@@ -72,25 +78,35 @@ export default function ExportLibraryButton({ pipelineId }: { pipelineId: string
   }
 
   const publish = defaults?.publish ?? false
-  const folder = defaults ? defaults.folder.replace(/[^/\\]+$/, name.trim() || defaults.name) : ''
 
   return (
     <>
-      <button style={styles.rowBtn} title="Export as a library file (.scimodule)…" onClick={show} type="button">
+      <button
+        style={buttonStyle ?? styles.rowBtn}
+        title="Export as a library file (.scimodule) to share; this project stays as it is…"
+        onClick={show}
+        type="button"
+      >
         ⇧
       </button>
-      {open && (
-        <div style={{ ...styles.popover, top: open.top, left: open.left }} onClick={e => e.stopPropagation()}>
+      {/* A portal: on the canvas, the node sits inside a transformed viewport,
+          which would move a position:fixed popover. */}
+      {open && createPortal(
+        <div
+          className="nodrag nowheel"
+          style={{ ...styles.popover, top: open.top, left: open.left }}
+          onClick={e => e.stopPropagation()}
+        >
           <div style={styles.title}>{publish ? `Export ${defaults?.name}` : 'Export as a library'}</div>
           {!result && !publish && (
             <>
               <label style={styles.label}>Library name (its import name)</label>
               <input style={styles.input} value={name} onChange={e => setName(e.target.value)} disabled={busy} />
               <div style={styles.note}>
-                First written to <code>{folder}</code>, and this project then uses it: the pipeline, the
-                code it runs (Python and MATLAB), its Variables and its Parameters / PathInputs as
-                defaults. Results whose code is unchanged carry over under the new names. Then that
-                folder is saved as one <code>.scimodule</code> file.
+                Saves one <code>.scimodule</code> file: the pipeline, the code it runs (Python and
+                MATLAB), its Variables and its Parameters / PathInputs as defaults. Its functions are
+                named <code>{name.trim() || defaults?.name}.fn</code> in the file. This project stays
+                exactly as it is. Whoever imports the file gets a library they can edit.
               </div>
             </>
           )}
@@ -122,7 +138,8 @@ export default function ExportLibraryButton({ pipelineId }: { pipelineId: string
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   )

@@ -32,6 +32,73 @@ class TransactionRolledBackError(RuntimeError):
 _SLOW_LOCK_WAIT_S = 0.1
 
 
+class DatabaseFileTooNewError(duckdb.IOException):
+    """The database file was written by a newer DuckDB than the one installed.
+
+    Subclasses ``duckdb.IOException`` (what DuckDB itself raises here), so a
+    caller that already catches that keeps working; the message adds the
+    installed version, the version that wrote the file, and the upgrade
+    command for *this* interpreter. Seen when a database made on one machine
+    (DuckDB 2.x) is opened on another whose venv kept an old DuckDB 1.x,
+    because upgrading scistack does not upgrade an already-satisfied duckdb.
+    """
+
+
+# DuckDB's main header (first block of the file): 8-byte checksum, b"DUCK",
+# uint64 storage version, flags, then the writer's version string (32 bytes
+# at offset 52) and source id (32 bytes at offset 84).
+_HEADER_MAGIC = b"DUCK"
+_HEADER_WRITER_VERSION = slice(52, 84)
+_HEADER_WRITER_SOURCE = slice(84, 116)
+
+
+def _read_writer_version(db_path: str) -> str | None:
+    """Best effort: the DuckDB version recorded in a database file's header."""
+    try:
+        with open(db_path, "rb") as f:
+            head = f.read(128)
+    except OSError:
+        return None
+    if head[8:12] != _HEADER_MAGIC:
+        return None
+    version = head[_HEADER_WRITER_VERSION].split(b"\0", 1)[0].decode("ascii", "replace")
+    source = head[_HEADER_WRITER_SOURCE].split(b"\0", 1)[0].decode("ascii", "replace")
+    if not version:
+        return None
+    return f"{version} ({source})" if source else version
+
+
+def connect_file(db_path: str | Path, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open a DuckDB database file. Every SciStack layer opens files through this.
+
+    Identical to ``duckdb.connect`` except that "file written by a newer
+    DuckDB" becomes ``DatabaseFileTooNewError`` with an actionable message.
+    """
+    db_path = str(db_path)
+    try:
+        return duckdb.connect(db_path, read_only=read_only)
+    except duckdb.IOException as exc:
+        if "created with an newer version of DuckDB" not in str(exc) and (
+            "but we can only read versions" not in str(exc)
+        ):
+            raise
+        import sys
+
+        writer = _read_writer_version(db_path) or "unknown"
+        logger.error(
+            "DuckDB file too new: path=%s written_by=%s installed_duckdb=%s python=%s",
+            db_path, writer, duckdb.__version__, sys.executable,
+        )
+        raise DatabaseFileTooNewError(
+            f"{db_path} was written by DuckDB {writer}, but this Python "
+            f"environment has DuckDB {duckdb.__version__}, which cannot read it. "
+            f"Upgrade DuckDB in this environment:\n"
+            f'    "{sys.executable}" -m pip install -U "duckdb>=2.0"\n'
+            f"(Upgrading scistack alone does not upgrade an already-installed "
+            f"DuckDB.)\n\nDuckDB said: {exc}"
+        ) from exc
+
+
 def _truncate_sql(sql: str, limit: int = 200) -> str:
     """Collapse whitespace and cap length for log lines."""
     flat = " ".join(sql.split())
@@ -78,7 +145,7 @@ class DuckConnection:
         logger.debug(
             "DuckDB lock ACQUIRED (read_only=%s): %s", self.read_only, self.db_path
         )
-        self.con = duckdb.connect(self.db_path, read_only=self.read_only)
+        self.con = connect_file(self.db_path, read_only=self.read_only)
         self._open = True
 
     # ------------------------------------------------------------------
@@ -738,8 +805,8 @@ class DuckConnection:
             self.db_path,
         )
         with self._lock:
-            self.con = duckdb.connect(
-                str(self.db_path), read_only=getattr(self, "read_only", False)
+            self.con = connect_file(
+                self.db_path, read_only=getattr(self, "read_only", False)
             )
             self._open = True
 

@@ -3,8 +3,10 @@
 copy | build``: the project's libraries from the terminal (portability Stage
 10a; plan-library-fork-chain: ``create`` and ``copy`` write ``libs/<name>/``
 and switch the project to it, through the same service the GUI calls;
-plan-library-file-sharing: ``export`` is ``create`` then a ``.scimodule``,
-``import`` unzips one into a folder, exactly as the GUI's Export / Import).
+plan-library-file-sharing: ``export`` writes a ``.scimodule`` and leaves the
+project as it was (or, for a library the project authors, publishes into its
+folder first); ``import`` unzips one into a folder, exactly as the GUI's
+Export / Import).
 
 The same owners as the GUI's Libraries list: ``config.add_package`` /
 ``remove_package`` (the ``packages`` list in scistack.toml) and
@@ -47,8 +49,9 @@ def add_library_subparsers(sub: argparse._SubParsersAction) -> None:
     create.add_argument("--db", default=None, help="Project database (default: as scistack export finds it).")
     export = cmds.add_parser(
         "export",
-        help="Export a submodule as a library file (.scimodule): writes libs/<name>/ (or "
-             "publishes into a library this project authors), then zips that folder.",
+        help="Export a submodule as a library file (.scimodule). The project is left as it "
+             "was (use `create` to turn the submodule into a library here); a pipeline of a "
+             "library this project authors is published into its folder first.",
     )
     export.add_argument("--from-submodule", required=True, metavar="NAME_OR_ID",
                         help="The submodule's name (or pipeline id when names repeat).")

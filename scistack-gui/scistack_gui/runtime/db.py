@@ -15,6 +15,7 @@ from pathlib import Path
 
 import duckdb
 from scidb.store.database import DatabaseManager
+from sciduckdb import connect_file
 
 import scidb
 
@@ -764,7 +765,7 @@ def probe_lock_holder(db_path=None) -> LockHolder:
         # with ourselves.
         return LockHolder(free=True)
     try:
-        con = duckdb.connect(str(path), read_only=True)
+        con = connect_file(path, read_only=True)
         con.close()
         return LockHolder(free=True)
     except Exception as exc:  # noqa: BLE001 — classified below

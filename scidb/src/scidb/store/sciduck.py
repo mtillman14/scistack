@@ -9,10 +9,9 @@ is declared in ``scidb.store.tables`` and created on a writable open.
 
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
-from sciduckdb import DuckConnection
+from sciduckdb import DuckConnection, connect_file
 
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
@@ -32,7 +31,7 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
     scidb/sciduckdb database) and whatever duckdb raises if the file does not
     exist or is locked.
     """
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_file(db_path, read_only=True)
     try:
         rows = con.execute(
             "SELECT column_name FROM information_schema.columns "

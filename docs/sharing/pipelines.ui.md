@@ -2,16 +2,16 @@
 
 <!-- Ground truth: scistack-gui HypothesisTabs.tsx (⎘ duplicate, ⇧ export,
      </> script, ⇩ import + its report alert), DAG/PipelineNode.tsx
-     (⎘ Duplicate, ⇧, </>), services/portability_service.py (closure export,
+     (⎘ Duplicate, </>; its ⇧ is the library export, ExportLibraryButton.tsx), services/portability_service.py (closure export,
      reuse identical / fork "(imported)" by pipeline_id, globals reused by
      name, missing PathInput/Sweep materialised, hides not applied, no
      code/data/history), scope_service.duplicate_pipeline,
      code_export_service.py. -->
 
-You don't have to share a whole project to share a piece of it. A **hypothesis** (one tab) or a **submodule** (one ⧉ node) can be saved as a small `.json` file and imported into someone else's project, with every submodule it uses inside it.
+You don't have to share a whole project to share a piece of it. A **hypothesis** (one tab) can be saved as a small `.json` file and imported into someone else's project, with every submodule it uses inside it. A **submodule** (one ⧉ node) is shared as a [library file](libraries.md), which carries its code too.
 
 /// warning | The file holds the wiring, not the code
-A hypothesis or submodule file holds the canvas: which steps, how they're connected, and their settings. It does **not** hold your functions' code, run history or results. The person importing needs the same functions in their project already: a labmate working in a copy of the same project, or someone who installed the same [library](libraries.md). If they don't have the code, [export the whole project](export-import.md) or [share the submodule as a library](libraries.md) instead.
+A hypothesis file holds the canvas: which steps, how they're connected, and their settings. It does **not** hold your functions' code, run history or results. The person importing needs the same functions in their project already: a labmate working in a copy of the same project, or someone who installed the same [library](libraries.md). If they don't have the code, [export the whole project](export-import.md) instead.
 ///
 
 ## Export a hypothesis
@@ -26,7 +26,7 @@ The file carries the tab's research question and hypothesis statement too, so it
 
 ## Export a submodule
 
-Click **⇧** in the row of buttons on the submodule node (next to **▶ Run** and **⎘ Duplicate**). It arrives on the other end as a submodule, listed under **Submodules** in the sidebar, ready to drag onto a canvas.
+Click **⇧** in the row of buttons on the submodule node (next to **▶ Run** and **⎘ Duplicate**). It saves the submodule, with its code, as a `.scimodule` library file, and your project stays as it is. The person you send it to imports it as a library they can edit. See [Export a submodule as a library file](libraries.md#export-a-submodule-as-a-library-file).
 
 /// info | 📷 Screenshot
 **Show:** a submodule node with its **▶ Run**, **⎘ Duplicate**, **⇧** and **`</>`** buttons, **⇧** highlighted.
@@ -44,7 +44,7 @@ What happens to each part:
 
 | In the file | In your project |
 | --- | --- |
-| The hypothesis or submodule | Added. If you already have one with the same name, the new one is named "… (imported)". |
+| The hypothesis | Added. If you already have one with the same name, the new one is named "… (imported)". |
 | A submodule you **already have, unchanged** (you imported it before, or it came from the same project) | Your existing one is used; no second copy. |
 | A submodule you already have but **have since changed** | Imported as a separate "… (imported)" copy. Yours is left alone. |
 | A Parameter, path input or sweep with a name you already use | Yours is used, with your values. |
@@ -55,7 +55,7 @@ What happens to each part:
 Nothing is run, and nothing in your database changes, until you run it.
 
 /// tip | A file is a snapshot
-An imported hypothesis or submodule isn't linked to the sender's. When they send an updated file, importing it gives you a second copy ("… (imported)") next to the one you have, so you can compare the two; hide the one you don't want. If you want updates to arrive by themselves, share the submodule as a [library](libraries.md) instead.
+An imported hypothesis isn't linked to the sender's. When they send an updated file, importing it gives you a second copy ("… (imported)") next to the one you have, so you can compare the two; hide the one you don't want. To share a submodule that will keep changing, send it as a [library file](libraries.md) instead.
 ///
 
 ## Duplicate inside your own project

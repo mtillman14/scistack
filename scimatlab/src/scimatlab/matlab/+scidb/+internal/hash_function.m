@@ -11,9 +11,10 @@ function [hash, source] = hash_function(fcn)
 %   For named functions, hashes the full source code of the .m file.
 %   Anonymous functions are not supported (error).
 %
-%   The hash has ONE owner: scimatlab.source_hash (SHA-256 of the file's raw
-%   bytes), which the GUI uses too. MATLAB only resolves WHICH file — it
-%   never reads or decodes it for hashing, because fileread's decoding
+%   The hash has ONE owner: scimatlab.source_hash (SHA-256 of the file's
+%   bytes, CRLF folded to LF), which the GUI uses too. MATLAB only resolves
+%   WHICH file — it never reads or decodes it for hashing, because
+%   fileread's decoding
 %   (Windows code pages, a BOM) is exactly what used to make the two
 %   readers disagree.
 %

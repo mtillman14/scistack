@@ -45,7 +45,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "duckdb>=0.9.0",
+    # DuckDB 2.x writes storage format 999, which DuckDB 1.x cannot read. A
+    # floor here is what makes upgrading scistack upgrade an old DuckDB.
+    # This is the one owner of the DuckDB version floor.
+    "duckdb>=2.0",
     "pandas>=1.3",
     "numpy>=1.20",
     "scicanonicalhash",

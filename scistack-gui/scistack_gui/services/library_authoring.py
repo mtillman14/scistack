@@ -58,7 +58,7 @@ class AuthoringReport:
     """What one share / publish / copy did -- the GUI dialogs, ``scistack
     library --json`` and the logs all read this."""
 
-    action: str  # "share" | "publish" | "copy"
+    action: str  # "export" | "share" | "publish" | "copy"
     library: str
     folder: Path
     pipeline: "str | None" = None
@@ -995,12 +995,15 @@ def switch_project(db, plan: LibraryPlan, report: AuthoringReport) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _run(db, plan: LibraryPlan) -> AuthoringReport:
+def _write(plan: LibraryPlan, folder: Path) -> AuthoringReport:
+    """Write *plan*'s library into *folder* (``write_library``, the one owner
+    of its layout). Touches nothing in the project; the report says what
+    was written."""
     from scidb.project.library import write_library
 
     report = plan.report()
     written = write_library(
-        plan.folder,
+        folder,
         plan.library,
         files=plan.files,
         documents=plan.documents,
@@ -1013,8 +1016,13 @@ def _run(db, plan: LibraryPlan) -> AuthoringReport:
         reexports=plan.reexports,
         existing=plan.existing,
     )
-    report.files = [str(p.relative_to(plan.folder)) for p in written.created + written.updated]
+    report.files = [str(p.relative_to(folder)) for p in written.created + written.updated]
     report.folder = written.root
+    return report
+
+
+def _run(db, plan: LibraryPlan) -> AuthoringReport:
+    report = _write(plan, plan.folder)
     switch_project(db, plan, report)
     logger.info(
         "[library_authoring] %s %s done: %d file(s) written, functions %s, carried %s, "
@@ -1028,12 +1036,21 @@ def _run(db, plan: LibraryPlan) -> AuthoringReport:
 
 
 def export_library(db, pipeline_id: str, name: str, out_path: "str | Path") -> dict:
-    """Export: write the canvas into the library folder (⇪ Share on a project
-    submodule, which also switches the project to the new library; a publish
-    on a pipeline of a library this project authors), then zip that folder
-    as a ``.scimodule`` (``scidb.project.library.pack``). So the file is
-    exactly what this project now uses. Refused share/publish -> nothing is
-    packed. ``{"report": AuthoringReport, "file": PackReport}``."""
+    """⇧ Export: the submodule as one ``.scimodule`` file
+    (``scidb.project.library.pack``), which the recipient imports as a
+    library folder they can edit.
+
+    * A project submodule: the library is written to a TEMPORARY folder,
+      packed and deleted. This project is left exactly as it was: no
+      ``libs/<name>/``, no ``packages`` entry, no relabel, no history rename
+      (user decision 2026-12-06; :func:`share` is the in-place conversion).
+    * A pipeline of a library this project authors: the canvas is published
+      into that library's folder first (the folder IS the library, shared by
+      every project that sees it), then that folder is packed.
+
+    A refusal writes nothing. ``{"report": AuthoringReport, "file": PackReport}``."""
+    import shutil
+    import tempfile
     import time
 
     from scidb.project.library import pack
@@ -1042,14 +1059,33 @@ def export_library(db, pipeline_id: str, name: str, out_path: "str | Path") -> d
     if not out_path.is_absolute():
         raise AuthoringRefused(f"the library file path must be absolute, not {str(out_path)!r}")
     started = time.monotonic()
-    report = share(db, pipeline_id, name)
-    shared = time.monotonic()
-    packed = pack(report.folder, out_path)
+    plan = plan_library(db, name=name, pipeline_id=pipeline_id)
+    if plan.action == "publish":
+        report = _run(db, plan)
+        written = time.monotonic()
+        packed = pack(report.folder, out_path)
+    else:
+        tmp = Path(tempfile.mkdtemp(prefix="scimodule-export-"))
+        try:
+            report = _write(plan, tmp / plan.library)
+            written = time.monotonic()
+            packed = pack(report.folder, out_path)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        report.action = "export"
+        report.folder = packed.path
+        report.install = ""
+        logger.info(
+            "[library-export] %s: file only; this project is unchanged (no libs/ folder, "
+            "packages, canvas labels or history touched)", plan.library,
+        )
     logger.info(
-        "[library-export] %s %s: %s took %.2fs, pack %.2fs -> %s (%d file(s), %d bytes)",
-        report.action, report.library, report.action, shared - started,
-        time.monotonic() - shared, packed.path, len(packed.files), packed.bytes,
+        "[library-export] %s %s: write %.2fs, pack %.2fs -> %s (%d file(s), %d bytes)",
+        report.action, report.library, written - started, time.monotonic() - written,
+        packed.path, len(packed.files), packed.bytes,
     )
+    for w in report.warnings:
+        logger.warning("[library-export] %s", w)
     return {"report": report.to_dict(), "file": packed.to_dict()}
 
 

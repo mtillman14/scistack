@@ -1209,3 +1209,27 @@ on every typo fix. Plan `.claude/plan-plot-canvas-display-text.md`; concept
   canvas-set text is read-only in Plot Studio.
 - Not done: MATLAB `plot_` steps keep their declared output; `stat_` names do
   not split canvas nodes; no "show node" link from Plot Studio.
+
+## D-2026-12-06: a submodule is shared as a `.scimodule`, and export leaves the sender alone
+
+User, 2026-12-06 (plan `.claude/plan-scimodule-export-leaves-sender-alone.md`).
+Reverses "the file is exactly what this project now uses" from D-2026-12-02.
+
+- One file type per object: a submodule exports as `.scimodule`, a hypothesis as
+  `.json`, a project as `.sciproject`. The ⇧ on a submodule node used to write
+  a `.json`. It now opens the same dialog as the sidebar row
+  (`ExportLibraryButton`, the one owner of that dialog). `.json` import is
+  unchanged: nested submodules still travel inside a hypothesis's file.
+- **Export writes only the file.** For a project submodule,
+  `library_authoring.export_library` builds the library in a temporary folder
+  (`plan_library` -> `_write`), packs it and deletes the folder. It never calls
+  `switch_project`, so no `libs/<name>/`, `packages` entry, relabel or history
+  rename happens. The recipient still gets an editable library: a folder-found
+  library is authored there (✏, O12).
+- **A pipeline already in a library folder this project authors** (Q1): publish
+  into that folder, then pack. The folder IS the library, and this is the only GUI
+  action that writes canvas edits back to it.
+- **`share` stays** as `scistack library create` (Q2): the explicit in-place
+  conversion. It shares `_run`/`switch_project` with ✎ Make my own copy.
+- Cost accepted (80/20): a labmate with the same code receives `name.fn`, so
+  their existing results for those steps do not match, and the steps run again.

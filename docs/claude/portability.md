@@ -243,7 +243,9 @@ default and **copy** when they try to change something.
 > **⇧ Export**, which shares (or publishes) and then writes a `.scimodule`;
 > **Import** unzips one into a folder, and a library folder is found where it
 > lies (`libs/`, or in/directly inside a `modules` folder). See
-> `.claude/plan-library-file-sharing.md`.
+> `.claude/plan-library-file-sharing.md`. **Changed again 2026-12-06**
+> (`D-2026-12-06`): export of a project submodule writes only the file and
+> leaves the project alone; in-place sharing is `scistack library create`.
 
 On a submodule tab: generate a package from it — the functions it uses,
 their declarations, and the submodule itself as a source-defined pipeline

@@ -27,6 +27,7 @@ import { callBackend, isVSCodeMode } from '../../api'
 import { usePlanRun } from '../../context/PlanRunContext'
 import { useScope, bindingSummary, type BindingSpec } from '../../context/ScopeContext'
 import TunablesPanel from '../Tunables/TunablesPanel'
+import ExportLibraryButton from '../Sidebar/ExportLibraryButton'
 import { STATE_STYLES, type RunState } from './runStateStyles'
 import { placementBadges, type PlacementBadgeData } from './placementBadges'
 import { defaultsInUseLines, inputHandleTitle, type PortDefaultsData } from './portDefaults'
@@ -117,25 +118,6 @@ export default function PipelineNode({ id, data }: Props) {
       .catch(err => setError((err as Error).message))
   }, [draftName, id, bumpGraph])
 
-  const handleExport = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
-    callBackend('export_pipeline', { pipeline_id: data.child_pipeline_id })
-      .then(res => {
-        const r = res as { path: string; document: unknown }
-        if (!isVSCodeMode) {
-          const blob = new Blob([JSON.stringify(r.document, null, 2)], { type: 'application/json' })
-          const url = URL.createObjectURL(blob)
-          const a = window.document.createElement('a')
-          a.href = url
-          a.download = `${data.label.replace(/[^\w.-]+/g, '_')}.json`
-          a.click()
-          URL.revokeObjectURL(url)
-        }
-        void showMessage(`Exported '${data.label}' to:\n${r.path}`)
-      })
-      .catch(err => void showMessage(`Export failed: ${(err as Error).message}`))
-  }, [data.child_pipeline_id, data.label])
-
   const handleExportCode = useCallback((e: React.MouseEvent) => {
     e.stopPropagation()
     callBackend('export_pipeline_code', { pipeline_id: data.child_pipeline_id })
@@ -216,14 +198,7 @@ export default function PipelineNode({ id, data }: Props) {
         >
           ⎘ Duplicate
         </button>
-        <button
-          style={styles.button}
-          onClick={handleExport}
-          type="button"
-          title="Export this submodule as a portable file to share with another SciStack user"
-        >
-          ⇧
-        </button>
+        <ExportLibraryButton pipelineId={data.child_pipeline_id} buttonStyle={styles.button} />
         <button
           style={styles.button}
           onClick={handleExportCode}

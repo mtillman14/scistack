@@ -47,6 +47,16 @@ test('every rename says whether its results carried or why not', () => {
   assert.ok(lines.includes('Depends on: numpy'))
 })
 
+test('an export says the project is unchanged and names functions as the library does', () => {
+  const lines = reportLines({
+    ...report, action: 'export', library: 'emg', folder: '/out/emg.scimodule', source: null,
+    functions: { filter_emg: 'emg.filter_emg' }, carried: {}, not_carried: [], install: '',
+  })
+  assert.equal(lines[0], 'Packed as the library emg. This project is unchanged.')
+  assert.ok(lines.includes('filter_emg → emg.filter_emg (its name in the library)'))
+  assert.ok(!lines.some(l => l.includes('carried')))
+})
+
 test('copy names', () => {
   assert.equal(suggestCopyName('emg_alice'), 'emg_alice_mine')
   assert.equal(isLibraryName('emg_bob'), true)

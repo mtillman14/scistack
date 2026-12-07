@@ -19,8 +19,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import duckdb
 from scifor.schema import SchemaTree
+from sciduckdb import connect_file
 
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
@@ -79,7 +79,7 @@ def tree_from_db(db_path: "str | Path") -> SchemaTree:
     from scidb.store.sciduck import schema_keys_from_db
 
     keys = schema_keys_from_db(db_path)
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_file(db_path, read_only=True)
     try:
         has = con.execute(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?", [TABLE]

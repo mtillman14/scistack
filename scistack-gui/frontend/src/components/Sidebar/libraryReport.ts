@@ -8,7 +8,7 @@
  */
 
 export interface AuthoringReport {
-  action: 'share' | 'publish' | 'copy'
+  action: 'export' | 'share' | 'publish' | 'copy'
   library: string
   folder: string
   pipeline: string | null
@@ -31,6 +31,7 @@ export interface AuthoringReport {
 /** The report as lines: what happened, every rename, and whether each
  *  renamed step's results carried over (R2) or why not. */
 export function reportLines(r: AuthoringReport): string[] {
+  if (r.action === 'export') return exportLines(r)
   const verb = r.action === 'publish' ? 'Published to' : r.action === 'copy' ? 'Copied as' : 'Shared as'
   const lines = [`${verb} ${r.library} (${r.files.length} file(s) written) in ${r.folder}`]
   if (r.source) lines.push(`From ${r.source}; it replaces ${r.source} in this project.`)
@@ -41,6 +42,23 @@ export function reportLines(r: AuthoringReport): string[] {
       ? `results carried (${n} record(s), nothing re-run)`
       : why ? `needs a run: ${why.reason}` : ''
     lines.push(`${oldName} → ${newName}${outcome ? ` — ${outcome}` : ''}`)
+  }
+  if (r.kept_labels.length) lines.push(`Kept as they are: ${r.kept_labels.join(', ')}`)
+  if (r.step_values.length) {
+    lines.push(
+      `Step values no Parameter feeds (recipients set them per placement): ${r.step_values.join(', ')}`,
+    )
+  }
+  if (r.dependencies.length) lines.push(`Depends on: ${r.dependencies.join(', ')}`)
+  return lines
+}
+
+/** ⇧ Export of a project submodule wrote only the file: no rename happened
+ *  here, so the names are the ones the recipient will see. */
+function exportLines(r: AuthoringReport): string[] {
+  const lines = [`Packed as the library ${r.library}. This project is unchanged.`]
+  for (const [oldName, newName] of Object.entries(r.functions)) {
+    lines.push(`${oldName} → ${newName} (its name in the library)`)
   }
   if (r.kept_labels.length) lines.push(`Kept as they are: ${r.kept_labels.join(', ')}`)
   if (r.step_values.length) {

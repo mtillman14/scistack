@@ -1,8 +1,10 @@
 """⇧ Export / Import of a library file (.scimodule), at the service level
 (.claude/plan-library-file-sharing.md).
 
-Export = ⇪ Share (or publish) + zip the library folder, so the file is
-exactly what the project now uses. Import = unzip into a folder the user
+Export writes ONLY the file: the library is built in a temporary folder and
+zipped, and the sender's project is left as it was (user decision
+2026-12-06). A pipeline of a library the project authors is published into
+its folder first, and that folder is zipped. Import = unzip into a folder the user
 picks; the project then finds the library by its FOLDER
 (``scifor.project.discovery.authored_library_dirs``), exactly as one it made in
 ``libs/``. Moving a library folder is a cut and paste.
@@ -13,8 +15,10 @@ a Parameter and a PathInput, submodule "emg").
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -62,40 +66,83 @@ def _row(db, lib=LIB):
     return [r for r in list_libraries(db) if r["library"] == lib]
 
 
-def test_export_writes_the_library_then_the_file(project, tmp_path):  # noqa: F811
-    from scidb.project.library import library_folder_files, read_scimodule
+def test_export_writes_only_the_file(project, tmp_path):  # noqa: F811
+    """User decision 2026-12-06: ⇧ Export leaves the sender's project
+    exactly as it was. The file carries the library (code, MATLAB,
+    declarations, the pipeline document); nothing is written in the project."""
+    import tempfile
+
+    from scidb.project.library import read_scimodule
     from scifor.project.names import authored_libraries
 
+    from scistack_gui.project.config import load_config
+    from scistack_gui.runtime.db import get_db_path
+
     root, db, pid = project
+    labels = _labels(db, pid)
+    packages = load_config(root, get_db_path()).packages
+    temp_before = set(Path(tempfile.gettempdir()).glob("scimodule-export-*"))
+
     out = _export(project, tmp_path / "out" / "emg.scimodule")
-    assert out["report"]["action"] == "share"
-    folder = root / "libs" / LIB
+
     file = tmp_path / "out" / "emg.scimodule"
+    assert out["report"]["action"] == "export"
     assert out["file"]["path"] == str(file) and file.is_file()
-    # The file IS the folder the project now uses, Python and MATLAB alike.
     manifest, files = read_scimodule(file)
     assert manifest["library"] == LIB
-    assert files == library_folder_files(folder)
-    assert f"src/{LIB}/matlab/+{LIB}/envelope_t10b.m" in files
-    assert LIB in authored_libraries()
-    assert ps.library_owner(db, pid)["library"] == LIB
-    assert _row(db)[0]["folder"] == str(folder.resolve())
+    for rel in ("pyproject.toml", f"src/{LIB}/steps.py", f"src/{LIB}/util.py",
+                f"src/{LIB}/scistack_entities.toml", f"src/{LIB}/pipelines/emg.json",
+                f"src/{LIB}/matlab/+{LIB}/envelope_t10b.m"):
+        assert rel in files, rel
+    doc = json.loads(files[f"src/{LIB}/pipelines/emg.json"])
+    shipped = {n["label"] for n in doc["canvas"]["nodes"] if n["node_type"] == "functionNode"}
+    assert shipped == {f"{LIB}.filter_emg", f"{LIB}.envelope_t10b"}
+
+    # The sender is untouched.
+    assert not (root / "libs").exists()
+    assert LIB not in authored_libraries()
+    assert ps.library_owner(db, pid) is None
+    assert _labels(db, pid) == labels
+    assert load_config(root, get_db_path()).packages == packages
+    assert _row(db) == []
+    assert set(Path(tempfile.gettempdir()).glob("scimodule-export-*")) == temp_before
 
 
-def test_export_again_publishes_into_the_library_first(project, tmp_path):  # noqa: F811
-    first = _export(project, tmp_path / "a.scimodule")
-    again = _export(project, tmp_path / "b.scimodule", name="")
-    assert first["report"]["action"] == "share"
-    assert again["report"]["action"] == "publish"
-    assert (tmp_path / "b.scimodule").is_file()
+def test_export_twice_gives_the_same_library(project, tmp_path):  # noqa: F811
+    """Nothing is left behind, so the same name exports again."""
+    from scidb.project.library import read_scimodule
+
+    _export(project, tmp_path / "a.scimodule")
+    _export(project, tmp_path / "b.scimodule")
+    _, a = read_scimodule(tmp_path / "a.scimodule")
+    _, b = read_scimodule(tmp_path / "b.scimodule")
+    assert a == b
+
+
+def test_export_of_an_authored_library_publishes_into_its_folder_first(project, tmp_path):  # noqa: F811
+    """User decision 2026-12-06 (Q1): a pipeline already in a library folder
+    this project uses is published there, then that folder is packed: the
+    folder IS the library, shared by every project that sees it."""
+    from scidb.project.library import library_folder_files, read_scimodule
+
+    from scistack_gui.services.library_authoring import share
+
+    root, db, pid = project
+    share(db, pid, LIB)
+    out = _export(project, tmp_path / "b.scimodule", name="")
+    assert out["report"]["action"] == "publish"
+    _, files = read_scimodule(tmp_path / "b.scimodule")
+    assert files == library_folder_files(root / "libs" / LIB)
 
 
 def test_a_refused_export_writes_no_file(project, tmp_path):  # noqa: F811
     from scistack_gui.services.library_authoring import AuthoringRefused
 
+    root, _, _ = project
     with pytest.raises(AuthoringRefused, match="already importable"):
         _export(project, tmp_path / "x.scimodule", name="json")
     assert not (tmp_path / "x.scimodule").exists()
+    assert not (root / "libs").exists()
     with pytest.raises(AuthoringRefused, match="absolute"):
         _export(project, "relative.scimodule")
 
@@ -107,9 +154,10 @@ def test_moving_the_library_folder_is_a_cut_and_paste(project, tmp_path):  # noq
 
     from scistack_gui.project.config import add_path
     from scistack_gui.runtime.db import get_db_path
+    from scistack_gui.services.library_authoring import share
 
     root, db, pid = project
-    _export(project, tmp_path / "a.scimodule")
+    share(db, pid, LIB)
     labels_before = _labels(db, pid)
     code = tmp_path / "code"
     code.mkdir()
@@ -123,15 +171,15 @@ def test_moving_the_library_folder_is_a_cut_and_paste(project, tmp_path):  # noq
 
 
 def test_import_unzips_into_a_folder_and_the_project_uses_it(project, tmp_path):  # noqa: F811
-    """A recipient: the library is not here yet (its folder moved away), the
-    file is imported into a new code folder, and the project finds it."""
+    """A recipient: the file is imported into a new code folder, the project
+    finds it, and its pipeline is editable there (an authored library)."""
     from scidb.project.library import LibraryError
 
+    from scistack_gui.stores import library_lock
     from scistack_gui.services.library_service import describe_library_file, import_library_file
 
     root, db, pid = project
     _export(project, tmp_path / "emg.scimodule")
-    shutil.move(str(root / "libs" / LIB), str(tmp_path / "away"))  # out of every code folder
     code = tmp_path / "code"
     code.mkdir()
 
@@ -145,6 +193,10 @@ def test_import_unzips_into_a_folder_and_the_project_uses_it(project, tmp_path):
     assert row["authored"] and row["folder"] == str((code / LIB).resolve())
     assert row["origin"]["file"] == "emg.scimodule" and row["origin"]["changed"] == []
     assert [p["name"] for p in row["pipelines"]] == ["emg"]
+    lib_pid = row["pipelines"][0]["pipeline_id"]
+    assert lib_pid != pid  # the sender's own submodule is still its own
+    with library_lock.user_edit("test"):  # editable: a user edit is not refused
+        library_lock.check_scope(db, lib_pid, "add a node")
 
     # Edit it here: the row says so. Import again: refused, nothing replaced.
     steps = code / LIB / "src" / LIB / "steps.py"
@@ -160,17 +212,18 @@ def test_import_without_adding_the_folder_is_not_used(project, tmp_path):  # noq
 
     root, db, pid = project
     _export(project, tmp_path / "emg.scimodule")
-    shutil.move(str(root / "libs" / LIB), str(tmp_path / "away"))
     out = import_library_file(db, str(tmp_path / "emg.scimodule"), str(tmp_path / "elsewhere"))
     assert out["used"] is False and out["added_to_modules"] is None
     assert "not one of this project's code folders" in out["warnings"][0]
 
 
 def test_the_same_library_in_two_folders_is_reported_and_used_from_neither(project, tmp_path):  # noqa: F811
+    from scistack_gui.services.library_authoring import share
     from scistack_gui.services.library_service import import_library_file
 
     root, db, pid = project
-    _export(project, tmp_path / "emg.scimodule")  # libs/LIB stays
+    _export(project, tmp_path / "emg.scimodule")
+    share(db, pid, LIB)  # libs/LIB as well
     code = tmp_path / "code"
     code.mkdir()
     out = import_library_file(db, str(tmp_path / "emg.scimodule"), str(code), add_to_modules=True)
@@ -182,9 +235,10 @@ def test_the_same_library_in_two_folders_is_reported_and_used_from_neither(proje
 
 def test_stop_using_refuses_a_library_found_by_its_folder(project, tmp_path):  # noqa: F811
     from scistack_gui.api.libraries import LibraryName, _remove_library
+    from scistack_gui.services.library_authoring import share
 
     root, db, pid = project
-    _export(project, tmp_path / "emg.scimodule")
+    share(db, pid, LIB)
     with pytest.raises(ValueError, match="move that folder out"):
         _remove_library(db, LibraryName(name=LIB))
 

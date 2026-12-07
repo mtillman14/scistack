@@ -85,6 +85,20 @@ def test_run_dispatch_rechecks_the_file_and_logs_the_expected_hash(registry_with
     assert matlab_registry.get_matlab_function("load_cbrace").params == ["filePath", "sheet"]
 
 
+def test_a_line_ending_only_rewrite_keeps_the_node_fresh(registry_with):
+    """afl_from_PC.duckdb, 2026-12-06: run on Windows (CRLF), opened on a Mac
+    (LF): the state check must see the same hash, not "code changed"."""
+    matlab_registry, path = registry_with
+    scanned = matlab_registry.get_matlab_function("load_cbrace").source_hash
+    recorded_on_pc, _text = matlab_function_source(str(path), "load_cbrace")
+    _edit(path, V1.replace(b"\r\n", b"\n"))
+
+    from scistack_gui.services.graph_service import _build_matlab_fn_proxy
+
+    proxy = _build_matlab_fn_proxy("load_cbrace")
+    assert proxy.source_hash == scanned == recorded_on_pc
+
+
 def test_an_unchanged_file_costs_no_reparse(registry_with):
     matlab_registry, _path = registry_with
     first = matlab_registry.get_matlab_function("load_cbrace")

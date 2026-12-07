@@ -165,7 +165,7 @@ The SciStack way is one file, a `.scimodule`: the library folder zipped byte for
 scistack library export --from-submodule preprocessing --name emg_tools --out emg_tools.scimodule
 ```
 
-`export` first writes the submodule into `libs/emg_tools/` and switches the project to it (exactly as `create`), or, for a pipeline of a library the project already has as a folder, writes the canvas into that folder; then it zips the folder. The recipient unzips it into a folder of theirs:
+`export` writes only the file: your project is left exactly as it was (no `libs/` folder, no renamed steps). Use `create` to turn the submodule into a library of this project instead. For a pipeline of a library the project already has as a folder, `export` first writes the canvas into that folder, then zips the folder. The recipient unzips it into a folder of theirs:
 
 ```bash
 scistack library import emg_tools.scimodule --into ~/science-code --add-to-modules
