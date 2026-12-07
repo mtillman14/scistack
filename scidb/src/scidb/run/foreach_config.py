@@ -26,6 +26,7 @@ from scidb.model.filters import RawFilter
 from scidb.model.input_spec import is_loadable
 from scidb.model.input_spec import type_name
 from scidb.model.parameter import single_value
+from scidb.provenance.graph import level_term
 from scidb.provenance.graph import normalize_as_table
 from scidb.provenance.graph import path_input_key_of
 from scidb.run.glue import chain_hashes
@@ -455,7 +456,7 @@ class ForEachConfig:
         # node at another level makes a new VARIANT of it, not a new node.
         # docs/claude/iteration-level-identity.md.
         if self.level is not None:
-            keys["__level"] = list(self.level)
+            keys["__level"] = level_term(self.level)  # sorted: a set of keys
         # The stated distribute target (2026-12-06): a version key like
         # __level, so it reaches the record id and invocation identity
         # (provenance_save._distribute_to) but not the call site.

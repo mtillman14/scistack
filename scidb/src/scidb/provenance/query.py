@@ -36,6 +36,7 @@ from scidb.provenance.graph import (
     compute_selection_record_id,
     constants_identity_key,
     distribute_sql,
+    level_term,
 )
 from scifor.distribute import distribute_option
 
@@ -678,8 +679,8 @@ def run_options_label(
         label += f", for_columns=[{', '.join(per_col)}]"
     if pooled:
         label += f", across_variants=[{', '.join(pooled)}]"
-    if iteration_level is not None:
-        level = [str(k) for k in iteration_level]
+    level = level_term(iteration_level)  # sorted: a level is a set of keys
+    if level is not None:
         label += f", level={'/'.join(level) if level else '(one call)'}"
     return label
 
@@ -746,9 +747,20 @@ def run_options_label_matches(pin, label) -> bool:
         default = _LABEL_DEFAULTS.get(key)
         if want.get(key, default) != have.get(key, default):
             return False
-    if _LEVEL_PART in want and want[_LEVEL_PART] != have.get(_LEVEL_PART):
+    if _LEVEL_PART in want and _level_value(want[_LEVEL_PART]) != _level_value(
+        have.get(_LEVEL_PART)
+    ):
         return False
     return True
+
+
+def _level_value(value: "str | None") -> "str | None":
+    """A label's ``level=`` value with its keys sorted, so a pin written in
+    dataset order (``level=subject/session``, before 2026-12-06) still names
+    the sorted label (``level=session/subject``)."""
+    if value is None or value == "(one call)":
+        return value
+    return "/".join(sorted(value.split("/")))
 
 
 def invocation_run_options_batch(duck, invocation_ids) -> dict:

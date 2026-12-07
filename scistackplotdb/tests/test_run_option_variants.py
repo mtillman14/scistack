@@ -59,8 +59,8 @@ def measure(df):
 N_LOCATIONS = len(SUBJECTS) * len(SESSIONS) * len(TRIALS)
 # Recorded labels carry the iteration level (2026-10-01); both runs iterate
 # every schema key of the conftest dataset.
-PLAIN = "distribute=false, level=subject/session/trial"
-TABLED = "distribute=false, as_table=[df], level=subject/session/trial"
+PLAIN = "distribute=false, level=session/subject/trial"  # sorted: graph.level_term
+TABLED = "distribute=false, as_table=[df], level=session/subject/trial"
 
 
 @pytest.fixture

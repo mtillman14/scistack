@@ -228,6 +228,16 @@ def compute_constant_record_id(value: Any) -> str:
     return rid
 
 
+def level_term(level) -> "list[str] | None":
+    """THE identity spelling of an iteration level: its keys SORTED, or None
+    when the activity has no level. A level is a set of keys, so the order the
+    schema keys are declared in must not change a step's identity
+    (2026-12-06, plan-order-free-keys.md stage A). Every identity use calls
+    this: the ``level:`` term here, the ``__level`` version key (record ids)
+    and ``run_options_label`` (pins, currency)."""
+    return None if level is None else sorted(str(k) for k in level)
+
+
 def distribute_sql(alias: str = "") -> str:
     """SQL for one ``distribute`` value from an ``_invocation`` row's two
     columns (``distribute`` BOOLEAN, ``distribute_to`` VARCHAR): the stated
@@ -325,7 +335,7 @@ def compute_invocation_id(
     pooled = sorted(str(p) for p in (across_variants or []))
     if pooled:
         parts.append(f"across_variants:{canonical_hash(pooled)}")
-    level = None if iteration_level is None else [str(k) for k in iteration_level]
+    level = level_term(iteration_level)
     if level is not None:
         parts.append(f"level:{canonical_hash(level)}")
     if isinstance(distribute, str) and distribute:

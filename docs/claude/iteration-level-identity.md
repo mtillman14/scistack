@@ -3,6 +3,15 @@
 *Written 2026-10-01 with `.claude/plan-iteration-level-identity.md`. Read this before
 touching invocation identity, run options, `current_run_options`, or the skip gate.*
 
+> **Update 2026-12-06: the level is a SET.** Every identity use spells it through
+> `scidb.provenance.graph.level_term` (the keys sorted): the `level:` term of the
+> invocation id, the `__level` version key (record ids) and the run-options label
+> (`level=session/subject`). Reordering the schema keys therefore never changes a
+> step's identity (`test_iteration_level_identity.py::test_reordering_the_keys_does_not_rerun_a_step`).
+> A pin written in dataset order (`level=subject/session`) still matches:
+> `run_options_label_matches` sorts both sides. `_invocation.iteration_level` stores
+> the sorted list too. Plan: `.claude/plan-order-free-keys.md`, stage A.
+
 ## The bug that made it necessary
 
 `DemographicsTable`, loaded from one CSV by the built-in `pandas.read_csv` node

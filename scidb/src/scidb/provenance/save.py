@@ -615,7 +615,7 @@ def _distribute_to(meta: dict) -> "str | None":
 
 
 def _iteration_level(meta: dict) -> "list[str] | None":
-    """The schema keys the call iterated (``__level``, dataset order; ``[]`` =
+    """The schema keys the call iterated (``__level``, sorted: graph.level_term; ``[]`` =
     one call), or None when the meta carries none (a direct save). The ONE
     reader of ``__level`` on the save side, so the identity, the cache key and
     the stored column cannot disagree (docs/claude/iteration-level-identity.md).

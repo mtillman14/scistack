@@ -276,3 +276,71 @@ def test_a_completed_run_is_complete_to_the_predictor(db):
     present = present_invocation_schema_pairs(db._duck, inv_ids)
     assert expected, "the prediction must not be empty"
     assert not (expected - present), "the predictor must use the recorded level"
+
+
+# ---------------------------------------------------------------------------
+# 7. The level is a SET: key order never changes identity (2026-12-06,
+#    .claude/plan-order-free-keys.md stage A)
+# ---------------------------------------------------------------------------
+
+
+class TestOrderFree:
+    def test_the_invocation_id_ignores_key_order(self):
+        base = ("h", None, False, [("x", "r1", None)])
+        assert compute_invocation_id(*base, iteration_level=["subject", "session"]) == (
+            compute_invocation_id(*base, iteration_level=["session", "subject"])
+        )
+
+    def test_the_version_key_and_label_are_sorted(self):
+        cfg = ForEachConfig(il_value, {}, level=["subject", "session"])
+        assert cfg.to_config_keys()["__level"] == ["session", "subject"]
+        assert run_options_label(False, None, iteration_level=["subject", "session"]) == (
+            "distribute=false, level=session/subject"
+        )
+
+    def test_a_pin_in_dataset_order_still_matches(self):
+        label = run_options_label(False, None, iteration_level=["subject", "session"])
+        assert run_options_label_matches("distribute=false, level=subject/session", label)
+        assert run_options_label_matches("distribute=false, level=session/subject", label)
+        assert not run_options_label_matches("distribute=false, level=subject", label)
+
+
+class _OfRaw(BaseVariable):
+    pass
+
+
+class _OfOut(BaseVariable):
+    pass
+
+
+def of_double(raw):
+    CALLS.append(1)
+    return float(np.sum(raw)) * 2.0
+
+
+def test_reordering_the_keys_does_not_rerun_a_step(tmp_path):
+    """Swap two iterated keys in a dataset that holds data: the next run of the
+    step is the SAME invocation, so skip_computed skips every call."""
+    from scidb.store.schema_keys_change import change_schema_keys
+
+    _scifor.set_schema([])
+    CALLS.clear()
+    path = tmp_path / "of.duckdb"
+    db = configure_database(path, ["subject", "session"])
+    for s in ("01", "02"):
+        for v in ("a", "b"):
+            _OfRaw.save(np.array([1.0]), subject=s, session=v)
+    for_each(of_double, {"raw": _OfRaw}, [_OfOut], subject=[], session=[])
+    before = sorted(r[0] for r in db._duck.fetchall("SELECT invocation_id FROM _invocation WHERE function_name = 'of_double'"))
+    assert len(before) == 4
+
+    change_schema_keys(db, ["session", "subject"])
+    _scifor.set_schema([])
+    db = configure_database(path, ["session", "subject"])
+    CALLS.clear()
+    for_each(of_double, {"raw": _OfRaw}, [_OfOut], subject=[], session=[], skip_computed=True)
+    assert CALLS == [], "a reorder must not change the step's identity"
+    after = sorted(r[0] for r in db._duck.fetchall("SELECT invocation_id FROM _invocation WHERE function_name = 'of_double'"))
+    assert after == before
+    db.close()
+    _scifor.set_schema([])
