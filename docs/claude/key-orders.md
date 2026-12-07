@@ -54,38 +54,10 @@ scidb.delete_key_order("10MWT")
 
 ## Suggested orders (from PathInput templates)
 
-`scidb.store.key_order_suggest` (`.claude/plan-suggest-key-order.md`) is the
-one owner of suggestions. A suggestion is only a proposal.
-
-- **Rule** (`suggest_order`, pure):
-  - rank by folder depth, then left to right;
-  - disagreeing templates are a conflict: reported with both sides, never
-    voted on, and the pair keeps the current order;
-  - keys no template names go last (`cycle`);
-  - planning keys no template names go first (and a scoped suggestion's own
-    scope keys);
-  - the default is held to the tree (a template against it is a `tree`
-    conflict); scoped suggestions are not;
-  - ties keep the current order.
-- **Groups** (`suggest_key_orders(db, extra_templates)`): every recorded
-  PathInput spec, grouped by the planning-key values of the locations its
-  calls saved at, projected onto the planning keys its template does NOT name.
-  Declared-but-never-run PathInputs (the GUI passes them) count toward the
-  default only. Each group reports its `stored` order (auto name
-  `task=10MWT`) and `same_as_default`.
-- **Apply** (`apply_key_order_suggestion(db, default=, groups=)`): stores what
-  the user left in each ticked row, which may be edited.
-  - Groups go through `set_key_order` under their auto name. Re-applying
-    replaces those; orders the user named are untouched.
-  - The default goes through `change_schema_keys`. It must keep the key set
-    and respect the tree. It closes the database (the GUI reopens it).
-- **GUI**: Schema Keys dialog → "Key orders" → **Suggest from PathInputs**.
-  - Each row is editable (text or ↑/↓), with its sources, top and bottom
-    placements, and conflicts.
-  - A group whose stored order differs from the fresh suggestion starts
-    unticked ("stored order differs (edited?)").
-  - The row logic is `keyOrderSuggestion.ts`. The handlers are
-    `suggest_key_orders` and `apply_key_order_suggestion`.
+`scidb.suggest_key_orders()` proposes a default order and one per planning
+group from the PathInput templates; the Schema Keys dialog's **Suggest from
+PathInputs** shows them editable before applying. The rule, the groups, the
+apply and the GUI panel: docs/claude/key-order-suggestions.md.
 
 ## Not done
 
