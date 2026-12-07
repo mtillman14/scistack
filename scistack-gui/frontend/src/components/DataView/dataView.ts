@@ -17,7 +17,7 @@
  */
 
 export type CellState =
-  | 'present' | 'warning' | 'outdated' | 'failed'
+  | 'present' | 'warning' | 'outdated' | 'failed' | 'missing'
   | 'missing_input' | 'new' | 'not_run' | 'excluded'
 
 export interface Cell {
@@ -112,7 +112,7 @@ export interface Row {
 /** Worst first when rolling up (the Python side's `_SEVERITY`). */
 export const SEVERITY: Record<CellState, number> = {
   excluded: 0, present: 1, warning: 2, new: 3, outdated: 4,
-  not_run: 5, missing_input: 6, failed: 7,
+  not_run: 5, missing: 6, missing_input: 7, failed: 8,
 }
 
 /** THE text key of a location at some keys: `subject=01|trial=3`. */

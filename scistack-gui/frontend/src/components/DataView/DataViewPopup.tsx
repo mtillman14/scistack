@@ -50,6 +50,7 @@ const STATE_COLOR: Record<CellState, string> = {
   warning: '#d97706',
   outdated: '#d97706',
   failed: '#dc2626',
+  missing: '#dc2626',
   missing_input: '#dc2626',
   new: '#2563eb',
   not_run: '#6b7280',

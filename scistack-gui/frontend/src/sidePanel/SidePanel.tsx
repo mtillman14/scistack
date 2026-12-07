@@ -21,6 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { callBackend } from '../api'
+import { statesForReason } from '../components/DAG/stepVerdict'
 import { exclusionRows, stepRows, type GraphPayload } from './pipelineTreeCore'
 import type { SideHost, SideState } from './sideHost'
 import {
@@ -62,14 +63,6 @@ function writeStored(key: string, value: string): void {
   }
 }
 
-/** The data view filter a step's first reason opens on (as the tree had it). */
-const STATES_FOR_REASON: Record<string, string[]> = {
-  failed: ['failed'],
-  missing_input: ['missing_input'],
-  not_run: ['not_run', 'new'],
-  code_changed: ['outdated'],
-  inputs_changed: ['outdated'],
-}
 
 type Reveal = (nodeId: string | null, variables: string[], reasonKind?: string) => void
 
@@ -92,7 +85,7 @@ export default function SidePanel({ host }: { host: SideHost }) {
 
   const reveal: Reveal = useCallback(
     (nodeId, variables, reasonKind) =>
-      host.reveal({ node_id: nodeId, variables, states: STATES_FOR_REASON[reasonKind ?? ''] ?? [] }),
+      host.reveal({ node_id: nodeId, variables, states: statesForReason(reasonKind) }),
     [host],
   )
 

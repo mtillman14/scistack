@@ -61,6 +61,7 @@ export function verdictTitle(v: StepVerdict): string {
 export function statesForReason(kind: string | undefined): string[] {
   switch (kind) {
     case 'failed': return ['failed']
+    case 'missing': return ['missing']
     case 'missing_input': return ['missing_input']
     case 'not_run': return ['not_run', 'new']
     case 'code_changed':

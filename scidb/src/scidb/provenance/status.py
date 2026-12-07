@@ -24,6 +24,8 @@ a location (global, scoped to the output, or inherited from an input:
 ⚠     warning         present, with an anomaly finding (``findings``)
 ↻     outdated        present, but the code changed or an input was re-saved
 ✕     failed          the last run raised here (error text kept)
+∅     missing         the step saved below its level (``distribute``) and
+                      other data has this saved location, but it does not
 ↓     missing_input   not computed: an input has no data here
 ＋    new             inputs present, no output, the step ran before and
                       the inputs arrived since (attention, not a problem)
@@ -34,7 +36,7 @@ a location (global, scoped to the output, or inherited from an input:
 **Step verdict** over the planned locations (scoped to a run's
 ``locations=`` for a run verdict): ✅ succeeded (every counted location ✓),
 ⚠ succeeded with warnings (every one present, some ⚠), otherwise not
-complete with reasons in a fixed priority (✕ > ↓ > ○ > ↻), plus ⏸ cancelled
+complete with reasons in a fixed priority (✕ > ∅ > ↓ > ○ > ↻; ∅ missing never asks for a run), plus ⏸ cancelled
 / stopped for a run. ＋ new is never part of the word: it is an attention
 note beside it. Every input is a stored fact (records, ``_run_outcome``,
 exclusions, ``_schema``), so no surface computes a private version; GUI-only
@@ -50,7 +52,7 @@ from __future__ import annotations
 import itertools
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -63,11 +65,14 @@ PRESENT = "present"
 WARNING = "warning"
 OUTDATED = "outdated"
 FAILED = "failed"
+#: A step that saves below its level (``distribute``) saved at the run
+#: location but not at this saved location, which other data has.
+MISSING = "missing"
 MISSING_INPUT = "missing_input"
 NEW = "new"
 NOT_RUN = "not_run"
 EXCLUDED = "excluded"
-STATES = (PRESENT, WARNING, OUTDATED, FAILED, MISSING_INPUT, NEW, NOT_RUN, EXCLUDED)
+STATES = (PRESENT, WARNING, OUTDATED, FAILED, MISSING, MISSING_INPUT, NEW, NOT_RUN, EXCLUDED)
 
 #: THE glyph of each state.
 GLYPHS = {
@@ -75,6 +80,7 @@ GLYPHS = {
     WARNING: "⚠",
     OUTDATED: "↻",
     FAILED: "✕",
+    MISSING: "∅",
     MISSING_INPUT: "↓",
     NEW: "＋",
     NOT_RUN: "○",
@@ -87,6 +93,7 @@ LABELS = {
     WARNING: "warning",
     OUTDATED: "outdated",
     FAILED: "failed",
+    MISSING: "missing",
     MISSING_INPUT: "missing input",
     NEW: "new",
     NOT_RUN: "not run",
@@ -100,6 +107,7 @@ MEANINGS = {
     WARNING: "Saved, but something looks odd (empty, all NaN, NaN added, an unusual shape or an outlier).",
     OUTDATED: "Saved by older code, or from inputs saved again since. Run again to update.",
     FAILED: "The step raised an error here on its last run, or computed a value that could not be saved.",
+    MISSING: "Other data has this location, but this step saved nothing here. Exclude it if that is expected.",
     MISSING_INPUT: "An input this step needs is not there.",
     NEW: "Inputs arrived since the step last ran. Run to include.",
     NOT_RUN: "Inputs are there, but the step has not run here yet.",
@@ -114,7 +122,7 @@ INPUTS_CHANGED = "inputs_changed"
 #: lowest so that one output excluded and another failed reads failed.
 _SEVERITY = {
     EXCLUDED: 0, PRESENT: 1, WARNING: 2, NEW: 3, OUTDATED: 4,
-    NOT_RUN: 5, MISSING_INPUT: 6, FAILED: 7,
+    NOT_RUN: 5, MISSING: 6, MISSING_INPUT: 7, FAILED: 8,
 }
 
 # The verdict words.
@@ -131,9 +139,9 @@ VERDICT_LABELS = {
 # Reason kinds, in THE priority order (a run adds cancelled / stopped first).
 CANCELLED = "cancelled"
 STOPPED = "stopped"
-REASON_ORDER = (CANCELLED, STOPPED, FAILED, MISSING_INPUT, NOT_RUN, CODE_CHANGED, INPUTS_CHANGED)
+REASON_ORDER = (CANCELLED, STOPPED, FAILED, MISSING, MISSING_INPUT, NOT_RUN, CODE_CHANGED, INPUTS_CHANGED)
 REASON_GLYPHS = {
-    CANCELLED: "⏸", STOPPED: "⏸", FAILED: "✕", MISSING_INPUT: "↓", NOT_RUN: "○",
+    CANCELLED: "⏸", STOPPED: "⏸", FAILED: "✕", MISSING: "∅", MISSING_INPUT: "↓", NOT_RUN: "○",
     CODE_CHANGED: "✎", INPUTS_CHANGED: "↑", WARNING: "⚠", EXCLUDED: "⊘", NEW: "＋",
 }
 
@@ -204,6 +212,10 @@ class VariableStatus:
     #: key they carry. A step that saves below its level (``distribute``)
     #: has records deeper than ``keys``; the data view lists them there.
     record_locations: dict[str, dict] = field(default_factory=dict, repr=False)
+    #: Where the records are SAVED (:func:`saved_keys`): ``keys``, or deeper
+    #: for a step that saves below its level. Then every location the step
+    #: saved at is listed per saved location (present, ∅ missing or ⊘).
+    saved_keys: list[str] = field(default_factory=list)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -218,6 +230,7 @@ class VariableStatus:
             "variable": self.variable,
             "function_name": self.function_name,
             "keys": list(self.keys),
+            "saved_keys": list(self.saved_keys or self.keys),
             "resolved": self.resolved,
             "counts": self.counts,
             "planned": len(self.locations),
@@ -243,7 +256,7 @@ class Reason:
         """``✕ 3 failed``, ``○ not run`` (no count when unknown)."""
         words = {
             CANCELLED: "cancelled", STOPPED: "stopped at the first error",
-            FAILED: "failed", MISSING_INPUT: "missing input", NOT_RUN: "not run",
+            FAILED: "failed", MISSING: "missing", MISSING_INPUT: "missing input", NOT_RUN: "not run",
             CODE_CHANGED: "code changed", INPUTS_CHANGED: "inputs changed",
             WARNING: "warning" if self.count == 1 else "warnings",
             EXCLUDED: "excluded", NEW: "new",
@@ -913,6 +926,9 @@ def variable_status(
                     else f"no {variable} here"
                 ),
             ))
+    vs.saved_keys = saved_keys(keys, mine, schema_keys)
+    if vs.saved_keys != keys:
+        vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
     if excluded_with_data:
         first = ", ".join(f"{k}={v}" for k, v in excluded_with_data[0].items() if v is not None)
         vs.notes.append(
@@ -927,6 +943,111 @@ def variable_status(
 # ---------------------------------------------------------------------------
 # The verdict
 # ---------------------------------------------------------------------------
+
+
+def saved_keys(run_keys: list[str], record_locations: dict[str, dict], schema_keys: list[str]) -> list[str]:
+    """THE keys a variable's records are SAVED at (schema order).
+
+    Usually the step's level (*run_keys*). A step that saves below the level
+    it runs at (``distribute``: run per session, one record per trial) has
+    records at deeper keys (bug 2026-12-06, ``loadGaitRiteOneFile``). Only
+    ever deeper: a record coarser than the step's level never makes it
+    coarser.
+    """
+    carried = {k for loc in record_locations.values() for k, v in loc.items() if v is not None}
+    deeper = [k for k in schema_keys if k in carried or k in run_keys]
+    return deeper if set(deeper) > set(run_keys) else list(run_keys)
+
+
+def _at_saved_keys(db, vs: VariableStatus, step: "_Step", keys: list[str], location_filter) -> list[LocationStatus]:
+    """*vs*'s locations with every run location the step SAVED at listed per
+    saved location, planned by THE rule (:func:`planned_locations`, so key
+    roles and planning groups apply across all of ``_schema``): a record
+    there keeps the run location's state, an exclusion makes it ⊘, else it is
+    ∅ missing (other data has the location; this step saved nothing there).
+
+    The user's case (2026-12-06): GaitRite loaded per session saves trials
+    1-10; RawEMG then adds trial 11, so LoadedGAITRite reads ∅ at trial 11
+    until it is excluded as missing on purpose. Run locations not saved at
+    (not run, failed, missing input, excluded) stay one location each.
+    """
+    from scidb.store.exclusions import governing_exclusions
+    from scidb.store.unrecorded import partial_keys
+
+    variable = vs.variable
+    schema_keys = list(db.dataset_schema_keys)
+    saved = vs.saved_keys
+    try:
+        planned = planned_locations(db, saved, variables=[variable])
+    except ValueError as e:
+        vs.notes.append(f"{variable}'s saved locations were not checked: {e}")
+        Log.warn(f"[status] {step.fn_name} -> {variable}: {e}")
+        return vs.locations
+    if location_filter is not None:
+        planned = [p for p in planned if location_filter.matches(p)]
+    partial = set(partial_keys(db, [variable], saved).get(variable, ()))
+    deeper = [k for k in saved if k not in keys]
+
+    under: dict[tuple, list[dict]] = {}
+    for p in planned:
+        under.setdefault(_loc_key(p, keys), []).append(p)
+
+    out: list[LocationStatus] = []
+    n = {PRESENT: 0, MISSING: 0, EXCLUDED: 0}
+    first_missing: list[dict] = []
+    for run_loc in vs.locations:
+        if not run_loc.record_ids or run_loc.state == EXCLUDED:
+            out.append(run_loc)
+            continue
+        groups: dict[tuple, list[str]] = {}
+        for rid in run_loc.record_ids:
+            proj = _project(vs.record_locations.get(rid, {}), saved, partial)
+            groups.setdefault(proj if proj is not None else _loc_key(run_loc.location, saved), []).append(rid)
+        # Planned saved locations under this run location, then any record
+        # location the rule did not plan. A not-recorded (blank) saved key is
+        # kept only where a shown record sits: another variant's coarse
+        # record must not make a "—" gap.
+        cands = [
+            p for p in under.get(_loc_key(run_loc.location, keys), [])
+            if all(p.get(k) is not None for k in deeper) or _loc_key(p, saved) in groups
+        ]
+        seen = {_loc_key(p, saved) for p in cands}
+        cands += [
+            {k: v for k, v in zip(saved, proj) if v is not _ALL}
+            for proj in groups if proj not in seen
+        ]
+        exclusions = governing_exclusions(cands, schema_keys, db, variables=[variable, *step.inputs])
+        for loc, excl in zip(cands, exclusions):
+            rids = groups.get(_loc_key(loc, saved), [])
+            if excl is not None:
+                n[EXCLUDED] += 1
+                out.append(LocationStatus(
+                    location=loc, state=EXCLUDED, record_ids=rids,
+                    detail=excl.describe(variable), exclusion=excl.to_dict(variable),
+                ))
+            elif rids:
+                n[PRESENT] += 1
+                out.append(replace(run_loc, location=loc, record_ids=rids))
+            else:
+                n[MISSING] += 1
+                if len(first_missing) < 5:
+                    first_missing.append(loc)
+                at = ", ".join(f"{k}={run_loc.location[k]}" for k in keys if run_loc.location.get(k) is not None)
+                here = ", ".join(f"{k}={loc.get(k)}" for k in deeper)
+                out.append(LocationStatus(
+                    location=loc, state=MISSING,
+                    detail=(
+                        f"{step.fn_name} saved {variable} at {at or 'the dataset'} but not at {here}, "
+                        f"which other data has. Exclude it here if that is expected."
+                    ),
+                ))
+    Log.info(
+        f"[status] {step.fn_name} -> {variable}: saved per {deeper} below {keys}; "
+        f"{n[PRESENT]} present, {n[MISSING]} missing, {n[EXCLUDED]} excluded saved location(s)"
+    )
+    if first_missing:
+        Log.debug(f"[status] {variable}: first missing saved location(s): {first_missing}")
+    return out
 
 
 def _merge_locations(outputs: list[VariableStatus]) -> dict[tuple, LocationStatus]:
@@ -977,6 +1098,7 @@ def verdict_of(
         CANCELLED: 1 if cancelled else 0,
         STOPPED: 1 if stopped and not cancelled else 0,
         FAILED: counts[FAILED],
+        MISSING: counts[MISSING],
         MISSING_INPUT: counts[MISSING_INPUT],
         NOT_RUN: counts[NOT_RUN],
         CODE_CHANGED: by[CODE_CHANGED],
@@ -1139,7 +1261,7 @@ def _raw_status(db, name: str) -> VariableStatus:
     schema_keys = list(db.dataset_schema_keys)
     records = _records_by_location(db, name)
     keys = [k for k in schema_keys if any(loc.get(k) is not None for loc in records.values())]
-    vs = VariableStatus(variable=name, function_name=None, keys=keys, record_locations=records)
+    vs = VariableStatus(variable=name, function_name=None, keys=keys, record_locations=records, saved_keys=list(keys))
     vs.notes.append(f"{name} is not made by a step (raw or saved by hand): nothing was checked")
     if not records:
         vs.resolved = False

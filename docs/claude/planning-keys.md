@@ -27,7 +27,10 @@ processed like any other value.
 
 **Only planned locations read them**: the data view's `present/expected`
 footer, each step's verdict (✅ / ✕ N missing), and the inventory's default
-grouping. **Runs, plots and Stat Studio never read them.** Declaring
+grouping. A step that saves below its level (`distribute`, run per session,
+saved per trial) is planned at its SAVED keys too, so trial counts are
+compared across all of `_schema` within each planning group: GaitRite with
+trials 1-10 reads ∅ missing at trial 11 once RawEMG saves it there. **Runs, plots and Stat Studio never read them.** Declaring
 `subject, task` planning keys does not change how a step pools subjects, how
 a plot groups by task, or how Stat Studio classifies a factor as within- or
 between-subject (Stat Studio derives that from the data itself).
@@ -123,7 +126,7 @@ every key but `trial`, so it covers any trial there, and the step reads ✅.
 | a not-recorded location's spelling | `unrecorded.location_text` (`""`), `UNRECORDED_TEXT` (`—`) | rid index, `RecordPool`, data view |
 | what a combo value selects | `scifor.keys` | `for_each` (both languages), CSV export |
 | planning groups and crossed values | `inventory.strata_of` | `planned_locations`, inventory |
-| planned locations | `status.planned_locations` | step verdict, data view |
+| planned locations | `status.planned_locations` | step verdict, data view, a distributed output's saved locations (`status._at_saved_keys`) |
 
 ## Limits
 

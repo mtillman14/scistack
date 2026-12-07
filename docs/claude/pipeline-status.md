@@ -19,7 +19,7 @@ here sits on top of it.
 |---|---|---|
 | Did that step / run work? | node reason chip, run report "Did it work?", Activity Bar Steps tab | `scidb.provenance.status.step_status` / `run_verdict` |
 | Why not, and where? | a reason → the data view filtered to those states | same |
-| What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); focused on one variable it lists only that variable's locations (`data_view._row_locations`); a column is listed at the keys its records are SAVED at (`data_view._saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial), and its footer counts those cells (10 saved trials -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
+| What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); focused on one variable it lists only that variable's locations (`data_view._row_locations`); a column is listed at the keys its records are SAVED at (`status.saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial); status plans those saved locations by THE rule (`status._at_saved_keys`, under each run location the step saved at), so a trial other data has but the output lacks is ∅ missing; its footer counts those cells (10 saved trials, trial 11 in RawEMG -> 10/11; excluded -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
 | What did this run add or remove, and why? | run report "Changed schema key combinations" | `scidb.provenance.combo_changes` |
 | Does anything look wrong? | ⚠ warning state, run report "What looks odd?" | `scidb.provenance.findings` |
@@ -51,6 +51,7 @@ step_status(<fn>)` line names each phase).
 | ⚠ | warning | a record is here with a finding (`findings_for_records`) |
 | ✓ | present | a record of this step is here |
 | ↓ | missing input | no record, and an input has no record matching here |
+| ∅ | missing | a step that saves below its level (`distribute`) saved at the run location but not at this saved location, which the planned-locations rule expects (other data has it). Never asks for a run; exclude it if expected |
 | ＋ | new | no record, inputs present, the step ran before, and the inputs here were saved after its last run |
 | ○ | not run | no record, inputs present, otherwise |
 
@@ -61,8 +62,8 @@ cannot be seen and only re-saved inputs read ↻. MATLAB proxies hash through
 **Step verdict** (`status.verdict_of`): over the planned locations, worst
 state per location across outputs. ✅ succeeded (every counted location ✓),
 ⚠ succeeded with warnings (every one present, some ⚠), else ✕ not complete
-with reasons in the fixed order ⏸ cancelled > ⏸ stopped > ✕ failed > ↓
-missing input > ○ not run > ✎ code changed > ↑ inputs changed. Counted =
+with reasons in the fixed order ⏸ cancelled > ⏸ stopped > ✕ failed > ∅
+missing > ↓ missing input > ○ not run > ✎ code changed > ↑ inputs changed. Counted =
 planned − excluded − new. **＋ new is never part of the word**: it is the
 second chip (`＋4 new · run to include`: it says what to do, because a ✅ on a red node otherwise looks contradictory). A step with no level reads "○ not run" with no count,
 never "0 of 0". `needs_running` is true for any ✕ ○ ＋ ↻ or a step that never

@@ -9,8 +9,9 @@ This module is what the GUI reads; it computes nothing of its own:
   view lists): every saved location when showing every variable, else only
   the locations the shown columns have cells at;
 * a column's cells are at the keys its records are saved at
-  (:func:`_saved_keys`): the step's level, or deeper for a step that saves
-  below it (``distribute``); the footer counts those cells;
+  (``status.saved_keys``): the step's level, or deeper for a step that saves
+  below it (``distribute``, whose saved locations status plans: ∅ missing
+  where other data has a trial it lacks); the footer counts those cells;
 * each column's footer is ``present/expected``: expected is the step's
   planned locations (``status.planned_locations``) minus excluded ones.
 
@@ -120,23 +121,11 @@ def data_view(
     }
 
 
-def _saved_keys(vs: "st.VariableStatus", schema_keys: list[str]) -> list[str]:
-    """The keys a column's cells are listed at: where its records are SAVED.
-
-    Usually the step's level (``vs.keys``). A step that saves below the level
-    it runs at (``distribute``: run per session, one record per trial) has
-    records at deeper keys; a data view shows the data there, one cell per
-    saved location, not the run's one location with every trial folded in
-    (bug 2026-12-06, ``loadGaitRiteOneFile``). Only ever deeper: a record
-    coarser than the step's level never makes the column coarser.
-    """
-    carried = {k for loc in vs.record_locations.values() for k, v in loc.items() if v is not None}
-    deeper = [k for k in schema_keys if k in carried or k in vs.keys]
-    return deeper if set(deeper) > set(vs.keys) else list(vs.keys)
-
-
 def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:
-    keys = _saved_keys(vs, schema_keys)
+    # Where the records are saved: ``status.saved_keys`` (THE owner), so a
+    # distributed step's trials are cells, ∅ missing where other data has a
+    # trial it lacks (planned there by status, not here).
+    keys = list(vs.saved_keys or vs.keys)
     notes = list(vs.notes)
     if keys != list(vs.keys):
         notes.append(
@@ -332,7 +321,7 @@ def _row_locations(
         # key (``—``) or a ragged "all" row. Only rows at every schema key, so
         # a coarser column's cells never become rows of their own; and only a
         # column that runs at those keys: one re-keyed to where it saves
-        # (``_saved_keys``) has saved locations the combinations list already,
+        # (``status.saved_keys``) has saved locations the combinations list already,
         # and a not-run location spelled ``(all)`` that is not a row.
         for col in columns_all or ():
             if list(col.get("keys") or []) != list(schema_keys):

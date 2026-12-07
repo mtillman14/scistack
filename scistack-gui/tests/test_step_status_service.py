@@ -66,7 +66,9 @@ def test_view_part_carries_the_legend(client):
     """The data view's legend (its filter buttons) is built from the reply:
     every state, in scidb's order, each with a glyph, a label and a meaning."""
     view = post(client, "/api/data-view", {"part": "view"})
-    assert view["states"][0] == "present" and len(view["states"]) == 8
+    from scidb.provenance.status import STATES
+
+    assert view["states"] == list(STATES) and view["states"][0] == "present"
     for s in view["states"]:
         assert view["glyphs"][s] and view["labels"][s] and view["meanings"][s], s
 

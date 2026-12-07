@@ -759,3 +759,89 @@ class TestDataViewSavedLevel:
         (col,) = data_view(db, ["PsFilt"])["columns"]
         assert col["keys"] == col["run_keys"] == ["subject", "trial"]
         assert len(col["cells"]) == 4
+
+
+def ps_rows(signal):
+    """One call per subject; ``distribute`` saves one record per row (trial)."""
+    return np.ones((len(np.ravel(signal)), 2))
+
+
+class TestDistributedMissingTrials:
+    """A distributed output reads ∅ missing where OTHER data has a trial it lacks.
+
+    The user's case (2026-12-06, ``afl_from_PC.duckdb``): GaitRite loaded per
+    session from a PathInput saves trials 1-10 (distribute=True); EMG / XSENS
+    then save trials 1-11. Trial 11 is in ``_schema`` now, so LoadedGAITRite
+    must read ∅ missing there (it showed nothing, footer 10/10), until the
+    user excludes it as missing on purpose.
+    """
+
+    @staticmethod
+    def _load(subject, n):
+        PsRaw.save(np.arange(float(n)), subject=subject)
+        for_each(ps_rows, {"signal": PsRaw}, [PsFilt], subject=[subject], distribute=True)
+
+    @staticmethod
+    def _other(subject, n):
+        for i in range(1, n + 1):
+            PsOther.save(np.array([1.0]), subject=subject, trial=str(i))
+
+    @staticmethod
+    def _col(db, subject="S01"):
+        from scidb.provenance.data_view import data_view
+
+        (col,) = data_view(db, ["PsFilt"])["columns"]
+        cells = {k: c for k, c in col["cells"].items() if k.startswith(f"subject={subject}|")}
+        return col, cells
+
+    def test_the_users_three_steps(self, db):
+        # 1. Only the 10 GaitRite trials are known: all good.
+        self._load("S01", 10)
+        col, cells = self._col(db)
+        assert col["footer"] == "10/10", col["cells"]
+        assert {c["state"] for c in cells.values()} == {st.PRESENT}
+        assert st.step_status(db, "ps_rows").word == st.SUCCEEDED
+
+        # 2. EMG brings 11 trials: trial 11 is missing for the GaitRite output.
+        self._other("S01", 11)
+        col, cells = self._col(db)
+        assert col["footer"] == "10/11", col["cells"]
+        missing = [k for k, c in cells.items() if c["state"] == st.MISSING]
+        assert missing == ["subject=S01|trial=11"], cells
+        assert "trial=11" in cells[missing[0]]["detail"]
+        v = st.step_status(db, "ps_rows")
+        assert v.word == st.NOT_COMPLETE and v.chip() == "∅ 1 missing", v.status_line()
+        assert v.reasons[0].locations == [{"subject": "S01", "trial": "11"}]
+        assert not v.needs_running, "running the same file again adds no trial"
+
+        # 3. Missing on purpose: excluded for this variable only.
+        ex.exclude_schema("missing on purpose", db, variable="PsFilt", subject="S01", trial="11")
+        col, cells = self._col(db)
+        assert cells["subject=S01|trial=11"]["state"] == st.EXCLUDED
+        assert col["footer"] == "10/10"
+        assert st.step_status(db, "ps_rows").word == st.SUCCEEDED
+
+    def test_trials_are_compared_within_each_planning_group(self, db):
+        self._load("S01", 10)
+        self._other("S01", 11)
+        self._load("S02", 8)
+        self._other("S02", 8)
+        # Crossed (the default): S02 is expected to have trials 9-11 too.
+        _col, s02 = self._col(db, "S02")
+        assert sum(c["state"] == st.MISSING for c in s02.values()) == 3
+        # subject a planning key: each subject's trials come from its own data.
+        set_key_role(db, "subject", "planning")
+        col, s02 = self._col(db, "S02")
+        assert {c["state"] for c in s02.values()} == {st.PRESENT}, s02
+        _col, s01 = self._col(db, "S01")
+        assert [k for k, c in s01.items() if c["state"] == st.MISSING] == ["subject=S01|trial=11"]
+        assert col["footer"] == "18/19"
+
+    def test_a_step_not_run_somewhere_stays_one_cell(self, db):
+        """Only run locations the step SAVED at are split per trial."""
+        self._load("S01", 2)
+        PsRaw.save(np.arange(3.0), subject="S02")
+        self._other("S02", 3)
+        _col, s02 = self._col(db, "S02")
+        assert list(s02) == ["subject=S02|trial=(all)"], s02
+        assert s02["subject=S02|trial=(all)"]["state"] in (st.NOT_RUN, st.NEW)
