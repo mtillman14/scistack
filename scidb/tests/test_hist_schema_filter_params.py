@@ -357,22 +357,19 @@ class TestErrorHandling:
             )
 
     def test_invalid_schema_key_in_filter(self, db):
-        """schema_filter with invalid key name processes all actual schema keys."""
+        """A schema_filter naming a key the dataset does not have is an error
+        naming the key. Until 2026-12-06 the load swallowed it into an empty
+        input, so the run quietly processed nothing
+        (plan-structure-from-data.md, stage 2)."""
         _seed_raw(db, subjects=(1,), sessions=("A",), trials=(1,))
 
-        # Use a key that doesn't exist in schema
-        # This should iterate over all actual schema keys and also try the nonexistent one
-        result = for_each(
-            process,
-            inputs={"raw_data": RawData, "threshold": 2.0},
-            outputs=[ProcessedData],
-            schema_filter={"nonexistent_key": [1]},
-        )
-
-        # Should still process the actual schema keys (subject, session, trial)
-        # The nonexistent_key just gets an empty value list
-        assert result is not None
-        assert len(result) >= 0  # May be 0 if nonexistent_key has no values
+        with pytest.raises(ValueError, match="nonexistent_key"):
+            for_each(
+                process,
+                inputs={"raw_data": RawData, "threshold": 2.0},
+                outputs=[ProcessedData],
+                schema_filter={"nonexistent_key": [1]},
+            )
 
 
 # ---------------------------------------------------------------------------

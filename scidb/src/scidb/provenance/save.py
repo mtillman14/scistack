@@ -540,7 +540,7 @@ def invocation_identity(meta: dict, bindings) -> str:
     return compute_invocation_id(
         meta.get("__fn_hash") or "",
         as_table,
-        distribute,
+        _distribute_to(meta) or distribute,
         edges,
         across_variants=_across_variants(meta),
         iteration_level=_iteration_level(meta),
@@ -604,6 +604,14 @@ def _path_outputs(meta: dict) -> dict[str, str]:
     from scidb.model.figure_identity import PATH_OUTPUTS_KEY
 
     return {str(k): str(v) for k, v in _parse_json_dict(meta.get(PATH_OUTPUTS_KEY)).items()}
+
+
+def _distribute_to(meta: dict) -> "str | None":
+    """The stated distribute target (``__distribute_to``), or None. The ONE
+    save-side reader, so the identity, the cache key and the stored
+    ``_invocation.distribute_to`` column cannot disagree."""
+    raw = meta.get("__distribute_to")
+    return str(raw) if raw else None
 
 
 def _iteration_level(meta: dict) -> "list[str] | None":
@@ -789,6 +797,7 @@ def record_run(
             bool(meta.get("__distribute", False)),
             tuple(_across_variants(meta)),
             tuple(_iteration_level(meta) or ()) if "__level" in meta else None,
+            _distribute_to(meta),
             meta.get("__selection"),
         )
         inv_id = inv_cache.get(cache_key)
@@ -805,6 +814,7 @@ def record_run(
             distribute = bool(meta.get("__distribute", False))
             across_variants = _across_variants(meta)
             iteration_level = _iteration_level(meta)
+            distribute_to = _distribute_to(meta)
             path_outputs = _path_outputs(meta)
 
             # Assemble the full binding set (variables + constants) and the
@@ -879,7 +889,7 @@ def record_run(
             inv_id = compute_invocation_id(
                 meta.get("__fn_hash") or "",
                 as_table,
-                distribute,
+                distribute_to or distribute,
                 bindings,
                 across_variants=across_variants,
                 iteration_level=iteration_level,
@@ -920,6 +930,7 @@ def record_run(
                 for_columns or None,
                 across_variants or None,
                 iteration_level,
+                distribute_to,
             )
             for b in bindings:
                 input_edges[(inv_id, b.param, b.rid)] = b.selector
@@ -1242,7 +1253,7 @@ def _add_glue_hop(
         (virtual_rid, created_at, record_type, schema_id, None, None, False),
     )
     invocation_rows.setdefault(
-        inv_id, (inv_id, display, chain_hash, None, False, None, None, None)
+        inv_id, (inv_id, display, chain_hash, None, False, None, None, None, None)
     )
     input_edges.setdefault((inv_id, GLUE_INPUT_PARAM, source_rid), None)
     run_output_edges.setdefault((inv_id, 0), virtual_rid)
@@ -1492,6 +1503,7 @@ def _commit_graph(
                     "for_columns",
                     "across_variants",
                     "iteration_level",
+                    "distribute_to",
                 ),
                 invocation_rows.values(),
                 conflict_cols=["invocation_id"],

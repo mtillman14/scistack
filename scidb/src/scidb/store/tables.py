@@ -411,6 +411,10 @@ _core(
 # per subject and run once write identical edges. Stored so the run-option
 # label, the predictor and the skip gate can rebuild it
 # (docs/claude/iteration-level-identity.md).
+#
+# ``distribute_to``: the stated distribute target (``distribute="trial"``), NULL
+# for ``distribute=True`` or off. Folded into invocation_id only when set
+# (2026-12-06, plan-structure-from-data.md), the same way as iteration_level.
 _core(
     "_invocation",
     """
@@ -422,9 +426,11 @@ _core(
         distribute    BOOLEAN DEFAULT FALSE,
         for_columns   VARCHAR[],
         across_variants VARCHAR[],
-        iteration_level VARCHAR[]
+        iteration_level VARCHAR[],
+        distribute_to VARCHAR
     )
     """,
+    "ALTER TABLE _invocation ADD COLUMN IF NOT EXISTS distribute_to VARCHAR",
     bundle=BUNDLE_HISTORY, cleared=True,
 )
 

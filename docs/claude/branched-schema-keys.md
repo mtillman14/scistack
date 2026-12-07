@@ -55,7 +55,8 @@ precedes its children.
 | the text form (split / format) | `scifor.parse_schema_text` / `format_schema_text` |
 | stored parents | `_schema_key_parent`, via `scidb.store.schema_tree_store` (written only by create, `change_schema_keys`, `extend_schema_keys`) |
 | which keys a run iterates | `scidb.run.schema_level` (calls the tree) |
-| what key set a variable lives at | `scidb.model.filters.schema_id_key_closure` |
+| what key set a variable lives at | `scidb.model.filters.schema_id_key_set` (the keys its records name, nothing added) |
+| valid `distribute` targets, the option's spelling | `scifor.distribute.distribute_target_choices`, `distribute_option` |
 | which keys are used / unused | `scidb.store.emptiness.key_usage` |
 | can A attach to B (plots, stats) | `scistackplotdb.hierarchy.join_kind` (key-set subset) |
 
@@ -83,15 +84,29 @@ it).
 
 ## Changing the tree of a dataset that holds data
 
-**Unused keys are free; used keys are fixed.** A NULL in a key column already
-means "this record does not name this key", so:
+**A used key keeps its name; everything else can change** (2026-12-06; until
+then used keys also kept their parent and position). A NULL in a key column
+means "this record does not name this key", and a record's key set is the
+truth, so:
 
-- a NEW key (a branch, a deeper level) changes the meaning of nothing that
-  exists: `extend_schema_keys(db, paths)`;
-- a key no record and no run names can be renamed, re-parented or deleted
-  (with everything below it), by `change_schema_keys` (`key_usage` says which);
-- a used key keeps its name, parent and position. New keys go after the
-  existing ones; none can be inserted between.
+- a NEW key changes the meaning of nothing that exists, wherever it goes:
+  appended (`extend_schema_keys(db, paths)`) or inserted between used keys
+  (`change_schema_keys`);
+- ANY key can be re-parented or moved. A move rebuilds every schema-keyed
+  table in the new column order and recomputes `schema_level` on `_schema`
+  and `_variables` (it is "the deepest named key in list order", and
+  `get_or_create_schema_id` looks rows up by it);
+- a key no record and no run names can be renamed or deleted
+  (`key_usage` says which); a used key cannot.
+
+Identity: record ids, schema ids and stored invocation ids are unchanged
+(`test_extend_schema_keys.py`: `test_used_keys_can_be_reordered`,
+`test_a_new_key_can_be_inserted_between_used_ones`). A step that iterates
+two keys whose relative order changed spells its iteration level in the new
+order, so its next run is a new invocation (it re-runs).
+
+GUI: the Schema Keys dialog edits the whole declaration as text when the
+dataset holds data; scidb's refusal is shown as the error.
 
 An empty dataset is the case where every key is unused and takes the full
 rebuild. Intent rows naming a deleted key (exclusions, expectation marks) block
@@ -116,6 +131,42 @@ variable's records, the old ones are **not recorded** at it (`—`): still
 processed and expected where they sit, and planned exactly as if the key had
 been declared in place ([planning-keys.md](planning-keys.md)).
 
+## Direction (2026-12-06): structure comes from the data
+
+Plan: `.claude/plan-structure-from-data.md`.
+
+The motivating case is datasets where each planning group has its own keys. For
+example, with planning keys `subject, session, task`, 10MWT names `speed, trial,
+cycle`, 6MWT names `trial, cycle`, and balance names `eyes, shoes, trial`. These are
+declared as ONE flat list (the union of keys) plus roles. They can't be declared as
+branches: `trial` would need two parents.
+
+- **Decided against declaring structure per group or with several parents.**
+  "Sibling keys with a shared child" (balance: `eyes`, `shoes` > `trial`) is what
+  *crossed* keys plus a *ragged*/nested key already say. A declared graph would be a
+  second owner of structure next to roles, flat order and records.
+- **Rule going forward:** where data exists, a record's key set decides. The tree
+  answers only no-data questions (an empty variable's expected keys, the `distribute`
+  default, the first step's checkboxes).
+- **Built (2026-12-06):**
+  - A variable's key set is the keys its records name (`schema_id_key_set`).
+    The old ancestor padding (left over from the linear "level index") broke
+    the broadcast rule: a `{subject, trial}` filter on a `{subject, speed,
+    trial}` target was judged the same level, failed coverage, and
+    `load(as_df=True, where=)` returned an empty frame
+    (`test_where.py::TestFilterSkippingAKey`).
+  - A `where=` that cannot apply raises instead of being swallowed into an
+    empty frame (`db_load.load_all_as_df`; "no match" is still `NotFoundError`).
+  - `for_each(..., distribute="trial")` (Python and MATLAB) states the target,
+    past keys the data never names. Identity-bearing like the iteration level:
+    a version key `__distribute_to` and a `distribute_to` invocation term
+    (ids for `True` unchanged), stored in `_invocation.distribute_to` and read
+    back through `graph.distribute_sql`. Label `distribute=trial`. GUI: a "Save
+    pieces at" dropdown under Distribute, listing `get_schema_level`'s
+    `distribute_targets` (`test_distribute_named_target.py`, cases in
+    `distribute-cases.json`).
+  - A used key can be re-parented and moved; new keys can be inserted (above).
+
 ## Not in the plan (backlog)
 
 - A key with two parents (`parent_of` stays single-valued).
@@ -123,4 +174,3 @@ been declared in place ([planning-keys.md](planning-keys.md)).
 - Joining two branches THROUGH a linking variable without the measure itself
   carrying both.
 - A node-and-edge diagram editor for the schema.
-- Choosing a `distribute` target by name when a key has several children.

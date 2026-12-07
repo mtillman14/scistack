@@ -1,5 +1,5 @@
 {
-  "description": "Where distribute=True files a returned table's rows. Owner: scifor.distribute. Read by scifor/tests/test_distribute_cases.py and scimatlab/tests/matlab/scifor/TestDistributeCases.m, both end to end through for_each.",
+  "description": "Where distribute=True files a returned table's rows. Owner: scifor.distribute. A case may set \"distribute\" to a schema key name (the stated target); default true. Read by scifor/tests/test_distribute_cases.py and scimatlab/tests/matlab/scifor/TestDistributeCases.m, both end to end through for_each.",
   "cases": [
     {
       "name": "no key columns: numbered per combination, below the iterated key",
@@ -68,6 +68,38 @@
       "iterate": {},
       "frame": {"subject": ["A", null], "val": [1.0, 2.0]},
       "error": "subject: row(s) [1]"
+    },
+    {
+      "name": "a named target skips a key the data does not name (6MWT has no speed)",
+      "schema": ["subject", "task", "speed", "trial"],
+      "iterate": {"subject": "S1", "task": "6MWT"},
+      "distribute": "trial",
+      "frame": {"val": [1.0, 2.0]},
+      "addresses": [{"subject": "S1", "task": "6MWT", "trial": "1"}, {"subject": "S1", "task": "6MWT", "trial": "2"}]
+    },
+    {
+      "name": "a named target is where the walk starts: a carried target key moves it down",
+      "schema": ["subject", "task", "speed", "trial", "cycle"],
+      "iterate": {"subject": "S1"},
+      "distribute": "trial",
+      "frame": {"trial": ["1", "1", "2"], "val": [1.0, 2.0, 3.0]},
+      "addresses": [{"subject": "S1", "trial": "1", "cycle": "1"}, {"subject": "S1", "trial": "1", "cycle": "2"}, {"subject": "S1", "trial": "2", "cycle": "1"}]
+    },
+    {
+      "name": "a named target that is not a schema key",
+      "schema": ["subject", "trial"],
+      "iterate": {"subject": "S1"},
+      "distribute": "bout",
+      "frame": {"val": [1.0]},
+      "error": "is not a schema key"
+    },
+    {
+      "name": "a named target the run iterates",
+      "schema": ["subject", "trial"],
+      "iterate": {"subject": "S1"},
+      "distribute": "subject",
+      "frame": {"val": [1.0]},
+      "error": "is a key this run iterates"
     }
   ]
 }

@@ -1120,12 +1120,20 @@ class LoadMixin:
                     where,
                     version_id=version_id,
                 )
-            except Exception as _exc:
-                Log.debug(
-                    f"[load_all_as_df] {type_name}: _load_with_where raised "
-                    f"{type(_exc).__name__}: {_exc} — returning empty DataFrame"
-                )
+            except NotFoundError:
+                # No record matches: an empty table is the answer.
+                Log.debug(f"[load_all_as_df] {type_name}: where= matched nothing — empty DataFrame")
                 return pd.DataFrame()
+            except Exception as _exc:
+                # A filter that cannot apply (finer than the target, missing
+                # coverage, a bad expression) is an error, not "no rows". Until
+                # 2026-12-06 this returned an empty frame logged at DEBUG, so a
+                # broken filter looked like a filter that matched nothing.
+                Log.warn(
+                    f"[load_all_as_df] {type_name}: where= could not be applied: "
+                    f"{type(_exc).__name__}: {_exc}"
+                )
+                raise
             # where= and branch_params_filter (Variant) coexist: apply the
             # branch_params filter as a post-step on the where-matched records.
             if branch_params_filter:

@@ -34,6 +34,48 @@ class MissingSchemaKeyError(ValueError):
     scifor_fatal = True
 
 
+def distribute_option(value: Any) -> "bool | str":
+    """THE spelling of the ``distribute`` option: ``False``, ``True`` (the key
+    below the iterated ones, by the schema tree) or a schema key NAME (the
+    target, stated). Every reader (scifor, the MATLAB bridge, scidb's
+    ``RunOptions``, the GUI) goes through here, so ``"trial"``, ``True`` and
+    the text ``"true"`` mean one thing everywhere.
+
+    A name is the way to say where pieces land when the tree's default is
+    wrong for some of the data (a task that has no ``speed``):
+    docs/claude/branched-schema-keys.md, "Direction".
+    """
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lower() in ("", "false", "0"):
+            return False
+        if text.lower() in ("true", "1"):
+            return True
+        return text
+    return bool(value)
+
+
+def distribute_target_name(value: Any) -> "str | None":
+    """The stated target of a ``distribute`` option, or None (off, or ``True``)."""
+    option = distribute_option(value)
+    return option if isinstance(option, str) else None
+
+
+def distribute_target_choices(
+    schema_keys: Sequence[str], iterated: Iterable[str]
+) -> "list[str]":
+    """The keys ``distribute="<key>"`` may name for a run iterating *iterated*:
+    every schema key the run does not iterate, in dataset order. THE rule:
+    ``for_each`` refuses any other name, and the GUI's target dropdown lists
+    exactly these (``get_schema_level``'s ``distribute_targets``)."""
+    skip = set(iterated)
+    return [k for k in schema_keys if k not in skip]
+
+
 def resolve_target(
     schema_keys: Sequence[str],
     start_key: str,

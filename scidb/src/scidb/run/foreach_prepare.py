@@ -359,7 +359,7 @@ def _normalize_glue(
 
 
 def _resolve_iterables(
-    metadata_iterables: dict, inputs: dict, db, distribute: bool
+    metadata_iterables: dict, inputs: dict, db, distribute: "bool | str"
 ) -> "tuple[dict, list | None, list, Any]":
     """Prepare stage: settle the metadata iterables before any data loads.
 
@@ -807,7 +807,7 @@ def _dry_run_preview(
     resolved_db,
     db,
     as_table,
-    distribute: bool,
+    distribute: "bool | str",
     output_names: list,
     locations,
     cancel_check,
@@ -854,7 +854,7 @@ def _build_call_identity(
     fn,
     inputs: dict,
     where,
-    distribute: bool,
+    distribute: "bool | str",
     as_table,
     glue_chains,
     level=None,

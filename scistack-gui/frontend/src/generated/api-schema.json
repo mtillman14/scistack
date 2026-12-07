@@ -1645,7 +1645,14 @@
           "type": "string"
         },
         "value": {
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ]
         }
       },
       "required": [

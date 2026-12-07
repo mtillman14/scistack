@@ -81,7 +81,7 @@ def schema_key_proposal(db, node_id: "str | None", data_columns: list[str]) -> d
     result = {
         "existing": list(db.dataset_schema_keys),
         # The tree as one list per branch, and which branches hold data: the
-        # dialog shows the tree read-only and lets only unused keys change.
+        # dialog edits the tree; scidb refuses renaming or deleting a used key.
         "existing_branches": db.schema_tree.paths(),
         "usage": [
             {"branch": branch, "used": used, "records": records}
@@ -102,10 +102,10 @@ def schema_key_proposal(db, node_id: "str | None", data_columns: list[str]) -> d
 def change_schema_keys(db, keys: list, renames: "dict[str, str] | None" = None) -> dict:
     """Change the keys, then reopen the database so this process uses the new
     keys. *keys* is a plain list (one branch) or one list per branch. An empty
-    dataset takes any change; one that holds data takes new keys appended (a
-    branch, a deeper level) and changes to keys no record or run names; scidb
-    (``scidb.store.schema_keys_change``) says which, and a refusal is returned
-    as ``{ok: False, error}`` with the database still open."""
+    dataset takes any change; one that holds data takes new keys anywhere,
+    moves and re-parents, and renames or deletes of keys no record or run
+    names; scidb (``scidb.store.schema_keys_change``) says which, and a refusal
+    is returned as ``{ok: False, error}`` with the database still open."""
     from scidb.store.schema_keys_change import SchemaKeysChangeRefused, change_schema_keys as change
     from scistack_gui.headless import bundle_providers
     from scistack_gui.project import registry

@@ -45,8 +45,11 @@ class SchemaKeysChange:
     rows_carried: dict[str, int] = field(default_factory=dict)
     #: Old keys that no longer exist (not renamed), with their declarations dropped.
     deleted_keys: list[str] = field(default_factory=list)
-    #: Keys appended by this change.
+    #: Keys added by this change (anywhere in the order).
     added_keys: list[str] = field(default_factory=list)
+    #: The key ORDER changed in a dataset that holds data: the keyed tables
+    #: were rebuilt and schema levels recomputed.
+    reordered: bool = False
     #: History rows removed with a deleted key, ``{table: rows}``.
     leftovers_removed: dict[str, int] = field(default_factory=dict)
     #: Things the user may still have to update by hand (references to a
@@ -405,10 +408,20 @@ def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None
 # A dataset that holds data (plan-branched-schema-keys.md, stage extend_tree)
 # ---------------------------------------------------------------------------
 #
-# Unused keys are free, used keys are fixed. A NULL key column already means
-# "this record does not name this key", so a NEW key changes the meaning of
-# nothing that exists, and a key no record or run names can be renamed,
-# re-parented or deleted without changing any record. The one check is
+# A record's key set is the truth; the tree and the key ORDER only pick
+# defaults (docs/claude/branched-schema-keys.md, "Direction"). So in a dataset
+# that holds data:
+#
+# * a key no record or run names can be renamed or deleted;
+# * a USED key keeps its name and is never deleted (records spell it);
+# * any key, used or not, can be re-parented or moved, and a new key can go
+#   anywhere: nothing a record says changes (2026-12-06; until then used keys
+#   kept their parent and position, because under the old ancestor-padded
+#   key sets a move made records "skip a level").
+#
+# A move rebuilds each schema-keyed table in the new column order and
+# recomputes ``schema_level`` (the deepest named key IN LIST ORDER), which
+# ``get_or_create_schema_id`` looks rows up by. The one usage check is
 # ``scidb.store.emptiness.key_usage``; an empty dataset is the case where every
 # key is unused, and takes the rebuild in :func:`change_schema_keys`.
 
@@ -420,41 +433,22 @@ def _refuse(msg: str) -> "SchemaKeysChangeRefused":
 
 def _plan_in_place(old_tree: SchemaTree, new_tree: SchemaTree, renames: dict, deleted: list, usage: dict):
     """Validate a change to a dataset that holds data. Returns the added keys.
-    Raises SchemaKeysChangeRefused naming the key and the reason."""
+    Raises SchemaKeysChangeRefused naming the key and the reason.
+
+    Only a used key's NAME is protected (renamed or deleted); its parent and
+    position may change, and new keys may go anywhere."""
     old_keys = list(old_tree.keys)
     new_keys = list(new_tree.keys)
     added = [k for k in new_keys if k not in old_keys and k not in renames.values()]
-    kept_old = [k for k in old_keys if k not in deleted]
-    expected = [renames.get(k, k) for k in kept_old] + added
-    if new_keys != expected:
-        raise _refuse(
-            "Existing keys keep their order, and a new key goes after them "
-            f"(expected {expected}, got {new_keys}). Keys can't be inserted "
-            "between existing ones or moved."
-        )
 
-    for key in deleted:
-        below = [d for d in _descendants(old_tree, key) if d not in deleted]
-        if below:
-            raise _refuse(
-                f"Deleting {key!r} would leave {below} without a parent. Delete the keys "
-                "below it too, or give them a new parent."
-            )
-
-    reparented = []
-    for key in kept_old:
-        old_parent = old_tree.parent_of[key]
-        mapped = renames.get(old_parent, old_parent) if old_parent else None
-        if new_tree.parent_of[renames.get(key, key)] != mapped:
-            reparented.append(key)
-
-    for key in sorted({*deleted, *renames, *reparented}, key=old_keys.index):
+    for key in sorted({*deleted, *renames}, key=old_keys.index):
         u = usage[key]
         if u.used:
-            what = "deleted" if key in deleted else "renamed" if key in renames else "moved under a new parent"
+            what = "deleted" if key in deleted else "renamed"
             raise _refuse(
-                f"{key!r} is in use ({_used_by(u)}), so it can't be {what}. "
-                "Only keys that no record or run names can change; new keys can always be added."
+                f"{key!r} is in use ({_used_by(u)}), so it can't be {what}. Records name "
+                "it; it can still be moved or given a new parent, and new keys can be added "
+                "anywhere."
             )
     return added
 
@@ -466,14 +460,6 @@ def _used_by(u) -> str:
     if u.run_levels:
         parts.append(f"{u.run_levels} run level(s)")
     return ", ".join(parts)
-
-
-def _descendants(tree: SchemaTree, key: str) -> list[str]:
-    out: list[str] = []
-    for child in tree.children(key):
-        out.append(child)
-        out.extend(_descendants(tree, child))
-    return out
 
 
 def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, result, reason: str) -> None:
@@ -536,6 +522,17 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
             f"({(time.perf_counter() - t0) * 1000:.0f} ms)"
         )
 
+    # The columns are now the kept keys in their OLD order, then the added
+    # ones. A different order rebuilds each table in the new one.
+    current_order = [renames.get(k, k) for k in old_keys if k not in deleted] + added
+    reordered = current_order != new_keys
+    if reordered:
+        for decl in table_registry.schema_keyed_tables():
+            if duck.table_exists(decl.name):
+                _rebuild_in_key_order(duck, decl, new_keys)
+        _recompute_schema_levels(duck, new_keys)
+    result.reordered = reordered
+
     for view, table in views:
         if duck.table_exists(table):
             duck.execute(variable_view_sql(view, table, new_keys))
@@ -545,8 +542,59 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
     result.added_keys = added
     Log.info(
         f"[schema_keys_change] in place: {old_keys} -> {new_keys} "
-        f"(added {added}, deleted {deleted}, renamed {renames})"
+        f"(added {added}, deleted {deleted}, renamed {renames}, reordered {reordered})"
     )
+
+
+def _rebuild_in_key_order(duck, decl, new_keys: list) -> None:
+    """Re-create one schema-keyed table with its key columns in *new_keys*
+    order, keeping every row and every other column. DuckDB cannot move a
+    column, so: read, drop, create from the declaration, refill (the pattern
+    the empty-dataset rebuild uses for intent tables). The id sequence of
+    ``_schema`` is a separate object and is kept."""
+    t0 = time.perf_counter()
+    cols, rows = duck.fetch_table(f"SELECT * FROM {_qi(decl.name)}")
+    duck.execute(f"DROP TABLE {_qi(decl.name)}")
+    for statement in decl.sql(new_keys):
+        duck.execute(statement)
+    if rows:
+        duck.bulk_insert(decl.name, cols, rows)
+    Log.info(
+        f"[schema_keys_change] {decl.name}: rebuilt in key order {new_keys}, "
+        f"{len(rows)} row(s) ({(time.perf_counter() - t0) * 1000:.0f} ms)"
+    )
+
+
+def _recompute_schema_levels(duck, new_keys: list) -> None:
+    """``schema_level`` is the deepest named key IN LIST ORDER
+    (``_infer_schema_level``), stored on ``_schema`` rows and ``_variables``.
+    After a move it is recomputed, or a save would compute a different level
+    for an existing location and ``get_or_create_schema_id`` would make a
+    second row for it."""
+    if duck.table_exists("_schema"):
+        case = " ".join(
+            f"WHEN {_qi(k)} IS NOT NULL THEN '{k}'" for k in reversed(new_keys)
+        )
+        duck.execute(f"UPDATE _schema SET schema_level = CASE {case} ELSE schema_level END")
+    if duck.table_exists("_variables") and duck.table_exists("_record") and duck.table_exists("_schema"):
+        named = ", ".join(
+            f"MAX(CASE WHEN s.{_qi(k)} IS NOT NULL THEN 1 ELSE 0 END)" for k in new_keys
+        )
+        rows = duck.fetchall(
+            f"SELECT r.type, {named} FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "  # noqa: S608
+            "GROUP BY r.type"
+        )
+        changed = 0
+        for type_name, *flags in rows:
+            level = next((k for k, f in zip(reversed(new_keys), reversed(flags)) if f), None)
+            if level is None:
+                continue
+            duck.execute(
+                "UPDATE _variables SET schema_level = ? WHERE variable_name = ? AND schema_level <> ?",
+                [level, type_name, level],
+            )
+            changed += 1
+        Log.info(f"[schema_keys_change] schema levels recomputed for the key order {new_keys} ({changed} variable(s) checked)")
 
 
 def extend_schema_keys(db: "DatabaseManager", paths, *, reason: str = "") -> SchemaKeysChange:

@@ -95,7 +95,8 @@ class WhereFiltersUpdate(BaseModel):
 
 class DistributeOption(BaseModel):
     node_id: str
-    value: bool
+    #: True, False, or a schema key name (the stated target).
+    value: bool | str
 
 
 class OutputPorts(BaseModel):

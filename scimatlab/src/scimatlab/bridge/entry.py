@@ -7,6 +7,8 @@ State that lives between two MATLAB calls (``_for_each_state_cache``, the
 batch cache) is module state here, keyed by an integer handle.
 """
 
+from scifor.distribute import distribute_option
+
 from .convert import is_datetime_value, split_flat_to_lists
 from .crossing import datetime_keys_as_text, matlab_entry
 from .wire import (
@@ -56,7 +58,7 @@ def for_each_prepare(
     output_class_names,
     metadata_iterables,
     where=None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     as_table=None,
     db=None,
     dry_run: bool = False,
@@ -96,7 +98,7 @@ def for_each_prepare(
         Python's ``ForEachConfig.to_config_keys`` calls ``.to_key()`` on
         it for ``__where`` stringification; ``_load_input`` consumes the
         same object directly when loading.
-    distribute : bool
+    distribute : bool or str (a schema key name states the target)
     as_table : bool, list, or None
     db : DatabaseManager or None
     schema_keys : list[str] or None
@@ -378,7 +380,7 @@ def for_each_prepare(
                 dry_run=True,
                 db=db if db is not None and not isinstance(db, type(None)) else None,
                 options=external_loop.RunOptions(
-                    distribute=bool(distribute), as_table=as_table_arg
+                    distribute=distribute_option(distribute), as_table=as_table_arg
                 ),
                 # locations= so the preview counts the combos the real run will do.
                 selection=external_loop.RunSelection(
@@ -434,7 +436,7 @@ def for_each_prepare(
                 skip_db,
                 inputs,
                 as_table=as_table_arg,
-                distribute=bool(distribute),
+                distribute=distribute_option(distribute),
                 fn_hash=fn_hash,
             )
             Log.info(
@@ -449,7 +451,7 @@ def for_each_prepare(
         outputs=outputs,
         dry_run=False,
         db=db if db is not None and not isinstance(db, type(None)) else None,
-        options=external_loop.RunOptions(distribute=bool(distribute), as_table=as_table_arg),
+        options=external_loop.RunOptions(distribute=distribute_option(distribute), as_table=as_table_arg),
         # locations= here narrows the loaded rows (and so each call's Selection
         # and lineage); the combos are narrowed just below.
         selection=external_loop.RunSelection(

@@ -1943,7 +1943,7 @@ export interface SchemaKeyTypeQuery {
  */
 export interface DistributeOption {
   node_id: string
-  value: boolean
+  value: boolean | string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

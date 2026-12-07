@@ -65,7 +65,13 @@ from scistacklog import Log
 
 from .colname import ColName
 from .column_selection import SPLIT, ColumnGroupsError, ColumnSelection
-from .distribute import DistributeError, group_ordinals, multi_row_groups, resolve_target
+from .distribute import (
+    DistributeError,
+    distribute_option,
+    group_ordinals,
+    multi_row_groups,
+    resolve_target,
+)
 from .failures import ComboFailure, FailureGroup, groups_from_wire
 from .fixed import Fixed
 from .foreach import (
@@ -1034,7 +1040,7 @@ def _run_plan(desc: _Description, items: "tuple[_Input, ...]", prebuilt: "list |
         key_types=validate_key_types(options.get("schema_key_types") or None),
         dry_run=bool(options.get("dry_run")),
         as_table=as_table,
-        distribute=bool(options.get("distribute")),
+        distribute=distribute_option(options.get("distribute")),
         where=_MatlabWhere(str(where_text)) if where_text else None,
         locations=None,
         schema_keys=desc.schema_keys,
@@ -1045,7 +1051,7 @@ def _run_plan(desc: _Description, items: "tuple[_Input, ...]", prebuilt: "list |
         run,
         combos=[run.combos[i] for i in kept],
         option_parts=_option_parts(
-            run.dry_run, bool(options.get("distribute")), as_table, run.where, locations
+            run.dry_run, distribute_option(options.get("distribute")), as_table, run.where, locations
         ),
     )
     # The iterate columns must exist in every combo's table. A MATLAB

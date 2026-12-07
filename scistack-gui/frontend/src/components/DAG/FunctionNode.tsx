@@ -76,7 +76,7 @@ interface FunctionNodeData {
   schemaLevel?: string[] | null
   // on_error: 'stop' halts at the first failing combo (not identity —
   // scistack_gui/services/run_failures.on_error_from_config reads it).
-  runOptions?: { dry_run: boolean; save: boolean; distribute: boolean; as_table: boolean; on_error?: 'continue' | 'stop' }
+  runOptions?: { dry_run: boolean; save: boolean; distribute: boolean | string; as_table: boolean; on_error?: 'continue' | 'stop' }
   // param_name → which columns of its wired variable the function receives.
   // Display only here: editing lives in FunctionSettingsPanel's Inputs
   // section, which is also the only writer of the stored node config.

@@ -31,6 +31,9 @@ from scistacklog import Log
 from .distribute import (
     DistributeError,
     MissingSchemaKeyError,
+    distribute_option,
+    distribute_target_choices,
+    distribute_target_name,
     group_ordinals,
     multi_row_groups,
     resolve_target,
@@ -451,7 +454,7 @@ def for_each(
     outputs: list[str] | int | None = None,
     dry_run: bool = False,
     as_table: list[str] | bool | None = None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     where=None,
     locations: "LocationFilter | dict | None" = None,
     share_limits: "dict[str, list[str]] | None" = None,
@@ -487,7 +490,11 @@ def for_each(
                     deepest iterated key. If no metadata_iterable is a
                     schema key (e.g. a fully static PathInput with no
                     {key} placeholders), distributes to the top of the
-                    schema instead.
+                    schema instead. A schema key NAME (``"trial"``) states
+                    the target instead: pieces land at that key, whatever
+                    the schema tree says is below the iterated keys (a task
+                    with no ``speed`` distributes straight to ``trial``).
+                    It must not be an iterated key.
         where: Optional scifor.ColFilter/CompoundFilter to filter DataFrame
                rows after combo filtering.
         locations: Optional scifor.LocationFilter (or its mapping form) naming
@@ -736,7 +743,7 @@ def plan_run(
     key_types: dict,
     dry_run: bool = False,
     as_table: "list[str] | bool | None" = None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     where: Any = None,
     locations: "LocationFilter | dict | None" = None,
     share_limits: "dict[str, list[str]] | None" = None,
@@ -782,8 +789,13 @@ def plan_run(
                 metadata_iterables, prebuilt, key_types, path_input_resolver
             )
 
+    distribute = distribute_option(distribute)
     distribute_key = (
-        _distribute_target(full_schema_keys, metadata_iterables) if distribute else None
+        _distribute_target(
+            full_schema_keys, metadata_iterables, named=distribute_target_name(distribute)
+        )
+        if distribute
+        else None
     )
 
     # Capture input schema-key column dtypes for output round-trip: output
@@ -1021,8 +1033,11 @@ def iterated_schema_keys(schema_keys: "list[str]", metadata_iterables: dict) -> 
     return [k for k in schema_keys if k in metadata_iterables]
 
 
-def _distribute_target(schema_keys: "list[str]", metadata_iterables: dict) -> str:
-    """The schema key ``distribute=True`` expands outputs to.
+def _distribute_target(
+    schema_keys: "list[str]", metadata_iterables: dict, named: "str | None" = None
+) -> str:
+    """The schema key ``distribute`` expands outputs to: *named* when the
+    caller stated it (``distribute="trial"``), else the tree's default.
 
     The schema is the caller's dataset schema (row selection is the
     ``select_rows`` hook, not extra schema keys).
@@ -1041,6 +1056,8 @@ def _distribute_target(schema_keys: "list[str]", metadata_iterables: dict) -> st
             "distribute=True requires a schema. Call set_schema() or "
             "configure_database() first."
         )
+    if named is not None:
+        return _named_distribute_target(real_schema_keys, metadata_iterables, named)
     iter_keys_in_schema = iterated_schema_keys(real_schema_keys, metadata_iterables)
     if not iter_keys_in_schema:
         # Nothing is being iterated at a schema level (e.g. a fully static
@@ -1095,6 +1112,34 @@ def _distribute_target(schema_keys: "list[str]", metadata_iterables: dict) -> st
             layer="scifor",
         )
     return target
+
+
+def _named_distribute_target(
+    schema_keys: "list[str]", metadata_iterables: dict, named: str
+) -> str:
+    """``distribute="<key>"``: the caller states the target. It must be a
+    schema key and not one the run iterates (pieces are numbered BELOW the
+    iterated keys). Nothing else is required: a record's key set is the truth,
+    so a 6MWT step iterating ``task`` may distribute straight to ``trial``
+    past a ``speed`` key its records never name."""
+    if named not in schema_keys:
+        raise ValueError(
+            f"distribute={named!r} is not a schema key (schema keys: {schema_keys})."
+        )
+    iterated = iterated_schema_keys(schema_keys, metadata_iterables)
+    if named not in distribute_target_choices(schema_keys, iterated):
+        raise ValueError(
+            f"distribute={named!r} is a key this run iterates ({iterated}). The target "
+            f"is the key the pieces are numbered at, so it must be one the run does not "
+            f"iterate. Stop iterating {named!r}, or name a key below it."
+        )
+    Log.info(
+        "resolve_distribute_target: '%s' (named; iterated %s)",
+        named,
+        iterated,
+        layer="scifor",
+    )
+    return named
 
 
 def _resolve_static_colnames(inputs: dict, schema_keys: "list[str]") -> dict:
@@ -1313,7 +1358,7 @@ def _plan_shared_limits(
 
 def _option_parts(
     dry_run: bool,
-    distribute: bool,
+    distribute: "bool | str",
     as_table: "list[str] | bool | None",
     where: Any,
     locations: "LocationFilter | dict | None",
@@ -1323,7 +1368,7 @@ def _option_parts(
     if dry_run:
         parts.append("dry_run=True")
     if distribute:
-        parts.append("distribute=True")
+        parts.append(f"distribute={distribute!r}")
     if as_table:
         parts.append(f"as_table={as_table!r}")
     if where is not None:

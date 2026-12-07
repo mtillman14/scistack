@@ -50,6 +50,12 @@ import PanelHeader, { SECTION_ATTR, SectionBadges } from './PanelHeader'
 import { badgesFor, functionBadges } from './sidebarBadges'
 import { useRunOptionDefaults } from '../../hooks/useRunOptionDefaults'
 import { levelBoxes } from './schemaLevelBoxes'
+import {
+  type DistributeValue,
+  distributeChoices,
+  distributeFromSelect,
+  distributeSelectValue,
+} from './distributeTarget'
 
 /** `get_schema_level`: the level a Run of this node would iterate, and why. */
 interface ResolvedSchemaLevel {
@@ -63,6 +69,8 @@ interface ResolvedSchemaLevel {
   offered?: string[]
   /** Offered keys whose tick would be incoherent, with the reason (a tooltip). */
   disabled?: Record<string, string>
+  /** Keys the Distribute target dropdown offers (scifor.distribute_target_choices). */
+  distribute_targets?: string[]
 }
 
 interface VariantRow {
@@ -90,7 +98,9 @@ type BooleanRunOption = 'dry_run' | 'save' | 'distribute' | 'as_table'
 export interface RunOptions {
   dry_run: boolean
   save: boolean
-  distribute: boolean
+  // false, true (the key below the iterated ones) or a schema key name (the
+  // stated target): scidb's own value, see distributeTarget.ts.
+  distribute: DistributeValue
   as_table: boolean
   // Not identity: stops the run at the first failing combo. Read by the
   // backend's run_failures.on_error_from_config (one reader).
@@ -1046,6 +1056,13 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
     updateNodeData({ runOptions: updated })
   }, [runOptions, updateNodeData])
 
+  // The Distribute target: '' is automatic (true), else the key name.
+  const setDistributeTarget = useCallback((choice: string) => {
+    const distribute = distributeFromSelect(choice)
+    console.debug(`[FunctionSettings] distribute target -> ${JSON.stringify(distribute)}`)
+    updateNodeData({ runOptions: { ...runOptions, distribute } })
+  }, [runOptions, updateNodeData])
+
   const setStopOnError = useCallback((stop: boolean) => {
     updateNodeData({ runOptions: { ...runOptions, on_error: stop ? 'stop' : 'continue' } })
   }, [runOptions, updateNodeData])
@@ -1380,13 +1397,27 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
         <label style={styles.optionLabel}>
           <input
             type="checkbox"
-            checked={runOptions.distribute}
+            checked={!!runOptions.distribute}
             onChange={() => toggleRunOption('distribute')}
             style={styles.checkbox}
           />
           <span style={styles.optionText}>Distribute</span>
           <span style={styles.optionHint}>Save at lower schema level</span>
         </label>
+        {runOptions.distribute !== false && (
+          <label style={styles.optionLabel} title="Where the pieces are saved. Automatic: the key below the iterated ones. Name a key when that is wrong for some of the data (a task with no speed distributes straight to trial).">
+            <span style={styles.optionHint}>Save pieces at</span>
+            <select
+              value={distributeSelectValue(runOptions.distribute)}
+              onChange={e => setDistributeTarget(e.target.value)}
+            >
+              <option value="">automatic (the key below)</option>
+              {distributeChoices(runOptions.distribute, resolvedLevel?.distribute_targets).map(k => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <label style={styles.optionLabel}>
           <input

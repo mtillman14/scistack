@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 
 from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
+from scifor.distribute import distribute_option
 
 logger = logging.getLogger(__name__)
 
@@ -425,8 +426,10 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
         # the pipeline as a DIFFERENT call, writing a second record at every
         # location. `build_backend_pipeline` puts the step's own on the
         # StepSpec, so they are read here rather than re-derived.
-        if spec.options.get("distribute"):
-            call += ", distribute=True"
+        distribute = distribute_option(spec.options.get("distribute"))
+        if distribute:
+            # True, or the named target (`distribute="trial"`).
+            call += f", distribute={distribute!r}"
         if spec.options.get("as_table"):
             call += f", as_table={spec.options['as_table']!r}"
         # The node's filters, written as the list they mean (scidb owns the
@@ -681,7 +684,9 @@ def _matlab_run_option_args(options, inputs: dict) -> str:
     from scistack_gui.services.matlab_command_format import format_matlab_string_array
 
     parts = ""
-    if options.distribute:
+    if options.distribute_to:
+        parts += f", 'distribute', '{options.distribute_to}'"
+    elif options.distribute:
         parts += ", 'distribute', true"
     as_table = options.resolved_as_table(inputs)
     if as_table:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from scifor import FOR_EACH_OPTIONS, OptionSpec
 from scifor.failures import ActionableError
+from scifor.distribute import distribute_option
 
 from scistack_gui.services.run_failures import (
     ON_ERROR_KEY,
@@ -2507,6 +2508,15 @@ def _run_option_pair(spec: OptionSpec, run_options: dict) -> "tuple[str, object]
         if not names:
             return None
         return f"'{spec.name}', {format_matlab_string_array(names)}", names
+    if spec.kind == "bool_or_key":
+        # distribute: off (the default) is omitted, True is `true`, a named
+        # target is its key as text (`'distribute', "trial"`).
+        option = distribute_option(value)
+        if option is False:
+            return None
+        if option is True:
+            return f"'{spec.name}', true", True
+        return f"'{spec.name}', '{_escape_matlab_string(option)}'", option
     if spec.kind in ("bool", "names"):
         flag = bool(value)
         if flag == bool(spec.default):

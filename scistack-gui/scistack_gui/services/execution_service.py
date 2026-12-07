@@ -2361,12 +2361,16 @@ def node_schema_level(
         levels_out=levels,
     )
     from scidb.run.schema_level import level_choices
+    from scifor.distribute import distribute_target_choices
     from scistackplot.model.role_labels import role_label_for
 
     offered = level_choices(db.schema_tree, levels, level.keys)
     return {
         **level.to_json(rule, offered),
         "schema_keys": list(db.dataset_schema_keys),
+        # The keys the Distribute target dropdown offers (scifor owns the rule;
+        # for_each refuses any other name).
+        "distribute_targets": distribute_target_choices(db.dataset_schema_keys, level.keys),
         "iterate_label": role_label_for("iterate", "process"),
     }
 

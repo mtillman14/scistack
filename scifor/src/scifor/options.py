@@ -40,7 +40,9 @@ Bundle = Literal["run", "selection", "context"]
 
 #: The shape of an option's value, for code that writes a ``for_each`` call
 #: in another language (MATLAB ``split_options``, GUI command generation).
-Kind = Literal["bool", "str", "names", "mapping", "filter", "path", "object"]
+#: ``"bool_or_key"`` is ``distribute``: a flag, or a schema key name (the stated
+#: target), spelled by ``scifor.distribute.distribute_option``.
+Kind = Literal["bool", "bool_or_key", "str", "names", "mapping", "filter", "path", "object"]
 
 
 class _Unset:
@@ -89,7 +91,7 @@ FOR_EACH_OPTIONS: "tuple[OptionSpec, ...]" = (
     OptionSpec("save", True, "bool", db_only=True),
     OptionSpec("as_table", None, "names", "run"),
     OptionSpec("db", None, "object", db_only=True),
-    OptionSpec("distribute", False, "bool", "run"),
+    OptionSpec("distribute", False, "bool_or_key", "run"),
     OptionSpec("where", None, "filter", "selection"),
     OptionSpec("introspect", False, "bool", db_only=True),
     OptionSpec("skip_computed", False, "bool", db_only=True),

@@ -224,7 +224,7 @@ def for_each(
     save: bool = True,
     as_table: list[str] | bool | None = None,
     db=None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     where=None,
     introspect: bool = False,
     skip_computed: bool = False,
@@ -274,7 +274,12 @@ def for_each(
         as_table: Controls which inputs are passed as full DataFrames.
         db: Optional database instance.
         distribute: If True, split outputs and save each piece at the schema
-                    level below the deepest iterated key.
+                    level below the deepest iterated key. A schema key NAME
+                    (``"trial"``) states the target instead, past keys the
+                    data does not name (a 6MWT step iterating ``task`` that
+                    distributes straight to ``trial`` past ``speed``). The
+                    name is identity-bearing (``__distribute_to``), like the
+                    iteration level.
         where: Optional filter; passed to .load() calls on DB-backed inputs.
         introspect: If True, append introspection columns to the right of the
                     result DataFrame: _record_id_{param} and _branch_params_{param}
@@ -1399,7 +1404,7 @@ def _build_skip_hook(
     db,
     inputs: dict,
     as_table=None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     fn_hash: "str | None" = None,
     agg_binding_ref: "dict | None" = None,
 ) -> "Callable[[dict], bool]":
@@ -1518,7 +1523,7 @@ def _build_skip_hook(
         p for p, s in inputs.items() if is_loadable(s) or isinstance(s, PathInput)
     ]
     _label_args = (
-        bool(distribute),
+        distribute,
         normalize_as_table(as_table, _loadable_params),
         [p for p, s in selectors.items() if (parse_selector(s) or {}).get("iterate")],
         [p for p, s in inputs.items() if isinstance(s, AcrossVariants)],

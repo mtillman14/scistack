@@ -52,6 +52,8 @@ def _non_default(spec):
         return ["x"]
     if spec.kind == "bool":
         return not spec.default
+    if spec.kind == "bool_or_key":
+        return True
     raise AssertionError(f"no non-default value for {spec.name} ({spec.kind})")
 
 
@@ -72,6 +74,14 @@ def test_every_run_option_is_emitted_when_not_default(spec):
 )
 def test_a_default_run_option_is_omitted(spec):
     assert _format_run_option_pairs({spec.name: spec.default}, "f") == ""
+
+
+def test_a_named_distribute_target_is_emitted_as_text():
+    """distribute="trial" reaches MATLAB as the key (scifor.distribute_arg keeps
+    it text); True stays `true` (plan-structure-from-data.md, stage 3)."""
+    assert _format_run_option_pairs({"distribute": "trial"}, "f") == "'distribute', 'trial'"
+    assert _format_run_option_pairs({"distribute": True}, "f") == "'distribute', true"
+    assert _format_run_option_pairs({"distribute": "false"}, "f") == ""
 
 
 def test_an_unknown_run_option_is_logged(caplog):

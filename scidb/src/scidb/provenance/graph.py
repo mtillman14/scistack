@@ -228,10 +228,21 @@ def compute_constant_record_id(value: Any) -> str:
     return rid
 
 
+def distribute_sql(alias: str = "") -> str:
+    """SQL for one ``distribute`` value from an ``_invocation`` row's two
+    columns (``distribute`` BOOLEAN, ``distribute_to`` VARCHAR): the stated
+    target, else ``'true'`` / ``'false'``. THE reader of the pair; a
+    reader passes the value through ``scifor.distribute.distribute_option``
+    (or straight to ``compute_invocation_id`` / ``run_options_label``, which
+    do), so every id, label and config rebuilt from a row agrees."""
+    p = f"{alias}." if alias else ""
+    return f"COALESCE({p}distribute_to, CAST({p}distribute AS VARCHAR))"
+
+
 def compute_invocation_id(
     function_hash: str,
     as_table: Iterable[str] | None,
-    distribute: bool,
+    distribute: "bool | str",
     input_bindings: Iterable[tuple],
     across_variants: Iterable[str] | None = None,
     iteration_level: Iterable[str] | None = None,
@@ -243,7 +254,12 @@ def compute_invocation_id(
     Args:
         function_hash: AST hash of the function source (``compute_function_hash``).
         as_table: Resolved aggregated param names. Order-insensitive (sorted in).
-        distribute: Post-call fan-out flag.
+        distribute: Post-call fan-out: False, True (the tree's target) or a
+            schema key name (the stated target, 2026-12-06). A name adds a
+            ``distribute_to`` term: the same call distributed to ``speed`` by
+            the tree and to ``trial`` by name writes different records. Ids
+            for ``True`` and off are unchanged. Readers of a stored row pass
+            :func:`distribute_sql` of its two columns.
         across_variants: Params whose records were pooled across every variant
             group into the one call (``AcrossVariants``) instead of the
             default split. Identity-bearing like ``as_table``: the same edge
@@ -290,8 +306,11 @@ def compute_invocation_id(
     """
     # Every edge is a ``bindings.Binding``; the two tuple arities the caller
     # may still hand in are coerced (same bytes — the parity suite pins it).
+    from scifor.distribute import distribute_option
+
     from scidb.run.bindings import Binding
 
+    distribute = distribute_option(distribute)
     norm: list[tuple[str, str, str]] = []
     for b in input_bindings:
         edge = Binding.coerce(b)
@@ -309,6 +328,8 @@ def compute_invocation_id(
     level = None if iteration_level is None else [str(k) for k in iteration_level]
     if level is not None:
         parts.append(f"level:{canonical_hash(level)}")
+    if isinstance(distribute, str) and distribute:
+        parts.append(f"distribute_to:{distribute}")
     if function_name is not None:
         parts.append(f"fn:{function_name}")
     from scidb.model.figure_identity import path_outputs_term
@@ -323,7 +344,7 @@ def compute_invocation_id(
         function_name,
         function_hash,
         sorted(as_table or []),
-        bool(distribute),
+        distribute,
         level,
         len(bindings),
         inv_id,

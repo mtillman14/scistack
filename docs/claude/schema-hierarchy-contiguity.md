@@ -43,11 +43,11 @@ record at `brand/location/person` with `category` and `item` NULL.
 ## What a variable's "level" is
 
 A variable's level is the set of keys its records populate
-(`scidb.model.filters.schema_id_key_closure`): the populated keys plus their
-ancestors. On a linear schema that is the prefix of the list up to the deepest
-populated key, which is why this used to be called "the level index". A
-variable saved with a gap (subject and trial, no session) is still at the
-prefix through trial.
+(`scidb.model.filters.schema_id_key_set`), nothing added. A variable saved with
+a gap (subject and trial, no session) is at `{subject, trial}`, so it broadcasts
+onto data that also names session. Until 2026-12-06 the ancestors were added
+(the prefix through trial, the old "level index"), which broke that broadcast;
+see `branched-schema-keys.md`, "Direction".
 
 ## Changing keys
 

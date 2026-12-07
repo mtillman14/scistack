@@ -63,7 +63,7 @@ def _old_invocations(duck, names) -> list[tuple]:
     ph = ", ".join("?" for _ in names)
     return duck.fetchall(
         "SELECT invocation_id, function_name, function_hash, as_table, distribute, "
-        "for_columns, across_variants, iteration_level FROM _invocation "
+        "for_columns, across_variants, iteration_level, distribute_to FROM _invocation "
         f"WHERE function_name IN ({ph}) ORDER BY invocation_id",
         list(names),
     )
@@ -158,8 +158,8 @@ def _write(
         for row in invocation_rows:
             duck.execute(
                 "INSERT INTO _invocation (invocation_id, function_name, function_hash, as_table, "
-                "distribute, for_columns, across_variants, iteration_level) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                "distribute, for_columns, across_variants, iteration_level, distribute_to) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 list(row),
             )
         for row in input_rows:
@@ -290,7 +290,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
                 continue
             progressed = True
             del pending[inv_id]
-            _, old, fn_hash, as_table, distribute, for_columns, across, level = inv
+            _, old, fn_hash, as_table, distribute, for_columns, across, level, distribute_to = inv
             new = mapping[old]
             # An input written by an old invocation that was NOT carried
             # (changed code, or itself blocked) cannot feed a carried result:
@@ -313,7 +313,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
             new_inv = compute_invocation_id(
                 fn_hash,
                 list(as_table or []),
-                bool(distribute),
+                distribute_to or bool(distribute),
                 edges,
                 across_variants=list(across or []),
                 iteration_level=None if level is None else list(level),
@@ -345,7 +345,7 @@ def rename_functions(db, mapping: "dict[str, str]", hashes: "dict[str, str | Non
                 continue
             new_inv_of[new_inv] = new
             invocation_rows.append(
-                (new_inv, new, fn_hash, as_table, bool(distribute), for_columns, across, level)
+                (new_inv, new, fn_hash, as_table, bool(distribute), for_columns, across, level, distribute_to)
             )
             input_rows += [
                 (new_inv, p, edge.rid, sel, declared)

@@ -35,9 +35,17 @@ from scidb.provenance.graph import (
     SELECTION_TYPE,
     compute_selection_record_id,
     constants_identity_key,
+    distribute_sql,
 )
+from scifor.distribute import distribute_option
 
 logger = logging.getLogger(__name__)
+
+# One distribute value per _invocation row: the stated target, else the flag
+# (graph.distribute_sql, the one reader of the column pair). Read back through
+# distribute_option.
+_DIST = distribute_sql()
+_DIST_INV = distribute_sql("inv")
 
 
 def _selection_label(axis_json: str) -> str:
@@ -456,7 +464,7 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
         inv_rows = _chunked_in(
             duck,
             "SELECT io.output_record_id, io.invocation_id, inv.function_name, "
-            "inv.function_hash, inv.distribute, inv.as_table, inv.for_columns, "
+            "inv.function_hash, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
             "inv.across_variants, inv.iteration_level, orec.type "
             "FROM _invocation_output io "
             "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
@@ -655,7 +663,15 @@ def run_options_label(
     names = sorted(str(x) for x in (as_table or ()))
     per_col = sorted(str(x) for x in (for_columns or ()))
     pooled = sorted(str(x) for x in (across_variants or ()))
-    label = f"distribute={'true' if distribute else 'false'}"
+    from scifor.distribute import distribute_option
+
+    # A stated target reads as itself (``distribute=trial``, 2026-12-06).
+    distribute = distribute_option(distribute)
+    label = (
+        f"distribute={distribute}"
+        if isinstance(distribute, str)
+        else f"distribute={'true' if distribute else 'false'}"
+    )
     if names:
         label += f", as_table=[{', '.join(names)}]"
     if per_col:
@@ -742,7 +758,7 @@ def invocation_run_options_batch(duck, invocation_ids) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT invocation_id, distribute, as_table, for_columns, across_variants, "
+        "SELECT invocation_id, " + _DIST + ", as_table, for_columns, across_variants, "
         "iteration_level FROM _invocation WHERE invocation_id IN ({ph})",
         ids,
     )
@@ -769,7 +785,7 @@ def run_option_axes(duck, fn_names) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT DISTINCT function_name, distribute, as_table, for_columns, "
+        "SELECT DISTINCT function_name, " + _DIST + ", as_table, for_columns, "
         "across_variants, iteration_level FROM _invocation "
         "WHERE function_name IN ({ph})",
         names,
@@ -822,14 +838,14 @@ def current_run_options(duck, fn_names) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
+        "SELECT inv.function_name, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
         "inv.across_variants, inv.iteration_level, orec.type, MAX(rs.timestamp) "
         "FROM _invocation inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record orec ON orec.record_id = io.output_record_id "
         "JOIN _record_save rs ON rs.record_id = io.output_record_id "
         "WHERE inv.function_name IN ({ph}) "
-        "GROUP BY inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
+        "GROUP BY inv.function_name, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
         "inv.across_variants, inv.iteration_level, orec.type",
         names,
     )
@@ -1970,7 +1986,7 @@ def invocation_id_is_current(duck, invocation_id: str) -> bool:
     from scidb.provenance.graph import compute_invocation_id
 
     row = duck.fetchone(
-        "SELECT function_name, function_hash, as_table, distribute, across_variants, "
+        "SELECT function_name, function_hash, as_table, " + _DIST + ", across_variants, "
         "iteration_level FROM _invocation WHERE invocation_id = ?",
         [invocation_id],
     )
@@ -1985,7 +2001,7 @@ def invocation_id_is_current(duck, invocation_id: str) -> bool:
     recomputed = compute_invocation_id(
         fn_hash,
         list(as_table or []),
-        bool(distribute),
+        distribute,
         [(p, r, s) for p, r, s in edges],
         across_variants=list(across or []),
         iteration_level=None if level is None else list(level),
@@ -2026,7 +2042,7 @@ def stored_invocation_signature(duck, record_id: str):
         return None
     inv_id, _fn_name, fn_hash = inv
     opts = duck.fetchone(
-        "SELECT distribute, as_table, for_columns, across_variants, iteration_level "
+        "SELECT " + _DIST + ", as_table, for_columns, across_variants, iteration_level "
         "FROM _invocation WHERE invocation_id = ?",
         [inv_id],
     )
@@ -2607,7 +2623,7 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
     ``invocation_ids``) to scope node-state checks to one call site.
     """
     inv_rows = duck.fetchall(
-        "SELECT invocation_id, as_table, distribute, across_variants, iteration_level "
+        "SELECT invocation_id, as_table, " + _DIST + ", across_variants, iteration_level "
         "FROM _invocation WHERE function_name = ?",
         [fn_name],
     )
@@ -2685,7 +2701,7 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
             tuple(sorted(path_inputs.items())),
             tuple(sorted(glue_chains.items())),
             tuple(at),
-            bool(distribute),
+            distribute_option(distribute),
             tuple(pooled),
             # A different level is a different config: its invocations carry a
             # different identity, so the predictor must rebuild them with it.
@@ -2709,7 +2725,7 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 "path_outputs": path_outputs,
                 # {param: value} of display-only constants (scidb.model.display).
                 "display": display,
-                "distribute": bool(distribute),
+                "distribute": distribute_option(distribute),
                 # The inputs this call pooled across every variant group
                 # (AcrossVariants) — the stored fact the predictor and the
                 # backward call id read; nothing on the edges says it.
@@ -2907,7 +2923,7 @@ def recorded_schema_keys(
         return None
     cols = ", ".join(f's."{k}"' for k in keys)
     base = (
-        f"SELECT DISTINCT inv.distribute, {cols} "  # noqa: S608 - keys are the dataset's own
+        f"SELECT DISTINCT {_DIST_INV}, {cols} "  # noqa: S608 - keys are the dataset's own
         "FROM _run_invocation ri "
         "JOIN _invocation inv ON inv.invocation_id = ri.invocation_id "
         "JOIN _invocation_output io ON io.invocation_id = ri.invocation_id "
@@ -2953,10 +2969,23 @@ def recorded_schema_keys(
         return None
     populated: set[str] = set()
     distributed = False
+    targets: set[str] = set()
     for distribute, *values in rows:
-        distributed = distributed or bool(distribute)
+        option = distribute_option(distribute)
+        if isinstance(option, str):
+            targets.add(option)
+        else:
+            distributed = distributed or option
         populated.update(k for k, v in zip(keys, values) if v is not None)
-    level = [k for k in keys if k in populated]
+    return _drop_distribute_targets(keys, populated, distributed, targets)
+
+
+def _drop_distribute_targets(keys, populated, distributed: bool, targets) -> list[str]:
+    """The iterated keys from a distributed run's output keys: a stated
+    target (``distribute="trial"``) is dropped by name, wherever it sits in
+    the key order; ``True`` drops the deepest populated key (its target is
+    the tree child below the iterated ones)."""
+    level = [k for k in keys if k in populated and k not in targets]
     if distributed and level:
         level = level[:-1]
     return level
@@ -3073,7 +3102,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
 
     _t_all = _time.perf_counter()
     inv_rows = duck.fetchall(
-        "SELECT invocation_id, function_name, as_table, distribute, across_variants, "
+        "SELECT invocation_id, function_name, as_table, " + _DIST + ", across_variants, "
         "function_hash FROM _invocation WHERE function_name != ?",
         [SAVE_FUNCTION_NAME],
     )
@@ -3186,7 +3215,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                 constants_identity_key(constants),
                 tuple(sorted((k, tuple(v)) for k, v in glue_names.items())),
                 tuple(at),
-                bool(distribute),
+                distribute_option(distribute),
                 tuple(pooled),
                 tuple(sorted(path_outputs.items())),
             )
@@ -3196,7 +3225,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                     inputs=input_types,
                     constants=constants,
                     options=RunOptions(
-                        distribute=bool(distribute),
+                        distribute=distribute,
                         as_table=at or None,
                         across_variants=pooled,
                     ),
@@ -3234,7 +3263,7 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                     # The same options as values, not a label: the GUI stores
                     # them on a node it adopts from this history, so a re-run
                     # from the canvas (even after a clear-data) is this call.
-                    "distribute": bool(distribute),
+                    "distribute": distribute_option(distribute),
                     "as_table": list(at),
                     # {param: [glue node name, ...]} — the reshaping this call
                     # site interposed on its inputs. Part of the variant so a
@@ -4055,7 +4084,8 @@ def iterated_keys_for_invocations(duck, invocation_ids, schema_keys) -> "list[st
     cols = ", ".join(f'MAX(CASE WHEN s."{k}" IS NOT NULL THEN 1 ELSE 0 END)' for k in keys)
     rows = _chunked_in(
         duck,
-        f"SELECT MAX(CASE WHEN inv.distribute THEN 1 ELSE 0 END), {cols} "  # noqa: S608
+        f"SELECT MAX(CASE WHEN inv.distribute AND inv.distribute_to IS NULL THEN 1 ELSE 0 END), "
+        f"LIST(DISTINCT inv.distribute_to), {cols} "  # noqa: S608
         "FROM _invocation inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record r ON r.record_id = io.output_record_id "
@@ -4065,19 +4095,18 @@ def iterated_keys_for_invocations(duck, invocation_ids, schema_keys) -> "list[st
     )
     populated: set[str] = set()
     distributed = False
+    targets: set[str] = set()
     saw_any = False
-    for dist, *flags in rows:
+    for dist, named, *flags in rows:
         if dist is None and not any(f for f in flags if f):
             continue
         saw_any = True
         distributed = distributed or bool(dist)
+        targets.update(t for t in (named or ()) if t)
         populated.update(k for k, f in zip(keys, flags) if f)
     if not saw_any:
         return None
-    level = [k for k in keys if k in populated]
-    if distributed and level:
-        level = level[:-1]
-    return level
+    return _drop_distribute_targets(keys, populated, distributed, targets)
 
 
 def _predict_config_invocations(

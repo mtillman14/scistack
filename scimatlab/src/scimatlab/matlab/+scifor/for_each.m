@@ -2271,7 +2271,7 @@ function [meta_args, opts] = split_options(varargin)
                     opts.as_table = string(val);
                 end
             case "distribute"
-                opts.distribute = logical(val);
+                opts.distribute = scifor.distribute_arg(val);
             case "categorical"
                 opts.categorical = logical(val);
             case "where"

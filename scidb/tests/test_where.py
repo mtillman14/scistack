@@ -440,3 +440,69 @@ class TestCrossLevelWhereVariants:
         # loadable by the where= that produced them.
         assert Summed.load(subject="S01", where=(Side == "L")).data == 10.0
         assert Summed.load(subject="S01", where=(Side == "R")).data == 20.0
+
+
+# ===========================================================================
+# A filter whose records skip a key the target names (2026-12-06)
+# ===========================================================================
+
+
+class GoodTrial(BaseVariable):
+    """Filter saved at {subject, trial}: it does not name speed."""
+
+    schema_version = 1
+
+
+class CycleValue(BaseVariable):
+    """Target saved at {subject, speed, trial}."""
+
+    schema_version = 1
+
+
+class TestFilterSkippingAKey:
+    """A variable's key set is the keys its records name; nothing is added.
+
+    Schema ``subject, speed, trial``. The filter names ``subject, trial``; the
+    target names ``subject, speed, trial``. By the broadcast rule (S(A) ⊆ S(B))
+    the filter applies at every speed. Until 2026-12-06 the key set added
+    every ancestor (``speed``), so the filter looked like the target's level,
+    failed coverage, and ``load(as_df=True)`` returned an empty frame
+    (docs/claude/branched-schema-keys.md, "Direction").
+    """
+
+    @pytest.fixture
+    def speed_db(self, tmp_path):
+        db = configure_database(tmp_path / "speed.duckdb", ["subject", "speed", "trial"])
+        GoodTrial.save(1, subject="S1", trial=1)
+        GoodTrial.save(0, subject="S1", trial=2)
+        for speed in ("slow", "fast"):
+            for trial in (1, 2):
+                CycleValue.save(float(trial), subject="S1", speed=speed, trial=trial)
+        yield db
+        db.close()
+
+    def test_key_set_is_the_keys_named(self, speed_db):
+        from scidb.model.filters import _get_variable_key_set
+
+        assert _get_variable_key_set(speed_db, GoodTrial.table_name()) == {"subject", "trial"}
+
+    def test_filter_broadcasts_across_the_skipped_key(self, speed_db):
+        df = CycleValue.load(as_df=True, where=GoodTrial == 1)
+        assert len(df) == 2
+        assert sorted(df["speed"]) == ["fast", "slow"]
+        assert set(df["trial"].astype(str)) == {"1"}
+
+    def test_records_form_broadcasts_too(self, speed_db):
+        records = CycleValue.load(where=GoodTrial == 1)
+        assert len(records) == 2
+
+
+class TestFailedWhereRaises:
+    """A filter that cannot apply raises; it never reads as 'no rows'."""
+
+    def test_finer_filter_with_gaps_raises_from_as_df(self, db):
+        Side.save("L", subject=1, trial=1)  # no record at subject 2
+        StepLength.save(0.65, subject=1, trial=1)
+        StepLength.save(0.70, subject=2, trial=1)
+        with pytest.raises(ValueError, match="missing data"):
+            StepLength.load(as_df=True, where=Side == "L")

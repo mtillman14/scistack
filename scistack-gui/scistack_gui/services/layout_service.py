@@ -1245,14 +1245,20 @@ def set_where_filters(db, node_id: str, filters: list) -> dict:
     return {"ok": True, "whereFilters": list(filters)}
 
 
-def set_distribute(db, node_id: str, value: bool) -> dict:
+def set_distribute(db, node_id: str, value: "bool | str") -> dict:
     """Set one function node's ``distribute`` run option:
-    ``runOptions.distribute`` in its saved config, merged into the rest. The
-    duplicate-location popup's "Number the rows" button calls it before
-    re-running the node."""
+    ``runOptions.distribute`` in its saved config, merged into the rest.
+    *value* is True, False, or a schema key name (the stated target,
+    ``for_each(distribute="trial")``), spelled by
+    ``scifor.distribute.distribute_option``. The duplicate-location popup's
+    "Number the rows" button and the settings panel's distribute control
+    call it."""
+    from scifor.distribute import distribute_option
+
+    value = distribute_option(value)
     config = pipeline_store.get_node_config(db, node_id)
-    run_options = {**(config.get("runOptions") or {}), "distribute": bool(value)}
-    logger.info("[layout_service] set_distribute (node_id=%r) -> %r", node_id, bool(value))
+    run_options = {**(config.get("runOptions") or {}), "distribute": value}
+    logger.info("[layout_service] set_distribute (node_id=%r) -> %r", node_id, value)
     pipeline_store.update_node_config(db, node_id, {**config, "runOptions": run_options})
     _notify_dag_updated("set_distribute")  # the settings panel shows it
     return {"ok": True, "runOptions": run_options}

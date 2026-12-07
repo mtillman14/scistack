@@ -643,7 +643,7 @@ def _declared_schema(db):
     return getattr(db, "schema_tree", None) or list(db.dataset_schema_keys)
 
 
-def _propagate_schema(db, distribute: bool) -> None:
+def _propagate_schema(db, distribute: "bool | str") -> None:
     """Propagate dataset_schema_keys from the db into scifor.set_schema()."""
     # If a db was passed explicitly and has schema keys, use them.
     if db is not None and hasattr(db, "dataset_schema_keys"):

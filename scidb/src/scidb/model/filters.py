@@ -230,9 +230,7 @@ def _validate_filter_schema_level(
     - neither (the keys sit on different branches and no record of the target
       names the filter's) -> error: there is no row to line them up on
 
-    A variable's key set is the keys its locations name, with their ancestors
-    (``schema_id_key_closure``); on a linear schema that is the prefix up to
-    the deepest populated key, exactly the old "level".
+    A variable's key set is the keys its locations name (``schema_id_key_set``).
 
     Raises:
         ValueError: If validation fails.
@@ -249,8 +247,8 @@ def _validate_filter_schema_level(
         # Target has no data — nothing to filter
         return
 
-    filter_keys = schema_id_key_closure(db, filter_schema_ids)
-    target_keys = schema_id_key_closure(db, target_schema_ids)
+    filter_keys = schema_id_key_set(db, filter_schema_ids)
+    target_keys = schema_id_key_set(db, target_schema_ids)
     if filter_keys <= target_keys:
         return
 
@@ -304,8 +302,8 @@ def _expand_coarse_to_fine_schema_ids(
     if len(coarse_rows) == 0:
         return set()
 
-    # The coarse keys: those the filter's rows name, with their ancestors.
-    coarse_keys = schema_id_key_closure(db, coarse_schema_ids)
+    # The coarse keys: those the filter's rows name.
+    coarse_keys = schema_id_key_set(db, coarse_schema_ids)
     if not coarse_keys:
         return set()
     coarse_key_names = [k for k in schema_keys if k in coarse_keys]
@@ -917,7 +915,7 @@ class SchemaKeyCompareFilter(Filter):
         # If the target variable is stored at a coarser level than the filter
         # key (e.g. subject-level variable with a session filter), the filter
         # is not applicable — return all target ids unfiltered.
-        target_keys = _get_variable_key_closure(db, target_table_name)
+        target_keys = _get_variable_key_set(db, target_table_name)
         if target_keys and self.key not in target_keys:
             return target_ids
 
@@ -985,7 +983,7 @@ class SchemaKeyInFilter(Filter):
         # If the target variable is stored at a coarser level than the filter
         # key (e.g. subject-level variable with a session filter), the filter
         # is not applicable — return all target ids unfiltered.
-        target_keys = _get_variable_key_closure(db, target_table_name)
+        target_keys = _get_variable_key_set(db, target_table_name)
         if target_keys and self.key not in target_keys:
             return target_ids
 
@@ -1049,16 +1047,17 @@ def split_schema_key_filters(
 # ---------------------------------------------------------------------------
 
 
-def schema_id_key_closure(db: DatabaseManager, schema_ids) -> frozenset:
-    """The keys a set of schema locations name, closed upward.
+def schema_id_key_set(db: DatabaseManager, schema_ids) -> frozenset:
+    """The keys a set of schema locations name: those with a non-NULL value in
+    any of them. Nothing is added.
 
-    The keys with a non-NULL value in any of the locations, plus every ancestor
-    of the deepest of them. On a linear schema this is the prefix of the key
-    list up to the deepest populated key (the old "level index"); on a
-    branched one it is the chain of each populated leaf, so a person-level
-    variable is {brand, location, person} and never mentions category or item.
-    The one owner of "what key set does this variable live at"; a variable
-    that names two branches (a Purchase) keeps both. Empty when nothing is
+    THE owner of "what key set does this variable live at". A record's key set
+    is the truth (docs/claude/branched-schema-keys.md); the tree only answers
+    questions where no data exists. Until 2026-12-06 this added every ancestor
+    of the deepest key (the old linear "level index"), which broke the
+    broadcast rule: a ``{subject, trial}`` filter on a ``{subject, speed,
+    trial}`` target looked like the same level and failed coverage
+    (``test_where.py::TestFilterSkippingAKey``). Empty when nothing is
     populated.
     """
     ids = set(schema_ids)
@@ -1071,17 +1070,16 @@ def schema_id_key_closure(db: DatabaseManager, schema_ids) -> frozenset:
     )
     if len(rows) == 0:
         return frozenset()
-    populated = {k for k in db.dataset_schema_keys if k in rows.columns and rows[k].notna().any()}
-    tree = db.schema_tree
-    closure: set[str] = set()
-    for leaf in tree.leaves(populated):
-        closure.update(tree.chain(leaf))
-    return frozenset(closure)
+    populated = frozenset(
+        k for k in db.dataset_schema_keys if k in rows.columns and rows[k].notna().any()
+    )
+    logger.debug("[key_set] %d location(s) name %s", len(ids), sorted(populated))
+    return populated
 
 
-def _get_variable_key_closure(db: DatabaseManager, table_name: str) -> frozenset:
-    """:func:`schema_id_key_closure` of one variable's locations."""
-    return schema_id_key_closure(db, _get_all_schema_ids_for_variable(db, table_name))
+def _get_variable_key_set(db: DatabaseManager, table_name: str) -> frozenset:
+    """:func:`schema_id_key_set` of one variable's locations."""
+    return schema_id_key_set(db, _get_all_schema_ids_for_variable(db, table_name))
 
 
 def _get_level_keys(
@@ -1097,8 +1095,8 @@ def _get_level_keys(
     populated (no records or no schema columns).
     """
     return (
-        _get_variable_key_closure(db, filter_table_name),
-        _get_variable_key_closure(db, target_table_name),
+        _get_variable_key_set(db, filter_table_name),
+        _get_variable_key_set(db, target_table_name),
     )
 
 

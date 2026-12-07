@@ -29,7 +29,7 @@ def _run(case: dict) -> pd.DataFrame:
     set_schema(case["schema"])
     frame = pd.DataFrame(case["frame"])
     iterate = {key: [value] for key, value in case["iterate"].items()}
-    return for_each(lambda: frame, inputs={}, distribute=True, **iterate)
+    return for_each(lambda: frame, inputs={}, distribute=case.get("distribute", True), **iterate)
 
 
 @pytest.mark.parametrize("case", _cases(), ids=lambda c: c["name"])

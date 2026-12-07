@@ -10,6 +10,7 @@ from typing import Any
 from scicanonicalhash import compute_function_hash, compute_function_hash_with_sources
 
 from scifor.project.names import function_name
+from scifor.distribute import distribute_option, distribute_target_name
 
 
 # Hoisted from function bodies (grug follow-up): no cycle, and already
@@ -225,9 +226,22 @@ class RunOptions:
     forward and backward call ids disagree.
     """
 
-    distribute: bool = False
+    #: False, True (the tree's default target) or a schema key name (the
+    #: stated target), spelled by ``scifor.distribute.distribute_option``.
+    distribute: "bool | str" = False
     as_table: Any = None
     across_variants: Sequence[str] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "distribute", distribute_option(self.distribute))
+
+    @property
+    def distribute_to(self) -> "str | None":
+        """The stated distribute target, or None. A version key
+        (``__distribute_to``) and invocation identity, never call-site
+        identity: like the iteration level, running a node to another
+        target makes a new variant of it, not a new node."""
+        return distribute_target_name(self.distribute)
 
     @classmethod
     def from_config(cls, raw: "Mapping[str, Any] | None") -> "RunOptions":
@@ -235,7 +249,7 @@ class RunOptions:
         ...}``), tolerating a missing or empty one."""
         raw = raw or {}
         return cls(
-            distribute=bool(raw.get("distribute", False)),
+            distribute=raw.get("distribute", False),
             as_table=raw.get("as_table") or None,
             across_variants=tuple(raw.get("across_variants") or ()),
         )
@@ -345,7 +359,7 @@ class ForEachConfig:
         fn: Callable,
         inputs: dict[str, Any],
         where=None,
-        distribute: bool = False,
+        distribute: "bool | str" = False,
         as_table=None,
         glue: "dict[str, list] | None" = None,
         level: "list[str] | None" = None,
@@ -368,7 +382,7 @@ class ForEachConfig:
         plus the inputs it pools across variant groups (a wrapper, not a
         kwarg, but the same kind of fact)."""
         return RunOptions(
-            distribute=bool(self.distribute),
+            distribute=self.distribute,
             as_table=self.as_table,
             across_variants=tuple(self.across_variants),
         )
@@ -442,6 +456,12 @@ class ForEachConfig:
         # docs/claude/iteration-level-identity.md.
         if self.level is not None:
             keys["__level"] = list(self.level)
+        # The stated distribute target (2026-12-06): a version key like
+        # __level, so it reaches the record id and invocation identity
+        # (provenance_save._distribute_to) but not the call site.
+        target = self.options.distribute_to
+        if target is not None:
+            keys["__distribute_to"] = target
         return keys
 
     def to_call_id(self) -> str:

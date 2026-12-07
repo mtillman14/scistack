@@ -3,7 +3,9 @@
 Plan: .claude/plan-branched-schema-keys.md, stage extend_tree. The argument:
 a NULL in a key column already means "this record does not name this key", so
 a NEW key changes the meaning of nothing that exists, and a key no record or run
-names can change without changing any record. Used keys stay fixed.
+names can change without changing any record. A used key keeps its name; since
+2026-12-06 it can move (new parent, new position), because a record's key set is
+the truth and the tree and order only pick defaults (plan-structure-from-data.md).
 """
 
 from __future__ import annotations
@@ -150,28 +152,83 @@ def test_delete_is_refused_once_one_record_names_the_key(seeded):
     db.close()
 
 
-def test_deleting_a_key_alone_is_refused_while_its_child_stays(seeded):
+def test_deleting_an_unused_key_can_reparent_its_child(seeded):
+    """An unused key goes; the key below it takes a new parent in the same
+    change (2026-12-06: parents only pick defaults, so the child is not
+    orphaned, it is moved)."""
     path, db = seeded
     extend_schema_keys(db, BOTH)
     db = _open(path, BOTH)
-    with pytest.raises(SchemaKeysChangeRefused, match="'person'"):
-        change_schema_keys(db, [["brand", "category", "item"], ["brand", "person"]])
+    change_schema_keys(db, [["brand", "category", "item"], ["brand", "person"]])
+    db = _open(path, [["brand", "category", "item"], ["brand", "person"]])
+    assert read_parents(db._duck)["person"] == "brand"
     db.close()
 
 
-def test_a_used_key_cannot_be_renamed_or_moved(seeded):
+def test_a_used_key_cannot_be_renamed(seeded):
     path, db = seeded
     with pytest.raises(SchemaKeysChangeRefused, match="'item' is in use"):
         change_schema_keys(db, [["brand", "category", "product"]], renames={"item": "product"})
-    with pytest.raises(SchemaKeysChangeRefused, match="'item' is in use"):
-        change_schema_keys(db, [["brand", "category"], ["brand", "item"]])  # item under brand
     db.close()
 
 
-def test_a_new_key_cannot_be_inserted_between_existing_ones(seeded):
+# --- a used key can move: parents and order only pick defaults (2026-12-06) ----
+
+
+def _ids_and_frame(db):
+    """The snapshot without ``schema_level``, which a MOVE recomputes."""
+    schema, records, invocations, frame = _snapshot(db)
+    by_id = [(sid, b, c, i) for sid, _level, b, c, i in schema]
+    return by_id, records, invocations, frame
+
+
+def test_a_used_key_can_be_reparented(seeded):
     path, db = seeded
-    with pytest.raises(SchemaKeysChangeRefused, match="order"):
-        change_schema_keys(db, [["brand", "category", "colour", "item"]])
+    before = _ids_and_frame(db)
+    moved = [["brand", "category"], ["brand", "item"]]  # item under brand
+    result = change_schema_keys(db, moved)
+    assert not result.reordered
+    db = _open(path, moved)
+    assert read_parents(db._duck)["item"] == "brand"
+    assert _ids_and_frame(db) == before, "nothing a record says changes"
+    db.close()
+
+
+def test_a_new_key_can_be_inserted_between_used_ones(seeded):
+    path, db = seeded
+    before = _ids_and_frame(db)
+    inserted = [["brand", "category", "colour", "item"]]
+    result = change_schema_keys(db, inserted)
+    assert result.added_keys == ["colour"] and result.reordered
+    db = _open(path, inserted)
+    assert db.dataset_schema_keys == ["brand", "category", "colour", "item"]
+    assert _ids_and_frame(db) == before
+    # A save at an existing location finds its row: schema_level was recomputed.
+    n = db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0]
+    ExtPrice.save(11.0, brand="B1", category="c1", item="i1")
+    assert db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0] == n
+    ExtPrice.save(12.0, brand="B1", category="c1", colour="red", item="i1")
+    assert float(ExtPrice.load(brand="B1", category="c1", colour="red", item="i1").data) == 12.0
+    db.close()
+
+
+def test_used_keys_can_be_reordered(seeded):
+    """Moving a used key rebuilds the keyed tables in the new column order
+    and recomputes each location's schema_level (the deepest named key in
+    list order), which get_or_create_schema_id looks rows up by."""
+    path, db = seeded
+    before = _ids_and_frame(db)
+    swapped = [["brand", "item", "category"]]
+    result = change_schema_keys(db, swapped)
+    assert result.reordered
+    db = _open(path, swapped)
+    assert db.dataset_schema_keys == ["brand", "item", "category"]
+    assert _ids_and_frame(db) == before
+    levels = {r[0] for r in db._duck.fetchall("SELECT DISTINCT schema_level FROM _schema")}
+    assert levels == {"category"}, "the deepest named key in the NEW order"
+    n = db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0]
+    ExtPrice.save(13.0, brand="B2", category="c2", item="i2")
+    assert db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0] == n, "no second row for a location"
     db.close()
 
 

@@ -5,6 +5,7 @@ Python owns the graph; MATLAB owns the execution of MATLAB steps, driving each
 through its two-pass ``scidb.for_each`` (``bridge.entry``).
 """
 
+from scifor.distribute import distribute_option
 from scidb.project.entities import declared_values_from_text
 
 from .crossing import matlab_entry
@@ -90,7 +91,7 @@ def pipeline_register_step(
     output_class_names,
     metadata_iterables,
     where=None,
-    distribute: bool = False,
+    distribute: "bool | str" = False,
     as_table=None,
     save: bool = True,
     skip_computed: bool = False,
@@ -133,7 +134,7 @@ def pipeline_register_step(
         metadata_iterables=meta,
         options={
             "where": where,
-            "distribute": bool(distribute),
+            "distribute": distribute_option(distribute),
             "as_table": as_table,
             "save": bool(save),
             "skip_computed": bool(skip_computed),

@@ -58,7 +58,7 @@ from scidb.model.filters import VariableFilter
 from scidb.model.filters import _expand_coarse_to_fine_schema_ids
 from scidb.model.filters import _get_all_schema_ids_for_variable
 from scidb.model.filters import _validate_filter_coverage
-from scidb.model.filters import schema_id_key_closure
+from scidb.model.filters import schema_id_key_set
 from scidb.store.database import get_database
 from scifor import ColName as SciforColName
 from scifor import PathOutput
@@ -799,9 +799,9 @@ def _compute_merge_effective_ids(db, merge_spec: "Merge") -> set:
     if not constituent_data:
         return set()
 
-    # The key set each constituent lives at (filters.schema_id_key_closure).
+    # The key set each constituent lives at (filters.schema_id_key_set).
     levels = [
-        (schema_id_key_closure(db, ids), table_name, ids)
+        (schema_id_key_set(db, ids), table_name, ids)
         for table_name, ids in constituent_data
     ]
 
@@ -860,8 +860,8 @@ def _check_merge_filter_coverage(db, where, merge_effective_ids: set) -> None:
     if isinstance(where, (VariableFilter, ColumnFilter, InFilter)):
         filter_table_name = where.variable_class.table_name()
         filter_ids = _get_all_schema_ids_for_variable(db, filter_table_name)
-        filter_keys = schema_id_key_closure(db, filter_ids)
-        target_keys = schema_id_key_closure(db, merge_effective_ids)
+        filter_keys = schema_id_key_set(db, filter_ids)
+        target_keys = schema_id_key_set(db, merge_effective_ids)
 
         _validate_filter_coverage(
             db,

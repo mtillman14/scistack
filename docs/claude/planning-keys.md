@@ -136,8 +136,8 @@ every key but `trial`, so it covers any trial there, and the step reads ✅.
   case, and your consistency rule); in a mixed group it also excludes the
   named values.
 - Not built: re-keying existing records (`—` → a value), a fill value at
-  load time, inserting an unused key between used keys, a per-group "ragged
-  ok" mark. The hidden Expected Locations feature (`expectation.py`,
+  load time, a per-group "ragged ok" mark. (Inserting a key between used keys
+  and moving used keys are built since 2026-12-06: `branched-schema-keys.md`.) The hidden Expected Locations feature (`expectation.py`,
   `sharing = per_parent`) holds a ragged-like idea of its own; it stays
   hidden and must read `key_roles` if it is ever shown again.
 - The MATLAB loop uses the same Python masks, but no MATLAB test passes a

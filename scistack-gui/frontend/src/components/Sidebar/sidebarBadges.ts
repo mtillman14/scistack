@@ -18,7 +18,7 @@ import { isInert, type LocationSelection } from '../PlotStudio/locationSelection
 export interface RunOptionDefaults {
   dry_run: boolean
   save: boolean
-  distribute: boolean
+  distribute: boolean | string
   as_table: boolean
   on_error: string
 }
@@ -27,7 +27,8 @@ export interface RunOptionDefaults {
 export interface RunOptionsLike {
   dry_run?: boolean
   save?: boolean
-  distribute?: boolean
+  // true, or a schema key name (the stated target)
+  distribute?: boolean | string
   as_table?: boolean
   on_error?: string
 }
@@ -81,7 +82,14 @@ export function runOptionBadges(opts: RunOptionsLike | null | undefined, default
       value('save') ? 'Results are saved.' : 'Save results is off: outputs are not written to the database.')
   }
   if (value('distribute') !== defaults.distribute) {
-    add('Distribute', 'info', 'Rows are numbered one level below the schema keys iterated or carried.')
+    const target = value('distribute')
+    add(
+      typeof target === 'string' ? `Distribute → ${target}` : 'Distribute',
+      'info',
+      typeof target === 'string'
+        ? `Rows are numbered at ${target}.`
+        : 'Rows are numbered one level below the schema keys iterated or carried.',
+    )
   }
   if (value('as_table') !== defaults.as_table) {
     add('As table', 'info', 'Inputs keep their schema columns in DataFrames.')

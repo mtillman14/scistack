@@ -11,9 +11,11 @@
  *
  * Two modes, decided by the backend's `dataset_empty`: an EMPTY dataset takes
  * the editor below (any key list, renames included); a dataset that HOLDS DATA
- * can only grow: its tree is shown read-only with which branches hold data, and
- * "Add a branch" appends new keys (a branch, or a deeper level), which changes
- * the meaning of nothing that exists (scidb.store.schema_keys_change).
+ * edits its declaration as text (commas within a branch, semicolons between
+ * branches), prefilled with the current tree: keys can be added anywhere,
+ * moved and given new parents. A key records name keeps its name and is never
+ * deleted; scidb refuses that and the dialog shows why
+ * (scidb.store.schema_keys_change; 2026-12-06, plan-structure-from-data.md).
  *
  * Left: the dataset's current keys (read-only). Right: an editable list seeded
  * by the backend's proposal (the PathInput's placeholder keys, then the loaded
@@ -27,7 +29,7 @@ import { callBackend } from '../api'
 import { RERUN_NODE_EVENT } from './DAG/runFailures'
 import type { RerunNodeDetail } from './DAG/runFailures'
 import { dialog, dialogTitle, overlay } from './modalStyles'
-import { declarationOf, describeBranches, parseSchemaText } from './schemaText'
+import { declarationOf, describeBranches, formatSchemaText, parseSchemaText } from './schemaText'
 import { referenceLines, type ChangeResult } from './schemaKeysResult'
 
 interface Proposal {
@@ -77,7 +79,8 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
   const [hasData, setHasData] = useState(false)
   const [branches, setBranches] = useState<string[][]>([])
   const [usage, setUsage] = useState<NonNullable<Proposal['usage']>>([])
-  const [newBranchText, setNewBranchText] = useState('')
+  // A dataset that holds data: its whole declaration, edited as text.
+  const [treeText, setTreeText] = useState('')
   const [done, setDone] = useState<ChangeResult | null>(null)
 
   useEffect(() => {
@@ -95,6 +98,7 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
         })))
         setHasData(!p.dataset_empty)
         setBranches(p.existing_branches ?? [p.existing])
+        setTreeText(formatSchemaText(p.existing_branches ?? [p.existing]))
         setUsage(p.usage ?? [])
         // eslint-disable-next-line no-console
         console.debug(`[schema-keys] proposal node=${nodeId} existing=${p.existing} proposed=${p.proposed.map(x => x.key)}`)
@@ -121,10 +125,12 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
   const renames: Record<string, string> = {}
   for (const r of rows) if (r.origin && r.key.trim() && r.key.trim() !== r.origin) renames[r.origin] = r.key.trim()
   const keys = rows.map(r => r.key.trim())
-  // A dataset with data only grows: the existing tree, then the new branch(es).
-  const newBranches = parseSchemaText(newBranchText)
+  // A dataset with data: the edited declaration, sent as is (scidb refuses a
+  // renamed or deleted key that records name).
+  const editedBranches = parseSchemaText(treeText)
+  const treeChanged = formatSchemaText(editedBranches) !== formatSchemaText(branches)
   const sent: string[] | string[][] = hasData
-    ? declarationOf([...branches, ...newBranches])
+    ? declarationOf(editedBranches)
     : keys
   const kept = new Set(rows.map(r => r.origin).filter((o): o is string => !!o))
   const dropped = existing.filter(k => !kept.has(k))
@@ -209,8 +215,9 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
         {!loading && hasData && (
           <div>
             <div style={styles.text}>
-              This dataset already holds data, so the keys it uses are fixed. You can add a
-              branch (or a deeper level) of new keys, and change keys that no record or run uses.
+              This dataset already holds data. Keys can be added anywhere, moved, and given a
+              new parent: a record is located by the keys it names, and the order and branches
+              only pick defaults. A key that records name keeps its name and cannot be deleted.
             </div>
             <div style={styles.heading}>Current keys</div>
             {usage.length > 0
@@ -220,14 +227,16 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
                   </div>
                 ))
               : branches.map(b => <div key={b.join('>')} style={styles.mono}>{b.join(' → ')}</div>)}
-            <div style={{ ...styles.heading, marginTop: 10 }}>Add a branch</div>
+            <div style={{ ...styles.heading, marginTop: 10 }}>Keys</div>
             <input
               style={{ ...styles.input, width: '100%', boxSizing: 'border-box' }}
-              value={newBranchText}
-              placeholder="brand, location, person   (start with a key that exists to branch from it)"
-              onChange={e => setNewBranchText(e.target.value)}
+              value={treeText}
+              placeholder="subject, session, task, speed, trial, cycle   (semicolons separate branches)"
+              onChange={e => setTreeText(e.target.value)}
             />
-            {newBranches.length > 0 && <div style={styles.note}>{describeBranches(newBranches)}</div>}
+            {treeChanged && editedBranches.length > 0 && (
+              <div style={styles.note}>{describeBranches(editedBranches)}</div>
+            )}
           </div>
         )}
         {!loading && !hasData && (
@@ -267,9 +276,9 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
             type="button"
             style={styles.button}
             onClick={apply}
-            disabled={busy || loading || (hasData ? newBranches.length === 0 : keys.length === 0 || keys.some(k => !k))}
+            disabled={busy || loading || (hasData ? !treeChanged || editedBranches.length === 0 : keys.length === 0 || keys.some(k => !k))}
           >
-            {(hasData ? 'Add keys' : 'Change keys') + (nodeId ? ' and run again' : '')}
+            {'Change keys' + (nodeId ? ' and run again' : '')}
           </button>
         </div>
       </div>

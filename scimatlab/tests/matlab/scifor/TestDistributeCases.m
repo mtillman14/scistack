@@ -31,7 +31,11 @@ classdef TestDistributeCases < matlab.unittest.TestCase
                 scifor.set_schema(string(c.schema));
                 frame = table_of(c.frame);
                 args = iterate_args(c.iterate);
-                run = @() scifor.for_each(@() frame, struct(), args{:}, distribute=true);
+                target = true;
+                if isfield(c, 'distribute')
+                    target = string(c.distribute);  % a named target (the key)
+                end
+                run = @() scifor.for_each(@() frame, struct(), args{:}, distribute=target);
                 if isfield(c, 'error')
                     tc.verifyError(run, 'MATLAB:Python:PyException', c.name);
                     continue
