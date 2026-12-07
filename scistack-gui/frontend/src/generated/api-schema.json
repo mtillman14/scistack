@@ -3016,6 +3016,51 @@
       "title": "KeyExpectationUpdate",
       "type": "object"
     },
+    "KeyOrderDelete": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "KeyOrderDelete",
+      "type": "object"
+    },
+    "KeyOrderUpdate": {
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "keys"
+      ],
+      "title": "KeyOrderUpdate",
+      "type": "object"
+    },
     "KeyRolesUpdate": {
       "properties": {
         "planning": {
@@ -7148,6 +7193,9 @@
     "delete_hypothesis": {
       "$ref": "#/$defs/PipelineRef"
     },
+    "delete_key_order": {
+      "$ref": "#/$defs/KeyOrderDelete"
+    },
     "delete_layout": {
       "$ref": "#/$defs/NodeRef"
     },
@@ -7523,6 +7571,9 @@
     "set_key_expectation": {
       "$ref": "#/$defs/KeyExpectationUpdate"
     },
+    "set_key_order": {
+      "$ref": "#/$defs/KeyOrderUpdate"
+    },
     "set_key_roles": {
       "$ref": "#/$defs/KeyRolesUpdate"
     },
@@ -7695,6 +7746,7 @@
     "delete_entity_plan",
     "delete_glue",
     "delete_hypothesis",
+    "delete_key_order",
     "delete_layout",
     "delete_parameter",
     "delete_path_input",
@@ -7820,6 +7872,7 @@
     "set_distribute",
     "set_entities_file",
     "set_key_expectation",
+    "set_key_order",
     "set_key_roles",
     "set_note",
     "set_output_folder",

@@ -120,6 +120,14 @@ from scidb.store.exclusions import (
     mark_present_expected,
 )
 from scidb.model.filters import all_of, raw_sql, schema_key
+from scidb.store.key_orders import (
+    KeyOrderRefused,
+    delete_key_order,
+    key_order,
+    key_order_for,
+    key_orders,
+    set_key_order,
+)
 
 # Batch execution (Layer 2 — DB-backed, no lineage)
 from scidb.run.foreach import for_each
@@ -327,6 +335,13 @@ __all__ = [
     "schema_key",
     # Schema exclusions
     "exclude_schema",
+    # Stored key orders (display only; scidb.store.key_orders)
+    "KeyOrderRefused",
+    "key_order",
+    "key_order_for",
+    "key_orders",
+    "set_key_order",
+    "delete_key_order",
     "include_schema",
     "list_exclusions",
     "mark_missing_expected",

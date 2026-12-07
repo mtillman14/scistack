@@ -172,6 +172,7 @@ export interface ApiParams {
   delete_entity_plan: EntityDeleteRequest
   delete_glue: GlueName
   delete_hypothesis: PipelineRef
+  delete_key_order: KeyOrderDelete
   delete_layout: NodeRef
   delete_parameter: NamedInScope
   delete_path_input: NamedInScope
@@ -297,6 +298,7 @@ export interface ApiParams {
   set_distribute: DistributeOption
   set_entities_file: PathBody
   set_key_expectation: KeyExpectationUpdate
+  set_key_order: KeyOrderUpdate
   set_key_roles: KeyRolesUpdate
   set_note: NoteUpdate
   set_output_folder: PathBody
@@ -534,6 +536,13 @@ export interface GlueName {
  */
 export interface PipelineRef {
   pipeline_id: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyOrderDelete".
+ */
+export interface KeyOrderDelete {
+  name: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1953,6 +1962,17 @@ export interface KeyExpectationUpdate {
   key: string
   sharing?: string | null
   values_text?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyOrderUpdate".
+ */
+export interface KeyOrderUpdate {
+  keys: string[]
+  name: string
+  scope?: {
+    [k: string]: string
+  } | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

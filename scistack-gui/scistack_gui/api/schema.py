@@ -19,6 +19,9 @@ Database metadata — the handler table for both transports (``api/handlers.py``
     GET  /api/schema/key-types          get_schema_key_types   — declared numeric/string types
     POST /api/schema/key-types/impact   schema_key_type_impact — what a change would re-spell
     PUT  /api/schema/key-types/{key}    set_schema_key_type    — the Numeric checkbox
+    GET  /api/schema/key-orders         get_key_orders    — stored key orders + planning keys
+    POST /api/schema/key-orders         set_key_order     — store a named / per-group order
+    POST /api/schema/key-orders/delete  delete_key_order  — delete one (never the default)
 
 The inventory statuses, the two views ("missing only" / "all") and the CSV
 layout are owned by ``scidb.provenance.inventory``; these handlers only cap the rows the
@@ -271,6 +274,46 @@ def _set_schema_key_type(db, req: SchemaKeyTypeUpdate) -> dict:
     return set_schema_key_type(db, req.key, req.key_type, req.confirm_respelling)
 
 
+# --- Stored key orders (scidb.store.key_orders owns every rule; display only) --
+
+
+class KeyOrderUpdate(BaseModel):
+    name: str
+    keys: list[str]
+    #: Planning-key values the order is for ({"task": "10MWT"}), or None for a
+    #: named preset.
+    scope: dict[str, str] | None = None
+
+
+class KeyOrderDelete(BaseModel):
+    name: str
+
+
+def _get_key_orders(db) -> dict:
+    """Every stored order (the default first) and the planning keys a
+    per-group order may be scoped by."""
+    from scidb.store.key_orders import key_orders
+    from scidb.store.key_roles import planning_keys
+
+    return {"orders": key_orders(db), "planning_keys": planning_keys(db)}
+
+
+def _set_key_order(db, req: KeyOrderUpdate) -> dict:
+    from scidb.store.key_orders import set_key_order
+
+    logger.info("[schema] set_key_order %r scope=%r: %r", req.name, req.scope, req.keys)
+    keys = set_key_order(req.name, req.keys, scope=req.scope, db=db)
+    return {"keys": keys, **_get_key_orders(db)}
+
+
+def _delete_key_order(db, req: KeyOrderDelete) -> dict:
+    from scidb.store.key_orders import delete_key_order
+
+    logger.info("[schema] delete_key_order %r", req.name)
+    delete_key_order(req.name, db=db)
+    return _get_key_orders(db)
+
+
 # --- Expected locations (scistack_gui.services.expectation_service; every rule
 # is scidb's: docs/claude/expected-locations.md) ------------------------------
 
@@ -370,6 +413,11 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     # Not undoable: a database write, like every other DB-owned fact. Unticking
     # the checkbox is the way back.
     Handler("set_schema_key_type", "/schema/key-types/{key}", SchemaKeyTypeUpdate, _set_schema_key_type, http_method="PUT", http_errors=_BAD_REQUEST, undoable=False),
+    # Key orders: display only. Not undoable: database writes; set / delete
+    # again is the way back. KeyOrderRefused is a ValueError (a 400).
+    Handler("get_key_orders", "/schema/key-orders", None, _get_key_orders, http_method="GET"),
+    Handler("set_key_order", "/schema/key-orders", KeyOrderUpdate, _set_key_order, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("delete_key_order", "/schema/key-orders/delete", KeyOrderDelete, _delete_key_order, http_errors=_BAD_REQUEST, undoable=False),
     Handler("get_info", "/info", None, _get_info, needs_db=False, http_method="GET"),
     Handler("get_schema", "/schema", None, _get_schema, http_method="GET"),
     Handler("get_variables_list", "/variables", None, _get_variables_list, needs_db=False, http_method="GET"),

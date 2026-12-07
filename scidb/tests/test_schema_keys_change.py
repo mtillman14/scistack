@@ -157,7 +157,7 @@ def test_invalid_keys_are_refused(path):
 
 @pytest.mark.parametrize(
     "passed",
-    [["wrong"], ["subject"], ["subject", "visit", "extra"], ["visit", "subject"]],
+    [["wrong"], ["subject"], ["subject", "visit", "extra"]],
 )
 def test_mismatch_message_names_both_lists(path, passed):
     db = _open(path, ["subject", "visit"])

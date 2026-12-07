@@ -212,16 +212,26 @@ def test_a_new_key_can_be_inserted_between_used_ones(seeded):
     db.close()
 
 
-def test_used_keys_can_be_reordered(seeded):
-    """Moving a used key rebuilds the keyed tables in the new column order
-    and recomputes each location's schema_level (the deepest named key in
-    list order), which get_or_create_schema_id looks rows up by."""
+def _schema_columns(db):
+    return [r[0] for r in db._duck.fetchall(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = '_schema' ORDER BY ordinal_position")]
+
+
+def test_used_keys_can_be_reordered(seeded, caplog):
+    """Moving a used key writes the stored default order and rewrites NO
+    table: column order means nothing since 2026-12-06 (plan-order-free-keys
+    stage D), and locations are looked up by key set."""
     path, db = seeded
     before = _ids_and_frame(db)
+    columns = _schema_columns(db)
     swapped = [["brand", "item", "category"]]
-    result = change_schema_keys(db, swapped)
+    with caplog.at_level("INFO"):
+        result = change_schema_keys(db, swapped)
     assert result.reordered
+    assert "rebuilt" not in caplog.text and "emptied" not in caplog.text
     db = _open(path, swapped)
+    assert _schema_columns(db) == columns, "the columns stay where they were"
     assert db.dataset_schema_keys == ["brand", "item", "category"]
     assert _ids_and_frame(db) == before
     n = db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0]

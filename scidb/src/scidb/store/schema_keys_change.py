@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Sequence
 from scidb.model.log import Log
 from scifor.schema import SchemaTree, as_tree
 from scidb.store import tables as table_registry
-from scidb.store import schema_tree_store
+from scidb.store import key_orders, schema_tree_store
 from scidb.store.emptiness import is_empty
 
 if TYPE_CHECKING:
@@ -273,6 +273,8 @@ def change_schema_keys(
                 duck.execute(variable_view_sql(view, table, new_keys))
 
         schema_tree_store.write_tree(duck, new_tree)
+        key_orders.rename_keys(duck, renames)
+        key_orders.write_default(duck, new_keys)
 
         _carry_declarations(duck, renames, deleted, reason or "change_schema_keys")
 
@@ -419,9 +421,9 @@ def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None
 #   kept their parent and position, because under the old ancestor-padded
 #   key sets a move made records "skip a level").
 #
-# A move rebuilds each schema-keyed table in the new column order (the column
-# order is the stored key order). Locations are looked up by key SET, so
-# nothing else changes. The one usage check is
+# A move writes the default order's rows (``scidb.store.key_orders``) and
+# rewrites no table: column order means nothing since 2026-12-06 (stage D of
+# plan-order-free-keys.md), and locations are looked up by key SET. The one usage check is
 # ``scidb.store.emptiness.key_usage``; an empty dataset is the case where every
 # key is unused, and takes the rebuild in :func:`change_schema_keys`.
 
@@ -522,14 +524,11 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
             f"({(time.perf_counter() - t0) * 1000:.0f} ms)"
         )
 
-    # The columns are now the kept keys in their OLD order, then the added
-    # ones. A different order rebuilds each table in the new one.
+    # The order is data: a move rewrites only the order rows, no table.
     current_order = [renames.get(k, k) for k in old_keys if k not in deleted] + added
     reordered = current_order != new_keys
-    if reordered:
-        for decl in table_registry.schema_keyed_tables():
-            if duck.table_exists(decl.name):
-                _rebuild_in_key_order(duck, decl, new_keys)
+    key_orders.rename_keys(duck, renames)
+    key_orders.write_default(duck, new_keys)
     result.reordered = reordered
 
     for view, table in views:
@@ -543,26 +542,6 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
         f"[schema_keys_change] in place: {old_keys} -> {new_keys} "
         f"(added {added}, deleted {deleted}, renamed {renames}, reordered {reordered})"
     )
-
-
-def _rebuild_in_key_order(duck, decl, new_keys: list) -> None:
-    """Re-create one schema-keyed table with its key columns in *new_keys*
-    order, keeping every row and every other column. DuckDB cannot move a
-    column, so: read, drop, create from the declaration, refill (the pattern
-    the empty-dataset rebuild uses for intent tables). The id sequence of
-    ``_schema`` is a separate object and is kept."""
-    t0 = time.perf_counter()
-    cols, rows = duck.fetch_table(f"SELECT * FROM {_qi(decl.name)}")
-    duck.execute(f"DROP TABLE {_qi(decl.name)}")
-    for statement in decl.sql(new_keys):
-        duck.execute(statement)
-    if rows:
-        duck.bulk_insert(decl.name, cols, rows)
-    Log.info(
-        f"[schema_keys_change] {decl.name}: rebuilt in key order {new_keys}, "
-        f"{len(rows)} row(s) ({(time.perf_counter() - t0) * 1000:.0f} ms)"
-    )
-
 
 
 def extend_schema_keys(db: "DatabaseManager", paths, *, reason: str = "") -> SchemaKeysChange:

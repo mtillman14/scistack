@@ -754,6 +754,25 @@ SCHEMA_KEY_PARENT = _core(
     kept="the dataset's key tree: it goes with the keys, not with the data",
 )
 
+# Stored schema key ORDERS (scidb.store.key_orders, the one owner). Since
+# 2026-12-06 key order is data, not _schema's column order: "default" is the
+# dataset's key list; scoped rows (scope = planning-key values as JSON) are one
+# preset per planning group; other unscoped names are presets. Display only.
+# Not bundled yet: an import writes the default from the manifest's keys.
+SCHEMA_KEY_ORDER = _core(
+    "_schema_key_order",
+    """
+    CREATE TABLE IF NOT EXISTS _schema_key_order (
+        order_name VARCHAR NOT NULL,
+        scope      VARCHAR,
+        position   INTEGER NOT NULL,
+        "key"      VARCHAR NOT NULL,
+        PRIMARY KEY (order_name, position)
+    )
+    """,
+    kept="the dataset's key orders: they go with the keys, not with the data",
+)
+
 # Why a location got no output in a run: one row per location that failed
 # or had no data (scidb.provenance.outcomes). Successes are already recorded
 # by the graph, so they are not repeated here. Not tied to ``_run``: a run

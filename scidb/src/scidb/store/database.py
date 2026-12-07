@@ -674,9 +674,12 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
                 )
                 self._duck.add_rollback_listener(self._forget_uncommitted_caches)
                 try:
-                    schema_tree_store.reconcile(
+                    # The stored order and tree win over the declared ones
+                    # (same key set; plan-order-free-keys.md stage D).
+                    self.schema_tree = schema_tree_store.reconcile(
                         self._duck, self.schema_tree, db_path=self.dataset_db_path
                     )
+                    self.dataset_schema_keys = list(self.schema_tree.keys)
                 except Exception:
                     self._duck.close()  # a refused tree must not leave the file locked
                     raise

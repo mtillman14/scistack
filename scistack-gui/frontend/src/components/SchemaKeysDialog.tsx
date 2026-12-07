@@ -269,6 +269,7 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
           <div style={styles.note}>Removed: {dropped.join(', ')}</div>
         )}
         {!nodeId && !loading && <KeyRoles />}
+        {!nodeId && !loading && <KeyOrders />}
         {error && <div style={styles.error}>{error}</div>}
         <div style={styles.footer}>
           <button type="button" style={styles.button} onClick={onClose} disabled={busy}>Cancel</button>
@@ -353,6 +354,100 @@ function KeyRoles() {
           </select>
         </label>
       ))}
+      {error && <div style={styles.error}>{error}</div>}
+    </div>
+  )
+}
+
+interface KeyOrderEntry { name: string; scope: Record<string, string> | null; keys: string[] }
+
+/**
+ * Stored key orders (scidb.store.key_orders; .claude/plan-order-free-keys.md
+ * stage D). Display only: the order rows nest in. The default is the key
+ * list above. A per-group order (scoped by a planning key's value) is how that
+ * group shows in the data view; an unscoped one is a named preset. An order
+ * may list some keys; the rest follow in the default order. Every rule (known
+ * keys, no repeats, the default stays) is scidb's: refusals are shown as sent.
+ */
+function KeyOrders() {
+  const [orders, setOrders] = useState<KeyOrderEntry[]>([])
+  const [planning, setPlanning] = useState<string[]>([])
+  const [name, setName] = useState('')
+  const [keysText, setKeysText] = useState('')
+  const [scopeKey, setScopeKey] = useState('')
+  const [scopeValue, setScopeValue] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const take = (r: unknown) => {
+    const d = r as { orders: KeyOrderEntry[]; planning_keys: string[] }
+    setOrders(d.orders)
+    setPlanning(d.planning_keys)
+  }
+  useEffect(() => {
+    callBackend('get_key_orders', {}).then(take).catch(err => setError((err as Error).message))
+  }, [])
+
+  const save = async () => {
+    const keys = keysText.split(',').map(k => k.trim()).filter(Boolean)
+    const scope = scopeKey && scopeValue.trim() ? { [scopeKey]: scopeValue.trim() } : null
+    try {
+      take(await callBackend('set_key_order', { name: name.trim(), keys, scope }))
+      console.info('[SchemaKeys] key order saved', name, keys, scope)
+      setName(''); setKeysText(''); setScopeValue('')
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+  const remove = async (orderName: string) => {
+    try {
+      take(await callBackend('delete_key_order', { name: orderName }))
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+  const edit = (o: KeyOrderEntry) => {
+    setName(o.name)
+    setKeysText(o.keys.join(', '))
+    const [k, v] = Object.entries(o.scope ?? {})[0] ?? ['', '']
+    setScopeKey(k); setScopeValue(v)
+  }
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={styles.heading}>Key orders (display)</div>
+      <div style={styles.note}>
+        The order rows nest in. A per-group order applies to one planning group in the data
+        view; nothing a record means or a step&apos;s identity depends on it.
+      </div>
+      {orders.map(o => (
+        <div key={o.name} style={styles.row}>
+          <span style={{ ...styles.mono, minWidth: 120 }}>{o.name}</span>
+          <span style={styles.tag}>
+            {o.name === 'default' ? 'the key list' : o.scope ? Object.entries(o.scope).map(([k, v]) => `${k}=${v}`).join(', ') : 'preset'}
+          </span>
+          <span style={{ ...styles.mono, flex: 1 }}>{o.keys.join(' / ')}</span>
+          {o.name !== 'default' && (
+            <>
+              <button type="button" style={styles.small} onClick={() => edit(o)} title="Edit this order">✎</button>
+              <button type="button" style={styles.small} onClick={() => void remove(o.name)} title="Delete this order">✕</button>
+            </>
+          )}
+        </div>
+      ))}
+      <div style={styles.row}>
+        <input style={{ ...styles.input, flex: '0 0 110px' }} value={name} placeholder="name" onChange={e => setName(e.target.value)} />
+        <input style={styles.input} value={keysText} placeholder="task, speed (the rest follow)" onChange={e => setKeysText(e.target.value)} />
+        <select value={scopeKey} onChange={e => setScopeKey(e.target.value)} title="A planning key: the order is for one of its values">
+          <option value="">any group (preset)</option>
+          {planning.map(k => <option key={k} value={k}>{k} =</option>)}
+        </select>
+        {scopeKey && (
+          <input style={{ ...styles.input, flex: '0 0 80px' }} value={scopeValue} placeholder="value" onChange={e => setScopeValue(e.target.value)} />
+        )}
+        <button type="button" style={styles.small} onClick={() => void save()} disabled={!name.trim() || !keysText.trim()}>Save</button>
+      </div>
       {error && <div style={styles.error}>{error}</div>}
     </div>
   )

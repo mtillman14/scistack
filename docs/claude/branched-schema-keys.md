@@ -92,17 +92,22 @@ truth, so:
 - a NEW key changes the meaning of nothing that exists, wherever it goes:
   appended (`extend_schema_keys(db, paths)`) or inserted between used keys
   (`change_schema_keys`);
-- ANY key can be re-parented or moved. A move rebuilds every schema-keyed
-  table in the new column order. Locations are looked up by key set, so
-  nothing else changes (`schema_level` is gone: plan-order-free-keys.md B);
+- ANY key can be re-parented or moved. A move writes the stored default
+  order (`_schema_key_order`, docs/claude/key-orders.md) and rewrites no
+  table: column order means nothing, and locations are looked up by key set
+  (`schema_level` is gone: plan-order-free-keys.md B, D);
 - a key no record and no run names can be renamed or deleted
   (`key_usage` says which); a used key cannot.
 
 Identity: record ids, schema ids and stored invocation ids are unchanged
 (`test_extend_schema_keys.py`: `test_used_keys_can_be_reordered`,
-`test_a_new_key_can_be_inserted_between_used_ones`). A step that iterates
-two keys whose relative order changed spells its iteration level in the new
-order, so its next run is a new invocation (it re-runs).
+`test_a_new_key_can_be_inserted_between_used_ones`). A step's iteration
+level is a sorted key set (plan-order-free-keys.md A), so a reorder re-runs
+nothing.
+
+Opening with the same key SET in another order, or with other parents, is
+accepted: the stored order and tree are the dataset's (INFO log;
+`schema_tree_store.reconcile`). A different key set is refused.
 
 GUI: the Schema Keys dialog edits the whole declaration as text when the
 dataset holds data; scidb's refusal is shown as the error.

@@ -227,8 +227,13 @@ Plus a "Suggest order from PathInputs" button in the Schema Keys dialog. After t
   `test_distribute_named_target.py::test_true_is_refused_naming_the_choices`,
   `test_distribute_cases.py::test_a_named_target_does_not_move_when_carried_columns_differ`,
   `test_distribute_option.py::test_set_distribute_refuses_true`.
-- **D (in progress)**: `scidb/store/key_orders.py` written. Decisions: the stored
-  default order and tree win on open (a declaration with the same key set in
-  another order is accepted, INFO log); orders are not bundled yet (like
-  `_schema_key_parent`, which travels in the manifest); per-group orders are read
-  by the data view's row tree in this pass (Coverage/Inventory follow).
+- **D (built)**: `_schema_key_order` owned by `scidb/store/key_orders.py`;
+  exported `scidb.key_order(s)`, `key_order_for`, `set_key_order`,
+  `delete_key_order`. The open check compares key SETS; the stored default
+  order and tree win on open (same key set in another order or with other
+  parents is accepted, INFO log). A reorder writes order rows only
+  (`_rebuild_in_key_order` deleted). Renames follow into orders and scopes.
+  Data view: `orders` + `location_orders`, GUI `buildRows` nests each location
+  in its order. Schema Keys dialog: "Key orders (display)" section. Not done:
+  orders are not bundled (an import writes the default); Coverage/Inventory,
+  Plot Studio and runs use the default. Doc: docs/claude/key-orders.md.

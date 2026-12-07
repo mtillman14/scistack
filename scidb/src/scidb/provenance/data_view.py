@@ -13,7 +13,10 @@ This module is what the GUI reads; it computes nothing of its own:
   below it (``distribute``, whose saved locations status plans: ∅ missing
   where other data has a trial it lacks); the footer counts those cells;
 * each column's footer is ``present/expected``: expected is the step's
-  planned locations (``status.planned_locations``) minus excluded ones.
+  planned locations (``status.planned_locations``) minus excluded ones;
+* each row location shows in its key order (``scidb.store.key_orders``, the
+  one owner: a planning group's scoped order, else the default). ``orders``
+  is the distinct orders, ``location_orders`` each location's index in it.
 
 It replaces Inventory, Coverage, View Schema Locations and Expected
 locations in the GUI (those stay in scidb and the CLI: hidden, not deleted).
@@ -55,6 +58,17 @@ def location_key(location: dict, keys: list[str]) -> str:
         else:
             parts.append(f"{k}={location[k]}")
     return "|".join(parts)
+
+
+def parse_location_key(key: str) -> dict:
+    """``{key: value text}`` from a :func:`location_key` (the GUI's
+    ``parseKey``). The ``(all)`` / ``—`` words come back as text."""
+    out = {}
+    for part in key.split("|"):
+        k, sep, v = part.partition("=")
+        if sep and k:
+            out[k] = v
+    return out
 
 
 def data_view(
@@ -107,6 +121,7 @@ def data_view(
         f"[data_view] {len(columns)} column(s), {len(locations)} row location(s) "
         f"({'focused on ' + str(order) if focused else 'every variable'})"
     )
+    orders, location_orders = _location_orders(db, locations, schema_keys)
     Log.timings("data_view", timings, extra=f"{len(columns)} column(s)", total=time.perf_counter() - t0)
     return {
         "schema_keys": schema_keys,
@@ -116,9 +131,32 @@ def data_view(
         "states": list(st.STATES),
         "meanings": dict(st.MEANINGS),
         "locations": locations,
+        "orders": orders,
+        "location_orders": location_orders,
         "columns": columns,
         "variant": variant,
     }
+
+
+def _location_orders(db, locations: list[str], schema_keys: list[str]) -> "tuple[list[list[str]], list[int]]":
+    """``(orders, index per location)``: the distinct key orders the rows show
+    in, the default first, and which one each location uses."""
+    from scidb.store.key_orders import key_orders_for
+
+    try:
+        per = key_orders_for([parse_location_key(k) for k in locations], db)
+    except Exception as exc:  # display only: never fail the view over an order
+        Log.warn(f"[data_view] key orders unavailable, default used: {exc!r}")
+        per = [schema_keys] * len(locations)
+    orders: list[list[str]] = [list(schema_keys)]
+    index: list[int] = []
+    for order in per:
+        if order not in orders:
+            orders.append(order)
+        index.append(orders.index(order))
+    if len(orders) > 1:
+        Log.info(f"[data_view] rows show in {len(orders)} key order(s): {orders[1:]} besides the default")
+    return orders, index
 
 
 def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:

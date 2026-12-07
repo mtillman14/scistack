@@ -61,6 +61,12 @@ export interface DataViewReply {
   /** The rows' locations (scidb `data_view._row_locations`): every saved
    *  location, or only the shown columns' when the view is focused. */
   locations: string[]
+  /** The distinct key orders the rows show in, the default first
+   *  (scidb.store.key_orders: a planning group's scoped order, else the
+   *  default). Absent from an older backend. */
+  orders?: string[][]
+  /** Each location's index into `orders`, parallel to `locations`. */
+  location_orders?: number[]
   columns: Column[]
   /** Focused on one variable: its variants and the one shown. */
   variant?: VariantChoice | null
@@ -136,17 +142,18 @@ function numericAware(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/** The location hierarchy from the reply's `locations`, in schema
- *  order. A non-contiguous save hangs a deeper key directly under a shallower
- *  one; the row carries its key so it reads right. */
-export function buildRows(anyData: string[], schemaKeys: string[]): Row[] {
+/** The location hierarchy from the reply's `locations`, each in its own key
+ *  order (`orderOf[i]`, from the reply's `orders`/`location_orders`; the
+ *  schema order when absent). A non-contiguous save hangs a deeper key
+ *  directly under a shallower one; the row carries its key so it reads right. */
+export function buildRows(anyData: string[], schemaKeys: string[], orderOf?: (i: number) => string[] | undefined): Row[] {
   const roots: Row[] = []
   const index = new Map<string, Row>()
-  for (const key of anyData) {
+  anyData.forEach((key, i) => {
     const loc = parseKey(key)
     let parent: Row | null = null
     const path: Step[] = []
-    for (const k of schemaKeys) {
+    for (const k of orderOf?.(i) ?? schemaKeys) {
       const v = loc[k]
       if (v === undefined) continue
       path.push([k, v])
@@ -159,7 +166,7 @@ export function buildRows(anyData: string[], schemaKeys: string[]): Row[] {
       }
       parent = row
     }
-  }
+  })
   const sort = (rows: Row[]) => {
     rows.sort((a, b) => schemaKeys.indexOf(a.key) - schemaKeys.indexOf(b.key) || numericAware(a.value, b.value))
     rows.forEach(r => sort(r.children))

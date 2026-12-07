@@ -15,7 +15,7 @@ from sciduckdb import DuckConnection, connect_file
 
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
-from scidb.store import tables
+from scidb.store import key_orders, tables
 from scidb.store.schema_values import schema_str
 
 
@@ -23,8 +23,10 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
     """Read the dataset schema keys stored in an existing database.
 
     Opens ``db_path`` read-only, reads the ``_schema`` table's key columns
-    (everything except ``schema_id``/``schema_level``, in ordinal order), and
-    closes the connection. This lets tools open a database without knowing
+    (everything except ``schema_id``/``schema_level``), and closes the
+    connection. They come in the stored default order
+    (``scidb.store.key_orders``), or column order for a database that has
+    none stored yet. This lets tools open a database without knowing
     its schema keys in advance (e.g. the ``scidb`` CLI).
 
     Raises ValueError if the file has no ``_schema`` table (not a
@@ -46,13 +48,25 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
             ).fetchall()[0][0]
             > 0
         )
+        has_orders = con.execute(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_name = '_schema_key_order'"
+        ).fetchall()[0][0]
+        order = (
+            [r[0] for r in con.execute(key_orders.DEFAULT_ORDER_SQL).fetchall()]
+            if has_orders
+            else []
+        )
     finally:
         con.close()
     if not has_table:
         raise ValueError(
             f"{db_path} has no _schema table — not a scidb/sciduckdb database"
         )
-    return [r[0] for r in rows]
+    columns = [r[0] for r in rows]
+    if order and sorted(order) == sorted(columns):
+        return order
+    return columns
 
 
 class SciDuck(DuckConnection):
@@ -116,9 +130,11 @@ class SciDuck(DuckConnection):
     # ------------------------------------------------------------------
 
     def _validate_schema_columns(self):
-        """Check that the existing _schema columns match dataset_schema.
+        """Check that the existing _schema columns are dataset_schema's keys.
 
-        Runs no DDL, so it is safe on a read-only connection (where the
+        The SET is compared, not the order: since 2026-12-06 column order
+        means nothing (the order is ``_schema_key_order``,
+        plan-order-free-keys.md stage D). Runs no DDL, so it is safe on a read-only connection (where the
         tables must already exist).
         """
         if not self.table_exists("_schema"):
@@ -137,7 +153,7 @@ class SciDuck(DuckConnection):
                 "ORDER BY ordinal_position"
             )
         ]
-        if existing_cols != self.dataset_schema:
+        if sorted(existing_cols) != sorted(self.dataset_schema):
             Log.warn(
                 f"[sciduck] schema key mismatch on {self.db_path}: "
                 f"passed {self.dataset_schema}, database {existing_cols}"

@@ -74,22 +74,23 @@ def test_reopening_with_the_same_branches_works(tmp_path):
     db.close()
 
 
-def test_reopening_a_branched_database_with_the_flat_list_is_refused_naming_parents(tmp_path):
+def test_reopening_a_branched_database_with_the_flat_list_keeps_the_stored_tree(tmp_path, caplog):
+    """Same key set, other parents: accepted since 2026-12-06 (plan-order-free-keys
+    stage D). The stored tree is the dataset's; the difference is logged."""
     path = tmp_path / "t.duckdb"
     _open(path, SHOP).close()
-    with pytest.raises(SchemaKeysMismatchError) as excinfo:
-        _open(path, FLAT)
-    message = str(excinfo.value)
-    assert "parents differ" in message
-    assert "'location'" in message
-    assert excinfo.value.existing_parents["location"] == "brand"
+    with caplog.at_level("INFO"):
+        db = _open(path, FLAT)
+    assert db.schema_tree.parent_of["location"] == "brand"
+    assert "the stored one is used" in caplog.text
+    db.close()
 
 
-def test_a_refused_tree_does_not_leave_the_file_locked(tmp_path):
+def test_a_refused_key_set_does_not_leave_the_file_locked(tmp_path):
     path = tmp_path / "t.duckdb"
     _open(path, SHOP).close()
     with pytest.raises(SchemaKeysMismatchError):
-        _open(path, FLAT)
+        _open(path, FLAT[:-1])
     _open(path, SHOP).close()  # would raise an IO lock error if the refusal leaked
 
 

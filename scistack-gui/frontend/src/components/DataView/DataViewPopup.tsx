@@ -130,7 +130,11 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   }, [onClose])
 
   const columns = reply?.columns ?? []
-  const rows = useMemo(() => (reply ? buildRows(reply.locations, reply.schema_keys) : []), [reply])
+  const rows = useMemo(() => (reply ? buildRows(
+    reply.locations,
+    reply.schema_keys,
+    i => reply.orders?.[reply.location_orders?.[i] ?? 0],
+  ) : []), [reply])
   const shown = useMemo(() => filterRows(rows, columns, states), [rows, columns, states])
   // A filter opens every row it kept, so the bad locations are in view.
   useEffect(() => { if (states.length) setExpanded(new Set(allRowIds(shown))) }, [states, shown])

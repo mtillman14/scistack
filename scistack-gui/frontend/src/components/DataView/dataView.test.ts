@@ -89,3 +89,16 @@ test('the data kind line names a dict\'s fields; one value is just its kind', ()
   assert.equal(dataKindText({ summary: 'unknown', columns: [] }), '')
   assert.equal(dataKindText(undefined), '')
 })
+
+test('each location nests in its own key order (a planning group\'s scoped order)', () => {
+  const keys = ['subject', 'task', 'trial']
+  const orders = [keys, ['task', 'subject', 'trial']]
+  const locations = ['subject=S1|task=6MWT|trial=1', 'subject=S1|task=10MWT|trial=1']
+  const which = [0, 1]
+  const rows = buildRows(locations, keys, i => orders[which[i]])
+  assert.deepEqual(rows.map(r => `${r.key}=${r.value}`).sort(), ['subject=S1', 'task=10MWT'])
+  const ten = rows.find(r => r.key === 'task')!
+  assert.deepEqual(ten.children[0].children[0].path, [['task', '10MWT'], ['subject', 'S1'], ['trial', '1']])
+  // Without orders the schema order is used, as before.
+  assert.deepEqual(buildRows(locations, keys).map(r => r.key), ['subject'])
+})
