@@ -176,3 +176,57 @@ def _code_path_inputs_naming(old_keys: list[str]) -> list[str]:
                 f"{', '.join('{' + k + '}' for k in named)}; edit its template there."
             )
     return lines
+
+
+# --- Suggested key orders (.claude/plan-suggest-key-order.md stage D) ------------
+# scidb owns the rule, the groups and the apply (scidb.store.key_order_suggest).
+# The GUI only adds the PathInputs it knows that no run has recorded yet, and
+# reopens the database when the default order changed (it closes it).
+
+
+def _declared_templates() -> "dict[str, list[str]]":
+    """``{name: [template, ...]}`` of every PathInput the registry knows (an
+    ``EachOf``: one per alternative)."""
+    from scistack_gui.project import registry
+
+    out: dict[str, list[str]] = {}
+    for name, pi in registry.get_path_inputs_registry().items():
+        alternatives = getattr(pi, "alternatives", None) or [pi]
+        texts = [str(getattr(a, "path_template", "") or "") for a in alternatives]
+        texts = [t for t in texts if t]
+        if texts:
+            out[str(name)] = texts
+    return out
+
+
+def suggest_key_orders(db) -> dict:
+    from scidb.store.key_order_suggest import suggest_key_orders as suggest
+
+    declared = _declared_templates()
+    result = suggest(db, declared)
+    logger.info(
+        "[schema_keys] key order suggestion: %d declared PathInput(s), %d group(s)",
+        len(declared), len(result["groups"]),
+    )
+    return result
+
+
+def apply_key_order_suggestion(db, default: "list[str] | None", groups: list[dict]) -> dict:
+    """``{ok, groups, default}``, or ``{ok: False, error}`` with scidb's
+    refusal. A changed default closes the database; it is reopened here."""
+    from scidb.store.key_order_suggest import apply_key_order_suggestion as apply
+    from scidb.store.key_orders import KeyOrderRefused
+    from scidb.store.schema_keys_change import SchemaKeysChangeRefused
+    from scistack_gui.runtime import db as runtime_db
+
+    path = runtime_db.get_db_path()
+    try:
+        result = apply(db, default=default, groups=groups)
+    except (KeyOrderRefused, SchemaKeysChangeRefused) as exc:
+        logger.warning("[schema_keys] suggestion refused: %s", exc)
+        return {"ok": False, "error": str(exc)}
+    if result["closed"]:
+        runtime_db.close_db()
+        runtime_db.init_db(path)
+        logger.info("[schema_keys] database reopened with key order %s", result["default"])
+    return {"ok": True, "groups": result["groups"], "default": result["default"]}

@@ -26,6 +26,10 @@
 
 import { useEffect, useState } from 'react'
 import { callBackend } from '../api'
+import {
+  applyBody, conflictLine, moveKey, parseKeys, pickRows,
+  type PickRow, type SuggestionReply,
+} from './keyOrderSuggestion'
 import { RERUN_NODE_EVENT } from './DAG/runFailures'
 import type { RerunNodeDetail } from './DAG/runFailures'
 import { dialog, dialogTitle, overlay } from './modalStyles'
@@ -377,15 +381,15 @@ function KeyOrders() {
   const [scopeKey, setScopeKey] = useState('')
   const [scopeValue, setScopeValue] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [suggesting, setSuggesting] = useState(false)
 
   const take = (r: unknown) => {
     const d = r as { orders: KeyOrderEntry[]; planning_keys: string[] }
     setOrders(d.orders)
     setPlanning(d.planning_keys)
   }
-  useEffect(() => {
-    callBackend('get_key_orders', {}).then(take).catch(err => setError((err as Error).message))
-  }, [])
+  const reload = () => callBackend('get_key_orders', {}).then(take).catch(err => setError((err as Error).message))
+  useEffect(() => { void reload() }, [])
 
   const save = async () => {
     const keys = keysText.split(',').map(k => k.trim()).filter(Boolean)
@@ -416,7 +420,18 @@ function KeyOrders() {
 
   return (
     <div style={{ marginTop: 10 }}>
-      <div style={styles.heading}>Key orders (display)</div>
+      <div style={{ ...styles.heading, display: 'flex', justifyContent: 'space-between' }}>
+        <span>Key orders (display)</span>
+        <button type="button" style={styles.small} onClick={() => setSuggesting(s => !s)}>
+          {suggesting ? 'Close suggestion' : 'Suggest from PathInputs'}
+        </button>
+      </div>
+      {suggesting && (
+        <SuggestPanel
+          currentKeys={orders.find(o => o.name === 'default')?.keys ?? []}
+          onApplied={() => { setSuggesting(false); void reload() }}
+        />
+      )}
       <div style={styles.note}>
         The order rows nest in. A per-group order applies to one planning group in the data
         view; nothing a record means or a step&apos;s identity depends on it.
@@ -449,6 +464,102 @@ function KeyOrders() {
         <button type="button" style={styles.small} onClick={() => void save()} disabled={!name.trim() || !keysText.trim()}>Save</button>
       </div>
       {error && <div style={styles.error}>{error}</div>}
+    </div>
+  )
+}
+
+/**
+ * "Suggest from PathInputs" (.claude/plan-suggest-key-order.md): scidb's
+ * suggested default and per-planning-group orders, each editable (text or
+ * ↑/↓) before "Apply selected". The rows' logic is keyOrderSuggestion.ts;
+ * every rule is scidb's, and a refusal is shown as sent.
+ */
+function SuggestPanel({ currentKeys, onApplied }: { currentKeys: string[]; onApplied: () => void }) {
+  const [rows, setRows] = useState<PickRow[] | null>(null)
+  const [declaredOnly, setDeclaredOnly] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    callBackend('suggest_key_orders', {})
+      .then(r => {
+        const reply = r as SuggestionReply
+        setRows(pickRows(reply, currentKeys))
+        setDeclaredOnly(reply.declared_only)
+        console.info('[SchemaKeys] key order suggestion', reply)
+      })
+      .catch(err => setError((err as Error).message))
+  }, [currentKeys.join('|')])
+
+  const change = (id: string, patch: Partial<PickRow>) =>
+    setRows(rs => rs && rs.map(r => (r.id === id ? { ...r, ...patch } : r)))
+
+  const apply = async () => {
+    if (!rows) return
+    setBusy(true)
+    try {
+      const r = await callBackend('apply_key_order_suggestion', applyBody(rows)) as
+        { ok: true; groups: string[]; default: string[] | null } | { ok: false; error: string }
+      if (!r.ok) { setError(r.error); return }
+      console.info('[SchemaKeys] applied key order suggestion', r)
+      if (r.default) window.dispatchEvent(new CustomEvent(SCHEMA_KEYS_CHANGED_EVENT, { detail: { keys: r.default } }))
+      setError(null)
+      onApplied()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error && !rows) return <div style={styles.error}>{error}</div>
+  if (!rows) return <div style={styles.note}>Reading PathInput templates…</div>
+  return (
+    <div style={{ border: '1px solid #444', borderRadius: 4, padding: 6, margin: '6px 0' }}>
+      {rows.map(r => {
+        const s = r.suggestion
+        return (
+          <div key={r.id} style={{ marginBottom: 8 }}>
+            <label style={styles.row}>
+              <input type="checkbox" checked={r.ticked} onChange={e => change(r.id, { ticked: e.target.checked })} />
+              <b style={styles.mono}>{r.id === 'default' ? 'Default order' : r.id}</b>
+              {r.note && <span style={styles.tag}>{r.note}</span>}
+            </label>
+            {r.current && <div style={styles.note}>now: {r.current.join(' / ')}</div>}
+            <div style={styles.row}>
+              <input
+                style={styles.input}
+                value={r.keys.join(', ')}
+                onChange={e => change(r.id, { keys: parseKeys(e.target.value) })}
+                title="Edit the order before applying; scidb checks it"
+              />
+            </div>
+            <div style={styles.row}>
+              {r.keys.map((k, i) => (
+                <span key={k} style={{ ...styles.mono, display: 'inline-flex', gap: 2 }}>
+                  {k}
+                  <button type="button" style={styles.small} disabled={i === 0} onClick={() => change(r.id, { keys: moveKey(r.keys, i, -1) })}>↑</button>
+                  <button type="button" style={styles.small} disabled={i === r.keys.length - 1} onClick={() => change(r.id, { keys: moveKey(r.keys, i, 1) })}>↓</button>
+                </span>
+              ))}
+            </div>
+            {s.sources.length > 0 && <div style={styles.note}>from: {s.sources.join(', ')}</div>}
+            {s.top.length > 0 && <div style={styles.note}>first (constant across these files): {s.top.join(', ')}</div>}
+            {s.unnamed.length > 0 && <div style={styles.note}>last (named by no template): {s.unnamed.join(', ')}</div>}
+            {Object.entries(s.unknown_placeholders).map(([label, names]) => (
+              <div key={label} style={styles.note}>{label}: not schema keys: {names.join(', ')}</div>
+            ))}
+            {s.conflicts.map(c => <div key={`${c.a}|${c.b}|${c.kind}`} style={styles.leftover}>{conflictLine(c)}</div>)}
+          </div>
+        )
+      })}
+      {declaredOnly.length > 0 && (
+        <div style={styles.note}>Not run yet, so in the default only: {declaredOnly.join(', ')}</div>
+      )}
+      {error && <div style={styles.error}>{error}</div>}
+      <button type="button" style={styles.button} disabled={busy || !rows.some(r => r.ticked)} onClick={() => void apply()}>
+        Apply selected
+      </button>
     </div>
   )
 }

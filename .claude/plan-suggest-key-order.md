@@ -182,6 +182,19 @@ its own (render only).
 5. **E**: docs (`docs/claude/key-orders.md` gains a "Suggested orders"
    section), then commit and push per stage.
 
+## Status (2026-12-07)
+
+- **A-C (built, `2a71aedd`)**: `scidb.store.key_order_suggest`
+  (`suggest_order`, `suggest_key_orders`, `apply_key_order_suggestion`),
+  exported from `scidb`. Group scopes are projected onto the planning keys a
+  template does not name. Tests: `scidb/tests/test_key_order_suggest.py`
+  (18).
+- **D (built)**: handlers `suggest_key_orders` / `apply_key_order_suggestion`
+  (`api/project.py`, `services/schema_keys_service.py`). The panel is in
+  `SchemaKeysDialog.tsx`; the row logic is in `keyOrderSuggestion.ts`
+  (+ test). Handler test in `test_key_orders_api.py`.
+- **E (built)**: `docs/claude/key-orders.md` "Suggested orders".
+
 ## Not in this plan
 
 - Suggesting the TREE (parents) from templates. Parents only pick defaults

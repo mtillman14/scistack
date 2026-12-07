@@ -52,14 +52,49 @@ scidb.delete_key_order("10MWT")
   optional planning key = value), edit, delete. Handlers `get_key_orders`,
   `set_key_order`, `delete_key_order` (`scistack_gui/api/schema.py`).
 
+## Suggested orders (from PathInput templates)
+
+`scidb.store.key_order_suggest` (`.claude/plan-suggest-key-order.md`) is the
+one owner of suggestions. A suggestion is only a proposal.
+
+- **Rule** (`suggest_order`, pure):
+  - rank by folder depth, then left to right;
+  - disagreeing templates are a conflict: reported with both sides, never
+    voted on, and the pair keeps the current order;
+  - keys no template names go last (`cycle`);
+  - planning keys no template names go first (and a scoped suggestion's own
+    scope keys);
+  - the default is held to the tree (a template against it is a `tree`
+    conflict); scoped suggestions are not;
+  - ties keep the current order.
+- **Groups** (`suggest_key_orders(db, extra_templates)`): every recorded
+  PathInput spec, grouped by the planning-key values of the locations its
+  calls saved at, projected onto the planning keys its template does NOT name.
+  Declared-but-never-run PathInputs (the GUI passes them) count toward the
+  default only. Each group reports its `stored` order (auto name
+  `task=10MWT`) and `same_as_default`.
+- **Apply** (`apply_key_order_suggestion(db, default=, groups=)`): stores what
+  the user left in each ticked row, which may be edited.
+  - Groups go through `set_key_order` under their auto name. Re-applying
+    replaces those; orders the user named are untouched.
+  - The default goes through `change_schema_keys`. It must keep the key set
+    and respect the tree. It closes the database (the GUI reopens it).
+- **GUI**: Schema Keys dialog → "Key orders" → **Suggest from PathInputs**.
+  - Each row is editable (text or ↑/↓), with its sources, top and bottom
+    placements, and conflicts.
+  - A group whose stored order differs from the fresh suggestion starts
+    unticked ("stored order differs (edited?)").
+  - The row logic is `keyOrderSuggestion.ts`. The handlers are
+    `suggest_key_orders` and `apply_key_order_suggestion`.
+
 ## Not done
 
 - Orders are not in a bundle (like `_schema_key_parent`); an import writes the
   default from the manifest's keys.
-- "Suggest order from PathInputs" (keys no template names go to the bottom):
-  the plan's "Next plan" section.
+- Suggesting the tree (parents) from templates.
 
 Tests: `scidb/tests/test_key_orders.py`, `scistack-gui/tests/test_key_orders_api.py`,
 `test_extend_schema_keys.py::test_used_keys_can_be_reordered`,
 `test_schema_tree_store.py::test_reopening_a_branched_database_with_the_flat_list_keeps_the_stored_tree`,
-`dataView.test.ts` ("each location nests in its own key order").
+`dataView.test.ts` ("each location nests in its own key order"),
+`scidb/tests/test_key_order_suggest.py`, `keyOrderSuggestion.test.ts`.

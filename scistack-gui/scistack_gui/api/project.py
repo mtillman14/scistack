@@ -14,6 +14,8 @@ Project config panel: the handler table for both transports
     POST   /api/project/clear-data     clear_data         — delete records, keep the canvas
     POST   /api/project/schema-keys/proposal schema_key_proposal — the keys to offer for an empty dataset
     POST   /api/project/schema-keys   change_schema_keys — change an EMPTY dataset's keys
+    GET    /api/project/schema-keys/order-suggestion  suggest_key_orders — orders from PathInputs
+    POST   /api/project/schema-keys/order-suggestion  apply_key_order_suggestion — store the ticked ones
 
 Every mutation notifies ``dag_updated`` on success (the row says so), on
 both transports alike. The scan logic is ``services/project_service.py``.
@@ -120,6 +122,33 @@ def _change_schema_keys(db, req: ChangeSchemaKeysRequest) -> dict:
     return schema_keys_service.change_schema_keys(db, req.keys, req.renames)
 
 
+class KeyOrderPick(BaseModel):
+    #: Planning-key values the order is for ({"task": "10MWT"}).
+    scope: dict[str, str]
+    #: The order as the user left it (the suggestion, or their edit).
+    keys: list[str]
+
+
+class ApplyKeyOrderSuggestion(BaseModel):
+    #: The new default order, or None to leave it.
+    default: list[str] | None = None
+    groups: list[KeyOrderPick] = []
+
+
+def _suggest_key_orders(db) -> dict:
+    from scistack_gui.services import schema_keys_service
+
+    return schema_keys_service.suggest_key_orders(db)
+
+
+def _apply_key_order_suggestion(db, req: ApplyKeyOrderSuggestion) -> dict:
+    from scistack_gui.services import schema_keys_service
+
+    return schema_keys_service.apply_key_order_suggestion(
+        db, req.default, [g.model_dump() for g in req.groups]
+    )
+
+
 _NO_DB = {"needs_db": False}
 
 PROJECT_HANDLERS: tuple[Handler, ...] = (
@@ -141,6 +170,9 @@ PROJECT_HANDLERS: tuple[Handler, ...] = (
     # it rebuilds the schema-keyed tables and reopens the database.
     Handler("schema_key_proposal", "/project/schema-keys/proposal", SchemaKeyProposalRequest, _schema_key_proposal, undoable=False),
     Handler("change_schema_keys", "/project/schema-keys", ChangeSchemaKeysRequest, _change_schema_keys, notify_dag_updated=True, undoable=False),
+    # Display only; not undoable (applying the previous order is the way back).
+    Handler("suggest_key_orders", "/project/schema-keys/order-suggestion", None, _suggest_key_orders, http_method="GET"),
+    Handler("apply_key_order_suggestion", "/project/schema-keys/order-suggestion", ApplyKeyOrderSuggestion, _apply_key_order_suggestion, notify_dag_updated=True, undoable=False),
 )
 
 install_routes(router, PROJECT_HANDLERS)

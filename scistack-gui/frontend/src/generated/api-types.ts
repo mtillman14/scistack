@@ -152,6 +152,7 @@ export interface ApiParams {
   add_library: LibraryName
   add_pipeline_use: UseCreate
   add_project_path: PathBody
+  apply_key_order_suggestion: ApplyKeyOrderSuggestion
   cancel_run: RunRef
   change_schema_keys: ChangeSchemaKeysRequest
   cleanup_outdated: CleanupOutdatedRequest
@@ -373,6 +374,24 @@ export interface UseCreate {
  */
 export interface PathBody {
   path?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "ApplyKeyOrderSuggestion".
+ */
+export interface ApplyKeyOrderSuggestion {
+  default?: string[] | null
+  groups?: KeyOrderPick[]
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyOrderPick".
+ */
+export interface KeyOrderPick {
+  keys: string[]
+  scope: {
+    [k: string]: string
+  }
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

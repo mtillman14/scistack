@@ -211,6 +211,33 @@
       "title": "Analysis",
       "type": "object"
     },
+    "ApplyKeyOrderSuggestion": {
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "groups": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/KeyOrderPick"
+          },
+          "type": "array"
+        }
+      },
+      "title": "ApplyKeyOrderSuggestion",
+      "type": "object"
+    },
     "BadgeQuery": {
       "properties": {
         "variables": {
@@ -3026,6 +3053,28 @@
         "name"
       ],
       "title": "KeyOrderDelete",
+      "type": "object"
+    },
+    "KeyOrderPick": {
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "scope",
+        "keys"
+      ],
+      "title": "KeyOrderPick",
       "type": "object"
     },
     "KeyOrderUpdate": {
@@ -7133,6 +7182,9 @@
     "add_project_path": {
       "$ref": "#/$defs/PathBody"
     },
+    "apply_key_order_suggestion": {
+      "$ref": "#/$defs/ApplyKeyOrderSuggestion"
+    },
     "cancel_run": {
       "$ref": "#/$defs/RunRef"
     },
@@ -7726,6 +7778,7 @@
     "add_library",
     "add_pipeline_use",
     "add_project_path",
+    "apply_key_order_suggestion",
     "cancel_run",
     "change_schema_keys",
     "cleanup_outdated",
