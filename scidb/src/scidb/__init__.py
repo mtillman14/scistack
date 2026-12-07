@@ -120,6 +120,7 @@ from scidb.store.exclusions import (
     mark_present_expected,
 )
 from scidb.model.filters import all_of, raw_sql, schema_key
+from scidb.store.key_order_suggest import apply_key_order_suggestion, suggest_key_orders
 from scidb.store.key_orders import (
     KeyOrderRefused,
     delete_key_order,
@@ -342,6 +343,8 @@ __all__ = [
     "key_orders",
     "set_key_order",
     "delete_key_order",
+    "suggest_key_orders",
+    "apply_key_order_suggestion",
     "include_schema",
     "list_exclusions",
     "mark_missing_expected",
