@@ -200,6 +200,10 @@ class VariableStatus:
     #: Locations whose records were saved outside ``for_each`` (no findings
     #: were checked there): they say "not checked", never ✓-with-no-findings.
     unchecked: int = 0
+    #: ``{record_id: location}`` of the records judged here, at every schema
+    #: key they carry. A step that saves below its level (``distribute``)
+    #: has records deeper than ``keys``; the data view lists them there.
+    record_locations: dict[str, dict] = field(default_factory=dict, repr=False)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -794,6 +798,7 @@ def variable_status(
         n_before = len(mine)
         mine = {r: loc for r, loc in mine.items() if r in keep}
         Log.debug(f"[status] {variable}: variant {variant} keeps {len(mine)} of {n_before} record(s)")
+    vs.record_locations = mine
     from scidb.store.unrecorded import partial_keys
 
     partial = set(partial_keys(db, [variable], keys).get(variable, ()))
@@ -1134,7 +1139,7 @@ def _raw_status(db, name: str) -> VariableStatus:
     schema_keys = list(db.dataset_schema_keys)
     records = _records_by_location(db, name)
     keys = [k for k in schema_keys if any(loc.get(k) is not None for loc in records.values())]
-    vs = VariableStatus(variable=name, function_name=None, keys=keys)
+    vs = VariableStatus(variable=name, function_name=None, keys=keys, record_locations=records)
     vs.notes.append(f"{name} is not made by a step (raw or saved by hand): nothing was checked")
     if not records:
         vs.resolved = False

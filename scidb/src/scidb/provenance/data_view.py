@@ -8,6 +8,9 @@ This module is what the GUI reads; it computes nothing of its own:
 * the rows are :func:`_row_locations` (the one owner of which locations the
   view lists): every saved location when showing every variable, else only
   the locations the shown columns have cells at;
+* a column's cells are at the keys its records are saved at
+  (:func:`_saved_keys`): the step's level, or deeper for a step that saves
+  below it (``distribute``); the footer counts those cells;
 * each column's footer is ``present/expected``: expected is the step's
   planned locations (``status.planned_locations``) minus excluded ones.
 
@@ -96,7 +99,7 @@ def data_view(
             columns.append({"variable": name, "error": f"{type(e).__name__}: {e}"})
             continue
         timings[name] = time.perf_counter() - t1
-        columns.append({**_column(vs), "data_kind": _data_kind(db, name)})
+        columns.append({**_column(vs, schema_keys), "data_kind": _data_kind(db, name)})
     focused = variables is not None
     locations = _row_locations(db, schema_keys, columns if focused else None, columns)
     Log.info(
@@ -117,31 +120,69 @@ def data_view(
     }
 
 
-def _column(vs: "st.VariableStatus") -> dict:
+def _saved_keys(vs: "st.VariableStatus", schema_keys: list[str]) -> list[str]:
+    """The keys a column's cells are listed at: where its records are SAVED.
+
+    Usually the step's level (``vs.keys``). A step that saves below the level
+    it runs at (``distribute``: run per session, one record per trial) has
+    records at deeper keys; a data view shows the data there, one cell per
+    saved location, not the run's one location with every trial folded in
+    (bug 2026-12-06, ``loadGaitRiteOneFile``). Only ever deeper: a record
+    coarser than the step's level never makes the column coarser.
+    """
+    carried = {k for loc in vs.record_locations.values() for k, v in loc.items() if v is not None}
+    deeper = [k for k in schema_keys if k in carried or k in vs.keys]
+    return deeper if set(deeper) > set(vs.keys) else list(vs.keys)
+
+
+def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:
+    keys = _saved_keys(vs, schema_keys)
+    notes = list(vs.notes)
+    if keys != list(vs.keys):
+        notes.append(
+            f"{vs.variable} is saved per {', '.join(k for k in keys if k not in vs.keys)} below the "
+            f"{', '.join(vs.keys) or 'dataset'} level {vs.function_name or 'it'} runs at: one row per saved "
+            f"location"
+        )
+        Log.debug(f"[data_view] {vs.variable}: cells at saved keys {keys} (runs at {list(vs.keys)})")
     cells = {}
     for loc in vs.locations:
-        cells[location_key(loc.location, vs.keys)] = {
-            "state": loc.state,
-            "glyph": loc.glyph,
-            "detail": loc.detail,
-            "record_ids": loc.record_ids[:5],
-        }
-    counts = vs.counts
-    expected = len(vs.locations) - counts[st.EXCLUDED]
+        # Each record at the location it is saved at; the run location's
+        # state (present, outdated, ...) is every one of its records' state.
+        groups: dict[str, list[str]] = {}
+        for rid in loc.record_ids:
+            groups.setdefault(location_key(vs.record_locations.get(rid, loc.location), keys), []).append(rid)
+        for key, rids in (groups or {location_key(loc.location, keys): []}).items():
+            cells[key] = {
+                "state": loc.state,
+                "glyph": loc.glyph,
+                "detail": loc.detail,
+                "record_ids": rids[:5],
+            }
+    # The footer counts the cells the view lists, so it agrees with the rows:
+    # one per saved trial of a distributed output (10 trials -> 10/10, not
+    # the run's 1/1), one per planned location otherwise (the same count:
+    # planned locations have distinct keys). A not-run location is one cell.
+    counts = {s: 0 for s in st.STATES}
+    for cell in cells.values():
+        counts[cell["state"]] += 1
+    expected = len(cells) - counts[st.EXCLUDED]
     present = counts[st.PRESENT] + counts[st.WARNING] + counts[st.OUTDATED]
     return {
         "variable": vs.variable,
         "function_name": vs.function_name,
-        "keys": list(vs.keys),
+        "keys": keys,
+        # The step's level (where it runs); `keys` is where it is saved.
+        "run_keys": list(vs.keys),
         "resolved": vs.resolved,
         "cells": cells,
         "counts": counts,
         "footer": f"{present}/{expected}" if vs.resolved else "—",
         "present": present,
-        # Planned locations minus excluded ones: the footer's "expected".
+        # Cells minus excluded ones: the footer's "expected".
         "counted": expected,
         "unchecked": vs.unchecked,
-        "notes": list(vs.notes),
+        "notes": notes,
     }
 
 
@@ -289,9 +330,14 @@ def _row_locations(
             out[location_key(loc, schema_keys)] = None
         # Locations the full-depth combinations cannot list: a not-recorded
         # key (``—``) or a ragged "all" row. Only rows at every schema key, so
-        # a coarser column's cells never become rows of their own.
+        # a coarser column's cells never become rows of their own; and only a
+        # column that runs at those keys: one re-keyed to where it saves
+        # (``_saved_keys``) has saved locations the combinations list already,
+        # and a not-run location spelled ``(all)`` that is not a row.
         for col in columns_all or ():
             if list(col.get("keys") or []) != list(schema_keys):
+                continue
+            if list(col.get("run_keys") or []) != list(schema_keys):
                 continue
             for key in col.get("cells", {}):
                 if key:

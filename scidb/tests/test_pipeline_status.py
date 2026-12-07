@@ -702,3 +702,60 @@ class TestDataViewVariants:
         _seed(subjects=("S01",), trials=("t1",))
         _run()
         assert data_view(db)["variant"] is None
+
+
+def ps_split(signal):
+    """One call per subject whose rows ``distribute`` saves one per trial."""
+    return np.array([[1.0, 2.0], [3.0, 4.0]])
+
+
+class TestDataViewSavedLevel:
+    """The data view lists data where it is SAVED, not where the step runs.
+
+    The bug (2026-12-06, ``loadGaitRiteOneFile``): run per subject/session
+    with ``distribute=True``, it saved 10 trials, but the Data view showed
+    one cell at subject=1/session=1, the run's location, with every trial
+    folded in. That is right for a run record, wrong for a data view.
+    """
+
+    def _distributed(self, db):
+        for s in ("S01", "S02"):
+            PsRaw.save(np.array([1.0, 2.0]), subject=s)
+        for_each(ps_split, {"signal": PsRaw}, [PsFilt], subject=["S01"], distribute=True)
+
+    def test_a_distributed_output_has_one_row_per_saved_trial(self, db):
+        from scidb.provenance.data_view import data_view
+
+        self._distributed(db)
+        view = data_view(db, ["PsFilt"])
+        (col,) = view["columns"]
+        assert col["keys"] == ["subject", "trial"], "the keys its records carry"
+        assert col["run_keys"] == ["subject"], "the keys the step runs at"
+        s01 = {k: c for k, c in col["cells"].items() if k.startswith("subject=S01|")}
+        assert len(s01) == 2, col["cells"]
+        assert all(c["state"] == st.PRESENT and len(c["record_ids"]) == 1 for c in s01.values())
+        assert col["cells"]["subject=S02|trial=(all)"]["state"] == st.NOT_RUN
+        assert sorted(view["locations"]) == sorted(col["cells"]), "focused rows are the cells"
+        assert col["footer"] == "2/3", "the footer counts the rows: 2 saved trials + S02 not run"
+
+    def test_the_full_view_shows_each_trial_its_own_cell(self, db):
+        from scidb.provenance.data_view import data_view
+
+        self._distributed(db)
+        view = data_view(db)
+        col = next(c for c in view["columns"] if c["variable"] == "PsFilt")
+        trial_rows = [k for k in view["locations"] if k.startswith("subject=S01|trial=")]
+        assert len(trial_rows) == 2
+        assert all(r in col["cells"] for r in trial_rows)
+        assert len({col["cells"][r]["record_ids"][0] for r in trial_rows}) == 2
+        assert not any("(all)" in k for k in view["locations"]), \
+            "a not-run location is never a row of its own in the full view"
+
+    def test_a_step_that_saves_where_it_runs_is_unchanged(self, db):
+        from scidb.provenance.data_view import data_view
+
+        _seed()
+        _run()
+        (col,) = data_view(db, ["PsFilt"])["columns"]
+        assert col["keys"] == col["run_keys"] == ["subject", "trial"]
+        assert len(col["cells"]) == 4
