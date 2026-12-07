@@ -21,14 +21,20 @@ function StepCard({ step, fnName, nodeId, dataColumns, onDone }: {
 }) {
   const [note, setNote] = useState<string | null>(null)
   const [editingKeys, setEditingKeys] = useState(false)
-  // 'distribute_rows': turn on distribute on the node (so later runs and
-  // pipeline runs distribute too), then ask the node to run again with it.
+  // 'distribute_rows': set distribute to the suggested key on the node (so
+  // later runs and pipeline runs distribute too), then ask the node to run
+  // again with it. distribute=True is refused since 2026-12-06: always a key.
   const distributeRows = async () => {
+    const key = step.distribute_to
     // eslint-disable-next-line no-console
-    console.debug(`[remedy] action=distribute_rows node=${nodeId} fn=${fnName}`)
+    console.debug(`[remedy] action=distribute_rows node=${nodeId} fn=${fnName} key=${key}`)
+    if (!key) {
+      setNote('No key to number the rows at. Choose one under Distribute in the function settings.')
+      return
+    }
     try {
-      await callBackend('set_distribute', { node_id: nodeId, value: true })
-      const detail: RerunNodeDetail = { nodeId, runOptions: { distribute: true } }
+      await callBackend('set_distribute', { node_id: nodeId, value: key })
+      const detail: RerunNodeDetail = { nodeId, runOptions: { distribute: key } }
       window.dispatchEvent(new CustomEvent(RERUN_NODE_EVENT, { detail }))
       onDone()
     } catch (err) {
@@ -67,7 +73,7 @@ function StepCard({ step, fnName, nodeId, dataColumns, onDone }: {
       )}
       {step.action === 'distribute_rows' && nodeId && (
         <button type="button" style={styles.button} onClick={distributeRows}>
-          Number the rows and run again
+          Number the rows at {step.distribute_to ?? '…'} and run again
         </button>
       )}
       {step.action === 'change_schema_keys' && nodeId && (

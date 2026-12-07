@@ -54,6 +54,8 @@ export interface RemedyStep {
   action?: 'reveal_function' | 'distribute_rows' | 'change_schema_keys' | null
   // The label of the action's button, when the backend wants one.
   button?: string
+  // 'distribute_rows': the key the rows are numbered at (distribute="<key>").
+  distribute_to?: string
 }
 
 /** Asks one FunctionNode to run again, optionally with run options patched

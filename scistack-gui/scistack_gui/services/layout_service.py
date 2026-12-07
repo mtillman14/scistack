@@ -1248,14 +1248,19 @@ def set_where_filters(db, node_id: str, filters: list) -> dict:
 def set_distribute(db, node_id: str, value: "bool | str") -> dict:
     """Set one function node's ``distribute`` run option:
     ``runOptions.distribute`` in its saved config, merged into the rest.
-    *value* is True, False, or a schema key name (the stated target,
-    ``for_each(distribute="trial")``), spelled by
+    *value* is False or a schema key name (``for_each(distribute="trial")``);
+    True is refused, spelled by
     ``scifor.distribute.distribute_option``. The duplicate-location popup's
     "Number the rows" button and the settings panel's distribute control
     call it."""
     from scifor.distribute import distribute_option
 
     value = distribute_option(value)
+    if value is True:
+        raise ValueError(
+            "distribute needs the schema key the pieces are saved at (a key name); "
+            "distribute=True is no longer accepted."
+        )
     config = pipeline_store.get_node_config(db, node_id)
     run_options = {**(config.get("runOptions") or {}), "distribute": value}
     logger.info("[layout_service] set_distribute (node_id=%r) -> %r", node_id, value)

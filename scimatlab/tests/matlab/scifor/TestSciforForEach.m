@@ -472,7 +472,7 @@ classdef TestSciforForEach < matlab.unittest.TestCase
     end
 
     % =====================================================================
-    % distribute=true
+    % distribute="<key>"
     % =====================================================================
 
     methods (Test)
@@ -480,7 +480,7 @@ classdef TestSciforForEach < matlab.unittest.TestCase
         %   distribute=true with no schema raises error.
             tc.verifyError(@() scifor.for_each( ...
                 @() [1 2 3], struct(), ...
-                distribute=true, subject=[1]), ...
+                distribute="trial", subject=[1]), ...
                 'scifor:for_each');
         end
 
@@ -491,25 +491,23 @@ classdef TestSciforForEach < matlab.unittest.TestCase
             result = scifor.for_each( ...
                 @() [10.0; 20.0; 30.0], ...
                 struct(), ...
-                distribute=true, ...
+                distribute="trial", ...
                 subject=[1]);
             % 3 pieces with trial=1,2,3
             tc.verifyEqual(height(result), 3);
             tc.verifyTrue(ismember('trial', result.Properties.VariableNames));
         end
 
-        function test_distribute_with_no_iterated_key_defaults_to_top_of_schema(tc)
-        %   distribute=true with no metadata iterable matching a schema key
-        %   distributes to the top of the schema instead of erroring — e.g.
-        %   a fully static PathInput with no {key} placeholders leaves
-        %   nothing to iterate, but the schema itself still tells us where
-        %   to expand.
+        function test_distribute_with_no_iterated_key_to_a_named_key(tc)
+        %   Nothing iterated (e.g. a fully static PathInput with no {key}
+        %   placeholders): the named key files the pieces. distribute=true
+        %   (the old "top of the schema" default) is refused since 2026-12-06.
             scifor.set_schema(["pass", "cycle"]);
 
             result = scifor.for_each( ...
                 @() [1.0; 2.0], ...
                 struct(), ...
-                distribute=true);
+                distribute="pass");
             tc.verifyEqual(height(result), 2);
             tc.verifyTrue(ismember('pass', result.Properties.VariableNames));
             tc.verifyFalse(ismember('cycle', result.Properties.VariableNames));

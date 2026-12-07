@@ -174,7 +174,7 @@ classdef TestSciforForEachCategorical < matlab.unittest.TestCase
 
             result = scifor.for_each( ...
                 @() [100; 200; 300], struct(), ...
-                subject=[1 2], distribute=true, categorical=true);
+                subject=[1 2], distribute="trial", categorical=true);
 
             tc.verifyTrue(iscategorical(result.subject));
             tc.verifyTrue(iscategorical(result.trial));

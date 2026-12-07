@@ -160,10 +160,11 @@ branches: `trial` would need two parents.
     past keys the data never names. Identity-bearing like the iteration level:
     a version key `__distribute_to` and a `distribute_to` invocation term
     (ids for `True` unchanged), stored in `_invocation.distribute_to` and read
-    back through `graph.distribute_sql`. Label `distribute=trial`. GUI: a "Save
-    pieces at" dropdown under Distribute, listing `get_schema_level`'s
+    back through `graph.distribute_sql`. Label `distribute=trial`. GUI: the
+    Distribute select (off or a key), listing `get_schema_level`'s
     `distribute_targets` (`test_distribute_named_target.py`, cases in
-    `distribute-cases.json`).
+    `distribute-cases.json`). Since the same day (`plan-order-free-keys.md`
+    stage C) a name is REQUIRED: `distribute=True` is refused.
   - A used key can be re-parented and moved; new keys can be inserted (above).
 
 ## Not in the plan (backlog)

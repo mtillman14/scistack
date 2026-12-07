@@ -29,7 +29,7 @@ def _run(case: dict) -> pd.DataFrame:
     set_schema(case["schema"])
     frame = pd.DataFrame(case["frame"])
     iterate = {key: [value] for key, value in case["iterate"].items()}
-    return for_each(lambda: frame, inputs={}, distribute=case.get("distribute", True), **iterate)
+    return for_each(lambda: frame, inputs={}, distribute=case["distribute"], **iterate)
 
 
 @pytest.mark.parametrize("case", _cases(), ids=lambda c: c["name"])
@@ -55,7 +55,7 @@ def test_distribute_keeps_each_output_under_its_own_name():
         lambda: (pd.DataFrame({"a": [1.0, 2.0]}), pd.DataFrame({"b": [3.0, 4.0]})),
         inputs={},
         outputs=["A", "B"],
-        distribute=True,
+        distribute="trial",
         subject=[1],
     )
     assert list(result["trial"]) == [1, 2]
@@ -70,7 +70,7 @@ def test_distribute_outputs_of_different_lengths_leave_a_gap():
         lambda: (pd.DataFrame({"a": [1.0]}), pd.DataFrame({"b": [3.0, 4.0]})),
         inputs={},
         outputs=["A", "B"],
-        distribute=True,
+        distribute="trial",
         subject=[1],
     )
     assert list(result["trial"]) == [1, 2]
@@ -78,12 +78,17 @@ def test_distribute_outputs_of_different_lengths_leave_a_gap():
     assert result["B"].iloc[1]["b"].iloc[0] == pytest.approx(4.0)
 
 
-def test_one_output_cannot_change_level_between_combinations():
+def test_a_named_target_does_not_move_when_carried_columns_differ():
+    """The target is the named key at every combination. Before 2026-12-06 a
+    table's columns moved the tree's target (and a change between combinations
+    was refused); now a carried column is only part of that row's address."""
     set_schema(["subject", "session", "speed"])
 
     frames = iter(
         [pd.DataFrame({"val": [1.0]}), pd.DataFrame({"session": ["x"], "val": [1.0]})]
     )
-    with pytest.raises(ValueError, match="One output has one level"):
-        for_each(lambda: next(frames), inputs={}, subject=["A", "B"], distribute=True)
+    result = for_each(lambda: next(frames), inputs={}, subject=["A", "B"], distribute="speed")
+    rows = {str(r["subject"]): r for r in result.to_dict("records")}
+    assert str(rows["A"]["speed"]) == "1" and str(rows["B"]["speed"]) == "1"
+    assert str(rows["B"]["session"]) == "x"
 

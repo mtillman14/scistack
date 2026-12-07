@@ -381,8 +381,8 @@ class DuplicateLocationError(SciStackError):
             f"or change the data (remove the extra row in the "
             f"source file, or combine the rows in your function)"
             + (
-                f", or run with distribute=True to number the rows at "
-                f"{self.distribute_target!r} within each location."
+                f", or run with distribute={self.distribute_target!r} to number the "
+                f"rows within each location."
                 if self.distribute_target
                 else "."
             )
@@ -390,9 +390,9 @@ class DuplicateLocationError(SciStackError):
 
     @property
     def distribute_target(self) -> "str | None":
-        """The schema key below the colliding locations, where `distribute=True`
-        would number these rows: the single child of the level in the schema
-        tree. None at a leaf, and None where a key has several children (the
+        """A SUGGESTED key to number these rows at (``distribute="<key>"``): the
+        single child of the level in the schema tree. Only a suggestion, shown
+        on the remedy's button; the run states the key it uses. None at a leaf, and None where a key has several children (the
         target would be ambiguous; ``for_each`` asks for it by name)."""
         from scifor.schema import tree_for
 
@@ -492,6 +492,8 @@ class DuplicateLocationError(SciStackError):
                             f"again."
                         ),
                         "action": "distribute_rows",
+                        # The key the button sets (distribute="<key>").
+                        "distribute_to": self.distribute_target,
                     }
                 ]
                 if self.distribute_target

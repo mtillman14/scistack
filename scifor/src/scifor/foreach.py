@@ -19,7 +19,7 @@ import copy
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import product
@@ -485,16 +485,11 @@ def for_each(
         dry_run: If True, only print what would happen without executing.
         as_table: Controls which DataFrame inputs keep schema key columns.
                   True = all; list of names = selected; False/None = none.
-        distribute: If True, split outputs by element/row and expand them
-                    into the result table at the schema level below the
-                    deepest iterated key. If no metadata_iterable is a
-                    schema key (e.g. a fully static PathInput with no
-                    {key} placeholders), distributes to the top of the
-                    schema instead. A schema key NAME (``"trial"``) states
-                    the target instead: pieces land at that key, whatever
-                    the schema tree says is below the iterated keys (a task
-                    with no ``speed`` distributes straight to ``trial``).
-                    It must not be an iterated key.
+        distribute: A schema key NAME (``"trial"``): split each output by
+                    element/row and save each piece at that key, numbered
+                    from 1. It must not be a key the run iterates. A returned
+                    table's other key columns are part of each row's address.
+                    ``True`` is refused (since 2026-12-06): name the key.
         where: Optional scifor.ColFilter/CompoundFilter to filter DataFrame
                rows after combo filtering.
         locations: Optional scifor.LocationFilter (or its mapping form) naming
@@ -1036,82 +1031,41 @@ def iterated_schema_keys(schema_keys: "list[str]", metadata_iterables: dict) -> 
 def _distribute_target(
     schema_keys: "list[str]", metadata_iterables: dict, named: "str | None" = None
 ) -> str:
-    """The schema key ``distribute`` expands outputs to: *named* when the
-    caller stated it (``distribute="trial"``), else the tree's default.
+    """The schema key ``distribute`` files pieces at: the one the caller names.
 
-    The schema is the caller's dataset schema (row selection is the
-    ``select_rows`` hook, not extra schema keys).
+    ``distribute=True`` (*named* None) is refused, listing the choices: since
+    2026-12-06 nothing picks the key from the schema tree or the key order
+    (``.claude/plan-order-free-keys.md`` stage C).
 
     The resolved target is reported at INFO, not DEBUG. This line is the one
     observable difference between "distribute ran" and "distribute was
-    silently dropped somewhere upstream", and the latter fails invisibly:
-    the run still succeeds and still saves, just at the wrong granularity.
-    At DEBUG the two were indistinguishable in scistack.log, which is how a
-    MATLAB run with distribute=true went undiagnosed until the saved columns
-    were inspected by hand (2026-09-14).
+    silently dropped somewhere upstream" (a MATLAB run with distribute=true
+    went undiagnosed until the saved columns were inspected by hand,
+    2026-09-14).
     """
     real_schema_keys = list(schema_keys)
     if not real_schema_keys:
         raise ValueError(
-            "distribute=True requires a schema. Call set_schema() or "
+            "distribute requires a schema. Call set_schema() or "
             "configure_database() first."
         )
-    if named is not None:
-        return _named_distribute_target(real_schema_keys, metadata_iterables, named)
-    iter_keys_in_schema = iterated_schema_keys(real_schema_keys, metadata_iterables)
-    if not iter_keys_in_schema:
-        # Nothing is being iterated at a schema level (e.g. a fully static
-        # PathInput with no {key} placeholders, or no metadata_iterables at
-        # all) — distribute to the top of the schema rather than erroring.
-        target = real_schema_keys[0]
-        Log.info(
-            "resolve_distribute_target: '%s' (top of schema; nothing iterated)",
-            target,
-            layer="scifor",
+    if named is None:
+        iterated = iterated_schema_keys(real_schema_keys, metadata_iterables)
+        choices = distribute_target_choices(real_schema_keys, iterated)
+        Log.warn(
+            "distribute=True refused (iterated %s; choices %s)", iterated, choices, layer="scifor"
         )
-        return target
-    # The target is the single child of the deepest iterated key, by the
-    # schema TREE (a linear schema: the next key in the list).
-    tree = tree_for(real_schema_keys)
-    leaves = tree.leaves(iter_keys_in_schema)
-    if len(leaves) > 1:
+        hint = (
+            f'e.g. distribute="{choices[0]}" (choices here: {", ".join(choices)})'
+            if choices
+            else "(none here: the run iterates every schema key, so add one for the pieces)"
+        )
         raise ValueError(
-            f"distribute=True but the iterated keys {iter_keys_in_schema} span "
-            f"{len(leaves)} branches (deepest: {leaves}), so there is no one level "
-            f"below them. Iterate one branch, or turn distribute off."
+            f"distribute needs the schema key the pieces are saved at, {hint}. "
+            f"distribute=True is no longer accepted: the key below the iterated ones "
+            f"depended on the order the schema keys were declared in."
         )
-    deepest_iterated = leaves[0]
-    children = tree.children(deepest_iterated)
-    if not children:
-        raise ValueError(
-            f"distribute=True but '{deepest_iterated}' is the deepest schema key. "
-            f"There is no lower level to distribute to. "
-            f"Schema order: {real_schema_keys}"
-        )
-    if len(children) > 1:
-        raise ValueError(
-            f"distribute=True but '{deepest_iterated}' has {len(children)} child keys "
-            f"{children}, so the target is ambiguous. Iterate down one of them "
-            f"first (for example {children[0]}=[...]), or turn distribute off and "
-            f"give the rows a column named for the key they belong at."
-        )
-    target = children[0]
-    Log.info(
-        "resolve_distribute_target: '%s' (one level below '%s')",
-        target,
-        deepest_iterated,
-        layer="scifor",
-    )
-    list_next = real_schema_keys[real_schema_keys.index(deepest_iterated) + 1 :][:1]
-    if list_next and list_next != [target]:
-        Log.info(
-            "resolve_distribute_target: the schema tree chose '%s'; the next key in the "
-            "list is '%s'",
-            target,
-            list_next[0],
-            layer="scifor",
-        )
-    return target
+    return _named_distribute_target(real_schema_keys, metadata_iterables, named)
 
 
 def _named_distribute_target(
@@ -1714,6 +1668,7 @@ def _distribute_rows(
                 plan.schema_keys,
                 output_name=label,
                 where=metadata_str,
+                iterated=plan.keys,
             )
         except TypeError as e:
             Log.warn(f"{metadata_str}: cannot distribute: {e}", layer="scifor")
@@ -1721,7 +1676,7 @@ def _distribute_rows(
         previous = tally.distribute_targets.setdefault(label, target)
         if previous != target:
             raise DistributeError(
-                f"distribute=True but {label} would be filed at {previous!r} at one "
+                f"distribute but {label} would be filed at {previous!r} at one "
                 f"combination and at {target!r} at {metadata_str}: its returned tables "
                 f"do not carry the same schema key columns. One output has one level."
             )
@@ -3742,7 +3697,13 @@ def spread_nested_results(
 
 
 def _distribute_pieces(
-    data: Any, distribute_key: str, schema_keys: "list[str]", *, output_name: str, where: str
+    data: Any,
+    distribute_key: str,
+    schema_keys: "list[str]",
+    *,
+    output_name: str,
+    where: str,
+    iterated: "Iterable[str]" = (),
 ) -> "tuple[str, list[str], list[tuple[dict, Any]]]":
     """Split one output for ``distribute``: ``(target, carried, [(address, piece)])``.
 
@@ -3756,7 +3717,7 @@ def _distribute_pieces(
 
         if isinstance(data, pd.DataFrame):
             target, carried = resolve_target(
-                schema_keys, distribute_key, data.columns, output_name=output_name
+                schema_keys, distribute_key, data.columns, iterated=iterated, output_name=output_name
             )
             # None is the owner's one spelling of "blank" (NaN, NaT, pd.NA).
             columns = [

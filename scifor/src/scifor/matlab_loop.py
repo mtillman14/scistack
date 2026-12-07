@@ -1494,12 +1494,13 @@ def distribute_target(token: int, output_name: str, columns_json: str) -> str:
         run.schema_keys,
         run.distribute_key,
         _listify(json.loads(columns_json)),
+        iterated=run.keys,
         output_name=output_name,
     )
     previous = state.distribute_targets.setdefault(output_name, target)
     if previous != target:
         raise DistributeError(
-            f"distribute=True but {output_name} would be filed at {previous!r} at one "
+            f"distribute but {output_name} would be filed at {previous!r} at one "
             f"combination and at {target!r} at another: its returned tables do not "
             f"carry the same schema key columns. One output has one level."
         )

@@ -98,7 +98,7 @@ def test_two_output_plan(db, plans):
 
 def test_distribute_plan(db, plans):
     for_each(
-        three_pieces, {"x": PlanIn}, [PlanPieces], subject=[1, 2], distribute=True, db=db
+        three_pieces, {"x": PlanIn}, [PlanPieces], subject=[1, 2], distribute="trial", db=db
     )
     (plan,) = plans
     (items,) = plan.batches.values()

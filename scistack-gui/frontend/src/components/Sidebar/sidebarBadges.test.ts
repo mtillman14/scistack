@@ -44,7 +44,8 @@ test('each flipped run option gives exactly one badge, with the right tone', () 
   const cases: Array<[Partial<RunOptionDefaults>, string, 'warn' | 'info']> = [
     [{ dry_run: true }, 'Dry run', 'warn'],
     [{ save: false }, 'Not saving', 'warn'],
-    [{ distribute: true }, 'Distribute', 'info'],
+    [{ distribute: 'trial' }, 'Distribute → trial', 'info'],
+    [{ distribute: true }, 'Distribute: choose a key', 'warn'],
     [{ as_table: true }, 'As table', 'info'],
     [{ on_error: 'stop' }, 'Stop on error', 'warn'],
   ]

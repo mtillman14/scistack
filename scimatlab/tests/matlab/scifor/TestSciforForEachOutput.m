@@ -434,7 +434,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
 
             result = scifor.for_each( ...
                 @() [10.0; 20.0; 30.0], struct(), ...
-                distribute=true, subject=[1]);
+                distribute="trial", subject=[1]);
 
             tc.verifyEqual(height(result), 3);
             tc.verifyTrue(ismember('trial', result.Properties.VariableNames));
@@ -449,7 +449,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
 
             result = scifor.for_each( ...
                 @() table([10;20], [100;200], 'VariableNames', {'A','B'}), ...
-                struct(), distribute=true, subject=[1]);
+                struct(), distribute="trial", subject=[1]);
 
             tc.verifyEqual(height(result), 2);
             tc.verifyTrue(ismember('trial', result.Properties.VariableNames));
@@ -464,7 +464,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
             [r1, r2] = scifor.for_each( ...
                 @() deal([10; 20], [100; 200; 300]), ...
                 struct(), outputs=2, ...
-                distribute=true, subject=[1]);
+                distribute="trial", subject=[1]);
 
             % First output: 2 pieces
             tc.verifyEqual(height(r1), 2);
@@ -484,7 +484,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
                 'VariableNames', {'A', 'B', 'scalar_col'});
 
             result = scifor.for_each(fn, struct(), ...
-                distribute=true, subject=[1]);
+                distribute="cycle", subject=[1]);
 
             % 3 rows from the 3-element vectors
             tc.verifyEqual(height(result), 3);
@@ -507,7 +507,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
                 'VariableNames', {'flags', 'vals'});
 
             result = scifor.for_each(fn, struct(), ...
-                distribute=true, subject=[1]);
+                distribute="cycle", subject=[1]);
 
             tc.verifyEqual(height(result), 3);
             tc.verifyEqual(result.flags, [true; false; true]);
@@ -523,7 +523,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
                 'VariableNames', {'A', 'B', 'short'});
 
             result = scifor.for_each(fn, struct(), ...
-                distribute=true, subject=[1]);
+                distribute="cycle", subject=[1]);
 
             % A and B have length 3 (most common) → expanded
             tc.verifyEqual(height(result), 3);
@@ -543,7 +543,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
             fn = @() table(42, "hello", 'VariableNames', {'num', 'str'});
 
             result = scifor.for_each(fn, struct(), ...
-                distribute=true, subject=[1]);
+                distribute="cycle", subject=[1]);
 
             % No cell-array vectors → table stays height-1 → 1 cycle
             tc.verifyEqual(height(result), 1);
@@ -560,7 +560,7 @@ classdef TestSciforForEachOutput < matlab.unittest.TestCase
 
             result = scifor.for_each(@(data) data, ...
                 struct('data', tbl), as_table=true, ...
-                distribute=true, subject=[1 2]);
+                distribute="cycle", subject=[1 2]);
 
             % subject=1: 3 cycles, subject=2: 2 cycles → 5 total
             tc.verifyEqual(height(result), 5);

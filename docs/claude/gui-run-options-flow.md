@@ -12,7 +12,7 @@ consequences in `scimatlab` and `scifor`.*
 |---|---|---|
 | `dry_run` | Enumerate combos, call nothing, save nothing | no |
 | `save` | Write the results to the database | no |
-| `distribute` | Split each returned value across the next-deeper schema key, or the key it names (`"trial"`: the "Save pieces at" dropdown, choices from `get_schema_level`'s `distribute_targets`) | **yes** (a name adds `distribute_to`) |
+| `distribute` | Split each returned value into pieces saved at the key it names (`"trial"`; the Distribute select, off or a key, choices from `get_schema_level`'s `distribute_targets`). `True` is refused since 2026-12-06 | **yes** (`distribute_to`) |
 | `as_table` | Pass named inputs as whole tables rather than per-combo values | **yes** |
 | `on_error` | `continue` (skip a failing combo) or `stop` (raise at the first one; completed combos saved) — read only through `run_failures.on_error_from_config`, see `error-surfacing.md` | no (deliberately NOT in `RunOptions`) |
 | `across_variants` | Pool every variant group of an input into one call | **yes** (rides on the input as `AcrossVariants(X)`, not a kwarg) |

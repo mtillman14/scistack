@@ -126,7 +126,7 @@ def test_distribute_is_green(trial_db):
         {"raw": SpreadRaw},
         [SpreadDistributed],
         subject=[],
-        distribute=True,
+        distribute="trial",
     )
 
     node = check_node_state(split_distributed, [SpreadDistributed], db=trial_db)

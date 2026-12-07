@@ -119,7 +119,7 @@ def _vc_rows():
 def build_two_run_option_sets(path):
     db = _configure(path)
     for_each(_vc_rows, {}, [VcLoaded], subject=["01"], trial=[1, 2, 3])
-    for_each(_vc_rows, {}, [VcLoaded], distribute=True, subject=["01"])
+    for_each(_vc_rows, {}, [VcLoaded], distribute="trial", subject=["01"])
     return db
 
 
@@ -267,7 +267,7 @@ class TestOtherAxes:
         # Recorded labels carry the level each run iterated (2026-10-01).
         assert sorted(c.distinguishing[key] for c in result.cards) == [
             "distribute=false, level=subject/trial",
-            "distribute=true, level=subject",
+            "distribute=trial, level=subject",
         ]
 
 

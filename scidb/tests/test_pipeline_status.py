@@ -721,7 +721,7 @@ class TestDataViewSavedLevel:
     def _distributed(self, db):
         for s in ("S01", "S02"):
             PsRaw.save(np.array([1.0, 2.0]), subject=s)
-        for_each(ps_split, {"signal": PsRaw}, [PsFilt], subject=["S01"], distribute=True)
+        for_each(ps_split, {"signal": PsRaw}, [PsFilt], subject=["S01"], distribute="trial")
 
     def test_a_distributed_output_has_one_row_per_saved_trial(self, db):
         from scidb.provenance.data_view import data_view
@@ -779,7 +779,7 @@ class TestDistributedMissingTrials:
     @staticmethod
     def _load(subject, n):
         PsRaw.save(np.arange(float(n)), subject=subject)
-        for_each(ps_rows, {"signal": PsRaw}, [PsFilt], subject=[subject], distribute=True)
+        for_each(ps_rows, {"signal": PsRaw}, [PsFilt], subject=[subject], distribute="trial")
 
     @staticmethod
     def _other(subject, n):

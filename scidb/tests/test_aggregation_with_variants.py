@@ -842,7 +842,7 @@ class TestDistributeWithAggregation:
             {"signal": RawSignal},
             [Filtered],
             subject=["S01"],
-            distribute=True,
+            distribute="session",
             save=True,
         )
 

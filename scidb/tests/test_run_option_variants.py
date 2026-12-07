@@ -42,10 +42,10 @@ TRIALS = [1, 2, 3]
 # The two runs' recorded labels. Since 2026-10-01 a label carries the level the
 # call iterated (docs/claude/iteration-level-identity.md): the plain run
 # iterates subject and trial, the distributed one iterates subject and slices
-# into trials. PINS below stay "distribute=true": a pin that names no level
+# into trials. PINS below say "distribute=trial": a pin that names no level
 # matches any level (provenance_query.run_options_label_matches).
 PLAIN = "distribute=false, level=subject/trial"
-DISTRIBUTED = "distribute=true, level=subject"
+DISTRIBUTED = "distribute=trial, level=subject"
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def both_runs(db):
     WITH distribute (each trial gets its own slice). Same code, same constants,
     two records per trial."""
     for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=TRIALS)
-    for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+    for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
     return db
 
 
@@ -164,7 +164,7 @@ def test_a_function_that_ran_both_ways_is_an_axis(both_runs):
 
 
 def test_a_function_that_ran_one_way_is_not_an_axis(db):
-    for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+    for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
     assert run_option_axes(db._duck, ["make_rows"]) == {}
 
 
@@ -193,7 +193,7 @@ class TestLoadPathSupersession:
     def test_newest_wins_regardless_of_which_flag_it_carries(self, db):
         """The rule is recency, not "distribute beats not". Run the distributed
         loader FIRST, then the whole-file one, and the whole file survives."""
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=TRIALS)
         for trial in TRIALS:
             data = Loaded.load(subject="SS01", trial=trial).data
@@ -202,7 +202,7 @@ class TestLoadPathSupersession:
     def test_a_single_option_set_is_untouched(self, db):
         """Only the distributed run: every trial keeps its own piece — the
         supersession pass has nothing to do and must not merge slices."""
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         for trial in TRIALS:
             data = Loaded.load(subject="SS01", trial=trial).data
             assert len(data) == 1
@@ -255,7 +255,7 @@ class TestIsLatest:
 
     def test_run_chain_is_empty_for_a_function_that_ran_one_way(self, db):
         """Same presence rule as code_chain: a key here IS a real axis."""
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         ident = self._ident(db)
         assert all(info["run_chain"] == {} for info in ident.values())
         assert all(info["is_latest"] for info in ident.values())
@@ -266,8 +266,8 @@ class TestIsLatest:
 
 class TestVariantPin:
     def test_construction_uses_the_reserved_namespace(self):
-        pinned = Variant(Loaded, run_options="distribute=true")
-        assert pinned.branch_params == {RUN_PIN_PREFIX: "distribute=true"}
+        pinned = Variant(Loaded, run_options="distribute=trial")
+        assert pinned.branch_params == {RUN_PIN_PREFIX: "distribute=trial"}
 
     def test_fn_disambiguates(self):
         pinned = Variant(Loaded, fn="make_rows", run_options="distribute=false")
@@ -298,7 +298,7 @@ class TestVariantPin:
 
         for_each(
             consume,
-            inputs={"loaded": Variant(Loaded, fn="make_rows", run_options="distribute=true")},
+            inputs={"loaded": Variant(Loaded, fn="make_rows", run_options="distribute=trial")},
             outputs=[Consumed],
             subject=[],
             trial=[],
@@ -309,7 +309,7 @@ class TestVariantPin:
         def consume(loaded):
             return 0.0
 
-        with pytest.raises(ValueError, match="distribute=true"):
+        with pytest.raises(ValueError, match="distribute=trial"):
             for_each(
                 consume,
                 inputs={"loaded": Variant(Loaded, run_options="distribute=maybe")},
@@ -329,9 +329,9 @@ class TestVariantPin:
             return pd.DataFrame({"w": [1.0, 2.0, 3.0]})
 
         for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=TRIALS)
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         for_each(make_more, {}, [Twice], subject=["SS01"], trial=TRIALS)
-        for_each(make_more, {}, [Twice], distribute=True, subject=["SS01"])
+        for_each(make_more, {}, [Twice], distribute="trial", subject=["SS01"])
 
         def merge(loaded, twice):
             return float(loaded["v"].sum() + twice["w"].sum())
@@ -353,7 +353,7 @@ class TestVariantPin:
         with pytest.raises(AmbiguousParamError, match="run_options"):
             for_each(
                 consume,
-                inputs={"consumed": Variant(Consumed, run_options="distribute=true")},
+                inputs={"consumed": Variant(Consumed, run_options="distribute=trial")},
                 outputs=[Downstream],
                 subject=[],
                 trial=[],
@@ -362,7 +362,7 @@ class TestVariantPin:
 
 class TestListValuedPin:
     """The Plot Studio location picker hands scidb the row's selection as it
-    holds it — list values, ``{"__run__.fn": ["distribute=true"]}`` — through
+    holds it — list values, ``{"__run__.fn": ["distribute=trial"]}`` — through
     ``branch_params_for`` -> ``location_states``. Branch params already read a
     list as membership; the run pin stringified it and matched nothing
     (``run_options="['distribute=true']" matches nothing``, 2026-09-14)."""
@@ -373,12 +373,12 @@ class TestListValuedPin:
         )
 
     def test_single_element_list_selects_that_run(self, both_runs):
-        frame = self._load(both_runs, ["distribute=true"])
+        frame = self._load(both_runs, ["distribute=trial"])
         assert len(frame) == len(TRIALS)
-        assert len(self._load(both_runs, "distribute=true")) == len(TRIALS)
+        assert len(self._load(both_runs, "distribute=trial")) == len(TRIALS)
 
     def test_list_is_membership(self, both_runs):
-        frame = self._load(both_runs, ["distribute=false", "distribute=true"])
+        frame = self._load(both_runs, ["distribute=false", "distribute=trial"])
         assert len(frame) == 2 * len(TRIALS)
 
     def test_a_list_of_only_unknown_labels_still_errors(self, both_runs):
@@ -398,7 +398,7 @@ class TestCurrencyIsPerFunctionNotPerLocation:
     @pytest.fixture
     def stale_trial(self, db):
         for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=[1, 2, 3, 4])
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         return db
 
     def _ident(self, db):
@@ -473,7 +473,7 @@ class TestNodeStateAgreesWithTheLoadPath:
     @pytest.fixture
     def stale_trial(self, db):
         for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=[1, 2, 3, 4])
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         return db
 
     def _current_for_node_state(self, db) -> set:
@@ -599,8 +599,8 @@ class TestTheVariantsViewShowsTheSupersession:
     def test_the_superseded_run_is_marked(self, both_runs):
         summaries = both_runs.inspect.variants("Loaded")
         by_label = {v.run_options: v for v in summaries}
-        assert set(by_label) == {"distribute=false", "distribute=true"}
-        assert by_label["distribute=true"].current is True
+        assert set(by_label) == {"distribute=false", "distribute=trial"}
+        assert by_label["distribute=trial"].current is True
         assert by_label["distribute=false"].current is False, (
             "the older run-option set is not returned by a load and must not "
             "read as live"
@@ -625,13 +625,13 @@ class TestTheVariantsViewShowsTheSupersession:
         )
         assert {v.run_options for v in variants} == {
             "distribute=false",
-            "distribute=true",
+            "distribute=trial",
         }
 
     def test_the_distributed_variant_holds_all_of_its_slices(self, both_runs):
         """The records did not go anywhere — they are grouped, not dropped."""
         variants = both_runs.inspect.variants("Loaded")
-        distributed = next(v for v in variants if v.run_options == "distribute=true")
+        distributed = next(v for v in variants if v.run_options == "distribute=trial")
         assert distributed.record_count == len(TRIALS)
         assert len(distributed.schema_ids) == len(TRIALS), (
             "one variant, one record per trial, one location each"
@@ -675,7 +675,7 @@ class TestTheVariantsViewShowsTheSupersession:
         hide the trial-4 orphan that started all this."""
         summaries = stale_trial.inspect.variants("Loaded")
         old = [v for v in summaries if v.run_options == "distribute=false"]
-        new = [v for v in summaries if v.run_options == "distribute=true"]
+        new = [v for v in summaries if v.run_options == "distribute=trial"]
         assert old and new
         assert all(v.current is False for v in old), (
             "the superseded option set must not read as live anywhere"
@@ -686,5 +686,5 @@ class TestTheVariantsViewShowsTheSupersession:
     @pytest.fixture
     def stale_trial(self, db):
         for_each(make_rows, {}, [Loaded], subject=["SS01"], trial=[1, 2, 3, 4])
-        for_each(make_rows, {}, [Loaded], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Loaded], distribute="trial", subject=["SS01"])
         return db

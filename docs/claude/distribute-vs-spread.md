@@ -11,29 +11,36 @@ Concerns `scifor` (owner), `scimatlab` (bridge), and how the GUI's
 > `subject` and `session` columns under schema
 > `[subject, session, speed, trial, cycle]`. Where do the rows land?
 
-At `(subject, session, speed)`, with `speed` numbered within each
-`(subject, session)` (rule changed 2026-11-04). Leave Distribute off to file them
-at `(subject, session)`.
+With Distribute set to `speed`: at `(subject, session, speed)`, with `speed`
+numbered within each `(subject, session)`. Leave Distribute off to file them at
+`(subject, session)`.
 
-## Mechanism 1: `distribute=True` — numbering rows one level down
+> **Since 2026-12-06 `distribute` always names its key** (`distribute="speed"`;
+> the GUI's Distribute select: off or a key). `distribute=True` ("the first key
+> below the iterated keys", by the schema tree and key order) is refused with
+> the choices listed. A stored `true` is still READ (old rows label and
+> recompute). Plan: `.claude/plan-order-free-keys.md` stage C.
+
+## Mechanism 1: `distribute="<key>"` — numbering rows at a key
 
 The owner is `scifor/distribute.py`; both languages call it. The shared cases
 are in `docs/claude/distribute-cases.json`.
 
-- The target is one schema key: **the first key below the iterated keys that the
-  returned table does not carry as a column**. Nothing iterated and nothing
-  carried: the top of the schema.
+- The target is **the key the caller names**. It must not be iterated, and the
+  returned table must not carry it as a column.
+- Every other schema-key column the table carries, and the run does not
+  iterate, is part of each row's address, wherever it sits in the key order.
 - Rows are numbered from 1 in table order, **restarting within each group of
   carried key values**. A CSV with 34 rows for 33 subjects under
   `[subject, bout, date]` gives 34 records at `(subject, bout)`: every subject has
   `bout=1`, and the repeated subject also has `bout=2`.
-- Arrays and lists have no columns: numbered per combination at the key below the
-  iterated ones. A 2-D array splits by row.
+- Arrays and lists have no columns: numbered per combination at the named key.
+  A 2-D array splits by row.
 - Carried key columns move out of the data into the address.
 - `distribute` is identity-bearing (in `invocation_id` / `call_id`).
 
-**The level never depends on the data.** A table with no repeats still goes one
-level down. If only a repeat moved it, one new duplicate row in a CSV would move
+**The level never depends on the data.** A table with no repeats is still
+numbered at the named key. If only a repeat moved it, one new duplicate row in a CSV would move
 every record to another level on the next run.
 
 **Row order is the identity.** The numbers come from table order, so a re-export
@@ -49,9 +56,9 @@ target.
 
 | Situation | Error |
 |---|---|
-| The table carries keys down to the deepest one | `DistributeError`: turn distribute off |
-| It carries a key below the target (`subject`, `date`, no `bout`) | `DistributeError` |
-| One output's target differs between combinations | `DistributeError` |
+| `distribute=True` | `ValueError` naming the choices |
+| The named key is not a schema key, or is iterated | `ValueError` |
+| The table carries the named key as a column | `DistributeError`: turn distribute off |
 | A carried key is blank | `MissingSchemaKeyError`, naming the rows |
 
 Each result row holds one slot per output, so a multi-output run keeps each output
@@ -79,7 +86,7 @@ the rows are numbered at `speed` within each `(subject, session)`. That is a
 different level from the flag off, on purpose: the flag means "one level below
 what is iterated or carried".
 
-| | `distribute=True` | spread rule |
+| | `distribute="<key>"` | spread rule |
 |---|---|---|
 | trigger | explicit flag | returned table carries an unpinned schema key |
 | level | one below the deepest key iterated or carried | exactly the keys the table carries |

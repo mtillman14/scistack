@@ -83,13 +83,12 @@ export function runOptionBadges(opts: RunOptionsLike | null | undefined, default
   }
   if (value('distribute') !== defaults.distribute) {
     const target = value('distribute')
-    add(
-      typeof target === 'string' ? `Distribute → ${target}` : 'Distribute',
-      'info',
-      typeof target === 'string'
-        ? `Rows are numbered at ${target}.`
-        : 'Rows are numbered one level below the schema keys iterated or carried.',
-    )
+    if (typeof target === 'string') {
+      add(`Distribute → ${target}`, 'info', `Rows are numbered at ${target}.`)
+    } else if (target === true) {
+      add('Distribute: choose a key', 'warn',
+        'Distribute needs the key the pieces are saved at; a run refuses it until one is chosen.')
+    }
   }
   if (value('as_table') !== defaults.as_table) {
     add('As table', 'info', 'Inputs keep their schema columns in DataFrames.')

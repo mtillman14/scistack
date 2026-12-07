@@ -2980,27 +2980,21 @@ def recorded_schema_keys(
     if not rows:
         return None
     populated: set[str] = set()
-    distributed = False
     targets: set[str] = set()
     for distribute, *values in rows:
         option = distribute_option(distribute)
         if isinstance(option, str):
             targets.add(option)
-        else:
-            distributed = distributed or option
         populated.update(k for k, v in zip(keys, values) if v is not None)
-    return _drop_distribute_targets(keys, populated, distributed, targets)
+    return _drop_distribute_targets(keys, populated, targets)
 
 
-def _drop_distribute_targets(keys, populated, distributed: bool, targets) -> list[str]:
-    """The iterated keys from a distributed run's output keys: a stated
+def _drop_distribute_targets(keys, populated, targets) -> list[str]:
+    """The iterated keys from a distributed run's output keys: each named
     target (``distribute="trial"``) is dropped by name, wherever it sits in
-    the key order; ``True`` drops the deepest populated key (its target is
-    the tree child below the iterated ones)."""
-    level = [k for k in keys if k in populated and k not in targets]
-    if distributed and level:
-        level = level[:-1]
-    return level
+    the key order. (``distribute=True``, refused since 2026-12-06, dropped
+    "the deepest key"; a row stored before then is read as not distributed.)"""
+    return [k for k in keys if k in populated and k not in targets]
 
 
 def variable_schema_keys(duck, type_names, schema_keys) -> dict[str, list[str]]:
@@ -4096,8 +4090,7 @@ def iterated_keys_for_invocations(duck, invocation_ids, schema_keys) -> "list[st
     cols = ", ".join(f'MAX(CASE WHEN s."{k}" IS NOT NULL THEN 1 ELSE 0 END)' for k in keys)
     rows = _chunked_in(
         duck,
-        f"SELECT MAX(CASE WHEN inv.distribute AND inv.distribute_to IS NULL THEN 1 ELSE 0 END), "
-        f"LIST(DISTINCT inv.distribute_to), {cols} "  # noqa: S608
+        f"SELECT LIST(DISTINCT inv.distribute_to), {cols} "  # noqa: S608
         "FROM _invocation inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record r ON r.record_id = io.output_record_id "
@@ -4106,19 +4099,17 @@ def iterated_keys_for_invocations(duck, invocation_ids, schema_keys) -> "list[st
         ids,
     )
     populated: set[str] = set()
-    distributed = False
     targets: set[str] = set()
     saw_any = False
-    for dist, named, *flags in rows:
-        if dist is None and not any(f for f in flags if f):
+    for named, *flags in rows:
+        if not named and not any(f for f in flags if f):
             continue
         saw_any = True
-        distributed = distributed or bool(dist)
         targets.update(t for t in (named or ()) if t)
         populated.update(k for k, f in zip(keys, flags) if f)
     if not saw_any:
         return None
-    return _drop_distribute_targets(keys, populated, distributed, targets)
+    return _drop_distribute_targets(keys, populated, targets)
 
 
 def _predict_config_invocations(

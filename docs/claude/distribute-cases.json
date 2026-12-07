@@ -1,105 +1,386 @@
 {
-  "description": "Where distribute=True files a returned table's rows. Owner: scifor.distribute. A case may set \"distribute\" to a schema key name (the stated target); default true. Read by scifor/tests/test_distribute_cases.py and scimatlab/tests/matlab/scifor/TestDistributeCases.m, both end to end through for_each.",
+  "description": "Where distribute=\"<key>\" files a returned table's rows. Owner: scifor.distribute. Every case names its key; distribute=true is refused since 2026-12-06 (plan-order-free-keys.md stage C). Read by scifor/tests/test_distribute_cases.py and scimatlab/tests/matlab/scifor/TestDistributeCases.m, both end to end through for_each.",
   "cases": [
     {
-      "name": "no key columns: numbered per combination, below the iterated key",
-      "schema": ["subject", "bout"],
-      "iterate": {"subject": "A"},
-      "frame": {"val": [1.0, 2.0]},
-      "addresses": [{"subject": "A", "bout": "1"}, {"subject": "A", "bout": "2"}]
-    },
-    {
-      "name": "a CSV with a repeated subject: every subject gets a bout, single rows too",
-      "schema": ["subject", "bout", "date"],
-      "iterate": {},
-      "frame": {"subject": ["A", "B", "B"], "val": [1.0, 2.0, 3.0]},
+      "name": "no key columns: numbered per combination, at the named key",
+      "schema": [
+        "subject",
+        "bout"
+      ],
+      "iterate": {
+        "subject": "A"
+      },
+      "distribute": "bout",
+      "frame": {
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
       "addresses": [
-        {"subject": "A", "bout": "1"},
-        {"subject": "B", "bout": "1"},
-        {"subject": "B", "bout": "2"}
+        {
+          "subject": "A",
+          "bout": "1"
+        },
+        {
+          "subject": "A",
+          "bout": "2"
+        }
       ]
     },
     {
-      "name": "no repeats still goes one level down: the level never depends on the data",
-      "schema": ["subject", "bout"],
+      "name": "a CSV with a repeated subject: every subject gets a bout, single rows too",
+      "schema": [
+        "subject",
+        "bout",
+        "date"
+      ],
       "iterate": {},
-      "frame": {"subject": ["A", "B"], "val": [1.0, 2.0]},
-      "addresses": [{"subject": "A", "bout": "1"}, {"subject": "B", "bout": "1"}]
+      "distribute": "bout",
+      "frame": {
+        "subject": [
+          "A",
+          "B",
+          "B"
+        ],
+        "val": [
+          1.0,
+          2.0,
+          3.0
+        ]
+      },
+      "addresses": [
+        {
+          "subject": "A",
+          "bout": "1"
+        },
+        {
+          "subject": "B",
+          "bout": "1"
+        },
+        {
+          "subject": "B",
+          "bout": "2"
+        }
+      ]
+    },
+    {
+      "name": "no repeats is still numbered: the level never depends on the data",
+      "schema": [
+        "subject",
+        "bout"
+      ],
+      "iterate": {},
+      "distribute": "bout",
+      "frame": {
+        "subject": [
+          "A",
+          "B"
+        ],
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
+      "addresses": [
+        {
+          "subject": "A",
+          "bout": "1"
+        },
+        {
+          "subject": "B",
+          "bout": "1"
+        }
+      ]
     },
     {
       "name": "two carried keys",
-      "schema": ["subject", "session", "speed"],
+      "schema": [
+        "subject",
+        "session",
+        "speed"
+      ],
       "iterate": {},
-      "frame": {"subject": ["A", "A", "B"], "session": ["x", "y", "x"], "val": [1.0, 2.0, 3.0]},
+      "distribute": "speed",
+      "frame": {
+        "subject": [
+          "A",
+          "A",
+          "B"
+        ],
+        "session": [
+          "x",
+          "y",
+          "x"
+        ],
+        "val": [
+          1.0,
+          2.0,
+          3.0
+        ]
+      },
       "addresses": [
-        {"subject": "A", "session": "x", "speed": "1"},
-        {"subject": "A", "session": "y", "speed": "1"},
-        {"subject": "B", "session": "x", "speed": "1"}
+        {
+          "subject": "A",
+          "session": "x",
+          "speed": "1"
+        },
+        {
+          "subject": "A",
+          "session": "y",
+          "speed": "1"
+        },
+        {
+          "subject": "B",
+          "session": "x",
+          "speed": "1"
+        }
       ]
     },
     {
       "name": "an iterated key plus a carried key, numbered within each group",
-      "schema": ["subject", "session", "speed"],
-      "iterate": {"subject": "A"},
-      "frame": {"session": ["x", "x", "y"], "val": [1.0, 2.0, 3.0]},
+      "schema": [
+        "subject",
+        "session",
+        "speed"
+      ],
+      "iterate": {
+        "subject": "A"
+      },
+      "distribute": "speed",
+      "frame": {
+        "session": [
+          "x",
+          "x",
+          "y"
+        ],
+        "val": [
+          1.0,
+          2.0,
+          3.0
+        ]
+      },
       "addresses": [
-        {"subject": "A", "session": "x", "speed": "1"},
-        {"subject": "A", "session": "x", "speed": "2"},
-        {"subject": "A", "session": "y", "speed": "1"}
+        {
+          "subject": "A",
+          "session": "x",
+          "speed": "1"
+        },
+        {
+          "subject": "A",
+          "session": "x",
+          "speed": "2"
+        },
+        {
+          "subject": "A",
+          "session": "y",
+          "speed": "1"
+        }
       ]
     },
     {
-      "name": "carrying the deepest key leaves nothing below it",
-      "schema": ["subject", "session"],
-      "iterate": {"subject": "A"},
-      "frame": {"session": ["x", "y"], "val": [1.0, 2.0]},
-      "error": "no lower level to distribute to"
+      "name": "a table carrying the target column is refused",
+      "schema": [
+        "subject",
+        "session"
+      ],
+      "iterate": {
+        "subject": "A"
+      },
+      "distribute": "session",
+      "frame": {
+        "session": [
+          "x",
+          "y"
+        ],
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
+      "error": "carries a 'session' column"
     },
     {
-      "name": "a carried key below the target",
-      "schema": ["subject", "bout", "date"],
+      "name": "a carried key anywhere in the order is part of the address",
+      "schema": [
+        "subject",
+        "bout",
+        "date"
+      ],
       "iterate": {},
-      "frame": {"subject": ["A", "B"], "date": ["d1", "d2"], "val": [1.0, 2.0]},
-      "error": "which is above them"
+      "distribute": "bout",
+      "frame": {
+        "subject": [
+          "A",
+          "B"
+        ],
+        "date": [
+          "d1",
+          "d2"
+        ],
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
+      "addresses": [
+        {
+          "subject": "A",
+          "bout": "1",
+          "date": "d1"
+        },
+        {
+          "subject": "B",
+          "bout": "1",
+          "date": "d2"
+        }
+      ]
     },
     {
       "name": "a blank carried key names the rows",
-      "schema": ["subject", "bout"],
+      "schema": [
+        "subject",
+        "bout"
+      ],
       "iterate": {},
-      "frame": {"subject": ["A", null], "val": [1.0, 2.0]},
-      "error": "subject: row(s) [1]"
+      "frame": {
+        "subject": [
+          "A",
+          null
+        ],
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
+      "error": "subject: row(s) [1]",
+      "distribute": "bout"
     },
     {
       "name": "a named target skips a key the data does not name (6MWT has no speed)",
-      "schema": ["subject", "task", "speed", "trial"],
-      "iterate": {"subject": "S1", "task": "6MWT"},
+      "schema": [
+        "subject",
+        "task",
+        "speed",
+        "trial"
+      ],
+      "iterate": {
+        "subject": "S1",
+        "task": "6MWT"
+      },
       "distribute": "trial",
-      "frame": {"val": [1.0, 2.0]},
-      "addresses": [{"subject": "S1", "task": "6MWT", "trial": "1"}, {"subject": "S1", "task": "6MWT", "trial": "2"}]
+      "frame": {
+        "val": [
+          1.0,
+          2.0
+        ]
+      },
+      "addresses": [
+        {
+          "subject": "S1",
+          "task": "6MWT",
+          "trial": "1"
+        },
+        {
+          "subject": "S1",
+          "task": "6MWT",
+          "trial": "2"
+        }
+      ]
     },
     {
-      "name": "a named target is where the walk starts: a carried target key moves it down",
-      "schema": ["subject", "task", "speed", "trial", "cycle"],
-      "iterate": {"subject": "S1"},
-      "distribute": "trial",
-      "frame": {"trial": ["1", "1", "2"], "val": [1.0, 2.0, 3.0]},
-      "addresses": [{"subject": "S1", "trial": "1", "cycle": "1"}, {"subject": "S1", "trial": "1", "cycle": "2"}, {"subject": "S1", "trial": "2", "cycle": "1"}]
+      "name": "a carried key above the target is part of the address",
+      "schema": [
+        "subject",
+        "task",
+        "speed",
+        "trial",
+        "cycle"
+      ],
+      "iterate": {
+        "subject": "S1"
+      },
+      "distribute": "cycle",
+      "frame": {
+        "trial": [
+          "1",
+          "1",
+          "2"
+        ],
+        "val": [
+          1.0,
+          2.0,
+          3.0
+        ]
+      },
+      "addresses": [
+        {
+          "subject": "S1",
+          "trial": "1",
+          "cycle": "1"
+        },
+        {
+          "subject": "S1",
+          "trial": "1",
+          "cycle": "2"
+        },
+        {
+          "subject": "S1",
+          "trial": "2",
+          "cycle": "1"
+        }
+      ]
     },
     {
       "name": "a named target that is not a schema key",
-      "schema": ["subject", "trial"],
-      "iterate": {"subject": "S1"},
+      "schema": [
+        "subject",
+        "trial"
+      ],
+      "iterate": {
+        "subject": "S1"
+      },
       "distribute": "bout",
-      "frame": {"val": [1.0]},
+      "frame": {
+        "val": [
+          1.0
+        ]
+      },
       "error": "is not a schema key"
     },
     {
       "name": "a named target the run iterates",
-      "schema": ["subject", "trial"],
-      "iterate": {"subject": "S1"},
+      "schema": [
+        "subject",
+        "trial"
+      ],
+      "iterate": {
+        "subject": "S1"
+      },
       "distribute": "subject",
-      "frame": {"val": [1.0]},
+      "frame": {
+        "val": [
+          1.0
+        ]
+      },
       "error": "is a key this run iterates"
+    },
+    {
+      "name": "distribute=true is refused, naming the choices",
+      "schema": [
+        "subject",
+        "trial"
+      ],
+      "iterate": {
+        "subject": "S1"
+      },
+      "distribute": true,
+      "frame": {
+        "val": [
+          1.0
+        ]
+      },
+      "error": "distribute needs the schema key"
     }
   ]
 }

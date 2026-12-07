@@ -98,9 +98,9 @@ def test_prebuilt_combos_win_and_locations_still_narrow_them():
     assert plan.combos == [{"subject": 2, "session": "pre"}]
 
 
-def test_distribute_target_is_one_level_below_the_deepest_iterated_key():
+def test_distribute_target_is_the_named_key():
     set_schema(["subject", "session", "trial"])
-    plan = _plan({"x": _df()}, subject=[1], session=["pre"], distribute=True)
+    plan = _plan({"x": _df()}, subject=[1], session=["pre"], distribute="trial")
     assert plan.distribute_key == "trial"
     assert _plan({"x": _df()}, subject=[1]).distribute_key is None
 

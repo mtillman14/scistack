@@ -51,6 +51,7 @@ import { badgesFor, functionBadges } from './sidebarBadges'
 import { useRunOptionDefaults } from '../../hooks/useRunOptionDefaults'
 import { levelBoxes } from './schemaLevelBoxes'
 import {
+  CHOOSE_A_KEY,
   type DistributeValue,
   distributeChoices,
   distributeFromSelect,
@@ -93,13 +94,13 @@ interface HiddenCombo {
  */
 export type SchemaSelection = LocationSelection
 
-type BooleanRunOption = 'dry_run' | 'save' | 'distribute' | 'as_table'
+type BooleanRunOption = 'dry_run' | 'save' | 'as_table'
 
 export interface RunOptions {
   dry_run: boolean
   save: boolean
-  // false, true (the key below the iterated ones) or a schema key name (the
-  // stated target): scidb's own value, see distributeTarget.ts.
+  // false or a schema key name (distribute="trial"); a stored true is from
+  // before 2026-12-06 and is refused by the run. See distributeTarget.ts.
   distribute: DistributeValue
   as_table: boolean
   // Not identity: stops the run at the first failing combo. Read by the
@@ -1056,7 +1057,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
     updateNodeData({ runOptions: updated })
   }, [runOptions, updateNodeData])
 
-  // The Distribute target: '' is automatic (true), else the key name.
+  // The Distribute select: '' is off, else the key name (distributeTarget.ts).
   const setDistributeTarget = useCallback((choice: string) => {
     const distribute = distributeFromSelect(choice)
     console.debug(`[FunctionSettings] distribute target -> ${JSON.stringify(distribute)}`)
@@ -1394,30 +1395,22 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           <span style={styles.optionHint}>Persist outputs to DB</span>
         </label>
 
-        <label style={styles.optionLabel}>
-          <input
-            type="checkbox"
-            checked={!!runOptions.distribute}
-            onChange={() => toggleRunOption('distribute')}
-            style={styles.checkbox}
-          />
+        <label style={styles.optionLabel} title="Split each output into pieces, numbered 1, 2, ... and saved at this key. Off: each call saves one record.">
           <span style={styles.optionText}>Distribute</span>
-          <span style={styles.optionHint}>Save at lower schema level</span>
+          <select
+            value={distributeSelectValue(runOptions.distribute)}
+            onChange={e => setDistributeTarget(e.target.value)}
+          >
+            <option value="">off</option>
+            {runOptions.distribute === true && (
+              <option value={CHOOSE_A_KEY} disabled>choose a key</option>
+            )}
+            {distributeChoices(runOptions.distribute, resolvedLevel?.distribute_targets).map(k => (
+              <option key={k} value={k}>{k}</option>
+            ))}
+          </select>
+          <span style={styles.optionHint}>Save each piece at this key</span>
         </label>
-        {runOptions.distribute !== false && (
-          <label style={styles.optionLabel} title="Where the pieces are saved. Automatic: the key below the iterated ones. Name a key when that is wrong for some of the data (a task with no speed distributes straight to trial).">
-            <span style={styles.optionHint}>Save pieces at</span>
-            <select
-              value={distributeSelectValue(runOptions.distribute)}
-              onChange={e => setDistributeTarget(e.target.value)}
-            >
-              <option value="">automatic (the key below)</option>
-              {distributeChoices(runOptions.distribute, resolvedLevel?.distribute_targets).map(k => (
-                <option key={k} value={k}>{k}</option>
-              ))}
-            </select>
-          </label>
-        )}
 
         <label style={styles.optionLabel}>
           <input

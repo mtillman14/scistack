@@ -229,11 +229,11 @@ def test_record_id_selection_narrows_within_the_schema_filter():
 def test_distribute_target_and_top_fallback():
     scifor.set_schema(["subject", "trial"])
     d = Described()
-    plan, _ = _plan(*d.run([], {"subject": [1]}, distribute=True))
+    plan, _ = _plan(*d.run([], {"subject": [1]}, distribute="trial"))
     assert plan["distribute_key"] == "trial" and plan["distribute_top"] is False
     _close(plan)
     d = Described()
-    plan, _ = _plan(*d.run([], {}, distribute=True))
+    plan, _ = _plan(*d.run([], {}, distribute="subject"))
     assert plan["distribute_key"] == "subject" and plan["distribute_top"] is True
     _close(plan)
 

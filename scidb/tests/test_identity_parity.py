@@ -132,8 +132,8 @@ def _recompute_invocation_ids(db, type_name: str) -> list[tuple[str, str]]:
             continue
         inv_id, fn_name, fn_hash = inv
         sig = pq.stored_invocation_signature(duck, rid)
-        as_table, distribute, across_variants, iteration_level = duck.fetchone(
-            "SELECT as_table, distribute, across_variants, iteration_level "
+        as_table, distribute, distribute_to, across_variants, iteration_level = duck.fetchone(
+            "SELECT as_table, distribute, distribute_to, across_variants, iteration_level "
             "FROM _invocation WHERE invocation_id = ?",
             [inv_id],
         )
@@ -147,7 +147,8 @@ def _recompute_invocation_ids(db, type_name: str) -> list[tuple[str, str]]:
                 compute_invocation_id(
                     fn_hash,
                     as_table,
-                    distribute,
+                    # A named target is identity (2026-12-06).
+                    distribute_to or distribute,
                     bindings,
                     across_variants=across_variants,
                     # Recorded since 2026-10-01: the level the call iterated.
@@ -314,7 +315,7 @@ class TestCallIdForwardEqualsBackward:
         def spread(value):
             return pd.DataFrame({"x": [1.0, 2.0]})
 
-        self._check(db, spread, {"value": Wide}, dict(subject=[], trial=[]), distribute=True)
+        self._check(db, spread, {"value": Wide}, dict(subject=[], trial=[]), distribute="cycle")
 
     def test_path_input(self, db, tmp_path):
         _seed()  # so `subject=[]` resolves to 01/02 from the database

@@ -278,7 +278,7 @@ def test_distribute_with_no_iterated_key_defaults_to_top_of_schema():
     result = for_each(
         fn,
         inputs={},
-        distribute=True,
+        distribute="pass",
     )
     assert len(result) == 2
     assert sorted(result["pass"]) == [1, 2]
@@ -295,7 +295,7 @@ def test_distribute_splits_into_result_table():
     result = for_each(
         fn,
         inputs={},
-        distribute=True,
+        distribute="trial",
         subject=[1],
     )
     # 3 pieces with trial=1,2,3
@@ -1370,7 +1370,7 @@ def test_distribute_composes_with_whole_table_rule():
     result = for_each(
         lambda: pd.DataFrame({"val": [10.0, 20.0, 30.0]}),
         inputs={},
-        distribute=True,
+        distribute="session",
         subject=[1],
     )
     # 3 pieces, filed at session=1..3 (one level below the deepest iterated key)
@@ -1378,14 +1378,14 @@ def test_distribute_composes_with_whole_table_rule():
     assert sorted(result["session"]) == [1, 2, 3]
 
 
-def test_distribute_refuses_a_table_carrying_the_deepest_key(caplog):
-    """Below the deepest key there is nowhere to go. Rows that carry their
-    schema keys are filed by those columns with distribute off (the spread
-    rule); the message says so."""
+def test_distribute_refuses_a_table_carrying_the_target(caplog):
+    """The target column is already in the table: its rows say where they go.
+    Distributing would contradict them; with distribute off they file by that
+    column (the spread rule). The message says so."""
     set_schema(["subject", "session"])
     frame = pd.DataFrame({"session": ["07", "03"], "val": [1.0, 2.0]})
-    with pytest.raises(ValueError, match="no lower level to distribute to.*Turn distribute off"):
-        for_each(lambda: frame, inputs={}, distribute=True, subject=[1])
+    with pytest.raises(ValueError, match="carries a .session. column.*Turn distribute off"):
+        for_each(lambda: frame, inputs={}, distribute="session", subject=[1])
 
     result = for_each(lambda: frame, inputs={}, subject=[1])
     assert list(result["session"]) == ["07", "03"]
@@ -1400,7 +1400,7 @@ def test_distribute_uses_ordinals_when_target_key_column_absent():
     result = for_each(
         lambda: pd.DataFrame({"val": [1.0, 2.0]}),
         inputs={},
-        distribute=True,
+        distribute="session",
         subject=[1],
     )
     assert list(result["session"]) == [1, 2]
@@ -1417,7 +1417,7 @@ def test_distribute_goes_below_the_keys_a_table_carries():
             {"subject": ["A", "A", "B"], "session": [1, 2, 1], "val": [1.0, 2.0, 3.0]}
         ),
         inputs={},
-        distribute=True,
+        distribute="speed",
     )
     assert list(result["subject"]) == ["A", "A", "B"]
     assert list(result["session"]) == [1, 2, 1]
@@ -1425,15 +1425,15 @@ def test_distribute_goes_below_the_keys_a_table_carries():
     assert list(result.columns).count("subject") == 1
 
 
-def test_distribute_at_deepest_key_still_raises():
-    """There is no escape hatch below the deepest key, and that guard is what
-    makes 'add a schema level' the honest answer rather than distribute."""
+def test_distribute_to_an_iterated_key_is_refused():
+    """Naming a key the run iterates is refused; there the key is already
+    the address, and adding a schema key is the honest answer."""
     set_schema(["subject", "session"])
-    with pytest.raises(ValueError, match="no lower level to distribute to"):
+    with pytest.raises(ValueError, match="is a key this run iterates"):
         for_each(
             lambda: pd.DataFrame({"val": [1.0, 2.0]}),
             inputs={},
-            distribute=True,
+            distribute="session",
             subject=[1],
             session=["01"],
         )
@@ -2063,7 +2063,7 @@ def test_distribute_target_is_reported_at_info(caplog):
         return np.array([10.0, 20.0])
 
     with caplog.at_level(logging.INFO):
-        for_each(fn, inputs={}, distribute=True, subject=[1])
+        for_each(fn, inputs={}, distribute="trial", subject=[1])
 
     assert "resolve_distribute_target" in caplog.text
     assert "trial" in caplog.text
@@ -2087,7 +2087,7 @@ def test_distribute_targets_the_unpopulated_key_below_the_deepest_iterated(caplo
         result = for_each(
             fn,
             inputs={},
-            distribute=True,
+            distribute="cycle",
             subject=["SS01"],
             session=["BL"],
             speed=["FV"],

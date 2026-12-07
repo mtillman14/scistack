@@ -79,8 +79,14 @@ def _invocations(db):
 
 
 class TestWhereThePiecesLand:
-    def test_true_takes_the_tree_child(self, db):
-        _run(distribute=True)
+    def test_true_is_refused_naming_the_choices(self, db):
+        """Since 2026-12-06 the target is always named: True depended on the
+        order the keys were declared in (plan-order-free-keys stage C)."""
+        with pytest.raises(ValueError, match=r'distribute="speed".*choices here: speed, trial'):
+            _run(distribute=True)
+
+    def test_naming_speed_files_at_speed(self, db):
+        _run(distribute="speed")
         df = NtTrial.load(as_df=True)
         assert sorted(df["speed"].astype(str)) == ["1", "2"]
         assert df["trial"].isna().all()
@@ -121,11 +127,11 @@ class TestIdentity:
         assert RunOptions(distribute="trial").to_config() == {"distribute": "trial"}
 
     def test_two_targets_are_two_invocations(self, db):
-        _run(distribute=True)
+        _run(distribute="speed")
         _run(distribute="trial")
         rows = _invocations(db)
         assert len(rows) == 2
-        assert sorted(str(r[2]) for r in rows) == ["None", "trial"]
+        assert sorted(str(r[2]) for r in rows) == ["speed", "trial"]
         assert all(r[1] for r in rows), "the BOOLEAN column stays true for both"
 
 

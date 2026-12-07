@@ -155,7 +155,7 @@ CALLS: "dict[str, tuple[Call, Call]]" = {
     "as_table": (BASE, replace(BASE, options={"subject": [], "as_table": ["x"]})),
     "distribute": (
         replace(BASE, fn=pieces),
-        replace(BASE, fn=pieces, options={"subject": [], "distribute": True}),
+        replace(BASE, fn=pieces, options={"subject": [], "distribute": "trial"}),
     ),
     "across_variants": (
         replace(BASE, inputs={"x": IdTrial, "k": 2}),
@@ -233,7 +233,7 @@ def _ids(tmp_path: Path, tag: str, call: Call) -> dict:
         config = ForEachConfig(
             call.fn,
             inputs,
-            distribute=bool(options.get("distribute", False)),
+            distribute=options.get("distribute", False),
             as_table=options.get("as_table"),
         )
         path_inputs = {p: v.name for p, v in inputs.items() if isinstance(v, PathInput)}

@@ -126,20 +126,20 @@ class TestDistributeUnchanged:
         def make_rows():
             return pd.DataFrame({"v": [10.0, 20.0, 30.0]})
 
-        for_each(make_rows, {}, [Signal], distribute=True, subject=["SS01"])
+        for_each(make_rows, {}, [Signal], distribute="session", subject=["SS01"])
 
         assert _n_records(db, "Signal") == 3
 
-    def test_distribute_at_deepest_key_raises(self, db):
+    def test_distribute_to_an_iterated_key_is_refused(self, db):
         def make_rows():
             return pd.DataFrame({"v": [1.0, 2.0]})
 
-        with pytest.raises(ValueError, match="no lower level to distribute to"):
+        with pytest.raises(ValueError, match="is a key this run iterates"):
             for_each(
                 make_rows,
                 {},
                 [Signal],
-                distribute=True,
+                distribute="session",
                 subject=["SS01"],
                 session=["01"],
             )
@@ -147,7 +147,7 @@ class TestDistributeUnchanged:
 
 class TestDistributeBelowCarriedKeys:
     """The CERNER CSV (scistack.log 2026-11-04): 34 rows for 33 subjects, schema
-    [subject, bout, date], `read_csv` with distribute=True."""
+    [subject, bout, date], `read_csv` with distribute="bout"."""
 
     @pytest.fixture
     def bout_db(self, tmp_path):
@@ -161,7 +161,7 @@ class TestDistributeBelowCarriedKeys:
                 {"subject": ["A", "B", "B"], "admit": ["d1", "d2", "d3"], "los": [1.0, 2.0, 3.0]}
             )
 
-        for_each(load, {}, [Signal], distribute=True, db=bout_db)
+        for_each(load, {}, [Signal], distribute="bout", db=bout_db)
 
         def row(**keys):
             rec = Signal.load(db=bout_db, **keys)
@@ -179,6 +179,6 @@ class TestDistributeBelowCarriedKeys:
         def load():
             return pd.DataFrame({"subject": ["A", "A"], "los": [1.0, 2.0]})
 
-        for_each(load, {}, [Signal], distribute=True, db=bout_db)
-        for_each(load, {}, [Signal], distribute=True, db=bout_db)
+        for_each(load, {}, [Signal], distribute="bout", db=bout_db)
+        for_each(load, {}, [Signal], distribute="bout", db=bout_db)
         assert len(Signal.load(db=bout_db, subject="A")) == 2

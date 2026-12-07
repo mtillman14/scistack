@@ -1,14 +1,19 @@
-"""Where ``distribute=True`` files a returned table's rows. The one owner.
+"""Where ``distribute="<key>"`` files a returned value's pieces. The one owner.
 
-The target is the first schema key below the iterated keys that the table does
-not carry as a column. Rows are numbered 1, 2, ... in table order, restarting
-within each group of carried key values. A table with no key columns is the
-plain case: numbered from 1 per combination, at the key below the iterated ones.
+The target is the key the caller names. It must not be iterated, and a returned
+table must not carry it as a column (its rows would already say where they go).
+Every other schema-key column the table carries, and that the run does not
+iterate, is part of each row's address, wherever it sits in the key order. Rows
+are numbered 1, 2, ... in table order, restarting within each group of carried
+key values. A table with no key columns (or a vector) is numbered from 1 per
+combination.
 
-The target never depends on whether duplicates exist. If it did, one new
-duplicate row in a CSV would move every record down a level on the next run.
-Both languages use these functions (``scifor.matlab_loop`` for MATLAB). The
-shared cases are in ``docs/claude/distribute-cases.json``.
+No tree and no key order: since 2026-12-06 ``distribute=True`` (the tree's "key
+below the iterated ones") is refused, so key order decides nothing about where
+data goes (``.claude/plan-order-free-keys.md`` stage C). The target never depends
+on whether duplicates exist. Both languages use these functions
+(``scifor.matlab_loop`` for MATLAB). The shared cases are in
+``docs/claude/distribute-cases.json``.
 """
 
 from __future__ import annotations
@@ -17,11 +22,10 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from .schema import tree_for
 
 
 class DistributeError(ValueError):
-    """``distribute=True`` cannot file this table. Deterministic across
+    """``distribute`` cannot file this table. Deterministic across
     combinations, so it stops the run instead of skipping each one."""
 
     scifor_fatal = True
@@ -35,9 +39,10 @@ class MissingSchemaKeyError(ValueError):
 
 
 def distribute_option(value: Any) -> "bool | str":
-    """THE spelling of the ``distribute`` option: ``False``, ``True`` (the key
-    below the iterated ones, by the schema tree) or a schema key NAME (the
-    target, stated). Every reader (scifor, the MATLAB bridge, scidb's
+    """THE spelling of the ``distribute`` option: ``False``, a schema key NAME
+    (the target), or ``True``. ``True`` is still READ (rows stored before
+    2026-12-06 say ``distribute=true`` and must still label and recompute);
+    ``for_each`` refuses it (``scifor.foreach._distribute_target``). Every reader (scifor, the MATLAB bridge, scidb's
     ``RunOptions``, the GUI) goes through here, so ``"trial"``, ``True`` and
     the text ``"true"`` mean one thing everywhere.
 
@@ -78,57 +83,30 @@ def distribute_target_choices(
 
 def resolve_target(
     schema_keys: Sequence[str],
-    start_key: str,
+    target: str,
     columns: Iterable[str],
     *,
+    iterated: Iterable[str] = (),
     output_name: str = "output",
 ) -> "tuple[str, list[str]]":
-    """``(target, carried)`` for one table.
+    """``(target, carried)`` for one returned table.
 
-    *start_key* is the key below the iterated ones (the run plan's
-    ``distribute_key``). *carried* are the table's key columns from there down
-    to the target; the rows' values in them are part of each row's address.
+    *carried* are the table's schema-key columns that the run does not
+    iterate, in dataset order; each row's values in them are part of its
+    address. The table must not carry *target* itself.
     """
     keys = list(schema_keys)
-    tree = tree_for(keys)
     present = {str(c) for c in columns}
-    if start_key not in keys:
-        raise ValueError(f"{start_key!r} is not a schema key (schema order: {keys}).")
-    # Walk DOWN the tree from start_key while the table carries the key. A
-    # linear schema walks the list; at a branch the table's own columns pick
-    # the child (exactly one of the children must be a column).
-    carried: list[str] = []
-    current = start_key
-    while current in present:
-        carried.append(current)
-        children = tree.children(current)
-        if not children:
-            raise DistributeError(
-                f"distribute=True but {output_name} carries {carried}, down to the "
-                f"deepest schema key. There is no lower level to distribute to. "
-                f"Schema order: {keys}. Turn distribute off: rows that carry their "
-                f"schema keys are filed by those columns without it."
-            )
-        if len(children) == 1:
-            current = children[0]
-            continue
-        carried_children = [c for c in children if c in present]
-        if len(carried_children) != 1:
-            raise DistributeError(
-                f"distribute=True but '{current}' has {len(children)} child keys "
-                f"{children} and {output_name} carries {carried_children or 'none'} of "
-                f"them, so the target is ambiguous. Add a column named for the child "
-                f"key the rows belong under, or turn distribute off."
-            )
-        current = carried_children[0]
-    target = current
-    below = [k for k in tree.descendants(target) if k in present]
-    if below:
+    if target not in keys:
+        raise ValueError(f"{target!r} is not a schema key (schema keys: {keys}).")
+    if target in present:
         raise DistributeError(
-            f"distribute=True but {output_name} carries {below} and not {target!r}, "
-            f"which is above them. Schema order: {keys}. Add a {target!r} column, or "
-            f"remove {below}, or turn distribute off."
+            f"distribute={target!r} but {output_name} carries a {target!r} column: its "
+            f"rows already say where they go. Turn distribute off (the column files "
+            f"them), or name a key the table does not carry."
         )
+    skip = set(iterated)
+    carried = [k for k in keys if k in present and k not in skip]
     return target, carried
 
 

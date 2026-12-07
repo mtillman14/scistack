@@ -203,7 +203,7 @@ classdef TestSciforForEachStructOutput < matlab.unittest.TestCase
 
             result = scifor.for_each( ...
                 @() {struct('a', 10), struct('a', 20), struct('a', 30)}, ...
-                struct(), distribute=true, subject=[1]);
+                struct(), distribute="trial", subject=[1]);
 
             tc.verifyTrue(isstruct(result.output));
             tc.verifyEqual(numel(result.output), 3);

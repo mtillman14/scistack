@@ -161,7 +161,7 @@ def build_two_run_option_sets(path):
     """
     db = _configure(path)
     for_each(_vp_rows, {}, [VpLoaded], subject=["01"], trial=TRIALS)
-    for_each(_vp_rows, {}, [VpLoaded], distribute=True, subject=["01"])
+    for_each(_vp_rows, {}, [VpLoaded], distribute="trial", subject=["01"])
     return db
 
 
@@ -630,7 +630,7 @@ class TestVariantsRunOptions:
 
         assert len(labels) == 2, f"expected two run-option sets, got {labels}"
         assert "distribute=false" in labels
-        assert "distribute=true" in labels
+        assert "distribute=trial" in labels
 
 
 class TestCli:

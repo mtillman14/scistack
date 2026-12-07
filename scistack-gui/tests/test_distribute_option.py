@@ -19,11 +19,11 @@ def test_set_distribute_keeps_the_nodes_other_settings(client, populated_db):
         json={"config": {"runOptions": {"on_error": "stop"}}},
     ).status_code == 200
 
-    r = client.put(f"/api/layout/{node}/distribute", json={"node_id": node, "value": True})
+    r = client.put(f"/api/layout/{node}/distribute", json={"node_id": node, "value": "bout"})
     assert r.status_code == 200, r.text
 
     options = pipeline_store.get_node_config(populated_db, node)["runOptions"]
-    assert options["distribute"] is True
+    assert options["distribute"] == "bout"
     assert options["on_error"] == "stop"
 
 
@@ -37,12 +37,19 @@ def test_the_popup_offers_numbering_only_when_a_lower_key_exists():
     lower = DuplicateLocationError("Demo", collision, ["subject", "bout"])
     assert lower.distribute_target == "bout"
     assert [s["action"] for s in lower.remedy["steps"]][-1] == "distribute_rows"
-    assert "distribute=True" in str(lower) and "'bout'" in str(lower)
+    assert "distribute='bout'" in str(lower)
 
     deepest = DuplicateLocationError("Demo", collision, ["subject"])
     assert deepest.distribute_target is None
     assert "distribute_rows" not in [s["action"] for s in deepest.remedy["steps"]]
-    assert "distribute=True" not in str(deepest)
+    assert "distribute=" not in str(deepest)
+
+
+def test_set_distribute_refuses_true(client, populated_db):
+    """distribute needs a key since 2026-12-06 (plan-order-free-keys stage C)."""
+    node = "fn__bandpass_filter__zz9dst"
+    r = client.put(f"/api/layout/{node}/distribute", json={"node_id": node, "value": True})
+    assert r.status_code >= 400, r.text
 
 
 def test_data_preview_is_served_as_json(client, populated_db):

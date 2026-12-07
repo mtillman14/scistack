@@ -742,7 +742,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -767,7 +767,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -790,7 +790,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -814,7 +814,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -839,7 +839,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1, 2],
             trial=[1],
         )
@@ -866,7 +866,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA, "smoothing": 0.5},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -888,7 +888,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -910,7 +910,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -936,7 +936,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="trial",
             subject=[1],
         )
 
@@ -946,20 +946,20 @@ class TestForEachDistribute:
             assert entry["metadata"]["subject"] == "1"
             assert "cycle" not in entry["metadata"]
 
-    def test_distribute_no_deeper_level(self):
-        """Should raise ValueError when iterating at deepest schema level."""
+    def test_distribute_to_an_iterated_key_is_refused(self):
+        """Naming a key the run iterates is refused (every key is iterated here)."""
         db = self._make_mock_db(["subject", "trial", "cycle"])
 
         def process(x):
             return [1, 2]
 
-        with pytest.raises(ValueError, match="deepest schema key"):
+        with pytest.raises(ValueError, match="is a key this run iterates"):
             for_each(
                 process,
                 inputs={"x": MockVariableA},
                 outputs=[MockOutput],
                 db=db,
-                distribute=True,
+                distribute="cycle",
                 subject=[1],
                 trial=[1],
                 cycle=[1, 2],
@@ -993,7 +993,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             dry_run=True,
             subject=[1],
             trial=[1],
@@ -1022,7 +1022,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             save=False,
             subject=[1],
             trial=[1],
@@ -1049,7 +1049,7 @@ class TestForEachDistribute:
                 inputs={"x": MockVariableA},
                 outputs=[MockOutput],
                 db=db,
-                distribute=True,
+                distribute="cycle",
                 subject=[1],
                 trial=[1],
             )
@@ -1072,7 +1072,7 @@ class TestForEachDistribute:
                 inputs={"x": MockVariableA, "cycle": 5},
                 outputs=[MockOutput],
                 db=db,
-                distribute=True,
+                distribute="cycle",
                 subject=[1],
                 trial=[1],
             )
@@ -1089,7 +1089,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="cycle",
             subject=[1],
             trial=[1],
         )
@@ -1111,7 +1111,7 @@ class TestForEachDistribute:
             inputs={"x": MockVariableA},
             outputs=[MockOutput],
             db=db,
-            distribute=True,
+            distribute="subject",
         )
 
         assert len(MockOutput.saved_data) == 2
