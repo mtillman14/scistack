@@ -200,7 +200,7 @@ def _declared_templates() -> "dict[str, list[str]]":
 
 
 def suggest_key_orders(db) -> dict:
-    from scidb.store.key_order_suggest import suggest_key_orders as suggest
+    from scidb import suggest_key_orders as suggest
 
     declared = _declared_templates()
     result = suggest(db, declared)
@@ -214,8 +214,8 @@ def suggest_key_orders(db) -> dict:
 def apply_key_order_suggestion(db, default: "list[str] | None", groups: list[dict]) -> dict:
     """``{ok, groups, default}``, or ``{ok: False, error}`` with scidb's
     refusal. A changed default closes the database; it is reopened here."""
-    from scidb.store.key_order_suggest import apply_key_order_suggestion as apply
-    from scidb.store.key_orders import KeyOrderRefused
+    from scidb import apply_key_order_suggestion as apply
+    from scidb import KeyOrderRefused
     from scidb.store.schema_keys_change import SchemaKeysChangeRefused
     from scistack_gui.runtime import db as runtime_db
 

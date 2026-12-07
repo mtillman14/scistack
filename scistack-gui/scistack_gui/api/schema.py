@@ -292,14 +292,14 @@ class KeyOrderDelete(BaseModel):
 def _get_key_orders(db) -> dict:
     """Every stored order (the default first) and the planning keys a
     per-group order may be scoped by."""
-    from scidb.store.key_orders import key_orders
+    from scidb import key_orders
     from scidb.store.key_roles import planning_keys
 
     return {"orders": key_orders(db), "planning_keys": planning_keys(db)}
 
 
 def _set_key_order(db, req: KeyOrderUpdate) -> dict:
-    from scidb.store.key_orders import set_key_order
+    from scidb import set_key_order
 
     logger.info("[schema] set_key_order %r scope=%r: %r", req.name, req.scope, req.keys)
     keys = set_key_order(req.name, req.keys, scope=req.scope, db=db)
@@ -307,7 +307,7 @@ def _set_key_order(db, req: KeyOrderUpdate) -> dict:
 
 
 def _delete_key_order(db, req: KeyOrderDelete) -> dict:
-    from scidb.store.key_orders import delete_key_order
+    from scidb import delete_key_order
 
     logger.info("[schema] delete_key_order %r", req.name)
     delete_key_order(req.name, db=db)
