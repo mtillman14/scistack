@@ -80,11 +80,36 @@ class SciDuck(DuckConnection):
         if self.read_only:
             self._validate_schema_columns()
             return
+        had_level = self._has_legacy_schema_level()
         tables.ensure_core(self, self.dataset_schema)
+        if had_level:
+            # ensure_core dropped _schema.schema_level (gone 2026-12-06); the
+            # variable views selected it, so they are re-created.
+            self._recreate_variable_views()
         # Always checked, empty or not: an empty _schema still has the columns
         # it was created with (a database whose keys were changed while empty
         # must not reopen silently under the old ones).
         self._validate_schema_columns()
+
+    def _has_legacy_schema_level(self) -> bool:
+        """A database made before 2026-12-06 still has ``_schema.schema_level``."""
+        return bool(
+            self.fetchall(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name = '_schema' AND column_name = 'schema_level'"
+            )
+        )
+
+    def _recreate_variable_views(self) -> None:
+        from scidb.store.db_save import variable_view_sql
+
+        if not self.table_exists("_registered_types"):
+            return
+        views = self.fetchall("SELECT type_name, table_name FROM _registered_types")
+        for view, table in views:
+            if self.table_exists(table):
+                self.execute(variable_view_sql(view, table, self.dataset_schema))
+        Log.info(f"[sciduck] schema_level dropped; {len(views)} variable view(s) re-created")
 
     # ------------------------------------------------------------------
     # Schema validation
@@ -125,13 +150,18 @@ class SciDuck(DuckConnection):
     # Schema entry management
     # ------------------------------------------------------------------
 
-    def get_or_create_schema_id(self, schema_level: str, key_values: dict) -> int:
-        """Look up or insert a row in _schema.  Return the schema_id."""
+    def get_or_create_schema_id(self, key_values: dict) -> int:
+        """Look up or insert a row in _schema. Return the schema_id.
+
+        A location is its key SET and values: the named keys equal *key_values*
+        and every other key column is NULL. No ``schema_level``: since
+        2026-12-06 nothing about a location depends on key order
+        (plan-order-free-keys.md, stage B)."""
         key_cols = [k for k in self.dataset_schema if k in key_values]
 
         # Build WHERE clause
         conditions = []
-        params = [schema_level]
+        params = []
         for col in key_cols:
             conditions.append(f'"{col}" = ?')
             params.append(schema_str(key_values[col]))
@@ -143,20 +173,22 @@ class SciDuck(DuckConnection):
 
         where = " AND ".join(conditions)
         rows = self.fetchall(
-            f"SELECT schema_id FROM _schema WHERE schema_level = ? AND {where}",
+            f"SELECT schema_id FROM _schema WHERE {where}",
             params,
         )
         if rows:
+            Log.debug(f"[sciduck] schema id for {sorted(key_cols)}: found {rows[0][0]}")
             return rows[0][0]
 
         # Insert new entry — use MAX+1 for consistency with batch path
         new_id = self.fetchall("SELECT COALESCE(MAX(schema_id), 0) + 1 FROM _schema")[
             0
         ][0]
-        col_names = ["schema_id", "schema_level"] + key_cols
+        col_names = ["schema_id"] + key_cols
         placeholders = ", ".join(["?"] * len(col_names))
         col_str = ", ".join(f'"{c}"' for c in col_names)
-        values = [new_id, schema_level] + [schema_str(key_values[c]) for c in key_cols]
+        values = [new_id] + [schema_str(key_values[c]) for c in key_cols]
+        Log.debug(f"[sciduck] schema id for {sorted(key_cols)}: new {new_id}")
         self.execute(
             f"INSERT INTO _schema ({col_str}) VALUES ({placeholders})", values
         )
@@ -164,50 +196,36 @@ class SciDuck(DuckConnection):
 
     def batch_get_or_create_schema_ids(
         self,
-        combos: dict,  # {(schema_level, key_tuple): key_values_dict}
+        combos: dict,  # {combo_key: key_values_dict}
     ) -> dict:
         """
-        Batch-resolve schema IDs for multiple (schema_level, key_values) combos.
+        Batch-resolve schema IDs for many locations. *combos* maps any
+        hashable key the caller uses to name a location to its key values;
+        the answer maps the same keys to schema ids. A location is its key
+        set and values (see :meth:`get_or_create_schema_id`).
 
-        Instead of N individual SELECT+INSERT round-trips, does:
-        1. One SELECT to fetch all existing schema entries
-        2. Batch INSERT for missing entries
-        3. One SELECT to get IDs for newly inserted entries
-
-        Args:
-            combos: dict mapping (schema_level, key_tuple) -> key_values dict
-
-        Returns:
-            dict mapping (schema_level, key_tuple) -> schema_id
+        One SELECT per key set for the existing rows, then one batch INSERT
+        for the missing ones.
         """
         if not combos:
             return {}
 
         result = {}
 
-        # Group combos by (schema_level, key set) for efficient querying
-        by_level_and_keys = {}
-        for (schema_level, key_tuple), key_values in combos.items():
-            group_key = (schema_level, frozenset(key_values.keys()))
-            by_level_and_keys.setdefault(group_key, []).append(
-                ((schema_level, key_tuple), key_values)
-            )
+        by_keys: dict = {}
+        for combo_key, key_values in combos.items():
+            by_keys.setdefault(frozenset(key_values.keys()), []).append((combo_key, key_values))
 
-        for (schema_level, key_set), entries in by_level_and_keys.items():
+        for key_set, entries in by_keys.items():
             key_cols = [k for k in self.dataset_schema if k in key_set]
             null_cols = [c for c in self.dataset_schema if c not in key_cols]
 
-            # Build a single query to find all existing matches at this level
-            # We fetch all rows for this schema_level and match in Python
             null_conditions = " AND ".join(f'"{col}" IS NULL' for col in null_cols)
-            where_clause = "schema_level = ?"
-            if null_conditions:
-                where_clause += f" AND {null_conditions}"
+            where_clause = f" WHERE {null_conditions}" if null_conditions else ""
 
             col_select = ", ".join(f'"{c}"' for c in key_cols)
             rows = self.fetchall(
-                f"SELECT schema_id, {col_select} FROM _schema WHERE {where_clause}",
-                [schema_level],
+                f"SELECT schema_id, {col_select} FROM _schema{where_clause}",
             )
 
             # Build lookup: tuple of col values -> schema_id
@@ -236,12 +254,12 @@ class SciDuck(DuckConnection):
                 )
                 first_id = max_row[0][0] + 1
 
-                col_names = ["schema_id", "schema_level"] + key_cols
+                col_names = ["schema_id"] + key_cols
 
                 insert_rows = []
                 for idx, (combo_key, key_values, _) in enumerate(missing):
                     new_id = first_id + idx
-                    row = [new_id, schema_level] + [
+                    row = [new_id] + [
                         schema_str(key_values[c]) for c in key_cols
                     ]
                     insert_rows.append(row)
@@ -256,7 +274,7 @@ class SciDuck(DuckConnection):
     # ------------------------------------------------------------------
 
     _LIST_VARIABLES_SQL = """
-            SELECT variable_name, schema_level, created_at, description
+            SELECT variable_name, created_at, description
             FROM _variables
             ORDER BY variable_name
         """

@@ -203,3 +203,24 @@ by default (user decision 2026-12-06): `cycle` is in no template like
 `{subject}/{trial}.ext` because one file holds many cycles, so it is finer than
 every templated key. Among themselves they keep the default order.
 Plus a "Suggest order from PathInputs" button in the Schema Keys dialog. After this plan, applying it costs no re-runs.
+
+## Status
+
+- **A (built, `3e3360e0`)**: `graph.level_term`. Tests: `test_iteration_level_identity.py::TestOrderFree`,
+  `test_reordering_the_keys_does_not_rerun_a_step`. One plotdb test updated for the
+  sorted label.
+- **B (built)**: locations by key set; `_schema.schema_level` and
+  `_variables.schema_level` dropped (an old database drops them on open and its
+  variable views are re-created). `scidb inspect` shows key sets
+  (`subject/session`). Expected Locations: a registered variable with no records
+  expects nothing (an unknown one still raises). Tests:
+  `test_sciduck.py::TestKeySetLookup`, `test_a_database_made_before_opens_and_loses_schema_level`.
+  Not done: a bundle exported before B still carries `schema_level` columns.
+- **C (in progress)**: MATLAB tests rewritten with keys; Python test call sites
+  rewritten from a recorded run of what `True` resolved to (scratch plugin, not
+  committed).
+- **D (in progress)**: `scidb/store/key_orders.py` written. Decisions: the stored
+  default order and tree win on open (a declaration with the same key set in
+  another order is accepted, INFO log); orders are not bundled yet (like
+  `_schema_key_parent`, which travels in the manifest); per-group orders are read
+  by the data view's row tree in this pass (Coverage/Inventory follow).

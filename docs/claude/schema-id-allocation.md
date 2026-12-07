@@ -9,7 +9,6 @@ Each unique combination of schema key values gets a row in the `_schema` table w
 ```sql
 CREATE TABLE _schema (
     schema_id INTEGER PRIMARY KEY,
-    schema_level VARCHAR NOT NULL,
     -- one VARCHAR column per schema key (e.g. subject, session, trial)
 )
 ```
@@ -22,7 +21,7 @@ Both paths use the same strategy — `SELECT COALESCE(MAX(schema_id), 0) + 1 FRO
 
 Called by `DatabaseManager.save()` → `_save_native_with_schema()` and `_save_custom_to_sciduck()`. Flow:
 
-1. SELECT existing row matching schema_level + key values + NULLs for missing keys
+1. SELECT existing row matching the key values + NULLs for every other key (the key SET; no `schema_level` since 2026-12-06)
 2. If found → return existing `schema_id` (no insert)
 3. If not found → `MAX(schema_id) + 1` → INSERT → return new ID
 
@@ -30,7 +29,7 @@ Called by `DatabaseManager.save()` → `_save_native_with_schema()` and `_save_c
 
 Called by `DatabaseManager.save_batch()`. Flow:
 
-1. SELECT all existing rows for the given schema_level
+1. SELECT all existing rows for each key set (the named keys non-NULL, the rest NULL)
 2. Match in Python against requested combos
 3. For missing combos: allocate a contiguous block starting at `MAX(schema_id) + 1`
 4. Batch INSERT via DataFrame

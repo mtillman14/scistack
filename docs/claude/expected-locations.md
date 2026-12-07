@@ -39,8 +39,8 @@ told apart without colour.
 ## The variable's keys
 
 The key set most of its locations use (ties: the deeper set). A variable
-with no records falls back to `_variables.schema_level`. Keys below that are
-never crossed. A record at another key set is `present_unexpected`
+with no records has no keys to expect (an error; `_variables.schema_level`,
+its old fallback, is gone since 2026-12-06). Keys below that are never crossed. A record at another key set is `present_unexpected`
 ("saved at subject, while this variable is saved at subject/session/trial")
 unless a mark accepts it.
 

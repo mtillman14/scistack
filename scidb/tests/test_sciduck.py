@@ -25,9 +25,9 @@ def duck():
 def register(duck: SciDuck, name: str) -> None:
     """A row in ``_variables``, as scidb's save writes one."""
     duck.execute(
-        "INSERT INTO _variables (variable_name, schema_level, dtype, description) "
-        "VALUES (?, ?, ?, '')",
-        [name, duck.dataset_schema[-1], json.dumps({"mode": "single_column"})],
+        "INSERT INTO _variables (variable_name, dtype, description) "
+        "VALUES (?, ?, '')",
+        [name, json.dumps({"mode": "single_column"})],
     )
 
 
@@ -196,7 +196,7 @@ def wide_duck():
 
 def _speed_combo(subject, speed):
     keys = {"subject": subject, "intervention": "RMT30", "speed": speed}
-    return ("speed", (subject, "RMT30", speed)), keys
+    return (subject, "RMT30", speed), keys
 
 
 class TestSchemaIds:
@@ -205,10 +205,7 @@ class TestSchemaIds:
     def test_schema_row_has_nulls_for_skipped_keys(self, wide_duck):
         """Skipped schema keys should be NULL in _schema table."""
         wide_duck.batch_get_or_create_schema_ids(dict([_speed_combo("S01", "SSV")]))
-        row = wide_duck.fetchdf(
-            "SELECT * FROM _schema WHERE schema_level = ?",
-            params=["speed"],
-        )
+        row = wide_duck.fetchdf("SELECT * FROM _schema WHERE speed IS NOT NULL")
         assert row["timepoint"].iloc[0] is None
         assert row["trial"].iloc[0] is None
         assert row["subject"].iloc[0] == "S01"
@@ -221,7 +218,7 @@ class TestSchemaIds:
         )
         assert len(set(ids.values())) == 2
         schema_rows = wide_duck.fetchdf(
-            "SELECT * FROM _schema WHERE schema_level = 'speed'"
+            "SELECT * FROM _schema WHERE speed IS NOT NULL"
         )
         assert set(schema_rows["speed"]) == {"SSV", "FV"}
 
@@ -236,10 +233,10 @@ class TestSchemaIds:
         second = wide_duck.batch_get_or_create_schema_ids(
             dict([_speed_combo("S01", "SSV"), _speed_combo("S02", "FV")])
         )
-        assert second[("speed", ("S01", "RMT30", "SSV"))] == first[
-            ("speed", ("S01", "RMT30", "SSV"))
+        assert second[("S01", "RMT30", "SSV")] == first[
+            ("S01", "RMT30", "SSV")
         ]
-        assert second[("speed", ("S02", "RMT30", "FV"))] not in first.values()
+        assert second[("S02", "RMT30", "FV")] not in first.values()
 
     def test_batch_then_single_schema_id_no_collision(self, wide_duck):
         """Regression: both paths allocate from MAX(schema_id)+1. The single
@@ -249,20 +246,20 @@ class TestSchemaIds:
             dict([_speed_combo("S01", "SSV"), _speed_combo("S01", "FV")])
         )
         _, new_keys = _speed_combo("S02", "FV")
-        new_id = wide_duck.get_or_create_schema_id("speed", new_keys)
+        new_id = wide_duck.get_or_create_schema_id(new_keys)
         assert new_id not in batch_ids.values()
         key, existing_keys = _speed_combo("S01", "SSV")
-        existing_id = wide_duck.get_or_create_schema_id("speed", existing_keys)
+        existing_id = wide_duck.get_or_create_schema_id(existing_keys)
         assert existing_id == batch_ids[key]
 
     def test_single_then_batch_schema_id_no_collision(self, wide_duck):
         key, keys = _speed_combo("S01", "SSV")
-        id1 = wide_duck.get_or_create_schema_id("speed", keys)
+        id1 = wide_duck.get_or_create_schema_id(keys)
         batch_ids = wide_duck.batch_get_or_create_schema_ids(
             dict([_speed_combo("S01", "SSV"), _speed_combo("S01", "FV")])
         )
         assert batch_ids[key] == id1
-        assert batch_ids[("speed", ("S01", "RMT30", "FV"))] != id1
+        assert batch_ids[("S01", "RMT30", "FV")] != id1
 
 
 def test_list_variables_if_open_returns_none_when_closed_without_error(
@@ -287,3 +284,57 @@ def test_list_variables_if_open_returns_none_when_closed_without_error(
     db.close()
 
 
+
+
+# ---------------------------------------------------------------------------
+# A location is its key SET (2026-12-06, plan-order-free-keys.md stage B)
+# ---------------------------------------------------------------------------
+
+
+class TestKeySetLookup:
+    def test_the_same_keys_in_another_order_name_one_location(self, wide_duck):
+        a = wide_duck.get_or_create_schema_id({"subject": "S01", "speed": "SSV"})
+        b = wide_duck.get_or_create_schema_id({"speed": "SSV", "subject": "S01"})
+        assert a == b
+        assert wide_duck.fetchall("SELECT COUNT(*) FROM _schema")[0][0] == 1
+
+    def test_a_different_key_set_is_a_different_location(self, wide_duck):
+        a = wide_duck.get_or_create_schema_id({"subject": "S01"})
+        b = wide_duck.get_or_create_schema_id({"subject": "S01", "speed": "SSV"})
+        assert a != b
+
+    def test_batch_and_single_agree(self, wide_duck):
+        one = wide_duck.get_or_create_schema_id({"subject": "S01", "speed": "SSV"})
+        got = wide_duck.batch_get_or_create_schema_ids(
+            {"x": {"speed": "SSV", "subject": "S01"}, "y": {"subject": "S02"}}
+        )
+        assert got["x"] == one
+        assert got["y"] != one
+
+    def test_no_schema_level_column(self, wide_duck):
+        cols = [r[0] for r in wide_duck.fetchall(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = '_schema'"
+        )]
+        assert "schema_level" not in cols
+
+
+def test_a_database_made_before_opens_and_loses_schema_level(tmp_path):
+    """A database whose _schema and _variables still carry schema_level opens:
+    the column is dropped and the variable views are re-created."""
+    import duckdb
+
+    path = tmp_path / "old.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute(
+        "CREATE TABLE _schema (schema_id INTEGER PRIMARY KEY, schema_level VARCHAR NOT NULL, "
+        '"subject" VARCHAR)'
+    )
+    con.execute("INSERT INTO _schema VALUES (1, 'subject', 'S01')")
+    con.close()
+    duck = SciDuck(path, ["subject"])
+    cols = [r[0] for r in duck.fetchall(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = '_schema'"
+    )]
+    assert cols == ["schema_id", "subject"]
+    assert duck.get_or_create_schema_id({"subject": "S01"}) == 1
+    duck.close()

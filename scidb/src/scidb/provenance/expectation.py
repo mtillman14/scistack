@@ -857,17 +857,12 @@ def _variable_keys(duck, name, schema_keys, locations, keyless, tree) -> tuple[l
         return list(best), rule
     if keyless:
         return [], f"{name} has {keyless} record(s), none at a schema location"
-    row = duck.fetchone("SELECT schema_level FROM _variables WHERE variable_name = ?", [name])
-    if row is None:
+    # No records: no key set to read, so nothing is expected. (The registered
+    # `schema_level` this used was "the deepest key in list order" and is gone
+    # since 2026-12-06.)
+    if duck.fetchone("SELECT 1 FROM _variables WHERE variable_name = ?", [name]) is None:
         raise ValueError(f"No variable named {name!r} (no records, not registered).")
-    level = row[0]
-    if level not in schema_keys:
-        raise ValueError(
-            f"{name} has no records and is registered at {level!r}, which is not a "
-            f"schema key ({schema_keys})."
-        )
-    keys = [k for k in schema_keys if k in set(tree.chain(level))]
-    return keys, f"{name} has no records yet; registered at {level}"
+    return [], f"{name} has no records yet, so nothing is expected"
 
 
 def _universe(db, keys, settings, order, max_combinations) -> list[tuple]:

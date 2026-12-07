@@ -95,7 +95,7 @@ class TestVariables:
         # other test modules' types may appear too — assert on ours only.
         assert by_name["InspRaw"].record_count == 3
         assert by_name["InspRaw"].variant_count == 0  # raw saves, no producing fn
-        assert by_name["InspRaw"].schema_level == "session"
+        assert by_name["InspRaw"].schema_level == "subject/session"  # its key set
         assert by_name["InspRaw"].last_saved is not None
         assert by_name["InspFiltered"].record_count == 4
         assert by_name["InspFiltered"].variant_count == 2  # low_hz = 20 | 30
@@ -112,7 +112,7 @@ class TestVariables:
         assert d.record_count == 4
         assert d.variant_count == 2
         assert d.data_columns  # data table exists with at least one column
-        assert d.records_by_level.get("session") == 4
+        assert d.records_by_level.get("subject/session") == 4  # by key set
 
     def test_detail_accepts_class(self, insp):
         assert insp.variable(InspFiltered).name == "InspFiltered"
@@ -137,7 +137,7 @@ class TestSchemaTree:
         # S01/1 holds: latest raw + superseded raw + 2 filtered variants.
         assert s01_sessions["1"].record_count == 4
         assert s01_sessions["1"].schema_id is not None
-        assert s01_sessions["1"].schema_level == "session"
+        assert s01_sessions["1"].schema_level == "subject/session"
 
     def test_json_round_trip(self, insp):
         tree = insp.schema_tree()

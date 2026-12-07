@@ -438,12 +438,11 @@ class TestVariableViews:
         assert df.iloc[0]["subject"] == "1"
         assert df.iloc[0]["trial"] == "1"
 
-    def test_view_includes_schema_level(self, db, scalar_class):
-        """View should include the schema_level from _schema."""
+    def test_view_has_no_schema_level(self, db, scalar_class):
+        """A location is its key set; ``schema_level`` is gone (2026-12-06)."""
         scalar_class.save(42, subject=1, trial=1)
         df = db._duck.fetchdf('SELECT * FROM "ScalarValue"')
-        assert "schema_level" in df.columns
-        assert df.iloc[0]["schema_level"] == "trial"
+        assert "schema_level" not in df.columns
 
     def test_view_includes_variable_value(self, db, scalar_class):
         """View should still include the actual data value."""
@@ -478,7 +477,6 @@ class TestVariableViews:
         scalar_class.save(99, subject=1)
         df = db._duck.fetchdf('SELECT * FROM "ScalarValue"')
         assert df.iloc[0]["subject"] == "1"
-        assert df.iloc[0]["schema_level"] == "subject"
         assert df.iloc[0]["trial"] is None or pd.isna(df.iloc[0]["trial"])
 
     def test_view_dataframe(self, db, dataframe_class):
@@ -489,7 +487,6 @@ class TestVariableViews:
         df = db._duck.fetchdf('SELECT * FROM "DataFrameValue"')
         assert len(df) == 2  # Two rows from the DataFrame
         assert "subject" in df.columns
-        assert "schema_level" in df.columns
         assert df.iloc[0]["subject"] == "1"
 
     def test_view_separate_per_variable_type(self, db, scalar_class, array_class):

@@ -72,7 +72,7 @@ is a first-class node rather than a flat edge table.
   `UPDATE _record SET excluded`. **Consequence:** because `_record` is
   `ON CONFLICT DO NOTHING`, re-saving an excluded record no longer un-excludes
   it; exclusion persists until explicitly re-included.
-- **`_schema`** — schema-key combinations → `schema_id` (+ `schema_level`).
+- **`_schema`** — schema-key combinations → `schema_id`. A location is its key set and values (no `schema_level` since 2026-12-06).
 - **`_variables`** — registered variable types + their `dtype` metadata.
 - **`<Type>_data`** — per-type data tables (the actual values).
 - **`<Type>` view** — joins data + `_schema` + `_record.excluded` (one row per

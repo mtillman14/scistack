@@ -320,14 +320,13 @@ class TestFilterFromOtherBranch:
 
 
 class TestExpectedLocationsOfEmptyVariable:
-    def test_an_empty_person_variable_expects_its_branch_not_a_list_prefix(self, seeded):
-        """Registered at ``person``. Today: keys = list prefix up to person =
-        all five, including category and item. Correct: brand, location,
-        person (the chain)."""
+    def test_an_empty_variable_expects_nothing(self, seeded):
+        """A variable with no records has no key set. The registered
+        ``schema_level`` this used to read ("the deepest key in list order")
+        is gone since 2026-12-06 (plan-order-free-keys.md, stage B)."""
         seeded._duck.execute(
-            "INSERT INTO _variables (variable_name, schema_level, dtype, description) "
-            "VALUES (?, ?, ?, ?)",
-            ["EmptyPersonVar", "person", "{}", ""],
+            "INSERT INTO _variables (variable_name, dtype, description) VALUES (?, ?, ?)",
+            ["EmptyPersonVar", "{}", ""],
         )
         result = ex.expectation(seeded, "EmptyPersonVar")
-        assert result.keys == ["brand", "location", "person"]
+        assert result.keys == [] and result.rows == []

@@ -40,22 +40,18 @@ def _inject_orphan(db, type_name, subject, distribute=None):
     This simulates a record that was logged (e.g. by a buggy prior for_each run)
     but whose data row was never written to {type_name}_data.
 
-    Uses a dummy subject ("9999") so that schema_level is always determinable —
-    the _schema table requires schema_level NOT NULL.  The exact schema values
-    don't matter; what matters is that the injected schema_id has no data row.
+    Uses a dummy subject ("9999"). The exact schema values don't matter; what
+    matters is that the injected schema_id has no data row.
     """
     duck = db._duck
 
-    # Build schema_level and key_values for the orphan.
     # Use a dummy subject that won't collide with real test data.
     if distribute is not None:
-        schema_level = "distribute"
         key_values = {"subject": "9999", "distribute": str(distribute)}
     else:
-        schema_level = "subject"
         key_values = {"subject": "9999"}
 
-    schema_id = duck.get_or_create_schema_id(schema_level, key_values)
+    schema_id = duck.get_or_create_schema_id(key_values)
 
     # Insert a phantom record (entity + save-event, no corresponding data row)
     import hashlib

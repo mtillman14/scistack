@@ -103,7 +103,7 @@ def test_a_used_key_cannot_change_and_nothing_changes(path):
         change_schema_keys(db, ["participant"], renames={"subject": "participant"})
     cols = [r[0] for r in db._duck.fetchall(
         "SELECT column_name FROM information_schema.columns WHERE table_name='_schema' ORDER BY ordinal_position")]
-    assert cols == ["schema_id", "schema_level", "subject"]
+    assert cols == ["schema_id", "subject"]
     db.close()
 
 

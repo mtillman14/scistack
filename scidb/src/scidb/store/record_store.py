@@ -72,7 +72,6 @@ class BatchRows:
     arrow_columns: "dict[str, list] | None" = None
     #: Custom serialization: (record_id, to_db frame) per record.
     custom_frames: list = field(default_factory=list)
-    effective_level: "str | None" = None
     hash_paths: str = ""
     n_new: int = 0
     writable: bool = False
@@ -311,10 +310,10 @@ class RecordStore:
             # Upsert _variables (one row per variable)
             t6d = time.perf_counter()
             self._duck.execute(
-                "INSERT INTO _variables (variable_name, schema_level, dtype, description) "
-                "VALUES (?, ?, ?, ?) "
+                "INSERT INTO _variables (variable_name, dtype, description) "
+                "VALUES (?, ?, ?) "
                 "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-                [type_name, rows.effective_level, json.dumps(rows.dtype_meta), ""],
+                [type_name, json.dumps(rows.dtype_meta), ""],
             )
             timings["variables_upsert"] = time.perf_counter() - t6d
             t6e = time.perf_counter()

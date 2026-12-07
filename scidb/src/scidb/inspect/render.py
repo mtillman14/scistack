@@ -231,7 +231,7 @@ def render_variables(variables: list[VariableSummary]) -> str:
     if not variables:
         return "(no variables registered)"
     return format_table(
-        ["variable", "level", "records", "variants", "last saved", "dtype"],
+        ["variable", "keys", "records", "variants", "last saved", "dtype"],
         [
             [
                 v.name,
@@ -251,7 +251,7 @@ def render_variables(variables: list[VariableSummary]) -> str:
 def render_variable_detail(v: VariableDetail) -> str:
     lines = [
         f"variable       {v.name}",
-        f"schema level   {v.schema_level or '-'}",
+        f"keys           {v.schema_level or '-'}",
         f"dtype          {v.dtype or '-'}",
         f"description    {v.description or '-'}",
         f"records        {v.record_count}"

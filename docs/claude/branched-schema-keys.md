@@ -93,9 +93,8 @@ truth, so:
   appended (`extend_schema_keys(db, paths)`) or inserted between used keys
   (`change_schema_keys`);
 - ANY key can be re-parented or moved. A move rebuilds every schema-keyed
-  table in the new column order and recomputes `schema_level` on `_schema`
-  and `_variables` (it is "the deepest named key in list order", and
-  `get_or_create_schema_id` looks rows up by it);
+  table in the new column order. Locations are looked up by key set, so
+  nothing else changes (`schema_level` is gone: plan-order-free-keys.md B);
 - a key no record and no run names can be renamed or deleted
   (`key_usage` says which); a used key cannot.
 

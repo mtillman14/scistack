@@ -759,12 +759,7 @@ def _save_generated(
             gen_inv_id = invocation_identity(item.metadata, item.edges)
             generated_id = f"generated:{gen_inv_id}"
             schema_keys = {k: v for k, v in item.metadata.items() if k in plan.schema_keys}
-            schema_level = db._infer_schema_level(schema_keys)
-            schema_id = (
-                db._duck.get_or_create_schema_id(schema_level, schema_keys)
-                if schema_level is not None and schema_keys
-                else 0
-            )
+            schema_id = db._duck.get_or_create_schema_id(schema_keys) if schema_keys else 0
             ts = datetime.now().isoformat()
             # The generated record's producing invocation (written by
             # record_run) carries the function identity, so the graph-based

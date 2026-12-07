@@ -255,11 +255,13 @@ SCHEMA = _core(
     lambda keys: f"""
     CREATE TABLE IF NOT EXISTS _schema (
         schema_id INTEGER PRIMARY KEY,
-        schema_level VARCHAR NOT NULL,
         {_schema_columns(keys)}
     )
     """,
     "CREATE SEQUENCE IF NOT EXISTS _schema_id_seq START 1",
+    # schema_level ("the deepest named key in list order") is gone since
+    # 2026-12-06: a location is its key SET (plan-order-free-keys.md, stage B).
+    "ALTER TABLE _schema DROP COLUMN IF EXISTS schema_level",
     # Cleared (user decision 2026-11-17): a clear removes the data ADDRESSES
     # too, not only the values. Expected locations, for_each(key=[]) levels
     # and the location picker all read their key values from here, so a kept
@@ -274,12 +276,12 @@ _core(
     """
     CREATE TABLE IF NOT EXISTS _variables (
         variable_name VARCHAR PRIMARY KEY,
-        schema_level VARCHAR NOT NULL,
         dtype VARCHAR,
         created_at TIMESTAMP DEFAULT current_timestamp,
         description VARCHAR DEFAULT ''
     )
     """,
+    "ALTER TABLE _variables DROP COLUMN IF EXISTS schema_level",
     bundle=BUNDLE_DATA, kept="variable registrations and dtype metadata",
 )
 

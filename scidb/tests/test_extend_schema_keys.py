@@ -61,7 +61,7 @@ def _snapshot(db):
     """Everything an extend must leave exactly as it was."""
     duck = db._duck
     schema = duck.fetchall(
-        "SELECT schema_id, schema_level, brand, category, item FROM _schema ORDER BY schema_id"
+        "SELECT schema_id, brand, category, item FROM _schema ORDER BY schema_id"
     )
     records = duck.fetchall("SELECT record_id, type, schema_id FROM _record ORDER BY record_id")
     invocations = duck.fetchall("SELECT invocation_id FROM _invocation ORDER BY invocation_id")
@@ -178,7 +178,7 @@ def test_a_used_key_cannot_be_renamed(seeded):
 def _ids_and_frame(db):
     """The snapshot without ``schema_level``, which a MOVE recomputes."""
     schema, records, invocations, frame = _snapshot(db)
-    by_id = [(sid, b, c, i) for sid, _level, b, c, i in schema]
+    by_id = list(schema)
     return by_id, records, invocations, frame
 
 
@@ -224,8 +224,6 @@ def test_used_keys_can_be_reordered(seeded):
     db = _open(path, swapped)
     assert db.dataset_schema_keys == ["brand", "item", "category"]
     assert _ids_and_frame(db) == before
-    levels = {r[0] for r in db._duck.fetchall("SELECT DISTINCT schema_level FROM _schema")}
-    assert levels == {"category"}, "the deepest named key in the NEW order"
     n = db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0]
     ExtPrice.save(13.0, brand="B2", category="c2", item="i2")
     assert db._duck.fetchone("SELECT COUNT(*) FROM _schema")[0] == n, "no second row for a location"

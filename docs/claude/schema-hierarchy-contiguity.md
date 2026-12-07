@@ -8,7 +8,7 @@ exists. For branches see `branched-schema-keys.md`.*
 `dataset_schema_keys` is an ordered list of key names, e.g.
 `["subject", "intervention", "timepoint", "speed", "trial", "cycle"]`. The
 `_schema` table has one VARCHAR column per key (in that order, after `schema_id`
-and `schema_level`). The list owns key ORDER; parents (which key sits under
+and, in a database made before 2026-12-06, `schema_level`, dropped on open). The list owns key ORDER; parents (which key sits under
 which) are `branched-schema-keys.md`'s `SchemaTree`, and a plain list is the
 one-branch tree where each key sits under the previous one.
 
@@ -21,7 +21,6 @@ returned table. There is no contiguity requirement:
 db.save("cohens_d", 0.85, subject="S01", intervention="RMT30", speed="SSV")
 ```
 
-- `schema_level` is the deepest named key in the list,
 - the `_schema` row has `timepoint`, `trial` and `cycle` NULL,
 - a NULL means "this record does not name this key", not "unknown".
 
@@ -33,10 +32,14 @@ record at `brand/location/person` with `category` and `item` NULL.
 
 - `SciDuck.get_or_create_schema_id` (`scidb/store/sciduck.py`) derives the key
   columns from the keys the caller gave and requires NULL in every other schema
-  column, so different key sets are different `_schema` rows even at the same
-  `schema_level`.
-- `batch_get_or_create_schema_ids` groups by `(schema_level, frozenset(keys))`
-  for the same reason.
+  column, so a location is its key SET and values: the same keys in any order
+  name one row, different key sets are different rows. There is no
+  `schema_level` column since 2026-12-06 (it was "the deepest named key in list
+  order", the last thing that made key order mean something;
+  `.claude/plan-order-free-keys.md` stage B).
+- `batch_get_or_create_schema_ids` groups by `frozenset(keys)` for the same
+  reason; its combo keys are the caller's own (`_schema_combo_key`: the sorted
+  `(key, value)` pairs).
 - `load` selects every schema column and filters on whichever keys were given.
 - Variable views select every schema column.
 

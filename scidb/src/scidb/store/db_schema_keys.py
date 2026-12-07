@@ -131,24 +131,6 @@ class SchemaKeysMixin:
                 version[key] = value
         return {"schema": schema, "version": version}
 
-    def _infer_schema_level(self: "DatabaseManager", schema_keys: dict) -> str | None:
-        """
-        Infer the schema level from provided keys.
-
-        Walks dataset_schema_keys top-down. Returns the deepest provided key.
-        Keys need not be contiguous — any subset of schema keys is valid.
-
-        Returns None if no schema keys are provided.
-        """
-        if not schema_keys:
-            return None
-
-        level = None
-        for key in self.dataset_schema_keys:
-            if key in schema_keys:
-                level = key
-        return level
-
     @property
     def dataset_schema_key_order(self: "DatabaseManager") -> dict[str, list[str]]:
         """``{schema key: [levels]}`` from the project's ``[schema_keys]``, LIVE.

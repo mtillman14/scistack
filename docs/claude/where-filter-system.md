@@ -113,7 +113,7 @@ has data for. Ensure the filter variable covers all target locations.
 ```
 
 ### Level detection
-Level is inferred by inspecting `_schema` rows for each variable's schema_ids. The deepest non-null column in `dataset_schema_keys` order is the variable's level. This is the same logic used by `_infer_schema_level()` in `DatabaseManager`.
+A variable's level is its key SET: the keys with a non-NULL value in its `_schema` rows (`filters.schema_id_key_set`, since 2026-12-06; before, the deepest key in list order plus its ancestors).
 
 ## SchemaKey Filters
 

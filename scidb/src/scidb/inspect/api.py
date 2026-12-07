@@ -439,25 +439,49 @@ class Inspector:
             ),
         )
 
+    def _key_set_sql(self, alias: str) -> str:
+        """SQL naming a location's key SET (the keys it names, in dataset order,
+        joined by "/"). Replaces the stored ``schema_level`` (gone 2026-12-06)."""
+        keys = list(self._db.dataset_schema_keys)
+        parts = ", ".join(
+            f"CASE WHEN {alias}.\"{k}\" IS NOT NULL THEN '{k}' END" for k in keys
+        )
+        return f"concat_ws('/', {parts})" if keys else "''"
+
+    def _key_sets_by_variable(self) -> dict:
+        """``{variable: "subject/trial"}``: the keys its records name."""
+        if not (self._duck.table_exists("_record") and self._duck.table_exists("_schema")):
+            return {}
+        keys = list(self._db.dataset_schema_keys)
+        if not keys:
+            return {}
+        flags = ", ".join(f"MAX(CASE WHEN s.\"{k}\" IS NOT NULL THEN 1 ELSE 0 END)" for k in keys)
+        rows = self._duck.fetchall(
+            f"SELECT r.type, {flags} FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "  # noqa: S608
+            "GROUP BY r.type"
+        )
+        return {t: "/".join(k for k, f in zip(keys, fl) if f) or None for t, *fl in rows}
+
     @_timed
     def variables(self) -> list[VariableSummary]:
         rows = self._duck.fetchall(
-            "SELECT v.variable_name, v.schema_level, v.dtype, v.description, "
+            "SELECT v.variable_name, v.dtype, v.description, "
             "COUNT(DISTINCT CASE WHEN NOT COALESCE(r.excluded, FALSE) "
             "                    THEN r.record_id END) AS record_count, "
             "COUNT(DISTINCT CASE WHEN COALESCE(r.excluded, FALSE) "
             "                    THEN r.record_id END) AS excluded_count "
             "FROM _variables v "
             "LEFT JOIN _record r ON r.type = v.variable_name "
-            "GROUP BY v.variable_name, v.schema_level, v.dtype, v.description "
+            "GROUP BY v.variable_name, v.dtype, v.description "
             "ORDER BY v.variable_name"
         )
         variant_counts = self._variant_counts()
         last_saved = self.last_saved_by_variable()
+        key_sets = self._key_sets_by_variable()
         return [
             VariableSummary(
                 name=name,
-                schema_level=level,
+                schema_level=key_sets.get(name),
                 dtype=dtype,
                 description=desc or "",
                 record_count=int(n),
@@ -465,7 +489,7 @@ class Inspector:
                 variant_count=variant_counts.get(name, 0),
                 last_saved=last_saved.get(name),
             )
-            for name, level, dtype, desc, n, n_ex in rows
+            for name, dtype, desc, n, n_ex in rows
         ]
 
     @_timed
@@ -521,11 +545,12 @@ class Inspector:
         zone_cols = stored_tz_companions({r[0]: r[1] for r in col_rows})
         col_rows = [r for r in col_rows if r[0] not in zone_cols]
 
+        key_set = self._key_set_sql("s")
         level_rows = self._duck.fetchall(
-            "SELECT s.schema_level, COUNT(DISTINCT r.record_id) "
+            f"SELECT {key_set}, COUNT(DISTINCT r.record_id) "  # noqa: S608 - the dataset's own keys
             "FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
             "WHERE r.type = ? AND NOT COALESCE(r.excluded, FALSE) "
-            "GROUP BY s.schema_level",
+            f"GROUP BY {key_set}",
             [name],
         )
 
@@ -582,7 +607,7 @@ class Inspector:
 
         key_cols = ", ".join(f'"{k}"' for k in keys)
         rows = self._duck.fetchall(
-            f"SELECT schema_id, schema_level, {key_cols} FROM _schema"
+            f"SELECT schema_id, {key_cols} FROM _schema"
         )
         counts = {}
         if self._duck.table_exists("_record"):
@@ -614,7 +639,7 @@ class Inspector:
                 node_at(path[:-1]).children.append(node)
             return node
 
-        for schema_id, schema_level, *values in rows:
+        for schema_id, *values in rows:
             path = tuple(
                 (k, str(v)) for k, v in zip(keys, values, strict=False) if v is not None
             )
@@ -622,7 +647,7 @@ class Inspector:
                 continue
             node = node_at(path)
             node.schema_id = int(schema_id)
-            node.schema_level = schema_level
+            node.schema_level = "/".join(k for k, _v in path)  # its key set
             node.record_count = int(counts.get(schema_id, 0))
 
         def sort_rec(children: list[SchemaNode]):

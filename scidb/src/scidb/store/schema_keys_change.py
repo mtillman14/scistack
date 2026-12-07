@@ -48,7 +48,7 @@ class SchemaKeysChange:
     #: Keys added by this change (anywhere in the order).
     added_keys: list[str] = field(default_factory=list)
     #: The key ORDER changed in a dataset that holds data: the keyed tables
-    #: were rebuilt and schema levels recomputed.
+    #: were rebuilt in the new column order.
     reordered: bool = False
     #: History rows removed with a deleted key, ``{table: rows}``.
     leftovers_removed: dict[str, int] = field(default_factory=dict)
@@ -419,9 +419,9 @@ def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None
 #   kept their parent and position, because under the old ancestor-padded
 #   key sets a move made records "skip a level").
 #
-# A move rebuilds each schema-keyed table in the new column order and
-# recomputes ``schema_level`` (the deepest named key IN LIST ORDER), which
-# ``get_or_create_schema_id`` looks rows up by. The one usage check is
+# A move rebuilds each schema-keyed table in the new column order (the column
+# order is the stored key order). Locations are looked up by key SET, so
+# nothing else changes. The one usage check is
 # ``scidb.store.emptiness.key_usage``; an empty dataset is the case where every
 # key is unused, and takes the rebuild in :func:`change_schema_keys`.
 
@@ -530,7 +530,6 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
         for decl in table_registry.schema_keyed_tables():
             if duck.table_exists(decl.name):
                 _rebuild_in_key_order(duck, decl, new_keys)
-        _recompute_schema_levels(duck, new_keys)
     result.reordered = reordered
 
     for view, table in views:
@@ -564,37 +563,6 @@ def _rebuild_in_key_order(duck, decl, new_keys: list) -> None:
         f"{len(rows)} row(s) ({(time.perf_counter() - t0) * 1000:.0f} ms)"
     )
 
-
-def _recompute_schema_levels(duck, new_keys: list) -> None:
-    """``schema_level`` is the deepest named key IN LIST ORDER
-    (``_infer_schema_level``), stored on ``_schema`` rows and ``_variables``.
-    After a move it is recomputed, or a save would compute a different level
-    for an existing location and ``get_or_create_schema_id`` would make a
-    second row for it."""
-    if duck.table_exists("_schema"):
-        case = " ".join(
-            f"WHEN {_qi(k)} IS NOT NULL THEN '{k}'" for k in reversed(new_keys)
-        )
-        duck.execute(f"UPDATE _schema SET schema_level = CASE {case} ELSE schema_level END")
-    if duck.table_exists("_variables") and duck.table_exists("_record") and duck.table_exists("_schema"):
-        named = ", ".join(
-            f"MAX(CASE WHEN s.{_qi(k)} IS NOT NULL THEN 1 ELSE 0 END)" for k in new_keys
-        )
-        rows = duck.fetchall(
-            f"SELECT r.type, {named} FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "  # noqa: S608
-            "GROUP BY r.type"
-        )
-        changed = 0
-        for type_name, *flags in rows:
-            level = next((k for k, f in zip(reversed(new_keys), reversed(flags)) if f), None)
-            if level is None:
-                continue
-            duck.execute(
-                "UPDATE _variables SET schema_level = ? WHERE variable_name = ? AND schema_level <> ?",
-                [level, type_name, level],
-            )
-            changed += 1
-        Log.info(f"[schema_keys_change] schema levels recomputed for the key order {new_keys} ({changed} variable(s) checked)")
 
 
 def extend_schema_keys(db: "DatabaseManager", paths, *, reason: str = "") -> SchemaKeysChange:

@@ -167,10 +167,6 @@ class BatchSaveMixin:
 
         all_nested = self._resolve_batch_schema_ids(rows, data_items)
         self._compute_batch_rows(rows, data_items, all_nested)
-        rows.effective_level = (
-            self._infer_schema_level(all_nested[0].get("schema", {}))
-            or self.dataset_schema_keys[-1]
-        )
         rows.writable = True
         return rows
 
@@ -366,17 +362,13 @@ class BatchSaveMixin:
         return all_nested
 
     def _schema_combo_key(self: "DatabaseManager", schema_keys: dict) -> "tuple | None":
-        """``(schema level, key values)`` naming one schema location, or None
-        for a record at no schema level (schema id 0)."""
-        schema_level = self._infer_schema_level(schema_keys)
-        if schema_level is None or not schema_keys:
+        """The key set and values naming one schema location, or None for a
+        record at no location (schema id 0). Order-free: a location is its
+        key SET (plan-order-free-keys.md, stage B)."""
+        named = {k: v for k, v in schema_keys.items() if k in self.dataset_schema_keys}
+        if not named:
             return None
-        key_tuple = tuple(
-            schema_str(schema_keys.get(k, ""))
-            for k in self.dataset_schema_keys
-            if k in schema_keys
-        )
-        return (schema_level, key_tuple)
+        return tuple(sorted((k, schema_str(v)) for k, v in named.items()))
 
     def _compute_batch_rows(self: "DatabaseManager", rows: "BatchRows", data_items: list, all_nested: list) -> None:
         """Per-record content hash, record id, storage row and ``_record``

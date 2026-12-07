@@ -196,7 +196,6 @@ class SaveMixin:
         table_name: str,
         variable_class: type[BaseVariable],
         df: pd.DataFrame,
-        schema_level: str | None,
         schema_keys: dict,
         content_hash: str,
         dict_of_arrays: bool = False,
@@ -215,8 +214,8 @@ class SaveMixin:
         # New schema rows can change a key's numeric/string answer.
         self._forget_schema_key_kinds()
         schema_id = (
-            self._duck.get_or_create_schema_id(schema_level, schema_keys)
-            if schema_level is not None and schema_keys
+            self._duck.get_or_create_schema_id(schema_keys)
+            if schema_keys
             else 0
         )
 
@@ -224,7 +223,6 @@ class SaveMixin:
         self.record_store.insert_columnar_frames(table_name, [(record_id, df)])
 
         # Upsert into _variables (one row per variable)
-        effective_level = schema_level or self.dataset_schema_keys[-1]
         if dict_of_arrays:
             dtype_json = json.dumps(
                 {
@@ -243,10 +241,10 @@ class SaveMixin:
         else:
             dtype_json = json.dumps({"custom": True})
         self._duck.execute(
-            "INSERT INTO _variables (variable_name, schema_level, dtype, description) "
-            "VALUES (?, ?, ?, ?) "
+            "INSERT INTO _variables (variable_name, dtype, description) "
+            "VALUES (?, ?, ?) "
             "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-            [variable_class.__name__, effective_level, dtype_json, ""],
+            [variable_class.__name__, dtype_json, ""],
         )
 
         return schema_id
@@ -521,7 +519,6 @@ class SaveMixin:
         variable_class: type[BaseVariable],
         data: Any,
         content_hash: str,
-        schema_level: str | None = None,
         schema_keys: dict | None = None,
     ) -> int:
         """
@@ -535,10 +532,10 @@ class SaveMixin:
 
         Returns schema_id.
         """
-        if schema_level is not None and schema_keys:
+        if schema_keys:
             self._forget_schema_key_kinds()
             schema_id = self._duck.get_or_create_schema_id(
-                schema_level, {k: schema_str(v) for k, v in schema_keys.items()}
+                {k: schema_str(v) for k, v in schema_keys.items()}
             )
         else:
             schema_id = 0
@@ -608,12 +605,11 @@ class SaveMixin:
             )
 
         # Upsert into _variables (one row per variable)
-        effective_level = schema_level or self.dataset_schema_keys[-1]
         self._duck.execute(
-            "INSERT INTO _variables (variable_name, schema_level, dtype, description) "
-            "VALUES (?, ?, ?, ?) "
+            "INSERT INTO _variables (variable_name, dtype, description) "
+            "VALUES (?, ?, ?) "
             "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-            [variable_class.__name__, effective_level, json.dumps(dtype_meta), ""],
+            [variable_class.__name__, json.dumps(dtype_meta), ""],
         )
 
         return schema_id
@@ -849,7 +845,6 @@ class SaveMixin:
             with self._duck.transaction("save"):
                 schema_keys = nested_metadata.get("schema", {})
                 version_keys = nested_metadata.get("version", {})
-                schema_level = self._infer_schema_level(schema_keys)
                 created_at = datetime.now().isoformat()
 
                 if is_custom:
@@ -870,7 +865,6 @@ class SaveMixin:
                         table_name,
                         type(variable),
                         df,
-                        schema_level,
                         schema_keys,
                         content_hash,
                     )
@@ -884,7 +878,6 @@ class SaveMixin:
                         type(variable),
                         variable.data,
                         content_hash,
-                        schema_level=schema_level,
                         schema_keys=schema_keys,
                     )
 
@@ -932,7 +925,7 @@ def variable_view_sql(view_name: str, table_name: str, schema_keys) -> str:
             CREATE OR REPLACE VIEW "{view_name}" AS
             SELECT
                 t.*,
-                s.schema_level, {schema_cols},
+                {schema_cols},
                 r.excluded
             FROM "{table_name}" t
             LEFT JOIN _record r ON t.record_id = r.record_id

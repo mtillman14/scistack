@@ -154,9 +154,7 @@ def _inject(
 
 
 def _schema_id(db, subject="1", session="A"):
-    return db._duck.get_or_create_schema_id(
-        "session", {"subject": subject, "session": session}
-    )
+    return db._duck.get_or_create_schema_id({"subject": subject, "session": session})
 
 
 # ---------------------------------------------------------------------------
