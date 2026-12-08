@@ -203,6 +203,8 @@ Rules:
 - [Variable Groups](variable-groups.md) — `variable-groups.md`
 - [`where=` Filter System](where-filter-system.md) — `where-filter-system.md`
 
+- [Quack server-mode spike (blocked; probe script)](quack-spike.md) — `quack-spike.md`
+
 ## Archive
 
 Superseded notes: [archive/](archive/). Superseded plans: `.claude/archive/`.
