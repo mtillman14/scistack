@@ -122,10 +122,11 @@ class TestRows:
 class TestRecording:
     def test_pk_table_row_update_and_insert(self, populated_db):
         duck = populated_db._duck
-        duck.execute("INSERT INTO _node_config VALUES ('n1', '{\"a\": 1}')")
+        # _node_config is append-only (WP A3): written through its one writer.
+        ps.write_config_blob(populated_db, "n1", {"a": 1})
         with history.recording("t1", label="x", method="m"):
-            duck.execute("UPDATE _node_config SET config = '{\"a\": 2}' WHERE node_id = 'n1'")
-            duck.execute("INSERT INTO _node_config VALUES ('n2', '{}')")
+            ps.write_config_blob(populated_db, "n1", {"a": 2})
+            ps.write_config_blob(populated_db, "n2", {})
 
         assert history.undo("t1")["status"] == "ok"
         rows = dict(duck.fetchall("SELECT node_id, config FROM _node_config"))
@@ -157,16 +158,16 @@ class TestRecording:
     def test_a_raising_block_records_nothing(self, populated_db):
         with pytest.raises(RuntimeError):
             with history.recording("t4", label="x", method="m"):
-                populated_db._duck.execute("INSERT INTO _node_config VALUES ('n9', '{}')")
+                ps.write_config_blob(populated_db, "n9", {})
                 raise RuntimeError("boom")
         assert history.get_record("t4") is None
 
     def test_same_id_merges_earliest_before_latest_after(self, populated_db):
         duck = populated_db._duck
         with history.recording("t5", label="x", method="m"):
-            duck.execute("INSERT INTO _node_config VALUES ('m', '1')")
+            ps.write_config_blob(populated_db, "m", 1)
         with history.recording("t5", label="x", method="m"):
-            duck.execute("UPDATE _node_config SET config = '2' WHERE node_id = 'm'")
+            ps.write_config_blob(populated_db, "m", 2)
         record = history.get_record("t5")
         assert record.rows["_node_config"][("m",)] == (None, ("m", "2"))
         assert history.undo("t5")["status"] == "ok"
@@ -488,7 +489,7 @@ def test_record_json_round_trip_keeps_types():
 class TestRecentChanges:
     def _edit(self, db, cid, surface="page"):
         with history.recording(cid, label=f"L{cid}", method="m", surface=surface):
-            db._duck.execute(f"INSERT INTO _node_config VALUES ('{cid}', '{{}}')")
+            ps.write_config_blob(db, cid, {})
 
     def test_applied_steps_come_back_in_order_and_undone_ones_as_redo(self, populated_db):
         for cid in ("r1", "r2", "r3"):

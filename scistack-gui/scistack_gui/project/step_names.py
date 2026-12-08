@@ -80,11 +80,9 @@ def set_step_name(db, node_id: str, step: "str | None") -> None:
         blob[STEP_KEY] = check_step(step)
     else:
         blob.pop(STEP_KEY, None)
-    _duck(db).execute(
-        "INSERT INTO _node_config (node_id, config) VALUES (?, ?) "
-        "ON CONFLICT (node_id) DO UPDATE SET config = excluded.config",
-        [bare, json.dumps(blob)],
-    )
+    # _node_config is append-only (plan-duckdb-owned-state A3); its one
+    # writer is pipeline_store.
+    pipeline_store.write_config_blob(db, bare, blob)
     logger.info("[step_names] %s is step %r", bare, blob.get(STEP_KEY))
 
 

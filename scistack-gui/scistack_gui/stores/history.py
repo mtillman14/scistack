@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sciduckdb import append_log
+
 from scidb.store import tables
 from scidb.store.tables import TableDecl
 
@@ -610,10 +612,20 @@ def _duck():
     return get_db()._duck
 
 
+def _log_of(table: str):
+    """The ``LogTable`` of an append-only declared *table*, else None."""
+    decl = next((d for d in tables.declared() if d.name == table), None)
+    return decl.log if decl is not None else None
+
+
 def _pk_columns(duck, table: str, columns: tuple[str, ...]) -> tuple[str, ...]:
     """The table's primary key as DuckDB reports it; all columns when it has
     none (the row itself is then its identity)."""
     if table not in _pk_cache:
+        log = _log_of(table)
+        if log is not None:  # an append-only table's view: its declared keys
+            _pk_cache[table] = log.keys
+            return log.keys or columns
         rows = duck.fetchall(
             "SELECT constraint_column_names FROM duckdb_constraints() "
             "WHERE table_name = ? AND constraint_type = 'PRIMARY KEY'",
@@ -634,7 +646,8 @@ def _snapshot(duck, tables: "tuple[str, ...] | None" = None) -> dict[str, _Table
     existing = {
         r[0]
         for r in duck.fetchall(
-            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
+            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main' "
+            "UNION ALL SELECT view_name FROM duckdb_views() WHERE schema_name = 'main'"
         )
     }
     out: dict[str, _TableSnap] = {}
@@ -1019,8 +1032,17 @@ def _write_rows(rec: ChangeRecord, direction: str) -> None:
                 col_sql = ", ".join(f'"{c}"' for c in cols)
                 marks = ", ".join("?" for _ in cols)
                 where = " AND ".join(f'"{c}" IS NOT DISTINCT FROM ?' for c in key_cols)
+                log = _log_of(table)
                 for key, pair in diff.items():
                     target = _side(pair, direction, target=True)
+                    if log is not None:
+                        # Append-only table (plan-duckdb-owned-state A3): write
+                        # through its log. A10 replaces this bridge.
+                        if target is None:
+                            append_log.remove(duck, log, [dict(zip(key_cols, key))])
+                        else:
+                            append_log.append(duck, log, [dict(zip(cols, target))])
+                        continue
                     if target is None:
                         duck.execute(f'DELETE FROM "{table}" WHERE {where}', list(key))
                         continue

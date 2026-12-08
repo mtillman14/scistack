@@ -153,6 +153,13 @@ def dump(
                 entry.update({"log": True, "view": view, "view_ddl": _view_ddl(duck, view)})
             spec["tables"][name] = entry
     for name in views or []:
+        if _resolve(duck, name) not in (None, name):
+            # A view over an append-only log travels WITH its log (the log
+            # entry's ``view_ddl``), never on its own: in a section that does
+            # not carry the log (e.g. the data section's "every view" list
+            # meeting a GUI log), loading it would name a missing table.
+            Log.debug(f"[table_copy] dump: view {name} travels with its log, not as a view")
+            continue
         ddl = _view_ddl(duck, name)
         if ddl is not None:
             spec["views"][name] = ddl
