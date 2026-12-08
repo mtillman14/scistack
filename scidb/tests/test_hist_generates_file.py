@@ -29,6 +29,12 @@ class RawSignal(BaseVariable):
     schema_version = 1
 
 
+class DoubledSignal(BaseVariable):
+    """A processed signal (a step may not write the type it reads)."""
+
+    schema_version = 1
+
+
 class Figure(BaseVariable):
     """Represents a generated file (plot, report, etc.)."""
 
@@ -128,7 +134,7 @@ class TestForEachIntegration:
         for_each(
             process,
             inputs={"data": RawSignal},
-            outputs=[RawSignal],
+            outputs=[DoubledSignal],
             subject=[1],
             session=["A"],
         )

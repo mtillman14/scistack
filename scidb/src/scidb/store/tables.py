@@ -18,6 +18,8 @@ Creating them:
 Every statement is ``CREATE ... IF NOT EXISTS`` (or another idempotent
 form), so opening an existing database runs them as no-ops. Read-only
 connections run none: DuckDB refuses DDL there and the tables already exist.
+A table already ensured on the connection's current open (and outside a
+transaction) is skipped: see :data:`_ENSURED`.
 
 Classifying them (plan P3 stage 6 step 7): each scidb table also says which
 bundle section carries its rows (history, intent, data, or none) and whether
@@ -312,16 +314,44 @@ def ensure_macros(duck) -> int:
     return len(macros)
 
 
+#: Key in ``DuckConnection.open_memo`` of the ``{(table, schema keys)}``
+#: already ensured on the connection's current open. The GUI's stores ensure
+#: their tables on nearly every read: on 2026-12-08 one canvas build ran 1140
+#: ``CREATE ... IF NOT EXISTS`` no-ops, 47% of its time
+#: (.claude/plan-get-pipeline-perf.md). A table this connection created or
+#: found is there until the file is reopened: no declared table is ever
+#: dropped, and a CREATE is remembered only when it ran outside a
+#: transaction, so a rollback can never undo one remembered.
+_ENSURED = "scidb.store.tables.ensured"
+
+
+def _ensured_on_this_open(duck) -> "set | None":
+    """The ``(table, keys)`` already ensured on *duck*'s current open, or
+    None when nothing may be remembered: inside a transaction (it may roll
+    back), or a connection without ``open_memo`` (a test double)."""
+    memo = getattr(duck, "open_memo", None)
+    if not isinstance(memo, dict) or getattr(duck, "in_transaction", True):
+        return None
+    return memo.setdefault(_ENSURED, set())
+
+
 def _run(duck, decls: Iterable[TableDecl], schema_keys: Sequence[str]) -> int:
     decls = list(decls)
     _check_log_shapes(duck, decls)
     if getattr(duck, "read_only", False):
         Log.debug("[tables] read-only connection: no DDL run")
         return 0
+    ensured = _ensured_on_this_open(duck)
+    keys = tuple(schema_keys)
     count = 0
     for decl in decls:
+        if ensured is not None and (decl.name, keys) in ensured:
+            count += 1
+            continue
         for statement in decl.sql(schema_keys):
             duck.execute(statement)
+        if ensured is not None:
+            ensured.add((decl.name, keys))
         if (id(duck), decl.name) not in _LOGGED:
             _LOGGED.add((id(duck), decl.name))
             Log.debug("[tables] ensured %s (owner %s)", decl.name, decl.owner)

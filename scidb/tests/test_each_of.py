@@ -283,6 +283,10 @@ class TestEachOfWhere:
             outputs=[AnalysisResult],
             db=db,
             where=EachOf(None, all_filter),
+            # skip_computed=False: a where= that matches every record is the
+            # same computation as no where= (where is not identity), so the
+            # default skip (since 2026-12-08) would collapse the two passes.
+            skip_computed=False,
             subject=[],
             session=[],
         )
@@ -330,6 +334,10 @@ class TestEachOfCombined:
             outputs=[AnalysisResult],
             db=db,
             where=EachOf(None, all_filter),
+            # skip_computed=False: a where= that matches every record is the
+            # same computation as no where= (where is not identity), so the
+            # default skip (since 2026-12-08) would collapse the two passes.
+            skip_computed=False,
             subject=[],
             session=[],
         )
@@ -354,6 +362,10 @@ class TestEachOfCombined:
             outputs=[AnalysisResult],
             db=db,
             where=EachOf(None, all_filter),
+            # skip_computed=False: a where= that matches every record is the
+            # same computation as no where= (where is not identity), so the
+            # default skip (since 2026-12-08) would collapse the two passes.
+            skip_computed=False,
             subject=[],
             session=[],
         )

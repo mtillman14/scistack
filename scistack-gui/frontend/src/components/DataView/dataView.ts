@@ -58,8 +58,9 @@ export interface DataViewReply {
   states?: CellState[]
   /** One line per state (`status.MEANINGS`): the legend's tooltips. */
   meanings?: Record<CellState, string>
-  /** The rows' locations (scidb `data_view._row_locations`): every saved
-   *  location, or only the shown columns' when the view is focused. */
+  /** The rows' locations (scidb `data_view._row_locations`): every
+   *  location a shown column has a cell at, in the full view and a focused
+   *  one alike (every column's, at any depth). */
   locations: string[]
   /** The distinct key orders the rows show in, the default first
    *  (scidb.store.key_orders: a planning group's scoped order, else the
@@ -196,6 +197,21 @@ export function cellFor(column: Column, path: Step[]): Cell | null {
     if (worst === null || SEVERITY[cell.state] > SEVERITY[worst.state]) worst = cell
   }
   return worst
+}
+
+/** Where a row's cell for *column* really sits, when the row is FINER than
+ *  the column (a trial row, a subject-level variable): the column's own
+ *  location (`[['subject', '1']]`), shown dimmed as "inherited from". null
+ *  when the cell is the row's own, a roll-up, or there is none. The data
+ *  view has no iteration, so a coarser value repeated on each trial is a
+ *  display convenience, not data saved there (user decision 2026-12-08). */
+export function inheritedFrom(column: Column, path: Step[]): Step[] | null {
+  if (!column.resolved || column.error) return null
+  const rowKeys = new Set(path.map(([k]) => k))
+  if (!column.keys.every(k => rowKeys.has(k))) return null
+  if (path.length <= column.keys.length) return null
+  if (cellFor(column, path) === null) return null
+  return path.filter(([k]) => column.keys.includes(k))
 }
 
 /** Rows (and their parents) where any of *columns* has one of *states*;

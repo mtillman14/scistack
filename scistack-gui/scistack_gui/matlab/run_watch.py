@@ -90,6 +90,7 @@ def classify(
     *,
     done,
     started: bool,
+    opened: bool,
     busy: bool,
     idle_for: float,
     since_dispatch: float,
@@ -105,8 +106,16 @@ def classify(
     2. **Never started** — nothing announced itself and nothing holds the
        database, for longer than MATLAB could plausibly take to parse the
        script and load ``pyenv``. The script never ran.
-    3. **Stopped without reporting** — it started, and now nothing holds the
-       database. Given the grace period, that means MATLAB is gone or wedged.
+    3. **Stopped without reporting** — it started, was seen holding the
+       database (*opened*), and now nothing holds it. Given the grace period,
+       that means MATLAB is gone or wedged.
+    4. **Never opened the database** — it started but nothing has held the
+       database since. ``.started`` is written BEFORE the pyenv preamble, and
+       loading Python alone took 21.8 s on Windows (2026-12-08), so "free
+       for IDLE_GRACE_S after .started" is a run still loading, not a dead
+       one. Declaring it dead then sent run_done, the GUI refreshed and held
+       the file, and MATLAB's configure_database lost the race to it. Such a
+       run waits on STARTUP_GRACE_S instead — unless its process is gone.
 
     Reported as *unknown*, never as failure: a marker lost to a network
     share is not a broken analysis, and telling a user their run failed
@@ -132,6 +141,24 @@ def classify(
                 "MATLAB terminal but never reported starting — check the "
                 "MATLAB Command Window, and that nothing interrupted it "
                 "before it ran.",
+            )
+        return WAIT
+
+    if not opened:
+        if busy:
+            return WAIT
+        if matlab_gone and idle_for > IDLE_GRACE_S:
+            return Verdict(
+                "unknown",
+                "MATLAB stopped before it opened the database (the MATLAB "
+                "process is gone). Check the MATLAB Command Window.",
+            )
+        if since_dispatch > STARTUP_GRACE_S:
+            return Verdict(
+                "unknown",
+                "MATLAB started this run but was never seen holding the "
+                "database. It may have failed while loading Python or "
+                "opening the database — check the MATLAB Command Window.",
             )
         return WAIT
 
@@ -162,6 +189,9 @@ class TrackedRun:
     #: MATLAB's own process id, once ``.started`` has been read.
     matlab_pid: int | None = None
     started_at: float | None = None
+    #: Whether a live process has been seen holding the database since the
+    #: run started — only then does "the database is free" mean it stopped.
+    opened: bool = False
     #: Last probe result, for the diagnostics command.
     last_probe: str = "(not probed yet)"
     verdict: str = "running"
@@ -177,6 +207,7 @@ class TrackedRun:
             "marker_dir": self.markers,
             "dispatched_s_ago": round(now - self.dispatched_at, 1),
             "started": self.started_at is not None,
+            "opened": self.opened,
             "matlab_pid": self.matlab_pid,
             "last_probe": self.last_probe,
             "verdict": self.verdict,
@@ -312,10 +343,16 @@ def _finish(
         _tracked.pop(run.run_id, None)
 
     logger.info(
-        "[matlab_watch] %s finished: verdict=%s error=%r",
+        "[matlab_watch] %s finished: verdict=%s error=%r (started=%s opened=%s "
+        "matlab_pid=%s last_probe=%s, %.1fs after dispatch)",
         run.run_id,
         run.verdict,
         error,
+        run.started_at is not None,
+        run.opened,
+        run.matlab_pid,
+        run.last_probe,
+        time.time() - run.dispatched_at,
     )
     if error:
         push_message(
@@ -404,6 +441,13 @@ def _watch(run: TrackedRun) -> None:
         )
         if busy:
             idle_since = None
+            if run.started_at is not None and not run.opened:
+                run.opened = True
+                logger.info(
+                    "[matlab_watch] %s holds the database now (%s, %.1fs after "
+                    "start); from here a free database for %.0fs means it stopped",
+                    run.run_id, run.last_probe, now - run.started_at, IDLE_GRACE_S,
+                )
         elif idle_since is None:
             idle_since = now
 
@@ -411,6 +455,7 @@ def _watch(run: TrackedRun) -> None:
         verdict = classify(
             done=done,
             started=run.started_at is not None,
+            opened=run.opened,
             busy=busy,
             idle_for=0.0 if idle_since is None else now - idle_since,
             since_dispatch=now - run.dispatched_at,

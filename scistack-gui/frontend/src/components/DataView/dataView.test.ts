@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, cellFor, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, cellFor, inheritedFrom, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -101,4 +101,14 @@ test('each location nests in its own key order (a planning group\'s scoped order
   assert.deepEqual(ten.children[0].children[0].path, [['task', '10MWT'], ['subject', 'S1'], ['trial', '1']])
   // Without orders the schema order is used, as before.
   assert.deepEqual(buildRows(locations, keys).map(r => r.key), ['subject'])
+})
+
+test('a subject-level cell on a trial row is inherited; its own and roll-up cells are not', () => {
+  const mean = column('Mean', ['subject'], { 'subject=1': 'present' })
+  const filt = column('Filt', KEYS, { 'subject=1|trial=1': 'present' })
+  assert.deepEqual(inheritedFrom(mean, [['subject', '1'], ['trial', '7']]), [['subject', '1']])
+  assert.equal(inheritedFrom(mean, [['subject', '1']]), null, 'its own row')
+  assert.equal(inheritedFrom(filt, [['subject', '1'], ['trial', '1']]), null, 'its own row')
+  assert.equal(inheritedFrom(filt, [['subject', '1']]), null, 'a roll-up')
+  assert.equal(inheritedFrom(mean, [['subject', '2'], ['trial', '1']]), null, 'no cell: nothing to inherit')
 })

@@ -21,6 +21,7 @@ export interface RunOptionDefaults {
   distribute: boolean | string
   as_table: boolean
   on_error: string
+  skip_computed: boolean
 }
 
 /** A node's stored run options; every field optional (unset = default). */
@@ -31,6 +32,7 @@ export interface RunOptionsLike {
   distribute?: boolean | string
   as_table?: boolean
   on_error?: string
+  skip_computed?: boolean
 }
 
 export type BadgeSection = 'variants' | 'inputs' | 'filters' | 'schema' | 'run_options'
@@ -92,6 +94,12 @@ export function runOptionBadges(opts: RunOptionsLike | null | undefined, default
   }
   if (value('as_table') !== defaults.as_table) {
     add('As table', 'info', 'Inputs keep their schema columns in DataFrames.')
+  }
+  if (value('skip_computed') !== defaults.skip_computed) {
+    add(value('skip_computed') ? 'Skips up-to-date' : 'Recomputes all', 'info',
+      value('skip_computed')
+        ? 'A Run computes only the locations that are missing or out of date.'
+        : 'Skip up-to-date results is off: a Run recomputes every location.')
   }
   if (value('on_error') !== defaults.on_error) {
     add(value('on_error') === 'stop' ? 'Stop on error' : `On error: ${value('on_error')}`, 'warn',

@@ -221,6 +221,16 @@ def assert_matches_oracle(db, type_name):
     assert _partition(got.variant_keys) == _partition(want_keys)
     by_schema = pq.current_records_by_schema_batch(duck, type_name)
     assert {r for rids in by_schema.values() for r in rids} == want_kept
+    # The same readers inside a canvas build's snapshot (one all-types read,
+    # filtered by type): the same answer, every scenario (2026-12-08).
+    all_rids = sorted({r[0] for r in rows})
+    latest = pq.latest_at_location_batch(duck, all_rids)
+    with pq.current_record_snapshot(duck):
+        snap_got = pq.current_record_ids(duck, rows, context="oracle")
+        assert set(snap_got.kept) == want_kept
+        assert snap_got.variant_keys == got.variant_keys
+        assert pq.current_records_by_schema_batch(duck, type_name) == by_schema
+        assert pq.latest_at_location_batch(duck, all_rids) == latest
     return want_kept
 
 
@@ -414,6 +424,46 @@ def test_raw_sql_load_and_node_state_agree(db):
     assert raw == loaded == by_state
     latest = pq.latest_at_location_batch(db._duck, sorted(_rids(db, "CurOut")))
     assert {info["latest_variant"] for info in latest.values()} - {None} == raw
+
+
+def test_snapshot_reads_once_and_again_after_a_write(db, caplog):
+    """A canvas build shares one read of the view (current_record_snapshot);
+    a write inside the block makes the next reader read again."""
+    import logging
+
+    from sciduckdb import statement_tally
+
+    _run(db, scaled, "1", k=20)
+    _run(db, total, "1")
+    duck = db._duck
+
+    prefix = "SELECT " + ", ".join(pq._VERDICT_COLUMNS)  # shapes are cut short
+
+    def macro_reads(tally):
+        return sum(st.count for shape, st in tally.by_shape.items() if shape.startswith(prefix[:100]))
+
+    with caplog.at_level(logging.DEBUG, logger="scidb.provenance.query"):
+        with pq.current_record_snapshot(duck), statement_tally("t") as tally:
+            pq.current_records_by_schema_batch(duck, "CurOut")
+            pq.current_records_by_schema_batch(duck, "CurIn")
+            pq.current_record_ids(duck, _candidates(duck, "CurOut"))
+            assert macro_reads(tally) == 1
+            CurOut.save(99.0, db=db, subject="1")  # a hand save: CurOut changes
+            after = pq.current_records_by_schema_batch(duck, "CurOut")
+            assert macro_reads(tally) == 2
+    outside = pq.current_records_by_schema_batch(duck, "CurOut")
+    assert after == outside
+    assert any("re-read after a write" in r.getMessage() for r in caplog.records)
+
+
+def test_include_excluded_readers_bypass_the_snapshot(db):
+    _run(db, total, "1")
+    duck = db._duck
+    rows = _candidates(duck, "CurOut")
+    with pq.current_record_snapshot(duck):
+        pq.current_records_by_schema_batch(duck, "CurOut")
+        with_excluded = pq.current_record_ids(duck, rows, include_excluded=True)
+    assert with_excluded.kept == pq.current_record_ids(duck, rows, include_excluded=True).kept
 
 
 def test_reading_the_view_writes_nothing(db):

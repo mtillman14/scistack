@@ -2,7 +2,7 @@
 The default value of every GUI run option -- read from scidb, never restated.
 
 A function node's Run Options (dry run, save, distribute, as table, stop at
-first error) are ``scidb.for_each`` keyword
+first error, skip up-to-date results) are ``scidb.for_each`` keyword
 arguments, so ``for_each``'s signature is where their defaults are decided.
 Before this module the GUI restated them twice -- ``run_service`` had its own
 ``opts.get("save", True)`` literals and ``Sidebar.tsx`` had
@@ -29,10 +29,20 @@ RUN_OPTION_KWARGS = {
     "distribute": "distribute",
     "as_table": "as_table",
     "on_error": "on_error",
+    "skip_computed": "skip_computed",
 }
 
 #: Options the GUI shows as a checkbox: the default is coerced to bool.
-_BOOLEAN_OPTIONS = {"dry_run", "save", "distribute", "as_table"}
+_BOOLEAN_OPTIONS = {"dry_run", "save", "distribute", "as_table", "skip_computed"}
+
+#: Options whose signature default is ``None`` ("not given") and whose real
+#: default scidb settles: read through scidb's own resolver, never restated.
+def _resolved_default(option: str, default):
+    if option == "skip_computed":
+        from scidb.run.foreach_call import resolve_skip_computed
+
+        return resolve_skip_computed(default)
+    return default
 
 
 @functools.lru_cache(maxsize=1)
@@ -44,7 +54,7 @@ def run_option_defaults() -> dict:
     params = inspect.signature(for_each).parameters
     defaults = {}
     for option, kwarg in RUN_OPTION_KWARGS.items():
-        default = params[kwarg].default
+        default = _resolved_default(option, params[kwarg].default)
         defaults[option] = bool(default) if option in _BOOLEAN_OPTIONS else default
     logger.debug("[run_options] run option defaults from scidb.for_each: %s", defaults)
     return defaults

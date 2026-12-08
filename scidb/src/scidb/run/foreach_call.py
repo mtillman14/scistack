@@ -134,6 +134,20 @@ class RunContext:
         return self.cancel_check is not None and bool(self.cancel_check())
 
 
+#: THE default for ``skip_computed`` (one owner, read by every caller: the
+#: Python signature, the MATLAB bridge, the GUI's run options). A re-run after
+#: fixing one failure recomputes only what is missing or out of date
+#: (decided 2026-12-08, .claude/plan-rerun-skip-and-ragged-pathinput-combos.md).
+SKIP_COMPUTED_DEFAULT = True
+
+
+def resolve_skip_computed(value: "bool | None") -> bool:
+    """``skip_computed`` as a call runs it: ``None`` (not given) is
+    :data:`SKIP_COMPUTED_DEFAULT`. A Pipeline step keeps ``None`` until its
+    pipeline run supplies the run's own option."""
+    return SKIP_COMPUTED_DEFAULT if value is None else bool(value)
+
+
 @dataclass(frozen=True)
 class ForEachCall:
     """One ``scidb.for_each`` call, its keywords bundled (module docstring)."""
@@ -148,7 +162,8 @@ class ForEachCall:
     save: bool = True
     db: Any = None
     introspect: bool = False
-    skip_computed: bool = False
+    #: ``None`` = not given (:func:`resolve_skip_computed`).
+    skip_computed: "bool | None" = None
     schema_key_types: "dict[str, str] | None" = None
     on_error: str = "continue"
     share_limits: "dict[str, list[str]] | None" = None

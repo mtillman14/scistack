@@ -8,15 +8,17 @@ knows nothing about which tables exist.
 
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 
-from . import commit_log
+from . import commit_log, statement_timing
 from .append_only import GuardedConnection
 
 logger = logging.getLogger("sciduck")
@@ -30,6 +32,20 @@ class TransactionRolledBackError(RuntimeError):
     and raises this so a caller that swallowed the inner failure cannot
     report a save that never happened.
     """
+
+class TransactionWaitTimeout(RuntimeError):
+    """Another thread's transaction stayed open longer than
+    :data:`TX_WAIT_LIMIT_S`, so this thread's BEGIN or write gave up waiting
+    for its turn on the connection. The message names the owner and its
+    transaction label (see ``DuckConnection._wait_for_tx_turn``)."""
+
+
+# While one thread has a transaction open, other threads' BEGINs and writes
+# wait for it to end (DuckConnection._wait_for_tx_turn): a WARN every
+# TX_WAIT_LOG_EVERY_S names who they wait on, and after TX_WAIT_LIMIT_S they
+# raise TransactionWaitTimeout instead of hanging forever.
+TX_WAIT_LOG_EVERY_S = 10.0
+TX_WAIT_LIMIT_S = 600.0
 
 # A lock wait at least this long is logged by _log_contended; shorter,
 # uncontended statements are not (they flooded the debug log and the GUI output).
@@ -105,13 +121,142 @@ def _read_writer_version(db_path: str) -> str | None:
     return f"{version} ({source})" if source else version
 
 
-def connect_file(db_path: str | Path, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+# ---------------------------------------------------------------------------
+# Lock conflicts: another process has the file open.
+#
+# The one owner of "is this DuckDB error a lock conflict, and who holds it".
+# DuckDB's wording is PLATFORM-SPECIFIC and both forms must be recognized:
+#
+# POSIX:
+#   "Could not set lock on file ...: Conflicting lock is held in
+#    /path/to/python (PID 12345)"
+#
+# Windows (shares no phrase with the POSIX form):
+#   'Cannot open file "...": The process cannot access the file because it
+#    is being used by another process.
+#
+#    File is already open in
+#    C:\\Program Files\\MATLAB\\R2023b\\bin\\win64\\MATLAB.exe (PID 53772)'
+#
+# The Windows message does not always carry the "File is already open in"
+# tail (scistack-debug.log 2026-12-08: MATLAB's configure_database got only
+# the first sentence while the GUI held the file), so holder and PID are
+# optional.
+# ---------------------------------------------------------------------------
+
+_LOCK_PID_RE = re.compile(r"\(PID (\d+)\)")
+# The holder runs up to its "(PID n)", the end of its line, or the end of the
+# message. It used to stop at the first ".", so "python3.11" was reported as
+# "python3" and "MATLAB.exe" as "MATLAB".
+_LOCK_HOLDER_RE = re.compile(
+    r"(?:Conflicting lock is held in|File is already open in)\s*"
+    r"(.*?)\s*(?:\(PID \d+\)|\n|$)"
+)
+_LOCK_CONFLICT_MARKERS = (
+    "Conflicting lock",  # POSIX
+    "set lock on file",  # POSIX
+    "File is already open in",  # Windows
+    "being used by another process",  # Windows
+)
+
+# How often connect_file retries a lock conflict while lock_wait_s lasts.
+OPEN_LOCK_RETRY_INTERVAL_S = 0.25
+
+# How long DuckConnection's FIRST open waits out another process's lock.
+# The GUI and a MATLAB run share one file, and each takes it for a request
+# or a run: the GUI's request bursts last a second or two (11:29:14.1-14.9
+# in the 2026-12-08 log), so a MATLAB configure_database that lands inside
+# one used to fail outright. Ten seconds outlasts a burst; a holder that
+# keeps the file longer (a whole MATLAB run) is reported, not waited out.
+OPEN_LOCK_WAIT_S = 10.0
+
+
+@dataclass(frozen=True)
+class LockConflict:
+    """A DuckDB open refused because another process holds the file."""
+
+    holder: "str | None"
+    pid: "int | None"
+    raw: str
+
+    def describe(self) -> str:
+        who = self.holder or "another process"
+        return f"{who} (PID {self.pid})" if self.pid else who
+
+
+def lock_conflict(exc: BaseException) -> "LockConflict | None":
+    """Classify a DuckDB error as a lock conflict, or ``None``.
+
+    Matches on the message, not the type: DuckDB reports a lock conflict as
+    a plain ``IOException`` shared with genuine I/O errors, which must not be
+    retried or blamed on another process.
+    """
+    text = str(exc)
+    if not any(marker in text for marker in _LOCK_CONFLICT_MARKERS):
+        return None
+    pid_match = _LOCK_PID_RE.search(text)
+    holder_match = _LOCK_HOLDER_RE.search(text)
+    return LockConflict(
+        holder=(holder_match.group(1).strip().rstrip(".") or None) if holder_match else None,
+        pid=int(pid_match.group(1)) if pid_match else None,
+        raw=text,
+    )
+
+
+def connect_file(
+    db_path: str | Path, read_only: bool = False, lock_wait_s: float = 0.0
+) -> duckdb.DuckDBPyConnection:
     """Open a DuckDB database file. Every SciStack layer opens files through this.
 
-    Identical to ``duckdb.connect`` except that "file written by a newer
-    DuckDB" becomes ``DatabaseFileTooNewError`` with an actionable message.
+    Identical to ``duckdb.connect`` except that:
+
+    * "file written by a newer DuckDB" becomes ``DatabaseFileTooNewError``
+      with an actionable message;
+    * a lock conflict (see :func:`lock_conflict`) is retried every
+      ``OPEN_LOCK_RETRY_INTERVAL_S`` for up to *lock_wait_s* seconds, each
+      attempt logged with the holder, then re-raised unchanged. The default
+      0 makes exactly one attempt: a caller with its own backoff (the GUI's
+      acquire loop) or one that must not wait (the GUI's lock probe) keeps
+      that behaviour.
     """
     db_path = str(db_path)
+    start = time.monotonic()
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            con = _connect_once(db_path, read_only)
+        except duckdb.IOException as exc:
+            conflict = lock_conflict(exc)
+            if conflict is None:
+                raise
+            waited = time.monotonic() - start
+            if waited + OPEN_LOCK_RETRY_INTERVAL_S > lock_wait_s:
+                (logger.warning if lock_wait_s > 0 else logger.debug)(
+                    "DuckDB open gave up: %s is held by %s; %d attempt(s) over "
+                    "%.2fs (lock_wait_s=%.1f, read_only=%s)",
+                    db_path, conflict.describe(), attempt, waited, lock_wait_s,
+                    read_only,
+                )
+                raise
+            logger.info(
+                "DuckDB open attempt %d: %s is held by %s; retrying in %.2fs "
+                "(waited %.2fs of %.1fs, read_only=%s)",
+                attempt, db_path, conflict.describe(), OPEN_LOCK_RETRY_INTERVAL_S,
+                waited, lock_wait_s, read_only,
+            )
+            time.sleep(OPEN_LOCK_RETRY_INTERVAL_S)
+            continue
+        if attempt > 1:
+            logger.info(
+                "DuckDB open succeeded on attempt %d after %.2fs: %s",
+                attempt, time.monotonic() - start, db_path,
+            )
+        return con
+
+
+def _connect_once(db_path: str, read_only: bool) -> duckdb.DuckDBPyConnection:
+    """One ``duckdb.connect``; a too-new file becomes DatabaseFileTooNewError."""
     try:
         return duckdb.connect(db_path, read_only=read_only)
     except duckdb.IOException as exc:
@@ -157,18 +302,26 @@ class DuckConnection:
         DuckDB's shared read lock.
     """
 
-    def __init__(self, db_path: str | Path, read_only: bool = False):
+    def __init__(
+        self,
+        db_path: str | Path,
+        read_only: bool = False,
+        lock_wait_s: float = OPEN_LOCK_WAIT_S,
+    ):
         self.db_path = str(db_path)
         self.read_only = bool(read_only)
         self._lock = threading.Lock()
         # Thread id currently holding an open BEGIN...COMMIT/ROLLBACK transaction
         # on `self.con`, or None. DuckDB connections have exactly one transaction
-        # context; `_lock` only serializes individual statements (see `execute`
-        # docstring), so a statement from another thread can still land *inside*
-        # this transaction between `_begin()` and `_commit()`. Tracking the owner
-        # lets us log that interleaving instead of just seeing the downstream
-        # "Current transaction is aborted" failure with no context.
+        # context, so while it is open, other threads' BEGINs and writes wait
+        # on `_tx_free` until it ends (`_wait_for_tx_turn`; before 2026-12-08
+        # a second BEGIN failed with "cannot start a transaction within a
+        # transaction" and a second thread's write landed inside the open
+        # transaction). Reads still run between statements and see its
+        # uncommitted rows; they are logged as foreign_tx.
         self._tx_owner: int | None = None
+        self._tx_label: str = ""
+        self._tx_free = threading.Condition(self._lock)
         # Nesting depth of the open transaction (0 = none). Only the outermost
         # _begin/_commit/_rollback issues SQL: DuckDB cannot nest BEGIN, and a
         # for_each save wraps save_batch + record_run (each of which opens its
@@ -184,16 +337,52 @@ class DuckConnection:
         # ``_commit_log`` table (None = not checked yet on this connection).
         self._tx_wrote: bool = False
         self._commit_log_ready: bool | None = None
-        logger.debug(
-            "DuckDB lock ACQUIRED (read_only=%s): %s", self.read_only, self.db_path
-        )
+        # Statements run since the file was last (re)opened; the first one
+        # after a reopen runs on a cold buffer cache (statement_timing).
+        self._n_since_open: int = 0
+        # What layers above remember about the file for as long as this open
+        # lasts (see ``open_memo``); a fresh dict on every reopen().
+        self._open_memo: dict = {}
+        # Statements through this connection that changed rows (see
+        # ``write_count``).
+        self._write_count: int = 0
         # Every statement that reaches DuckDB through this connection is
         # checked against the append-only rule (plan D1, D10, D11; owner:
         # sciduckdb.append_only). There is no switch to turn it off (D3).
         self.con = GuardedConnection(
-            connect_file(self.db_path, read_only=self.read_only), self
+            self._open_file(lock_wait_s, reopen=False), self
         )
         self._open = True
+
+    def _open_file(self, lock_wait_s: float, *, reopen: bool):
+        """Open the file, logging ACQUIRED only once DuckDB has granted it.
+
+        The ACQUIRED line used to be written before the open, so a failed
+        open still logged it (scistack-debug.log 2026-12-08 11:29:14.620:
+        MATLAB "ACQUIRED" the lock it was then refused).
+        """
+        how = "reopen, " if reopen else ""
+        try:
+            con = connect_file(
+                self.db_path,
+                read_only=getattr(self, "read_only", False),
+                lock_wait_s=lock_wait_s,
+            )
+        except Exception as exc:
+            # A lock conflict is routine on reopen (the GUI retries it while
+            # MATLAB holds the file) and connect_file already logged its
+            # give-up; anything else is a real failure.
+            (logger.debug if lock_conflict(exc) else logger.warning)(
+                "DuckDB open FAILED (%sread_only=%s): %s: %s",
+                how, getattr(self, "read_only", False), self.db_path,
+                str(exc).splitlines()[0] if str(exc) else type(exc).__name__,
+            )
+            raise
+        logger.debug(
+            "DuckDB lock ACQUIRED (%sread_only=%s): %s",
+            how, getattr(self, "read_only", False), self.db_path,
+        )
+        return con
 
     # ------------------------------------------------------------------
     # Locked statements
@@ -246,6 +435,42 @@ class DuckConnection:
                 "register", view, type(exc).__name__, exc,
             )
 
+    def _wait_for_tx_turn(self, thread: int, op: str) -> None:
+        """Block until no OTHER thread has a transaction open. Call with
+        ``_lock`` held; waiting releases it, so the owner can finish.
+
+        The one rule for sharing the connection's single transaction context:
+        a BEGIN or a write from another thread waits for the open transaction
+        to commit or roll back, instead of failing ("cannot start a
+        transaction within a transaction") or joining it (and being rolled
+        back with it)."""
+        if self._tx_owner is None or self._tx_owner == thread:
+            return
+        owner, label = self._tx_owner, self._tx_label
+        start = time.monotonic()
+        while self._tx_owner is not None and self._tx_owner != thread:
+            waited = time.monotonic() - start
+            if waited >= TX_WAIT_LIMIT_S:
+                logger.error(
+                    "%s thread=%d gave up after %.1fs waiting for transaction(%s) "
+                    "of thread=%d to end", op, thread, waited, label, owner,
+                )
+                raise TransactionWaitTimeout(
+                    f"{op}: waited {waited:.0f}s for another thread's transaction "
+                    f"({label or 'unlabelled'}, thread {owner}) to end; it is still open"
+                )
+            self._tx_free.wait(timeout=min(TX_WAIT_LOG_EVERY_S, TX_WAIT_LIMIT_S - waited))
+            if self._tx_owner is not None and self._tx_owner != thread:
+                owner, label = self._tx_owner, self._tx_label
+                logger.warning(
+                    "%s thread=%d still waiting (%.1fs) for transaction(%s) of "
+                    "thread=%d to end", op, thread, time.monotonic() - start, label, owner,
+                )
+        logger.info(
+            "%s thread=%d waited %.3fs for transaction(%s) of thread=%d to end",
+            op, thread, time.monotonic() - start, label, owner,
+        )
+
     def _log_contended(
         self, op: str, thread: int, waited: float, foreign_tx: bool, sql: str,
         detail: str = "",
@@ -267,6 +492,19 @@ class DuckConnection:
             _truncate_sql(sql),
         )
 
+    def _note_statement(self, op: str, sql, waited: float, started: float) -> None:
+        """Hand one statement's time to ``statement_timing`` (its owner).
+        Call with ``_lock`` held, from the statement's ``finally``; never
+        raises, so it cannot mask the statement's own error."""
+        try:
+            self._n_since_open += 1
+            statement_timing.record(
+                op, sql, time.perf_counter() - started, waited,
+                n_since_open=self._n_since_open, db_path=self.db_path,
+            )
+        except Exception:  # noqa: BLE001 — a diagnostic must not fail a statement
+            logger.debug("statement timing failed for %s", op, exc_info=True)
+
     def execute(self, sql: str, params=None) -> None:
         """Run one statement that returns no rows (DDL, INSERT; a DELETE only inside ``allow_data_delete``).
 
@@ -281,9 +519,11 @@ class DuckConnection:
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:
+            self._wait_for_tx_turn(thread, "execute")
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("execute", thread, waited, foreign_tx, sql)
+            started = time.perf_counter()
             try:
                 if params:
                     cur = self.con.execute(sql, params)
@@ -298,6 +538,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("execute", sql, waited, started)
 
     def fetch_table(self, sql: str, params=None) -> tuple[list[str], list[tuple]]:
         """``(column_names, rows)`` with SQL NULL preserved as ``None``.
@@ -316,6 +558,7 @@ class DuckConnection:
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("fetch_table", thread, waited, foreign_tx, sql)
+            started = time.perf_counter()
             try:
                 cur = self.con.execute(sql, params) if params else self.con.execute(sql)
                 columns = [d[0] for d in (cur.description or [])]
@@ -327,11 +570,14 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("fetch_table", sql, waited, started)
 
     def _executemany(self, sql: str, params_list):
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:
+            self._wait_for_tx_turn(thread, "_executemany")
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             logger.debug(
@@ -340,6 +586,7 @@ class DuckConnection:
                 thread, waited, self._tx_owner, foreign_tx, len(params_list),
                 _truncate_sql(sql),
             )
+            started = time.perf_counter()
             try:
                 result = self.con.executemany(sql, params_list)
                 if params_list and commit_log.is_write_sql(sql):
@@ -353,6 +600,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("executemany", sql, waited, started)
 
     def insert_frame(self, table: str, frame, *, conflict=None) -> int:
         """Insert every row of *frame* (a pandas DataFrame or a pyarrow Table)
@@ -380,6 +629,7 @@ class DuckConnection:
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:
+            self._wait_for_tx_turn(thread, "insert_frame")
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("insert_frame", thread, waited, foreign_tx, sql,
@@ -399,6 +649,7 @@ class DuckConnection:
                 raise
             finally:
                 self._unregister_frame(view)
+                self._note_statement("insert_frame", sql, waited, t0)
             logger.debug(
                 "[insert_frame] table=%s rows=%d ms=%.1f", table, n_rows,
                 (time.perf_counter() - t0) * 1000.0,
@@ -436,6 +687,30 @@ class DuckConnection:
         return allow_data_delete(self, reason, tables)
 
     @property
+    def open_memo(self) -> dict:
+        """A dict for facts a layer above learned about the file through this
+        connection, kept until the file is reopened (a fresh, empty dict
+        then). The one owner of "remember this for as long as the file is
+        open": ``scidb.store.tables`` keeps the tables it already ensured
+        here, the GUI's ``pipeline_store`` that the root rows exist. Key it
+        by the consumer's module name. A consumer must remember only what
+        cannot be undone while the file stays open; in particular nothing
+        learned inside a transaction, which may roll back (``in_transaction``).
+        """
+        return self._open_memo
+
+    @property
+    def write_count(self) -> int:
+        """How many statements through this connection have changed rows, in
+        this process (committed or not; a rollback does not lower it). A
+        reader that holds an answer for the length of one task compares it to
+        tell "nothing was written since" (``scidb.provenance.query.
+        current_record_snapshot``). While this process has the file open no
+        other process can write it (DuckDB's file lock), so this sees every
+        write."""
+        return self._write_count
+
+    @property
     def in_transaction(self) -> bool:
         """Whether an explicit transaction is open on this connection. A layer
         above that caches what it read uses it to tell "committed" from "may
@@ -443,7 +718,11 @@ class DuckConnection:
         return self._tx_owner is not None
 
     def _reset_tx_state(self) -> None:
+        """The transaction ended. Call with ``_lock`` held: wakes the threads
+        waiting in ``_wait_for_tx_turn``."""
         self._tx_owner = None
+        self._tx_label = ""
+        self._tx_free.notify_all()
         self._tx_depth = 0
         self._tx_doomed = False
         self._tx_wrote = False
@@ -459,6 +738,7 @@ class DuckConnection:
         the statement succeeded."""
         if rows <= 0 or self.read_only:
             return
+        self._write_count += 1
         if self._tx_owner is not None:
             self._tx_wrote = True
             return
@@ -528,7 +808,7 @@ class DuckConnection:
         inner level that rolled back while the outer one finishes normally
         makes the outer commit raise :class:`TransactionRolledBackError`.
         """
-        self._begin()
+        self._begin(label)
         depth = self._tx_depth
         logger.debug("transaction(%s) BEGIN depth=%d", label, depth)
         try:
@@ -547,10 +827,11 @@ class DuckConnection:
             self._commit()
             logger.debug("transaction(%s) COMMIT depth=%d", label, depth)
 
-    def _begin(self):
+    def _begin(self, label: str = ""):
         thread = threading.get_ident()
         wait_start = time.monotonic()
         with self._lock:
+            self._wait_for_tx_turn(thread, f"_begin({label})")
             waited = time.monotonic() - wait_start
             if self._tx_depth > 0 and self._tx_owner == thread:
                 self._tx_depth += 1
@@ -559,18 +840,14 @@ class DuckConnection:
                     thread, self._tx_depth,
                 )
                 return
-            if self._tx_owner is not None and self._tx_owner != thread:
-                logger.warning(
-                    "_begin thread=%d waited=%.4fs OVERLAPPING existing "
-                    "tx_owner=%d — this connection allows only one open "
-                    "transaction; the new BEGIN will nest into the same "
-                    "connection context",
-                    thread, waited, self._tx_owner,
-                )
-            else:
-                logger.debug("_begin thread=%d waited=%.4fs", thread, waited)
-            self.con.execute("BEGIN TRANSACTION")
+            logger.debug("_begin(%s) thread=%d waited=%.4fs", label, thread, waited)
+            started = time.perf_counter()
+            try:
+                self.con.execute("BEGIN TRANSACTION")
+            finally:
+                self._note_statement("begin", "BEGIN TRANSACTION", waited, started)
             self._tx_owner = thread
+            self._tx_label = label
             self._tx_depth = 1
             self._tx_doomed = False
 
@@ -609,7 +886,11 @@ class DuckConnection:
                     if self._tx_wrote and not self.read_only:
                         self._append_commit_log("transaction")
                     logged = True
-                    self.con.execute("COMMIT")
+                    started = time.perf_counter()
+                    try:
+                        self.con.execute("COMMIT")
+                    finally:
+                        self._note_statement("commit", "COMMIT", 0.0, started)
                 except Exception:
                     logger.exception(
                         "_commit FAILED thread=%d tx_owner=%s (%s)",
@@ -665,6 +946,7 @@ class DuckConnection:
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("fetchall", thread, waited, foreign_tx, sql)
+            started = time.perf_counter()
             try:
                 if params:
                     return self.con.execute(sql, params).fetchall()
@@ -676,6 +958,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("fetchall", sql, waited, started)
 
     def _fetchall_with_frame(
         self, sql: str, frame, *, view: str = "_query_frame", params=None
@@ -707,6 +991,7 @@ class DuckConnection:
                 "_fetchall_with_frame", thread, waited, foreign_tx, sql,
                 detail=f"view={view} rows={len(frame)} ",
             )
+            started = time.perf_counter()
             self.con.register(view, frame)
             try:
                 if params:
@@ -731,6 +1016,7 @@ class DuckConnection:
                 raise
             finally:
                 self._unregister_frame(view)
+                self._note_statement("fetchall_with_frame", sql, waited, started)
 
     def _fetchdf_with_frame(
         self, sql: str, frame, *, view: str = "_query_frame", params=None
@@ -756,6 +1042,7 @@ class DuckConnection:
                 "_fetchdf_with_frame", thread, waited, foreign_tx, sql,
                 detail=f"view={view} rows={len(frame)} ",
             )
+            started = time.perf_counter()
             self.con.register(view, frame)
             try:
                 if params:
@@ -771,6 +1058,7 @@ class DuckConnection:
                 raise
             finally:
                 self._unregister_frame(view)
+                self._note_statement("fetchdf_with_frame", sql, waited, started)
 
     def fetchone(self, sql: str, params=None):
         """First result row, or ``None`` — the locked counterpart to
@@ -786,6 +1074,7 @@ class DuckConnection:
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("fetchone", thread, waited, foreign_tx, sql)
+            started = time.perf_counter()
             try:
                 result = self.con.execute(sql, params) if params else self.con.execute(sql)
                 row = result.fetchone()
@@ -805,6 +1094,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("fetchone", sql, waited, started)
 
     def fetchdf(self, sql: str, params=None) -> pd.DataFrame:
         """The result as a DataFrame, with execute and fetch under one lock.
@@ -819,6 +1110,7 @@ class DuckConnection:
             waited = time.monotonic() - wait_start
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
             self._log_contended("fetchdf", thread, waited, foreign_tx, sql)
+            started = time.perf_counter()
             try:
                 if params:
                     return self.con.execute(sql, params).fetchdf()
@@ -830,6 +1122,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("fetchdf", sql, waited, started)
 
     def fetchdf_if_open(self, sql: str, params=None) -> pd.DataFrame | None:
         """``fetchdf``, or None when the connection is closed.
@@ -848,6 +1142,7 @@ class DuckConnection:
                 )
                 return None
             foreign_tx = self._tx_owner is not None and self._tx_owner != thread
+            started = time.perf_counter()
             try:
                 if params:
                     return self.con.execute(sql, params).fetchdf()
@@ -859,6 +1154,8 @@ class DuckConnection:
                 )
                 self._recover_from_autocommit_failure()
                 raise
+            finally:
+                self._note_statement("fetchdf_if_open", sql, 0.0, started)
 
     def table_exists(self, name: str) -> bool:
         """Whether a table or view called ``name`` exists."""
@@ -905,19 +1202,21 @@ class DuckConnection:
         )
 
     def reopen(self):
-        """Reopen the DuckDB connection after close(), preserving read_only mode."""
-        logger.debug(
-            "DuckDB lock ACQUIRED (reopen, read_only=%s): %s",
-            getattr(self, "read_only", False),
-            self.db_path,
-        )
+        """Reopen the DuckDB connection after close(), preserving read_only mode.
+
+        One attempt, no lock wait: the GUI's acquire loop
+        (``scistack_gui.runtime.db``) owns the backoff for reopens and tunes
+        it to whether a MATLAB run is in flight.
+        """
         with self._lock:
             self.con = GuardedConnection(
-                connect_file(self.db_path, read_only=getattr(self, "read_only", False)),
+                self._open_file(0.0, reopen=True),
                 self,
             )
             self._open = True
             self._commit_log_ready = None
+            self._n_since_open = 0
+            self._open_memo = {}
 
     def __enter__(self):
         """Enter context manager."""

@@ -261,3 +261,225 @@ def page():
     ``conftest`` and shadow ``tests/conftest.py`` for every GUI test that
     does ``from conftest import RawSignal``."""
     yield from make_page()
+
+
+# --- Journey helpers (the Best Player journeys) ------------------------------
+# Gestures are named after what the user does. Each one waits for what the
+# user would see (or for the server to have stored it, where the GUI does not
+# show that) and logs how long it took, so a slow step shows in the CI log.
+
+
+def api_get(server, path: str):
+    with urllib.request.urlopen(server["url"] + "api/" + path, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def api_post(server, path: str, body: dict):
+    req = urllib.request.Request(
+        server["url"] + "api/" + path,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def canvas_summary(server) -> dict:
+    """What the canvas holds, as the server stores it: for failure messages."""
+    try:
+        p = api_get(server, "pipeline")
+    except Exception as exc:  # a diagnostic must never hide the real failure
+        return {"error": str(exc)}
+    return {
+        "nodes": [
+            {"id": n["id"], "label": n["data"].get("label"), "run_state": n["data"].get("run_state")}
+            for n in p["nodes"]
+        ],
+        "edges": [f'{e["source"]} -> {e["target"]}' for e in p["edges"]],
+    }
+
+
+def checkpoint(page, server, name: str, check) -> None:
+    """Run *check* (returns a list of differences, [] when all is well),
+    screenshot as ``<name>.png`` and log the outcome. On any difference, fail
+    with the differences, the screenshot, the server log and the canvas."""
+    t0 = time.monotonic()
+    logger.info("[journey] %s: checking", name)
+    diffs = check()
+    shot = screenshot(page, server, name)
+    if diffs:
+        raise AssertionError(
+            f"[journey] {name} failed:\n  " + "\n  ".join(map(str, diffs))
+            + f"\nscreenshot: {shot}\nserver log: {server['log']}"
+            + f"\ncanvas: {json.dumps(canvas_summary(server), indent=1)}"
+        )
+    logger.info("[journey] %s: ok in %.1fs (%s)", name, time.monotonic() - t0, shot)
+
+
+def canvas_node(page, rf_type: str, text: str):
+    """A canvas node by its React Flow type (``pathInputNode``,
+    ``functionNode``, ``variableNode``) and visible text."""
+    return page.locator(f".react-flow__node-{rf_type}").filter(has_text=text).first
+
+
+def palette_tab(page, server, tab_id: str) -> None:
+    """Open a palette tab. A node's settings panel replaces the palette while
+    the node is selected, and can also switch back by itself (a canvas
+    refresh), so act on whichever the user sees."""
+    want = page.get_by_test_id(f"palette-tab-{tab_id}")
+    back = page.get_by_test_id("panel-back-to-palette")
+    deadline = time.monotonic() + 30
+    while not want.is_visible():
+        assert time.monotonic() < deadline, f"palette tab {tab_id} never showed"
+        if back.is_visible():
+            try:
+                back.click(timeout=3000)
+            except Exception as exc:  # it went away on its own: look again
+                logger.info("back to palette went away before the click (%s)", type(exc).__name__)
+        page.wait_for_timeout(200)
+    click(page, server, want, f"{tab_id} tab")
+
+
+def palette_item(page, label: str):
+    return page.locator(f'[data-testid="palette-item"][data-label="{label}"]').first
+
+
+def new_palette_entry(page, server, tab_id: str, button_title: str, placeholder: str, name: str) -> None:
+    """The ``+`` on a palette tab: type a name, Enter, wait for the entry."""
+    palette_tab(page, server, tab_id)
+    page.get_by_title(button_title).click()
+    page.get_by_placeholder(placeholder).fill(name)
+    page.keyboard.press("Enter")
+    palette_item(page, name).wait_for()
+    logger.info("step new %s: %s", tab_id, name)
+
+
+def place_from_palette(page, server, tab_id: str, label: str, fx: float, fy: float) -> None:
+    """Drag a palette entry onto the canvas at (fx, fy) of the pane."""
+    palette_tab(page, server, tab_id)
+    item = palette_item(page, label)
+    item.wait_for()
+    pane = page.locator(".react-flow__pane").first
+    box = pane.bounding_box()
+    before = page.locator(".react-flow__node").count()
+    zoom_out = page.locator(".react-flow__controls-zoomout")
+    for _ in range(3):  # a fresh canvas zooms in on its first node: make room
+        if zoom_out.is_disabled():  # React Flow disables it at the minimum zoom
+            break
+        zoom_out.click()
+    item.drag_to(pane, target_position={"x": box["width"] * fx, "y": box["height"] * fy})
+    page.wait_for_function(f"document.querySelectorAll('.react-flow__node').length > {before}")
+    logger.info("step place %s %s", tab_id, label)
+
+
+def move_node(page, node_loc, fx: float, fy: float) -> None:
+    """Drag a node by its top-left corner (clear of its buttons) so that
+    corner lands at (fx, fy) of the pane."""
+    box = node_loc.bounding_box()
+    pane = page.locator(".react-flow__pane").first.bounding_box()
+    page.mouse.move(box["x"] + 3, box["y"] + 3)
+    page.mouse.down()
+    page.mouse.move(pane["x"] + pane["width"] * fx, pane["y"] + pane["height"] * fy, steps=12)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+
+
+def fit_view(page) -> None:
+    page.locator(".react-flow__controls-fitview").click()
+    page.wait_for_timeout(400)
+
+
+def handle(node_loc, kind: str, handle_id: str | None = None):
+    """A node's ``source`` or ``target`` handle; function inputs are
+    ``in__<argument>``."""
+    sel = f".react-flow__handle.{kind}" + (f'[data-handleid="{handle_id}"]' if handle_id else "")
+    return node_loc.locator(sel).first
+
+
+def connect(page, server, src, dst, what: str) -> None:
+    """Draw a line from handle *src* to handle *dst* with the mouse, then
+    wait until the server has stored it.
+
+    The canvas draws the line before the server has stored it (3-7 s while
+    the graph is rebuilt, 2026-12-08); a ▶ Run in that window finds no line
+    ("no output line is drawn"). A user is slower than that, a test is not,
+    so wait for the stored line and log how long the window was."""
+    before_drawn = page.locator(".react-flow__edge").count()
+    before_stored = len(api_get(server, "pipeline")["edges"])
+    a, b = src.bounding_box(), dst.bounding_box()
+    page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=12)
+    page.mouse.up()
+    page.wait_for_function(f"document.querySelectorAll('.react-flow__edge').length > {before_drawn}")
+    t0 = time.monotonic()
+    while len(api_get(server, "pipeline")["edges"]) <= before_stored:
+        assert time.monotonic() - t0 < STEP_TIMEOUT_MS / 1000, (
+            f"{what}: drawn but never stored; server log: {server['log']}"
+        )
+        time.sleep(0.2)
+    logger.info("step connect %s (stored %.1fs after it was drawn)", what, time.monotonic() - t0)
+
+
+def run(page, server, fn_label: str, timeout_s: float = 180) -> dict:
+    """▶ Run on a function node; returns the ``run_done`` frame."""
+    page.smoke_frames.clear()
+    t0 = time.monotonic()
+    click(page, server, node(page, "function", fn_label).get_by_test_id("run-button").first, f"run {fn_label}")
+    done = wait_for_frame(page, "run_done", timeout_s)
+    assert done is not None, f"run {fn_label}: no run_done in {timeout_s}s; server log: {server['log']}"
+    logger.info(
+        "step run %s in %.1fs: success=%s completed=%s failed=%s",
+        fn_label, time.monotonic() - t0, done.get("success"),
+        done.get("completed_combos"), done.get("failed_combos"),
+    )
+    return done
+
+
+_PLOTLY_JS = """() => [...document.querySelectorAll('.js-plotly-plot')].map(gd =>
+  (gd.data || []).map(t => ({type: t.type, name: t.name ?? null, orientation: t.orientation ?? null,
+                             x: t.x ? [...t.x] : null, y: t.y ? [...t.y] : null})))"""
+
+
+def plotly_data(page) -> list[list[dict]]:
+    """Every Plotly figure on the page: its traces' type, name, x and y."""
+    return page.evaluate(_PLOTLY_JS)
+
+
+_DB_VALUES_SCRIPT = r"""
+import json, math, sys
+import pandas as pd
+import scidb
+from scidb import BaseVariable
+db_path, keys, names = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3:]
+scidb.configure_database(db_path, keys)
+def plain(v):
+    if isinstance(v, (pd.DataFrame, pd.Series)):
+        return f"<{type(v).__name__} {getattr(v, 'shape', '')}>"
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return repr(v)[:80]
+    return None if math.isnan(f) else f
+out = {}
+for name in names:
+    df = type(name, (BaseVariable,), {}).load(as_df=True)
+    out[name] = [{**{k: (None if pd.isna(r.get(k)) else str(r.get(k))) for k in keys if k in df.columns},
+                  "value": plain(r["data"])} for r in df.to_dict("records")]
+print("DBVALUES" + json.dumps(out))
+"""
+
+
+def db_values(project: Path, db_file: str, keys: list[str], names: list[str]) -> dict[str, list[dict]]:
+    """Load variables straight from the database file, in a subprocess (the
+    GUI server must have stopped: DuckDB locks the file). Each record is
+    ``{key: str|None, ..., "value": float|None|"<DataFrame (r, c)>"}``."""
+    t0 = time.monotonic()
+    out = subprocess.run(
+        [sys.executable, "-c", _DB_VALUES_SCRIPT, str(project / db_file), json.dumps(keys), *names],
+        capture_output=True, text=True, timeout=300, cwd=project,
+    )
+    line = next((ln for ln in out.stdout.splitlines() if ln.startswith("DBVALUES")), None)
+    assert line, f"db_values failed:\n{out.stderr[-3000:]}"
+    logger.info("db_values %s in %.1fs", names, time.monotonic() - t0)
+    return json.loads(line[len("DBVALUES"):])

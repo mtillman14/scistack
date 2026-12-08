@@ -137,7 +137,12 @@ class TestSummaryPart:
 
     def test_a_rerun_is_its_own_report_and_resaves(self, db):
         for_each(rep_scale, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
-        for_each(rep_scale, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
+        # skip_computed=False: a forced re-run (the default skips up-to-date
+        # combinations since 2026-12-08, and then nothing would re-save).
+        for_each(
+            rep_scale, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut],
+            skip_computed=False, **_grid(),
+        )
         newest, first = run_reports(db, rep_scale)
         (out,) = run_report(db, newest.run_id).outputs
         assert (out["new_records"], out["resaved_records"]) == (0, 3)

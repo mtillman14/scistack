@@ -103,8 +103,12 @@ class TestRule:
 
     def test_recorder_without_a_list_applies_the_same_rule(self):
         # The MATLAB bridge passes only the options it knows.
+        # skip_computed's default is True (foreach_call.SKIP_COMPUTED_DEFAULT),
+        # so True is not shown and False is.
         rec = RunRecorder("f", on_error=None, skip_computed=True, save=False)
-        assert rec.settings["non_default"] == ["skip_computed=true", "save=false"]
+        assert rec.settings["non_default"] == ["save=false"]
+        rec = RunRecorder("f", on_error=None, skip_computed=False, save=True)
+        assert rec.settings["non_default"] == ["skip_computed=false"]
 
 
 class TestStoredWithTheRun:

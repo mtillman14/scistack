@@ -92,7 +92,7 @@ Rules:
 - [Left panel: Runs / Data / Steps tabs (VS Code Activity Bar)](left-panel.md) — `left-panel.md`
 - [Multi-session GUI: one tab per database](gui-multi-session.md) — `gui-multi-session.md`
 - [Node click → right-sidebar settings panel](node-click-to-sidebar.md) — `node-click-to-sidebar.md`
-- [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md`
+- [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md` (§13: node redirects, an edge drawn from a folded id)
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`
 - [Planning keys, ragged keys and "not recorded"](planning-keys.md) — `planning-keys.md`
@@ -139,7 +139,7 @@ Rules:
 - [`distribute` vs the spread rule — two ways rows become records](distribute-vs-spread.md) — `distribute-vs-spread.md`
 - [as_table Column Type Normalization](as-table-column-types.md) — `as-table-column-types.md`
 - [for_columns — Column-Wise Iteration + Reassembly](for-columns-iteration.md) — `for-columns-iteration.md`
-- [for_each Caching / skip_computed](for-each-caching.md) — `for-each-caching.md`
+- [for_each: which combinations run, which are skipped (skip_computed default, shadow check, cycle guard)](for-each-caching.md) — `for-each-caching.md`
 - [for_each Input Unwrapping and as_table Behavior](for-each-input-unwrapping.md) — `for-each-input-unwrapping.md`
 - [for_each kwarg parity: scifor <-> scidb, Python + MATLAB](for-each-kwarg-parity.md) — `for-each-kwarg-parity.md`
 - [scifor/scidb Modifier-Class Unification](scifor-scidb-modifier-unification.md) — `scifor-scidb-modifier-unification.md`

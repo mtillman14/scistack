@@ -7,7 +7,6 @@ and shared by all API endpoints.
 
 import logging
 import os
-import re
 import threading
 import time
 from contextlib import contextmanager
@@ -66,38 +65,11 @@ _external_holder: "str | None" = None
 ACQUIRE_RETRY_TIMEOUT = 5.0
 ACQUIRE_RETRY_INTERVAL = 0.25
 
-# DuckDB's conflict message names the process holding the lock, but the
-# wording is PLATFORM-SPECIFIC and both forms must be recognized.
-#
-# POSIX:
-#   "Could not set lock on file ...: Conflicting lock is held in
-#    /path/to/python (PID 12345)"
-#
-# Windows (this is the one that bit us — it shares no phrase with the POSIX
-# form, so a POSIX-only matcher classifies it as a generic I/O error, skips
-# the retry loop entirely, and surfaces a raw duckdb.IOException):
-#   'Cannot open file "...": The process cannot access the file because it
-#    is being used by another process.
-#
-#    File is already open in
-#    C:\\Program Files\\MATLAB\\R2023b\\bin\\win64\\MATLAB.exe (PID 53772)'
-#
-# The PID is the single most useful thing we can tell the user, so pull it
-# out rather than dumping the whole multi-line IOException at them.
-_LOCK_PID_RE = re.compile(r"\(PID (\d+)\)")
-_LOCK_HOLDER_RE = re.compile(
-    r"(?:Conflicting lock is held in|File is already open in)\s*"
-    r"(.*?)(?: \(PID \d+\))?[.\n]",
-    re.DOTALL,
-)
-# Any one of these marks a message as a lock conflict rather than a genuine
-# I/O error. Kept as a tuple so adding a platform means adding a phrase.
-_LOCK_CONFLICT_MARKERS = (
-    "Conflicting lock",  # POSIX
-    "set lock on file",  # POSIX
-    "File is already open in",  # Windows
-    "being used by another process",  # Windows
-)
+# Recognising a lock conflict, and reading the holder and PID out of
+# DuckDB's platform-specific message, is sciduckdb's job
+# (``sciduckdb.lock_conflict``): MATLAB's open and the GUI's open must agree
+# on what a lock conflict is. This module only turns one into
+# DatabaseLockedError.
 
 
 class DatabaseLockedError(RuntimeError):
@@ -149,24 +121,20 @@ class DatabaseLockedError(RuntimeError):
 def _as_locked_error(exc: Exception) -> "DatabaseLockedError | None":
     """Classify a ``reopen()`` failure as a lock conflict, or ``None``.
 
-    Matches on the message rather than the exception type: DuckDB reports
-    this as a plain ``IOException`` shared with unrelated I/O problems, and
-    a genuine I/O error must NOT be retried or reported as "MATLAB has it".
-
-    Both the POSIX and Windows wordings count — see
-    ``_LOCK_CONFLICT_MARKERS``. They share no common phrase, so a matcher
-    written against one platform silently fails open on the other.
+    The classification is ``sciduckdb.lock_conflict``'s (both platform
+    wordings; a genuine I/O error is not a conflict and must not be retried
+    or reported as "MATLAB has it").
     """
-    text = str(exc)
-    if not any(marker in text for marker in _LOCK_CONFLICT_MARKERS):
+    from sciduckdb import lock_conflict
+
+    conflict = lock_conflict(exc)
+    if conflict is None:
         return None
-    pid_match = _LOCK_PID_RE.search(text)
-    holder_match = _LOCK_HOLDER_RE.search(text)
     return DatabaseLockedError(
         _db_path,
-        holder_match.group(1).strip() if holder_match else None,
-        pid_match.group(1) if pid_match else None,
-        text,
+        conflict.holder,
+        str(conflict.pid) if conflict.pid is not None else None,
+        conflict.raw,
     )
 
 
@@ -640,8 +608,8 @@ def get_db() -> DatabaseManager:
 # a missing marker is ambiguous on its own: still running, or gone.
 #
 # DuckDB answers it for us. Its lock-conflict message names the process
-# holding the file — ``_LOCK_HOLDER_RE`` / ``_LOCK_PID_RE`` above already
-# parse both the POSIX and the Windows spelling — so a failed open tells us
+# holding the file — ``sciduckdb.lock_conflict`` parses both the POSIX and
+# the Windows spelling — so a failed open tells us
 # *which* process owns the database, and the OS tells us whether that
 # process still exists.
 # ---------------------------------------------------------------------------

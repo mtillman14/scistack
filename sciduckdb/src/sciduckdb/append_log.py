@@ -300,3 +300,20 @@ def remove(duck, log: LogTable, keys) -> int:
         raise ValueError(f"remove({log.name}): a keyless log table has no keys to remove")
     df = _frame(log, keys, log.keys, "remove")
     return _insert(duck, log, df, log.keys, True, "remove")
+
+
+def removed_keys(duck, log: LogTable, values: Sequence) -> set:
+    """The members of *values* whose key's latest row is a tombstone: keys
+    that existed and were removed. A key never written, or written again
+    after its removal, is not in the result. For a log with ONE key column;
+    *values* are values of that column."""
+    if len(log.keys) != 1:
+        raise ValueError(f"removed_keys({log.name}): needs exactly one key column, has {log.keys}")
+    values = list(dict.fromkeys(values))
+    if not values:
+        return set()
+    key = log.keys[0]
+    marks = ", ".join("?" for _ in values)
+    latest = log._latest_sql((key, "removed"), f'WHERE l."{key}" IN ({marks}) ')
+    rows = duck.fetchall(f"SELECT \"{key}\" FROM ({latest}) WHERE removed", values)
+    return {r[0] for r in rows}

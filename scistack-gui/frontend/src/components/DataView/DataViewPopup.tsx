@@ -33,6 +33,7 @@ import {
   dataKindTitle,
   filterRows,
   footerTitle,
+  inheritedFrom,
   legendEntries,
   type Cell,
   type CellState,
@@ -57,6 +58,11 @@ const STATE_COLOR: Record<CellState, string> = {
   excluded: '#9ca3af',
 }
 
+
+/** `subject=1, session=BL`, or "(whole dataset)" for no keys. */
+function stepsText(steps: Step[]): string {
+  return steps.map(([k, v]) => `${k}=${v}`).join(', ') || '(whole dataset)'
+}
 
 interface Selected {
   column: Column
@@ -163,15 +169,24 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
         </td>
         {columns.map(col => {
           const cell = cellFor(col, row.path)
+          // A coarser variable on a finer row (subject-level on a trial):
+          // dimmed, since it is saved at its own location, not here.
+          const from = inheritedFrom(col, row.path)
+          const fromText = from ? stepsText(from) : ''
           const isSel = selected?.column.variable === col.variable && selected.row.id === row.id
           return (
             <td
               key={col.variable}
               style={{ ...styles.glyphCell, ...(isSel ? styles.selectedCell : {}) }}
-              title={cell ? `${col.variable}: ${cell.detail || cell.state}` : `${col.variable}: not at this level`}
+              title={cell
+                ? `${col.variable}: ${cell.detail || cell.state}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}`
+                : `${col.variable}: not at this level`}
               onClick={() => setSelected({ column: col, row, cell })}
+              data-inherited={from ? 'true' : undefined}
             >
-              {cell ? <span style={{ color: STATE_COLOR[cell.state] }}>{cell.glyph}</span> : <span style={styles.none}>·</span>}
+              {cell
+                ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}) }}>{cell.glyph}</span>
+                : <span style={styles.none}>·</span>}
             </td>
           )
         })}
@@ -319,7 +334,8 @@ function CellPane({ selected, onChanged, onClose }: {
   const [previewOpen, setPreviewOpen] = useState(false)
   const keys = column.keys.filter(k => row.path.some(([rk]) => rk === k))
   const loc: Step[] = row.path.filter(([k]) => keys.includes(k))
-  const locText = loc.map(([k, v]) => `${k}=${v}`).join(', ') || '(whole dataset)'
+  const locText = stepsText(loc)
+  const from = inheritedFrom(column, row.path)
   const ids = cell?.record_ids ?? []
 
   useEffect(() => {
@@ -377,6 +393,9 @@ function CellPane({ selected, onChanged, onClose }: {
         <b>{column.variable}</b> at {locText}
         <button type="button" style={styles.close} onClick={onClose} title="Close">×</button>
       </div>
+      {from && (
+        <div style={styles.muted}>Saved per {column.keys.join(', ')}: the same value on every {row.key} under {locText}.</div>
+      )}
       {cell ? (
         <div style={{ color: STATE_COLOR[cell.state], margin: '4px 0' }}>{cell.glyph} {cell.detail || cell.state}</div>
       ) : (
@@ -540,6 +559,7 @@ const styles: Record<string, React.CSSProperties> = {
   glyphCell: { textAlign: 'center', cursor: 'pointer', borderBottom: '1px solid #f1f5f9', borderLeft: '1px solid #f8fafc', fontSize: 13 },
   selectedCell: { outline: '2px solid #0e7490' },
   none: { color: '#e2e8f0' },
+  inherited: { opacity: 0.35 },
   footHead: { fontWeight: 600, padding: 4, position: 'sticky', bottom: 0, background: '#f8fafc' },
   footCell: { textAlign: 'center', fontSize: 10, padding: '4px 2px', position: 'sticky', bottom: 0, background: '#f8fafc', whiteSpace: 'nowrap' },
   pane: { width: 340, borderLeft: '1px solid #e2e8f0', padding: 10, overflow: 'auto' },

@@ -20,6 +20,7 @@ fails if the bridge imports anything private from scidb again.
   :class:`RunContext` (``scidb.run.foreach_call``).
 * :func:`save_resolved` — everything after it, from the loop's result table.
 * :func:`build_skip_hook` — the ``skip_computed`` pre-combo filter.
+* :func:`resolve_skip_computed` — ``None`` (not given) -> scidb's default.
 * :func:`resolve_for_columns` — ``for_columns()`` -> concrete column lists.
 * :func:`endpoint_policy` — the plot_/stat_ endpoint rules.
 * :func:`apply_introspect` — the ``introspect=`` columns on a result table.
@@ -28,7 +29,7 @@ fails if the bridge imports anything private from scidb again.
 from __future__ import annotations
 
 from scidb.run.foreach import _apply_introspect as apply_introspect
-from scidb.run.foreach_call import RunContext, RunSelection
+from scidb.run.foreach_call import RunContext, RunSelection, resolve_skip_computed
 from scidb.run.foreach_config import RunOptions
 from scidb.run.foreach import _build_skip_hook as build_skip_hook
 from scidb.run.foreach import _endpoint_policy as endpoint_policy
@@ -55,5 +56,6 @@ __all__ = [
     "endpoint_policy",
     "prepare",
     "resolve_for_columns",
+    "resolve_skip_computed",
     "save_resolved",
 ]

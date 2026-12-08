@@ -811,6 +811,65 @@ def _save_generated(
             )
 
 
+def skipped_graph_records_of(state: "_ForEachState", outputs: list, db: "DatabaseManager") -> list:
+    """The existing outputs of the combos skip_computed skipped, as graph
+    records for this run's ``record_run`` (``provenance.done``). Empty when
+    nothing was skipped. A skipped combination then records this run, its step
+    name, Parameter names and PathInput specs, and writes no data row."""
+    combos = state.skipped_combos or []
+    if not combos:
+        return []
+    from scidb.provenance.done import skipped_graph_records
+
+    t0 = time.perf_counter()
+    records = skipped_graph_records(
+        db, state.config_keys, state.bindings, combos, outputs, _pooled_params_of(state)
+    )
+    Log.info(
+        f"[skip-refresh] {state.fn_name}: {len(combos)} skipped combination(s) -> "
+        f"{len(records)} existing output record(s) recorded on this run in "
+        f"{(time.perf_counter() - t0) * 1000:.1f} ms"
+    )
+    return records
+
+
+def record_skipped_only(state: "_ForEachState", outputs: list, db: "DatabaseManager") -> None:
+    """A run that saved nothing but skipped combinations: record the run on
+    their existing outputs (one transaction, like a save). Never fails the
+    run: the results are already there; only the run details would lag."""
+    if db is None:
+        db = get_database()
+    fn_name = state.fn_name
+    try:
+        records = skipped_graph_records_of(state, outputs, db)
+        if not records:
+            return
+        from scidb.provenance.intent import current_output_names as _current_output_names
+
+        with db.transaction(f"for_each_skip_refresh({fn_name})"):
+            run_id = _provenance_save.record_run(
+                db,
+                records,
+                function_name=fn_name,
+                where_clause=state.config_keys.get("__where"),
+                glue_virtual=state.glue_virtual,
+                glue_chains=state.glue_chains,
+                parameter_names=state.parameter_names,
+                path_input_specs=state.path_input_specs,
+                output_types=[_output_type_label(o) for o in outputs],
+                output_params=getattr(state.fn, "output_params", None) or _current_output_names(),
+                run_id=getattr(state.run_recorder, "run_id", None),
+            )
+        if state.run_recorder is not None:
+            state.run_recorder.saved(run_id, 0)
+        Log.info(f"[skip-refresh] {fn_name}: recorded run_id={run_id}, no data written")
+    except Exception as e:
+        Log.warn(
+            f"[skip-refresh] {fn_name}: run details not refreshed: {type(e).__name__}: {e}",
+            exc_info=True,
+        )
+
+
 def _record_provenance(
     plan: SavePlan, state: "_ForEachState", db: "DatabaseManager", report: SaveReport
 ) -> None:
@@ -824,7 +883,7 @@ def _record_provenance(
 
         report.run_id = _provenance_save.record_run(
             db,
-            report.graph_records,
+            report.graph_records + skipped_graph_records_of(state, plan.outputs, db),
             function_name=plan.fn_name,
             where_clause=state.config_keys.get("__where"),
             glue_virtual=state.glue_virtual,

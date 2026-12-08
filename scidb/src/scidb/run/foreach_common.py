@@ -163,6 +163,10 @@ class _ForEachState:
     # Combos removed by the pre-combo hook (skip_computed): already up to
     # date, so they never reach scifor. Folded into the run-summary log line.
     skip_computed_count: int = 0
+    # The combos themselves: the save records their existing outputs on this
+    # run (provenance.done.skipped_graph_records), so a skipped run refreshes
+    # its step name, Parameter names and PathInput specs without recomputing.
+    skipped_combos: Any = None  # list | None
     # The run's recorder (scidb.provenance.run_summary.RunRecorder), set by
     # `_run_concrete` after prepare; the save tells it the `_run` id it
     # wrote. None on a path that records no summary (the MATLAB bridge).

@@ -1154,7 +1154,7 @@ def build_graph(
     from scistack_gui.services.variant_cards_service import canvas_variants
 
     t_variants = time.perf_counter()
-    node_variants = canvas_variants(
+    node_variants, variant_cards = canvas_variants(
         db, [v for v in agg.all_var_types if record_counts.get(v, 0) > 0], record_counts
     )
     logger.info(
@@ -1865,7 +1865,7 @@ def build_graph(
         # the GUI only adds its own reasons (an unconnected input).
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
-        attach_step_verdicts(db, nodes)
+        attach_step_verdicts(db, nodes, variant_cards=variant_cards)
 
     logger.info("[pipeline] Graph build complete - assembling final result")
     if not with_run_states:

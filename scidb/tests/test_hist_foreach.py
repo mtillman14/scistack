@@ -6,8 +6,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from functools import partial
+
 from conftest import make_simple_mock_db
-from scidb import Fixed, for_each
+from scidb import Fixed
+from scidb import for_each as _for_each
+
+# skip_computed=False: these tests drive for_each's iteration with mock
+# databases, which have no provenance graph for the skip check to read
+# (skip_computed is on by default since 2026-12-08; test_hist_skip_computed.py
+# covers it).
+for_each = partial(_for_each, skip_computed=False)
 
 
 class MockVariable:
@@ -187,15 +196,15 @@ class TestForEachBasic:
         for_each(
             process,
             inputs={"x": MockVariableA},
-            outputs=[MockVariableA, MockVariableB],
+            outputs=[MockOutput, MockOutputB],
             db=make_simple_mock_db(),
             subject=[1],
         )
 
-        assert len(MockVariableA.saved_data) == 1
-        assert len(MockVariableB.saved_data) == 1
-        assert MockVariableA.saved_data[0]["data"] == "output_a"
-        assert MockVariableB.saved_data[0]["data"] == "output_b"
+        assert len(MockOutput.saved_data) == 1
+        assert len(MockOutputB.saved_data) == 1
+        assert MockOutput.saved_data[0]["data"] == "output_a"
+        assert MockOutputB.saved_data[0]["data"] == "output_b"
 
 
 class TestForEachWithFixed:
@@ -1404,8 +1413,12 @@ class TestForEachSchemaFiltering:
         # All explicit => no filtering, full 2x2=4 iterations
         assert len(MockOutput.saved_data) == 4
 
-    def test_no_filtering_with_pathinput(self):
-        """PathInput in inputs, [] used — full product preserved."""
+    def test_pathinput_beside_a_variable_is_filtered(self):
+        """PathInput plus a database variable, [] used: filtered to the
+        combinations that exist, like any call reading the database. Until
+        2026-12-08 any PathInput skipped the filter and ran the full product,
+        recording the combinations with no input as "no data"
+        (test_pathinput_ragged_existing_combos.py)."""
         from scifor import PathInput
 
         def process(filepath, x):
@@ -1428,11 +1441,39 @@ class TestForEachSchemaFiltering:
             session=[],
         )
 
-        # PathInput present => no filtering, full 2x2=4 iterations
+        # A database variable is read => only the 1 existing combination
+        assert len(MockOutput.saved_data) == 1
+
+    def test_no_filtering_for_a_pathinput_only_loader(self):
+        """Only a PathInput, [] used: a loader creates locations the database
+        does not have yet, so the full product is preserved."""
+        from scifor import PathInput
+
+        def process(filepath):
+            return "result"
+
+        db = self._make_mock_db(
+            schema_values={"subject": ["1", "2"], "session": ["A", "B"]},
+            schema_combinations={
+                ("subject", "session"): [("1", "A")],
+            },
+            schema_keys=["subject", "session"],
+        )
+
+        for_each(
+            process,
+            inputs={"filepath": PathInput("{subject}/data.csv", name="{subject}/data.csv")},
+            outputs=[MockOutput],
+            db=db,
+            subject=[],
+            session=[],
+        )
+
+        # Loader => no filtering, full 2x2=4 iterations
         assert len(MockOutput.saved_data) == 4
 
-    def test_no_filtering_with_fixed_pathinput(self):
-        """Fixed(PathInput) in inputs, [] used — full product preserved."""
+    def test_fixed_pathinput_beside_a_variable_is_filtered(self):
+        """Fixed(PathInput) plus a database variable, [] used: filtered."""
         from scifor import PathInput
 
         def process(filepath, x):
@@ -1458,8 +1499,8 @@ class TestForEachSchemaFiltering:
             session=[],
         )
 
-        # Fixed(PathInput) present => no filtering
-        assert len(MockOutput.saved_data) == 4
+        # A database variable is read => only the 1 existing combination
+        assert len(MockOutput.saved_data) == 1
 
     def test_mixed_resolved_and_explicit(self):
         """One key [], one explicit."""

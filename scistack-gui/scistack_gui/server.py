@@ -39,6 +39,7 @@ from pathlib import Path
 # layer record (propagate=True), so only non-scistack loggers get a plain
 # stderr handler of their own.
 from scidb.model.log import Log as _Log
+from sciduckdb import statement_tally
 
 _Log.attach()
 _Log.set_level("DEBUG", sink="console")
@@ -395,6 +396,12 @@ def _handle_request(req: dict) -> None:
     summary = _summarize_params(params)
     Log.debug(f"RPC >> {method}({summary})")
     t0 = time.monotonic()
+    # Every statement this request runs, totalled by sciduckdb (the owner of
+    # statement timing). Each request has its own thread and so its own
+    # context: concurrent requests never count each other's statements.
+    # Exited in the outer `finally` below.
+    tally_cm = statement_tally(method)
+    tally = tally_cm.__enter__()
 
     # Exactly one frame per request: the safety net below must not answer a
     # request the normal path already answered, or the caller sees a stray
@@ -431,15 +438,19 @@ def _handle_request(req: dict) -> None:
                 if method.startswith(("get_", "list_"))
                 else None
             )
+            sql_note = tally.headline()
             if counts is not None:
-                Log.info(f"RPC << {method} -> {counts} ({elapsed_ms:.1f}ms)")
+                Log.info(f"RPC << {method} -> {counts} ({elapsed_ms:.1f}ms; {sql_note})")
             elif elapsed_ms >= SLOW_RPC_MS:
                 # A slow write or plot call is the one the user waited on;
                 # at DEBUG, plot_resolve's end-to-end time (load + layout +
                 # serialise) was absent from scidb.model.log (2026-10-15).
-                Log.info(f"RPC << {method} OK ({elapsed_ms:.1f}ms) — slow")
+                Log.info(f"RPC << {method} OK ({elapsed_ms:.1f}ms; {sql_note}) — slow")
             else:
-                Log.debug(f"RPC << {method} OK ({elapsed_ms:.1f}ms)")
+                Log.debug(f"RPC << {method} OK ({elapsed_ms:.1f}ms; {sql_note})")
+            if elapsed_ms >= SLOW_RPC_MS:
+                # Which statements the time went to (plan-get-pipeline-perf.md).
+                Log.info(tally.summary())
             _answer(lambda: _respond(req_id, result))
         except DatabaseLockedError as locked:
             elapsed_ms = (time.monotonic() - t0) * 1000
@@ -485,6 +496,8 @@ def _handle_request(req: dict) -> None:
                 method,
                 req_id,
             )
+    finally:
+        tally_cm.__exit__(None, None, None)
 
 
 def _fatal(message: str) -> None:

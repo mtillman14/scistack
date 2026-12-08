@@ -125,6 +125,8 @@ PORTABILITY: dict[str, str] = {
     "_pipeline_parameter_value_groups": "global",
     "_pipeline_path_input_history": "history",
     "_pipeline_path_input_renames": "history",
+    # Only bridges the seconds between a fold and the canvas seeing it.
+    "_pipeline_node_redirects": "history",
     "_pipelines": "canvas",
     "_pipeline_uses": "canvas",
     "_hypotheses": "canvas",
@@ -240,6 +242,21 @@ tables.declare(
         owner="scistack_gui",
     )
 )
+tables.declare(
+    TableDecl(
+        "_pipeline_node_redirects",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS _pipeline_node_redirects (
+                old_id        VARCHAR NOT NULL,
+                new_id        VARCHAR NOT NULL,
+                redirected_at TIMESTAMP NOT NULL DEFAULT current_timestamp
+            )
+            """,
+        ),
+        owner="scistack_gui",
+    )
+)
 PIPELINES = tables.declare(
     TableDecl.log_table(
         "_pipelines",
@@ -317,6 +334,10 @@ def _remove(db, decl: TableDecl, keys: "list[dict]", op: str) -> int:
     if not keys:
         return 0
     assert decl.log is not None
+    if decl in (PIPELINES, HYPOTHESES):
+        memo = getattr(_duck(db), "open_memo", None)
+        if isinstance(memo, dict):
+            memo.pop(_ROOT_SEEDED, None)  # _seed_root checks again
     n = append_log.remove(_duck(db), decl.log, keys)
     logger.debug(
         "[pipeline_store] %s: remove %s keys=%d tombstoned=%d change_id=%s",
@@ -378,6 +399,11 @@ def _hypothesis_row(pipeline_id: str) -> dict:
     }
 
 
+#: Key in ``DuckConnection.open_memo``: the root pipeline and hypothesis
+#: rows are known to exist on this open (``_seed_root``).
+_ROOT_SEEDED = "scistack_gui.pipeline_store.root_seeded"
+
+
 def _seed_root(db) -> None:
     """The starter rows: the root scope always exists, and is the default
     hypothesis, tagged the same as any other. Skipped for a database opened
@@ -388,7 +414,16 @@ def _seed_root(db) -> None:
     if not getattr(db, "starter_rows", True):
         logger.debug("[pipeline_store] root seed skipped: database opened for an import")
         return
-    seeded = _duck(db).fetchone(
+    duck = _duck(db)
+    # Once both rows are seen, they stay for as long as the file is open:
+    # remembered in the connection's open_memo (its one owner) and forgotten
+    # by _remove on any pipeline or hypothesis removal. Before 2026-12-08 this
+    # read ran on every _ensure_tables call, 19 times per canvas build
+    # (.claude/plan-get-pipeline-perf.md).
+    memo = getattr(duck, "open_memo", None)
+    if isinstance(memo, dict) and memo.get(_ROOT_SEEDED):
+        return
+    seeded = duck.fetchone(
         "SELECT (SELECT count(*) FROM _pipelines WHERE pipeline_id = ?), "
         "(SELECT count(*) FROM _hypotheses WHERE pipeline_id = ?)",
         [ROOT_SCOPE, ROOT_SCOPE],
@@ -397,6 +432,8 @@ def _seed_root(db) -> None:
         _append(db, PIPELINES, [_pipeline_row(ROOT_SCOPE, ROOT_SCOPE)], "seed root")
     if not seeded[1]:
         _append(db, HYPOTHESES, [_hypothesis_row(ROOT_SCOPE)], "seed root")
+    if isinstance(memo, dict) and not duck.in_transaction:
+        memo[_ROOT_SEEDED] = True
 
 
 def _ensure_tables(db) -> None:
@@ -481,6 +518,12 @@ def _ensure_tables(db) -> None:
     # rename_path_input); read through path_input_rename_index and resolved
     # only by graph_builder.resolve_renamed_path_input. Append-only.
     tables.ensure(_duck(db), "_pipeline_path_input_renames")
+    # Node redirects: "manual node X was folded into Y" (graduation). The
+    # canvas can still hold X for a few seconds after the fold (the build
+    # that folded it has not reached the screen), and an edge drawn from X
+    # then must land on Y (scistack-debug.log 2026-12-08 11:41:15). Written
+    # by graduate_manual_node only; followed by resolve_node_redirect.
+    tables.ensure(_duck(db), "_pipeline_node_redirects")
     # --- Nested-pipeline scoping (GUI stage) ---
     tables.ensure(_duck(db), "_pipelines")
     tables.ensure(_duck(db), "_pipeline_uses")
@@ -1000,6 +1043,73 @@ def graduate_manual_node(db, old_id: str, new_id: str) -> None:
         )
     _remove(db, NODES, [{"node_id": old_id}], "graduate_manual_node")
     rename_edge_endpoints(db, old_id, new_id)
+    # The edges stored so far now name new_id; one drawn from old_id by a
+    # canvas that has not seen this fold yet is re-pointed when it arrives.
+    record_node_redirect(db, old_id, new_id)
+
+
+def record_node_redirect(db, old_id: str, new_id: str) -> None:
+    """Remember that node *old_id* is now *new_id*. Called from exactly one
+    place, :func:`graduate_manual_node`."""
+    _ensure_tables(db)
+    _duck(db).execute(
+        "INSERT INTO _pipeline_node_redirects (old_id, new_id) VALUES (?, ?)",
+        [old_id, new_id],
+    )
+    logger.info("[pipeline_store] recorded node redirect %s -> %s", old_id, new_id)
+
+
+#: Redirect hops followed before giving up (a cycle would be a bug).
+_MAX_REDIRECT_HOPS = 10
+
+
+def resolve_node_redirect(db, node_id: str) -> str:
+    """*node_id*, or the node it was folded into when it is no longer a
+    stored node. Follows a chain (X folded into Y, Y into Z); the latest
+    redirect of an id wins. An id that is a stored node now is never
+    redirected, so a redirect can never take an edge off a live node."""
+    _ensure_tables(db)
+    current = node_id
+    seen = [current]
+    for _ in range(_MAX_REDIRECT_HOPS):
+        if _duck(db).fetchone(
+            "SELECT 1 FROM _pipeline_nodes WHERE node_id = ?", [current]
+        ) is not None:
+            break
+        row = _duck(db).fetchone(
+            "SELECT new_id FROM _pipeline_node_redirects WHERE old_id = ? "
+            "ORDER BY redirected_at DESC, rowid DESC LIMIT 1",
+            [current],
+        )
+        if row is None:
+            break
+        current = row[0]
+        if current in seen:
+            logger.warning("[pipeline_store] node redirect cycle: %s", seen + [current])
+            return node_id
+        seen.append(current)
+    if current != node_id:
+        logger.info(
+            "[pipeline_store] node %s was folded away; following redirect(s) %s",
+            node_id,
+            " -> ".join(seen),
+        )
+    return current
+
+
+def removed_node_ids(db, node_ids) -> set:
+    """The ids in *node_ids* whose node row was stored and then removed
+    (graduation, glue removal, a cleared pipeline...). A placement suffix is
+    ignored: ``x::main`` is removed when the row ``x`` is. A node never
+    stored (or stored again since) is not in the result."""
+    from scistack_gui.ids import strip_placement
+
+    _ensure_tables(db)
+    ids = list(node_ids)
+    bare = {nid: str(strip_placement(nid)) for nid in ids if nid}
+    assert NODES.log is not None
+    gone = append_log.removed_keys(_duck(db), NODES.log, sorted(set(bare.values())))
+    return {nid for nid, b in bare.items() if b in gone}
 
 
 @_library_lock.internal

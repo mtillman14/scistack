@@ -159,9 +159,11 @@ _NODE_CARD_FIELDS = (
 )
 
 
-def canvas_variants(db, names, pooled_counts: dict[str, int]) -> dict[str, dict]:
-    """``{variable: node payload}``: what each Variable node says about its
-    variants. Called inside the canvas build (which already holds the
+def canvas_variants(db, names, pooled_counts: dict[str, int]) -> "tuple[dict[str, dict], dict]":
+    """``({variable: node payload}, {variable: VariantCards})``: what each
+    Variable node says about its variants, and the cards it was read from
+    (the build hands them on to the outdated check, which needs the same
+    light build). Called inside the canvas build (which already holds the
     connection).
 
     "Current" is the Variants popup's: the cards scidb marks ``is_default``
@@ -192,7 +194,7 @@ def canvas_variants(db, names, pooled_counts: dict[str, int]) -> dict[str, dict]
             [f"V{c.ordinal}" for c in current] or "none",
             f" (pinned via {result.default_sources})" if result.default_selection else "",
         )
-    return out
+    return out, built
 
 
 # ---------------------------------------------------------------------------

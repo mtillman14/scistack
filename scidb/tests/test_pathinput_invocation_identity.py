@@ -195,6 +195,8 @@ class TestMovedDataKeepsItsIdentity:
     def test_the_stored_spec_follows_the_files(self, db, root, tmp_path):
         self._run(root)
         moved = _tree(tmp_path / "moved", {"a.txt": "1"})
+        # Skipped as up to date (a moved root is the same computation), yet
+        # the run still records where the files are now (skip refresh).
         self._run(moved)
         [inv] = _invocations_by_output(db, "read_number")["TableA"]
         assert str(moved) in pq.invocation_path_inputs(db._duck, inv)["filepath"]

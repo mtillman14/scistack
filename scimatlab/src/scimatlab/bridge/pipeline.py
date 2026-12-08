@@ -94,7 +94,7 @@ def pipeline_register_step(
     distribute: "bool | str" = False,
     as_table=None,
     save: bool = True,
-    skip_computed: bool = False,
+    skip_computed: "bool | None" = None,
     schema_keys=None,
     schema_filter=None,
     glue=None,
@@ -137,7 +137,8 @@ def pipeline_register_step(
             "distribute": distribute_option(distribute),
             "as_table": as_table,
             "save": bool(save),
-            "skip_computed": bool(skip_computed),
+            # None (unset in MATLAB) follows the pipeline run's option.
+            "skip_computed": None if skip_computed is None else bool(skip_computed),
             "schema_keys": schema_keys_arg,
             "schema_filter": schema_filter_arg,
             "glue": _reconstruct_glue_chains(glue) or None,

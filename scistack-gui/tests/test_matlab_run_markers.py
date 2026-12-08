@@ -159,6 +159,7 @@ def test_a_report_wins_over_any_liveness_inference():
     verdict = classify(
         done=_done(ok=True),
         started=True,
+        opened=True,
         busy=False,
         idle_for=IDLE_GRACE_S * 10,
         since_dispatch=STARTUP_GRACE_S * 10,
@@ -170,7 +171,7 @@ def test_a_report_wins_over_any_liveness_inference():
 def test_a_failed_run_carries_matlabs_own_error():
     verdict = classify(
         done=_done(ok=False, identifier="MATLAB:badsubscript", message="Index exceeds"),
-        started=True, busy=False, idle_for=0, since_dispatch=1, matlab_gone=False,
+        started=True, opened=True, busy=False, idle_for=0, since_dispatch=1, matlab_gone=False,
     )
     assert verdict.kind == "error"
     assert "MATLAB:badsubscript" in verdict.message
@@ -180,7 +181,7 @@ def test_a_failed_run_carries_matlabs_own_error():
 def test_an_interrupted_run_is_a_failure_not_a_success():
     verdict = classify(
         done=_done(ok=False, interrupted=True),
-        started=True, busy=False, idle_for=0, since_dispatch=1, matlab_gone=False,
+        started=True, opened=True, busy=False, idle_for=0, since_dispatch=1, matlab_gone=False,
     )
     assert verdict.kind == "error"
     assert "interrupted" in verdict.message.lower()
@@ -189,7 +190,7 @@ def test_an_interrupted_run_is_a_failure_not_a_success():
 def test_a_running_run_keeps_waiting():
     """Started, and something live still holds the database."""
     verdict = classify(
-        done=None, started=True, busy=True,
+        done=None, started=True, opened=True, busy=True,
         idle_for=0, since_dispatch=STARTUP_GRACE_S * 100, matlab_gone=False,
     )
     assert verdict.kind == "wait", "a long run must not time out while it is working"
@@ -200,7 +201,7 @@ def test_a_brief_lock_release_does_not_end_a_run():
     while its marker is written. Ending it here would report "unknown" for
     runs that are about to report success."""
     verdict = classify(
-        done=None, started=True, busy=False,
+        done=None, started=True, opened=True, busy=False,
         idle_for=IDLE_GRACE_S / 2, since_dispatch=60, matlab_gone=False,
     )
     assert verdict.kind == "wait"
@@ -208,7 +209,7 @@ def test_a_brief_lock_release_does_not_end_a_run():
 
 def test_a_run_that_stopped_without_reporting_is_unknown_not_failed():
     verdict = classify(
-        done=None, started=True, busy=False,
+        done=None, started=True, opened=True, busy=False,
         idle_for=IDLE_GRACE_S + 1, since_dispatch=60, matlab_gone=True,
     )
     assert verdict.kind == "unknown", "never a plain failure — we do not know it failed"
@@ -223,12 +224,12 @@ def test_a_script_that_never_started_is_reported_once_the_grace_expires():
     it can report anything — which is exactly why .started is written BEFORE
     the preamble."""
     assert classify(
-        done=None, started=False, busy=False,
+        done=None, started=False, opened=False, busy=False,
         idle_for=0, since_dispatch=STARTUP_GRACE_S / 2, matlab_gone=False,
     ).kind == "wait", "MATLAB is allowed time to parse and load pyenv"
 
     verdict = classify(
-        done=None, started=False, busy=False,
+        done=None, started=False, opened=False, busy=False,
         idle_for=0, since_dispatch=STARTUP_GRACE_S + 1, matlab_gone=False,
     )
     assert verdict.kind == "unknown"
@@ -238,10 +239,100 @@ def test_a_script_that_never_started_is_reported_once_the_grace_expires():
 def test_a_slow_start_that_holds_the_database_is_not_declared_dead():
     """Busy means something is working, whatever the markers say."""
     verdict = classify(
-        done=None, started=False, busy=True,
+        done=None, started=False, opened=False, busy=True,
         idle_for=0, since_dispatch=STARTUP_GRACE_S * 10, matlab_gone=False,
     )
     assert verdict.kind == "wait"
+
+
+def test_a_run_still_loading_python_is_not_declared_dead():
+    """Regression, scistack-debug.log 2026-12-08 (run fozibydo).
+
+    .started is written before the pyenv preamble, which took 21.8 s. The
+    database was free the whole time, so 20 s after .started the run was
+    declared "stopped without reporting". run_done made the GUI refresh and
+    hold the file, and MATLAB's configure_database then lost the race to it.
+    Free-database time only means "stopped" once the run has held it.
+    """
+    verdict = classify(
+        done=None, started=True, opened=False, busy=False,
+        idle_for=21.8, since_dispatch=22.5, matlab_gone=False,
+    )
+    assert verdict.kind == "wait"
+
+
+def test_a_run_that_never_opens_the_database_is_reported_after_the_startup_grace():
+    verdict = classify(
+        done=None, started=True, opened=False, busy=False,
+        idle_for=STARTUP_GRACE_S, since_dispatch=STARTUP_GRACE_S + 1,
+        matlab_gone=False,
+    )
+    assert verdict.kind == "unknown"
+    assert "never seen holding the database" in verdict.message
+    assert "Command Window" in verdict.message
+
+
+def test_a_matlab_killed_before_opening_the_database_is_reported_promptly():
+    """No reason to wait out the startup grace for a process that is gone."""
+    verdict = classify(
+        done=None, started=True, opened=False, busy=False,
+        idle_for=IDLE_GRACE_S + 1, since_dispatch=30, matlab_gone=True,
+    )
+    assert verdict.kind == "unknown"
+    assert "process is gone" in verdict.message
+
+
+def test_the_watcher_marks_a_run_opened_only_once_it_holds_the_database(
+    tmp_path, monkeypatch
+):
+    """The watch loop, end to end with a faked probe: the 2026-12-08
+    timeline (started, free for longer than IDLE_GRACE_S, then held, then
+    .done) must end "done", never "unknown"."""
+    import scistack_gui.matlab.run_watch as rw
+    import scistack_gui.runtime.db as db_mod
+
+    run = _tracked_run(tmp_path, "slowpy")
+    run.dispatched_at = 0.0
+    clock = {"t": 0.0}
+    monkeypatch.setattr(rw.time, "time", lambda: clock["t"])
+
+    class _TickingStop:
+        """Each poll's wait advances the fake clock by one second."""
+
+        def wait(self, _timeout):
+            clock["t"] += 1.0
+            return False
+
+    run._stop = _TickingStop()
+    monkeypatch.setattr(
+        rw, "read_started",
+        lambda *_: run_markers.StartedMarker(run_id="slowpy", pid=os.getpid(), at=None)
+        if clock["t"] >= 1 else None,
+    )
+    # Free until t=25 (Python loading), held until t=40, then free.
+    monkeypatch.setattr(
+        db_mod, "probe_lock_holder",
+        lambda _path: db_mod.LockHolder(free=False, holder="MATLAB", pid=os.getpid(), alive=True)
+        if 25 <= clock["t"] < 40 else db_mod.LockHolder(free=True),
+    )
+    monkeypatch.setattr(
+        rw, "read_done",
+        lambda *_: _done(ok=True) if clock["t"] >= 41 else None,
+    )
+    finished = {}
+    monkeypatch.setattr(
+        rw, "_finish",
+        lambda run, success, error, unknown, failures: finished.update(
+            success=success, unknown=unknown, at=clock["t"]
+        ),
+    )
+    monkeypatch.setattr(rw, "_cleanup_markers", lambda run: None)
+    monkeypatch.setattr(rw, "_emit", lambda *a, **k: None)
+
+    rw._watch(run)
+
+    assert run.opened
+    assert finished == {"success": True, "unknown": False, "at": 41.0}
 
 
 # --- liveness -------------------------------------------------------------
@@ -692,7 +783,8 @@ def test_failed_iterations_fail_the_run(make):
     check_at = stripped.index("scistack_tally__ = scidb.internal.iteration_tally('get');")
     assert stripped[check_at + 2].startswith("error('SciStack:iterationsFailed'")
     close_at = stripped.index("scidb.close_database(db);", check_at)
-    catch_at = stripped.index("catch scistack_err__")
+    # The run's own catch (the setup guard has an earlier one).
+    catch_at = stripped.index("catch scistack_err__", check_at)
     assert reset_at < check_at < close_at < catch_at
     # Every for_each call sits between the reset and the check.
     for i, l in enumerate(stripped):
@@ -704,3 +796,63 @@ def test_no_run_id_no_iteration_tally():
     """A preview / copy-to-clipboard script is a user's own script: like the
     Python for_each, it reports failed iterations without raising."""
     assert "iteration_tally" not in _script(run_id=None)
+
+
+@pytest.mark.parametrize("which", ["first_run", "variants", "pipeline"])
+def test_a_setup_failure_reports_itself(monkeypatch, which):
+    """Regression, 2026-12-08: configure_database failed with "being used by
+    another process", but setup ran outside the run's try, so no .done was
+    written and the GUI showed "unknown" while the real error sat in the
+    MATLAB Command Window.
+
+    Setup (pyenv .. configure_database) is guarded by its own try whose
+    catch writes the failure marker and rethrows. The marker carries no
+    iteration tally: it was not reset for this run yet, so it could hold the
+    previous run's failures.
+    """
+    _pin_scimatlab_dir(monkeypatch)
+    variant = {
+        "input_types": {"signal": "RawSignal"},
+        "output_type": "FilteredSignal",
+        "constants": {"low_hz": 20},
+        "record_count": 4,
+    }
+    if which == "pipeline":
+        cmd = _pipeline_script()
+    elif which == "variants":
+        cmd = _script(python_executable="/usr/bin/python3", variants=[variant])
+    else:
+        cmd = _script(python_executable="/usr/bin/python3")
+    stripped = [l.strip() for l in cmd.splitlines()]
+
+    begin_at = next(i for i, l in enumerate(stripped) if "run_marker('begin'" in l)
+    guard_at = stripped.index("try", begin_at + 2)
+    configure_at = next(
+        i for i, l in enumerate(stripped) if l.startswith("db = scidb.configure_database(")
+    )
+    catch_at = stripped.index("catch scistack_err__", configure_at)
+    rethrow_at = stripped.index("rethrow(scistack_err__);", catch_at)
+    assert begin_at < guard_at < configure_at < catch_at < rethrow_at
+    if which != "pipeline":
+        preamble_at = next(i for i, l in enumerate(stripped) if "pyenv(" in l)
+        assert guard_at < preamble_at < configure_at
+
+    report = "\n".join(stripped[catch_at:rethrow_at])
+    assert "scidb.run_marker('finish'" in report
+    assert "scistack_err__.identifier, scistack_err__.message);" in report
+    assert "iteration_tally" not in report, (
+        "the tally was not reset yet; it may hold the previous run's failures"
+    )
+    assert "set_ambient_origin('script')" in report, (
+        "a failed setup must not leave the session recording GUI runs"
+    )
+
+    # The run's own try comes after setup, and still reports on its own.
+    reset_at = stripped.index("scidb.internal.iteration_tally('reset');")
+    assert rethrow_at < reset_at
+
+
+def test_a_preview_script_has_no_setup_guard():
+    """No run_id, nothing watching: no markers, and no guard written for them."""
+    cmd = _script(run_id=None)
+    assert "Setup is guarded" not in cmd

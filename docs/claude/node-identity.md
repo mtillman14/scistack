@@ -534,3 +534,54 @@ not who wins the claim, and its input is filtered for that reason.
 **Tests.** `scistack-gui/tests/test_node_identity.py::TestHiddenClaimants`
 covers the pure-domain rules. It also has an AST guard checking that
 `api/pipeline.py` passes `hidden_node_ids` to `resolve_identities`.
+
+## 13. Node redirects: an edge drawn from a folded id (2026-12-08)
+
+**Bug** (scistack-debug.log 2026-12-08 11:41-12:31). Parameter
+`delsys_sampling_frequency` was dropped from the palette. The canvas names
+every dropped box itself (`{prefix}__{label}__{random}`, `PipelineDAG.tsx`),
+so the box was `param__delsys_sampling_frequency__xd3lim`. The next graph
+build folded it into `param__delsys_sampling_frequency::main` (§11: entity
+boxes still fold), but that build took 4.4 s to reach the page. In that
+window the user drew an edge from the box, and the canvas sent the OLD id.
+`rename_edge_endpoints` had already run, so nothing re-pointed the new edge.
+It was stored pointing at nothing, React Flow never drew it, and the user
+drew it again. Extracting a submodule later made a port for each edge, one
+named after the dead id.
+
+**Why not "reads never write".** The fold happens inside the graph build
+(a read), which sends no event of its own. Moving it into the writes was
+considered and rejected (`.claude/plan-stale-graduated-node-edge.md`). A box
+needs folding when a placeholder is written (palette drop, paste, duplicate,
+extract, undo, pipeline_discovery seeding) or when its twin appears (a GUI,
+MATLAB or CLI run, or a new declaration). The build is the one place that
+sees both. Ten hooks, any one of them missed, would leave a duplicate node,
+and a run-triggered fold could still race the user's hand.
+
+**Rule now: one owner of "id X became Y".**
+
+| piece | role |
+|---|---|
+| `_pipeline_node_redirects` (old_id, new_id) | write-once fact; same pattern as `_pipeline_path_input_renames`; untracked by undo, portability "history" |
+| `pipeline_store.record_node_redirect` | the only writer, called from `graduate_manual_node` |
+| `pipeline_store.resolve_node_redirect` | follows a chain; never moves an id that is a stored node now |
+| `pipeline_store.removed_node_ids` | ids whose `_pipeline_nodes` row was removed (`sciduckdb.append_log.removed_keys`) |
+| `layout_service._current_endpoints` (in `put_edge`) | follows redirects (INFO), then refuses a removed node with no redirect (`StaleNodeError`, WARN) |
+| `scope_service.extract_to_submodule` | leaves out stored edges on a removed node (WARN), so it makes no port for them |
+
+`scope_filter.node_scope` places any id it does not know on the root canvas,
+so a dead id reads as "here". A reader that walks stored edges must check for
+removed nodes itself; extraction does.
+
+**Not covered.** PathInput renames (`rebase_node`) write no redirect: they
+rewrite every placement, so the change is not one exact id. `edge_view` does
+not filter edges on removed nodes; that would be a query on every view, for a
+state `put_edge` no longer produces.
+
+**Tests.**
+- `scistack-gui/tests/test_stale_node_edge.py`: the fold redirect, the
+  refusal, and extraction.
+- `scistack-gui/tests/e2e/test_gui_stale_node_edge.py`: the user's gesture
+  sequence in Chromium. It holds graph responses from the page with
+  `page.route` + `route.fetch()`, so the race is deterministic.
+- `sciduckdb/tests/test_append_log.py::test_removed_keys_*`.

@@ -820,7 +820,13 @@ OUTDATED_NO = False
 OUTDATED_UNKNOWN = None
 
 
-def variant_outdated(db: "DatabaseManager", variable, fn_registry: "dict | None" = None) -> list[dict]:
+def variant_outdated(
+    db: "DatabaseManager",
+    variable,
+    fn_registry: "dict | None" = None,
+    *,
+    cards: "VariantCards | None" = None,
+) -> list[dict]:
     """Per card of *variable*: is it made by its function's current code?
 
     ``outdated`` is True when every record of the card was made by a
@@ -829,13 +835,20 @@ def variant_outdated(db: "DatabaseManager", variable, fn_registry: "dict | None"
     cannot be read or trusted (the ``trusts_hash`` rule of
     ``scidb.provenance.state``). The one owner of the flag: the card badge,
     the variable-node chip and "Clean up outdated…" all read it.
+
+    *cards*: the light build (``include_runs=False, detail=False``) of
+    *variable* when the caller already has it (the canvas build made it for
+    ``current_variants``), so it is not built twice: on 2026-12-08 the second
+    build was a third of the outdated check (.claude/plan-get-pipeline-perf.md).
     """
     from scidb.provenance import query as pq
     from scidb.run.foreach_config import function_hash_for
 
     t0 = time.perf_counter()
     name = getattr(variable, "__name__", variable)
-    cards = build_variant_cards(db, name, include_runs=False, detail=False)
+    reused = cards is not None
+    if cards is None:
+        cards = build_variant_cards(db, name, include_runs=False, detail=False)
     duck = db._duck
     fns = {c.function_name for c in cards.cards if c.function_name}
     ordinals = pq.code_version_ordinals(duck, fns) if fns else {}
@@ -877,6 +890,7 @@ def variant_outdated(db: "DatabaseManager", variable, fn_registry: "dict | None"
         f"[outdated] {name}: {sum(1 for r in out if r['outdated'] is True)} of {len(out)} "
         f"variant(s) outdated, {sum(1 for r in out if r['outdated'] is None)} unknown in "
         f"{(time.perf_counter() - t0) * 1000:.1f} ms"
+        + (" (cards reused from the caller)" if reused else "")
     )
     return out
 

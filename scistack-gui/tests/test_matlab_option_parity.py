@@ -45,13 +45,21 @@ def test_every_option_is_a_scidb_for_each_keyword(name):
     assert name in inspect.signature(scidb_for_each).parameters
 
 
+def _default(spec):
+    """The default the generator compares against: scidb's, as the GUI serves
+    it (``skip_computed`` is declared None, "scidb decides", and is True)."""
+    from scistack_gui.domain.run_options import run_option_defaults
+
+    return run_option_defaults().get(spec.name, spec.default)
+
+
 def _non_default(spec):
     if spec.name == "on_error":
         return "stop"
     if spec.kind == "names":
         return ["x"]
     if spec.kind == "bool":
-        return not spec.default
+        return not _default(spec)
     if spec.kind == "bool_or_key":
         return True
     raise AssertionError(f"no non-default value for {spec.name} ({spec.kind})")
@@ -73,7 +81,14 @@ def test_every_run_option_is_emitted_when_not_default(spec):
     ids=lambda o: o.name,
 )
 def test_a_default_run_option_is_omitted(spec):
-    assert _format_run_option_pairs({spec.name: spec.default}, "f") == ""
+    assert _format_run_option_pairs({spec.name: _default(spec)}, "f") == ""
+
+
+def test_skip_computed_off_reaches_matlab_and_on_is_omitted():
+    """The node option "Skip up-to-date results" off recomputes everything in
+    MATLAB too; on is scidb's default, so the script leaves it out."""
+    assert _format_run_option_pairs({"skip_computed": False}, "f") == "'skip_computed', false"
+    assert _format_run_option_pairs({"skip_computed": True}, "f") == ""
 
 
 def test_a_named_distribute_target_is_emitted_as_text():

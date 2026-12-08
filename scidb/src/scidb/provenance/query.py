@@ -16,6 +16,8 @@ import ast
 import json
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from scidb.model.display import DISPLAY_SELECTOR, is_display_selector
@@ -3643,6 +3645,82 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
     )
 
 
+#: The columns every in-process reader of ``scidb_current_record()`` takes,
+#: in this order (``_current_record_rows``).
+_VERDICT_COLUMNS = (
+    "record_id", "type", "schema_id", "variant_key", "invocation_id", "function_name",
+    "branch_signature", "consumed", "path_outputs", "is_current", "superseded_by",
+)
+
+#: The open :func:`current_record_snapshot`, if any, in this context.
+_SNAPSHOT: ContextVar["dict | None"] = ContextVar("scidb_current_record_snapshot", default=None)
+
+
+@contextmanager
+def current_record_snapshot(duck):
+    """Within this block, readers of ``scidb_current_record()`` on *duck*
+    share ONE read of it over every type, each taking its own types.
+
+    Why: the macro has a large fixed cost per call whatever the data size
+    (on 2026-12-08, 4 records: ~half planning, join ordering alone 14 ms; on
+    the user's database ~80–140 ms a call), and one canvas build called it
+    once per variable per reader (node state, variant cards, location
+    picker). Filtering the all-types read by type is the same answer as
+    passing ``types``: every rule partitions by type first, and the
+    run-option rule is global either way
+    (``test_current_record_snapshot.py`` pins it).
+
+    The rule stays the macro's; this only shares a read of it. A write
+    through *duck* inside the block (``DuckConnection.write_count``) makes
+    the next reader read again. ``include_excluded`` readers always read
+    their own. Nested blocks share the outer one. A ``ContextVar``: another
+    thread's readers are never served from it.
+    """
+    if _SNAPSHOT.get() is not None or not isinstance(getattr(duck, "write_count", None), int):
+        yield
+        return
+    snap = {"duck": duck, "by_type": None, "writes": None, "reads": 0, "served": 0,
+            "read_ms": 0.0}
+    token = _SNAPSHOT.set(snap)
+    try:
+        yield
+    finally:
+        _SNAPSHOT.reset(token)
+        logger.debug(
+            "[current_record] snapshot served %d reader call(s) from %d read(s) in %.1f ms",
+            snap["served"], snap["reads"], snap["read_ms"],
+        )
+
+
+def _current_record_rows(duck, types, *, include_excluded: bool = False) -> list:
+    """``scidb_current_record()`` rows (:data:`_VERDICT_COLUMNS`) for *types*,
+    from the open :func:`current_record_snapshot` when there is one."""
+    snap = _SNAPSHOT.get()
+    if snap is None or include_excluded or snap["duck"] is not duck:
+        return duck.fetchall(
+            f"SELECT {', '.join(_VERDICT_COLUMNS)} "
+            f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[], include_excluded := ?)",
+            [list(types), bool(include_excluded)],
+        )
+    if snap["by_type"] is None or snap["writes"] != duck.write_count:
+        started = time.perf_counter()
+        why = "first read" if snap["by_type"] is None else "re-read after a write"
+        by_type: dict = {}
+        for row in duck.fetchall(
+            f"SELECT {', '.join(_VERDICT_COLUMNS)} FROM {CURRENT_RECORD_MACRO}()"
+        ):
+            by_type.setdefault(row[1], []).append(row)
+        took = (time.perf_counter() - started) * 1000
+        snap.update(by_type=by_type, writes=duck.write_count, reads=snap["reads"] + 1,
+                    read_ms=snap["read_ms"] + took)
+        logger.debug(
+            "[current_record] snapshot %s: %d row(s) over %d type(s) in %.1f ms",
+            why, sum(len(v) for v in by_type.values()), len(by_type), took,
+        )
+    snap["served"] += 1
+    return [row for t in types for row in snap["by_type"].get(t, ())]
+
+
 def _variant_key_tuple(row) -> tuple:
     """A ``scidb_record_variant()`` row's variant key as the Python tuple
     :func:`variant_keys_batch` returns. ``row`` is ``(invocation_id,
@@ -3805,12 +3883,7 @@ def current_record_ids(
         return CurrentRecords(kept=frozenset(), variant_keys={})
     wanted = {r[0] for r in rows}
     types = sorted({r[1] for r in rows})
-    verdicts = duck.fetchall(
-        "SELECT record_id, type, schema_id, variant_key, invocation_id, function_name, "
-        "branch_signature, consumed, path_outputs, is_current, superseded_by "
-        f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[], include_excluded := ?)",
-        [types, bool(include_excluded)],
-    )
+    verdicts = _current_record_rows(duck, types, include_excluded=include_excluded)
     kept: set = set()
     vkeys: dict = {}
     by_rule: dict = {}
@@ -3864,10 +3937,8 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
     TestNodeStateAgreesWithTheLoadPath``).
     """
     started = time.perf_counter()
-    rows = duck.fetchall(
-        f"SELECT schema_id, record_id FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) "
-        "WHERE is_current ORDER BY schema_id, record_id",
-        [[variable_name]],
+    rows = sorted(
+        (row[2], row[0]) for row in _current_record_rows(duck, [variable_name]) if row[9]
     )
     out: dict = {}
     for sid, rid in rows:
@@ -3940,10 +4011,8 @@ def latest_at_location_batch(duck, record_ids) -> dict:
     vkeys: dict = {}
     current_of: dict = {}  # (type, schema_id, variant key) -> current record
     if types:
-        for rid, rtype, sid, vkey, is_current in duck.fetchall(
-            "SELECT record_id, type, schema_id, variant_key, is_current "
-            f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[])",
-            [types],
+        for rid, rtype, sid, vkey, *_rest, is_current, _superseded in _current_record_rows(
+            duck, types
         ):
             vkeys[rid] = vkey
             if is_current:

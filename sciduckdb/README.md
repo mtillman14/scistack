@@ -40,6 +40,15 @@ under one lock, so a concurrent `close()` cannot land mid-statement. Group
 paired work with `with duck.transaction("label"):`; it is re-entrant on the
 owning thread and rolls back on any exception.
 
+A connection has one transaction context, so while one thread's transaction
+is open, **other threads' transactions and writes wait their turn** (a GUI
+edit made while a run saves waits for the save). Reads don't wait: they run
+between statements and can see the open transaction's uncommitted rows. A
+waiter logs a WARN every 10 s naming the owner's transaction label, and after
+600 s raises `TransactionWaitTimeout` (`TX_WAIT_LOG_EVERY_S`,
+`TX_WAIT_LIMIT_S`). Never wait on another thread from inside a transaction:
+if that thread writes, the two wait on each other until the timeout.
+
 The supported interface of a connection (`DuckConnection`, which scidb's
 `SciDuck` extends). Other packages call these and nothing with a leading underscore:
 
@@ -60,6 +69,18 @@ The supported interface of a connection (`DuckConnection`, which scidb's
 
 Every fetch holds the lock across execute *and* fetch. `execute` returns
 nothing so a result can never be fetched after the lock is released.
+
+**Another process holding the file.** Every layer opens files through
+`connect_file(path, read_only=False, lock_wait_s=0)`. `lock_conflict(exc)`
+is the one owner of "is this error a lock conflict, and who holds it"
+(POSIX and Windows wordings; returns a `LockConflict` with `holder`, `pid`,
+`raw`, or `None`). With `lock_wait_s > 0`, `connect_file` retries a conflict
+every 0.25 s for that long, logging each attempt, then re-raises the
+original error. `DuckConnection(path)` waits `OPEN_LOCK_WAIT_S` (10 s) on its
+first open, so a MATLAB `configure_database` survives a GUI request that
+holds the file for a moment; `reopen()` makes one attempt, because the GUI's
+acquire loop does its own backoff. `DuckDB lock ACQUIRED` is logged only
+after a successful open; a refused one logs `DuckDB open FAILED`.
 
 Modules: `codec.py` (conversion functions), `connection.py`
 (`DuckConnection`), `datetimes.py`, `append_only.py` (the guard below).
@@ -110,6 +131,7 @@ POS = LogTable("_node_positions",
 append_log.ensure_log(duck, POS)    # old-shape check + DDL (idempotent)
 append_log.append(duck, POS, rows)  # list of dicts or DataFrame, every column
 append_log.remove(duck, POS, keys)  # list of dicts or DataFrame, key columns
+append_log.removed_keys(duck, LOG, ids)  # which ids were written, then removed (one-key logs)
 with duck.transaction("rename"):    # rekey / move / rename: remove + append
     append_log.remove(duck, POS, [old_key])
     append_log.append(duck, POS, [new_row])
@@ -168,6 +190,25 @@ connection's commit path.
   latest one written by another process. The GUI's `get_db_revision` serves
   it to the VS Code extension, which refreshes the canvas only when the
   foreign revision moved (G2, `docs/claude/duckdb-owned-state.md`).
+
+## Statement timing
+
+Every statement `DuckConnection` runs (execute, the fetch helpers,
+`insert_frame`, BEGIN/COMMIT) is timed with `_lock` held, so the figure is
+its own execute + fetch; the wait for the lock is recorded apart. Owner:
+`sciduckdb.statement_timing`.
+
+- `with statement_tally(label) as t:` totals the statements run in that
+  context: count, SQL time, lock wait, by op, by kind (`CREATE`, `SELECT`, …)
+  and by SQL shape (literals and `IN (?, ?, …)` lists blanked).
+  `t.headline()` is one clause; `t.summary()` adds the costliest shapes.
+  Tallies nest. They live in a `ContextVar`, so another thread's statements
+  never count.
+- Statements of at least `SLOW_STATEMENT_S` (25 ms) and the first statement
+  after each (re)open (cold buffer cache) are DEBUG-logged as `[sql] …`.
+- The GUI opens one tally per RPC: each `RPC <<` line ends with
+  `sql: N stmt in X ms`, and an RPC slower than `SLOW_RPC_MS` also logs the
+  `[sql-tally]` summary.
 
 ## Schema ids
 

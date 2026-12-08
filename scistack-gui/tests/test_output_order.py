@@ -42,6 +42,9 @@ def two_outputs(signal):
 
 
 def _run_two_outputs(outputs):
+    # A reordered outputs= recomputes under the default skip
+    # (scidb.provenance.done.output_order_change), so these re-runs record
+    # the new order.
     for_each(
         two_outputs,
         inputs={"signal": RawSignal},
@@ -227,12 +230,15 @@ def changing_outputs(signal):
 
 def _code_run(n, outputs):
     _N_OUTPUTS[0] = n
+    # skip_computed=False: the edit is invisible to the function hash (see
+    # changing_outputs), so a skipping run would record nothing.
     for_each(
         changing_outputs,
         inputs={"signal": RawSignal},
         outputs=outputs,
         subject=[1, 2],
         session=["pre", "post"],
+        skip_computed=False,
     )
 
 

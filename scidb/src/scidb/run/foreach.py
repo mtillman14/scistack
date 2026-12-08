@@ -79,7 +79,7 @@ from scidb.store.schema_values import schema_str, scidb_key_type_errors
 from scidb.store.record_exclusion import not_excluded_sql
 from scidb.model.variant import match_bare_name
 from scidb.model.filters import Filter, as_filter
-from scidb.run.foreach_call import ForEachCall, RunContext, RunSelection
+from scidb.run.foreach_call import ForEachCall, RunContext, RunSelection, resolve_skip_computed
 from scidb.run.foreach_config import ForEachConfig, RunOptions, _compute_fn_hash
 from scidb.model.log import Log
 from scifor.project.names import function_name as _function_name
@@ -228,7 +228,7 @@ def for_each(
     distribute: "bool | str" = False,
     where=None,
     introspect: bool = False,
-    skip_computed: bool = False,
+    skip_computed: "bool | None" = None,
     schema_filter: "dict[str, list] | None" = None,
     schema_keys: "list[str] | None" = None,
     schema_key_types: "dict[str, str] | None" = None,
@@ -288,9 +288,12 @@ def for_each(
                     every row. Does not affect saved outputs.
         skip_computed: If True, skip combos whose outputs already exist and whose
                     full upstream provenance graph is unchanged (function hash,
-                    input record_ids, constant hashes). Default False. Requires a
-                    database (provenance is always recorded, so there is
-                    always a graph to compare against).
+                    input record_ids, constant hashes). Default None: True
+                    (``foreach_call.SKIP_COMPUTED_DEFAULT``) for a call that
+                    runs now; a deferred Pipeline step left None follows the
+                    pipeline run's option. Pass False to recompute every
+                    combination. Requires a database (provenance is always
+                    recorded, so there is always a graph to compare against).
         schema_filter: Optional ``{schema_key: [values]}`` value overrides.
                     Cannot be combined with explicit **metadata_iterables.
                     For a key also named in schema_keys (or, if schema_keys
@@ -441,6 +444,14 @@ def _run_for_each(call: ForEachCall) -> "pd.DataFrame | Step | None":
             metadata_iterables=dict(call.metadata_iterables),
             options=call.option_values(),
         )
+
+    # --- skip_computed: a call that runs now settles "not given" to THE
+    #     default (foreach_call.SKIP_COMPUTED_DEFAULT). After registration, so
+    #     a deferred step keeps None and follows its pipeline run's option. ---
+    if call.skip_computed is None:
+        resolved_skip = resolve_skip_computed(None)
+        Log.debug(f"[skip] skip_computed not given; the default is {resolved_skip}")
+        call = replace(call, skip_computed=resolved_skip)
 
     # --- step: ambient for the whole call (EachOf alternatives included), read
     #     where the run is recorded (provenance_save, `_run_step`). ---
@@ -1301,8 +1312,7 @@ def _find_skip_gate_record(
     ``__rid_*`` keys for the staleness comparison, so the GATE must bind the
     group identity instead — a candidate only matches when its invocation's
     consumed variable-input rid set equals the expected set (after removing
-    ``fixed_rids`` and the candidate itself, mirroring the full-iteration
-    self-referential guard). Without this, a new variant group (or an
+    ``fixed_rids``). Without this, a new variant group (or an
     aggregation whose underlying record set grew, e.g. a new session) would
     cross-skip against another group's / the stale record.
     """
@@ -1382,8 +1392,18 @@ def _find_skip_gate_record(
                 for (in_rid, _sel) in edges
                 if in_rid is not None
             }
-            stored_rids -= {str(r) for r in fixed_rids}
-            stored_rids.discard(str(rid))
+            # A Fixed pin names its record, so another pin is another
+            # computation: the candidate must have consumed every record
+            # pinned now (found 2026-12-08 by the [skip-shadow] check: a run
+            # pinned to t2 skipped on the t1 run's output).
+            pinned_now = {str(r) for r in fixed_rids}
+            if not pinned_now <= stored_rids:
+                _rejections.append(
+                    f"{rid[:12]}: pinned record(s) {sorted(pinned_now - stored_rids)[:3]} "
+                    f"not among the stored inputs (another Fixed pin)"
+                )
+                continue
+            stored_rids -= pinned_now
             if stored_rids != expected_input_rids:
                 _extra = sorted(stored_rids - expected_input_rids)[:3]
                 _missing = sorted(expected_input_rids - stored_rids)[:3]
@@ -1435,10 +1455,6 @@ def _build_skip_hook(
        binding by binding, against the combo's *current* inputs: function hash,
        each variable input record_id (+ ColumnSelection selector), and constant
        content hashes. Any mismatch → ``[recompute]``; otherwise ``[skip]``.
-
-    The self-referential guard (``input rid == output rid`` => stable) is what a
-    pure membership test cannot express — it stops input==output pipelines
-    (variant expansion feeding an output back as input) from recomputing forever.
 
     Binding parity with the save path holds by construction: the same
     ``full_combo`` whose ``__rid_*`` values feed this hook also feed the save
@@ -1604,6 +1620,21 @@ def _build_skip_hook(
         # so the group identity must be enforced at the gate — otherwise a
         # NEW variant group (or a grown record set) would cross-skip against
         # another group's output.
+        # A Fixed pin that Step 12 could not settle on one record is resolved
+        # only at save time (RunBindings.pin): which record it reads is not
+        # known yet, so nothing can prove this call was done. Recompute (found
+        # 2026-12-08 by the [skip-shadow] check: a run pinned to t2 skipped on
+        # the t1 run's output).
+        if _bound is not None:
+            unsettled = sorted(
+                p for p, b in _bound.inputs.items()
+                if b.kind is InputKind.PINNED and not b.pinned_rid
+            )
+            if unsettled:
+                return _recompute(
+                    combo_str, f"Fixed pin(s) {unsettled} resolve only at save time"
+                )
+
         expected_input_rids = None
         _fixed_rids: frozenset = frozenset()
         if _bound is not None and (agg_binding_ref or {}).get("aggregation"):
@@ -1614,11 +1645,10 @@ def _build_skip_hook(
 
         # Gate: does an output for THIS variant already exist? Find the latest
         # output record of OutputCls at this schema location whose PRODUCING
-        # invocation is ``fn`` with matching constants (graph-precise). Filtering
-        # by producing function is essential for input==output (self-referential)
-        # pipelines: a re-saved raw input at the same location must NOT be mistaken
-        # for the fn's output (it has no producing invocation → would force a
-        # spurious recompute).
+        # invocation is ``fn`` with matching constants (graph-precise): a record
+        # of the output type saved by hand or by another function at the same
+        # location is not this function's output. (A step reading its own
+        # output type is refused up front: foreach_prepare._refuse_self_cycle.)
         glue_rids = constant_glue_ref["rids"]
         target_const_hashes = {
             n: _chash(v) for n, v in constant_values.items() if n not in glue_rids
@@ -1678,9 +1708,6 @@ def _build_skip_hook(
         _current = _bound.rids_for(_sel) if _bound is not None else {}
         for param, rid_vals in _current.items():
             for rid_val in rid_vals:
-                # Self-referential: the loaded input IS the output record. Stable.
-                if str(rid_val) == str(output_record_id):
-                    continue
                 stored = stored_var.get(param)
                 if not stored:
                     return _recompute(combo_str, f"no stored input {param}")

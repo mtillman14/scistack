@@ -6,8 +6,8 @@ This module is what the GUI reads; it computes nothing of its own:
 * each column is ``scidb.provenance.status.location_status`` (the one owner
   of per-location state), keyed by :func:`location_key`;
 * the rows are :func:`_row_locations` (the one owner of which locations the
-  view lists): every saved location when showing every variable, else only
-  the locations the shown columns have cells at;
+  view lists): the locations the shown columns have cells at, in every view,
+  so the full view lists every column's planned locations at any depth;
 * a column's cells are at the keys its records are saved at
   (``status.saved_keys``): the step's level, or deeper for a step that saves
   below it (``distribute``, whose saved locations status plans: ∅ missing
@@ -116,7 +116,7 @@ def data_view(
         timings[name] = time.perf_counter() - t1
         columns.append({**_column(vs, schema_keys), "data_kind": _data_kind(db, name)})
     focused = variables is not None
-    locations = _row_locations(db, schema_keys, columns if focused else None, columns)
+    locations = _row_locations(columns, schema_keys)
     Log.info(
         f"[data_view] {len(columns)} column(s), {len(locations)} row location(s) "
         f"({'focused on ' + str(order) if focused else 'every variable'})"
@@ -341,40 +341,29 @@ def _newest_run(db, record_ids: list[str]) -> dict | None:
     return {"run_id": run_id, "function_name": fn}
 
 
-def _row_locations(
-    db, schema_keys: list[str], columns: list[dict] | None, columns_all: list[dict] | None = None
-) -> list[str]:
-    """The locations the view lists as rows (location keys, schema order).
+def _row_locations(columns: list[dict], schema_keys: list[str]) -> list[str]:
+    """THE rows of every view: the locations the shown columns have cells
+    at (present, expected or excluded; ``—`` and ``(all)`` included).
 
-    *columns* None (every variable): every location where anything is saved.
-    Otherwise only the locations the shown columns have cells at (present,
-    expected or excluded), so a focused view lists that variable's rows only.
+    The full view shows every column, so it lists every planned location of
+    every variable, at whatever depth: a planning group whose data is saved
+    per session, a subject nothing was saved for yet. A focused view lists
+    its own columns' rows only. One rule, so "Expand all" shows the same
+    statuses either way (bug 2026-12-08: the full view listed only
+    ``_schema`` rows non-NULL at every key, so session-level data and
+    unsaved coarse locations had no row).
     """
-    if columns is None:
-        out: dict[str, None] = {}
-        for combo in db.distinct_schema_combinations(schema_keys) if schema_keys else []:
-            loc = {k: str(v) for k, v in zip(schema_keys, combo) if v is not None}
-            out[location_key(loc, schema_keys)] = None
-        # Locations the full-depth combinations cannot list: a not-recorded
-        # key (``—``) or a ragged "all" row. Only rows at every schema key, so
-        # a coarser column's cells never become rows of their own; and only a
-        # column that runs at those keys: one re-keyed to where it saves
-        # (``status.saved_keys``) has saved locations the combinations list already,
-        # and a not-run location spelled ``(all)`` that is not a row.
-        for col in columns_all or ():
-            if list(col.get("keys") or []) != list(schema_keys):
-                continue
-            if list(col.get("run_keys") or []) != list(schema_keys):
-                continue
-            for key in col.get("cells", {}):
-                if key:
-                    out[key] = None
-        return list(out)
     seen: dict[str, None] = {}
     for col in columns:
         for key in col.get("cells", {}):
             if key:
                 seen[key] = None
+    n_keys = len(schema_keys)
+    coarser = sum(1 for key in seen if key.count("|") + 1 < n_keys)
+    Log.debug(
+        f"[data_view] rows: {len(seen)} location(s) from {len(columns)} column(s); "
+        f"{coarser} coarser than {schema_keys}"
+    )
     return list(seen)
 
 

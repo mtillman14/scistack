@@ -1,0 +1,32 @@
+"""How many SQL statements one canvas build runs (``get_pipeline``).
+
+A 3–5 s ``get_pipeline`` for ~10 nodes (scistack-debug.log 2026-12-08) was
+~40 steps of 50–150 ms, many repeating the same read: node config 5x,
+Visibility 3x, positions 2x, one variable's current records twice
+(``.claude/plan-get-pipeline-perf.md``). This prints the build's statement
+tally and guards that the count does not grow. Phase 2 of the plan lowers
+``BUDGET`` as each repeat is removed.
+"""
+
+from sciduckdb import statement_tally
+from scistack_gui.services.pipeline_service import get_pipeline_graph
+
+#: Statements one build of the populated_db canvas may run. Measured 1306 on
+#: 2026-12-08 (1140 of them `CREATE ... IF NOT EXISTS` re-ensuring tables that
+#: already exist: 47% of the build). 166 once tables.ensure ran each table's
+#: DDL once per open; 147 once the root-row check did too; 126 once the
+#: outdated check reused canvas_variants' cards; 122 once the build read
+#: scidb_current_record() once (current_record_snapshot; all 2026-12-08).
+#: Plus ~10% headroom. Lower it as repeats are removed; never raise it
+#: without saying why here.
+BUDGET = 134
+
+
+def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys):
+    get_pipeline_graph(populated_db, "main")  # first build: tables, caches
+    with statement_tally("get_pipeline") as tally:
+        get_pipeline_graph(populated_db, "main")
+    with capsys.disabled():
+        print("\n" + tally.summary(top=15))
+    if BUDGET is not None:
+        assert tally.count <= BUDGET, tally.summary(top=10)

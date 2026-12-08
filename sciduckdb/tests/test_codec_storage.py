@@ -724,6 +724,11 @@ _STATEMENT_CALLS = {
 }
 
 
+#: Statements that wait for another thread's open transaction (writes);
+#: the rest are reads, which run between its statements.
+_WRITE_OPS = {"execute", "insert_frame"}
+
+
 @pytest.mark.parametrize("op", sorted(_STATEMENT_CALLS))
 def test_routine_statement_is_not_logged_but_contention_is(tmp_path, caplog, op):
     """A plain uncontended statement emits no `<op> thread=` line (these were
@@ -738,6 +743,23 @@ def test_routine_statement_is_not_logged_but_contention_is(tmp_path, caplog, op)
     assert not [r for r in caplog.records if f"{op} thread=" in r.getMessage()]
 
     db._tx_owner = threading.get_ident() + 1  # pretend another thread owns a tx
+    if op in _WRITE_OPS:
+        # Since 2026-12-08 a write waits for another thread's transaction
+        # instead of landing inside it (test_transaction_threads.py); the
+        # wait is what gets logged.
+        writer = threading.Thread(target=_STATEMENT_CALLS[op], args=(db,), daemon=True)
+        writer.start()
+        writer.join(0.3)
+        assert writer.is_alive(), f"{op} did not wait for the open transaction"
+        with db._lock:
+            db._reset_tx_state()  # the pretend transaction ends
+        writer.join(5)
+        assert not writer.is_alive()
+        # (insert_frame's call starts with an execute, which is the one that waits)
+        assert [r for r in caplog.records if " thread=" in r.getMessage()
+                and "for transaction(" in r.getMessage()]
+        db.close()
+        return
     try:
         _STATEMENT_CALLS[op](db)
     finally:

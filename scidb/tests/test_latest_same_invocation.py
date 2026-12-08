@@ -98,7 +98,10 @@ def test_an_edited_file_rerun_wins(db, tmp_path):
     before = _latest_by_subject(db, "Demo")
 
     _csv(tmp_path, "subject,group\nS1,EDITED\nS2,b\n")  # S1 edited, S3 removed
-    for_each(read_table, {"path": pi}, [Demo])
+    # skip_computed=False: a PathInput's identity is its spec, not the file's
+    # content, so a skipping re-run would not see the edit (known gap,
+    # docs/claude/for-each-caching.md).
+    for_each(read_table, {"path": pi}, [Demo], skip_computed=False)
     after = _latest_by_subject(db, "Demo")
 
     (s1_old,) = before["S1"]

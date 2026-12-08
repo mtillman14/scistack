@@ -94,7 +94,7 @@ interface HiddenCombo {
  */
 export type SchemaSelection = LocationSelection
 
-type BooleanRunOption = 'dry_run' | 'save' | 'as_table'
+type BooleanRunOption = 'dry_run' | 'save' | 'as_table' | 'skip_computed'
 
 export interface RunOptions {
   dry_run: boolean
@@ -103,6 +103,9 @@ export interface RunOptions {
   // before 2026-12-06 and is refused by the run. See distributeTarget.ts.
   distribute: DistributeValue
   as_table: boolean
+  // Not identity: skip combos whose result is already up to date (scidb's
+  // default is on: get_run_option_defaults). Off recomputes everything.
+  skip_computed: boolean
   // Not identity: stops the run at the first failing combo. Read by the
   // backend's run_failures.on_error_from_config (one reader).
   on_error?: 'continue' | 'stop'
@@ -1393,6 +1396,17 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           />
           <span style={styles.optionText}>Save results</span>
           <span style={styles.optionHint}>Persist outputs to DB</span>
+        </label>
+
+        <label style={styles.optionLabel} title="On: a Run computes only the locations that are missing or out of date. Off: every location is recomputed. Turn off after editing a file this function reads: a changed file is not detected.">
+          <input
+            type="checkbox"
+            checked={runOptions.skip_computed}
+            onChange={() => toggleRunOption('skip_computed')}
+            style={styles.checkbox}
+          />
+          <span style={styles.optionText}>Skip up-to-date results</span>
+          <span style={styles.optionHint}>Off: recompute every location</span>
         </label>
 
         <label style={styles.optionLabel} title="Split each output into pieces, numbered 1, 2, ... and saved at this key. Off: each call saves one record.">

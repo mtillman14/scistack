@@ -337,6 +337,11 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     else
         py_locations = char(opts.locations);
     end
+    if isempty(opts.skip_computed)
+        py_skip_computed = py.None;
+    else
+        py_skip_computed = logical(opts.skip_computed);
+    end
 
     % --- Pipeline registration seam (deferred execution, stage 4) ---
     % Reuses the marshalled py objects above; registration must have zero
@@ -366,7 +371,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
                        'distribute', opts.distribute, ...
                        'as_table', py_as_table, ...
                        'save', logical(do_save), ...
-                       'skip_computed', logical(opts.skip_computed), ...
+                       'skip_computed', py_skip_computed, ...
                        'schema_keys', py_schema_keys, ...
                        'schema_filter', py_schema_filter, ...
                        'glue', py_glue, ...
@@ -407,7 +412,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
                'as_table', py_as_table, ...
                'db', py_db, ...
                'dry_run', logical(dry_run), ...
-               'skip_computed', logical(opts.skip_computed), ...
+               'skip_computed', py_skip_computed, ...
                'save', logical(do_save), ...
                'schema_keys', py_schema_keys, ...
                'schema_filter', py_schema_filter, ...
@@ -606,12 +611,14 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     % scifor.for_each here: it would treat an empty _all_combos as "unset" and
     % rebuild the full Cartesian product from the metadata iterables, re-running
     % exactly the combos prepare deliberately removed. Free the prepare-side
-    % cache and return an empty result instead.
+    % cache and return an empty result instead. With save on, the save phase
+    % records this run on the outputs skip_computed skipped (step name,
+    % Parameter names, PathInput specs; no data row), as Python's does.
     if n_combos == 0
         scifor.Log.info(['for_each(%s): 0 combos to run (all filtered/skipped); ' ...
             'skipping scifor loop'], fn_name);
         try
-            py.scimatlab.bridge.for_each_save(handle, py.list(), pyargs('save', false));
+            py.scimatlab.bridge.for_each_save(handle, py.list(), pyargs('save', logical(do_save)));
         catch free_err
             scifor.Log.warn('for_each: failed to free prepare cache: %s', free_err.message);
         end
@@ -2136,7 +2143,9 @@ function [meta_args, opts] = split_options(varargin)
     opts.where = [];
     opts.introspect = false;
     opts.on_error = 'continue';  % scifor owns it; validated there (Python)
-    opts.skip_computed = false;
+    % [] = not given: Python decides (scidb.run.foreach_call.SKIP_COMPUTED_DEFAULT,
+    % the one owner of this default; a pipeline step follows its run's option).
+    opts.skip_computed = [];
     opts.categorical = false;   % scifor option; applied to the returned table
     opts.share_limits = struct();
     opts.schema_keys = string.empty;

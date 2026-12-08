@@ -127,6 +127,45 @@ def test_countless_read_rpc_stays_at_debug(monkeypatch, caplog, capsys):
 
 
 # ---------------------------------------------------------------------------
+# SQL totals per RPC (sciduckdb.statement_timing)
+# ---------------------------------------------------------------------------
+# A 3–5 s get_pipeline for ~10 nodes could not be split into SQL vs Python
+# from the log (2026-12-08, .claude/plan-get-pipeline-perf.md): every RPC line
+# now says how many statements it ran and how long they took.
+def _dispatch_with_sql(monkeypatch, method, n_statements, result):
+    from sciduckdb import DuckConnection
+
+    duck = DuckConnection(":memory:")
+
+    def handler(params):
+        for i in range(n_statements):
+            duck.fetchall(f"SELECT {i}")
+        return result
+
+    monkeypatch.setitem(server.METHODS, method, handler)
+    try:
+        server._handle_request({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}})
+    finally:
+        duck.close()
+
+
+def test_rpc_line_reports_its_own_statements(monkeypatch, caplog, capsys):
+    with caplog.at_level(logging.DEBUG):
+        _dispatch_with_sql(monkeypatch, "get_pipeline", 3, {"nodes": [1], "edges": []})
+    lines = _rpc_lines(caplog, logging.INFO)
+    assert any("nodes[1], edges[0]" in m and "sql: 3 stmt in" in m for m in lines), lines
+
+
+def test_slow_rpc_logs_the_costliest_statements(monkeypatch, caplog, capsys):
+    monkeypatch.setattr(server, "SLOW_RPC_MS", 0.0)
+    with caplog.at_level(logging.DEBUG):
+        _dispatch_with_sql(monkeypatch, "get_pipeline", 2, {"nodes": [], "edges": []})
+    tallies = [r.getMessage() for r in caplog.records if "[sql-tally]" in r.getMessage()]
+    assert tallies and tallies[-1].startswith("[sql-tally] get_pipeline: 2 statement(s)")
+    assert "SELECT ?" in tallies[-1]
+
+
+# ---------------------------------------------------------------------------
 # Startup ordering
 # ---------------------------------------------------------------------------
 def _call_name(node: ast.Call) -> str:

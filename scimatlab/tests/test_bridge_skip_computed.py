@@ -100,6 +100,46 @@ class TestBridgeSkipComputed:
         finally:
             db.close()
 
+    def test_unset_follows_the_scidb_default(self, tmp_path):
+        """MATLAB leaves skip_computed unset ([] -> None): scidb's default
+        (foreach_call.SKIP_COMPUTED_DEFAULT, True) decides, so an up-to-date
+        combo is skipped. Until 2026-12-08 MATLAB restated False."""
+        db, fn_hash = self._seed(tmp_path)
+        try:
+            combos = _prep(
+                db,
+                fn_hash,
+                ["Filtered_Skip"],
+                skip_computed=None,
+                subject=[1],
+                trial=[1],
+            )
+            assert combos == [], f"expected combo skipped, got {combos}"
+        finally:
+            db.close()
+
+    def test_all_skipped_save_records_the_run(self, tmp_path):
+        """MATLAB's 0-combo short circuit calls for_each_save with [] and
+        save on: the run is recorded on the skipped outputs (no data row),
+        as Python's skip refresh does (plan-skip-refreshes-run-details.md)."""
+        db, fn_hash = self._seed(tmp_path)
+        try:
+            runs = lambda: db._duck.fetchall(
+                "SELECT count(*) FROM _run WHERE function_name = 'double'")[0][0]
+            saves = lambda: db._duck.fetchall("SELECT count(*) FROM _record_save")[0][0]
+            n_runs, n_saves = runs(), saves()
+            prep = for_each_prepare(
+                "double", fn_hash, {"x": _var_spec("RawSignal_Skip")},
+                ["Filtered_Skip"], {"subject": [1], "trial": [1]},
+                db=db, skip_computed=True,
+            )
+            assert list(prep["full_combos"]) == []
+            for_each_save(prep["handle"], [], save=True)
+            assert runs() == n_runs + 1
+            assert saves() == n_saves
+        finally:
+            db.close()
+
     def test_no_skip_when_flag_off(self, tmp_path):
         """skip_computed=False → combo is kept even though output exists."""
         db, fn_hash = self._seed(tmp_path)

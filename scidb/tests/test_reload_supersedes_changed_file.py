@@ -58,6 +58,10 @@ def _load(root):
         [Reading],
         subject=[],
         trial=[],
+        # skip_computed=False: a reload must read the files again. A file's
+        # contents are not part of a PathInput's identity, so the default
+        # skip would not see the edit (known gap, docs/claude/for-each-caching.md).
+        skip_computed=False,
     )
 
 

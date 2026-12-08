@@ -57,6 +57,19 @@ class DictOut(BaseVariable):
     schema_version = 1
 
 
+class ScalarResult(BaseVariable):
+    """Output of the scalar tests: a step may not write the type it reads
+    (foreach_prepare._refuse_self_cycle)."""
+
+    schema_version = 1
+
+
+class DictResult(BaseVariable):
+    """Output of the dict-of-arrays tests (see ScalarResult)."""
+
+    schema_version = 1
+
+
 class Baseline(BaseVariable):
     """Used as a Fixed() input in tests."""
 
@@ -367,7 +380,7 @@ class TestSkipComputedInputChanges:
         for_each(
             increment,
             inputs={"x": ScalarOut},
-            outputs=[ScalarOut],
+            outputs=[ScalarResult],
             subject=[1],
             trial=[1],
         )
@@ -377,7 +390,7 @@ class TestSkipComputedInputChanges:
         for_each(
             increment,
             inputs={"x": ScalarOut},
-            outputs=[ScalarOut],
+            outputs=[ScalarResult],
             subject=[1],
             trial=[1],
         )
@@ -399,7 +412,7 @@ class TestSkipComputedInputChanges:
         for_each(
             process_dict,
             inputs={"x": DictOut},
-            outputs=[DictOut],
+            outputs=[DictResult],
             subject=[1],
             trial=[1],
         )
@@ -410,7 +423,7 @@ class TestSkipComputedInputChanges:
         for_each(
             process_dict,
             inputs={"x": DictOut},
-            outputs=[DictOut],
+            outputs=[DictResult],
             subject=[1],
             trial=[1],
         )
@@ -430,7 +443,7 @@ class TestSkipComputedInputChanges:
         for_each(
             process_dict,
             inputs={"x": DictOut},
-            outputs=[DictOut],
+            outputs=[DictResult],
             subject=[1],
             trial=[1],
         )
@@ -439,7 +452,7 @@ class TestSkipComputedInputChanges:
         for_each(
             process_dict,
             inputs={"x": DictOut},
-            outputs=[DictOut],
+            outputs=[DictResult],
             subject=[1],
             trial=[1],
         )

@@ -394,6 +394,7 @@ def put_edge(
         source_handle,
         target_handle,
     )
+    source, target = _current_endpoints(db, edge_id, source, target)
 
     # If this connection recreates a previously-hidden DB-derived edge
     # (same connection — graph_builder.connection_id, which history edges
@@ -506,6 +507,47 @@ def put_edge(
     logger.info("[layout_service] Edge created successfully")
     _notify_dag_updated("put_edge")
     return {"ok": True}
+
+
+class StaleNodeError(ActionableError, ValueError):
+    """An edge names a node that was removed since the canvas loaded."""
+
+
+def _current_endpoints(db, edge_id: str, source: str, target: str) -> tuple[str, str]:
+    """*source* and *target* as the nodes they are NOW.
+
+    The canvas names nodes by the ids it last loaded. A manual node can be
+    folded into its canonical node (graduation) by a graph build the canvas
+    has not received yet; an edge drawn from it in that window named a node
+    that no longer existed, was stored anyway, and later became a phantom
+    submodule port (scistack-debug.log 2026-12-08 11:41:15, ``manual__9dzld3``
+    from ``param__delsys_sampling_frequency__xd3lim``). A folded id follows
+    its redirect (``pipeline_store.resolve_node_redirect``); an id removed
+    with no redirect is refused, so a dangling edge is never stored.
+    """
+    resolved = (
+        pipeline_store.resolve_node_redirect(db, source),
+        pipeline_store.resolve_node_redirect(db, target),
+    )
+    if resolved != (source, target):
+        logger.info(
+            "[layout_service] put_edge %s: endpoint(s) folded since the canvas "
+            "loaded: %s -> %s re-pointed to %s -> %s",
+            edge_id, source, target, resolved[0], resolved[1],
+        )
+    gone = pipeline_store.removed_node_ids(db, resolved)
+    if gone:
+        logger.warning(
+            "[layout_service] put_edge %s refused: endpoint(s) %s were removed "
+            "and nothing replaced them (%s -> %s)",
+            edge_id, sorted(gone), resolved[0], resolved[1],
+        )
+        raise StaleNodeError(
+            f"Could not connect: the node {', '.join(sorted(gone))} was removed "
+            "after this canvas last loaded. Draw the connection again from "
+            "the node now on the canvas."
+        )
+    return resolved
 
 
 def delete_edge(

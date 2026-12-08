@@ -14,6 +14,7 @@ const DEFAULTS: RunOptionDefaults = {
   distribute: false,
   as_table: false,
   on_error: 'continue',
+  skip_computed: true,
 }
 
 const BLANK: FunctionBadgeInput = {
@@ -48,6 +49,7 @@ test('each flipped run option gives exactly one badge, with the right tone', () 
     [{ distribute: true }, 'Distribute: choose a key', 'warn'],
     [{ as_table: true }, 'As table', 'info'],
     [{ on_error: 'stop' }, 'Stop on error', 'warn'],
+    [{ skip_computed: false }, 'Recomputes all', 'info'],
   ]
   for (const [opts, label, tone] of cases) {
     const badges = runOptionBadges(opts, DEFAULTS)

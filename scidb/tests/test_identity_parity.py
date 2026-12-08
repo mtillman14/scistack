@@ -669,8 +669,10 @@ class TestSkipGateReadsRunOptions:
         assert len(Out.load(as_df=True, version="all")) == before
         import re
 
-        m = re.search(r"skip_computed: (\d+)/(\d+) combos skipped", caplog.text)
-        assert m and m.group(1) == m.group(2) != "0", caplog.text
+        # The LAST line: the first run logs its own "0/N" (skip_computed is on
+        # by default since 2026-12-08).
+        found = re.findall(r"skip_computed: (\d+)/(\d+) combos skipped", caplog.text)
+        assert found and found[-1][0] == found[-1][1] != "0", caplog.text
 
     def test_a_pooled_record_does_not_satisfy_a_split_call(self, db, caplog):
         """One variant group only, so pooled and split consume the SAME edges;

@@ -252,9 +252,29 @@ def extract_to_submodule(pipeline_id: str, node_ids: list[str], name: str) -> di
             return None
         return node_id_to_var_label(end, {}, manual_nodes)
 
+    # An edge naming a removed node is drawn on no canvas (React Flow drops
+    # it), but node_scope places any id it does not know on the root canvas,
+    # so it read as "here" and became a phantom port named after the dead id
+    # (scistack-debug.log 2026-12-08 12:31:38, port
+    # `param__delsys_sampling_frequency__xd3lim`). Leave it where it is.
+    gone = ps.removed_node_ids(
+        db, {end for e in view.drawn_list for end in (e.get("source"), e.get("target")) if end}
+    )
+    on_removed = [
+        e for e in view.drawn_list if e.get("source") in gone or e.get("target") in gone
+    ]
+    if on_removed:
+        logger.warning(
+            "[scope_service] extract_to_submodule: %d stored edge(s) name a removed "
+            "node and are left out (no port is made for them): %s",
+            len(on_removed),
+            [(e.get("id"), e.get("source"), e.get("target"), e.get("targetHandle")) for e in on_removed],
+        )
     here = [
         e for e in view.drawn_list
-        if is_here(e.get("source") or "") and is_here(e.get("target") or "")
+        if e not in on_removed
+        and is_here(e.get("source") or "")
+        and is_here(e.get("target") or "")
     ]
 
     # Sources and sinks stay on this canvas, wired to new ports (GitHub #22).

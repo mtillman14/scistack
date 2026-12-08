@@ -264,7 +264,9 @@ class TestVariantToken:
             assert _re.fullmatch(r"r_[0-9a-f]{8}\.pdf", name), name
 
         seen.clear()
-        for_each(stat_summary, **kwargs)
+        # skip_computed=False: the second run must call the function to show
+        # the paths it is handed (the default would skip it as up to date).
+        for_each(stat_summary, skip_computed=False, **kwargs)
         assert sorted(seen) == first, "digest must be stable across runs"
 
     def test_variant_token_with_no_variants(self, db, tmp_path):

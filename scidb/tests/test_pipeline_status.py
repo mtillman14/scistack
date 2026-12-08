@@ -648,6 +648,25 @@ class TestOutdatedFlag:
         assert cand["variable"] == "PsFilt" and cand["records"] == 2
         assert cand["warn"] and not cand["ticked"], "the only variant is the default: say so"
 
+    def test_cards_handed_in_give_the_same_answer(self, db):
+        """The canvas build hands in the cards it built for current_variants
+        rather than building them twice (2026-12-08); the flag must not depend
+        on which way the cards came."""
+        from scidb.inspect.variant_cards import build_variant_cards, variant_outdated
+
+        _seed(subjects=("S01",))
+        _run()
+
+        def ps_scale_v2(signal):
+            return signal * 3.0
+
+        ps_scale_v2.__name__ = "ps_scale"
+        for registry in ({"ps_scale": ps_scale_v2}, {"ps_scale": ps_scale}, None):
+            cards = build_variant_cards(db, "PsFilt", include_runs=False, detail=False)
+            assert variant_outdated(db, "PsFilt", registry, cards=cards) == variant_outdated(
+                db, "PsFilt", registry
+            )
+
 
 class TestComboChanges:
     """The run report's "Changed schema key combinations"
@@ -922,8 +941,9 @@ class TestDataViewSavedLevel:
         assert len(trial_rows) == 2
         assert all(r in col["cells"] for r in trial_rows)
         assert len({col["cells"][r]["record_ids"][0] for r in trial_rows}) == 2
-        assert not any("(all)" in k for k in view["locations"]), \
-            "a not-run location is never a row of its own in the full view"
+        focused = data_view(db, ["PsFilt"])
+        assert set(focused["locations"]) <= set(view["locations"]), \
+            "the full view lists what the focused view lists, the not-run (all) row included (2026-12-08)"
 
     def test_a_step_that_saves_where_it_runs_is_unchanged(self, db):
         from scidb.provenance.data_view import data_view
@@ -1019,3 +1039,70 @@ class TestDistributedMissingTrials:
         _col, s02 = self._col(db, "S02")
         assert list(s02) == ["subject=S02|trial=(all)"], s02
         assert s02["subject=S02|trial=(all)"]["state"] in (st.NOT_RUN, st.NEW)
+
+
+class TestDataViewFullRows:
+    """The full Data view lists every location a focused view lists (one
+    rule, ``data_view._row_locations``), so "Expand all" shows every key's
+    status across every variable.
+
+    The bug (2026-12-08): the full view's rows were the ``_schema`` rows
+    non-NULL at EVERY key, so a planning group whose data is saved per
+    session (group B below) had no row at all, nor did a planned session
+    nothing was saved at. Plan: ``.claude/plan-data-view-full-rows.md``.
+    """
+
+    KEYS = ["group", "subject", "session", "trial"]
+
+    @pytest.fixture
+    def arms(self, tmp_path):
+        """Group A saves trials (PsRaw; S2 has no POST); group B saves
+        sessions (PsOther; S4 has no FIT). ``group`` is a planning key."""
+        database = configure_database(tmp_path / "arms.duckdb", self.KEYS)
+        for s, sessions in (("S1", ("BL", "POST")), ("S2", ("BL",))):
+            for se in sessions:
+                for t in ("1", "2"):
+                    PsRaw.save(np.array([1.0]), group="A", subject=s, session=se, trial=t)
+        for s, se in (("S3", "BL"), ("S3", "FIT"), ("S4", "BL")):
+            PsOther.save(np.array([1.0]), group="B", subject=s, session=se)
+        set_key_roles(database, planning=["group"])
+        yield database
+        database.close()
+
+    def test_full_view_rows_include_every_focused_views_rows(self, arms):
+        from scidb.provenance.data_view import data_view
+
+        full = set(data_view(arms)["locations"])
+        for name in ("PsRaw", "PsOther"):
+            focused = set(data_view(arms, [name])["locations"])
+            assert focused <= full, f"{name}: {sorted(focused - full)} missing from the full view"
+
+    def test_a_group_saved_per_session_has_rows(self, arms):
+        from scidb.provenance.data_view import data_view
+
+        view = data_view(arms)
+        rows = set(view["locations"])
+        assert "group=B|subject=S3|session=BL" in rows
+        assert "group=B|subject=S4|session=FIT" in rows, "planned, not saved: still a row"
+        other = next(c for c in view["columns"] if c["variable"] == "PsOther")
+        assert other["cells"]["group=B|subject=S4|session=FIT"]["state"] == st.NOT_RUN
+        raw = next(c for c in view["columns"] if c["variable"] == "PsRaw")
+        assert not any(k.startswith("group=B|") for k in raw["cells"]), \
+            "a trial-level variable plans nothing in a group with no trials: the GUI shows '·'"
+
+    def test_a_variable_not_in_a_groups_design_is_excluded_there_once(self, arms):
+        """PsOther is planned in group A (its subjects and sessions exist
+        there) and reads not run. One scoped exclusion at the group row
+        makes the whole group ⊘ and drops it from expected."""
+        from scidb.provenance.data_view import data_view
+
+        def other():
+            return next(c for c in data_view(arms)["columns"] if c["variable"] == "PsOther")
+
+        before = other()
+        assert before["cells"]["group=A|subject=S1|session=BL"]["state"] == st.NOT_RUN
+        assert before["footer"] == "3/8"
+        ex.exclude_schema("not part of arm A", arms, variable="PsOther", group="A")
+        after = other()
+        assert {c["state"] for k, c in after["cells"].items() if k.startswith("group=A|")} == {st.EXCLUDED}
+        assert after["footer"] == "3/4"

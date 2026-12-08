@@ -36,10 +36,13 @@ def _compact(v) -> dict:
     return d
 
 
-def attach_step_verdicts(db, nodes: list[dict]) -> None:
+def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = None) -> None:
     """``node.data.verdict`` for every function node that names its outputs,
     and ``node.data.outdated_variants`` for variable nodes. Never raises: a
-    node whose verdict fails keeps its colour and gets no chip."""
+    node whose verdict fails keeps its colour and gets no chip.
+    *variant_cards*: ``{variable: VariantCards}`` already built by the caller
+    (the canvas build's ``canvas_variants``); a variable missing from it is
+    built here."""
     from scidb import BaseVariable
     from scidb.provenance.status import step_status
 
@@ -93,7 +96,7 @@ def attach_step_verdicts(db, nodes: list[dict]) -> None:
         dt = time.perf_counter() - t1
         if dt > slowest[0]:
             slowest = (dt, str(fn_name))
-    _attach_outdated_variants(db, nodes, registry)
+    _attach_outdated_variants(db, nodes, registry, variant_cards or {})
     logger.info(
         "[step_status] %d verdict(s), %d failed, in %.1f ms (slowest %s %.1f ms)",
         done, failed, (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
@@ -115,8 +118,12 @@ def exclusions_wire(db) -> list[dict]:
         return []
 
 
-def _attach_outdated_variants(db, nodes: list[dict], registry: dict) -> None:
-    """``"2 outdated variants"`` on a variable node (scidb owns the flag)."""
+def _attach_outdated_variants(
+    db, nodes: list[dict], registry: dict, variant_cards: dict
+) -> None:
+    """``"2 outdated variants"`` on a variable node (scidb owns the flag).
+    *variant_cards*: ``{variable: VariantCards}`` the build already made
+    (``canvas_variants``), reused instead of built again."""
     from scidb.inspect.variant_cards import variant_outdated
 
     var_nodes = [n for n in nodes if n.get("type") == "variableNode"][:OUTDATED_VARIABLE_CAP]
@@ -127,7 +134,7 @@ def _attach_outdated_variants(db, nodes: list[dict], registry: dict) -> None:
         if not name or not (node["data"].get("total_records") or node["data"].get("record_count")):
             continue
         try:
-            rows = variant_outdated(db, name, registry)
+            rows = variant_outdated(db, name, registry, cards=variant_cards.get(name))
         except Exception as e:
             logger.debug("[step_status] %s: outdated flag not computed: %s", name, e)
             continue

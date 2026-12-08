@@ -34,10 +34,15 @@ def get_pipeline_graph(
     left a graph build that just stopped mid-log with no error at all, and
     the traceback had to be recovered from the terminal by hand.
     """
+    from scidb.provenance.query import current_record_snapshot
     from scistack_gui.services.graph_service import build_graph
 
     try:
-        return build_graph(db, pipeline_id, run_states=run_states)
+        # One read of "which records are current" for the whole build,
+        # shared by node state, variant cards and the outdated check (scidb
+        # owns it; .claude/plan-get-pipeline-perf.md).
+        with current_record_snapshot(db._duck):
+            return build_graph(db, pipeline_id, run_states=run_states)
     except Exception:
         logger.exception(
             "[pipeline] graph build FAILED (scope=%s) — see traceback", pipeline_id

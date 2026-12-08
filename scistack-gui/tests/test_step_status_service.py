@@ -44,14 +44,15 @@ def test_view_part_has_one_column_per_variable(client):
     assert "dropoff" not in view, "drop-off removed 2026-12-02"
     raw = next(c for c in view["columns"] if c["variable"] == "RawSignal")
     assert raw["data_kind"]["summary"] == "vector", "RawSignal is np.random.randn(10)"
-    assert set(view["locations"]) == set(filt["cells"]), "every saved location"
+    assert set(view["locations"]) == set().union(*(c.get("cells", {}) for c in view["columns"])), \
+        "the full view's rows are every column's cells, as a focused view's are its own"
 
 
 def test_focused_view_rows_are_the_focused_columns_cells(client):
     """Focused, the rows are the focused columns' cells (present, expected
     or excluded: scidb.provenance.data_view._row_locations), so a location
     where the variable should exist but is missing is a row too. The full
-    view's rows are every saved location at every schema key
+    view uses the same rule over every column
     (test_view_part_has_one_column_per_variable)."""
     focused = post(client, "/api/data-view", {"part": "view", "variables": ["FilteredSignal"]})
     (col,) = focused["columns"]

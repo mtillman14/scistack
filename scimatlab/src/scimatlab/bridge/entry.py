@@ -62,7 +62,7 @@ def for_each_prepare(
     as_table=None,
     db=None,
     dry_run: bool = False,
-    skip_computed: bool = False,
+    skip_computed: "bool | None" = None,
     save: bool = True,
     schema_keys=None,
     schema_filter=None,
@@ -122,8 +122,9 @@ def for_each_prepare(
         if schema_keys is None, any schema key) gets these values instead of
         DB auto-resolution. A key NOT being iterated instead constrains
         which records load, via a SchemaKeyInFilter ANDed into ``where``.
-    skip_computed : bool
-        If True, build scidb's pre-combo skip hook (the same one
+    skip_computed : bool or None
+        None (MATLAB left it unset) is scidb's default
+        (``scidb.run.foreach_call.SKIP_COMPUTED_DEFAULT``). If True, build scidb's pre-combo skip hook (the same one
         ``scidb.for_each`` builds in its Step 1.6) and apply it during
         prepare, so combos whose outputs already exist with unchanged
         upstream provenance are dropped from ``full_combos`` and never run
@@ -414,6 +415,12 @@ def for_each_prepare(
     # applied inside _for_each_prepare's Step 14 combo filter, so the returned
     # full_combos already exclude skippable combos.
     # An endpoint draft never skips (same rule as scidb.for_each).
+    skip_explicit = skip_computed is not None
+    skip_computed = external_loop.resolve_skip_computed(skip_computed)
+    Log.debug(
+        f"[bridge] skip_computed={skip_computed} "
+        f"({'passed by MATLAB' if skip_explicit else 'scidb default'})"
+    )
     pre_combo_hook = None
     if skip_computed and outputs and (endpoint_kind is None or save):
         skip_db = resolved_db
@@ -425,7 +432,7 @@ def for_each_prepare(
             except Exception:
                 skip_db = None
         if skip_db is None:
-            Log.warn(
+            (Log.warn if skip_explicit else Log.debug)(
                 "[bridge] skip_computed=True ignored: no database available "
                 "(pass db= or configure a global database)"
             )

@@ -94,7 +94,8 @@ FOR_EACH_OPTIONS: "tuple[OptionSpec, ...]" = (
     OptionSpec("distribute", False, "bool_or_key", "run"),
     OptionSpec("where", None, "filter", "selection"),
     OptionSpec("introspect", False, "bool", db_only=True),
-    OptionSpec("skip_computed", False, "bool", db_only=True),
+    # None: not given; scidb decides (scidb.run.foreach_call.SKIP_COMPUTED_DEFAULT).
+    OptionSpec("skip_computed", None, "bool", db_only=True),
     OptionSpec("schema_filter", None, "mapping", "selection", db_only=True),
     OptionSpec("schema_keys", None, "names", "selection"),
     OptionSpec("schema_key_types", None, "mapping"),

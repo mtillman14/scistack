@@ -1093,7 +1093,12 @@ def _iteration_failure_check_lines(run_id: "str | None") -> list[str]:
 
 
 def _run_marker_finish_lines(
-    db_path: str, run_id: "str | None", *, ok: bool, indent: str = ""
+    db_path: str,
+    run_id: "str | None",
+    *,
+    ok: bool,
+    indent: str = "",
+    with_failures: bool = True,
 ) -> list[str]:
     """Report the outcome. ``ok=False`` carries MATLAB's own error.
 
@@ -1117,12 +1122,62 @@ def _run_marker_finish_lines(
             # base workspace, since run() evaluates there.
             f"{indent}clear scistack_run_marker__;",
         ]
+    if not with_failures:
+        # Setup failed: the iteration tally was never reset for this run, so
+        # it could still hold the PREVIOUS run's failures.
+        return [
+            f"{indent}scidb.run_marker('finish', '{dir_}', '{rid}', false, ...",
+            f"{indent}    scistack_err__.identifier, scistack_err__.message);",
+        ]
     # The tally's failure groups ride along, so the GUI shows a MATLAB run's
     # failed combos and the line that raised (docs/claude/error-surfacing.md).
     return [
         f"{indent}scidb.run_marker('finish', '{dir_}', '{rid}', false, ...",
         f"{indent}    scistack_err__.identifier, scistack_err__.message, ...",
         f"{indent}    scidb.internal.iteration_tally('failures'));",
+    ]
+
+
+def _setup_guard_open_lines(run_id: "str | None") -> list[str]:
+    """Open the guard around setup (pyenv .. configure_database).
+
+    Setup ran outside the run's ``try``, so a failure there — a pyenv
+    mismatch, or configure_database losing the file to another process
+    (2026-12-08: "being used by another process") — wrote no ``.done``. The
+    GUI then reported "unknown" and the real error lived only in the MATLAB
+    Command Window. Paired with :func:`_setup_guard_close_lines`.
+    """
+    if not run_id:
+        return []
+    return [
+        "% Setup is guarded: if loading Python, the paths, the entities or the",
+        "% database fails, the error is reported to the GUI, then rethrown.",
+        "try",
+    ]
+
+
+def _setup_guard_close_lines(
+    db_path: str, run_id: "str | None", step: "str | None" = None
+) -> list[str]:
+    """Close the setup guard: put the origin back, report, rethrow.
+
+    The origin reset is itself guarded — it is a ``py.*`` call, and the
+    failure being reported may be that Python never loaded.
+    """
+    if not run_id:
+        return []
+    return [
+        "catch scistack_err__",
+        "    try",
+        *[f"        {line}" for line in _run_origin_reset_lines(step)],
+        "    catch",
+        "    end",
+        *_run_marker_finish_lines(
+            db_path, run_id, ok=False, indent="    ", with_failures=False
+        ),
+        "    rethrow(scistack_err__);",
+        "end",
+        "",
     ]
 
 
@@ -1222,6 +1277,7 @@ def generate_matlab_command(
     lines.append("")
     lines.extend(_working_directory_lines(project_root))
     lines.extend(_run_marker_begin_lines(db_path, run_id))
+    lines.extend(_setup_guard_open_lines(run_id))
     timing = _PreambleTiming()
     lines.extend(_timing_init_lines())
 
@@ -1266,6 +1322,7 @@ def generate_matlab_command(
             "configure_database",
         )
     )
+    lines.extend(_setup_guard_close_lines(db_path, run_id, step))
 
     if not variants:
         # No variant info — generate a template from the canvas wiring alone:
@@ -1903,6 +1960,7 @@ def generate_matlab_pipeline_command(
     lines.append("")
     lines.extend(_working_directory_lines(project_root))
     lines.extend(_run_marker_begin_lines(db_path, run_id))
+    lines.extend(_setup_guard_open_lines(run_id))
     timing = _PreambleTiming()
     lines.extend(_timing_init_lines())
 
@@ -1951,6 +2009,7 @@ def generate_matlab_pipeline_command(
             "configure_database",
         )
     )
+    lines.extend(_setup_guard_close_lines(db_path, run_id))
 
     all_var_types: set[str] = set()
     resolved_steps: list[tuple[str, list[dict], dict]] = []
@@ -2477,7 +2536,7 @@ MATLAB_OPTION_EMISSION: dict[str, str] = {
     "locations": BINDING,  # _format_locations_pair
     "schema_filter": "projected onto the metadata iterables (_format_schema_kwargs)",
     "schema_keys": "emitted as key=[] metadata iterables (_format_schema_kwargs)",
-    "skip_computed": "a Pipeline run option (pipe.run_all), not a for_each one",
+    "skip_computed": RUN_OPTION,
     "db": "the script opens the database with scidb.configure_database",
     "where": BINDING,  # _format_where_pair
     "introspect": "a Python-only debugging aid",
@@ -2497,8 +2556,13 @@ _RUN_OPTION_READERS = {
 
 def _run_option_pair(spec: OptionSpec, run_options: dict) -> "tuple[str, object] | None":
     """``("'name', <matlab>", value)`` for one run option, or None when it is
-    absent or equal to its declared default (MATLAB then applies the same
-    value, which keeps scripts diffable)."""
+    absent or equal to its default (MATLAB then applies the same value, which
+    keeps scripts diffable). The default is scidb's, as the GUI serves it
+    (``domain.run_options.run_option_defaults``): ``skip_computed`` is declared
+    ``None`` ("scidb decides") and scidb decides True."""
+    from scistack_gui.domain.run_options import run_option_defaults
+
+    default = run_option_defaults().get(spec.name, spec.default)
     reader = _RUN_OPTION_READERS.get(spec.name)
     if reader is None and spec.name not in run_options:
         return None
@@ -2519,10 +2583,10 @@ def _run_option_pair(spec: OptionSpec, run_options: dict) -> "tuple[str, object]
         return f"'{spec.name}', '{_escape_matlab_string(option)}'", option
     if spec.kind in ("bool", "names"):
         flag = bool(value)
-        if flag == bool(spec.default):
+        if flag == bool(default):
             return None
         return f"'{spec.name}', {'true' if flag else 'false'}", flag
-    if value == spec.default:
+    if value == default:
         return None
     return f"'{spec.name}', '{_escape_matlab_string(str(value))}'", value
 

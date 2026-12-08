@@ -327,3 +327,29 @@ def test_read_and_append_time_over_200k_log_rows(duck, capsys):
     assert n == 20000
     assert point == (180007.0,)
     assert full_ms < 2000 and point_ms < 2000 and one_ms < 2000 and batch_ms < 2000
+
+
+ONE_KEY = LogTable("_one_key", columns={"node_id": "VARCHAR", "label": "VARCHAR"}, keys=("node_id",))
+
+
+def test_removed_keys_names_only_keys_whose_latest_row_is_a_tombstone():
+    """What a caller needs to refuse a reference to a removed row
+    (scistack-gui put_edge, 2026-12-08): written then removed is in;
+    never written, still live, or re-added after removal is out."""
+    db = DuckConnection(":memory:")
+    append_log.ensure_log(db, ONE_KEY)
+    append_log.append(db, ONE_KEY, [
+        {"node_id": "gone", "label": "a"},
+        {"node_id": "live", "label": "b"},
+        {"node_id": "back", "label": "c"},
+    ])
+    append_log.remove(db, ONE_KEY, [{"node_id": "gone"}, {"node_id": "back"}])
+    append_log.append(db, ONE_KEY, [{"node_id": "back", "label": "c2"}])
+
+    assert append_log.removed_keys(db, ONE_KEY, ["gone", "live", "back", "never"]) == {"gone"}
+    assert append_log.removed_keys(db, ONE_KEY, []) == set()
+
+
+def test_removed_keys_needs_one_key_column(duck):
+    with pytest.raises(ValueError, match="exactly one key column"):
+        append_log.removed_keys(duck, POS, ["a"])

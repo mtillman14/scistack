@@ -703,7 +703,12 @@ def _project(loc: dict, keys: list[str], partial: "set[str] | frozenset" = froze
     coarser record; ``scidb.store.unrecorded``)."""
     if any(loc.get(k) is None and k not in partial for k in keys):
         return None
-    if all(loc.get(k) is None for k in keys):
+    # With no keys (a step that runs once, over the whole dataset) every
+    # record is at the dataset location, ``()``. ``all()`` over no keys is
+    # True, so without ``keys and`` no record ever landed there: the step
+    # read "not run" right after a run (2026-12-08, Best Player e2e C2;
+    # tests/test_data_view_dataset_level.py).
+    if keys and all(loc.get(k) is None for k in keys):
         return None
     return tuple(loc.get(k) for k in keys)
 

@@ -313,7 +313,12 @@ def non_default_settings(
     """
     from scifor import FOR_EACH_OPTIONS
 
+    from scidb.run.foreach_call import resolve_skip_computed
+
     defaults = {spec.name: spec.default for spec in FOR_EACH_OPTIONS}
+    # Declared None ("scidb decides"); the default a run is compared with is
+    # the one scidb decides (foreach_call.SKIP_COMPUTED_DEFAULT).
+    defaults["skip_computed"] = resolve_skip_computed(None)
     out: list[str] = []
     for name in SHOWN_OPTIONS:
         if name not in options:

@@ -377,6 +377,11 @@ UNTRACKED_TABLES: dict[str, str] = {
         "write-once fact 'this name was declared with this template': only "
         "consulted for a template no current declaration matches"
     ),
+    "_pipeline_node_redirects": (
+        "write-once fact 'manual node X was folded into Y': written by graph "
+        "builds (graduation), never by an undoable edit, and only followed for "
+        "an id that is no longer a stored node"
+    ),
     "_pipeline_path_input_renames": (
         "write-once fact 'A was renamed to B': only followed for a name not "
         "declared now, so after an undone rename (A declared again) it is inert"

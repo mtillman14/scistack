@@ -18,6 +18,7 @@ from scidb.model.across_variants import AcrossVariants
 from scidb.model.exceptions import AmbiguousParamError
 from scidb.model.exceptions import DatabaseNotConfiguredError
 from scidb.model.input_spec import find_pathinput
+from scidb.model.input_spec import is_loadable
 from scidb.model.log import Log
 from scidb.model.parameter import path_input_specs_of
 from scidb.model.variant import match_bare_name
@@ -58,6 +59,7 @@ from scifor.foreach import resolve_pathinput_discovery as _scifor_resolve_pathin
 from scifor.project.root import project_root as current_project_root
 from typing import Any
 
+from typing import NamedTuple
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -358,9 +360,24 @@ def _normalize_glue(
     return glue_chains, split, inputs, constant_glue
 
 
+class _ResolvedIterables(NamedTuple):
+    """What :func:`_resolve_iterables` settled, and where the values came from."""
+
+    metadata_iterables: dict
+    #: The combos found on disk, when PathInput discovery drives iteration.
+    discovered_combos: "list | None"
+    #: Keys passed as ``[]`` ("every value").
+    needs_resolve: list
+    resolved_db: Any
+    #: Keys the database had no values for that PathInput discovery filled
+    #: from disk. No ``_schema`` row can name such a value yet, so the
+    #: existing-combinations filter must not run over them.
+    disk_filled_keys: frozenset
+
+
 def _resolve_iterables(
     metadata_iterables: dict, inputs: dict, db, distribute: "bool | str"
-) -> "tuple[dict, list | None, list, Any]":
+) -> _ResolvedIterables:
     """Prepare stage: settle the metadata iterables before any data loads.
 
     Records which keys the caller passed explicitly, fills ``[]`` from the
@@ -368,9 +385,9 @@ def _resolve_iterables(
     what nothing could fill, propagates the schema to scifor, and stringifies
     schema-key values (numeric keys canonicalized, discovered combos too).
 
-    Returns ``(metadata_iterables, discovered_combos, needs_resolve,
-    resolved_db)`` — discovery may hand back a NEW iterables dict;
-    ``discovered_combos`` is None unless discovery drives iteration.
+    Returns a :class:`_ResolvedIterables` — discovery may hand back a NEW
+    iterables dict; ``discovered_combos`` is None unless discovery drives
+    iteration.
     """
     # Track which keys the user passed with explicit (non-empty) values.
     # Keys passed as an empty sequence ([], (), empty numpy array) are
@@ -501,9 +518,10 @@ def _resolve_iterables(
                 )
             else:
                 Log.info(
-                    "PathInput discovery did not drive iteration; the Cartesian "
-                    "product of the metadata iterables will — combos with no file "
-                    "behind them will fail at runtime"
+                    "PathInput discovery did not drive iteration; the metadata "
+                    "iterables will (narrowed to the combinations the database "
+                    "has, when it can say: see the [locations] line) — a combo "
+                    "with no file behind it fails at runtime"
                 )
     else:
         Log.debug("no PathInput detected, skipping filesystem discovery")
@@ -513,8 +531,8 @@ def _resolve_iterables(
     # discovery filled it (INFO, says where the values came from), discovery
     # dropped the key as unsupplyable by this template (DEBUG, expected), or
     # nothing could fill it (WARN — this one really is 0 iterations).
+    _filled_by_discovery: dict[str, int] = {}
     if _unresolved_from_db:
-        _filled_by_discovery: dict[str, int] = {}
         _still_empty: list[str] = []
         for key in _unresolved_from_db:
             if key not in metadata_iterables:
@@ -631,7 +649,13 @@ def _resolve_iterables(
     else:
         Log.debug("no database available for schema stringification, skipping")
     _add_unrecorded_values(metadata_iterables, inputs, needs_resolve, resolved_db or db)
-    return metadata_iterables, _discovered_combos, needs_resolve, resolved_db
+    return _ResolvedIterables(
+        metadata_iterables,
+        _discovered_combos,
+        needs_resolve,
+        resolved_db,
+        frozenset(_filled_by_discovery),
+    )
 
 
 def _add_unrecorded_values(
@@ -664,6 +688,43 @@ def _add_unrecorded_values(
         )
 
 
+def _existing_filter_skip_reason(
+    inputs: dict,
+    needs_resolve: list,
+    discovered_combos: "list | None",
+    disk_filled_keys: "frozenset | set",
+    resolved_db,
+) -> "str | None":
+    """Why the existing-combinations filter does NOT apply, or ``None`` when
+    it does. Every branch is a reason the database cannot say which
+    combinations to run:
+
+    * no key was passed as ``[]``: the caller's values are the intent;
+    * PathInput discovery drives iteration: the files on disk decide;
+    * a key's values came from disk only: no ``_schema`` row names them yet;
+    * only PathInputs and constants feed the call: it is a loader, and a
+      loader creates locations the database does not have yet.
+
+    A PathInput alongside a database variable is filtered like any other call
+    (diagnosed 2026-12-08: ``configs/config_{subject}_{session}.json`` beside
+    trial-level EMG fell back to the Cartesian product and ran 8 trials that
+    never existed, each recorded as "no data").
+    """
+    if not needs_resolve:
+        return "no key was passed as [] (explicit values are the caller's intent)"
+    if discovered_combos is not None:
+        return f"PathInput discovery drives iteration ({len(discovered_combos)} combo(s) on disk)"
+    if resolved_db is None:
+        return "no database to read existing combinations from"
+    schema_keys = set(getattr(resolved_db, "dataset_schema_keys", ()) or ())
+    from_disk = sorted(k for k in disk_filled_keys if k in schema_keys)
+    if from_disk:
+        return f"key(s) {from_disk} were filled from disk; the database has no combination naming them"
+    if _has_pathinput(inputs) and not any(is_loadable(v) for v in inputs.values()):
+        return "only PathInputs and constants feed this call (a loader creates new locations)"
+    return None
+
+
 def _existing_combos(
     metadata_iterables: dict,
     inputs: dict,
@@ -671,6 +732,9 @@ def _existing_combos(
     resolved_db,
     db,
     outputs: "list | None" = None,
+    *,
+    discovered_combos: "list | None" = None,
+    disk_filled_keys: "frozenset | set" = frozenset(),
 ) -> "list[dict] | None":
     """Prepare stage: the combos to run, restricted to schema combinations that
     exist in the database and not excluded — or None when the iterables were
@@ -680,10 +744,17 @@ def _existing_combos(
     THE one spelling of this filter: the dry-run preview calls it too, so the
     printed iteration count is the real run's (it used to carry its own copy,
     which skipped the configured-database fallback for exclusions).
+
+    Existing combinations, never planned locations: runs do not read key roles
+    (docs/claude/planning-keys.md), and with no roles declared every key is
+    crossed, so the planned set would be the full Cartesian product.
     """
     # Step 9: Pre-filter to only schema combinations that actually exist in the database.
     all_combos = None
-    if needs_resolve and not _has_pathinput(inputs):
+    skip_reason = _existing_filter_skip_reason(
+        inputs, needs_resolve, discovered_combos, disk_filled_keys, resolved_db
+    )
+    if skip_reason is None:
         Log.debug("pre-filtering combos to only existing schema combinations")
 
         filter_db = resolved_db
@@ -734,9 +805,7 @@ def _existing_combos(
                 Log.debug(f"all {len(raw_combos)} combos exist in database")
             all_combos = filtered
     else:
-        Log.debug(
-            "skipping combo pre-filtering (no empty list resolution or PathInput detected)"
-        )
+        Log.debug(f"[locations] no existing-combinations filter: {skip_reason}")
 
     # Step 9.5: Schema exclusions — filter out excluded combos.
     # (No override-hash cache key needed: the bipartite graph invalidates
@@ -770,6 +839,46 @@ def _existing_combos(
     else:
         Log.debug("no database available, skipping schema exclusion filtering")
     return all_combos
+
+
+def _refuse_self_cycle(fn_name: str, inputs: dict, outputs: "list | None") -> None:
+    """Raise :class:`PipelineCycleError` when a variable input of the call is
+    also one of its output types: the call would read what it writes.
+
+    The same rule ``Pipeline._topo_order`` enforces for registered steps
+    ("a step consuming its own output type is the one-step case"), applied to
+    every ``for_each`` so no reader of the graph (the skip check, node state)
+    has to special-case an input record that IS the output record.
+    """
+    from scidb.model.exceptions import PipelineCycleError
+    from scidb.model.input_spec import type_name
+
+    read = {}
+    for param, spec in (inputs or {}).items():
+        if not is_loadable(spec):
+            continue
+        try:
+            name = type_name(spec)
+        except Exception:  # an exotic spec names no variable
+            continue
+        if name:
+            read.setdefault(name, param)
+    written = [
+        out if isinstance(out, str) else out.__name__ if isinstance(out, type) else None
+        for out in (outputs or ())
+    ]
+    both = [w for w in written if w and w in read]
+    if both:
+        Log.error(
+            f"[cycle] {fn_name}: reads and writes {both} "
+            f"(input(s) {[read[w] for w in both]}); refused"
+        )
+        raise PipelineCycleError(
+            f"{fn_name} reads {both[0]} (input '{read[both[0]]}') and also writes it: "
+            f"a step may not consume its own output type. Save the result as a "
+            f"new variable type instead."
+        )
+    Log.debug(f"[cycle] {fn_name}: reads {sorted(read)}, writes {[w for w in written if w]}; no cycle")
 
 
 def _step_variables(inputs: dict, outputs: "list | None") -> list[str]:
@@ -807,6 +916,8 @@ def _dry_run_preview(
     resolved_db,
     db,
     as_table,
+    discovered_combos: "list | None" = None,
+    disk_filled_keys: "frozenset | set" = frozenset(),
     distribute: "bool | str",
     output_names: list,
     locations,
@@ -819,7 +930,14 @@ def _dry_run_preview(
     Log.debug("dry_run=True, converting inputs for display and delegating to scifor")
     display_inputs = _convert_inputs_for_display(inputs)
     all_combos = _existing_combos(
-        metadata_iterables, inputs, needs_resolve, resolved_db, db, output_names
+        metadata_iterables,
+        inputs,
+        needs_resolve,
+        resolved_db,
+        db,
+        output_names,
+        discovered_combos=discovered_combos,
+        disk_filled_keys=disk_filled_keys,
     )
     _scifor_for_each(
         fn,
@@ -1957,14 +2075,40 @@ def _check_path_outputs(
 
 
 def _apply_pre_combo_hook(
-    full_combos: list, _pre_combo_hook, run_bindings, _aggregation_mode: bool
-) -> "tuple[list, int]":
+    full_combos: list,
+    _pre_combo_hook,
+    run_bindings,
+    _aggregation_mode: bool,
+    *,
+    shadow: "dict | None" = None,
+) -> "tuple[list, int, list]":
     """Prepare stage: drop the combos the pre-combo hook (skip_computed)
-    claims. Returns ``(full_combos, skipped_count)``."""
+    claims. Returns ``(full_combos, skipped_count, skipped_combos)``.
+
+    A changed ``outputs=`` order (``provenance.done.output_order_change``)
+    skips nothing: order is not identity, so only a recompute puts the values
+    in the types the new order names.
+
+    *shadow* (``{db, fn_name, config_keys, output_types}``) also runs the
+    one-query check (``scidb.provenance.done``) beside the hook and logs every
+    disagreement; the hook still decides."""
     # Step 14: Apply the pre-combo hook (e.g. skip_computed): filter out any
     # combos where the hook returns True.
     _skip_computed_count = 0
-    if _pre_combo_hook is not None:
+    _skipped: list = []
+    _order_change = None
+    if _pre_combo_hook is not None and shadow is not None and shadow.get("db") is not None:
+        try:
+            from scidb.provenance.done import output_order_change
+
+            _order_change = output_order_change(
+                shadow["db"]._duck, shadow["fn_name"], shadow["output_types"]
+            )
+        except Exception as exc:  # a diagnostic read must not stop a run
+            Log.debug(f"[recompute] output order not checked: {type(exc).__name__}: {exc}")
+    if _order_change is not None:
+        Log.info(f"[recompute] {shadow['fn_name']}: {_order_change}; every combo recomputes")
+    elif _pre_combo_hook is not None:
         # Hand the skip hook the typed bindings (via the mutable holder
         # _build_skip_hook exposes): each combo names its `Selection` and the
         # gate compares that — its exact consumed-rid set — against the
@@ -1978,7 +2122,24 @@ def _apply_pre_combo_hook(
             _hook_agg_ref["aggregation"] = _aggregation_mode
         Log.debug("applying pre-combo hook (skip_computed)")
         pre_hook_count = len(full_combos)
-        full_combos = [c for c in full_combos if not _pre_combo_hook(c)]
+        _hook_started = time.perf_counter()
+        _skips = [bool(_pre_combo_hook(c)) for c in full_combos]
+        _hook_seconds = time.perf_counter() - _hook_started
+        if shadow is not None and shadow.get("db") is not None:
+            from scidb.provenance.done import compare_with_hook
+
+            compare_with_hook(
+                shadow["db"],
+                shadow["fn_name"],
+                shadow["config_keys"],
+                run_bindings,
+                full_combos,
+                shadow["output_types"],
+                _skips,
+                _hook_seconds,
+            )
+        _skipped = [c for c, skip in zip(full_combos, _skips) if skip]
+        full_combos = [c for c, skip in zip(full_combos, _skips) if not skip]
         skipped = pre_hook_count - len(full_combos)
         _skip_computed_count = skipped
         if skipped > 0:
@@ -1990,7 +2151,7 @@ def _apply_pre_combo_hook(
             )
     else:
         Log.debug("no pre-combo hook provided, skipping")
-    return full_combos, _skip_computed_count
+    return full_combos, _skip_computed_count, _skipped
 
 
 def _expand_combos(
@@ -2175,6 +2336,11 @@ def _for_each_prepare(
     root = _Path(project_root).resolve() if project_root is not None else current_project_root()
     inputs = bind_path_inputs(inputs, root)
 
+    # A step may not read the variable type it writes: a one-step cycle.
+    # Pipeline refuses it at registration; a bare for_each (the GUI's node
+    # Run, MATLAB and Python scripts) is refused here, before anything loads.
+    _refuse_self_cycle(fn_name, inputs, outputs)
+
     # Glue chains: normalized and validated up front, constant-fed ones applied.
     glue_chains, glue_split, inputs, constant_glue = _normalize_glue(
         glue, inputs, glue_language, glued_constants
@@ -2237,9 +2403,8 @@ def _for_each_prepare(
 
     # The metadata iterables: [] filled from the database / disk, schema
     # propagated, schema-key values stringified.
-    metadata_iterables, _discovered_combos, needs_resolve, resolved_db = (
-        _resolve_iterables(metadata_iterables, inputs, db, distribute)
-    )
+    resolved = _resolve_iterables(metadata_iterables, inputs, db, distribute)
+    metadata_iterables, _discovered_combos, needs_resolve, resolved_db, _disk_filled = resolved
 
     output_names = [_output_column_name(o) for o in outputs] if outputs else ["result"]
     Log.debug(f"resolved {len(output_names)} output name(s): {output_names}")
@@ -2252,6 +2417,8 @@ def _for_each_prepare(
             metadata_iterables,
             needs_resolve=needs_resolve,
             resolved_db=resolved_db,
+            discovered_combos=_discovered_combos,
+            disk_filled_keys=_disk_filled,
             db=db,
             as_table=as_table,
             distribute=distribute,
@@ -2291,7 +2458,14 @@ def _for_each_prepare(
 
     # Only the schema combinations that exist (and are not excluded).
     all_combos = _existing_combos(
-        metadata_iterables, inputs, needs_resolve, resolved_db, db, outputs
+        metadata_iterables,
+        inputs,
+        needs_resolve,
+        resolved_db,
+        db,
+        outputs,
+        discovered_combos=_discovered_combos,
+        disk_filled_keys=_disk_filled,
     )
 
     # Bulk-load every input (+ glue fusion on the loaded tables).
@@ -2334,8 +2508,17 @@ def _for_each_prepare(
     )
 
     # skip_computed: drop the combos whose outputs are already current.
-    full_combos, _skip_computed_count = _apply_pre_combo_hook(
-        full_combos, pre_combo_hook, run_bindings, _aggregation_mode
+    full_combos, _skip_computed_count, _skipped_combos = _apply_pre_combo_hook(
+        full_combos,
+        pre_combo_hook,
+        run_bindings,
+        _aggregation_mode,
+        shadow={
+            "db": resolved_db or db or database_or_none(),
+            "fn_name": fn_name,
+            "config_keys": config_keys,
+            "output_types": [getattr(o, "__name__", str(o)) for o in outputs or ()],
+        },
     )
 
     return _ForEachState(
@@ -2354,6 +2537,7 @@ def _for_each_prepare(
         endpoint_kind=endpoint_kind,
         path_extra_keys=_path_placeholder_names or None,
         skip_computed_count=_skip_computed_count,
+        skipped_combos=_skipped_combos or None,
         mapping_inputs=mapping_inputs or None,
         inputs=inputs,
         # The TABLE-headed set: a Parameter-fed chain has already run (before
@@ -2450,6 +2634,13 @@ def _for_each_save_resolved(
         Log.debug("skipping save (no outputs specified)")
     elif result_tbl.empty:
         Log.debug("skipping save (result table is empty)")
+        if state.skipped_combos:
+            # Nothing computed, but combinations were skipped as up to date:
+            # record this run on their existing outputs (step name, Parameter
+            # names, PathInput specs), as a reproduced save would.
+            from scidb.run.foreach_save import record_skipped_only
+
+            record_skipped_only(state, outputs, db)
 
     # Endpoint DRAFT stamping (D4): save=False, but draft artifacts get the same
     # provenance blob a recorded run would embed — draft:true in place of a

@@ -2,6 +2,7 @@
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
 `commit_log` (one row per committed write: who changed the file),
+`statement_timing` (per-statement time and a per-request tally),
 `datetimes`, `append_only` (the append-only guard, always on), `append_log`
 (the shape and writers of append-only log tables; call it as
 `append_log.append(...)` / `append_log.remove(...)`). The tables of a
@@ -13,13 +14,18 @@ project database, `_schema` included, are scidb's (`scidb.store.tables`,
 from .connection import (
     DatabaseFileTooNewError,
     DuckConnection,
+    LockConflict,
+    OPEN_LOCK_WAIT_S,
     TransactionRolledBackError,
+    TransactionWaitTimeout,
     connect_file,
+    lock_conflict,
 )
 from .append_only import AppendOnlyViolation, check_append_only
 from . import append_log
 from .append_log import LogTable, OldTableShapeError
 from .commit_log import commit_revisions, set_writer_kind, writer_kind
+from .statement_timing import StatementTally, statement_tally
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -57,10 +63,16 @@ __all__ = [
     "DuckConnection",
     "DatabaseFileTooNewError",
     "connect_file",
+    "lock_conflict",
+    "LockConflict",
+    "OPEN_LOCK_WAIT_S",
     "TransactionRolledBackError",
+    "TransactionWaitTimeout",
     "AppendOnlyViolation",
     "check_append_only",
     "commit_revisions",
+    "StatementTally",
+    "statement_tally",
     "set_writer_kind",
     "writer_kind",
     "array_from_storage",

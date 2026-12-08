@@ -305,6 +305,8 @@ class _PreparedRun:
     for_each_schema_keys: object
     where_arg: object
     try_run: bool = False
+    #: Skip combinations already up to date (scidb's default, domain.run_options).
+    skip_computed: bool = True
 
 
 @dataclass
@@ -448,6 +450,7 @@ class _RunOpts:
     on_error: str
     #: "▶ Try on…" (GitHub #28): save off and no run record at all.
     try_run: bool = False
+    skip_computed: bool = True
 
 
 def _prepare_run(
@@ -519,6 +522,7 @@ def _prepare_run(
         for_each_schema_keys=level.for_each_schema_keys(),
         where_arg=where_arg,
         try_run=opts.try_run,
+        skip_computed=opts.skip_computed,
     )
 
 
@@ -657,16 +661,23 @@ def _resolve_run_options(run_id: str, run_options: dict | None) -> _RunOpts:
         as_table=raw.get("as_table", defaults["as_table"]),
         on_error=on_error_from_config(raw),
         try_run=try_run,
+        # A Try shows the function's output; skipping would leave nothing to show.
+        skip_computed=False
+        if try_run
+        else bool(raw.get("skip_computed", defaults["skip_computed"])),
     )
     if try_run:
         logger.info("[run_thread] Try: save off, nothing recorded (run_id=%s)", run_id)
-    logger.debug(
-        "[run_thread] Run options: dry_run=%s, save=%s, distribute=%s, as_table=%s, on_error=%s (run_id=%s)",
+    logger.info(
+        "[run_thread] Run options: dry_run=%s, save=%s, distribute=%s, as_table=%s, "
+        "on_error=%s, skip_computed=%s (%s) (run_id=%s)",
         opts.dry_run,
         opts.save,
         opts.distribute,
         opts.as_table,
         opts.on_error,
+        opts.skip_computed,
+        "node option" if "skip_computed" in raw else "scidb default",
         run_id,
     )
     return opts
@@ -1056,7 +1067,7 @@ def _run_target(
                 distribute=prep.distribute,
                 as_table=prep.as_table,
                 where=prep.where_arg,
-                skip_computed=False,
+                skip_computed=prep.skip_computed,
                 on_error=prep.on_error,
                 glue=call.glue,
                 parameter_names=call.parameter_names,
