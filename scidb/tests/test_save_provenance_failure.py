@@ -101,9 +101,9 @@ def test_graph_write_failure_inside_the_transaction_rolls_back_data(db, monkeypa
 
 
 def test_a_rolled_back_first_save_registers_the_type_next_time(db, monkeypatch):
-    """The rollback listener drops the registered-type cache, so a type first
-    saved inside a rolled-back transaction is registered again by the next
-    save instead of being trusted from memory."""
+    """A type first registered inside a rolled-back transaction is unconfirmed
+    (its commit revision never moved), so the next save looks the row up, finds
+    none and registers it again instead of trusting memory."""
     with monkeypatch.context() as m:
         m.setattr(provenance_save, "record_run", _boom)
         with pytest.raises(OutputSaveError):

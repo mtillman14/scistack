@@ -53,7 +53,7 @@ The supported interface of a connection (`DuckConnection`, which scidb's
 | `fetchdf_if_open` | `fetchdf`, or `None` when the connection is closed |
 | `table_exists(name)` | whether a table or view exists |
 | `bulk_insert` / `bulk_update` | vectorized multi-row writes (one statement) |
-| `add_rollback_listener(fn)` | call `fn()` after every outermost ROLLBACK |
+| `in_transaction` | whether an explicit transaction is open (caches use it to tell committed from may-roll-back) |
 | `change(change_id)` / `current_change()` | per-thread context: append-only log rows written inside are stamped with `change_id` |
 | `query(sql)` | `fetchdf` under its user-facing name |
 | `is_open`, `close()`, `reopen()` | connection lifetime; also a context manager |
@@ -154,7 +154,11 @@ connection's commit path.
   read-only connections log nothing. A file without the table logs nothing.
 - `set_writer_kind(kind)` labels the process (the GUI server sets `gui`,
   MATLAB's `scidb.configure_database` sets `matlab`; default `script`).
-- `commit_revisions(duck)` is the one reader: the latest revision, and the
+- `current_revision(duck)` is the cheap reader of the newest revision (one
+  `max()` query; `None` without a log). scidb's schema-key kind cache and its
+  unconfirmed registered types compare it to the revision they were filled at,
+  so a rolled-back write (which never moves it) is never remembered.
+- `commit_revisions(duck)` is the reader of writers too: the latest revision, and the
   latest one written by another process. The GUI's `get_db_revision` serves
   it to the VS Code extension, which refreshes the canvas only when the
   foreign revision moved (G2, `docs/claude/duckdb-owned-state.md`).

@@ -23,8 +23,9 @@ and its `blame` is `internal` when a cause is not an `ActionableError`.
 `SciDuck.transaction` is re-entrant on the owning thread. Only the outermost
 level issues SQL. DuckDB has no savepoints, so an inner rollback dooms the
 outer one, and a swallowed inner failure makes the outer commit raise
-`TransactionRolledBackError`. A rollback listener drops `DatabaseManager`'s
-`_registered_types` and schema-key caches.
+`TransactionRolledBackError`. `DatabaseManager`'s schema-key kind caches are tied to the commit
+revision, and a type registered inside a transaction is unconfirmed until a
+commit (WP B4, D14); no rollback hook.
 **Consequences.** One failed output discards the outputs that did save, and
 later outputs are not attempted (their statements would hit an aborted
 transaction). Each EachOf alternative is its own call, so earlier

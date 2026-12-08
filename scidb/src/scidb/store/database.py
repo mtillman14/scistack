@@ -655,6 +655,9 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
 
         self.read_only = bool(read_only)
         self._registered_types: dict[str, type[BaseVariable]] = {}
+        # Types registered inside a still-open transaction -> the commit
+        # revision then (None: no commit log). See SaveMixin._confirm_type.
+        self._unconfirmed_types: dict[str, "int | None"] = {}
 
         # Open the SciDuck backend: connect, create any missing table
         # (scidb.store.tables.ensure_core, idempotent; none on a read-only open),
@@ -672,7 +675,6 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
                     dataset_schema=self.dataset_schema_keys,
                     read_only=self.read_only,
                 )
-                self._duck.add_rollback_listener(self._forget_uncommitted_caches)
                 try:
                     # The stored order and tree win over the declared ones
                     # (same key set; plan-order-free-keys.md stage D).
@@ -852,18 +854,6 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
         together or not at all."""
         return self._duck.transaction(label)
 
-    def _forget_uncommitted_caches(self) -> None:
-        """Rollback listener: drop caches that statements rolled back may
-        have filled (a type registered inside the transaction, schema-key
-        kinds read from rows that are now gone). Both refill from the DB."""
-        Log.debug(
-            f"[transaction] rolled back; forgetting {len(self._registered_types)} "
-            f"registered-type cache entr(ies) and schema-key kinds"
-        )
-        self._registered_types.clear()
-        self._forget_schema_key_kinds()
-
-
     def list_variables(self) -> "pd.DataFrame":
         """Return all variable types stored in this database.
 
@@ -979,7 +969,6 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
                 dataset_schema=self.dataset_schema_keys,
                 read_only=getattr(self, "read_only", False),
             )
-            self._duck.add_rollback_listener(self._forget_uncommitted_caches)
         else:
             self._duck.reopen()
         self._closed = False

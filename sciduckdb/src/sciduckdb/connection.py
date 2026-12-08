@@ -142,9 +142,6 @@ class DuckConnection:
         # back, so the outermost must roll back too (no savepoints in DuckDB).
         self._tx_depth: int = 0
         self._tx_doomed: bool = False
-        # Called (no arguments) after the outermost ROLLBACK, so a layer above
-        # can drop Python-side caches filled by statements that never landed.
-        self._rollback_listeners: list = []
         # Per-thread change id opened by ``change()``; stamped onto log rows
         # by ``append_log.append``/``remove``.
         self._change = threading.local()
@@ -442,10 +439,12 @@ class DuckConnection:
 
         return allow_data_delete(self, reason, tables)
 
-    def add_rollback_listener(self, callback) -> None:
-        """Call ``callback()`` after every outermost ROLLBACK on this
-        connection. A failing listener is logged, never raised."""
-        self._rollback_listeners.append(callback)
+    @property
+    def in_transaction(self) -> bool:
+        """Whether an explicit transaction is open on this connection. A layer
+        above that caches what it read uses it to tell "committed" from "may
+        still roll back" (see :func:`sciduckdb.commit_log.current_revision`)."""
+        return self._tx_owner is not None
 
     def _reset_tx_state(self) -> None:
         self._tx_owner = None
@@ -475,10 +474,9 @@ class DuckConnection:
             logger.exception("[commit_log] append after autocommit %s FAILED", op)
             self._recover_from_autocommit_failure()
 
-    def _append_commit_log(self, via: str) -> None:
-        """Append one ``_commit_log`` row on the raw connection (never through
-        ``execute``, so the append does not mark a write itself). Skipped on a
-        file without the table. Call with ``_lock`` held."""
+    def commit_log_present(self) -> bool:
+        """Whether this file has the ``_commit_log`` table (checked once per
+        connection, on the raw connection so it never marks a write)."""
         if self._commit_log_ready is None:
             self._commit_log_ready = bool(
                 self.con.execute(commit_log.EXISTS_SQL, [commit_log.COMMIT_LOG_TABLE]).fetchall()
@@ -489,7 +487,13 @@ class DuckConnection:
                 "present" if self._commit_log_ready else "absent: commits not logged",
                 self.db_path,
             )
-        if not self._commit_log_ready:
+        return self._commit_log_ready
+
+    def _append_commit_log(self, via: str) -> None:
+        """Append one ``_commit_log`` row on the raw connection (never through
+        ``execute``, so the append does not mark a write itself). Skipped on a
+        file without the table. Call with ``_lock`` held."""
+        if not self.commit_log_present():
             return
         writer, pid = commit_log.writer_kind(), os.getpid()
         row = self.con.execute(commit_log.INSERT_SQL, [writer, pid]).fetchone()
@@ -497,13 +501,6 @@ class DuckConnection:
             "[commit_log] revision=%s writer=%s pid=%d via=%s",
             row[0] if row else None, writer, pid, via,
         )
-
-    def _notify_rollback(self) -> None:
-        for callback in list(self._rollback_listeners):
-            try:
-                callback()
-            except Exception:
-                logger.exception("rollback listener %r failed", callback)
 
     @contextmanager
     def change(self, change_id: str | None):
@@ -633,7 +630,6 @@ class DuckConnection:
                 finally:
                     self._reset_tx_state()
         if rolled_back:
-            self._notify_rollback()
             raise TransactionRolledBackError(
                 "an inner level of this transaction rolled back; nothing was committed"
             )
@@ -660,7 +656,6 @@ class DuckConnection:
                 self.con.execute("ROLLBACK")
             finally:
                 self._reset_tx_state()
-        self._notify_rollback()
 
     def fetchall(self, sql: str, params=None) -> list:
         """All result rows as tuples, with execute and fetch under one lock.

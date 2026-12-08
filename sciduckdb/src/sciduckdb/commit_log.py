@@ -90,6 +90,17 @@ def changed_rows(cursor) -> int:
     return row[0]
 
 
+def current_revision(duck) -> int | None:
+    """The newest commit's revision, or None when the file has no log or no
+    commit yet. One small query: it is how a cache that read data decides
+    whether anything was committed since (a rolled-back write never moves
+    it). Cheaper than :func:`commit_revisions`, which also looks up writers."""
+    if not duck.commit_log_present():
+        return None
+    row = duck.fetchone(f"SELECT max(revision) FROM {COMMIT_LOG_TABLE}")
+    return row[0] if row else None
+
+
 def commit_revisions(duck, own_pid: int | None = None) -> dict:
     """The latest revision, and the latest one written by another process.
 

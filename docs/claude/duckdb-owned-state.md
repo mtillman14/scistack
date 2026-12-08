@@ -473,6 +473,15 @@ the copies and that cleanup code can go.
 `DuckConnection.add_rollback_listener`
 (`sciduckdb/src/sciduckdb/connection.py:416`). Time the uncached reads first.
 
+**Done (WP B4, decision D14).** The uncached reads were too slow (~4 ms per
+restored value, ~10 ms per key), so the caches stay but follow the commit
+revision (`sciduckdb.commit_log.current_revision`, ~0.5 ms, read once per
+load call by `_check_schema_key_kinds`). A type registered inside an open
+transaction is *unconfirmed* until a later save finds its row
+(`SaveMixin._confirm_type`). The rollback listener and
+`_forget_uncommitted_caches` are gone. Tests:
+`scidb/tests/test_schema_key_kind_cache.py`.
+
 **Effort:** small.
 
 ### 7. Smaller wins

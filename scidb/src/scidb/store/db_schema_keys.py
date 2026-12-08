@@ -11,6 +11,7 @@ import pandas as pd
 import scifor
 from importlib import metadata
 from scicanonicalhash import datetime_key_text
+from sciduckdb import commit_log
 from scidb.model.log import Log
 from scidb.store import schema_types
 from scidb.store.db_helpers import _declared_rank_column
@@ -299,11 +300,13 @@ class SchemaKeysMixin:
            becoming 10 and giving the column two types.
 
         Cached per key; the cache is dropped whenever records are saved, since
-        a new value can change the answer (a first ``"01"`` after ``1, 2``).
+        a new value can change the answer (a first ``"01"`` after ``1, 2``),
+        and whenever the commit revision moved (see :meth:`_check_schema_key_kinds`).
         """
         cache = self.__dict__.setdefault("_schema_key_numeric_cache", {})
         if key in cache:
             return cache[key]
+        self._stamp_schema_key_kinds()
         declared = (self.dataset_schema_key_types or {}).get(key)
         if declared in ("numeric", "string"):
             numeric = declared == "numeric"
@@ -327,6 +330,7 @@ class SchemaKeysMixin:
             reason,
         )
         cache[key] = numeric
+        self._note_kind_filled()
         return numeric
 
     def schema_key_is_datetime(self: "DatabaseManager", key: str) -> bool:
@@ -337,6 +341,7 @@ class SchemaKeysMixin:
         cache = self.__dict__.setdefault("_schema_key_datetime_cache", {})
         if key in cache:
             return cache[key]
+        self._stamp_schema_key_kinds()
         values = [v for v in self._duck.distinct_schema_values(key) if v is not None]
         answer = (
             (self.dataset_schema_key_types or {}).get(key) not in ("numeric", "string")
@@ -346,11 +351,13 @@ class SchemaKeysMixin:
         if answer:
             Log.debug(f"schema key {key!r} loads as dates: every stored value is one")
         cache[key] = answer
+        self._note_kind_filled()
         return answer
 
     def schema_key_loads_as(self: "DatabaseManager", key: str) -> str:
         """``"numbers"``, ``"dates"`` or ``"strings"``: what a loaded value of
         ``key`` is."""
+        self._check_schema_key_kinds()
         if self.schema_key_is_numeric(key):
             return "numbers"
         return "dates" if self.schema_key_is_datetime(key) else "strings"
@@ -364,10 +371,75 @@ class SchemaKeysMixin:
             return from_schema_str(value)
         return from_datetime_key_text(value) if self.schema_key_is_datetime(key) else value
 
+    # -- the kind caches and the commit revision (plan D14) ------------------
+    #
+    # ``_schema_key_numeric_cache`` / ``_schema_key_datetime_cache`` answer
+    # "how does key K load" without a query per restored value (an uncached
+    # answer costs ~10 ms per key, ~4 ms per value). They are tied to the
+    # commit revision (``sciduckdb.commit_log.current_revision``) they were
+    # filled at, kept in ``_schema_key_kinds_stamp = (revision, unconfirmed)``:
+    #
+    # * another process's commit moves the revision: the next check drops them;
+    # * a rolled-back write never moves it, so nothing uncommitted outlives
+    #   its transaction: an entry filled INSIDE an open transaction is
+    #   ``unconfirmed`` (it may show our own uncommitted rows) and is dropped
+    #   by the first check made outside a transaction, unless a commit moved
+    #   the revision (the same drop, one branch earlier);
+    # * this connection's own saves call ``_forget_schema_key_kinds``.
+    #
+    # Reading the revision is itself a query (~0.5 ms median, measured in WP
+    # B4; a cached answer is ~10^3 times cheaper), so it is read once per load call
+    # (``_check_schema_key_kinds`` at the entry of each load), not per value.
+
+    def _check_schema_key_kinds(self: "DatabaseManager") -> None:
+        """Drop the kind caches if they may no longer be true: call once at the
+        start of a load or inspection, never per value. One revision read."""
+        stamp = self.__dict__.get("_schema_key_kinds_stamp")
+        if stamp is None:
+            return  # nothing cached since the last forget
+        revision = commit_log.current_revision(self._duck)
+        held, unconfirmed = stamp
+        if revision != held:
+            Log.debug(
+                f"[schema_key_kinds] commit revision {held} -> {revision}: "
+                f"dropping the cached kinds ({self._cached_kind_keys()})"
+            )
+        elif unconfirmed and not self._duck.in_transaction:
+            Log.debug(
+                f"[schema_key_kinds] revision still {held} after kinds were read "
+                f"inside a transaction (rolled back or read-only): dropping the "
+                f"cached kinds ({self._cached_kind_keys()})"
+            )
+        else:
+            return
+        self._forget_schema_key_kinds()
+
+    def _stamp_schema_key_kinds(self: "DatabaseManager") -> None:
+        """A kind is about to be read from the database: remember which commit
+        revision the caches belong to (only when they are empty of one)."""
+        if self.__dict__.get("_schema_key_kinds_stamp") is None:
+            self.__dict__["_schema_key_kinds_stamp"] = (
+                commit_log.current_revision(self._duck), False,
+            )
+
+    def _note_kind_filled(self: "DatabaseManager") -> None:
+        """A kind was just read: inside an open transaction it is unconfirmed."""
+        if self._duck.in_transaction:
+            held, _ = self.__dict__["_schema_key_kinds_stamp"]
+            self.__dict__["_schema_key_kinds_stamp"] = (held, True)
+
+    def _cached_kind_keys(self: "DatabaseManager") -> list:
+        return sorted(
+            set(self.__dict__.get("_schema_key_numeric_cache", {}))
+            | set(self.__dict__.get("_schema_key_datetime_cache", {}))
+        )
+
     def _forget_schema_key_kinds(self: "DatabaseManager") -> None:
-        """Drop the per-key type caches — called after any save."""
+        """Drop the per-key type caches — called after any save, and by
+        :meth:`_check_schema_key_kinds` when the revision moved."""
         self.__dict__.pop("_schema_key_numeric_cache", None)
         self.__dict__.pop("_schema_key_datetime_cache", None)
+        self.__dict__.pop("_schema_key_kinds_stamp", None)
 
     def distinct_schema_values(self: "DatabaseManager", key: str) -> list:
         """Return all distinct values stored for a schema key.
