@@ -24,6 +24,10 @@ from scistack_gui.api.tables import ALL_HANDLERS
 
 GUI_PKG = Path(__file__).parent.parent / "scistack_gui"
 
+# Undo reads and appends to the append-only logs: nothing here may update or
+# delete a row (plan-duckdb-owned-state D1, WP A10).
+pytestmark = pytest.mark.usefixtures("append_only_guard")
+
 
 @pytest.fixture(autouse=True)
 def _fresh_history():
@@ -136,18 +140,79 @@ class TestRecording:
         rows = dict(duck.fetchall("SELECT node_id, config FROM _node_config"))
         assert rows == {"n1": '{"a": 2}', "n2": "{}"}
 
-    def test_table_without_primary_key(self, populated_db):
+    def test_undo_and_redo_only_append_to_the_log(self, populated_db):
+        """The regression pair for WP A10: undo and redo behave as before
+        from outside, and the log only gained rows, stamped with the undo /
+        redo id (never the change's own), so the change's rows stay its own."""
         duck = populated_db._duck
+        ps.write_config_blob(populated_db, "q1", {"a": 1})
         with history.recording("t2", label="x", method="m"):
-            duck.execute(
-                "INSERT INTO _pipeline_path_input_renames (old_name, new_name) VALUES ('a', 'b')"
-            )
+            ps.write_config_blob(populated_db, "q1", {"a": 2})
+            ps.write_config_blob(populated_db, "q2", {})
+        log_before = duck.fetchall("SELECT * FROM _node_config__log ORDER BY seq")
+        last_seq = duck.fetchone("SELECT max(seq) FROM _node_config__log")[0]
+
         assert history.undo("t2")["status"] == "ok"
-        assert duck.fetchall("SELECT * FROM _pipeline_path_input_renames") == []
         assert history.redo("t2")["status"] == "ok"
-        assert [r[:2] for r in duck.fetchall("SELECT * FROM _pipeline_path_input_renames")] == [
-            ("a", "b")
-        ]
+        assert history.undo("t2")["status"] == "ok"
+
+        log_after = duck.fetchall("SELECT * FROM _node_config__log ORDER BY seq")
+        assert log_after[: len(log_before)] == log_before, "no row updated or deleted"
+        added = duck.fetchall(
+            "SELECT change_id, node_id, removed FROM _node_config__log WHERE seq > ?",
+            [last_seq],
+        )
+        assert sorted(added) == sorted([
+            ("undo:t2", "q1", False), ("undo:t2", "q2", True),
+            ("redo:t2", "q1", False), ("redo:t2", "q2", False),
+            ("undo:t2", "q1", False), ("undo:t2", "q2", True),
+        ])
+        assert dict(duck.fetchall("SELECT node_id, config FROM _node_config")) == {"q1": '{"a": 1}'}
+
+    def test_undo_after_a_rekey(self, populated_db):
+        """A rekey is a tombstone for the old key plus a row for the new one:
+        undo brings the old key back and removes the new one."""
+        layout_store.write_node_position("rk_old", 1.0, 2.0)
+        with history.recording("t_rekey", label="x", method="m"):
+            layout_store.move_node_position("rk_old", "main", new_node_id="rk_new")
+        assert "rk_new" in layout_store.read_layout()["positions"]
+        assert history.undo("t_rekey")["status"] == "ok"
+        positions = layout_store.read_layout()["positions"]
+        assert positions["rk_old"] == {"x": 1.0, "y": 2.0} and "rk_new" not in positions
+        assert history.redo("t_rekey")["status"] == "ok"
+        positions = layout_store.read_layout()["positions"]
+        assert "rk_new" in positions and "rk_old" not in positions
+
+    def test_a_later_change_to_the_same_key_refuses_undo(self, populated_db):
+        """Conflict: another change id wrote the key after; nothing is written."""
+        duck = populated_db._duck
+        with history.recording("t_c1", label="x", method="m"):
+            ps.write_config_blob(populated_db, "cf", {"v": 1})
+        with history.recording("t_c2", label="x", method="m"):
+            ps.write_config_blob(populated_db, "cf", {"v": 2})
+        n_log = duck.fetchone("SELECT count(*) FROM _node_config__log")[0]
+        result = history.undo("t_c1")
+        assert result["status"] == "conflict"
+        assert any("_node_config(node_id='cf')" in c for c in result["conflicts"])
+        assert duck.fetchone("SELECT count(*) FROM _node_config__log")[0] == n_log
+        # Undoing the later change first clears the way.
+        assert history.undo("t_c2")["status"] == "ok"
+        assert history.undo("t_c1")["status"] == "ok"
+        assert duck.fetchall("SELECT * FROM _node_config WHERE node_id = 'cf'") == []
+
+    def test_an_undone_change_recorded_again_starts_afresh(self, populated_db):
+        """A re-recording of an undone id replaces the record: undo then goes
+        back to the state before the NEW recording."""
+        with history.recording("t_re", label="x", method="m"):
+            ps.write_config_blob(populated_db, "re", 1)
+        assert history.undo("t_re")["status"] == "ok"
+        ps.write_config_blob(populated_db, "re", 5)  # unrecorded, in between
+        with history.recording("t_re", label="x", method="m"):
+            ps.write_config_blob(populated_db, "re", 7)
+        assert history.undo("t_re")["status"] == "ok"
+        assert populated_db._duck.fetchall(
+            "SELECT config FROM _node_config WHERE node_id = 're'"
+        ) == [("5",)]
 
     def test_empty_change(self, populated_db):
         with history.recording("t3", label="x", method="m"):
@@ -170,6 +235,7 @@ class TestRecording:
             ps.write_config_blob(populated_db, "m", 2)
         record = history.get_record("t5")
         assert record.rows["_node_config"][("m",)] == (None, ("m", "2"))
+        assert record.tables == {"_node_config": 2}, "one count over both recordings"
         assert history.undo("t5")["status"] == "ok"
         assert duck.fetchall("SELECT * FROM _node_config WHERE node_id = 'm'") == []
 
@@ -298,6 +364,30 @@ def _gui_tables() -> set[str]:
     from scistack_gui.stores import intent_store, node_wiring, pipeline_store  # noqa: F401 - declare
 
     return {d.name for d in tables.declared() if d.owner == "scistack_gui"} | {INTENT_TABLE}
+
+
+def test_every_tracked_table_is_a_keyed_log():
+    """Undo reads the append-only logs (WP A10): a tracked table must be one,
+    with keys (undo appends a key's earlier row or a tombstone)."""
+    from scidb.store import tables
+
+    _gui_tables()  # declares them
+    decls = {d.name: d for d in tables.declared()}
+    bad = [t for t in history.tracked_tables() if decls[t].log is None or not decls[t].log.keys]
+    assert bad == []
+
+
+def test_canvas_change_is_an_event_log(client):
+    """``_canvas_change`` gains a row per state change, never updates one."""
+    client.post("/api/pipelines", json={"name": "Ev"}, headers=_change("ev1"))
+    assert _undo(client, "ev1")["status"] == "ok"
+    assert _redo(client, "ev1")["status"] == "ok"
+    states = get_db()._duck.fetchall(
+        "SELECT state FROM _canvas_change__log WHERE change_ref = 'ev1' ORDER BY seq"
+    )
+    assert [s for (s,) in states] == ["applied", "undone", "applied"]
+    (entry,) = [c for c in history.list_changes() if c["change_id"] == "ev1"]
+    assert entry["state"] == "applied"
 
 
 def test_every_gui_table_is_tracked():
@@ -461,23 +551,23 @@ class TestPersistedLog:
 def test_record_json_round_trip_keeps_types():
     import datetime as dt
 
+    # Rows are not in the record (the logs are the record, WP A10): it keeps
+    # where its rows start and which logs hold them.
     rec = history.ChangeRecord(
         change_id="x",
         label="l",
         method="m",
-        columns={"t": ("k", "a", "b", "c")},
-        keys={"t": ("k",)},
-        rows={
-            "t": {
-                ("k1",): (None, ("k1", dt.datetime(2026, 10, 21, 12, 0), b"\x00\x01", [1, "two"])),
-                ("k2",): (("k2", 1.5, None, True), None),
-            }
-        },
-        files={"/tmp/f": history.FileChange(b"old", None, False)},
+        files={"/tmp/f": history.FileChange(b"\x00old", None, False)},
         state="undone",
-        created_at=123.0,
+        created_at=dt.datetime(2026, 10, 21, 12, 0).timestamp(),
+        surface="page",
+        trash=["tomb1"],
+        since_seq=42,
+        tables={"_pipelines": 3},
     )
-    back = history.record_from_json("x", "l", "m", "undone", 123.0, history.record_to_json(rec))
+    back = history.record_from_json(
+        "x", "l", "m", "undone", rec.created_at, history.record_to_json(rec)
+    )
     assert back == rec
 
 
@@ -535,7 +625,11 @@ class TestRecentChanges:
 
 def _tracked_rows() -> dict:
     """Every undoable table's rows, for comparing whole states."""
-    return {t: s.rows for t, s in history._snapshot(history._duck()).items()}
+    duck = history._duck()
+    return {
+        t: sorted(map(repr, duck.fetchall(f'SELECT * FROM "{t}"')))
+        for t in history.tracked_tables()
+    }
 
 
 class TestExtractUndo:

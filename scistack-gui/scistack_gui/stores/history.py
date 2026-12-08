@@ -1,20 +1,26 @@
-"""Undo/redo for the GUI: change records captured at the handler choke point.
+"""Undo/redo for the GUI: change records read from the append-only tables.
 
-Conceptual reference: ``docs/claude/undo-redo.md``. Plan:
-``.claude/plan-undo-redo.md``.
+Conceptual reference: ``docs/claude/undo-redo.md``. Plans:
+``.claude/plan-undo-redo.md``, ``.claude/plan-duckdb-owned-state.md`` WP A10.
 
 Undo records **what state changed**, never how to reverse an operation, so
 no feature writes inverse code. :func:`recording` wraps one undoable handler
 call (``api/handlers.py:Handler.invoke``) and keeps:
 
-* **rows** — every tracked DuckDB table (:func:`tracked_tables`, each owner
-  module's ``UNDOABLE_TABLES``) is read before and after, and diffed on the
-  table's primary key as DuckDB itself reports it;
+* **rows** — nothing is copied. Every undoable GUI table is an append-only
+  log (``sciduckdb.append_log``), and the recording opens
+  ``duck.change(change_id)``, so every log row the call appends carries the
+  change id. The record notes only which tables gained such rows. The
+  previous state of a key is still in its log (the row before the change's
+  first row for it), so the logs ARE the record (:func:`row_changes`);
 * **files** — every project file the call wrote. Writers call
   :func:`note_write` *before* writing; the after-bytes are read when the
   recording closes.
 
-:func:`undo` writes a record's before side back, :func:`redo` its after side.
+:func:`undo` appends, for each key the change touched, the row that was
+current before it (or a tombstone, if the key did not exist); :func:`redo`
+appends the change's own rows again. Both write under a new change id
+(``undo:<id>`` / ``redo:<id>``) and never update or delete a row (plan D1).
 Both are idempotent (a record is ``applied`` or ``undone``; asking for the
 state it is already in is a ``noop``) and both refuse — writing nothing —
 when any touched row or file no longer holds the value the record left
@@ -32,7 +38,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,16 +53,13 @@ logger = logging.getLogger(__name__)
 #: How many change records are kept; the oldest are forgotten first.
 MAX_RECORDS = 500
 
-#: Serialises undoable handlers and undo/redo, so no recording's before/after
-#: window ever contains another undoable call's writes. Reentrant because an
-#: undoable service may call another undoable service in-process.
+#: Serialises undoable handlers and undo/redo, so no recording's window ever
+#: contains another undoable call's writes, and the conflict check and the
+#: write of an undo see the same rows. Reentrant because an undoable service
+#: may call another undoable service in-process.
 _lock = threading.RLock()
 
 _records: "OrderedDict[str, ChangeRecord]" = OrderedDict()
-
-#: Primary-key columns per table, read once from DuckDB (schemas never change
-#: in place: no migrations).
-_pk_cache: dict[str, tuple[str, ...]] = {}
 
 _active: contextvars.ContextVar["_Recording | None"] = contextvars.ContextVar(
     "scistack_history_recording", default=None
@@ -71,9 +74,11 @@ _active: contextvars.ContextVar["_Recording | None"] = contextvars.ContextVar(
 def tracked_tables() -> tuple[str, ...]:
     """Every undoable GUI table, from the module that creates it.
 
-    Each owner lists its own tables beside its ``CREATE TABLE``; this module
+    Each owner lists its own tables beside its declaration; this module
     only reads the lists (one owner per table). The guard test
-    ``test_every_gui_table_is_tracked`` fails when a new table is missed.
+    ``test_every_gui_table_is_tracked`` fails when a new table is missed, and
+    ``test_every_tracked_table_is_a_keyed_log`` when one is not an
+    append-only log (undo reads the logs).
     """
     from scistack_gui.stores import intent_store
     from scistack_gui.stores import layout
@@ -86,6 +91,29 @@ def tracked_tables() -> tuple[str, ...]:
         *intent_store.UNDOABLE_TABLES,
         *node_wiring.UNDOABLE_TABLES,
     )
+
+
+def _log_of(table: str):
+    """The ``LogTable`` of an append-only declared *table*, else None."""
+    decl = next((d for d in tables.declared() if d.name == table), None)
+    return decl.log if decl is not None else None
+
+
+def _tracked_logs() -> "dict[str, Any]":
+    """``{table: LogTable}`` for every tracked table. A tracked table that is
+    not a keyed log cannot be undone from the logs: it is left out and logged
+    (the guard test fails first)."""
+    out = {}
+    for table in tracked_tables():
+        log = _log_of(table)
+        if log is None or not log.keys:
+            logger.error(
+                "[history] tracked table %s is not a keyed append-only log; "
+                "its changes are not undoable", table,
+            )
+            continue
+        out[table] = log
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -111,33 +139,51 @@ class ChangeRecord:
     change_id: str
     label: str
     method: str
-    columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    keys: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    rows: RowChanges = field(default_factory=dict)
     files: dict[str, FileChange] = field(default_factory=dict)
     state: str = "applied"  # "applied" | "undone"
     created_at: float = field(default_factory=time.time)
     #: The client's undo stack ("page", "plot"), so a restarted surface seeds
-    #: its own stack only (:func:`recent_changes`). Empty: not known (a record
-    #: from before 2026-10-22, a script, a test).
+    #: its own stack only (:func:`recent_changes`). Empty: not known (a
+    #: script, a test).
     surface: str = ""
     #: scidb deletes this call made, as tombstone ids in the order made
     #: (:func:`note_trash`). Undo restores their data from scidb's trash and
-    #: redo deletes it again (GitHub #26). Data is the one state this module
-    #: cannot diff (it is scidb's, and large), so scidb owns its inverse:
+    #: redo deletes it again (GitHub #26). Data is not in a GUI log (it is
+    #: scidb's, and large), so scidb owns its inverse:
     #: ``variant_delete.restore_deleted`` / ``delete_again``.
     trash: list[str] = field(default_factory=list)
+    #: This change's rows are the log rows stamped ``change_id`` with ``seq``
+    #: above this. 0, except when an undone change is recorded again under
+    #: the same id: the new recording starts after everything before it.
+    since_seq: int = 0
+    #: ``{table: log rows stamped with this change}``, counted when the
+    #: recording closed: which logs :func:`row_changes` reads, and the summary.
+    tables: dict[str, int] = field(default_factory=dict)
 
     @property
     def empty(self) -> bool:
-        return not any(self.rows.values()) and not self.files and not self.trash
+        return not self.tables and not self.files and not self.trash
+
+    @property
+    def rows(self) -> RowChanges:
+        """The net row changes, read from the logs now (nothing is copied):
+        ``{table: {key: (before, after)}}``, keys whose before equals their
+        after left out. Needs the database."""
+        from scistack_gui.runtime.db import db_connection
+
+        with db_connection("history rows"):
+            changes = row_changes(_duck(), self)
+        return {
+            table: {k: (b, a) for k, (b, a, _now) in diff.items()}
+            for table, diff in changes.items()
+        }
 
     def summary(self) -> str:
-        n_rows = sum(len(v) for v in self.rows.values())
-        tables = ",".join(sorted(t for t, v in self.rows.items() if v)) or "-"
+        n_rows = sum(self.tables.values())
+        names = ",".join(sorted(self.tables)) or "-"
         files = ",".join(Path(p).name for p in sorted(self.files)) or "-"
         trash = f" data_deletes={len(self.trash)}" if self.trash else ""
-        return f"rows={n_rows} tables={tables} files={files}{trash}"
+        return f"rows={n_rows} tables={names} files={files}{trash}"
 
 
 @dataclass
@@ -197,8 +243,106 @@ def clear() -> None:
     global _loaded_for
     with _lock:
         _records.clear()
-        _pk_cache.clear()
         _loaded_for = None
+
+
+# ---------------------------------------------------------------------------
+# Reading a change's rows from the logs
+# ---------------------------------------------------------------------------
+
+
+def _undo_stamp(direction: str, change_id: str) -> str:
+    """The change id undo / redo writes its rows under: never *change_id*
+    itself, so the change's own rows stay exactly the ones it made."""
+    return f"{direction}:{change_id}"
+
+
+def _existing_logs(duck) -> set[str]:
+    return {
+        r[0]
+        for r in duck.fetchall(
+            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
+        )
+    }
+
+
+def _stamped_tables(duck, change_id: str, since_seq: int) -> dict[str, int]:
+    """``{table: rows}`` of every tracked log holding rows stamped
+    *change_id* above *since_seq*. One statement for all logs."""
+    existing = _existing_logs(duck)
+    logs = {t: log for t, log in _tracked_logs().items() if log.log_name in existing}
+    if not logs:
+        return {}
+    parts, params = [], []
+    for table, log in logs.items():
+        parts.append(
+            f'SELECT ? AS t, count(*) AS n FROM "{log.log_name}" '
+            f"WHERE change_id = ? AND seq > ?"
+        )
+        params += [table, change_id, since_seq]
+    rows = duck.fetchall(" UNION ALL ".join(parts), params)
+    return {t: int(n) for t, n in rows if n}
+
+
+def _key_match(log, left: str, right: str) -> str:
+    return " AND ".join(
+        f'{left}."{k}" IS NOT DISTINCT FROM {right}."{k}"' for k in log.keys
+    )
+
+
+def _cols(log, prefix: str) -> str:
+    return ", ".join(f'{prefix}"{c}"' for c in log.column_names)
+
+
+def row_changes(duck, rec: ChangeRecord) -> dict[str, dict[tuple, tuple]]:
+    """``{table: {key: (before, after, now)}}`` for every key *rec* touched
+    with a net change (before != after). Each value is the key's row as a
+    tuple of the declared columns, or None (absent or tombstoned):
+
+    * **after** — the key's latest row stamped ``rec.change_id`` (above
+      ``rec.since_seq``): what the change left;
+    * **before** — the key's latest row before the change's first row for
+      it: what the change replaced (a merged gesture keeps the earliest);
+    * **now** — the key's latest row: what undo / redo must find there.
+
+    One statement per table touched, reading only the keys the change
+    touched."""
+    out: dict[str, dict[tuple, tuple]] = {}
+    for table in rec.tables:
+        log = _log_of(table)
+        if log is None or not log.keys:
+            logger.error("[history] %s: table %s has no log to read; skipped", rec.change_id, table)
+            continue
+        if not rec.tables[table] and not duck.table_exists(log.log_name):
+            continue  # count unknown (see _stamped_guarded) and no log yet
+        keys = ", ".join(f'"{k}"' for k in log.keys)
+        l_keys = ", ".join(f'l."{k}"' for k in log.keys)
+        latest = "QUALIFY row_number() OVER (PARTITION BY {p} ORDER BY {s} DESC) = 1"
+        sql = (
+            f'WITH c AS (SELECT * FROM "{log.log_name}" WHERE change_id = ? AND seq > ?), '
+            f"k AS (SELECT {keys}, min(seq) AS first_seq FROM c GROUP BY {keys}) "
+            f"SELECT 'after' AS side, {_cols(log, '')}, removed FROM c "
+            f"{latest.format(p=keys, s='seq')} "
+            f"UNION ALL "
+            f"SELECT 'before', {_cols(log, 'l.')}, l.removed FROM \"{log.log_name}\" AS l "
+            f"JOIN k ON {_key_match(log, 'l', 'k')} WHERE l.seq < k.first_seq "
+            f"{latest.format(p=l_keys, s='l.seq')} "
+            f"UNION ALL "
+            f"SELECT 'now', {_cols(log, 'l.')}, l.removed FROM \"{log.log_name}\" AS l "
+            f"JOIN k ON {_key_match(log, 'l', 'k')} "
+            f"{latest.format(p=l_keys, s='l.seq')}"
+        )
+        names = log.column_names
+        idx = [names.index(k) for k in log.keys]
+        found: dict[tuple, list] = {}
+        for side, *values, removed in duck.fetchall(sql, [rec.change_id, rec.since_seq]):
+            row = None if removed else tuple(values)
+            key = tuple(values[i] for i in idx)
+            found.setdefault(key, [None, None, None])[("before", "after", "now").index(side)] = row
+        diff = {k: tuple(v) for k, v in found.items() if v[0] != v[1]}
+        if diff:
+            out[table] = diff
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -206,15 +350,18 @@ def clear() -> None:
 # ---------------------------------------------------------------------------
 #
 # Every non-empty record is also written to ``_canvas_change`` in the
-# project's .duckdb, so (a) there is an append-only audit trail of GUI edits
-# that outlives the process, and (b) undo/redo of a change made before a
-# restart works: the first read after a restart reloads the newest
-# MAX_RECORDS. Replaying an old record is safe for the same reason replaying a
-# recent one is: `_conflicts` refuses when any touched row or file no longer
-# holds what the record left there (a script run in between, say).
+# project's .duckdb, so (a) there is an audit trail of GUI edits that outlives
+# the process, and (b) undo/redo of a change made before a restart works: the
+# first read after a restart reloads the newest MAX_RECORDS. Replaying an old
+# record is safe for the same reason replaying a recent one is: the conflict
+# check refuses when any touched row or file no longer holds what the record
+# left there (a script run in between, say).
 #
-# The table is NOT itself undoable (it is the undo log) and is never pruned:
-# memory holds MAX_RECORDS, the table holds everything. No user identity
+# ``_canvas_change`` is itself an append-only log keyed on ``change_id``
+# (plan D1, WP A10): each event (created, merged, undone, redone; adoption
+# events) appends a row, and the view shows each change's latest state. It is
+# NOT itself undoable (it is the undo log) and is never pruned: memory holds
+# MAX_RECORDS, the table holds everything. No user identity
 # (feedback_no_user_identity).
 
 AUDIT_TABLE = "_canvas_change"
@@ -224,6 +371,16 @@ AUDIT_TABLE = "_canvas_change"
 UNTRACKED_TABLES: dict[str, str] = {
     AUDIT_TABLE: "the undo log itself",
     "_adopted": "canvas adoption markers: written by graph builds, never by an undoable edit",
+    # Write-once facts (plain tables, never updated): undo cannot take a row
+    # back without deleting it (plan D1), and leaving one is harmless.
+    "_pipeline_path_input_history": (
+        "write-once fact 'this name was declared with this template': only "
+        "consulted for a template no current declaration matches"
+    ),
+    "_pipeline_path_input_renames": (
+        "write-once fact 'A was renamed to B': only followed for a name not "
+        "declared now, so after an undone rename (A declared again) it is inert"
+    ),
 }
 
 #: How the table travels on export (see ``pipeline_store.PORTABILITY``).
@@ -233,82 +390,44 @@ PORTABILITY: dict[str, str] = {AUDIT_TABLE: "history"}
 _loaded_for: "str | None" = None
 
 
-# The tables this module owns, declared through scidb (scidb.store.tables owns
-# every table of a project database; this module creates them on first use).
-tables.declare(
-    TableDecl(
-        "_canvas_change",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _canvas_change (
-                change_id   VARCHAR PRIMARY KEY,
-                seq         BIGINT NOT NULL,
-                created_at  DOUBLE NOT NULL,
-                updated_at  DOUBLE NOT NULL,
-                label       VARCHAR NOT NULL,
-                method      VARCHAR NOT NULL,
-                state       VARCHAR NOT NULL,
-                summary     VARCHAR NOT NULL,
-                record_json VARCHAR NOT NULL
-            )
-            """,
-        ),
+# The table this module owns, declared through scidb (scidb.store.tables owns
+# every table of a project database; this module creates it on first use).
+# The key is ``change_ref``: ``change_id`` is every log's own bookkeeping
+# column (left NULL here: the audit log is part of no change).
+AUDIT = tables.declare(
+    TableDecl.log_table(
+        AUDIT_TABLE,
         owner="scistack_gui",
+        columns={
+            "change_ref": "VARCHAR",
+            "created_at": "DOUBLE",
+            "updated_at": "DOUBLE",
+            "label": "VARCHAR",
+            "method": "VARCHAR",
+            "state": "VARCHAR",
+            "summary": "VARCHAR",
+            "record_json": "VARCHAR",
+        },
+        keys=("change_ref",),
     )
 )
 
 
 def ensure_tables(db) -> None:
     """Create ``_canvas_change`` if absent (from ``pipeline_store._ensure_tables``)."""
-    tables.ensure(db._duck, "_canvas_change")
+    tables.ensure(db._duck, AUDIT_TABLE)
 
 
-def _enc(value):
-    """A row value as JSON, keeping the types DuckDB hands back."""
-    import base64
-    import datetime as _dt
-    import decimal
-
-    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
-        return {"__t": type(value).__name__, "v": value.isoformat()}
-    if isinstance(value, decimal.Decimal):
-        return {"__t": "decimal", "v": str(value)}
-    if isinstance(value, (bytes, bytearray)):
-        return {"__t": "bytes", "v": base64.b64encode(bytes(value)).decode("ascii")}
-    if isinstance(value, (list, tuple)):
-        return {"__t": "list", "v": [_enc(v) for v in value]}
-    if isinstance(value, dict):
-        return {"__t": "dict", "v": {k: _enc(v) for k, v in value.items()}}
-    return value
-
-
-def _dec(value):
-    import base64
-    import datetime as _dt
-    import decimal
-
-    if not isinstance(value, dict) or "__t" not in value:
-        return value
-    t, v = value["__t"], value["v"]
-    if t == "datetime":
-        return _dt.datetime.fromisoformat(v)
-    if t == "date":
-        return _dt.date.fromisoformat(v)
-    if t == "time":
-        return _dt.time.fromisoformat(v)
-    if t == "decimal":
-        return decimal.Decimal(v)
-    if t == "bytes":
-        return base64.b64decode(v)
-    if t == "list":
-        return [_dec(x) for x in v]
-    if t == "dict":
-        return {k: _dec(x) for k, x in v.items()}
-    raise ValueError(f"unknown encoded type {t!r}")
-
-
-def _row(values) -> "Row | None":
-    return None if values is None else tuple(_dec(v) for v in values)
+def _audit_select(columns: str, where: str = "") -> str:
+    """SELECT *columns* of the current audit rows, newest change first (by
+    the change's first log row, so a later undo does not reorder it). Takes
+    the LIMIT as the last parameter."""
+    return (
+        f"SELECT {columns} FROM {AUDIT_TABLE} AS v JOIN ("
+        f"SELECT change_ref, min(seq) AS first_seq FROM {AUDIT.log.log_name} "
+        f"GROUP BY change_ref) AS f USING (change_ref) {where} "
+        f"ORDER BY f.first_seq DESC LIMIT ?"
+    )
 
 
 def record_to_json(rec: ChangeRecord) -> str:
@@ -320,17 +439,8 @@ def record_to_json(rec: ChangeRecord) -> str:
 
     return json.dumps(
         {
-            "columns": {t: list(c) for t, c in rec.columns.items()},
-            "keys": {t: list(c) for t, c in rec.keys.items()},
-            "rows": {
-                table: [
-                    [[_enc(k) for k in key],
-                     None if b is None else [_enc(v) for v in b],
-                     None if a is None else [_enc(v) for v in a]]
-                    for key, (b, a) in diff.items()
-                ]
-                for table, diff in rec.rows.items()
-            },
+            "since_seq": rec.since_seq,
+            "tables": dict(rec.tables),
             "files": {
                 path: {"before": b64(f.before), "after": b64(f.after), "reload": f.reload}
                 for path, f in rec.files.items()
@@ -356,20 +466,16 @@ def record_from_json(
         change_id=change_id,
         label=label,
         method=method,
-        columns={t: tuple(c) for t, c in data["columns"].items()},
-        keys={t: tuple(c) for t, c in data["keys"].items()},
-        rows={
-            table: {tuple(_dec(k) for k in key): (_row(b), _row(a)) for key, b, a in entries}
-            for table, entries in data["rows"].items()
-        },
         files={
             path: FileChange(unb64(f["before"]), unb64(f["after"]), bool(f["reload"]))
-            for path, f in data["files"].items()
+            for path, f in data.get("files", {}).items()
         },
         state=state,
         created_at=created_at,
         surface=str(data.get("surface") or ""),
         trash=[str(t) for t in data.get("trash") or ()],
+        since_seq=int(data.get("since_seq") or 0),
+        tables={str(t): int(n) for t, n in (data.get("tables") or {}).items()},
     )
 
 
@@ -398,8 +504,7 @@ def _ensure_loaded() -> None:
             if not duck.table_exists(AUDIT_TABLE):
                 return
             rows = duck.fetchall(
-                f"SELECT change_id, label, method, state, created_at, record_json "
-                f"FROM {AUDIT_TABLE} ORDER BY seq DESC LIMIT ?",
+                _audit_select("v.change_ref, v.label, v.method, v.state, v.created_at, v.record_json"),
                 [MAX_RECORDS],
             )
     except Exception:
@@ -428,8 +533,30 @@ def _ensure_loaded() -> None:
     )
 
 
+def _append_audit(duck, rec: ChangeRecord, summary: str) -> None:
+    """Append one ``_canvas_change`` row for *rec*'s current state. Never
+    stamped with a change id: the audit log is not part of any change."""
+    with duck.change(None):
+        append_log.append(
+            duck,
+            AUDIT.log,
+            [
+                {
+                    "change_ref": rec.change_id,
+                    "created_at": rec.created_at,
+                    "updated_at": time.time(),
+                    "label": rec.label,
+                    "method": rec.method,
+                    "state": rec.state,
+                    "summary": summary,
+                    "record_json": record_to_json(rec),
+                }
+            ],
+        )
+
+
 def _persist(rec: ChangeRecord) -> None:
-    """Write *rec* (insert or update) to the log. Never raises."""
+    """Append *rec*'s current state to the log. Never raises."""
     if rec.empty or _db_key() is None:
         return
     from scistack_gui.runtime.db import DatabaseLockedError, db_connection, get_db
@@ -440,25 +567,7 @@ def _persist(rec: ChangeRecord) -> None:
             duck = _duck()
             if not duck.table_exists(AUDIT_TABLE):
                 ensure_tables(get_db())
-            now = time.time()
-            duck.execute(
-                f"INSERT INTO {AUDIT_TABLE} (change_id, seq, created_at, updated_at, "
-                "label, method, state, summary, record_json) "
-                f"SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM {AUDIT_TABLE} "
-                "ON CONFLICT (change_id) DO UPDATE SET updated_at = excluded.updated_at, "
-                "label = excluded.label, state = excluded.state, "
-                "summary = excluded.summary, record_json = excluded.record_json",
-                [
-                    rec.change_id,
-                    rec.created_at,
-                    now,
-                    rec.label,
-                    rec.method,
-                    rec.state,
-                    rec.summary(),
-                    record_to_json(rec),
-                ],
-            )
+            _append_audit(duck, rec, rec.summary())
     except DatabaseLockedError as exc:
         logger.warning("[history] change %s not persisted — database locked (%s)", rec.change_id, exc)
         return
@@ -485,8 +594,9 @@ def list_changes(limit: int = 50) -> list[dict]:
         if not duck.table_exists(AUDIT_TABLE):
             return []
         rows = duck.fetchall(
-            f"SELECT change_id, created_at, updated_at, label, method, state, summary "
-            f"FROM {AUDIT_TABLE} ORDER BY seq DESC LIMIT ?",
+            _audit_select(
+                "v.change_ref, v.created_at, v.updated_at, v.label, v.method, v.state, v.summary"
+            ),
             [int(limit)],
         )
     keys = ("change_id", "created_at", "updated_at", "label", "method", "state", "summary")
@@ -509,9 +619,8 @@ def recent_changes(surface: str, limit: int = 200) -> dict:
       a new edit was dropped from the redo side when that edit was made, and
       stays dropped.
 
-    Only records whose surface is *surface* are returned. A record from
-    before surfaces were recorded (2026-10-22) has none and is left out: it
-    may belong to another stack.
+    Only records whose surface is *surface* are returned. A record without
+    one is left out: it may belong to another stack.
     """
     import json
 
@@ -525,8 +634,10 @@ def recent_changes(surface: str, limit: int = 200) -> dict:
         if not duck.table_exists(AUDIT_TABLE):
             return out
         rows = duck.fetchall(
-            f"SELECT change_id, label, state, created_at, updated_at, record_json "
-            f"FROM {AUDIT_TABLE} WHERE state != ? ORDER BY seq DESC LIMIT ?",
+            _audit_select(
+                "v.change_ref, v.label, v.state, v.created_at, v.updated_at, v.record_json",
+                "WHERE v.state != ?",
+            ),
             [EVENT_STATE, int(limit) * 4],
         )
     mine = []
@@ -579,18 +690,12 @@ def log_event(db, label: str, method: str, summary: str) -> "str | None":
     import uuid
 
     change_id = f"{method}-{uuid.uuid4().hex[:12]}"
-    empty = ChangeRecord(change_id, label, method)
+    event = ChangeRecord(change_id, label, method, state=EVENT_STATE)
     try:
         duck = db._duck
         if not duck.table_exists(AUDIT_TABLE):
             ensure_tables(db)
-        now = time.time()
-        duck.execute(
-            f"INSERT INTO {AUDIT_TABLE} (change_id, seq, created_at, updated_at, "
-            "label, method, state, summary, record_json) "
-            f"SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM {AUDIT_TABLE}",
-            [change_id, now, now, label, method, EVENT_STATE, summary, record_to_json(empty)],
-        )
+        _append_audit(duck, event, summary)
     except Exception:
         logger.exception("[history] audit event %s (%s) not written", method, label)
         return None
@@ -599,7 +704,7 @@ def log_event(db, label: str, method: str, summary: str) -> "str | None":
 
 
 # ---------------------------------------------------------------------------
-# Snapshots and diffs
+# Recording
 # ---------------------------------------------------------------------------
 
 
@@ -612,113 +717,6 @@ def _duck():
     return get_db()._duck
 
 
-def _log_of(table: str):
-    """The ``LogTable`` of an append-only declared *table*, else None."""
-    decl = next((d for d in tables.declared() if d.name == table), None)
-    return decl.log if decl is not None else None
-
-
-def _pk_columns(duck, table: str, columns: tuple[str, ...]) -> tuple[str, ...]:
-    """The table's primary key as DuckDB reports it; all columns when it has
-    none (the row itself is then its identity)."""
-    if table not in _pk_cache:
-        log = _log_of(table)
-        if log is not None:  # an append-only table's view: its declared keys
-            _pk_cache[table] = log.keys
-            return log.keys or columns
-        rows = duck.fetchall(
-            "SELECT constraint_column_names FROM duckdb_constraints() "
-            "WHERE table_name = ? AND constraint_type = 'PRIMARY KEY'",
-            [table],
-        )
-        _pk_cache[table] = tuple(rows[0][0]) if rows else ()
-    return _pk_cache[table] or columns
-
-
-@dataclass
-class _TableSnap:
-    columns: tuple[str, ...]
-    key_columns: tuple[str, ...]
-    rows: dict[tuple, Row]
-
-
-def _snapshot(duck, tables: "tuple[str, ...] | None" = None) -> dict[str, _TableSnap]:
-    existing = {
-        r[0]
-        for r in duck.fetchall(
-            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main' "
-            "UNION ALL SELECT view_name FROM duckdb_views() WHERE schema_name = 'main'"
-        )
-    }
-    out: dict[str, _TableSnap] = {}
-    for table in tables or tracked_tables():
-        if table not in existing:
-            continue
-        cols, rows = duck.fetch_table(f'SELECT * FROM "{table}"')
-        cols = tuple(cols)
-        key_cols = _pk_columns(duck, table, cols)
-        idx = [cols.index(c) for c in key_cols]
-        out[table] = _TableSnap(
-            cols, key_cols, {tuple(r[i] for i in idx): tuple(r) for r in rows}
-        )
-    return out
-
-
-def _snapshot_guarded(label: str) -> "dict[str, _TableSnap] | None":
-    """Snapshot under the connection policy; None when there is no database
-    or it cannot be had (MATLAB holds it) — the record then covers files
-    only, and says so in the log."""
-    from scistack_gui.runtime.db import DatabaseLockedError, db_connection, is_loaded
-
-    if not is_loaded():
-        return None
-    try:
-        with db_connection(f"history {label}"):
-            return _snapshot(_duck())
-    except DatabaseLockedError as exc:
-        logger.warning(
-            "[history] %s snapshot skipped — database locked (%s); this "
-            "change's table rows will not be undoable",
-            label,
-            exc,
-        )
-        return None
-    except Exception:
-        # Undo is never worth failing the edit itself over.
-        logger.exception("[history] %s snapshot failed; rows not recorded", label)
-        return None
-
-
-def _diff(
-    before: dict[str, _TableSnap], after: dict[str, _TableSnap]
-) -> tuple[RowChanges, dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
-    changes: RowChanges = {}
-    columns: dict[str, tuple[str, ...]] = {}
-    keys: dict[str, tuple[str, ...]] = {}
-    for table in set(before) | set(after):
-        b = before.get(table)
-        a = after.get(table)
-        snap = a or b
-        assert snap is not None
-        b_rows = b.rows if b else {}
-        a_rows = a.rows if a else {}
-        diff = {
-            k: (b_rows.get(k), a_rows.get(k))
-            for k in set(b_rows) | set(a_rows)
-            if b_rows.get(k) != a_rows.get(k)
-        }
-        if diff:
-            changes[table] = diff
-            columns[table] = snap.columns
-            keys[table] = snap.key_columns
-    return changes, columns, keys
-
-
-# ---------------------------------------------------------------------------
-# Recording
-# ---------------------------------------------------------------------------
-
-
 @contextmanager
 def exclusive():
     """Hold the history lock without recording — for an undoable handler
@@ -728,53 +726,97 @@ def exclusive():
         yield
 
 
+def _since_seq_for(change_id: str) -> int:
+    """Where a new recording under *change_id* starts reading its rows: the
+    existing record's start for a merge, now for an undone record recorded
+    again (its old rows belong to the replaced record), else 0."""
+    old = _records.get(change_id)
+    if old is None:
+        return 0
+    if old.state == "applied":
+        return old.since_seq
+    from scistack_gui.runtime.db import db_connection
+
+    with db_connection("history since"):
+        (seq,) = _duck().fetchone(f"SELECT nextval('{append_log.SEQUENCE}')")
+    return int(seq)
+
+
+def _stamped_guarded(change_id: str, since_seq: int) -> dict[str, int]:
+    """:func:`_stamped_tables` under the connection policy. When the
+    database cannot be read, every tracked table is assumed touched (the
+    rows are in the logs either way; undo reads them then), and logged."""
+    from scistack_gui.runtime.db import DatabaseLockedError, db_connection
+
+    try:
+        with db_connection("history stamped"):
+            return _stamped_tables(_duck(), change_id, since_seq)
+    except DatabaseLockedError as exc:
+        logger.warning(
+            "[history] %s: database locked (%s); assuming every tracked table changed",
+            change_id, exc,
+        )
+    except Exception:
+        logger.exception("[history] %s: counting the change's rows failed", change_id)
+    return {t: 0 for t in _tracked_logs()}
+
+
 @contextmanager
 def recording(change_id: str, *, label: str, method: str, surface: "str | None" = None):
     """Record one undoable call under *change_id*.
 
-    Nothing is stored if the block raises. A second recording under the same
-    id MERGES into the first (earliest before, latest after), which is how a
-    multi-request gesture becomes one undo step and why a retried request is
-    harmless.
+    Opens ``duck.change(change_id)`` around the call, so every append-only
+    row it writes on this thread is stamped with the id; afterwards counts
+    which logs gained such rows. Nothing is stored if the block raises (its
+    stamped rows, if any outlived a rollback, stay in the logs as history).
+    A second recording under the same id MERGES into the first (earliest
+    before, latest after), which is how a multi-request gesture becomes one
+    undo step and why a retried request is harmless.
     """
     with _lock:
-        t0 = time.monotonic()
-        before = _snapshot_guarded("before")
-        t_before = time.monotonic() - t0
+        _ensure_loaded()
+        duck = _duck()
+        since_seq = 0
+        if duck is not None:
+            try:
+                since_seq = _since_seq_for(change_id)
+            except Exception:
+                # Only a re-recording of an undone id reads the database here;
+                # 0 then also counts the replaced record's rows, whose values
+                # the undo already put back. Never worth failing the edit.
+                logger.exception("[history] %s: reading the start seq failed; using 0", change_id)
         rec = _Recording(change_id)
         token = _active.set(rec)
         try:
-            yield
+            with duck.change(change_id) if duck is not None else nullcontext():
+                yield
         finally:
             _active.reset(token)
-        t1 = time.monotonic()
-        after = _snapshot_guarded("after") if before is not None else None
-        t_after = time.monotonic() - t1
-        if before is not None and after is not None:
-            rows, columns, keys = _diff(before, after)
-        else:
-            rows, columns, keys = {}, {}, {}
+        t0 = time.monotonic()
+        stamped = _stamped_guarded(change_id, since_seq) if duck is not None else {}
+        t_stamped = time.monotonic() - t0
         files = {
             path: FileChange(b, _read_bytes(path), reload)
             for path, (b, reload) in rec.files.items()
         }
         files = {p: f for p, f in files.items() if f.before != f.after}
         new = ChangeRecord(
-            change_id, label, method, columns, keys, rows, files,
+            change_id, label, method, files,
             surface=surface or "", trash=list(rec.trash),
+            since_seq=since_seq, tables=stamped,
         )
         stored = _store(new)
         _persist(stored)
         logger.info(
             "[history] history_record id=%s method=%s label=%r %s merged=%s "
-            "snapshot_ms=%.1f+%.1f",
+            "since_seq=%d count_ms=%.1f",
             change_id,
             method,
             label,
             stored.summary(),
             stored is not new,
-            t_before * 1000,
-            t_after * 1000,
+            since_seq,
+            t_stamped * 1000,
         )
 
 
@@ -785,8 +827,9 @@ def _store(new: ChangeRecord) -> ChangeRecord:
         if old is not None:
             logger.warning(
                 "[history] change %s re-recorded after it was undone — the "
-                "old record is replaced",
+                "old record is replaced (its rows: seq <= %d)",
                 new.change_id,
+                new.since_seq,
             )
         _records[new.change_id] = new
         _records.move_to_end(new.change_id)
@@ -796,20 +839,12 @@ def _store(new: ChangeRecord) -> ChangeRecord:
             if rec.trash:
                 _purge_aged_out(rec)
         return new
-    # Merge: keep the earliest before, take the latest after.
+    # Merge. Rows need nothing: both recordings stamped the same id from the
+    # same since_seq, so the logs already give earliest before, latest after,
+    # and the new count covers both. Files: earliest before, latest after.
     old.surface = old.surface or new.surface
     old.trash.extend(t for t in new.trash if t not in old.trash)
-    for table, diff in new.rows.items():
-        merged = old.rows.setdefault(table, {})
-        old.columns.setdefault(table, new.columns[table])
-        old.keys.setdefault(table, new.keys[table])
-        for key, (b, a) in diff.items():
-            first_before = merged[key][0] if key in merged else b
-            merged[key] = (first_before, a)
-    for table in list(old.rows):
-        old.rows[table] = {k: v for k, v in old.rows[table].items() if v[0] != v[1]}
-        if not old.rows[table]:
-            del old.rows[table]
+    old.tables = {**old.tables, **new.tables}
     for path, f in new.files.items():
         prev = old.files.get(path)
         old.files[path] = FileChange(prev.before if prev else f.before, f.after, f.reload)
@@ -893,11 +928,26 @@ def redo(change_id: str) -> dict:
 
 def _side(pair: tuple, direction: str, *, target: bool):
     """The value a row/file must hold now (``target=False``) or will hold
-    after the operation (``target=True``)."""
-    before, after = pair
+    after the operation (``target=True``). *pair* starts ``(before, after)``."""
+    before, after = pair[0], pair[1]
     if direction == "undo":
         return before if target else after
     return after if target else before
+
+
+def _read_changes(rec: ChangeRecord) -> "dict | None":
+    """:func:`row_changes` under the connection policy; None when the
+    database is not open."""
+    if not rec.tables:
+        return {}
+    from scistack_gui.runtime.db import db_connection, is_loaded
+
+    if not is_loaded():
+        return None
+    # The connection is fetched INSIDE the hold: under the per-request
+    # policy the manager's connection is closed between holds.
+    with db_connection("history check"):
+        return row_changes(_duck(), rec)
 
 
 def _apply(change_id: str, direction: str) -> dict:
@@ -912,14 +962,21 @@ def _apply(change_id: str, direction: str) -> dict:
         if rec.state == goal:
             logger.info("[history] %s id=%s -> noop (already %s)", direction, change_id, goal)
             return {**base, "status": "noop"}
-        if rec.empty:
+
+        t0 = time.monotonic()
+        changes = _read_changes(rec) if not rec.empty else {}
+        t_read = time.monotonic() - t0
+        if changes is not None and not changes and not rec.files and not rec.trash:
+            # Nothing stamped, or a merged gesture that ended where it began.
             rec.state = goal
             _persist(rec)
             logger.info("[history] %s id=%s -> empty", direction, change_id)
             return {**base, "status": "empty"}
 
-        t0 = time.monotonic()
-        conflicts = _conflicts(rec, direction) + _trash_conflicts(rec, direction)
+        conflicts = (
+            ["the database is not open"] if changes is None else _conflicts(changes, direction)
+        )
+        conflicts += _file_conflicts(rec, direction) + _trash_conflicts(rec, direction)
         if conflicts:
             logger.warning(
                 "[history] %s id=%s method=%s -> conflict, nothing written: %s",
@@ -930,8 +987,11 @@ def _apply(change_id: str, direction: str) -> dict:
             )
             return {**base, "status": "conflict", "conflicts": conflicts}
 
-        if rec.rows:
-            _write_rows(rec, direction)
+        back = "redo" if direction == "undo" else "undo"
+        t1 = time.monotonic()
+        if changes:
+            _write_rows(rec, changes, direction)
+        t_write = time.monotonic() - t1
         try:
             _write_files(rec, direction)
         except Exception:
@@ -940,8 +1000,8 @@ def _apply(change_id: str, direction: str) -> dict:
                 direction,
                 change_id,
             )
-            if rec.rows:
-                _write_rows(rec, "redo" if direction == "undo" else "undo")
+            if changes:
+                _write_rows(rec, changes, back)
             raise
         if rec.trash:
             # Last: scidb's restore/redo is all or nothing on its own, so a
@@ -956,21 +1016,24 @@ def _apply(change_id: str, direction: str) -> dict:
                     direction,
                     change_id,
                 )
-                back = "redo" if direction == "undo" else "undo"
-                if rec.rows:
-                    _write_rows(rec, back)
+                if changes:
+                    _write_rows(rec, changes, back)
                 _write_files(rec, back)
                 raise
         rec.state = goal
         _persist(rec)
         reload = any(f.reload for f in rec.files.values())
         logger.info(
-            "[history] %s id=%s method=%s -> ok %s reload=%s (%.1fms)",
+            "[history] %s id=%s method=%s -> ok %s keys=%d reload=%s "
+            "(read %.1fms, write %.1fms, total %.1fms)",
             direction,
             change_id,
             rec.method,
             rec.summary(),
+            sum(len(d) for d in (changes or {}).values()),
             reload,
+            t_read * 1000,
+            t_write * 1000,
             (time.monotonic() - t0) * 1000,
         )
         return {
@@ -981,8 +1044,9 @@ def _apply(change_id: str, direction: str) -> dict:
         }
 
 
-def _describe_key(rec: ChangeRecord, table: str, key: tuple) -> str:
-    cols = rec.keys.get(table, ())
+def _describe_key(table: str, key: tuple) -> str:
+    log = _log_of(table)
+    cols = log.keys if log is not None else ()
     if len(cols) == len(key) and len(cols) <= 5:
         parts = ", ".join(f"{c}={v!r}" for c, v in zip(cols, key))
     else:
@@ -990,67 +1054,52 @@ def _describe_key(rec: ChangeRecord, table: str, key: tuple) -> str:
     return f"{table}({parts})"
 
 
-def _conflicts(rec: ChangeRecord, direction: str) -> list[str]:
-    out: list[str] = []
-    if rec.rows:
-        from scistack_gui.runtime.db import db_connection, is_loaded
-
-        if not is_loaded():
-            return ["the database is not open"]
-        # The connection is fetched INSIDE the hold: under the per-request
-        # policy the manager's connection is closed between holds.
-        with db_connection("history check"):
-            now = _snapshot(_duck(), tuple(rec.rows))
-        for table, diff in rec.rows.items():
-            current = now[table].rows if table in now else {}
-            for key, pair in diff.items():
-                if current.get(key) != _side(pair, direction, target=False):
-                    out.append(f"{_describe_key(rec, table, key)} changed since")
-    for path, f in rec.files.items():
-        if _read_bytes(path) != _side((f.before, f.after), direction, target=False):
-            out.append(f"{path} was edited since")
-    return out
+def _conflicts(changes: dict, direction: str) -> list[str]:
+    """Every key whose current row is not the side being replaced: a later
+    change (another id, or a write outside any change) left something else
+    there. Compared by value, so a later change that put the same value back
+    does not block."""
+    return [
+        f"{_describe_key(table, key)} changed since"
+        for table, diff in changes.items()
+        for key, (before, after, now) in diff.items()
+        if now != _side((before, after), direction, target=False)
+    ]
 
 
-def _write_rows(rec: ChangeRecord, direction: str) -> None:
+def _file_conflicts(rec: ChangeRecord, direction: str) -> list[str]:
+    return [
+        f"{path} was edited since"
+        for path, f in rec.files.items()
+        if _read_bytes(path) != _side((f.before, f.after), direction, target=False)
+    ]
+
+
+def _write_rows(rec: ChangeRecord, changes: dict, direction: str) -> None:
+    """Append, under ``<direction>:<change id>``, each touched key's target
+    row (or a tombstone where the target is absent), in one transaction.
+    Appends only (plan D1)."""
     from scistack_gui.runtime.db import db_connection
 
+    stamp = _undo_stamp(direction, rec.change_id)
     with db_connection("history write"):
         duck = _duck()
-        with duck.transaction("history write"):
-            for table, diff in rec.rows.items():
-                cols = rec.columns[table]
-                key_cols = rec.keys[table]
-                # A table with no primary key is keyed on the whole row, so a
-                # key's target is either absent (delete it) or a row that the
-                # precondition proved absent now (plain insert). Never a
-                # delete followed by a re-insert of the same key in one
-                # transaction, which DuckDB's constraint checking can refuse.
-                # (A PK of every column is the same case: no row is ever
-                # modified in place, only added or removed.)
-                has_pk = key_cols != cols
-                col_sql = ", ".join(f'"{c}"' for c in cols)
-                marks = ", ".join("?" for _ in cols)
-                where = " AND ".join(f'"{c}" IS NOT DISTINCT FROM ?' for c in key_cols)
+        with duck.transaction("history write"), duck.change(stamp):
+            for table, diff in changes.items():
                 log = _log_of(table)
+                gone, back = [], []
                 for key, pair in diff.items():
                     target = _side(pair, direction, target=True)
-                    if log is not None:
-                        # Append-only table (plan-duckdb-owned-state A3): write
-                        # through its log. A10 replaces this bridge.
-                        if target is None:
-                            append_log.remove(duck, log, [dict(zip(key_cols, key))])
-                        else:
-                            append_log.append(duck, log, [dict(zip(cols, target))])
-                        continue
                     if target is None:
-                        duck.execute(f'DELETE FROM "{table}" WHERE {where}', list(key))
-                        continue
-                    verb = "INSERT OR REPLACE" if has_pk else "INSERT"
-                    duck.execute(
-                        f'{verb} INTO "{table}" ({col_sql}) VALUES ({marks})',
-                        list(target),
-                    )
+                        gone.append(dict(zip(log.keys, key)))
+                    else:
+                        back.append(dict(zip(log.column_names, target)))
+                removed = append_log.remove(duck, log, gone) if gone else 0
+                appended = append_log.append(duck, log, back) if back else 0
+                logger.debug(
+                    "[history] %s table=%s appended=%d tombstoned=%d stamp=%s",
+                    direction, table, appended, removed, stamp,
+                )
 
 
 def _write_files(rec: ChangeRecord, direction: str) -> None:
