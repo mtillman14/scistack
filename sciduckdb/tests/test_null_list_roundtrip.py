@@ -176,8 +176,9 @@ class TestRoundTrip:
         """A NULL written by SQL into a BIGINT[] column — no in-memory NaN
         could have produced it — still reloads as NaN, in float64."""
         meta = store(duck, "ints", {"ids": np.array([1, 2, 3], dtype=np.int64)})
-        duck.execute('UPDATE "ints" SET ids = [1, NULL, 3]')
-        out = fetch(duck, "ints", meta)["ids"]
+        # A copy holding the NULL (the database is append-only, WP A11: no UPDATE).
+        duck.execute('CREATE TABLE "ints_null" AS SELECT * REPLACE ([1, NULL, 3]::BIGINT[] AS ids) FROM "ints"')
+        out = fetch(duck, "ints_null", meta)["ids"]
         assert out.dtype == np.float64
         assert out[0] == 1 and np.isnan(out[1]) and out[2] == 3
 

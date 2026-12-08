@@ -80,11 +80,17 @@ The one allowance: `with duck.allow_data_delete("variant delete", ["MyVar"]):`
 permits `DELETE FROM` on those variable-data tables, on this thread, until the
 block exits, and logs INFO.
 
-**Not yet on by default** (plan WP A11 switches it on). Tests turn it on with
-the `append_only_guard` fixture from `sciduckdb.testing`; the sciduckdb,
-scidb and scistack-gui conftests already import it. Per file:
-`pytestmark = pytest.mark.usefixtures("append_only_guard")`. Any existing
-file, unedited: `SCISTACK_APPEND_ONLY_GUARD=1 python -m pytest <files>`.
+**Always on** (plan WP A11): `DuckConnection.__init__` and `reopen` wrap the
+raw connection in `GuardedConnection`, cursors included. There is no switch,
+test fixture or environment variable, and no warn-only mode. Code that only
+reads a file through `connect_file(..., read_only=True)` is unguarded;
+DuckDB itself refuses writes there.
+
+`tests/test_no_forbidden_sql_in_source.py` is the CI grep: it reads every
+string literal in the non-test source of every package and fails on
+forbidden SQL outside the two `allow_data_delete` sites
+(`scidb/store/variant_delete.py`, `scidb/store/clear_data.py`). A new data
+delete site must be added to its `ALLOWED` list on purpose.
 
 ## Append-only log tables
 

@@ -180,14 +180,19 @@ def test_an_invocation_from_an_older_id_recipe_runs_once_more(db):
 def _rekey(duck, tables, column: str, old: str, new: str) -> None:
     """Move every row whose *column* is *old* to *new*: read the rows, delete
     them, insert them re-keyed (an UPDATE of a key column is unreliable in
-    DuckDB, and inserting first can clash with the row still there)."""
+    DuckDB, and inserting first can clash with the row still there).
+
+    This fabricates an OLD database, which the append-only guard would
+    refuse, so the delete runs on the raw connection under the guard
+    (test-only; WP A11)."""
+    raw = duck.con._raw
     for table in tables:
         cols = [r[0] for r in duck.fetchall(
             "SELECT column_name FROM information_schema.columns WHERE table_name = ? "
             "ORDER BY ordinal_position", [table])]
         quoted = ", ".join(f'"{c}"' for c in cols)
         rows = duck.fetchall(f'SELECT {quoted} FROM "{table}" WHERE "{column}" = ?', [old])
-        duck.execute(f'DELETE FROM "{table}" WHERE "{column}" = ?', [old])
+        raw.execute(f'DELETE FROM "{table}" WHERE "{column}" = ?', [old])
         at = cols.index(column)
         marks = ", ".join("?" for _ in cols)
         for row in rows:

@@ -7,9 +7,8 @@ Each converted operation gets the §3.3 regression pair:
 * **only appended**: the ``__log`` table gained the expected rows, and every
   row it held before is still there, unchanged (nothing updated or deleted).
 
-Every test runs under the ``append_only_guard`` fixture (WP A2, switched on
-once the database fixture is built), so any
-UPDATE / DELETE / upsert reaching DuckDB fails the test.
+The append-only guard is always on (WP A11), so any UPDATE / DELETE /
+upsert reaching DuckDB fails the test.
 """
 
 from __future__ import annotations
@@ -23,15 +22,8 @@ from scistack_gui.stores import intent_store
 from scistack_gui.stores import layout as layout_store
 from scistack_gui.stores import node_wiring
 
-@pytest.fixture
-def _guard_after_setup(populated_db, append_only_guard):
-    """The guard, switched on only once ``populated_db`` is built: building it
-    still writes tables other work packages convert (2026-12-07: a DELETE on
-    ``_schema_key_order``), and this file tests A4's writes, not those."""
-    yield
-
-
-_GUARD = pytest.mark.usefixtures("_guard_after_setup")
+# The tests read the project through get_db(), so they ask for it by marker.
+_GUARD = pytest.mark.usefixtures("populated_db")
 
 NODE = "fn__trial_mean_symmetry__0123456789abcdef"
 

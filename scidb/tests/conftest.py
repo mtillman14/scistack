@@ -18,9 +18,6 @@ from scidb.store.database import _local
 
 from scidb import BaseVariable, configure_database
 
-# The append-only guard fixtures (sciduckdb/testing.py says how to use them).
-from sciduckdb.testing import append_only_guard, append_only_guard_from_env  # noqa: F401
-
 # Default schema keys for testing - defines the hierarchical dataset structure.
 # Keys not in this list are treated as version parameters (e.g. stage, type, dtype).
 DEFAULT_TEST_SCHEMA_KEYS = ["subject", "trial"]

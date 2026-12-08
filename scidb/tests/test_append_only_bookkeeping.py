@@ -3,19 +3,15 @@
 For each converted table, the regression pair of plan §3.3:
 
 * the operation behaves the same from the outside;
-* its ``__log`` table gained the expected rows, and the operation ran under
-  the append-only guard (``sciduckdb.append_only.guard_enabled``), so any
-  UPDATE / DELETE / upsert it issued would have raised.
-
-The saves that set the scene run outside the guard: the save path is WP A6's
-(``test_save_path_append_only.py``).
+* its ``__log`` table gained the expected rows; the append-only guard is
+  always on (WP A11), so any UPDATE / DELETE / upsert it issued would have
+  raised.
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from sciduckdb.append_only import guard_enabled
 from scifor.schema import SchemaTree
 
 from scidb import BaseVariable, configure_database
@@ -56,14 +52,13 @@ def test_exclude_and_include_append_and_hide_the_record(db):
     rid = A5Signal.save(np.array([1.0, 2.0]), subject="1", trial="1")
     record_before = db._duck.fetchall("SELECT * FROM _record WHERE record_id = ?", [rid])
 
-    with guard_enabled():
-        assert db.exclude_variant(rid) == 1
-        assert db.list_versions(A5Signal, subject="1", trial="1") == []
-        assert [v["excluded"] for v in
-                db.list_versions(A5Signal, include_excluded=True, subject="1", trial="1")] == [True]
-        db.exclude_variant(rid)  # already excluded: no new row
-        db.include_variant(rid)
-        assert [v["record_id"] for v in db.list_versions(A5Signal, subject="1", trial="1")] == [rid]
+    assert db.exclude_variant(rid) == 1
+    assert db.list_versions(A5Signal, subject="1", trial="1") == []
+    assert [v["excluded"] for v in
+            db.list_versions(A5Signal, include_excluded=True, subject="1", trial="1")] == [True]
+    db.exclude_variant(rid)  # already excluded: no new row
+    db.include_variant(rid)
+    assert [v["record_id"] for v in db.list_versions(A5Signal, subject="1", trial="1")] == [rid]
 
     assert _log(db, "_record_exclusion") == [(rid, False), (rid, True)]
     assert _count(db, "_record_exclusion") == 0
@@ -85,8 +80,7 @@ def test_record_has_no_excluded_column(db):
 def test_releasing_a_pin_appends_a_release_row(db):
     pin = variant_pins.VariantPin("p1", "A5Signal", {}, "because", "2026-12-07T00:00:00")
     variant_pins._append(db._duck, pin, "{}")
-    with guard_enabled():
-        released = variant_pins.release_pin(db, "A5Signal", "done")
+    released = variant_pins.release_pin(db, "A5Signal", "done")
     assert released.released_at is not None
     assert variant_pins.active_pins(db) == {}
     (hist,) = variant_pins.pin_history(db)
@@ -107,15 +101,14 @@ def _order_log_len(db) -> int:
 
 def test_key_orders_append_only_changed_positions(db):
     start = _order_log_len(db)  # the default order, written at creation
-    with guard_enabled():
-        key_orders.set_key_order("mine", ["trial", "subject"], db=db)
-        assert _order_log_len(db) == start + 2
-        key_orders.set_key_order("mine", ["trial", "subject"], db=db)  # unchanged
-        assert _order_log_len(db) == start + 2
-        key_orders.set_key_order("mine", ["trial"], db=db)  # one position gone
-        assert _order_log_len(db) == start + 3
-        assert key_orders.key_order("mine", db=db) == ["trial", "subject"]
-        key_orders.delete_key_order("mine", db=db)
+    key_orders.set_key_order("mine", ["trial", "subject"], db=db)
+    assert _order_log_len(db) == start + 2
+    key_orders.set_key_order("mine", ["trial", "subject"], db=db)  # unchanged
+    assert _order_log_len(db) == start + 2
+    key_orders.set_key_order("mine", ["trial"], db=db)  # one position gone
+    assert _order_log_len(db) == start + 3
+    assert key_orders.key_order("mine", db=db) == ["trial", "subject"]
+    key_orders.delete_key_order("mine", db=db)
     assert [o["name"] for o in key_orders.key_orders(db)] == ["default"]
     assert _order_log_len(db) == start + 4
 
@@ -123,7 +116,7 @@ def test_key_orders_append_only_changed_positions(db):
 def test_renumber_appends_only_moved_positions(db):
     key_orders.set_key_order("both", ["trial", "subject"], db=db)
     before = _order_log_len(db)
-    with guard_enabled(), db._duck.transaction("test"):
+    with db._duck.transaction("test"):
         # "trial" is deleted: "subject" moves from 1 to 0, position 1 is gone.
         key_orders.write_default(db._duck, ["subject"])
     new = _log(db, "_schema_key_order")[before:]
@@ -140,11 +133,11 @@ def test_renumber_appends_only_moved_positions(db):
 def test_write_tree_appends_only_changed_parents(db):
     start = len(_log(db, "_schema_key_parent"))
     tree = SchemaTree.from_parents(["subject", "trial"], {"subject": None, "trial": "subject"})
-    with guard_enabled(), db._duck.transaction("test"):
+    with db._duck.transaction("test"):
         schema_tree_store.write_tree(db._duck, tree)
     assert len(_log(db, "_schema_key_parent")) == start  # same as created: nothing
     flat = SchemaTree.from_parents(["subject", "trial"], {"subject": None, "trial": None})
-    with guard_enabled(), db._duck.transaction("test"):
+    with db._duck.transaction("test"):
         schema_tree_store.write_tree(db._duck, flat)
     assert len(_log(db, "_schema_key_parent")) == start + 1
     assert schema_tree_store.read_parents(db._duck) == {"subject": None, "trial": None}
@@ -170,17 +163,16 @@ def _save(db, name, env, current=None):
 
 
 def test_versions_stay_put_across_rename_hide_and_remap(db):
-    with guard_enabled():
-        first = _save(db, "Fig", {"x": "subject", "v": 1})
-        pid = first[0]
-        _save(db, "Fig", {"x": "subject", "v": 2}, pid)
-        _save(db, "Fig", {"x": "subject", "v": 3}, pid)
-        assert [r[3] for r in STORE.history(db, pid)] == [3, 2, 1]
-        STORE.rename(db, pid, "Figure")
-        STORE.set_hidden(db, pid, True)
-        STORE.set_hidden(db, pid, False)
-        rewritten = STORE.remap_in_place(db, KeyMap.renaming({"subject": "participant"}),
-                                         MapReport())
+    first = _save(db, "Fig", {"x": "subject", "v": 1})
+    pid = first[0]
+    _save(db, "Fig", {"x": "subject", "v": 2}, pid)
+    _save(db, "Fig", {"x": "subject", "v": 3}, pid)
+    assert [r[3] for r in STORE.history(db, pid)] == [3, 2, 1]
+    STORE.rename(db, pid, "Figure")
+    STORE.set_hidden(db, pid, True)
+    STORE.set_hidden(db, pid, False)
+    rewritten = STORE.remap_in_place(db, KeyMap.renaming({"subject": "participant"}),
+                                     MapReport())
     assert rewritten == 3
     hist = STORE.history(db, pid, with_envelope=True)
     assert [r[3] for r in hist] == [3, 2, 1]
@@ -196,7 +188,7 @@ def test_versions_stay_put_across_rename_hide_and_remap(db):
 
 
 def test_two_saves_in_one_transaction_get_distinct_versions(db):
-    with guard_enabled(), db._duck.transaction("two saves"):
+    with db._duck.transaction("two saves"):
         first = _save(db, "A", {"n": 1})
         second = _save(db, "A", {"n": 2}, first[0])
     assert (first[3], second[3]) == (1, 2)
@@ -220,9 +212,8 @@ def test_dump_and_load_rows_keep_version_numbers(db, tmp_path):
     rows = STORE.dump_rows(db)
     other = configure_database(tmp_path / "other.duckdb", DEFAULT_TEST_SCHEMA_KEYS)
     try:
-        with guard_enabled():
-            assert STORE.load_rows(other, rows) == 2
-            assert STORE.load_rows(other, rows) == 0
+        assert STORE.load_rows(other, rows) == 2
+        assert STORE.load_rows(other, rows) == 0
         assert STORE.dump_rows(other) == rows
     finally:
         other.close()

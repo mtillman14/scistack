@@ -205,7 +205,6 @@ def test_hide_covers_specs_in_the_pathinput_spec_log(project, tmp_path):
     is quoted nowhere else, so only a structural rule on the log hides it;
     the export writes the log through that rule while copying (plan D13)."""
     from sciduckdb import append_log
-    from sciduckdb.append_only import guard_enabled
 
     from scidb.store.tables import PATHINPUT_SPEC
 
@@ -214,8 +213,7 @@ def test_hide_covers_specs_in_the_pathinput_spec_log(project, tmp_path):
     spec = PathInput("{subject}/{session}.csv", name="RAW", root_folder=moved).to_spec()
     append_log.append(db._duck, PATHINPUT_SPEC.log, [{"record_id": "r1", "value_repr": spec}])
 
-    with guard_enabled():
-        out = _export(project, tmp_path, hide=True)
+    out = _export(project, tmp_path, hide=True)
 
     history = read_bundle(out).sections["history"]
     path = out.parent / "spec_log.parquet"

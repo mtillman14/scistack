@@ -17,13 +17,9 @@ module is the one owner of the rule's check:
   statement that reaches DuckDB is checked: ``DuckConnection.execute``,
   the fetch methods, ``insert_frame`` / ``bulk_insert`` (the statement they
   build) and anything else that calls ``self.con.execute``.
-- :func:`guard_enabled` switches the wrapper on for every
-  ``DuckConnection`` for the length of a ``with`` block. The pytest fixture
-  in :mod:`sciduckdb.testing` uses it until the guard is wired in for good
-  (plan WP A11: wrap ``connect_file(...)`` in ``GuardedConnection`` in
-  ``DuckConnection.__init__`` and ``reopen``, and delete the fixture).
-
-There is no warn-only mode (D3).
+- ``DuckConnection.__init__`` and ``reopen`` wrap every connection in
+  :class:`GuardedConnection` (plan WP A11), so the guard is always on;
+  there is no switch and no warn-only mode (D3).
 """
 
 import logging
@@ -336,43 +332,10 @@ class GuardedConnection:
 
     query = sql
 
+    def cursor(self):
+        """A cursor shares the database, so it is checked the same way."""
+        return GuardedConnection(self._raw.cursor(), self._duck)
+
     def __getattr__(self, name):
         return getattr(self._raw, name)
 
-
-_enable_lock = threading.Lock()
-_enable_depth = 0
-
-
-def _guarded_con_get(duck):
-    raw = duck.__dict__.get("con")
-    if raw is None or isinstance(raw, GuardedConnection):
-        return raw
-    return GuardedConnection(raw, duck)
-
-
-def _guarded_con_set(duck, value):
-    duck.__dict__["con"] = value
-
-
-@contextmanager
-def guard_enabled():
-    """Check every statement of every ``DuckConnection`` (existing ones
-    included) inside the block. Re-entrant. Tests use this through the
-    ``append_only_guard`` fixture until WP A11 wires the guard in for good."""
-    global _enable_depth
-    from sciduckdb.connection import DuckConnection
-
-    with _enable_lock:
-        _enable_depth += 1
-        if _enable_depth == 1:
-            DuckConnection.con = property(_guarded_con_get, _guarded_con_set)
-            logger.debug("append-only guard ENABLED for every DuckConnection")
-    try:
-        yield
-    finally:
-        with _enable_lock:
-            _enable_depth -= 1
-            if _enable_depth == 0:
-                del DuckConnection.con
-                logger.debug("append-only guard DISABLED")

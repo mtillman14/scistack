@@ -24,10 +24,6 @@ from scistack_gui.api.tables import ALL_HANDLERS
 
 GUI_PKG = Path(__file__).parent.parent / "scistack_gui"
 
-# Undo reads and appends to the append-only logs: nothing here may update or
-# delete a row (plan-duckdb-owned-state D1, WP A10).
-pytestmark = pytest.mark.usefixtures("append_only_guard")
-
 
 @pytest.fixture(autouse=True)
 def _fresh_history():

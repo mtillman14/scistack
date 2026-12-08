@@ -39,7 +39,6 @@ ALLOWED = {
     "sciduckdb/src/sciduckdb/append_log.py": "the log+view DDL builder; tables declared via TableDecl.log",
     "scistack-gui/scistack_gui/stores/pipeline_store.py": "TableDecls, owner scistack_gui",
     "scistack-gui/scistack_gui/stores/node_wiring.py": "TableDecls, owner scistack_gui",
-    "scistack-gui/scistack_gui/stores/history.py": "TableDecl, owner scistack_gui",
 }
 _DDL = re.compile(r"^\s*(?:f?\"\"\"|f?')?\s*CREATE (?:TABLE|SEQUENCE|INDEX)\b", re.M)
 _DYNAMIC = re.compile(r'CREATE TABLE "\{table_name\}"')

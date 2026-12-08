@@ -241,10 +241,14 @@ def test_a_where_filter_runs_only_the_matching_records(seeded, pipeline, pushes,
              "age_years,height_cm,mass_kg,group", "50,999.0,70.0,control")
     load_levels(pipeline, root=root)
     before = _count(pipeline.NormalizedKnee)
-    done = _run(
-        seeded, "normalized_knee", pushes,
-        where_filters=[run_api.WhereFilterSpec(variable="KneeExcursion", op=">", value=str(threshold))],
+    # A node's filters are stored on the node and read by every run path
+    # (where_service, 2026-11-16), never taken from the request.
+    node_id = _fn_node_id(seeded, "normalized_knee")
+    pipeline_store.update_node_config(
+        seeded, node_id,
+        {"whereFilters": [{"variable": "KneeExcursion", "op": ">", "value": str(threshold)}]},
     )
+    done = _run(seeded, "normalized_knee", pushes, node_id=node_id)
     assert done["success"] is True, done
     assert _count(pipeline.NormalizedKnee) - before == expected
 

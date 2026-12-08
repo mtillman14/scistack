@@ -31,8 +31,6 @@ from scidb.run.bindings import variant_signature
 from scidb.store.record_exclusion import exclude, not_excluded_sql
 from scidb.store.sciduck import SciDuck
 
-pytestmark = pytest.mark.usefixtures("append_only_guard")
-
 
 # ---------------------------------------------------------------------------
 # The oracle: the Python rule the view replaced (2026-12-08).

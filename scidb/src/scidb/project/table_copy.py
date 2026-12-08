@@ -34,6 +34,7 @@ the order they are loaded.
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -41,6 +42,9 @@ from sciduckdb.append_log import BOOKKEEPING_COLUMNS, LOG_SUFFIX, SEQUENCE
 from scistacklog import Log
 
 TABLES_FILE = "tables.json"
+
+# A column default drawing from a sequence: ``DEFAULT nextval('_schema_id_seq')``.
+_NEXTVAL = re.compile(r"nextval\(\s*'([^']+)'\s*\)", re.IGNORECASE)
 
 
 class TargetNotEmptyError(ValueError):
@@ -175,6 +179,19 @@ def dump(
     return files
 
 
+def _create_sequences_for(duck, name: str, ddl: str) -> None:
+    """Create every sequence *ddl*'s column defaults draw from, if missing.
+
+    A table recreated from its DDL in a database that lacks its sequence
+    (``_schema`` and ``_schema_id_seq`` in the export's scratch database,
+    WP B1 x A7) would fail with "sequence does not exist". The loaded rows
+    carry their own ids, so the sequence's start does not matter there; a
+    project's own tables already exist and keep their own sequences."""
+    for seq in dict.fromkeys(_NEXTVAL.findall(ddl or "")):
+        duck.execute(f"CREATE SEQUENCE IF NOT EXISTS {'.'.join(_q(p) for p in seq.split('.'))}")
+        Log.debug(f"[table_copy] load {name}: ensured sequence {seq} for its DDL")
+
+
 def _nonempty(duck, names) -> "dict[str, int]":
     out = {}
     for name in names:
@@ -287,6 +304,7 @@ def load(
         for name, info in tables.items():
             is_log_table = bool(info.get("log"))
             if _ddl(duck, name) is None:
+                _create_sequences_for(duck, name, info["ddl"])
                 duck.execute(info["ddl"])
             if is_log_table and info.get("view_ddl") and _view_ddl(duck, info["view"]) is None:
                 duck.execute(info["view_ddl"].replace("CREATE VIEW", "CREATE VIEW IF NOT EXISTS", 1))

@@ -421,7 +421,9 @@ class TestReports:
             return {e["step"]: e for e in client.get("/api/pipelines/main/plan").json()}
 
         _disconnect(client, outer)
-        assert "bandpass_filter" not in plan()  # open: it can't run, so not compiled
+        # Open: it can't run. Since C4 the plan lists every canvas step and
+        # names why a step will not run.
+        assert plan()["bandpass_filter"].get("skip_reason")
         _set(client, port, 20)
         assert plan()["bandpass_filter"]["state"] == "green"  # = the recorded 20
         _set(client, port, 30)

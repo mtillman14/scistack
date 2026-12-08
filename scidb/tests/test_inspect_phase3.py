@@ -435,29 +435,28 @@ class TestIntent:
         """A statement written in the GUI's table shape resolves against the
         recorded fact, and a script origin reports it as not read.
 
-        The inspector opens READ-ONLY, so the row is written first, through a
-        plain DuckDB connection, into a database of this test's own.
+        The inspector opens READ-ONLY, so the row is written first, into a
+        database of this test's own. ``_intent`` is a view over an append-only
+        log since WP A4, so the row goes through the log's writer.
         """
-        import duckdb
+        from sciduckdb import DuckConnection, append_log
 
-        from scidb.provenance.intent import INTENT_COLUMNS, INTENT_TABLE
+        from scidb.provenance.intent import INTENT_TABLE
+        from scidb.store import tables
 
         db_path, data_root = tmp_path / "intent.duckdb", tmp_path / "data"
         build_p3_db(db_path, data_root)
-        con = duckdb.connect(str(db_path))
+        duck = DuckConnection(db_path)
         try:
-            con.execute(
-                f"CREATE TABLE IF NOT EXISTS {INTENT_TABLE} ("
-                "subject_kind VARCHAR, subject_ref VARCHAR, scope VARCHAR, aspect VARCHAR, "
-                "aspect_key VARCHAR, value_json VARCHAR, origin VARCHAR, stated_at VARCHAR)"
-            )
-            con.execute(
-                f"INSERT INTO {INTENT_TABLE} ({', '.join(INTENT_COLUMNS)}) VALUES "
-                "('call_site', 'fn__bandpass3__0123456789abcdef', 'global', 'columns', "
-                "'signal', '{\"columns\": [\"a\"], \"iterate\": false}', 'store', '2026')"
-            )
+            tables.ensure(duck, INTENT_TABLE)
+            append_log.append(duck, tables.INTENT.log, [{
+                "subject_kind": "call_site", "subject_ref": "fn__bandpass3__0123456789abcdef",
+                "scope": "global", "aspect": "columns", "aspect_key": "signal",
+                "value_json": '{"columns": ["a"], "iterate": false}',
+                "origin": "store", "stated_at": "2026",
+            }])
         finally:
-            con.close()
+            duck.close()
 
         with Inspector.open(db_path) as insp:
             as_gui = insp.intent("bandpass3", origin="gui")

@@ -31,6 +31,7 @@ before ``apply``.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
@@ -105,11 +106,18 @@ class CanvasSnapshot:
     #: ``(pipeline_id, direction, var_type)``
 
     def to_dict(self) -> dict:
+        # Sorted, so the same canvas always writes the same document: the
+        # graph's node order follows the append-only views' row order (WP A3),
+        # which is not stable between reads (an exported library differed
+        # between two exports of an unchanged canvas, 2026-12-08).
+        def _key(d: dict) -> str:
+            return json.dumps(d, sort_keys=True, default=str)
+
         return {
-            "nodes": [asdict(n) for n in self.nodes],
-            "uses": [asdict(u) for u in self.uses],
-            "edges": [asdict(e) for e in self.edges],
-            "hides": [asdict(h) for h in self.hides],
+            "nodes": sorted((asdict(n) for n in self.nodes), key=_key),
+            "uses": sorted((asdict(u) for u in self.uses), key=_key),
+            "edges": sorted((asdict(e) for e in self.edges), key=_key),
+            "hides": sorted((asdict(h) for h in self.hides), key=_key),
         }
 
     @classmethod

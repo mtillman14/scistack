@@ -177,8 +177,21 @@ not, so treat the counts as approximate.
 | `UPDATE` | about 41 in 16 files | `pipeline_store.py` 16, `versioned_store.py` 4, `db_versions.py` 4 |
 | `DELETE FROM` | about 47 in 15 files | `pipeline_store.py` 15, `layout.py` 6, `intent_store.py` 6, `key_orders.py` 5 |
 
-Some of the deletes are the allowed exception (`store/variant_delete.py`,
-`store/clear_data.py`); each of the others needs a decision. To re-count:
+**Now (WP A11, 2026-12-08): zero.** Every row above was converted (WPs
+A3–A10, B1, C1, C2). The only forbidden-looking SQL left in non-test
+source is the allowed exception: one `DELETE FROM` literal each in
+`store/variant_delete.py` and `store/clear_data.py`, both inside
+`allow_data_delete`. The CI test
+`sciduckdb/tests/test_no_forbidden_sql_in_source.py` keeps it that way.
+
+| Write | Statements now |
+|---|---|
+| `ON CONFLICT ... DO UPDATE` | 0 |
+| `INSERT OR REPLACE` | 0 |
+| `UPDATE` | 0 |
+| `DELETE FROM` | 2 (the allowed data deletes) |
+
+To re-count by hand:
 
 ```bash
 grep -rnE --include='*.py' 'DO UPDATE|INSERT OR REPLACE|UPDATE [_A-Za-z"{]|DELETE FROM' scidb/src sciduckdb/src scistack-gui/scistack_gui
@@ -190,9 +203,31 @@ are also the tables undo cares about (item 4).
 
 ### Enforcing the rule
 
-A rule nobody checks drifts. Options:
+**Built (WPs A2 and A11, 2026-12-08): options 1 and 3, always on.**
+- `sciduckdb.append_only` owns the check. `DuckConnection.__init__` and
+  `reopen` wrap the raw connection in `GuardedConnection`, so every statement
+  that reaches DuckDB is checked: `execute`, every fetch method,
+  `_executemany`, the statement `insert_frame` / `bulk_insert` build (D10),
+  and cursors of the connection. There is no switch, fixture or environment
+  variable, and no warn-only mode (D3).
+- Refused, with `AppendOnlyViolation` and an ERROR log line (statement kind,
+  truncated SQL, thread, transaction owner, file): `UPDATE`, `DELETE`,
+  `TRUNCATE`, `ON CONFLICT DO UPDATE`, `INSERT OR REPLACE`, data-modifying
+  CTEs, and `DROP TABLE` / `CREATE OR REPLACE TABLE` /
+  `ALTER TABLE ... DROP COLUMN` on a table or column that holds data (D11).
+  Dropping an empty table or an all-NULL column passes. Views are not checked.
+- The one allowance: `with duck.allow_data_delete(reason, tables):`, per
+  thread, `DELETE FROM` on the named variable-data tables only, logged at
+  INFO. Used by `store/variant_delete.py` and `store/clear_data.py`.
+- `sciduckdb/tests/test_no_forbidden_sql_in_source.py` reads every string
+  literal in the non-test source of every package (comments and docstrings
+  skipped) and fails on forbidden SQL outside those two sites.
+- Tests no longer opt in: the `append_only_guard` fixture,
+  `guard_enabled()` and `SCISTACK_APPEND_ONLY_GUARD` are gone.
 
-1. **A guard in sciduckdb (recommended; not built or tested).** Every writer,
+The options as first weighed:
+
+1. **A guard in sciduckdb (recommended; built).** Every writer,
    MATLAB included, goes through `DuckConnection`, so it is the one owner of
    the check:
    - Refuse a statement whose parsed type (`duckdb.extract_statements`) is
@@ -805,7 +840,7 @@ quadrantChart
 | 3 | "Current result" rule as a view | Large | Python and MATLAB agree | **Built** (B3): `scidb_current_record()` |
 | 4 | Undo from append-only tables | Large | Removes the photographs and G5 | With the append-only conversion |
 | 5 | Deletes by triggers | Large | Small | Not now; only variable-data tables could ever need it |
-| — | Append-only conversion + sciduckdb guard | Large (about 100 statements) | The decided rule; unlocks 4 and G5 | Plan table by table, guard first |
+| — | Append-only conversion + sciduckdb guard | Large (about 100 statements) | The decided rule; unlocks 4 and G5 | **Built** (A1–A11): the guard is always on |
 
 ---
 
