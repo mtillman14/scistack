@@ -28,7 +28,8 @@ def _foreign_write(path: str) -> None:
         f"""
         from sciduckdb import DuckConnection
         duck = DuckConnection({path!r})
-        duck.execute("INSERT INTO _variable_groups VALUES ('ext', 'RawSignal')")
+        # _variable_groups is an append-only log since B1: write its __log table.
+        duck.execute("INSERT INTO _variable_groups__log (group_name, variable_name) VALUES ('ext', 'RawSignal')")
         duck.close()
         """
     )

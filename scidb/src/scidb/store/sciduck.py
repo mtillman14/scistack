@@ -5,18 +5,28 @@ variable list and groups (``_variables``, ``_variable_groups``). Moved here
 from sciduckdb (D4): sciduckdb is the codec and the connection and creates
 no tables; every fixed table of a project database, these three included,
 is declared in ``scidb.store.tables`` and created on a writable open.
+
+Location ids come from the database's own counter (``_schema_id_seq``, plan
+``.claude/plan-duckdb-owned-state.md`` B1): one get-or-create
+(:meth:`SciDuck.batch_get_or_create_schema_ids`) serves a single location
+and a batch alike, and a unique index over the keys
+(``tables.SCHEMA_LOCATION_INDEX``) keeps one row per location
+(``docs/claude/schema-id-allocation.md``).
 """
 
+import time
 from pathlib import Path
 
 import pandas as pd
 
-from sciduckdb import DuckConnection, connect_file
+from sciduckdb import DuckConnection, OldTableShapeError, append_log, connect_file
 
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
 from scidb.store import key_orders, tables
 from scidb.store.schema_values import schema_str
+
+_NON_KEY_SQL = "'schema_id', 'schema_level'"
 
 
 def schema_keys_from_db(db_path: str | Path) -> list[str]:
@@ -38,7 +48,7 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
         rows = con.execute(
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_name = '_schema' "
-            "AND column_name NOT IN ('schema_id', 'schema_level') "
+            f"AND column_name NOT IN ({_NON_KEY_SQL}) "
             "ORDER BY ordinal_position"
         ).fetchall()
         has_table = (
@@ -91,39 +101,38 @@ class SciDuck(DuckConnection):
     ):
         self.dataset_schema = list(dataset_schema)
         super().__init__(db_path, read_only=read_only)
-        if self.read_only:
-            self._validate_schema_columns()
-            return
-        had_level = self._has_legacy_schema_level()
-        tables.ensure_core(self, self.dataset_schema)
-        if had_level:
-            # ensure_core dropped _schema.schema_level (gone 2026-12-06); the
-            # variable views selected it, so they are re-created.
-            self._recreate_variable_views()
+        # An older project file (schema_id not drawn from the counter) is
+        # refused, not repaired (plan D5).
+        self._check_schema_shape()
         # Always checked, empty or not: an empty _schema still has the columns
         # it was created with (a database whose keys were changed while empty
-        # must not reopen silently under the old ones).
+        # must not reopen silently under the old ones). Checked BEFORE
+        # ensure_core: the location index is built from *dataset_schema*,
+        # and under the wrong keys its DDL fails with a binder error.
         self._validate_schema_columns()
-
-    def _has_legacy_schema_level(self) -> bool:
-        """A database made before 2026-12-06 still has ``_schema.schema_level``."""
-        return bool(
-            self.fetchall(
-                "SELECT 1 FROM information_schema.columns "
-                "WHERE table_name = '_schema' AND column_name = 'schema_level'"
-            )
-        )
-
-    def _recreate_variable_views(self) -> None:
-        from scidb.store.db_save import variable_view_sql
-
-        if not self.table_exists("_registered_types"):
+        if self.read_only:
             return
-        views = self.fetchall("SELECT type_name, table_name FROM _registered_types")
-        for view, table in views:
-            if self.table_exists(table):
-                self.execute(variable_view_sql(view, table, self.dataset_schema))
-        Log.info(f"[sciduck] schema_level dropped; {len(views)} variable view(s) re-created")
+        tables.ensure_core(self, self.dataset_schema)
+
+    def _check_schema_shape(self) -> None:
+        """Raise ``OldTableShapeError`` if ``_schema`` exists with a
+        ``schema_id`` that has no ``nextval('_schema_id_seq')`` default (made
+        before B1, 2026-12-07; that includes every file still carrying the
+        ``schema_level`` column dropped 2026-12-06)."""
+        if not self.table_exists("_schema"):
+            return
+        row = self.fetchone(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = '_schema' AND column_name = 'schema_id'"
+        )
+        default = (row[0] if row else None) or ""
+        if "_schema_id_seq" not in default:
+            Log.error(
+                f"[sciduck] refusing old-shape _schema (schema_id default "
+                f"{default or 'none'}, not _schema_id_seq) on {self.db_path}"
+            )
+            self.close()
+            raise OldTableShapeError("_schema")
 
     # ------------------------------------------------------------------
     # Schema validation
@@ -149,7 +158,7 @@ class SciDuck(DuckConnection):
             for row in self.fetchall(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_name = '_schema' "
-                "AND column_name NOT IN ('schema_id', 'schema_level') "
+                f"AND column_name NOT IN ({_NON_KEY_SQL}) "
                 "ORDER BY ordinal_position"
             )
         ]
@@ -172,118 +181,145 @@ class SciDuck(DuckConnection):
         A location is its key SET and values: the named keys equal *key_values*
         and every other key column is NULL. No ``schema_level``: since
         2026-12-06 nothing about a location depends on key order
-        (plan-order-free-keys.md, stage B)."""
-        key_cols = [k for k in self.dataset_schema if k in key_values]
-
-        # Build WHERE clause
-        conditions = []
-        params = []
-        for col in key_cols:
-            conditions.append(f'"{col}" = ?')
-            params.append(schema_str(key_values[col]))
-        # Columns above the level that should be NULL are implicit —
-        # but to be safe, also require NULLs for levels below.
-        for col in self.dataset_schema:
-            if col not in key_cols:
-                conditions.append(f'"{col}" IS NULL')
-
-        where = " AND ".join(conditions)
-        rows = self.fetchall(
-            f"SELECT schema_id FROM _schema WHERE {where}",
-            params,
-        )
-        if rows:
-            Log.debug(f"[sciduck] schema id for {sorted(key_cols)}: found {rows[0][0]}")
-            return rows[0][0]
-
-        # Insert new entry — use MAX+1 for consistency with batch path
-        new_id = self.fetchall("SELECT COALESCE(MAX(schema_id), 0) + 1 FROM _schema")[
-            0
-        ][0]
-        col_names = ["schema_id"] + key_cols
-        placeholders = ", ".join(["?"] * len(col_names))
-        col_str = ", ".join(f'"{c}"' for c in col_names)
-        values = [new_id] + [schema_str(key_values[c]) for c in key_cols]
-        Log.debug(f"[sciduck] schema id for {sorted(key_cols)}: new {new_id}")
-        self.execute(
-            f"INSERT INTO _schema ({col_str}) VALUES ({placeholders})", values
-        )
-        return new_id
+        (plan-order-free-keys.md, stage B). One location through
+        :meth:`batch_get_or_create_schema_ids`, the one get-or-create."""
+        return self.batch_get_or_create_schema_ids({0: key_values})[0]
 
     def batch_get_or_create_schema_ids(
         self,
         combos: dict,  # {combo_key: key_values_dict}
     ) -> dict:
         """
-        Batch-resolve schema IDs for many locations. *combos* maps any
-        hashable key the caller uses to name a location to its key values;
-        the answer maps the same keys to schema ids. A location is its key
-        set and values (see :meth:`get_or_create_schema_id`).
+        Resolve schema ids for many locations, creating the missing ones.
+        *combos* maps any hashable key the caller uses to name a location
+        to its key values (keys outside the dataset schema are ignored;
+        values are spelled by ``schema_str``); the answer maps the same
+        keys to schema ids. A location is its key set and values.
 
-        One SELECT per key set for the existing rows, then one batch INSERT
-        for the missing ones.
+        THE get-or-create of ``_schema`` rows (B1). Three statements at
+        most, whatever the batch size or how many key sets it mixes:
+
+        1. look the locations up (each key ``IS NOT DISTINCT FROM``, so an
+           unnamed key matches only NULL);
+        2. if any are missing, insert them with ``INSERT ... SELECT DISTINCT
+           ... WHERE NOT EXISTS`` (a location another writer created
+           meanwhile is skipped, not duplicated); ``schema_id`` comes from
+           the column default, ``_schema_id_seq``;
+        3. look the missing ones up again.
+
+        The unique index ``tables.SCHEMA_LOCATION_INDEX`` is the safety net:
+        a duplicate that slipped past step 2 raises. Ids have gaps; nothing
+        reads meaning into them.
         """
         if not combos:
             return {}
-
-        result = {}
-
-        by_keys: dict = {}
-        for combo_key, key_values in combos.items():
-            by_keys.setdefault(frozenset(key_values.keys()), []).append((combo_key, key_values))
-
-        for key_set, entries in by_keys.items():
-            key_cols = [k for k in self.dataset_schema if k in key_set]
-            null_cols = [c for c in self.dataset_schema if c not in key_cols]
-
-            null_conditions = " AND ".join(f'"{col}" IS NULL' for col in null_cols)
-            where_clause = f" WHERE {null_conditions}" if null_conditions else ""
-
-            col_select = ", ".join(f'"{c}"' for c in key_cols)
-            rows = self.fetchall(
-                f"SELECT schema_id, {col_select} FROM _schema{where_clause}",
+        started = time.perf_counter()
+        keys = list(self.dataset_schema)
+        # location (one value or None per key) -> requested; a batch naming
+        # one location twice (1.0 and "1" spell one trial) asks for it once.
+        combo_location = {
+            combo_key: tuple(
+                schema_str(key_values[k]) if k in key_values else None for k in keys
             )
+            for combo_key, key_values in combos.items()
+        }
+        locations = list(dict.fromkeys(combo_location.values()))
 
-            # Build lookup: tuple of col values -> schema_id
-            existing_lookup = {}
-            for row in rows:
-                sid = row[0]
-                row_key = tuple(
-                    schema_str(v) if v is not None else "" for v in row[1:]
-                )
-                existing_lookup[row_key] = sid
+        caught_up = False
+        # Callers that save run this inside their write transaction (step 5,
+        # plan-schema-keys-one-path.md); alone, each statement autocommits and
+        # WHERE NOT EXISTS plus the location index still keep one row.
+        ids = self._lookup_schema_ids(locations, keys)
+        found = len(ids)
+        missing = [loc for loc in locations if loc not in ids]
+        if missing:
+            self._insert_locations(missing, keys)
+            ids.update(self._lookup_schema_ids(missing, keys))
+            missing = [loc for loc in missing if loc not in ids]
+        if missing:
+            # A new location still has no row: its insert was skipped on
+            # a schema_id clash, so the counter is behind ids written with
+            # explicit values (a bundle load copies them verbatim).
+            caught_up = True
+            self._catch_up_schema_id_seq()
+            self._insert_locations(missing, keys)
+            ids.update(self._lookup_schema_ids(missing, keys))
+            missing = [loc for loc in missing if loc not in ids]
+        inserted = len(ids) - found
+        if missing:
+            Log.error(
+                f"[sciduck] schema ids: {len(missing)} location(s) got no _schema row "
+                f"after insert and counter catch-up: {missing[:5]}"
+            )
+            raise RuntimeError(f"_schema: no schema_id for location(s) {missing[:5]}")
+        Log.debug(
+            f"[sciduck] schema ids: {len(combos)} request(s), {len(locations)} "
+            f"location(s), {found} found, {inserted} new, counter caught up: "
+            f"{caught_up} ({(time.perf_counter() - started) * 1000:.1f} ms)"
+        )
+        return {combo_key: ids[loc] for combo_key, loc in combo_location.items()}
 
-            # Match entries against existing rows
-            missing = []  # [(combo_key, key_values), ...]
-            for combo_key, key_values in entries:
-                match_key = tuple(schema_str(key_values.get(c, "")) for c in key_cols)
-                if match_key in existing_lookup:
-                    result[combo_key] = existing_lookup[match_key]
-                else:
-                    missing.append((combo_key, key_values, match_key))
+    @staticmethod
+    def _batch_sql(keys: list[str]) -> str:
+        """The requested locations as a relation ``b`` (one list parameter
+        per key, zipped by ``unnest``)."""
+        cols = ", ".join(f'unnest(?::VARCHAR[]) AS "{k}"' for k in keys)
+        return f"(SELECT {cols}) AS b"
 
-            # Batch insert missing entries
-            if missing:
-                # Allocate a block of IDs from current max instead of N nextval() calls
-                max_row = self.fetchall(
-                    "SELECT COALESCE(MAX(schema_id), 0) FROM _schema"
-                )
-                first_id = max_row[0][0] + 1
+    @staticmethod
+    def _same_location_sql(keys: list[str]) -> str:
+        return " AND ".join(f's."{k}" IS NOT DISTINCT FROM b."{k}"' for k in keys)
 
-                col_names = ["schema_id"] + key_cols
+    def _lookup_schema_ids(self, locs: list[tuple], keys: list[str]) -> dict[tuple, int]:
+        """``{location: schema_id}`` for those of *locs* that have a row."""
+        if not locs:
+            return {}
+        cols = ", ".join(f's."{k}"' for k in keys)
+        rows = self.fetchall(
+            f"SELECT s.schema_id, {cols} FROM {self._batch_sql(keys)} "
+            f"JOIN _schema AS s ON {self._same_location_sql(keys)}",
+            [[loc[i] for loc in locs] for i in range(len(keys))],
+        )
+        return {tuple(row[1:]): int(row[0]) for row in rows}
 
-                insert_rows = []
-                for idx, (combo_key, key_values, _) in enumerate(missing):
-                    new_id = first_id + idx
-                    row = [new_id] + [
-                        schema_str(key_values[c]) for c in key_cols
-                    ]
-                    insert_rows.append(row)
-                    result[combo_key] = new_id
+    def _insert_locations(self, locs: list[tuple], keys: list[str]) -> None:
+        """Insert the locations *locs* that have no row, in one statement
+        (``execute``, so the commit log sees the write). ``ON CONFLICT DO
+        NOTHING`` only covers a ``schema_id`` clash with a counter left
+        behind (see :meth:`_catch_up_schema_id_seq`); it does not use the
+        expression index, so a duplicate location raises."""
+        cols = ", ".join(f'"{k}"' for k in keys)
+        bcols = ", ".join(f'b."{k}"' for k in keys)
+        self.execute(
+            f"INSERT INTO _schema ({cols}) SELECT DISTINCT {bcols} "
+            f"FROM {self._batch_sql(keys)} "
+            f"WHERE NOT EXISTS (SELECT 1 FROM _schema AS s "
+            f"WHERE {self._same_location_sql(keys)}) "
+            f"ON CONFLICT DO NOTHING",
+            [[loc[i] for loc in locs] for i in range(len(keys))],
+        )
 
-                self.bulk_insert("_schema", col_names, insert_rows)
+    def _catch_up_schema_id_seq(self) -> None:
+        """Advance ``_schema_id_seq`` past the highest ``schema_id``.
 
-        return result
+        Rows written with explicit ids (a bundle's history loaded verbatim
+        by ``scidb.project.table_copy``) leave the counter behind them, and
+        an insert whose drawn id is taken is skipped by ``ON CONFLICT DO
+        NOTHING``. DuckDB has no ``setval``, so the counter is drawn
+        forward. This repairs the counter; it allocates nothing."""
+        current = self.fetchone("SELECT nextval('_schema_id_seq')")[0]
+        highest = self.fetchone("SELECT COALESCE(MAX(schema_id), 0) FROM _schema")[0]
+        behind = max(int(highest) - int(current), 0)
+        if behind:
+            self.fetchone(
+                "SELECT count(nextval('_schema_id_seq')) FROM range(?)", [behind]
+            )
+        Log.warn(
+            f"[sciduck] _schema_id_seq was behind the stored ids (at {current}, "
+            f"highest schema_id {highest}): drew {behind} value(s) forward on "
+            f"{self.db_path}"
+        )
+
 
     # ------------------------------------------------------------------
     # List / inspect
@@ -320,26 +356,23 @@ class SciDuck(DuckConnection):
     # ------------------------------------------------------------------
 
     def add_to_group(self, group_name: str, variable_names: str | list[str]):
-        """Add one or more variables to a group."""
+        """Add one or more variables to a group: appends to the
+        ``_variable_groups`` log (plan D1); a membership that is already
+        current is skipped."""
         if isinstance(variable_names, str):
             variable_names = [variable_names]
-        for vn in variable_names:
-            self.execute(
-                "INSERT INTO _variable_groups (group_name, variable_name) "
-                "VALUES (?, ?) ON CONFLICT DO NOTHING",
-                [group_name, vn],
-            )
+        rows = [{"group_name": group_name, "variable_name": vn} for vn in variable_names]
+        n = append_log.append(self, tables.VARIABLE_GROUPS.log, rows)
+        Log.debug(f"[sciduck] group {group_name!r}: {n} of {len(rows)} membership(s) appended")
 
     def remove_from_group(self, group_name: str, variable_names: str | list[str]):
-        """Remove one or more variables from a group."""
+        """Remove one or more variables from a group: appends tombstones to
+        the ``_variable_groups`` log (plan D1); nothing is deleted."""
         if isinstance(variable_names, str):
             variable_names = [variable_names]
-        for vn in variable_names:
-            self.execute(
-                "DELETE FROM _variable_groups "
-                "WHERE group_name = ? AND variable_name = ?",
-                [group_name, vn],
-            )
+        keys = [{"group_name": group_name, "variable_name": vn} for vn in variable_names]
+        n = append_log.remove(self, tables.VARIABLE_GROUPS.log, keys)
+        Log.debug(f"[sciduck] group {group_name!r}: {n} of {len(keys)} membership(s) removed")
 
     def list_groups(self) -> list[str]:
         """List all group names."""

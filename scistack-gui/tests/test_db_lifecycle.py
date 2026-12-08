@@ -13,7 +13,8 @@ def db_path(tmp_path):
     """Create a minimal SciStack database for lifecycle tests."""
     p = tmp_path / "test.duckdb"
     con = duckdb.connect(str(p))
-    con.execute("CREATE TABLE _schema (schema_id INTEGER, subject INTEGER)")
+    con.execute("CREATE SEQUENCE _schema_id_seq")
+    con.execute("CREATE TABLE _schema (schema_id INTEGER DEFAULT nextval('_schema_id_seq'), subject VARCHAR)")
     con.execute("INSERT INTO _schema VALUES (1, 1)")
     con.close()
     return p
