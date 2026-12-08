@@ -752,6 +752,15 @@ def _save_generated(
         f"[batch_save] Saving {len(plan.generated)} generates_file item(s) (lineage-only)"
     )
     for output_obj, output_idx, item in plan.generated:
+        if report.failures:
+            # DuckDB 2.0 aborts the whole transaction on ANY statement error,
+            # so a later item could only fail with "transaction aborted" and
+            # bury the real error (same rule as _save_batches).
+            Log.warn(
+                f"[batch_save] {_output_type_label(output_obj)} (generates_file): "
+                f"not attempted — an earlier item failed and this call's save rolls back"
+            )
+            continue
         try:
             cls = _output_class(output_obj)
             out_name = cls.__name__
