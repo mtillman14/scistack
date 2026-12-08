@@ -82,14 +82,14 @@ def test_statement_after_rollback_works(duck):
     assert _rows(duck) == [3]
 
 
-def test_rollback_listeners_run_after_the_outermost_rollback(duck):
-    calls = []
-    duck.add_rollback_listener(lambda: calls.append(duck._tx_depth))
+def test_in_transaction_follows_the_outermost_level(duck):
+    assert not duck.in_transaction
+    with duck.transaction("outer"):
+        with duck.transaction("inner"):
+            assert duck.in_transaction
+        assert duck.in_transaction
+    assert not duck.in_transaction
     with pytest.raises(RuntimeError):
-        with duck.transaction("outer"):
-            with duck.transaction("inner"):
-                raise RuntimeError("boom")
-    assert calls == [0]  # once, and only after the outermost level
-    with duck.transaction("clean"):
-        duck.execute("INSERT INTO t VALUES (4)")
-    assert calls == [0]  # a commit does not notify
+        with duck.transaction("boom"):
+            raise RuntimeError("boom")
+    assert not duck.in_transaction

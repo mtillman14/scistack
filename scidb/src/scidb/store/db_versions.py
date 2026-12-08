@@ -79,6 +79,7 @@ class VersionsMixin:
         bp_map = provenance_query.branch_params_batch(
             self._duck, list(records["record_id"]) if len(records) else []
         )
+        self._check_schema_key_kinds()  # once per call, not per row
         results = []
         for _, row in records.iterrows():
             # branch_params derived from the bipartite graph (§6), not a column.

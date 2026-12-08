@@ -16,6 +16,7 @@ from datetime import datetime
 from importlib import metadata
 from scicanonicalhash import canonical_hash
 from scicanonicalhash import generate_record_id
+from sciduckdb import commit_log
 from scidb.model.exceptions import NotRegisteredError
 from scidb.model.log import Log
 from scidb.model.variable import BaseVariable
@@ -675,8 +676,7 @@ class SaveMixin:
                 [type_name, table_name, schema_version],
             )
 
-        # Cache locally
-        self._registered_types[type_name] = variable_class
+        self._remember_type(variable_class)
 
     def ensure_variable_table(self: "DatabaseManager", variable_class: type[BaseVariable]) -> bool:
         """Give a variable with no records an EMPTY data table and its view,
@@ -712,7 +712,8 @@ class SaveMixin:
         type_name = variable_class.__name__
 
         if type_name in self._registered_types:
-            return variable_class.table_name()
+            if type_name not in self._unconfirmed_types or self._confirm_type(type_name):
+                return variable_class.table_name()
 
         # Check database
         rows = self._duck.fetchall(
@@ -730,8 +731,48 @@ class SaveMixin:
                     f"No data has been saved for this type yet."
                 )
 
-        self._registered_types[type_name] = variable_class
+        self._remember_type(variable_class)
         return rows[0][0]
+
+    def _remember_type(self: "DatabaseManager", variable_class: type[BaseVariable]) -> None:
+        """Cache a registered type (name -> class). Registered inside an open
+        transaction, it is *unconfirmed* (the registration may still roll
+        back): the commit revision R then is kept, and :meth:`_confirm_type`
+        settles it on a later save."""
+        type_name = variable_class.__name__
+        self._registered_types[type_name] = variable_class
+        if self._duck.in_transaction:
+            revision = commit_log.current_revision(self._duck)
+            self._unconfirmed_types[type_name] = revision
+            Log.debug(f"[registered_types] {type_name}: unconfirmed inside a transaction (revision {revision})")
+        else:
+            self._unconfirmed_types.pop(type_name, None)
+
+    def _confirm_type(self: "DatabaseManager", type_name: str) -> bool:
+        """Whether an unconfirmed registered type is real. Looks the row up
+        (~2 ms): absent means the registration rolled back, so the type is
+        forgotten (the caller registers it again); present and either outside
+        any transaction or committed since (revision greater than the one
+        recorded) confirms it for good; present inside the same open
+        transaction stays unconfirmed (trusted, as the writer sees its rows)."""
+        recorded = self._unconfirmed_types[type_name]
+        row = self._duck.fetchall(
+            "SELECT 1 FROM _registered_types WHERE type_name = ?", [type_name]
+        )
+        if not row:
+            Log.debug(f"[registered_types] {type_name}: registration was rolled back; will register again")
+            self._registered_types.pop(type_name, None)
+            self._unconfirmed_types.pop(type_name, None)
+            return False
+        if self._duck.in_transaction:
+            now = commit_log.current_revision(self._duck)
+            if now is None or recorded is None or now <= recorded:
+                return True
+        else:
+            now = None
+        Log.debug(f"[registered_types] {type_name}: confirmed (revision {recorded} -> {now})")
+        self._unconfirmed_types.pop(type_name, None)
+        return True
 
     def save_variable(
         self: "DatabaseManager",
