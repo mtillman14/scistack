@@ -25,6 +25,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from scidb.provenance.status import GLYPHS, MISSING, PRESENT
 
 import best_player_oracle as oracle
 import gui_e2e as g
@@ -90,9 +91,9 @@ def games_missed_per_player(rows: list[tuple[str, str, str]], n_games: int) -> t
         if loc.startswith("player "):
             player = loc.split(" ", 1)[1]
             present.setdefault(player, 0)
-        elif player is not None and glyph == "✓":
+        elif player is not None and glyph == GLYPHS[PRESENT]:
             present[player] += 1
-        elif player is not None and glyph == "∅":
+        elif player is not None and glyph == GLYPHS[MISSING]:
             missed[player] = missed.get(player, 0) + 1
         else:
             unexpected.append(f"{player} {loc}: {glyph} {title}")

@@ -1,8 +1,10 @@
 import { execSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { sourceHash } from './scripts/source-hash.mjs'
 
 // What this bundle is, stamped in at build time and reported by the running
 // webview (src/bundleBuild.ts → report_client_build → scistack.log). The version
@@ -61,12 +63,38 @@ const buildConfigs = {
   },
 }
 
+// Which source built this bundle: <outDir>/BUILD_SOURCE.json, written after
+// the bundle (vite empties outDir first). scripts/source-hash.mjs owns the
+// hash; tests/test_bundle_freshness.py compares it with the source, and the
+// server logs it at startup (app._mount_frontend).
+function stampSource() {
+  // Vite's resolved outDir, not buildConfigs': build-on-windows.ps1 passes
+  // --outDir to build in %TEMP%.
+  let outDir = ''
+  return {
+    name: 'scistack-stamp-source',
+    configResolved(config: { root: string, build: { outDir: string } }) {
+      outDir = resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      // The root is passed: bundled into the config, the script's own
+      // import.meta.url would name this file, not scripts/.
+      const { hash, files } = sourceHash(fileURLToPath(new URL('.', import.meta.url)))
+      writeFileSync(
+        join(outDir, 'BUILD_SOURCE.json'),
+        JSON.stringify({ hash, target, commit: bundleCommit(), files }, null, 1) + '\n',
+      )
+      console.log(`[stamp] ${target} bundle built from source ${hash.slice(0, 12)} (${Object.keys(files).length} files)`)
+    },
+  }
+}
+
 // During development, the Vite dev server runs on port 5173 and the FastAPI
 // backend runs on port 8765. The proxy below forwards any request starting
 // with /api (and the /ws socket) to the backend, so the frontend code can just call "/api/pipeline"
 // without worrying about the different port.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), stampSource()],
   define: {
     __SCISTACK_BUNDLE__: JSON.stringify({
       version: bundleVersion(),

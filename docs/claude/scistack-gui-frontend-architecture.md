@@ -16,6 +16,26 @@ There is exactly ONE React app (`frontend/src`), built twice:
 | standalone | `npm run build` (`VITE_BUILD_TARGET` default) | `scistack_gui/static/`, served by FastAPI | `fetch()` + WebSocket |
 | webview | `VITE_BUILD_TARGET=webview npx vite build` (or `extension/npm run build:webview`) | `extension/dist/webview/` single bundle | `postMessage` JSON-RPC via the extension host |
 
+**Both bundles are committed, and they are what CI's gui-e2e job and
+every release run.** CI never builds them. So a frontend change committed
+without a rebuild goes untested and unshipped. That happened in 0b147b8a
+(2026-12-08), where the Data view changed but the bundle stayed at
+v0.4.28. Since then:
+
+- Every build writes `<outDir>/BUILD_SOURCE.json`: the hash of the
+  sources it was built from, plus the per-file hashes. The hash has one
+  owner, `frontend/scripts/source-hash.mjs`. It covers `src` (minus
+  `*.test.*` and dotfiles), `index.html`, `package.json`, the lockfile,
+  `tsconfig.json` and `vite.config.ts`, and reads CRLF as LF.
+- `scistack-gui/tests/test_bundle_freshness.py` runs that script and
+  fails when either bundle's stamp differs from the source. The failure
+  names the changed files and the rebuild command. It needs `node`: it
+  skips without it locally and fails without it in CI.
+- `create_app` logs `serving frontend bundle source <hash12> (…)`, so a
+  `server.log` shows which UI the browser tests ran against.
+- After any frontend change: rebuild both targets, commit them, and run
+  `pytest scistack-gui/tests/e2e` (about 2 min) before pushing.
+
 **Never** import anything VS-Code-specific in components. The split
 lives entirely in two modules:
 

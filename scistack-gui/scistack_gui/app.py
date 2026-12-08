@@ -76,6 +76,25 @@ def create_app() -> FastAPI:
     return app
 
 
+def bundle_stamp(bundle_dir: Path) -> str:
+    """Which source built the bundle in *bundle_dir*, for a log line:
+    ``source <hash12> (<target>, commit <sha>)`` from the BUILD_SOURCE.json
+    the build wrote (frontend/vite.config.ts; the hash's one owner is
+    frontend/scripts/source-hash.mjs). Never raises: a missing or unreadable
+    stamp says so, since this is diagnostics, not a gate (that is
+    tests/test_bundle_freshness.py)."""
+    import json
+
+    stamp = bundle_dir / "BUILD_SOURCE.json"
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+        return f"source {data['hash'][:12]} ({data.get('target')}, commit {data.get('commit')})"
+    except FileNotFoundError:
+        return "with no BUILD_SOURCE.json (built before source stamping)"
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        return f"with an unreadable BUILD_SOURCE.json ({exc!r})"
+
+
 def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
     """Serve the pre-built React frontend, if a complete build is present.
     During development the Vite dev server handles this instead.
@@ -99,6 +118,7 @@ def _mount_frontend(app: FastAPI, static_dir: Path) -> None:
         )
         return
 
+    logger.info("create_app: serving frontend bundle %s", bundle_stamp(static_dir))
     app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
     @app.get("/{full_path:path}")
