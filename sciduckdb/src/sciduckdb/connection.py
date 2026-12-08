@@ -413,6 +413,16 @@ class DuckConnection:
                 self._unregister_frame("_bulk_update_df")
         return len(rows)
 
+    def allow_data_delete(self, reason: str, tables):
+        """``with duck.allow_data_delete(reason, tables):`` — the append-only
+        guard's one allowance (plan D1/D4): ``DELETE FROM`` on ``tables``
+        (variable-data tables only, D2), on this thread, until the block
+        exits. UPDATE, TRUNCATE and upserts stay refused. The state and the
+        check are owned by :mod:`sciduckdb.append_only`."""
+        from .append_only import allow_data_delete
+
+        return allow_data_delete(self, reason, tables)
+
     def add_rollback_listener(self, callback) -> None:
         """Call ``callback()`` after every outermost ROLLBACK on this
         connection. A failing listener is logged, never raised."""

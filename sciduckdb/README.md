@@ -61,7 +61,29 @@ Every fetch holds the lock across execute *and* fetch. `execute` returns
 nothing so a result can never be fetched after the lock is released.
 
 Modules: `codec.py` (conversion functions), `connection.py`
-(`DuckConnection`), `datetimes.py`. Import from `sciduckdb`, not from the modules.
+(`DuckConnection`), `datetimes.py`, `append_only.py` (the guard below).
+Import from `sciduckdb`, not from the modules.
+
+## The append-only guard
+
+The database is append-only (`docs/claude/duckdb-owned-state.md`). The guard
+in `append_only.py` refuses, with `AppendOnlyViolation` and an ERROR log line:
+`UPDATE`, `DELETE`, `TRUNCATE`, `ON CONFLICT DO UPDATE`, `INSERT OR REPLACE`,
+data-modifying CTEs, and `DROP TABLE` / `CREATE OR REPLACE TABLE` /
+`ALTER TABLE ... DROP COLUMN` on a table (column) that holds data.
+`ON CONFLICT DO NOTHING`, SELECT and other DDL pass. It checks every
+statement that reaches DuckDB (it wraps the raw connection, so the SQL that
+`insert_frame` / `bulk_insert` build is checked too).
+
+The one allowance: `with duck.allow_data_delete("variant delete", ["MyVar"]):`
+permits `DELETE FROM` on those variable-data tables, on this thread, until the
+block exits, and logs INFO.
+
+**Not yet on by default** (plan WP A11 switches it on). Tests turn it on with
+the `append_only_guard` fixture from `sciduckdb.testing`; the sciduckdb,
+scidb and scistack-gui conftests already import it. Per file:
+`pytestmark = pytest.mark.usefixtures("append_only_guard")`. Any existing
+file, unedited: `SCISTACK_APPEND_ONLY_GUARD=1 python -m pytest <files>`.
 
 ## Schema ids
 
