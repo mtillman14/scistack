@@ -2080,6 +2080,10 @@ def upstream_provenance(db, record_id: str, max_depth: int = 20) -> list[dict]:
     """
     duck = db._duck
     schema_keys = list(db.dataset_schema_keys)
+    # Schema values are restored with each key's kind (numbers, dates or
+    # strings), which the manager caches: one commit-revision check here, so a
+    # kind another process changed is seen (plan D14), and none per node.
+    db._check_schema_key_kinds()
 
     visited: set = set()
     result: list = []

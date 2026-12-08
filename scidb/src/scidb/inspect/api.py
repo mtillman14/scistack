@@ -917,6 +917,9 @@ class Inspector:
             # behaviour is to refuse rather than pick. Unchanged.
             bp = provenance_query.branch_params_batch(self._duck, rids)
             chains = provenance_query.chain_batch(self._duck, rids)
+            # The labels restore schema values by key kind: one commit-revision
+            # check before them (plan D14), not one per candidate.
+            self._db._check_schema_key_kinds()
             cands = [
                 self._candidate_label(rid, bp, chains) for rid in rids[:5]
             ]
