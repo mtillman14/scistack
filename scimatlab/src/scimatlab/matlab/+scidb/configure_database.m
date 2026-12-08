@@ -70,6 +70,11 @@ function db = configure_database(dataset_db_path, dataset_schema_keys, options)
         dataset_db_path = fullfile(pwd, dataset_db_path);
     end
 
+    % Every commit this MATLAB session makes is logged as written by MATLAB
+    % (sciduckdb.commit_log), so the VS Code canvas knows it was not its own
+    % server's write. Before opening, so no write goes out as "script".
+    py.scidb.set_writer_kind('matlab');
+
     % Call Python's configure_database. schema_key_types is recorded in the
     % database, which owns it (scidb.store.schema_types): omitting it uses what is
     % stored, and a different stored type raises SchemaKeyTypeConflictError.

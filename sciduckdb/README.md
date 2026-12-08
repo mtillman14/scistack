@@ -137,6 +137,28 @@ with duck.change("c42"):            # stamps change_id on rows this thread write
   read ~170 ms, point read ~20 ms, append 1 row ~60 ms, append 1000
   unchanged rows ~155 ms (`tests/test_append_log.py` prints them).
 
+## Commit log
+
+Every committed write appends one row to the project's `_commit_log`
+(declared by scidb in `scidb.store.tables`): a `revision` from a sequence,
+the `writer` kind (`gui` / `script` / `matlab`), the `pid`, and
+`committed_at`. Owner: `sciduckdb.commit_log`; the rows are appended by the
+connection's commit path.
+
+- A "write" is a statement that changed rows: `INSERT` / `UPDATE` /
+  `DELETE` / `MERGE` / `TRUNCATE` through `execute`, `insert_frame`,
+  `bulk_insert`, `bulk_update`, with a row count above 0. DDL is not counted
+  (a writable open runs dozens of `CREATE ... IF NOT EXISTS`).
+- An explicit transaction that wrote gets one row, just before its `COMMIT`;
+  an autocommitted write gets one right after it. Rollbacks, reads and
+  read-only connections log nothing. A file without the table logs nothing.
+- `set_writer_kind(kind)` labels the process (the GUI server sets `gui`,
+  MATLAB's `scidb.configure_database` sets `matlab`; default `script`).
+- `commit_revisions(duck)` is the one reader: the latest revision, and the
+  latest one written by another process. The GUI's `get_db_revision` serves
+  it to the VS Code extension, which refreshes the canvas only when the
+  foreign revision moved (G2, `docs/claude/duckdb-owned-state.md`).
+
 ## Schema ids
 
 Moved to scidb (`scidb.store.sciduck.SciDuck`): `_schema`, `_variables` and

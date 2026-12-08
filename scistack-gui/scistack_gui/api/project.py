@@ -16,6 +16,7 @@ Project config panel: the handler table for both transports
     POST   /api/project/schema-keys   change_schema_keys — change an EMPTY dataset's keys
     GET    /api/project/schema-keys/order-suggestion  suggest_key_orders — orders from PathInputs
     POST   /api/project/schema-keys/order-suggestion  apply_key_order_suggestion — store the ticked ones
+    (RPC only)                     get_db_revision    — the commit log's latest revisions (extension watcher)
 
 Every mutation notifies ``dag_updated`` on success (the row says so), on
 both transports alike. The scan logic is ``services/project_service.py``.
@@ -149,6 +150,23 @@ def _apply_key_order_suggestion(db, req: ApplyKeyOrderSuggestion) -> dict:
     )
 
 
+def _get_db_revision(db) -> dict:
+    """The database's latest commit revision and the latest one written by
+    another process (``sciduckdb.commit_revisions``, the commit log's one
+    reader). The extension's file watcher asks this to decide whether a
+    ``.duckdb`` change needs a canvas refresh (G2): refresh only when the
+    foreign revision moved past the one it last drew."""
+    from sciduckdb import commit_revisions
+
+    result = commit_revisions(db._duck)
+    logger.debug(
+        "[db_revision] revision=%s writer=%s foreign_revision=%s foreign_writer=%s foreign_pid=%s",
+        result["revision"], result["writer"], result["foreign_revision"],
+        result["foreign_writer"], result["foreign_pid"],
+    )
+    return result
+
+
 _NO_DB = {"needs_db": False}
 
 PROJECT_HANDLERS: tuple[Handler, ...] = (
@@ -173,6 +191,9 @@ PROJECT_HANDLERS: tuple[Handler, ...] = (
     # Display only; not undoable (applying the previous order is the way back).
     Handler("suggest_key_orders", "/project/schema-keys/order-suggestion", None, _suggest_key_orders, http_method="GET"),
     Handler("apply_key_order_suggestion", "/project/schema-keys/order-suggestion", ApplyKeyOrderSuggestion, _apply_key_order_suggestion, notify_dag_updated=True, undoable=False),
+    # RPC only: the VS Code extension's .duckdb watcher asks it (session.ts);
+    # the browser build has no file watcher.
+    Handler("get_db_revision", None, None, _get_db_revision, http_method="GET"),
 )
 
 install_routes(router, PROJECT_HANDLERS)

@@ -50,7 +50,7 @@ import {
   StartupAction,
   StartupDiagnosis,
 } from './startupDiagnostics';
-import { OwnWrites } from './ownWrites';
+import { DbRevision, ForeignWrites } from './ownWrites';
 
 /** Debounce for the `.duckdb` file watcher, ms. */
 const DB_WATCH_DEBOUNCE_MS = 2000;
@@ -78,8 +78,10 @@ export class Session {
 
   private watcher: vscode.FileSystemWatcher | undefined;
   private watchDebounce: ReturnType<typeof setTimeout> | undefined;
-  /** The server's own dag_updated pushes, so the watcher can skip their writes (#23). */
-  private readonly ownWrites = new OwnWrites();
+  /** The newest revision another process wrote that the canvas has drawn,
+   *  from the database's commit log, so the watcher skips this server's own
+   *  writes (#23, G2). */
+  private readonly foreignWrites = new ForeignWrites();
   private disposed = false;
 
   private constructor(
@@ -152,8 +154,6 @@ export class Session {
         `[notify] ${method} (job=${params.job_id}) → ${plotPanels} plot panel(s)`,
       );
     }
-    // dag_updated, or db_written (a drag: the server wrote, no refresh needed).
-    if (method === 'dag_updated' || method === 'db_written') this.ownWrites.noteEmit(Date.now());
     if (!this.dagPanel) return;
     this.dagPanel.postMessage({ method, params });
     if (method === 'run_start' && typeof params.run_id === 'string') {
@@ -203,6 +203,8 @@ export class Session {
     const onChange = (uri: vscode.Uri) => this.onDbFileChanged(uri);
     this.watcher.onDidChange(onChange);
     this.watcher.onDidCreate(onChange);
+    // The canvas is about to draw the database as it is now.
+    void this.noteDrawnRevision('session start');
   }
 
   /** Changes seen inside the current debounce window, for the log line.
@@ -210,13 +212,12 @@ export class Session {
    *  the .duckdb too, so this watcher also fires ~2 s after every drop/drag;
    *  a suspected cause of placed nodes/edges vanishing briefly (2026-10-22,
    *  see frontend DAG/canvasRefreshLog.ts). */
-  private watchBurst: { count: number; files: Set<string>; firstAt: number; times: number[] } | undefined;
+  private watchBurst: { count: number; files: Set<string>; firstAt: number } | undefined;
 
   private onDbFileChanged(uri?: vscode.Uri): void {
     if (this.watchDebounce) clearTimeout(this.watchDebounce);
-    if (!this.watchBurst) this.watchBurst = { count: 0, files: new Set(), firstAt: Date.now(), times: [] };
+    if (!this.watchBurst) this.watchBurst = { count: 0, files: new Set(), firstAt: Date.now() };
     this.watchBurst.count += 1;
-    if (this.watchBurst.times.length < 200) this.watchBurst.times.push(Date.now());
     if (uri) this.watchBurst.files.add(path.basename(uri.fsPath));
     this.watchDebounce = setTimeout(() => {
       this.watchDebounce = undefined;
@@ -227,14 +228,6 @@ export class Session {
           `${Date.now() - burst.firstAt} ms incl. ${DB_WATCH_DEBOUNCE_MS} ms debounce]`
         : '';
       if (!this.dagPanel) return;
-      // The server already refreshed the canvas for its own write (#23).
-      if (burst && this.ownWrites.explains(burst.times)) {
-        this.log.appendLine(
-          'DuckDB file changed next to the server\'s own dag_updated — own write, ' +
-          'skipping the watcher refresh' + burstText,
-        );
-        return;
-      }
       // MATLAB writes to the WAL throughout a run, not just at the end. A
       // refresh now would fire graph RPCs at a database MATLAB currently
       // holds the file lock on, and every one of them can only fail — so
@@ -253,12 +246,53 @@ export class Session {
         );
         return;
       }
-      this.log.appendLine(
-        'DuckDB file changed with no dag_updated from the server next to it ' +
-        '(an external write, or a server write that pushed nothing) — refreshing DAG' + burstText,
-      );
-      this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'db_watcher' } });
+      // The server already refreshed the canvas for its own write (#23):
+      // the commit log says whether anyone else wrote since the last draw.
+      void this.refreshIfForeignWrite(burstText);
     }, DB_WATCH_DEBOUNCE_MS);
+  }
+
+  /** Read the commit log; undefined (logged) when the server cannot. */
+  private async readDbRevision(why: string): Promise<DbRevision | undefined> {
+    try {
+      return (await this.python.request('get_db_revision', {})) as DbRevision;
+    } catch (err) {
+      this.log.appendLine(`commit log unreadable (${why}): ${err instanceof Error ? err.message : err}`);
+      return undefined;
+    }
+  }
+
+  /** Refresh the canvas only when another process committed since the last draw (G2). */
+  private async refreshIfForeignWrite(burstText: string): Promise<void> {
+    const rev = await this.readDbRevision('db watcher');
+    if (this.disposed || !this.dagPanel) return;
+    if (rev === undefined) {
+      // Cannot tell whose write it was (the file may be busy): refresh, as
+      // an unknown write always did.
+      this.log.appendLine('DuckDB file changed, writer unknown — refreshing DAG' + burstText);
+      this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'db_watcher' } });
+      return;
+    }
+    const decision = this.foreignWrites.decide(rev);
+    if (!decision.refresh) {
+      this.log.appendLine(
+        `DuckDB file changed: ${decision.reason} — skipping the watcher refresh` + burstText,
+      );
+      return;
+    }
+    this.log.appendLine(`DuckDB file changed: ${decision.reason} — refreshing DAG` + burstText);
+    this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'db_watcher' } });
+  }
+
+  /** The canvas now shows the database as it is: record the foreign revision it drew. */
+  private async noteDrawnRevision(why: string): Promise<void> {
+    const rev = await this.readDbRevision(why);
+    if (rev === undefined || this.disposed) return;
+    this.foreignWrites.noteDrawn(rev);
+    this.log.appendLine(
+      `commit log baseline (${why}): foreign revision drawn=${this.foreignWrites.lastDrawn}, ` +
+      `latest revision=${rev.revision ?? 'none'}`,
+    );
   }
 
   /** Emit the DAG refresh withheld while MATLAB owned the database. */
@@ -267,6 +301,9 @@ export class Session {
     if (!this.dagPanel.matlabRuns.takeDeferredRefresh()) return;
     this.log.appendLine('MATLAB run finished — applying the deferred DAG refresh');
     this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'matlab_run_end' } });
+    // The refresh draws MATLAB's revisions; the watcher's next change must
+    // not redraw them again.
+    void this.noteDrawnRevision('MATLAB run end');
   }
 
   private stopDbWatcher(): void {

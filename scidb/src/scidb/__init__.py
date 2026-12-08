@@ -121,6 +121,9 @@ from scidb.store.exclusions import (
 )
 from scidb.model.filters import all_of, raw_sql, schema_key
 from scidb.store.key_order_suggest import apply_key_order_suggestion, suggest_key_orders
+# Who this process writes as in the commit log (sciduckdb.commit_log owns it):
+# the GUI server and MATLAB's configure_database set it; scripts keep "script".
+from sciduckdb.commit_log import set_writer_kind
 from scidb.store.key_orders import (
     KeyOrderRefused,
     delete_key_order,
@@ -345,6 +348,7 @@ __all__ = [
     "delete_key_order",
     "suggest_key_orders",
     "apply_key_order_suggestion",
+    "set_writer_kind",
     "include_schema",
     "list_exclusions",
     "mark_missing_expected",
