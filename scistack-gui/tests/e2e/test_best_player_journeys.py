@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -44,8 +45,10 @@ SNAPSHOTS: dict[str, Path] = {}
 # --- what the screen shows ---------------------------------------------------
 
 
-def data_view_rows(page) -> tuple[list[str], list[tuple[str, str]]]:
-    """The ▦ Data view, every row expanded: (footer cells, [(location, cell state)])."""
+def data_view_rows(page) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """The ▦ Data view, every row expanded: (footer cells, [(location, glyph, title)]).
+    The glyph is the cell's state (status.GLYPHS); the title is its detail
+    when it has one, else its state, so the glyph is what to compare."""
     dv = page.get_by_test_id("data-view")
     dv.wait_for()
     # Loaded when the footer shows "present/expected".
@@ -65,31 +68,38 @@ def data_view_rows(page) -> tuple[list[str], list[tuple[str, str]]]:
     rows = dv.evaluate(
         """el => [...el.querySelectorAll('tbody tr')].map(tr => {
              const tds = [...tr.querySelectorAll('td')];
-             return [(tds[0]?.innerText || '').trim(), tds[1]?.getAttribute('title') || ''];
+             return [(tds[0]?.innerText || '').trim(), (tds[1]?.innerText || '').trim(),
+                     tds[1]?.getAttribute('title') || ''];
            })"""
     )
+    logger.info("data view: cell glyphs %s", dict(Counter(r[1] for r in rows)))
     return foot, [tuple(r) for r in rows]
 
 
-def games_missed_per_player(rows: list[tuple[str, str]], n_games: int) -> tuple[dict, list[str]]:
-    """From data view rows: {player: games without a present cell}, and the
-    game rows whose cell is not "present". Missing games have no row; a
-    player row names the player."""
+def games_missed_per_player(rows: list[tuple[str, str, str]], n_games: int) -> tuple[dict, list[str]]:
+    """From data view rows: {player: games missed}, and the game rows that are
+    neither present (✓) nor missing (∅). The view lists every planned
+    location (plan-data-view-full-rows.md), so a missed game is a ∅ row; a
+    player row names the player. Present + missed must cover every game."""
     present: dict[str, int] = {}
-    not_present = []
+    missed: dict[str, int] = {}
+    unexpected = []
     player = None
-    for loc, cell in rows:
+    for loc, glyph, title in rows:
         loc = loc.lstrip("▾▸ ")
-        state = cell.split(":", 1)[1].strip() if ":" in cell else cell
         if loc.startswith("player "):
             player = loc.split(" ", 1)[1]
             present.setdefault(player, 0)
-        elif state == "present":
+        elif player is not None and glyph == "✓":
             present[player] += 1
+        elif player is not None and glyph == "∅":
+            missed[player] = missed.get(player, 0) + 1
         else:
-            not_present.append(f"{player} {loc}: {state}")
-    missed = {p: n_games - n for p, n in present.items() if n_games - n}
-    return missed, not_present
+            unexpected.append(f"{player} {loc}: {glyph} {title}")
+    for p, n in present.items():
+        if n + missed.get(p, 0) != n_games:
+            unexpected.append(f"{p}: {n} present + {missed.get(p, 0)} missed != {n_games} games")
+    return missed, unexpected
 
 
 def plot_points(server, variable: str) -> dict:
@@ -188,11 +198,11 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
             want_foot = f"{cov['present']}/{cov['possible']}"
             if want_foot not in foot:
                 diffs.append(f"footer {foot}, expected {want_foot}")
-            missed, not_present = games_missed_per_player(rows, n_games)
+            missed, unexpected = games_missed_per_player(rows, n_games)
             if missed != cov["missed"]:
-                diffs.append(f"missed games {missed}, expected {cov['missed']}")
-            if not_present:
-                diffs.append(f"game rows not present: {not_present[:5]}")
+                diffs.append(f"missed games (∅ rows) {missed}, expected {cov['missed']}")
+            if unexpected:
+                diffs.append(f"rows neither present nor missing: {unexpected[:5]}")
             return diffs
 
         g.checkpoint(page, srv, "C2", c2)
@@ -272,7 +282,12 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         )
         page.get_by_role("button", name="Save plot…").click()
         page.get_by_placeholder("Plot name").fill("Shooting by player")
+        t0 = time.monotonic()
         page.get_by_role("button", name="Save", exact=True).click()
+        # The box closes once the plot is stored and (Add to pipeline,
+        # ticked by default) placed on the canvas: about 2 s.
+        page.get_by_placeholder("Plot name").wait_for(state="detached")
+        logger.info("step save plot: box closed after %.1fs", time.monotonic() - t0)
 
         def c4():
             bars = [t for fig in g.plotly_data(page) for t in fig if t["type"] == "bar"]
@@ -283,12 +298,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
             diffs = [f"bar {d}" for d in oracle.same(expected, heights)]
             if not page.get_by_role("button", name="Not plotted: 1 of 9").is_visible():
                 diffs.append("no 'Not plotted: 1 of 9' (Jordan's average is NaN)")
-            t0 = time.monotonic()
-            while True:  # the Save button closes at once; the list is the store
-                saved = [p["name"] for p in g.api_post(srv, "plot/saved/list", {"variable": "SeasonAvg"})["plots"]]
-                if saved or time.monotonic() - t0 > 30:
-                    break
-                time.sleep(0.3)
+            saved = [p["name"] for p in g.api_post(srv, "plot/saved/list", {"variable": "SeasonAvg"})["plots"]]
             if saved != ["Shooting by player"]:
                 diffs.append(f"saved plots {saved}, expected ['Shooting by player']")
             return diffs

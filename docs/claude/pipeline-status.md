@@ -170,6 +170,15 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
   `Expectation/expectationTypes.ts`.
 - The data view is its own component (`DataView/DataViewPopup.tsx`), not a
   third mode of `SchemaLocationPicker`; its row/cell rules are `dataView.ts`.
+- A cell's glyph is its state; its tooltip (`title`) is NOT:
+  `"<Var>: <detail || state>"`, so a cell with a detail (∅ missing:
+  "<fn> saved <Var> at … but not at …") never names its state there. Tests
+  and scrapers read the glyph (`status.GLYPHS`, the one owner); the title is
+  for messages only. Since the full view lists every planned location
+  (2026-12-08), a location without data is a row (∅, ○, ↓), not an absent
+  one: count gaps from ∅ rows, never from rows that are missing. The Best
+  Player e2e journey J1 broke on both (2026-12-08;
+  `test_best_player_journeys.games_missed_per_player`).
 - UI simplification (2026-11-21, `.claude/plan-ui-simplification.md`):
   - The filter row IS the legend: every state from the reply's `states`,
     tooltip `meanings` (`status.MEANINGS`, the one owner;
