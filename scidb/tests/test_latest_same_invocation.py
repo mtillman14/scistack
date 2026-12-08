@@ -12,6 +12,7 @@ the first".
 
 from __future__ import annotations
 
+from scidb.store import record_exclusion
 import pytest
 import scifor as _scifor
 from scifor import PathInput
@@ -57,7 +58,7 @@ def _latest_by_subject(db, type_name):
     rows = db._duck.fetchall(
         "SELECT r.record_id, s.subject FROM _record r "
         "LEFT JOIN _schema s ON s.schema_id = r.schema_id "
-        "WHERE r.type = ? AND COALESCE(r.excluded, FALSE) = FALSE",
+        "WHERE r.type = ? AND " + record_exclusion.not_excluded_sql("r"),
         [type_name],
     )
     ident = variant_identity_batch(db._duck, [rid for rid, _ in rows])

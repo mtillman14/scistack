@@ -13,6 +13,7 @@ from scidb.model.exceptions import NotFoundError
 from scidb.model.log import Log
 from scidb.model.variable import BaseVariable
 from scidb.provenance import query as provenance_query
+from scidb.store import record_exclusion
 from typing import Any
 
 if TYPE_CHECKING:
@@ -163,10 +164,7 @@ class VersionsMixin:
         """
         if isinstance(record_id_or_type, str):
             # Direct record_id provided - exclude just that one
-            self._duck.execute(
-                "UPDATE _record SET excluded = TRUE WHERE record_id = ?",
-                [record_id_or_type],
-            )
+            record_exclusion.exclude(self._duck, [record_id_or_type])
             return 1
 
         # Variable class + kwargs: find and exclude ALL matching records
@@ -191,13 +189,9 @@ class VersionsMixin:
                 f"No {variable_class.__name__} found matching: {kwargs}"
             )
 
-        # Exclude all matching records
+        # Exclude all matching records (one append for all of them)
         record_ids = records["record_id"].tolist()
-        for rid in record_ids:
-            self._duck.execute(
-                "UPDATE _record SET excluded = TRUE WHERE record_id = ?",
-                [rid],
-            )
+        record_exclusion.exclude(self._duck, record_ids)
 
         if len(record_ids) > 1:
             Log.info(
@@ -226,10 +220,7 @@ class VersionsMixin:
         """
         if isinstance(record_id_or_type, str):
             # Direct record_id provided - include just that one
-            self._duck.execute(
-                "UPDATE _record SET excluded = FALSE WHERE record_id = ?",
-                [record_id_or_type],
-            )
+            record_exclusion.include(self._duck, [record_id_or_type])
             return 1
 
         # Variable class + kwargs: find and include ALL matching records
@@ -254,13 +245,9 @@ class VersionsMixin:
                 f"No {variable_class.__name__} found matching: {kwargs}"
             )
 
-        # Re-include all matching records
+        # Re-include all matching records (one append for all of them)
         record_ids = records["record_id"].tolist()
-        for rid in record_ids:
-            self._duck.execute(
-                "UPDATE _record SET excluded = FALSE WHERE record_id = ?",
-                [rid],
-            )
+        record_exclusion.include(self._duck, record_ids)
 
         if len(record_ids) > 1:
             Log.info(

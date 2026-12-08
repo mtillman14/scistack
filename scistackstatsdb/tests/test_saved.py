@@ -70,8 +70,13 @@ def test_opening_salvages_and_never_rewrites(db):
     row, text = STORE.load(db, info.stats_id)
     envelope = json.loads(text)
     envelope["spec"]["comparisons"][0]["family"] = "bayesian"
-    db._duck.execute(f"UPDATE {STORE.table} SET envelope_json = ? WHERE stats_id = ?",
-                      [json.dumps(envelope), info.stats_id])
+    # An edited stored envelope: a new revision in the append-only envelope log (A5).
+    from sciduckdb import append_log
+
+    (version_id,) = db._duck.fetchone(
+        f"SELECT version_id FROM {STORE.table} WHERE stats_id = ?", [info.stats_id])
+    append_log.append(db._duck, STORE.envelope_log,
+                      [{"version_id": version_id, "envelope_json": json.dumps(envelope)}])
     opened = load_saved_stats(db, info.stats_id)
     assert opened.spec.comparisons[0].family == "auto"  # the default since 2026-10-19
     assert any(n["path"] == "comparisons[0].family" for n in opened.notes)

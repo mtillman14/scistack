@@ -320,6 +320,34 @@ def _core(
     )
 
 
+def _core_log(
+    name: str,
+    *,
+    columns: Mapping[str, str],
+    keys: Sequence[str],
+    bundle: str | None = None,
+    cleared: bool = False,
+    kept: str = "",
+) -> TableDecl:
+    """A scidb append-only table (plan D1): ``<name>__log`` plus the view
+    ``<name>`` of the current rows. Write it only with ``append_log``."""
+    return declare(
+        TableDecl.log_table(
+            name,
+            owner=CORE_OWNER,
+            columns=columns,
+            keys=keys,
+            bundle=bundle,
+            cleared=cleared,
+            kept_reason=kept,
+        )
+    )
+
+
+#: Why an append-only table is not emptied by ``clear_data`` (plan D1, D8):
+#: nothing is deleted from it; its rows are superseded by appended ones.
+_APPEND_ONLY_KEPT = "append-only (plan D1): never emptied; later rows supersede"
+
 #: The run log a clear keeps (user decision 2026-10-21).
 _RUN_LOG = "the run log: that a run happened, when, and its origin (user decision 2026-10-21)"
 #: Lineage a data delete keeps (plan-duckdb-owned-state D2; D8 for a clear).
@@ -472,13 +500,24 @@ _core(
         schema_id      INTEGER,
         content_hash   VARCHAR,
         schema_version INTEGER,
-        excluded       BOOLEAN DEFAULT FALSE,
         CHECK (type <> ''),
         -- Constants and PathInput specs are schema-global: no location.
         CHECK (type NOT IN ('__constant__', '__pathinput__') OR schema_id IS NULL)
     )
     """,
     bundle=BUNDLE_HISTORY, kept=_LINEAGE,
+)
+
+# Which records are excluded NOW (scidb.store.record_exclusion, the one owner):
+# `exclude_variant` appends a row, `include_variant` a tombstone. `_record` is
+# write-once (plan D1, WP A5); its `excluded` column moved here. Kept by a
+# clear: an exclusion names a content-addressed record id, and a re-run that
+# reproduces the record is the same record.
+RECORD_EXCLUSION = _core_log(
+    "_record_exclusion",
+    columns={"record_id": "VARCHAR NOT NULL"},
+    keys=("record_id",),
+    bundle=BUNDLE_HISTORY, kept=_APPEND_ONLY_KEPT,
 )
 
 # Constant values (parallel to a variable's "<Type>_data" table).
@@ -815,20 +854,22 @@ _core(
 # Variant pins, delete tombstones, schema-key types, intent
 # ---------------------------------------------------------------------------
 
-VARIANT_PIN = _core(
+# One logical row per pin (scidb.store.variant_pins). Append-only (plan D1,
+# WP A5): releasing a pin appends the pin's row again with `released_at` and
+# `release_reason` set; the view `_variant_pin` shows each pin's newest row.
+VARIANT_PIN = _core_log(
     "_variant_pin",
-    """
-    CREATE TABLE IF NOT EXISTS _variant_pin (
-        pin_id         VARCHAR PRIMARY KEY,
-        variable       VARCHAR NOT NULL,
-        selection_json VARCHAR NOT NULL,
-        reason         VARCHAR NOT NULL,
-        pinned_at      VARCHAR NOT NULL,
-        released_at    VARCHAR,
-        release_reason VARCHAR,
-        CHECK (released_at IS NOT NULL OR release_reason IS NULL)
-    )
-    """,
+    columns={
+        "pin_id": "VARCHAR NOT NULL",
+        "variable": "VARCHAR",
+        "selection_json": "VARCHAR",
+        "reason": "VARCHAR",
+        "pinned_at": "VARCHAR",
+        "released_at": "VARCHAR",
+        # Spelled without "NOT NULL": LogTable reads that phrase as a column constraint.
+        "release_reason": "VARCHAR CHECK (release_reason IS NULL OR released_at IS DISTINCT FROM NULL)",
+    },
+    keys=("pin_id",),
     bundle=BUNDLE_HISTORY, kept="audit trail; active pins are RELEASED, rows kept",
 )
 
@@ -942,14 +983,15 @@ SCHEMA_KEY_ROLE = _core(
 # name any set of keys. Not bundled: an import builds its database from the
 # manifest's `schema_parents` (a key map could otherwise rename a parent
 # out from under these rows).
-SCHEMA_KEY_PARENT = _core(
+#
+# Stored, not derived (WP A5 decision): the parents are DECLARED by the user
+# (a record may name any key set, so no data implies the tree). Append-only
+# (plan D1): one logical row per key; a key no longer in the tree gets a
+# tombstone.
+SCHEMA_KEY_PARENT = _core_log(
     "_schema_key_parent",
-    """
-    CREATE TABLE IF NOT EXISTS _schema_key_parent (
-        "key"  VARCHAR PRIMARY KEY,
-        parent VARCHAR
-    )
-    """,
+    columns={"key": "VARCHAR NOT NULL", "parent": "VARCHAR"},
+    keys=("key",),
     kept="the dataset's key tree: it goes with the keys, not with the data",
 )
 
@@ -958,18 +1000,16 @@ SCHEMA_KEY_PARENT = _core(
 # dataset's key list; scoped rows (scope = planning-key values as JSON) are one
 # preset per planning group; other unscoped names are presets. Display only.
 # Not bundled yet: an import writes the default from the manifest's keys.
-SCHEMA_KEY_ORDER = _core(
+# Append-only (plan D1, WP A5): one logical row per (order_name, position).
+SCHEMA_KEY_ORDER = _core_log(
     "_schema_key_order",
-    """
-    CREATE TABLE IF NOT EXISTS _schema_key_order (
-        order_name VARCHAR NOT NULL,
-        scope      VARCHAR,
-        position   INTEGER NOT NULL,
-        "key"      VARCHAR NOT NULL,
-        PRIMARY KEY (order_name, position),
-        CHECK (position >= 0)
-    )
-    """,
+    columns={
+        "order_name": "VARCHAR NOT NULL",
+        "scope": "VARCHAR",
+        "position": "INTEGER NOT NULL CHECK (position >= 0)",
+        "key": "VARCHAR",
+    },
+    keys=("order_name", "position"),
     kept="the dataset's key orders: they go with the keys, not with the data",
 )
 

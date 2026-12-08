@@ -63,19 +63,18 @@ is a first-class node rather than a flat edge table.
   trail. This is the **only** source of per-save recency (the "latest" variant
   collapse orders by it), because `_record` is `ON CONFLICT DO NOTHING` so its
   `created_at` is frozen at first save. Everything else a reader needs
-  (variable_name = `type`, `schema_id`, `content_hash`, `schema_version`,
-  `excluded`) is **joined from `_record`**.
+  (variable_name = `type`, `schema_id`, `content_hash`, `schema_version`) is **joined from `_record`**.
   - The old `_record_metadata` columns `version_keys`, `branch_params`, and
     `lineage_hash` are **gone** (not written, not read).
-- **`_record.excluded`** — the mutable per-record exclusion flag lives here (one
-  row per record_id). `exclude_variant` / `include_variant` do
-  `UPDATE _record SET excluded`. **Consequence:** because `_record` is
-  `ON CONFLICT DO NOTHING`, re-saving an excluded record no longer un-excludes
-  it; exclusion persists until explicitly re-included.
+- **`_record_exclusion`** (view over `_record_exclusion__log`, WP A5) — which
+  records are excluded now; `_record` is write-once. `exclude_variant` appends
+  a row, `include_variant` a tombstone (owner `scidb.store.record_exclusion`;
+  readers use its `excluded_sql(alias)`). Re-saving an excluded record does
+  not un-exclude it; exclusion persists until explicitly re-included.
 - **`_schema`** — schema-key combinations → `schema_id`. A location is its key set and values (no `schema_level` since 2026-12-06).
 - **`_variables`** — registered variable types + their `dtype` metadata. An append-only log (`_variables__log` behind the view): every save path writes it through `record_store.record_variable_dtype`, which appends only when the dtype changed (WP A6).
 - **`<Type>_data`** — per-type data tables (the actual values).
-- **`<Type>` view** — joins data + `_schema` + `_record.excluded` (one row per
+- **`<Type>` view** — joins data + `_schema` + `_record_exclusion` (one row per
   record_id).
 - **`__scidb_schema_overrides`** — persistent schema-level exclusions.
 

@@ -21,6 +21,7 @@ from scidb.model.display import DISPLAY_SELECTOR, is_display_selector
 from scidb.run.bindings import signature_conflicts_with, variant_signature
 from scidb.run.selection_axis import SELECTION_PARAM as _SELECTION_PARAM, SelectionAxis
 from scidb.store.schema_values import from_schema_str
+from scidb.store.record_exclusion import not_excluded_sql
 from scidb.provenance.graph import (
     CONSTANT_TYPE,
     CONSTANT_GLUE_TYPE,
@@ -1541,7 +1542,7 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     peer_rows = _chunked_in(
         duck,
         "SELECT record_id, type, schema_id FROM _record "
-        "WHERE type IN ({ph}) AND COALESCE(excluded, FALSE) = FALSE",
+        "WHERE type IN ({ph}) AND " + not_excluded_sql("_record"),
         types,
     )
     peers: dict = {}  # requested location -> [record_id, ...]
@@ -3733,8 +3734,8 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
         "SELECT r.type, r.schema_id, rm.record_id, rm.timestamp, "
         f"{LATEST_SAVE_PER_RECORD_SQL} AS rn "
         "FROM _record_save rm JOIN _record r ON r.record_id = rm.record_id "
-        "WHERE r.type = ? AND COALESCE(r.excluded, FALSE) = FALSE"
-        ") WHERE rn = 1",
+        "WHERE r.type = ? AND " + not_excluded_sql("r")
+        + ") WHERE rn = 1",
         [variable_name],
     )
     if not rows:
@@ -3814,8 +3815,8 @@ def latest_at_location_batch(duck, record_ids) -> dict:
         "SELECT r.type, r.schema_id, rm.record_id, rm.timestamp, "
         f"{LATEST_SAVE_PER_RECORD_SQL} AS rn "
         "FROM _record_save rm JOIN _record r ON r.record_id = rm.record_id "
-        "WHERE r.type IN ({ph}) AND COALESCE(r.excluded, FALSE) = FALSE"
-        ") WHERE rn = 1",
+        "WHERE r.type IN ({ph}) AND " + not_excluded_sql("r")
+        + ") WHERE rn = 1",
         types,
     )
     wanted = {(rtype, sid) for rtype, sid in meta.values()}
@@ -4890,7 +4891,7 @@ def variable_content_fingerprint(duck, variable: str) -> tuple[int, int]:
     """
     row = duck.fetchone(
         "SELECT count(*), coalesce(bit_xor(hash(record_id)), 0) "
-        "FROM _record WHERE type = ? AND excluded IS DISTINCT FROM TRUE",
+        "FROM _record WHERE type = ? AND " + not_excluded_sql("_record"),
         [variable],
     )
     if not row:

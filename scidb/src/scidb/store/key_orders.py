@@ -18,6 +18,13 @@ Several orders can be stored:
 An order may list any subset of the keys; the keys it leaves out follow, in the
 default order. Rules (known keys, no repeats, the default cannot be deleted)
 live here and nowhere else.
+
+Storage is append-only (``.claude/plan-duckdb-owned-state.md`` D1, WP A5):
+``_schema_key_order__log`` holds one logical row per ``(order_name,
+position)``; the view ``_schema_key_order`` shows the current rows. Every
+write goes through :func:`_write_order` / :func:`_remove_order`, which append
+only the positions whose key or scope changed and a tombstone per position
+that is gone.
 """
 
 from __future__ import annotations
@@ -25,12 +32,15 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from sciduckdb import append_log
+
 from scidb.model.log import Log
+from scidb.store.tables import SCHEMA_KEY_ORDER
 
 if TYPE_CHECKING:
     from scidb.store.sciduck import SciDuck
 
-TABLE = "_schema_key_order"
+TABLE = SCHEMA_KEY_ORDER.name
 DEFAULT = "default"
 #: The default order's keys; also read by ``sciduck.schema_keys_from_db`` on a
 #: bare connection.
@@ -63,6 +73,44 @@ def stored_default(duck: "SciDuck") -> "list[str] | None":
     return keys or None
 
 
+def _order_rows(duck: "SciDuck", name: str) -> "list[tuple[int, str, str | None]]":
+    """``[(position, key, scope)]`` of order *name*, by position."""
+    return duck.fetchall(
+        f'SELECT position, "key", scope FROM {TABLE} WHERE order_name = ? ORDER BY position',
+        [name],
+    )
+
+
+def _write_order(duck: "SciDuck", name: str, scope: "str | None", keys: Sequence[str]) -> None:
+    """Make order *name* exactly *keys* (positions 0..n-1) with *scope*.
+    Appends only the positions whose key or scope changed (``append_log``
+    skips an unchanged row) and a tombstone per position past the end."""
+    keys = list(keys)
+    extra = [
+        {"order_name": name, "position": pos}
+        for pos, _key, _scope in _order_rows(duck, name)
+        if pos >= len(keys)
+    ]
+    appended = append_log.append(
+        duck,
+        SCHEMA_KEY_ORDER.log,
+        [{"order_name": name, "scope": scope, "position": i, "key": k} for i, k in enumerate(keys)],
+    )
+    removed = append_log.remove(duck, SCHEMA_KEY_ORDER.log, extra) if extra else 0
+    Log.debug(
+        f"[key_orders] wrote {name} scope={scope} keys={keys}: {appended} position(s) "
+        f"appended, {len(keys) - appended} unchanged, {removed} removed"
+    )
+
+
+def _remove_order(duck: "SciDuck", name: str) -> int:
+    """Tombstone every position of order *name*; returns how many."""
+    rows = [{"order_name": name, "position": pos} for pos, _k, _s in _order_rows(duck, name)]
+    removed = append_log.remove(duck, SCHEMA_KEY_ORDER.log, rows) if rows else 0
+    Log.debug(f"[key_orders] removed {name}: {removed} position(s) tombstoned")
+    return removed
+
+
 def write_default(duck: "SciDuck", keys: Sequence[str]) -> None:
     """Replace the default order. The caller owns the transaction. Used by
     creation, ``change_schema_keys`` and ``extend_schema_keys``; scoped and
@@ -71,19 +119,10 @@ def write_default(duck: "SciDuck", keys: Sequence[str]) -> None:
     if not duck.table_exists(TABLE):
         Log.debug("[key_orders] no order table (read-only or old open): default not written")
         return
-    duck.execute(f"DELETE FROM {TABLE} WHERE order_name = ?", [DEFAULT])
-    for i, key in enumerate(keys):
-        duck.execute(
-            f'INSERT INTO {TABLE} (order_name, scope, position, "key") VALUES (?, NULL, ?, ?)',
-            [DEFAULT, i, key],
-        )
+    _write_order(duck, DEFAULT, None, keys)
     placeholders = ", ".join("?" for _ in keys) or "NULL"
     gone = duck.fetchall(
         f'SELECT DISTINCT order_name FROM {TABLE} WHERE order_name <> ? AND "key" NOT IN ({placeholders})',  # noqa: S608
-        [DEFAULT, *keys],
-    )
-    duck.execute(
-        f'DELETE FROM {TABLE} WHERE order_name <> ? AND "key" NOT IN ({placeholders})',  # noqa: S608
         [DEFAULT, *keys],
     )
     # A scoped order whose scope names a key that is gone can never match.
@@ -91,30 +130,27 @@ def write_default(duck: "SciDuck", keys: Sequence[str]) -> None:
         f"SELECT DISTINCT order_name, scope FROM {TABLE} WHERE scope IS NOT NULL"
     ):
         if any(k not in keys for k in json.loads(scope)):
-            duck.execute(f"DELETE FROM {TABLE} WHERE order_name = ?", [name])
+            _remove_order(duck, name)
             Log.info(f"[key_orders] {name}: its scope names a deleted key; removed")
-    _renumber(duck)
+    _renumber(duck, keys)
     Log.info(
         f"[key_orders] default order: {keys}"
         + (f" (dropped deleted keys from {[g[0] for g in gone]})" if gone else "")
     )
 
 
-def _renumber(duck: "SciDuck") -> None:
-    """Close the position gaps a pruned key leaves (positions stay 0..n-1)."""
-    for (name,) in duck.fetchall(f"SELECT DISTINCT order_name FROM {TABLE}"):
-        rows = duck.fetchall(
-            f'SELECT position, "key", scope FROM {TABLE} WHERE order_name = ? ORDER BY position',
-            [name],
-        )
-        if [r[0] for r in rows] == list(range(len(rows))):
+def _renumber(duck: "SciDuck", known: Sequence[str]) -> None:
+    """Drop keys not in *known* from every other order and close the gaps
+    (positions stay 0..n-1). Only positions whose key changed are appended."""
+    known_set = set(known)
+    for (name,) in duck.fetchall(
+        f"SELECT DISTINCT order_name FROM {TABLE} WHERE order_name <> ?", [DEFAULT]
+    ):
+        rows = _order_rows(duck, name)
+        kept = [key for _pos, key, _scope in rows if key in known_set]
+        if [r[0] for r in rows] == list(range(len(rows))) and len(kept) == len(rows):
             continue
-        duck.execute(f"DELETE FROM {TABLE} WHERE order_name = ?", [name])
-        for i, (_p, key, scope) in enumerate(rows):
-            duck.execute(
-                f'INSERT INTO {TABLE} (order_name, scope, position, "key") VALUES (?, ?, ?, ?)',
-                [name, scope, i, key],
-            )
+        _write_order(duck, name, rows[0][2] if rows else None, kept)
 
 
 def rename_keys(duck: "SciDuck", renames: "Mapping[str, str]") -> None:
@@ -122,17 +158,14 @@ def rename_keys(duck: "SciDuck", renames: "Mapping[str, str]") -> None:
     the transaction; ``write_default`` then writes the new default."""
     if not renames or not duck.table_exists(TABLE):
         return
-    for old, new in renames.items():
-        duck.execute(f'UPDATE {TABLE} SET "key" = ? WHERE "key" = ?', [new, old])
-    for name, scope in duck.fetchall(
-        f"SELECT DISTINCT order_name, scope FROM {TABLE} WHERE scope IS NOT NULL"
-    ):
-        values = json.loads(scope)
-        if any(k in renames for k in values):
-            renamed = {renames.get(k, k): v for k, v in values.items()}
-            duck.execute(
-                f"UPDATE {TABLE} SET scope = ? WHERE order_name = ?", [_scope_text(renamed), name]
-            )
+    for (name,) in duck.fetchall(f"SELECT DISTINCT order_name FROM {TABLE}"):
+        rows = _order_rows(duck, name)
+        scope = rows[0][2] if rows else None
+        if scope is not None:
+            values = json.loads(scope)
+            if any(k in renames for k in values):
+                scope = _scope_text({renames.get(k, k): v for k, v in values.items()})
+        _write_order(duck, name, scope, [renames.get(key, key) for _p, key, _s in rows])
     Log.info(f"[key_orders] renamed keys in stored orders: {dict(renames)}")
 
 
@@ -242,12 +275,7 @@ def set_key_order(
         if bad:
             raise _refused(f"The scope names keys that are not schema keys: {bad}.")
     with duck.transaction("set_key_order"):
-        duck.execute(f"DELETE FROM {TABLE} WHERE order_name = ?", [name])
-        for i, key in enumerate(keys):
-            duck.execute(
-                f'INSERT INTO {TABLE} (order_name, scope, position, "key") VALUES (?, ?, ?, ?)',
-                [name, _scope_text(scope), i, key],
-            )
+        _write_order(duck, name, _scope_text(scope), keys)
     Log.info(f"[key_orders] set {name} scope={_scope_text(scope)}: {keys}")
     return complete(keys, default)
 
@@ -258,7 +286,7 @@ def delete_key_order(name: str, db=None) -> None:
     if name == DEFAULT:
         raise _refused("The default order cannot be deleted.")
     with duck.transaction("delete_key_order"):
-        duck.execute(f"DELETE FROM {TABLE} WHERE order_name = ?", [name])
+        _remove_order(duck, name)
     Log.info(f"[key_orders] deleted {name}")
 
 

@@ -47,6 +47,7 @@ from scidb.provenance.save import record_direct_save
 from scidb.store.db_helpers import _ordered_data_columns
 from scidb.store.emptiness import is_empty
 from scidb.store.record_store import record_variable_dtype
+from scidb.store.record_exclusion import excluded_sql
 class SaveMixin:
     """DatabaseManager: saving one record — registration, duplicate-location and column-set checks, columnar and native storage, stored column types."""
 
@@ -160,8 +161,8 @@ class SaveMixin:
     def _create_variable_view(self: "DatabaseManager", variable_class: type[BaseVariable]):
         """Create a view joining a variable table with _schema via _record.
 
-        ``schema_id`` and the mutable ``excluded`` flag now come straight from the
-        content-addressed ``_record`` entity (one row per record_id), so no
+        ``schema_id`` comes straight from the content-addressed ``_record``
+        entity and ``excluded`` from ``_record_exclusion`` (WP A5) (one row per record_id), so no
         latest-by-timestamp CTE over the save-event log is needed.
         """
         table_name = variable_class.table_name()
@@ -958,7 +959,7 @@ def variable_view_sql(view_name: str, table_name: str, schema_keys) -> str:
             SELECT
                 t.*,
                 {schema_cols},
-                r.excluded
+                {excluded_sql('r')} AS excluded
             FROM "{table_name}" t
             LEFT JOIN _record r ON t.record_id = r.record_id
             LEFT JOIN _schema s ON r.schema_id = s.schema_id

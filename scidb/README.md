@@ -166,6 +166,18 @@ that exists as a plain table is refused with `sciduckdb.OldTableShapeError`:
 "This project file was created by an older SciStack (table X has the old
 shape). Create a new project." Checked once per connection and table.
 
+Converted so far (WP A5, scidb's bookkeeping): `_record_exclusion` (the
+excluded flag, moved off the now write-once `_record`; owner
+`scidb.store.record_exclusion`, whose `excluded_sql(alias)` is the one SQL
+spelling every reader uses), `_variant_pin` (a release appends the pin's row
+again), `_schema_key_order` (keyed by order and position) and
+`_schema_key_parent` (stored, not derived: the parents are declared).
+`VersionedStore` (saved plots, presets, saved stats) is three pieces plus a
+view under the store's table name: `<table>_version` (write-once, `version_id`
+from `_append_seq`; the version number is `row_number()` on read),
+`<table>_envelope` (log keyed by `version_id`; a key rename appends a
+revision) and `<table>_label` (log keyed by item: scope, name, hidden).
+
 ## Logging
 
 Every scidb operation logs through the shared [`scistacklog`](../scistacklog/README.md) facade. `configure_database()` points both log files beside the database file and writes a run-context header (package versions, Python version, pid), so each log file is self-describing:

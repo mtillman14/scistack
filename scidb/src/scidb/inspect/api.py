@@ -21,6 +21,7 @@ from sciduckdb import stored_tz_companions
 
 from scidb.model.exceptions import AmbiguousVersionError, NotFoundError
 from scidb.model.log import Log
+from scidb.store.record_exclusion import excluded_sql, not_excluded_sql
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -426,7 +427,7 @@ class Inspector:
             n_excluded_records=int(
                 self._scalar(
                     f"SELECT COUNT(*) FROM _record WHERE {not_internal} "
-                    f"AND COALESCE(excluded, FALSE)"
+                    f"AND {excluded_sql('_record')}"
                 )
             ),
             n_invocations=int(
@@ -470,9 +471,9 @@ class Inspector:
     def variables(self) -> list[VariableSummary]:
         rows = self._duck.fetchall(
             "SELECT v.variable_name, v.dtype, v.description, "
-            "COUNT(DISTINCT CASE WHEN NOT COALESCE(r.excluded, FALSE) "
+            f"COUNT(DISTINCT CASE WHEN {not_excluded_sql('r')} "
             "                    THEN r.record_id END) AS record_count, "
-            "COUNT(DISTINCT CASE WHEN COALESCE(r.excluded, FALSE) "
+            f"COUNT(DISTINCT CASE WHEN {excluded_sql('r')} "
             "                    THEN r.record_id END) AS excluded_count "
             "FROM _variables v "
             "LEFT JOIN _record r ON r.type = v.variable_name "
@@ -553,7 +554,7 @@ class Inspector:
         level_rows = self._duck.fetchall(
             f"SELECT {key_set}, COUNT(DISTINCT r.record_id) "  # noqa: S608 - the dataset's own keys
             "FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
-            "WHERE r.type = ? AND NOT COALESCE(r.excluded, FALSE) "
+            f"WHERE r.type = ? AND {not_excluded_sql('r')} "
             f"GROUP BY {key_set}",
             [name],
         )
@@ -619,7 +620,7 @@ class Inspector:
                 self._duck.fetchall(
                     f"SELECT schema_id, COUNT(*) FROM _record "
                     f"WHERE {_NOT_INTERNAL_SQL} "
-                    f"AND NOT COALESCE(excluded, FALSE) AND schema_id IS NOT NULL "
+                    f"AND {not_excluded_sql('_record')} AND schema_id IS NOT NULL "
                     f"GROUP BY schema_id"
                 )
             )

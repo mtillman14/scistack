@@ -301,8 +301,7 @@ def test_record_table_columns(tmp_path):
             "schema_id",
             "content_hash",
             "schema_version",
-            "excluded",
-        }
+        }  # `excluded` moved to `_record_exclusion` (WP A5)
     finally:
         db.close()
 

@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 from scidb.model.exceptions import NotFoundError
 from scidb.model.log import Log
+from scidb.store.record_exclusion import excluded_sql
 from scidb.inspect.api import RunRef, _iso, variant_verdict
 
 if TYPE_CHECKING:
@@ -342,9 +343,9 @@ def build_variant_cards(
     known = duck.fetchall("SELECT 1 FROM _variables WHERE variable_name = ?", [name])
     rows = duck.fetchall(
         "SELECT r.record_id, r.schema_id, MIN(rm.timestamp), MAX(rm.timestamp), "
-        "COALESCE(r.excluded, FALSE) "
+        f"{excluded_sql('r')} "
         "FROM _record r JOIN _record_save rm ON rm.record_id = r.record_id "
-        "WHERE r.type = ? GROUP BY r.record_id, r.schema_id, r.excluded",
+        "WHERE r.type = ? GROUP BY r.record_id, r.schema_id",
         [name],
     )
     if not known and not rows:

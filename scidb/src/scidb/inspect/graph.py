@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING
 
 from scidb.model.exceptions import NotFoundError
 from scidb.model.log import Log
+from scidb.store.record_exclusion import not_excluded_sql
 from scidb.provenance.graph import constants_identity_key, parse_path_input_spec
 
 if TYPE_CHECKING:
@@ -241,7 +242,7 @@ def _variable_record_counts(duck) -> dict[str, int]:
     rows = duck.fetchall(
         "SELECT type, COUNT(*) FROM _record "
         f"WHERE type NOT IN ({', '.join('?' for _ in INTERNAL_RECORD_TYPES)}) "
-        "AND NOT COALESCE(excluded, FALSE) "
+        f"AND {not_excluded_sql('_record')} "
         "GROUP BY type",
         list(INTERNAL_RECORD_TYPES),
     )

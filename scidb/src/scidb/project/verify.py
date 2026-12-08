@@ -90,9 +90,8 @@ def _live_side(db) -> _Side:
         return list(cols), [tuple(r) for r in rows]
 
     def has(name):
-        return bool(duck.fetchall(
-            "SELECT 1 FROM duckdb_tables() WHERE schema_name = 'main' AND table_name = ?", [name]
-        ))
+        # A table or a view: an append-only table is read through its view.
+        return duck.table_exists(name)
 
     return _Side("yours", table, has)
 
@@ -179,9 +178,17 @@ class _Graph:
         self.key_map = key_map
         t0 = time.monotonic()
         _, rows = side.table(
-            "SELECT record_id, type, schema_version, schema_id, content_hash, excluded, created_at FROM _record"
+            "SELECT record_id, type, schema_version, schema_id, content_hash, created_at FROM _record"
         )
-        self.records = {r[0]: _Rec(*r[:5], bool(r[5]), r[6]) for r in rows}
+        # Excluded records (scidb.store.record_exclusion). A side without the
+        # table (an older bundle) counts none excluded.
+        excluded: set = set()
+        if side.has("_record_exclusion"):
+            _, ex_rows = side.table("SELECT record_id FROM _record_exclusion")
+            excluded = {r[0] for r in ex_rows}
+        else:
+            Log.debug(f"[verify] {side.label}: no _record_exclusion; no record counted excluded")
+        self.records = {r[0]: _Rec(*r[:5], r[0] in excluded, r[5]) for r in rows}
         _, rows = side.table(
             "SELECT invocation_id, function_name, function_hash, as_table, distribute, across_variants "
             "FROM _invocation"

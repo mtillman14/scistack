@@ -519,8 +519,8 @@ def constants_identity_key(constants: Any) -> tuple:
 # records have no producing invocation and terminate the upward walk.
 _RECORD_INSERT = (
     "INSERT INTO _record "
-    "(record_id, created_at, type, schema_id, content_hash, schema_version, excluded) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (record_id) DO NOTHING"
+    "(record_id, created_at, type, schema_id, content_hash, schema_version) "
+    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (record_id) DO NOTHING"
 )
 
 
@@ -532,9 +532,9 @@ def insert_record_entity(
     schema_id: int | None,
     content_hash: str | None,
     schema_version: int | None,
-    excluded: bool = False,
 ) -> None:
-    """Insert one ``_record`` entity row (idempotent)."""
+    """Insert one ``_record`` entity row (idempotent). ``_record`` is
+    write-once: whether a record is excluded is ``scidb.store.record_exclusion``."""
     duck.execute(
         _RECORD_INSERT,
         [
@@ -544,7 +544,6 @@ def insert_record_entity(
             schema_id,
             content_hash,
             schema_version,
-            excluded,
         ],
     )
 
@@ -556,13 +555,12 @@ _RECORD_COLUMNS = (
     "schema_id",
     "content_hash",
     "schema_version",
-    "excluded",
 )
 
 
 def insert_record_entities(duck, rows: list[tuple]) -> None:
     """Bulk-insert ``_record`` rows. Each row is
-    ``(record_id, created_at, type, schema_id, content_hash, schema_version, excluded)``.
+    ``(record_id, created_at, type, schema_id, content_hash, schema_version)``.
 
     Uses a single vectorized ``INSERT ... SELECT`` (see ``SciDuck.bulk_insert``);
     the previous per-row ``executemany`` cost ~497s for 8k rows into this

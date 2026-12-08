@@ -40,6 +40,7 @@ from datetime import timedelta, timezone
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
+from scidb.store.record_exclusion import not_excluded_sql
 
 if TYPE_CHECKING:
     from scidb.provenance.run_summary import RunSummary
@@ -187,7 +188,7 @@ def combo_changes(
             "JOIN _record_save rs ON rs.record_id = r.record_id "
             "JOIN _invocation_output io ON io.output_record_id = r.record_id "
             "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
-            "WHERE r.type = ? AND inv.function_name = ? AND COALESCE(r.excluded, FALSE) = FALSE "
+            f"WHERE r.type = ? AND inv.function_name = ? AND {not_excluded_sql('r')} "
             "GROUP BY r.schema_id",
             [variable, summary.function_name],
         )

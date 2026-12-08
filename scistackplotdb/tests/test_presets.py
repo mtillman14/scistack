@@ -167,12 +167,13 @@ def test_presets_and_saved_plots_do_not_share_a_table(db):
 
 
 def test_a_damaged_row_still_lists_and_applies_on_defaults(db):
-    from scistackplotdb.presets import ensure_table
+    from scistackplotdb.presets import STORE
 
-    ensure_table(db)
-    db._duck.execute(
-        f"INSERT INTO {TABLE} VALUES ('bad1', 'Broken', 1, '2026-01-01', FALSE, 'not json')"
-    )
+    # The store is append-only (plan WP A5): a raw row goes in the way a
+    # bundle's rows do.
+    STORE.load_rows(db, [{"preset_id": "bad1", "name": "Broken", "version": 1,
+                          "saved_at": "2026-01-01", "hidden": False,
+                          "envelope_json": "not json"}])
     (info,) = list_presets(db)
     assert info.made_on is None
     applied = apply_preset_to(db, "bad1", "StepLength")
