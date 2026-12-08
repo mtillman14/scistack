@@ -1,14 +1,25 @@
-"""Change the schema keys of an EMPTY dataset (GitHub issue #10;
-``.claude/plan-change-schema-keys.md``, docs/claude/changing-schema-keys.md).
+"""Change the schema keys of a dataset, linearly (GitHub issue #10;
+``.claude/plan-change-schema-keys.md``, docs/claude/changing-schema-keys.md;
+plan-duckdb-owned-state.md D12, WP A8).
 
-Schema keys are the ``_schema`` columns, fixed when a database is created. They
-can still change while the dataset holds no data (``scidb.store.emptiness``,
-the one owner of "empty"), which is the case when the first load collides
-because the keys were chosen too coarse.
+Schema keys are the ``_schema`` columns, fixed when a database is created. A
+change is allowed only when it **removes nothing** (the database is
+append-only, D1):
+
+* adding a key (existing rows read NULL = "does not name it");
+* renaming a key that no row names (rule rows follow the rename);
+* deleting a key whose column is NULL in every schema-keyed table;
+* moving / re-parenting any key (the order and the tree are data).
+
+While the history tables (``_schema``, ``_run_outcome``) are empty the keyed
+tables are rebuilt for the new keys instead (:func:`_rebuild`). Anything else
+is refused with :data:`EXPORT_IMPORT`: export the project and import it into a
+new one with the new keys (``scidb.project.bundle.import_project`` takes
+``schema_keys`` and ``key_map``).
 
 Owners here: :func:`validate_schema_keys` (a valid key list),
 :func:`propose_schema_keys` (the default proposal) and
-:func:`change_schema_keys` (the change). Which tables are rebuilt comes from
+:func:`change_schema_keys` (the change). Which tables are keyed comes from
 ``scidb.store.tables.schema_keyed_tables``.
 """
 
@@ -22,7 +33,7 @@ from scidb.model.log import Log
 from scifor.schema import SchemaTree, as_tree
 from scidb.store import tables as table_registry
 from scidb.store import key_orders, schema_tree_store
-from scidb.store.emptiness import is_empty
+from sciduckdb.append_log import SEQUENCE as APPEND_SEQ
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,6 +45,14 @@ RESERVED_KEYS = ("schema_id", "schema_level")
 
 class SchemaKeysChangeRefused(ValueError):
     """A change that must not run, with the reason (shown as one line)."""
+
+
+#: The way out when a change would remove something (D12). The GUI's refusal
+#: can offer it: ``import_project(..., schema_keys=, key_map=)``.
+EXPORT_IMPORT = (
+    "This project already has history under its current keys. Export it and "
+    "import it into a new project with the new keys."
+)
 
 
 @dataclass
@@ -50,8 +69,11 @@ class SchemaKeysChange:
     #: The key ORDER changed in a dataset that holds data: the keyed tables
     #: were rebuilt in the new column order.
     reordered: bool = False
-    #: History rows removed with a deleted key, ``{table: rows}``.
-    leftovers_removed: dict[str, int] = field(default_factory=dict)
+    #: The keyed tables were rebuilt for the new keys (history was empty).
+    rebuilt: bool = False
+    #: ``{rule table: the old table it was copied from}`` (a rebuild never
+    #: drops a table that holds rows; the old one is kept under this name).
+    kept_as: dict[str, str] = field(default_factory=dict)
     #: Things the user may still have to update by hand (references to a
     #: deleted key, kept as written; ``scidb.project.key_rename``).
     leftovers: list[str] = field(default_factory=list)
@@ -109,6 +131,10 @@ def _qi(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _ql(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
 def _plan_columns(old_keys, new_keys, renames) -> "tuple[list[tuple[str | None, str]], list[str]]":
     """``([(source old key or None, new key)], deleted old keys)``."""
     source_of = {new: old for old, new in renames.items()}
@@ -133,21 +159,25 @@ def change_schema_keys(
     root: "Path | str | None" = None,
     providers: Sequence = (),
 ) -> SchemaKeysChange:
-    """Give the (empty) dataset *new_keys*, in one transaction.
+    """Give the dataset *new_keys*, in one transaction, if that removes
+    nothing (D12; module docstring).
 
     *new_keys* is a plain list (one branch), one list per branch, or a
     ``SchemaTree``; the stored parents (``_schema_key_parent``) are rewritten
     with the keys.
 
     *renames* is ``{old key: new key}`` for existing keys the user renamed.
-    Refuses (:class:`SchemaKeysChangeRefused`) when the dataset holds data,
-    when the keys are invalid, or when an exclusion / expectation mark has a
-    value under a key that would be deleted (it would be dropped silently).
+    Refuses (:class:`SchemaKeysChangeRefused`) when the keys are invalid, and
+    with :data:`EXPORT_IMPORT` when a renamed key is named by a record, a run
+    or a history row, or a deleted key's column holds a value in any keyed
+    table (rule rows included): the change would remove something.
 
-    History tables (``_schema``, ``_run_outcome``) are emptied and rebuilt;
-    intent tables (exclusions, expectation marks) are copied into the new
-    shape (a new key reads NULL = every value); key types and expectations
-    follow a rename by appended rows. Every variable view is re-created.
+    While ``_schema`` and ``_run_outcome`` are empty the keyed tables are
+    rebuilt (:func:`_rebuild`); otherwise columns are added, renamed or
+    dropped (only all-NULL ones) in place (:func:`_change_in_place`). Rule
+    tables (exclusions, expectation marks) keep their rows either way (a new
+    key reads NULL = every value); key types and expectations follow a rename
+    by appended rows. Every variable view is re-created.
 
     Then every reference OUTSIDE the key tables follows a rename
     (``scidb.project.key_rename``): the project config and entities file at
@@ -185,100 +215,147 @@ def change_schema_keys(
     Log.info(
         f"[schema_keys_change] {old_keys} -> {new_keys}"
         + (f", renames {renames}" if renames else "")
+        + (f", deleted {deleted}" if deleted else "")
         + (f", reason: {reason}" if reason else "")
     )
 
-    if not is_empty(db):
-        # Data exists: only UNUSED keys may change, and new keys may be added.
-        # (An empty dataset takes the rebuild below, where every key is unused.)
+    history = _history_rows(duck)
+    if any(history.values()):
+        # History exists: change columns in place, refusing whatever would
+        # remove something. (Empty history takes the rebuild below.)
+        Log.info(f"[schema_keys_change] in place: history {_counts_text(history)}")
         with duck.transaction("change_schema_keys"):
             _change_in_place(db, new_tree, renames, deleted, result, reason)
         return _finish(db, result, started, root, providers)
 
     with duck.transaction("change_schema_keys"):
         # Re-checked inside the transaction: the popup's answer can be stale.
-        if not is_empty(db):
-            msg = (
-                "This dataset gained data while the change was being prepared, so "
-                "nothing was changed. Try again: keys that no record names can still change."
+        history = _history_rows(duck)
+        if any(history.values()):
+            raise _refuse(
+                "This dataset gained history while the change was being prepared "
+                f"({_counts_text(history)}), so nothing was changed. Try again."
             )
-            Log.warn(f"[schema_keys_change] refused: {msg}")
-            raise SchemaKeysChangeRefused(msg)
-
-        intent = [d for d in table_registry.schema_keyed_tables() if d.bundle == table_registry.BUNDLE_INTENT]
-        history = [d for d in table_registry.schema_keyed_tables() if d.bundle != table_registry.BUNDLE_INTENT]
-
-        # Refuse before changing anything: intent rows under a deleted key.
-        _refuse_intent_rows_under(duck, deleted)
-
-        # Views reference _schema's columns: drop, rebuild after.
-        from scidb.store.db_save import variable_view_sql
-
-        views = []
-        if duck.table_exists("_registered_types"):
-            views = [
-                (t, tbl)
-                for t, tbl in duck.fetchall("SELECT type_name, table_name FROM _registered_types")
-            ]
-        for view, _ in views:
-            duck.execute(f"DROP VIEW IF EXISTS {_qi(view)}")
-
-        # Intent tables: read, drop, recreate, refill.
-        for decl in intent:
-            if not duck.table_exists(decl.name):
-                continue
-            t0 = time.perf_counter()
-            cols, rows = duck.fetch_table(f"SELECT * FROM {_qi(decl.name)}")
-            duck.execute(f"DROP TABLE {_qi(decl.name)}")
-            for statement in decl.sql(new_keys):
-                duck.execute(statement)
-            new_cols = [new for _, new in mapping] + [c for c in cols if c not in old_keys]
-            idx = {c: i for i, c in enumerate(cols)}
-            out_rows = []
-            for row in rows:
-                out = []
-                for old, _new in mapping:
-                    out.append(row[idx[old]] if old is not None else None)
-                out += [row[idx[c]] for c in cols if c not in old_keys]
-                out_rows.append(out)
-            if out_rows:
-                duck.bulk_insert(decl.name, new_cols, out_rows)
-            result.rows_carried[decl.name] = len(out_rows)
-            Log.info(
-                f"[schema_keys_change] {decl.name}: {len(out_rows)} row(s) carried "
-                f"({(time.perf_counter() - t0) * 1000:.0f} ms)"
-            )
-
-        # History tables: empty, then rebuilt for the new keys.
-        for decl in history:
-            if not duck.table_exists(decl.name):
-                continue
-            t0 = time.perf_counter()
-            if decl.name == "_schema" and duck.table_exists("_record"):
-                n = duck.fetchall(
-                    "SELECT COUNT(*) FROM _record WHERE schema_id IS NOT NULL"
-                )[0][0]
-                duck.execute("UPDATE _record SET schema_id = NULL WHERE schema_id IS NOT NULL")
-                Log.info(f"[schema_keys_change] _record: {n} history row(s) lost their location id")
-            duck.execute(f"DROP TABLE {_qi(decl.name)}")
-            for statement in decl.sql(new_keys):
-                duck.execute(statement)
-            Log.info(
-                f"[schema_keys_change] {decl.name}: emptied and rebuilt "
-                f"({(time.perf_counter() - t0) * 1000:.0f} ms)"
-            )
-
-        for view, table in views:
-            if duck.table_exists(table):
-                duck.execute(variable_view_sql(view, table, new_keys))
-
-        schema_tree_store.write_tree(duck, new_tree)
-        key_orders.rename_keys(duck, renames)
-        key_orders.write_default(duck, new_keys)
-
-        _carry_declarations(duck, renames, deleted, reason or "change_schema_keys")
+        _rebuild(db, new_tree, list(new_keys), mapping, renames, deleted, result, reason)
 
     return _finish(db, result, started, root, providers)
+
+
+def _history_rows(duck) -> dict[str, int]:
+    """``{history table: rows}`` for the keyed tables that are not rules
+    (``_schema``, ``_run_outcome``). A missing table counts as empty."""
+    out = {}
+    for decl in table_registry.schema_keyed_tables():
+        if decl.bundle == table_registry.BUNDLE_INTENT or not duck.table_exists(decl.name):
+            continue
+        out[decl.name] = int(duck.fetchone(f"SELECT COUNT(*) FROM {_qi(decl.name)}")[0])
+    return out
+
+
+def _counts_text(counts: dict[str, int]) -> str:
+    return ", ".join(f"{table}: {n} row(s)" for table, n in counts.items() if n)
+
+
+def _ddl(duck, sql: str) -> None:
+    """Run one allowed DDL statement, logged (each allowed change logs its DDL)."""
+    Log.info(f"[schema_keys_change] DDL: {' '.join(sql.split())}")
+    duck.execute(sql)
+
+
+def _rebuild(db, new_tree: SchemaTree, new_keys: list, mapping, renames: dict, deleted: list,
+             result: SchemaKeysChange, reason: str) -> None:
+    """Rebuild every keyed table for *new_keys*, in the caller's transaction.
+    Only while ``_schema`` and ``_run_outcome`` are empty (the caller checked),
+    so dropping them deletes nothing.
+
+    A rule table that holds rows is never dropped: it is renamed aside (kept,
+    ``result.kept_as``), the new-shape table is created under the old name,
+    and the rows are copied into it. An empty rule table is dropped and
+    re-created. ``_record`` is never changed: a record with a location refuses."""
+    from scidb.store.db_save import variable_view_sql
+
+    duck = db._duck
+    if duck.table_exists("_record"):
+        located = int(duck.fetchone("SELECT COUNT(*) FROM _record WHERE schema_id IS NOT NULL")[0])
+        if located:
+            raise _refuse(
+                f"_record has {located} record(s) with a location, but _schema is empty. "
+                + EXPORT_IMPORT
+            )
+    intent = [d for d in table_registry.schema_keyed_tables() if d.bundle == table_registry.BUNDLE_INTENT]
+    history = [d for d in table_registry.schema_keyed_tables() if d.bundle != table_registry.BUNDLE_INTENT]
+    old_keys = [old for old, _ in mapping if old is not None] + list(deleted)
+
+    # Refuse before changing anything: rule rows under a deleted key.
+    _refuse_rows_naming(duck, deleted, [d.name for d in intent], "deleted")
+
+    # Views reference _schema's columns: drop, rebuild after.
+    views = []
+    if duck.table_exists("_registered_types"):
+        views = list(duck.fetchall("SELECT type_name, table_name FROM _registered_types"))
+    for view, _ in views:
+        duck.execute(f"DROP VIEW IF EXISTS {_qi(view)}")
+
+    for decl in intent:
+        if not duck.table_exists(decl.name):
+            continue
+        t0 = time.perf_counter()
+        rows = int(duck.fetchone(f"SELECT COUNT(*) FROM {_qi(decl.name)}")[0])
+        if not rows:
+            _ddl(duck, f"DROP TABLE {_qi(decl.name)}")  # empty: deletes nothing (D11)
+            for statement in decl.sql(new_keys):
+                duck.execute(statement)
+            result.rows_carried[decl.name] = 0
+            Log.info(f"[schema_keys_change] {decl.name}: empty, re-created for {new_keys}")
+            continue
+        cols = [r[0] for r in duck.fetchall(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = ? ORDER BY ordinal_position", [decl.name]
+        )]
+        duck.execute(f"CREATE SEQUENCE IF NOT EXISTS {APPEND_SEQ}")
+        n = int(duck.fetchone(f"SELECT nextval({_ql(APPEND_SEQ)})")[0])
+        kept = f"{decl.name}__before_keys_{n}"
+        _ddl(duck, f"ALTER TABLE {_qi(decl.name)} RENAME TO {_qi(kept)}")
+        for statement in decl.sql(new_keys):
+            _ddl(duck, statement)
+        others = [c for c in cols if c not in old_keys]
+        targets = [new for _, new in mapping] + others
+        sources = [_qi(old) if old is not None else "NULL" for old, _ in mapping]
+        sources += [_qi(c) for c in others]
+        duck.execute(
+            f"INSERT INTO {_qi(decl.name)} ({', '.join(_qi(c) for c in targets)}) "
+            f"SELECT {', '.join(sources)} FROM {_qi(kept)}"
+        )
+        result.rows_carried[decl.name] = rows
+        result.kept_as[decl.name] = kept
+        Log.info(
+            f"[schema_keys_change] {decl.name}: {rows} row(s) copied into the new shape; "
+            f"the old table is kept as {kept} ({(time.perf_counter() - t0) * 1000:.0f} ms)"
+        )
+
+    # History tables: empty (checked by the caller), so dropping deletes nothing.
+    for decl in history:
+        if not duck.table_exists(decl.name):
+            continue
+        t0 = time.perf_counter()
+        _ddl(duck, f"DROP TABLE {_qi(decl.name)}")
+        for statement in decl.sql(new_keys):
+            duck.execute(statement)
+        Log.info(
+            f"[schema_keys_change] {decl.name}: empty, re-created for {new_keys} "
+            f"({(time.perf_counter() - t0) * 1000:.0f} ms)"
+        )
+
+    for view, table in views:
+        if duck.table_exists(table):
+            duck.execute(variable_view_sql(view, table, new_keys))
+
+    schema_tree_store.write_tree(duck, new_tree)
+    key_orders.rename_keys(duck, renames)
+    key_orders.write_default(duck, new_keys)
+    _carry_declarations(duck, renames, deleted, reason or "change_schema_keys")
+    result.added_keys = [new for old, new in mapping if old is None]
+    result.rebuilt = True
 
 
 def _finish(db, result: SchemaKeysChange, started: float, root, providers) -> SchemaKeysChange:
@@ -316,27 +393,29 @@ def _finish(db, result: SchemaKeysChange, started: float, root, providers) -> Sc
     return result
 
 
-def _refuse_intent_rows_under(duck, deleted: list) -> None:
-    """Intent rows (exclusions, expectation marks) with a value under a key
-    that would be deleted would be dropped silently, so refuse."""
-    intent = [
-        d for d in table_registry.schema_keyed_tables() if d.bundle == table_registry.BUNDLE_INTENT
-    ]
-    for decl in intent:
-        if not duck.table_exists(decl.name):
+def _rows_naming(duck, key: str, tables: Sequence[str]) -> dict[str, int]:
+    """``{table: rows with a value under key}``, tables with none left out."""
+    out = {}
+    for table in tables:
+        if not duck.table_exists(table):
             continue
-        for key in deleted:
-            rows = duck.fetchall(
-                f"SELECT COUNT(*) FROM {_qi(decl.name)} WHERE {_qi(key)} IS NOT NULL"
-            )[0][0]
-            if rows:
-                msg = (
-                    f"{decl.name} has {rows} row(s) with a value for "
-                    f"{key!r}, which would be deleted. Keep the key (or "
-                    f"rename it), or remove those rows first."
-                )
-                Log.warn(f"[schema_keys_change] refused: {msg}")
-                raise SchemaKeysChangeRefused(msg)
+        n = int(duck.fetchone(f"SELECT COUNT(*) FROM {_qi(table)} WHERE {_qi(key)} IS NOT NULL")[0])
+        if n:
+            out[table] = n
+    return out
+
+
+def _refuse_rows_naming(duck, keys: Sequence[str], tables: Sequence[str], what: str) -> None:
+    """Refuse (naming the key, the tables and the counts) when a row of
+    *tables* holds a value under one of *keys*, which would be *what*
+    ("deleted": the value would go; "renamed": history names it)."""
+    for key in keys:
+        named = _rows_naming(duck, key, tables)
+        if named:
+            raise _refuse(
+                f"{key!r} can't be {what}: rows name it ({_counts_text(named)}). "
+                + EXPORT_IMPORT
+            )
 
 
 def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None:
@@ -407,25 +486,29 @@ def _carry_declarations(duck, renames: dict, deleted: list, source: str) -> None
 
 
 # ---------------------------------------------------------------------------
-# A dataset that holds data (plan-branched-schema-keys.md, stage extend_tree)
+# A dataset with history (plan-branched-schema-keys.md, stage extend_tree;
+# plan-duckdb-owned-state.md D12)
 # ---------------------------------------------------------------------------
 #
 # A record's key set is the truth; the tree and the key ORDER only pick
 # defaults (docs/claude/branched-schema-keys.md, "Direction"). So in a dataset
-# that holds data:
+# with history:
 #
-# * a key no record or run names can be renamed or deleted;
-# * a USED key keeps its name and is never deleted (records spell it);
+# * a key no record, run or history row names can be renamed;
+# * a key can be deleted only when its column is NULL in every keyed table
+#   (records, runs, history rows and rule rows all keep it): dropping an
+#   all-NULL column removes nothing (D11), and nothing is ever deleted first;
 # * any key, used or not, can be re-parented or moved, and a new key can go
 #   anywhere: nothing a record says changes (2026-12-06; until then used keys
 #   kept their parent and position, because under the old ancestor-padded
 #   key sets a move made records "skip a level").
 #
-# A move writes the default order's rows (``scidb.store.key_orders``) and
-# rewrites no table: column order means nothing since 2026-12-06 (stage D of
-# plan-order-free-keys.md), and locations are looked up by key SET. The one usage check is
-# ``scidb.store.emptiness.key_usage``; an empty dataset is the case where every
-# key is unused, and takes the rebuild in :func:`change_schema_keys`.
+# Anything else is refused with EXPORT_IMPORT. A move writes the default
+# order's rows (``scidb.store.key_orders``) and rewrites no table: column
+# order means nothing since 2026-12-06 (stage D of plan-order-free-keys.md),
+# and locations are looked up by key SET. Records and runs are counted by
+# ``scidb.store.emptiness.key_usage``; empty history takes the rebuild in
+# :func:`change_schema_keys`.
 
 
 def _refuse(msg: str) -> "SchemaKeysChangeRefused":
@@ -434,7 +517,7 @@ def _refuse(msg: str) -> "SchemaKeysChangeRefused":
 
 
 def _plan_in_place(old_tree: SchemaTree, new_tree: SchemaTree, renames: dict, deleted: list, usage: dict):
-    """Validate a change to a dataset that holds data. Returns the added keys.
+    """Validate a change to a dataset with history. Returns the added keys.
     Raises SchemaKeysChangeRefused naming the key and the reason.
 
     Only a used key's NAME is protected (renamed or deleted); its parent and
@@ -448,9 +531,9 @@ def _plan_in_place(old_tree: SchemaTree, new_tree: SchemaTree, renames: dict, de
         if u.used:
             what = "deleted" if key in deleted else "renamed"
             raise _refuse(
-                f"{key!r} is in use ({_used_by(u)}), so it can't be {what}. Records name "
-                "it; it can still be moved or given a new parent, and new keys can be added "
-                "anywhere."
+                f"{key!r} is in use ({_used_by(u)}), so it can't be {what}. It can still be "
+                "moved or given a new parent, and new keys can be added anywhere. "
+                + EXPORT_IMPORT
             )
     return added
 
@@ -465,8 +548,8 @@ def _used_by(u) -> str:
 
 
 def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, result, reason: str) -> None:
-    """Rename, re-parent and delete UNUSED keys and append new ones, in the
-    caller's transaction. Nothing a record says is rewritten."""
+    """Rename keys no row names, delete all-NULL keys, move any key and add
+    new ones, in the caller's transaction. No row is changed or removed."""
     from scidb.store.db_save import variable_view_sql
     from scidb.store.emptiness import key_usage
 
@@ -476,34 +559,16 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
     new_keys = list(new_tree.keys)
     usage = key_usage(db)
     added = _plan_in_place(old_tree, new_tree, renames, deleted, usage)
-    _refuse_intent_rows_under(duck, deleted)
 
     keyed = [d.name for d in table_registry.schema_keyed_tables() if duck.table_exists(d.name)]
-    result.leftovers_removed = {}
-
-    # Leftover history naming a key that is going away goes with it, counted.
-    if deleted:
-        any_named = " OR ".join(f"{_qi(k)} IS NOT NULL" for k in deleted)
-        if duck.table_exists("_run_outcome"):
-            n = duck.fetchone(f"SELECT COUNT(*) FROM _run_outcome WHERE {any_named}")[0]
-            duck.execute(f"DELETE FROM _run_outcome WHERE {any_named}")
-            result.leftovers_removed["_run_outcome"] = int(n)
-        if duck.table_exists("_schema"):
-            referenced = (
-                "schema_id IN (SELECT schema_id FROM _record WHERE schema_id IS NOT NULL)"
-                if duck.table_exists("_record")
-                else "FALSE"
-            )
-            blocked = duck.fetchone(f"SELECT COUNT(*) FROM _schema WHERE ({any_named}) AND {referenced}")[0]
-            if blocked:
-                raise _refuse(
-                    f"{blocked} saved location(s) still name a key that would be deleted "
-                    f"({deleted}). Nothing was changed."
-                )
-            n = duck.fetchone(f"SELECT COUNT(*) FROM _schema WHERE {any_named}")[0]
-            duck.execute(f"DELETE FROM _schema WHERE {any_named}")
-            result.leftovers_removed["_schema"] = int(n)
-        Log.info(f"[schema_keys_change] removed leftover history naming {deleted}: {result.leftovers_removed}")
+    history = [
+        d.name for d in table_registry.schema_keyed_tables()
+        if d.bundle != table_registry.BUNDLE_INTENT and duck.table_exists(d.name)
+    ]
+    # A deleted key's column must be NULL everywhere (rule rows included);
+    # a renamed key must not be named by a history row (rule rows follow it).
+    _refuse_rows_naming(duck, deleted, keyed, "deleted")
+    _refuse_rows_naming(duck, list(renames), history, "renamed")
 
     views = []
     if duck.table_exists("_registered_types"):
@@ -514,11 +579,11 @@ def _change_in_place(db, new_tree: SchemaTree, renames: dict, deleted: list, res
     for table in keyed:
         t0 = time.perf_counter()
         for key in deleted:
-            duck.execute(f"ALTER TABLE {_qi(table)} DROP COLUMN {_qi(key)}")
+            _ddl(duck, f"ALTER TABLE {_qi(table)} DROP COLUMN {_qi(key)}")  # all NULL (checked)
         for old, new in renames.items():
-            duck.execute(f"ALTER TABLE {_qi(table)} RENAME COLUMN {_qi(old)} TO {_qi(new)}")
+            _ddl(duck, f"ALTER TABLE {_qi(table)} RENAME COLUMN {_qi(old)} TO {_qi(new)}")
         for key in added:
-            duck.execute(f"ALTER TABLE {_qi(table)} ADD COLUMN {_qi(key)} VARCHAR")
+            _ddl(duck, f"ALTER TABLE {_qi(table)} ADD COLUMN {_qi(key)} VARCHAR")
         Log.info(
             f"[schema_keys_change] {table}: dropped {deleted}, renamed {renames}, added {added} "
             f"({(time.perf_counter() - t0) * 1000:.0f} ms)"

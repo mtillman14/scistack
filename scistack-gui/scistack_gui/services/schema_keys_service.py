@@ -101,11 +101,12 @@ def schema_key_proposal(db, node_id: "str | None", data_columns: list[str]) -> d
 
 def change_schema_keys(db, keys: list, renames: "dict[str, str] | None" = None) -> dict:
     """Change the keys, then reopen the database so this process uses the new
-    keys. *keys* is a plain list (one branch) or one list per branch. An empty
-    dataset takes any change; one that holds data takes new keys anywhere,
-    moves and re-parents, and renames or deletes of keys no record or run
-    names; scidb (``scidb.store.schema_keys_change``) says which, and a refusal
-    is returned as ``{ok: False, error}`` with the database still open."""
+    keys. *keys* is a plain list (one branch) or one list per branch. A change
+    must remove nothing: new keys anywhere, moves and re-parents, renames of
+    keys no row names, deletes of keys whose columns are empty; scidb
+    (``scidb.store.schema_keys_change``) says which, and a refusal (which
+    points to export / import into a new project) is returned as
+    ``{ok: False, error}`` with the database still open."""
     from scidb.store.schema_keys_change import SchemaKeysChangeRefused, change_schema_keys as change
     from scistack_gui.headless import bundle_providers
     from scistack_gui.project import registry
@@ -155,7 +156,6 @@ def change_schema_keys(db, keys: list, renames: "dict[str, str] | None" = None) 
         "added_keys": change_result.added_keys,
         "references": {k: v for k, v in references.items() if k not in ("dropped", "flagged")},
         "leftovers": leftovers,
-        "leftovers_removed": change_result.leftovers_removed,
     }
 
 

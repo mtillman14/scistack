@@ -2,6 +2,57 @@
 
 GitHub issue #10; plan `.claude/plan-change-schema-keys.md`; built 2026-11-15.
 
+> **Update 2026-12-07 (linear key changes; plan-duckdb-owned-state.md D12,
+> WP A8). This section overrides the older text below where they differ.**
+> The database is append-only, so a key change is allowed only when it
+> **removes nothing**:
+>
+> | Change | Allowed when |
+> |---|---|
+> | add a key (anywhere) | always: existing rows read NULL = "does not name it" |
+> | move / re-parent a key | always: the order and tree are data (`key_orders`, `_schema_key_parent`) |
+> | rename a key | no record or run names it (`emptiness.key_usage`) and no history row (`_schema`, `_run_outcome`) has a value under it. Rule rows (exclusions, marks) follow the rename. |
+> | delete a key | its column is NULL in **every** keyed table, rule tables included; then `ALTER TABLE ... DROP COLUMN` of an all-NULL column (the guard allows it, D11) |
+>
+> Anything else is refused (`SchemaKeysChangeRefused`) with the message
+> `schema_keys_change.EXPORT_IMPORT`: *"This project already has history
+> under its current keys. Export it and import it into a new project with the
+> new keys."* The refusal names the key and `table: N row(s)`. The way out is
+> `export_project` then `import_project(bundle, new_folder, schema_keys=...,
+> key_map={old: new})`; the old history is kept as files beside the new
+> project (it is not loaded live into another schema). Test:
+> `scidb/tests/test_schema_keys_linear.py::test_export_then_import_with_a_key_map_rekeys_the_project`.
+>
+> **Which path.** `change_schema_keys` counts the history tables
+> (`_history_rows`: the keyed tables that are not rules). Any row → in place
+> (`_change_in_place`). None → the rebuild (`_rebuild`, re-checked inside the
+> transaction). "Is the dataset empty" (`emptiness.is_empty`) no longer
+> decides the path.
+>
+> **The rebuild** never removes a row:
+> - `_schema` / `_run_outcome` are empty, so `DROP TABLE` + re-create deletes nothing;
+> - a rule table that holds rows is **renamed aside** to
+>   `<table>__before_keys_<n>` (`n` from `_append_seq`), the new-shape table
+>   is created under the old name, and the rows are copied in
+>   (`SchemaKeysChange.kept_as`, `rows_carried`). An empty rule table is
+>   dropped and re-created. The kept table is read by nobody; it is history;
+> - `_record` is never changed (the old `UPDATE _record SET schema_id = NULL`
+>   is gone); a record with a location while `_schema` is empty refuses.
+>
+> **Removed:** the in-place delete used to `DELETE` leftover `_run_outcome`
+> rows and unreferenced `_schema` rows naming the deleted key
+> (`SchemaKeysChange.leftovers_removed`, also in the GUI response). Now those
+> rows refuse the delete. The "empty → any change" rule of the original
+> design is gone: after a failed first load, `_run_outcome` holds rows, so
+> renaming a key those rows name is refused; adding keys (the common fix for
+> a too-coarse key list) still works in place.
+>
+> Logging: INFO `[schema_keys_change] DDL: <statement>` for every allowed
+> DDL; INFO `in place: history _schema: N row(s), ...`; INFO per rule table
+> `N row(s) copied into the new shape; the old table is kept as ...`; WARN
+> `refused: '<key>' can't be deleted|renamed: rows name it (<table>: N
+> row(s)). This project already has history...`.
+
 > **Update 2026-11-15 (branched schema keys).** "Empty" is now the special case
 > "every key is unused". A dataset that holds data can still ADD keys
 > (`extend_schema_keys`) and change keys no record or run names; used keys stay
@@ -55,15 +106,15 @@ That is why "empty" is not a dry run of `clear_plan`: its table counts include
 
 ## What a change does
 
-One transaction. Refuses (`SchemaKeysChangeRefused`) when the dataset holds
-data (re-checked inside the transaction: the popup's answer can be stale),
-when the keys are invalid, or when an exclusion / expectation mark has a value
-under a key that would be deleted (it would be dropped silently).
+One transaction. Refuses (`SchemaKeysChangeRefused`) when the keys are
+invalid, or when the change would remove something (see the 2026-12-07
+update at the top; the empty-history check is re-done inside the
+transaction: the popup's answer can be stale).
 
 | Table kind | On a change |
 |---|---|
-| history (`_schema`, `_run_outcome`) | emptied, dropped, re-created for the new keys. Remaining `_record.schema_id` values are set NULL (the ids no longer exist). The id sequence is kept, so ids are never reused. |
-| intent (`__scidb_schema_overrides`, `_expectation_mark`) | rows copied into the new shape. A kept key keeps its column, a renamed key moves, a new key is NULL (= every value). |
+| history (`_schema`, `_run_outcome`) | rebuild: only when already empty, then dropped and re-created for the new keys. `_record` is never changed (2026-12-07). The id sequence is kept, so ids are never reused. In place: columns added / renamed / dropped (all-NULL only). |
+| intent (`__scidb_schema_overrides`, `_expectation_mark`) | rebuild: a non-empty table is renamed aside (kept) and its rows copied into a new-shape table. A kept key keeps its column, a renamed key moves, a new key is NULL (= every value). In place: same ALTERs as history. |
 | `_schema_key_type`, `_schema_key_expectation` | append-only and keyed by name: a renamed key's newest row is appended under the new name, and the old name gets a NULL row. A deleted key gets a NULL row. |
 | variable views | dropped first (they reference `_schema`'s columns), re-created after. |
 
