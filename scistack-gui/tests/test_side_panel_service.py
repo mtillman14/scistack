@@ -14,8 +14,11 @@ def test_list_runs_has_the_fixture_run(client):
     (run,) = [x for x in runs if x["function_name"] == "bandpass_filter"]
     assert run["verdict"] == "ok"
     assert run["status_line"] == "4 combinations: 4 computed."
-    # low_hz has no default in bandpass_filter's signature, so it shows.
-    assert run["non_default"] == ["low_hz=20"]
+    # The fixture names subject=[1, 2] and session=["pre", "post"] explicitly
+    # (scidb's rule shows a key restricted to listed values; [] would be
+    # "every value"), and low_hz has no default in bandpass_filter's
+    # signature, so it shows too.
+    assert run["non_default"] == ["subject=[1, 2]", "session=[pre, post]", "low_hz=20"]
     assert run["started_at"]
 
 

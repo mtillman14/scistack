@@ -128,7 +128,11 @@ class ComboChanges:
         }
 
 
-def _local_start(summary: "RunSummary"):
+def run_local_start(summary: "RunSummary"):
+    """The run's start on the local clock that ``_record_save.timestamp`` uses
+    (naive local datetime), or ``None``. The one conversion of a run's
+    ``started_at`` (naive UTC) into save-timestamp time; ``run_report`` uses
+    it to tell what a run saved from what it only skipped."""
     start = summary.started_at
     if start is None or not hasattr(start, "replace"):
         return None
@@ -136,7 +140,7 @@ def _local_start(summary: "RunSummary"):
 
 
 def _local_end(summary: "RunSummary") -> str | None:
-    local = _local_start(summary)
+    local = run_local_start(summary)
     if local is None:
         return None
     return (local + timedelta(milliseconds=summary.duration_ms or 0) + _SLACK).isoformat()
@@ -179,7 +183,7 @@ def combo_changes(
     # The previous run's view never reaches into this run: its end (with the
     # slack) is cut at this run's start, so back-to-back runs (a test, a
     # quick re-run) cannot count this run's first saves as "before".
-    start_now = _local_start(summary)
+    start_now = run_local_start(summary)
     if end_prev is not None and start_now is not None:
         end_prev = min(end_prev, start_now.isoformat())
     for variable in summary.output_types:

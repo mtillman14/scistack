@@ -34,7 +34,9 @@ Limits, stated in the report's ``notes`` where they apply:
 * A combination that was already up to date is counted, not listed: the run
   did not touch it, and its outputs belong to the earlier run that computed
   them.
-* A run that saved nothing has no ``_run`` row, so no inputs or outputs.
+* A run that saved nothing lists no inputs or outputs. When it skipped
+  combinations it still has a ``_run`` row (the skip refresh records the run
+  on their existing outputs), so its header (time, origin, step) is shown.
 """
 
 from __future__ import annotations
@@ -109,7 +111,8 @@ class Attention:
 class RunReport:
     summary: RunSummary
     #: The ``_run`` row: ``timestamp``, ``origin``, ``step``, ``where``; or
-    #: ``None`` values when the run saved nothing.
+    #: ``None`` values when the run has no ``_run`` row (it saved nothing and
+    #: skipped nothing).
     run: dict
     #: ``function_versions`` ([{hash, invocations, source}]), ``run_options``
     #: ([label]), ``constants`` ({param: [value text]}), ``path_inputs``,
@@ -246,7 +249,6 @@ def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
         for inv, fn_hash, dist, at, fc, av, lvl in inv_rows
     }
     inv_ids = list(invocations)
-    edges = provenance_query.invocation_edges_batch(duck, inv_ids)
 
     # An invocation's output slots append across runs, so "what this run
     # wrote" is, per slot location and type, the record with the newest save
@@ -268,6 +270,31 @@ def _run_graph(db: "DatabaseManager", summary: RunSummary) -> _RunGraph:
         slot = (inv, out_type, schema_id)
         if slot not in newest or last_save > newest[slot][1]:
             newest[slot] = (rid, last_save, int(n_saves), schema_id)
+
+    # A skipped (already up to date) combination is on `_run_invocation` too:
+    # the skip refresh records the run on its EXISTING outputs
+    # (`foreach_save.record_skipped_only`) so step name and declared names do
+    # not lag. Its newest save predates this run's start; the run did not
+    # write it, so it is counted (summary.up_to_date), not listed.
+    from scidb.provenance.combo_changes import run_local_start
+
+    start = run_local_start(summary)
+    if start is not None:
+        start_text = start.isoformat()
+        written = {slot: v for slot, v in newest.items() if str(v[1]) >= start_text}
+        computed_invs = {slot[0] for slot in written}
+        skipped = [inv for inv in inv_ids if inv not in computed_invs]
+        if skipped:
+            Log.debug(
+                f"[run_report] run={summary.run_id}: {len(skipped)} of {len(inv_ids)} "
+                f"invocation(s) only skipped (newest output save before the run "
+                f"started at {start_text}); counted, not listed"
+            )
+        newest = written
+        inv_ids = [inv for inv in inv_ids if inv in computed_invs]
+        invocations = {inv: invocations[inv] for inv in inv_ids}
+    edges = provenance_query.invocation_edges_batch(duck, inv_ids)
+
     outputs: dict[str, list[tuple[str, str]]] = {}
     save_counts: dict[str, int] = {}
     schema_of: dict[str, Any] = {}
@@ -358,7 +385,7 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
     t_cards = time.perf_counter()
 
     notes: list[str] = []
-    if graph.run_row["timestamp"] is None:
+    if not graph.invocation_ids:
         notes.append(
             "This run saved nothing, so it has no inputs or outputs to describe."
         )

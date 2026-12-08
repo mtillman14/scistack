@@ -154,11 +154,32 @@ class TestSummaryPart:
         for_each(rep_two, {"signal": RepRaw}, [RepOut, RepPeak], skip_computed=True, **_grid())
         report = run_report(db, _latest(db, rep_two))
         assert report.summary.up_to_date == 3
-        assert report.run["timestamp"] is None
+        # The skip refresh gives the run a `_run` row (its header is real), but
+        # the skipped combinations' outputs belong to the first run: counted,
+        # not listed, and none of them is "new" to this run.
+        assert report.run["timestamp"] is not None
+        assert report.run["origin"] == "script"
         assert report.inputs == []
         assert [c["records"] for c in report.outputs] == [0, 0]
         assert any("already up to date" in n for n in report.notes)
         assert any("saved nothing" in n for n in report.notes)
+
+    def test_a_partly_skipped_run_lists_only_what_it_computed(self, db):
+        # Regression: the skip refresh puts the skipped invocations on the
+        # run's `_run_invocation`; the report must still list only the one
+        # combination this run computed, not the 3 an earlier run saved.
+        for_each(rep_two, {"signal": RepRaw}, [RepOut, RepPeak], **_grid())
+        RepRaw.save(np.array([8.0, 9.0]), subject="S02", trial="2")
+        for_each(rep_two, {"signal": RepRaw}, [RepOut, RepPeak], **_grid())
+        run_id = _latest(db, rep_two)
+        report = run_report(db, run_id)
+        assert (report.summary.computed, report.summary.up_to_date) == (1, 3)
+        assert [(c["records"], c["new_records"]) for c in report.outputs] == [(1, 1), (1, 1)]
+        (signal,) = report.inputs
+        assert signal["records"] == 1
+        assert not any("saved nothing" in n for n in report.notes)
+        data = run_report_data(db, run_id)
+        assert data.status_counts.get(COMPUTED) == 1
 
     def test_exclusions_in_force_at_run_time_only(self, db):
         exclude_schema("pilot", subject="S02")

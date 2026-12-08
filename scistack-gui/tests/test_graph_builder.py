@@ -2618,7 +2618,7 @@ class TestMatlabParamNameHandles:
         monkeypatch.setattr(status_mod, "step_status", fake_step_status)
         monkeypatch.setattr(graph_service, "fn_registry_for", lambda names: {})
         monkeypatch.setattr(step_status_service, "_attach_outdated_variants",
-                            lambda db, nodes, reg: None)
+                            lambda db, nodes, reg, variant_cards: None)
         step_status_service.attach_step_verdicts(None, self._make_nodes())
         assert seen["outputs"] == ["Result"]
 

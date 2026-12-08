@@ -39,7 +39,9 @@ _BOOLEAN_OPTIONS = {"dry_run", "save", "distribute", "as_table", "skip_computed"
 #: default scidb settles: read through scidb's own resolver, never restated.
 def _resolved_default(option: str, default):
     if option == "skip_computed":
-        from scidb.run.foreach_call import resolve_skip_computed
+        # Through scidb.run.external_loop (a supported module, test_scidb_boundary):
+        # it re-exports scidb's one resolver, as the MATLAB bridge reads it.
+        from scidb.run.external_loop import resolve_skip_computed
 
         return resolve_skip_computed(default)
     return default

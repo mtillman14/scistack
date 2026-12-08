@@ -123,6 +123,18 @@ class TestStoredWithTheRun:
         )
         assert _latest(db) == ["on_error=stop", "factor=5.0"]
 
+    @pytest.mark.parametrize("skip_computed", [True, False])
+    def test_restricted_keys_are_stored_whatever_skip_computed(self, db, skip_computed):
+        # Regression: the dataset keys were read off a database resolved only
+        # for skip_computed=True, so a forced re-run lost `subject=[...]`.
+        for_each(
+            nd_scale, {"signal": NdRaw}, [NdOut],
+            subject=["S01"], trial=[], skip_computed=skip_computed,
+        )
+        stored = _latest(db)
+        assert "subject=[S01]" in stored
+        assert ("skip_computed=false" in stored) is (not skip_computed)
+
     def test_partial_level_is_stored(self, db):
         for_each(nd_scale, {"signal": NdRaw}, [NdOut], schema_keys=["subject"])
         assert "level=subject" in _latest(db)

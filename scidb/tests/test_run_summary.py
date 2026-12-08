@@ -93,8 +93,10 @@ class TestRecorded:
         assert newest.saved_records == 0
         assert newest.settings["skip_computed"] is True
         assert newest.verdict == "ok"
-        # No second `_run` row: nothing reached the graph.
-        assert db._duck.fetchone("SELECT COUNT(*) FROM _run")[0] == 1
+        # A second `_run` row all the same: the skip refresh records the run on
+        # the existing outputs (step, declared names stay current), writing no
+        # data (test_skip_refreshes_run_details.py).
+        assert db._duck.fetchone("SELECT COUNT(*) FROM _run")[0] == 2
         assert "3 already up to date" in newest.status_line()
 
     def test_failures_are_counted_and_name_their_run(self, db):

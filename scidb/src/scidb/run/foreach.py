@@ -783,7 +783,11 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
             fn=call.fn,
             constants={k: v for k, v in call.inputs.items() if is_constant_input(v)},
             iterated=call.selection.metadata_iterables,
-            dataset_keys=list(getattr(active_db, "dataset_schema_keys", None) or []),
+            # Through the keys' one owner (falls back to the configured
+            # database): `active_db` is resolved only for skip_computed or a
+            # schema filter, so reading it left `level=`/`key=[...]` off every
+            # skip_computed=False run (found 2026-12-08 when the default flipped).
+            dataset_keys=dataset_schema_keys_of(active_db),
         )
     except Exception as exc:  # a run card is never worth failing a run over
         Log.debug(f"[run_summary] non_default for {fn_name} not computed: {exc}")
