@@ -5,8 +5,15 @@ All three live in the project's ONE .duckdb file (plan
 ``.claude/plan-canvas-as-document.md`` Stage 0a, 2026-10-21):
 
     _pipeline_node_positions    (pipeline_id, node_id, x, y)
-    _pipeline_palette_parameters (name, seq)    -- palette order = seq
+    _pipeline_palette_parameters (name, added_seq) -- palette order = added_seq
     _pipeline_notes             (note_key, text)
+
+All three are append-only (``.claude/plan-duckdb-owned-state.md`` D1, WP A4):
+each is a ``<name>__log`` table plus a view ``<name>`` of the current rows
+(``sciduckdb.append_log``). Readers select from the view; every write here
+is ``append_log.append`` (a changed row) or ``append_log.remove`` (a
+tombstone). Nothing is updated or deleted, so a moved, renamed or removed
+item's earlier rows stay in the log.
 
 They used to be a ``<name>.layout.json`` sidecar. That file is no longer read
 or written; positions in an old one are lost once (clean break, user
@@ -26,6 +33,7 @@ from contextlib import contextmanager
 
 from scidb.store import tables
 from scidb.store.tables import TableDecl
+from sciduckdb import append_log
 
 from scistack_gui.stores import pipeline_store
 from scistack_gui.stores import library_lock as _library_lock
@@ -38,7 +46,8 @@ POSITIONS_TABLE = "_pipeline_node_positions"
 PALETTE_TABLE = "_pipeline_palette_parameters"
 NOTES_TABLE = "_pipeline_notes"
 
-#: Every table this module creates, for undo (`scistack_gui.stores.history`).
+#: Every table this module creates, for undo (`scistack_gui.stores.history`),
+#: by its logical (view) name; WP A10 reads their logs.
 UNDOABLE_TABLES: tuple[str, ...] = (POSITIONS_TABLE, PALETTE_TABLE, NOTES_TABLE)
 
 #: How each table travels on export (see ``pipeline_store.PORTABILITY``).
@@ -92,51 +101,40 @@ def _layout_write(operation: str):
 
 # The tables this module owns, declared through scidb (scidb.store.tables owns
 # every table of a project database; this module creates them on first use).
-tables.declare(
-    TableDecl(
-        "_pipeline_node_positions",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_node_positions (
-                pipeline_id VARCHAR NOT NULL,
-                node_id     VARCHAR NOT NULL,
-                x           DOUBLE NOT NULL,
-                y           DOUBLE NOT NULL,
-                PRIMARY KEY (pipeline_id, node_id)
-            )
-            """,
-        ),
+# Append-only logs (plan D1): the key columns are the old primary keys. A
+# value column is nullable because a tombstone row writes only the keys.
+POSITIONS = tables.declare(
+    TableDecl.log_table(
+        POSITIONS_TABLE,
         owner="scistack_gui",
+        columns={
+            "pipeline_id": "VARCHAR NOT NULL",
+            "node_id": "VARCHAR NOT NULL",
+            "x": "DOUBLE",
+            "y": "DOUBLE",
+        },
+        keys=("pipeline_id", "node_id"),
     )
-)
-tables.declare(
-    TableDecl(
-        "_pipeline_palette_parameters",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_palette_parameters (
-                name VARCHAR PRIMARY KEY,
-                seq  INTEGER NOT NULL
-            )
-            """,
-        ),
+).log
+# ``added_seq`` (was ``seq``, which is now every log's bookkeeping column) is
+# drawn from the one shared ``_append_seq`` when a name joins the palette: the
+# palette's order. It replaced ``COALESCE(MAX(seq), 0) + 1`` (plan §3.1).
+PALETTE = tables.declare(
+    TableDecl.log_table(
+        PALETTE_TABLE,
         owner="scistack_gui",
+        columns={"name": "VARCHAR NOT NULL", "added_seq": "BIGINT"},
+        keys=("name",),
     )
-)
-tables.declare(
-    TableDecl(
-        "_pipeline_notes",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_notes (
-                note_key VARCHAR PRIMARY KEY,
-                text     VARCHAR NOT NULL
-            )
-            """,
-        ),
+).log
+NOTES = tables.declare(
+    TableDecl.log_table(
+        NOTES_TABLE,
         owner="scistack_gui",
+        columns={"note_key": "VARCHAR NOT NULL", "text": "VARCHAR"},
+        keys=("note_key",),
     )
-)
+).log
 
 
 def ensure_tables(db) -> None:
@@ -160,19 +158,31 @@ def _duck():
 # ---------------------------------------------------------------------------
 
 
-def _upsert_position(duck, pipeline_id: str, node_id: str, x: float, y: float) -> None:
-    duck.execute(
-        f"INSERT INTO {POSITIONS_TABLE} (pipeline_id, node_id, x, y) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT (pipeline_id, node_id) DO UPDATE SET x = excluded.x, y = excluded.y",
-        [pipeline_id, node_id, float(x), float(y)],
+def _upsert_position(duck, pipeline_id: str, node_id: str, x: float, y: float) -> int:
+    """Set one position: append a row unless it is already the current one.
+    Returns rows appended (0 or 1); ``append_log`` logs it at DEBUG."""
+    return append_log.append(
+        duck,
+        POSITIONS,
+        [{"pipeline_id": pipeline_id, "node_id": node_id, "x": float(x), "y": float(y)}],
     )
 
 
-def _delete_position(duck, pipeline_id: str, node_id: str) -> None:
-    duck.execute(
-        f"DELETE FROM {POSITIONS_TABLE} WHERE pipeline_id = ? AND node_id = ?",
-        [pipeline_id, node_id],
-    )
+def _delete_position(duck, pipeline_id: str, node_id: str) -> int:
+    """Remove one position: append a tombstone. Returns tombstones appended."""
+    return append_log.remove(duck, POSITIONS, [{"pipeline_id": pipeline_id, "node_id": node_id}])
+
+
+def _remove_positions_where(duck, where: str, params: list) -> int:
+    """Tombstone every current position matching *where* (over the view), in
+    one statement. Returns how many were removed."""
+    keys = [
+        {"pipeline_id": pid, "node_id": nid}
+        for pid, nid in duck.fetchall(
+            f"SELECT pipeline_id, node_id FROM {POSITIONS_TABLE} WHERE {where}", params
+        )
+    ]
+    return append_log.remove(duck, POSITIONS, keys) if keys else 0
 
 
 def _positions_by_scope(duck) -> dict:
@@ -202,14 +212,15 @@ def read_positions_by_scope() -> dict:
 
 def drop_scope_positions(pipeline_id: str) -> None:
     """Remove a deleted scope's positions (scope teardown)."""
-    _duck().execute(f"DELETE FROM {POSITIONS_TABLE} WHERE pipeline_id = ?", [pipeline_id])
-    logger.info("[layout] drop_scope_positions: scope %r", pipeline_id)
+    removed = _remove_positions_where(_duck(), "pipeline_id = ?", [pipeline_id])
+    logger.info("[layout] drop_scope_positions: scope %r, %d position(s)", pipeline_id, removed)
 
 
 def drop_node_positions(node_id: str) -> None:
     """Remove one node's position from every scope (position only — no
     manual-node/hide side effects, unlike delete_node)."""
-    _duck().execute(f"DELETE FROM {POSITIONS_TABLE} WHERE node_id = ?", [node_id])
+    removed = _remove_positions_where(_duck(), "node_id = ?", [node_id])
+    logger.debug("[layout] drop_node_positions: %r, %d position(s)", node_id, removed)
 
 
 def move_node_position(
@@ -239,18 +250,20 @@ def move_node_position(
     """
     with _layout_write("move_node_position"):
         duck = _duck()
-        row = duck.fetchone(
-            f"SELECT pipeline_id, x, y FROM {POSITIONS_TABLE} WHERE node_id = ? "
-            "ORDER BY pipeline_id LIMIT 1",
-            [node_id],
-        )
-        if row is not None:
-            _delete_position(duck, row[0], node_id)
-            pos = {"x": float(row[1]), "y": float(row[2])}
-        else:
-            pos = {"x": default_x, "y": default_y}
-        node_id = new_node_id or node_id
-        _upsert_position(duck, new_pipeline_id, node_id, pos["x"], pos["y"])
+        # A move is a remove plus an append, in one transaction (plan §3.1).
+        with duck.transaction("move_node_position"):
+            row = duck.fetchone(
+                f"SELECT pipeline_id, x, y FROM {POSITIONS_TABLE} WHERE node_id = ? "
+                "ORDER BY pipeline_id LIMIT 1",
+                [node_id],
+            )
+            if row is not None:
+                _delete_position(duck, row[0], node_id)
+                pos = {"x": float(row[1]), "y": float(row[2])}
+            else:
+                pos = {"x": default_x, "y": default_y}
+            node_id = new_node_id or node_id
+            _upsert_position(duck, new_pipeline_id, node_id, pos["x"], pos["y"])
     logger.info(
         "[layout] move_node_position: %r -> scope %r (%.1f, %.1f)",
         node_id, new_pipeline_id, pos["x"], pos["y"],
@@ -403,7 +416,9 @@ def delete_node(node_id: str) -> None:
 
 def read_constants() -> list[str]:
     """Palette Parameter names, in the order they were added."""
-    return [n for (n,) in _duck().fetchall(f"SELECT name FROM {PALETTE_TABLE} ORDER BY seq")]
+    return [
+        n for (n,) in _duck().fetchall(f"SELECT name FROM {PALETTE_TABLE} ORDER BY added_seq")
+    ]
 
 
 def read_all_constant_names() -> list[str]:
@@ -433,19 +448,23 @@ def read_all_constant_names() -> list[str]:
 
 
 def write_constant(name: str) -> None:
-    duck = _duck()
-    duck.execute(
-        f"INSERT INTO {PALETTE_TABLE} (name, seq) "
-        f"SELECT ?, COALESCE(MAX(seq), 0) + 1 FROM {PALETTE_TABLE} "
-        "ON CONFLICT (name) DO NOTHING",
-        [name],
-    )
+    """Add *name* to the end of the palette; a name already there keeps its
+    place. Its order is a fresh ``_append_seq`` value (one shared counter, no
+    ``MAX + 1``), so a name removed and added again goes to the end."""
+    with _layout_write("write_constant"):
+        duck = _duck()
+        if duck.fetchone(f"SELECT 1 FROM {PALETTE_TABLE} WHERE name = ?", [name]):
+            logger.debug("[layout] write_constant %r: already in the palette", name)
+            return
+        (order,) = duck.fetchone(f"SELECT nextval('{append_log.SEQUENCE}')")
+        append_log.append(duck, PALETTE, [{"name": name, "added_seq": int(order)}])
 
 
 def delete_parameter_from_palette(name: str) -> None:
     """Remove a name from the palette list. Distinct from
     layout_service.delete_parameter, which hides the NODE."""
-    _duck().execute(f"DELETE FROM {PALETTE_TABLE} WHERE name = ?", [name])
+    removed = append_log.remove(_duck(), PALETTE, [{"name": name}])
+    logger.debug("[layout] delete_parameter_from_palette %r: removed=%d", name, removed)
 
 
 # ---------------------------------------------------------------------------
@@ -469,13 +488,9 @@ def write_note(key: str, text: str) -> None:
     logger.info("[layout] write_note called (key=%r, len(text)=%d)", key, len(text))
     duck = _duck()
     if text.strip():
-        duck.execute(
-            f"INSERT INTO {NOTES_TABLE} (note_key, text) VALUES (?, ?) "
-            "ON CONFLICT (note_key) DO UPDATE SET text = excluded.text",
-            [key, text],
-        )
+        append_log.append(duck, NOTES, [{"note_key": key, "text": text}])
     else:
-        duck.execute(f"DELETE FROM {NOTES_TABLE} WHERE note_key = ?", [key])
+        append_log.remove(duck, NOTES, [{"note_key": key}])
 
 
 # ---------------------------------------------------------------------------
@@ -500,23 +515,33 @@ def rebase_node_positions(
     note_moved = False
     with _layout_write("rebase_node_positions"):
         duck = _duck()
-        for pid, scope in _positions_by_scope(duck).items():
-            for nid, pos in scope.items():
-                new_id = _rebase(nid, old_bare, new_bare)
-                if new_id is None:
-                    continue
-                _delete_position(duck, pid, nid)
-                if new_id not in scope:
-                    _upsert_position(duck, pid, new_id, pos["x"], pos["y"])
-                moved += 1
-        if note_keys is not None:
-            old_key, new_key = note_keys
-            notes = read_notes()
-            if old_key in notes:
-                duck.execute(f"DELETE FROM {NOTES_TABLE} WHERE note_key = ?", [old_key])
-                if new_key not in notes:
-                    write_note(new_key, notes[old_key])
-                note_moved = True
+        # A rekey is a remove plus an append, in one transaction (plan §3.1).
+        with duck.transaction("rebase_node_positions"):
+            gone: list[dict] = []
+            added: list[dict] = []
+            for pid, scope in _positions_by_scope(duck).items():
+                for nid, pos in scope.items():
+                    new_id = _rebase(nid, old_bare, new_bare)
+                    if new_id is None:
+                        continue
+                    gone.append({"pipeline_id": pid, "node_id": nid})
+                    if new_id not in scope:
+                        added.append(
+                            {"pipeline_id": pid, "node_id": new_id, "x": pos["x"], "y": pos["y"]}
+                        )
+                    moved += 1
+            if gone:
+                append_log.remove(duck, POSITIONS, gone)
+            if added:
+                append_log.append(duck, POSITIONS, added)
+            if note_keys is not None:
+                old_key, new_key = note_keys
+                notes = read_notes()
+                if old_key in notes:
+                    append_log.remove(duck, NOTES, [{"note_key": old_key}])
+                    if new_key not in notes:
+                        write_note(new_key, notes[old_key])
+                    note_moved = True
     logger.info(
         "[layout] rebase_node_positions %s -> %s: %d position(s), note moved=%s",
         old_bare, new_bare, moved, note_moved,
@@ -604,16 +629,26 @@ def graduate_manual_node(old_id: str, new_id: str, take_old_position: bool = Fal
     """
     with _layout_write("graduate_manual_node"):
         duck = _duck()
-        for pid, scope in _positions_by_scope(duck).items():
-            old_pos = scope.get(old_id)
-            if old_pos and (new_id not in scope or take_old_position):
-                if new_id in scope:
-                    logger.info(
-                        "[layout] graduate_manual_node %s -> %s: replacing the "
-                        "target's position %s with the hand-placed %s",
-                        old_id, new_id, scope[new_id], old_pos,
+        # A rekey is a remove plus an append, in one transaction (plan §3.1).
+        with duck.transaction("graduate_manual_node"):
+            added: list[dict] = []
+            gone: list[dict] = []
+            for pid, scope in _positions_by_scope(duck).items():
+                old_pos = scope.get(old_id)
+                if old_pos and (new_id not in scope or take_old_position):
+                    if new_id in scope:
+                        logger.info(
+                            "[layout] graduate_manual_node %s -> %s: replacing the "
+                            "target's position %s with the hand-placed %s",
+                            old_id, new_id, scope[new_id], old_pos,
+                        )
+                    added.append(
+                        {"pipeline_id": pid, "node_id": new_id, "x": old_pos["x"], "y": old_pos["y"]}
                     )
-                _upsert_position(duck, pid, new_id, old_pos["x"], old_pos["y"])
-            if old_id in scope:
-                _delete_position(duck, pid, old_id)
+                if old_id in scope and old_id != new_id:
+                    gone.append({"pipeline_id": pid, "node_id": old_id})
+            if gone:
+                append_log.remove(duck, POSITIONS, gone)
+            if added:
+                append_log.append(duck, POSITIONS, added)
     pipeline_store.graduate_manual_node(get_db(), old_id, new_id)

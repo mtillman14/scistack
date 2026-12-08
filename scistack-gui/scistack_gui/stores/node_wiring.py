@@ -63,6 +63,7 @@ from datetime import datetime
 
 from scidb.store import tables
 from scidb.store.tables import TableDecl
+from sciduckdb import append_log
 
 from scistack_gui.ids import (
     FN_ID_PREFIX,
@@ -87,6 +88,7 @@ def _now() -> str:
 #: For undo (`scistack_gui.stores.history`). A GUI edit that forgets or re-keys a node
 #: changes these rows, so undoing it must restore them; a run's writes are
 #: not undoable, and the conflict check keeps an undo from overwriting them.
+#: Named by its logical (view) name; WP A10 reads its log.
 UNDOABLE_TABLES: tuple[str, ...] = ("_node_wiring",)
 
 #: Portability (see ``pipeline_store.PORTABILITY``): which recorded wiring a
@@ -96,25 +98,26 @@ PORTABILITY: dict[str, str] = {"_node_wiring": "history", "_adopted": "history"}
 
 # The tables this module owns, declared through scidb (scidb.store.tables owns
 # every table of a project database; this module creates them on first use).
-tables.declare(
-    TableDecl(
+#
+# ``_node_wiring`` is an append-only log plus a view of the current rows
+# (``.claude/plan-duckdb-owned-state.md`` D1, WP A4; ``sciduckdb.append_log``):
+# a repeat run appends the row with its new ``last_seen``, a forgotten or
+# re-keyed node appends tombstones. Readers select from the view as before.
+WIRING = tables.declare(
+    TableDecl.log_table(
         "_node_wiring",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _node_wiring (
-                node_id    VARCHAR NOT NULL,
-                wiring_id  VARCHAR NOT NULL,
-                run_id     VARCHAR,
-                first_seen VARCHAR NOT NULL DEFAULT '',
-                last_seen  VARCHAR NOT NULL DEFAULT '',
-                scope      VARCHAR NOT NULL DEFAULT 'main',
-                PRIMARY KEY (node_id, wiring_id)
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "node_id": "VARCHAR NOT NULL",
+            "wiring_id": "VARCHAR NOT NULL",
+            "run_id": "VARCHAR",
+            "first_seen": "VARCHAR NOT NULL DEFAULT ''",
+            "last_seen": "VARCHAR NOT NULL DEFAULT ''",
+            "scope": "VARCHAR NOT NULL DEFAULT 'main'",
+        },
+        keys=("node_id", "wiring_id"),
     )
-)
+).log
 tables.declare(
     TableDecl(
         "_adopted",
@@ -316,23 +319,41 @@ def record(
     stamp = seen or _now()
     existing = _rows(
         db,
-        "SELECT first_seen, run_id FROM _node_wiring WHERE node_id = ? AND wiring_id = ?",
+        "SELECT first_seen, run_id, scope FROM _node_wiring "
+        "WHERE node_id = ? AND wiring_id = ?",
         [bare, wiring_id],
     )
     if existing:
-        _duck(db).execute(
-            "UPDATE _node_wiring SET last_seen = ?, run_id = COALESCE(run_id, ?) "
-            "WHERE node_id = ? AND wiring_id = ?",
-            [stamp, run_id, bare, wiring_id],
+        first_seen, old_run_id, old_scope = existing[0]
+        # The current row again with last_seen advanced and a missing run_id
+        # filled; first_seen and scope are kept (the row's chronology).
+        append_log.append(
+            _duck(db),
+            WIRING,
+            [{
+                "node_id": bare,
+                "wiring_id": wiring_id,
+                "run_id": old_run_id if old_run_id is not None else run_id,
+                "first_seen": first_seen,
+                "last_seen": stamp,
+                "scope": old_scope,
+            }],
         )
         logger.debug(
             "[node_wiring] %s ran as %s again (run_id=%s)", bare, wiring_id, run_id
         )
         return False
-    _duck(db).execute(
-        "INSERT INTO _node_wiring (node_id, wiring_id, run_id, first_seen, "
-        "last_seen, scope) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        [bare, wiring_id, run_id, stamp, stamp, scope or ROOT_SCOPE],
+    append_log.append(
+        _duck(db),
+        WIRING,
+        [{
+            "node_id": bare,
+            "wiring_id": wiring_id,
+            "run_id": run_id,
+            "first_seen": stamp,
+            "last_seen": stamp,
+            "scope": scope or ROOT_SCOPE,
+        }],
     )
     # INFO, not DEBUG: this row is what stops a node duplicating, and its
     # absence is the first thing to check when one does anyway.
@@ -393,19 +414,27 @@ def mint_node_id(fn_name: str, taken: "set[str] | frozenset[str]" = frozenset())
 
 
 def forget_node(db, node_id: str) -> int:
-    """Drop every association for *node_id*. Returns the row count.
+    """Remove (tombstone) every association for *node_id*. Returns the count.
 
     For the one legitimate caller: a node the user deletes outright. It is
     NOT a hide — hiding keeps the node and its history (project ethos: hide,
     never delete) — and nothing on the build path calls it.
     """
     bare = str(strip_placement(node_id))
-    rows = _rows(db, "SELECT COUNT(*) FROM _node_wiring WHERE node_id = ?", [bare])
-    n = int(rows[0][0]) if rows else 0
+    n = _remove_where(db, "node_id = ?", [bare])
     if n:
-        _duck(db).execute("DELETE FROM _node_wiring WHERE node_id = ?", [bare])
         logger.info("[node_wiring] forgot %d association(s) for %s", n, bare)
     return n
+
+
+def _remove_where(db, where: str, params: list) -> int:
+    """Tombstone every current association matching *where* (over the view),
+    in one statement. Returns how many were removed. The log keeps them."""
+    keys = [
+        {"node_id": n, "wiring_id": w}
+        for n, w in _rows(db, f"SELECT node_id, wiring_id FROM _node_wiring WHERE {where}", params)
+    ]
+    return append_log.remove(_duck(db), WIRING, keys) if keys else 0
 
 
 def rekey_node(db, old_id: str, new_id: str) -> int:
@@ -419,27 +448,31 @@ def rekey_node(db, old_id: str, new_id: str) -> int:
     new = str(strip_placement(new_id))
     if old == new:
         return 0
-    moved = 0
-    for row in _rows(
-        db,
-        "SELECT wiring_id, run_id, first_seen, last_seen, scope FROM _node_wiring "
-        "WHERE node_id = ?",
-        [old],
-    ):
-        wiring, run_id, first_seen, last_seen, scope = row
-        clash = _rows(
-            db,
-            "SELECT 1 FROM _node_wiring WHERE node_id = ? AND wiring_id = ?",
-            [new, wiring],
-        )
-        if not clash:
-            _duck(db).execute(
-                "INSERT INTO _node_wiring (node_id, wiring_id, run_id, first_seen, "
-                "last_seen, scope) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                [new, wiring, run_id, first_seen, last_seen, scope],
+    duck = _duck(db)
+    # A rekey is a remove plus an append, in one transaction (plan §3.1).
+    with duck.transaction("node_wiring.rekey_node"):
+        held = {r[0] for r in _rows(db, "SELECT wiring_id FROM _node_wiring WHERE node_id = ?", [new])}
+        added = [
+            {
+                "node_id": new,
+                "wiring_id": wiring,
+                "run_id": run_id,
+                "first_seen": first_seen,
+                "last_seen": last_seen,
+                "scope": scope,
+            }
+            for wiring, run_id, first_seen, last_seen, scope in _rows(
+                db,
+                "SELECT wiring_id, run_id, first_seen, last_seen, scope FROM _node_wiring "
+                "WHERE node_id = ?",
+                [old],
             )
-            moved += 1
-    _duck(db).execute("DELETE FROM _node_wiring WHERE node_id = ?", [old])
+            if wiring not in held
+        ]
+        if added:
+            append_log.append(duck, WIRING, added)
+        _remove_where(db, "node_id = ?", [old])
+    moved = len(added)
     if moved:
         logger.info(
             "[node_wiring] moved %d association(s) from %s to %s", moved, old, new
@@ -448,16 +481,15 @@ def rekey_node(db, old_id: str, new_id: str) -> int:
 
 
 def forget_all(db) -> int:
-    """Delete every association, so the next build mints fresh node ids.
+    """Remove (tombstone) every association, so the next build mints fresh
+    node ids. The log keeps the old rows.
 
     **Destructive and manual.** Nothing calls it. New ids mean every saved
     position, node config, hide and scope membership keyed by an old id stops
     resolving — which is the price of the clean break, paid once, and paying
     it twice is not something a startup path should be able to do on its own.
     """
-    rows = _rows(db, "SELECT COUNT(*) FROM _node_wiring")
-    n = int(rows[0][0]) if rows else 0
-    _duck(db).execute("DELETE FROM _node_wiring")
+    n = _remove_where(db, "true", [])
     logger.warning(
         "[node_wiring] dropped the whole association table (%d row(s)) — the "
         "next graph build mints a fresh id for every function node, and every "

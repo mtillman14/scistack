@@ -11,8 +11,7 @@ Every converted operation has the regression pair (plan §3.3):
 
 Every test runs under the append-only guard (the ``db`` fixture switches it
 on once the project is open), so any UPDATE, DELETE or upsert reaching
-DuckDB fails the test -- except, until WP A4 lands, on A4's own tables
-(``conftest._A4_TABLES``).
+DuckDB fails the test.
 """
 
 import json
@@ -33,7 +32,7 @@ def db(tmp_path, request):
     clearing a pipeline also write the intent store)."""
     db = configure_database(tmp_path / "a3.duckdb", ["subject"])
     ps._ensure_tables(db)
-    request.getfixturevalue("append_only_guard_except_a4")
+    request.getfixturevalue("append_only_guard")
     return db
 
 

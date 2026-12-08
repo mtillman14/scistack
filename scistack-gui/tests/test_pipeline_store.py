@@ -21,8 +21,7 @@ def _append_only_guard_after_setup(request):
     scidb's own save path, which other work packages convert."""
     if "populated_db" in request.fixturenames:
         request.getfixturevalue("populated_db")
-    # Minus WP A4's tables until A4 merges (conftest._A4_TABLES).
-    request.getfixturevalue("append_only_guard_except_a4")
+    request.getfixturevalue("append_only_guard")
     yield
 
 
