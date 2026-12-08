@@ -678,6 +678,7 @@ def record_run(
     path_input_specs: dict | None = None,
     output_types: "list[str] | None" = None,
     output_params: "list[str] | None" = None,
+    run_id: "str | None" = None,
 ) -> str | None:
     """Write the bipartite graph for ``graph_records`` plus a fresh ``_run`` row.
 
@@ -685,6 +686,8 @@ def record_run(
     recorded on ``_run_outputs`` (the one record of output order).
     ``output_params``: a MATLAB function's signature output names, position
     for position (``_run_outputs.output_params``); ``None`` for Python.
+    ``run_id``: the run's id when its recorder already has one (it wrote the
+    run's "started" row with it); otherwise a fresh one.
 
     ``path_input_specs`` is ``{argument: PathInput.to_spec()}`` — what each
     PathInput-fed argument's record STORES (template, root_folder, ...). The
@@ -1118,7 +1121,10 @@ def record_run(
     )
     timings["2b_glue_nodes"] = time.perf_counter() - _t_glue
 
-    run_id = generate_run_id()
+    # The run's own id when it has one (RunRecorder.start minted it for the
+    # run's "started" row, scidb.provenance.run_lifecycle), so the _run,
+    # _run_summary and _run_event rows of one run join on it.
+    run_id = run_id or generate_run_id()
     # constant_rows holds two kinds of input record: real constants and
     # PathInput specs (both are non-variable inputs, stored the same way and
     # distinguished by their value type). Count them apart — reporting a

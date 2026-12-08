@@ -1102,6 +1102,33 @@ RUN_SUMMARY = _core(
     bundle=BUNDLE_HISTORY, kept=_RUN_HISTORY,
 )
 
+# "Is a run going, and how did it end?" (G3, plan-duckdb-owned-state C2).
+# Write-once: a "started" row when a run begins (its process id and host),
+# an "ended" row (finished / failed / cancelled) when it ends; nothing is
+# ever updated (plan D1). A started run with no ended row is running if its
+# process is alive, else crashed. Owner: scidb.provenance.run_lifecycle.
+# No bundle carries it: a process id means nothing in another project.
+RUN_EVENT = _core(
+    "_run_event",
+    """
+    CREATE TABLE IF NOT EXISTS _run_event (
+        run_id        VARCHAR   NOT NULL,
+        event         VARCHAR   NOT NULL,
+        status        VARCHAR,
+        function_name VARCHAR   NOT NULL,
+        language      VARCHAR,
+        pid           INTEGER,
+        host          VARCHAR,
+        written_at    TIMESTAMP NOT NULL,
+        PRIMARY KEY (run_id, event),
+        CHECK (event IN ('started', 'ended')),
+        CHECK ((event = 'started') = (status IS NULL)),
+        CHECK (status IS NULL OR status IN ('finished', 'failed', 'cancelled'))
+    )
+    """,
+    kept=_RUN_LOG,
+)
+
 # Which schema-key values a variable is expected to have
 # (scidb.provenance.expectation; .claude/plan-variable-expected-locations.md).
 # Dataset INTENT like the key types: what the study should contain travels

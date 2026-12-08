@@ -646,74 +646,10 @@ def get_db() -> DatabaseManager:
 # process still exists.
 # ---------------------------------------------------------------------------
 
-
-def pid_alive(pid: int) -> bool:
-    """Whether process *pid* currently exists.
-
-    **When in doubt, say alive.** Every caller uses this to decide whether a
-    run that has not reported is dead, and a false "dead" ends a run that is
-    still working — the worse error by far, since the user then re-runs work
-    that is already in flight against the same database. A false "alive"
-    only delays the verdict until the ceiling.
-    """
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            # Could be "gone", could be "access denied". A denied handle for
-            # a live process is possible when MATLAB runs elevated, so ask
-            # once more in a way that does not need the handle.
-            return _nt_pid_in_snapshot(pid)
-        try:
-            code = ctypes.c_ulong()
-            if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return code.value == STILL_ACTIVE
-            return True
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # It exists; it just is not ours to signal.
-        return True
-    except OSError as exc:
-        logger.debug(
-            "[db] pid_alive(%d): undecidable (%s) — assuming alive", pid, exc
-        )
-        return True
-    return True
-
-
-def _nt_pid_in_snapshot(pid: int) -> bool:
-    """Windows fallback: is *pid* in the process list?
-
-    Used only when ``OpenProcess`` fails, which conflates "gone" with
-    "access denied" — and MATLAB started elevated is a real case.
-    """
-    try:
-        import subprocess
-
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return str(pid) in (out.stdout or "")
-    except Exception as exc:  # noqa: BLE001 — a probe must never raise
-        logger.debug(
-            "[db] _nt_pid_in_snapshot(%d) failed (%s) — assuming alive", pid, exc
-        )
-        return True
+# Whether a process still exists: scidb owns the rule (a run's "started" row,
+# scidb.provenance.run_lifecycle, is checked against it too). Re-exported for
+# this module's probe and the MATLAB run watcher.
+from scidb.provenance.run_lifecycle import pid_alive  # noqa: E402,F401
 
 
 class LockHolder:

@@ -836,6 +836,8 @@ def _record_provenance(
             # sentinel carries them), or a GUI run's declared Python output
             # ports (scidb.provenance.intent.run_output_names); otherwise none.
             output_params=getattr(fn, "output_params", None) or _current_output_names(),
+            # The id the run's "started" row carries (run_lifecycle), if any.
+            run_id=getattr(state.run_recorder, "run_id", None),
         )
         Log.info(
             f"[provenance] recorded run_id={report.run_id} for {len(report.graph_records)} "
