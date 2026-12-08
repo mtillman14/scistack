@@ -193,7 +193,7 @@ PROJECT_HANDLERS: tuple[Handler, ...] = (
     Handler("apply_key_order_suggestion", "/project/schema-keys/order-suggestion", ApplyKeyOrderSuggestion, _apply_key_order_suggestion, notify_dag_updated=True, undoable=False),
     # RPC only: the VS Code extension's .duckdb watcher asks it (session.ts);
     # the browser build has no file watcher.
-    Handler("get_db_revision", None, None, _get_db_revision, http_method="GET"),
+    Handler("get_db_revision", None, None, _get_db_revision, http_method="GET", undoable=False),
 )
 
 install_routes(router, PROJECT_HANDLERS)
