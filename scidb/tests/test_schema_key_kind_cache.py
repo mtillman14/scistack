@@ -120,3 +120,49 @@ def test_a_type_registered_in_a_committed_transaction_is_confirmed(db):
     assert KindTxVar.__name__ not in db._unconfirmed_types
     rows = db._duck.fetchall(f"SELECT COUNT(*) FROM _registered_types WHERE type_name = '{KindTxVar.__name__}'")
     assert rows[0][0] == 1
+
+
+# -- readers outside the load paths check the revision too -------------------
+# upstream_provenance and the inspector's ambiguity labels restore schema
+# values through the same cached kinds; they must notice another process's
+# commit like a load does (plan D14).
+
+
+def test_upstream_provenance_sees_an_external_kind_change(db):
+    from scidb.provenance import query as provenance_query
+
+    rid = db._duck.fetchall(
+        "SELECT r.record_id FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
+        "WHERE r.type = 'KindVar' AND s.trial = '2'"
+    )[0][0]
+    [node] = provenance_query.upstream_provenance(db, rid)
+    assert node["schema"]["trial"] == 2  # numbers, and now cached
+    db._duck.get_or_create_schema_id({"subject": "9", "trial": "01"})  # another process
+    [node] = provenance_query.upstream_provenance(db, rid)
+    assert node["schema"]["trial"] == "2"
+
+
+def test_inspect_ambiguity_labels_see_an_external_kind_change(tmp_path):
+    import datetime
+
+    from scidb.inspect.api import Inspector
+    from scidb.model.exceptions import AmbiguousVersionError
+
+    scifor.set_schema([])
+    db = configure_database(tmp_path / "when.duckdb", ["subject", "when"])
+    try:
+        for minute in (12, 13):
+            KindVar.save(
+                1.0, db=db, subject=1, when=datetime.datetime(2026, 7, 9, 15, minute)
+            )
+        insp = Inspector(db)
+        with pytest.raises(AmbiguousVersionError) as first:
+            insp.trace(KindVar, subject=1)
+        assert "when=2026-07-09 15:12:00" in str(first.value)  # dates, now cached
+        db._duck.get_or_create_schema_id({"subject": "9", "when": "not a date"})  # another process
+        with pytest.raises(AmbiguousVersionError) as second:
+            insp.trace(KindVar, subject=1)
+        assert "when=2026-07-09T15:12:00" in str(second.value)  # strings
+    finally:
+        scifor.set_schema([])
+        db.close()
