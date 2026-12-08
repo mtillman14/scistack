@@ -2,17 +2,17 @@
 
 GitHub issue #10; plan `.claude/plan-change-schema-keys.md`; built 2026-11-15.
 
-> **Update 2026-12-07 (linear key changes; plan-duckdb-owned-state.md D12,
-> WP A8). This section overrides the older text below where they differ.**
+> **Update 2026-12-08 (one path; D15, `.claude/plan-schema-keys-one-path.md`).
+> This section overrides the older text below where they differ.**
 > The database is append-only, so a key change is allowed only when it
 > **removes nothing**:
 >
-> | Change | Allowed when |
-> |---|---|
-> | add a key (anywhere) | always: existing rows read NULL = "does not name it" |
-> | move / re-parent a key | always: the order and tree are data (`key_orders`, `_schema_key_parent`) |
-> | rename a key | no record or run names it (`emptiness.key_usage`) and no history row (`_schema`, `_run_outcome`) has a value under it. Rule rows (exclusions, marks) follow the rename. |
-> | delete a key | its column is NULL in **every** keyed table, rule tables included; then `ALTER TABLE ... DROP COLUMN` of an all-NULL column (the guard allows it, D11) |
+> | Change | Allowed when | DDL |
+> |---|---|---|
+> | add a key (anywhere) | always: existing rows read NULL = "does not name it" | `ADD COLUMN` |
+> | move / re-parent a key | always: the order and tree are data (`key_orders`, `_schema_key_parent`) | none |
+> | rename a key | no record or run stores its NAME (`emptiness.key_usage`). Values in key columns (`_schema`, `_run_outcome`, rule rows) follow the rename and lose nothing, so they never block it. | `RENAME COLUMN` |
+> | delete a key | its column is NULL in **every** keyed table, rule tables included (the guard allows dropping an all-NULL column, D11) | `DROP COLUMN` |
 >
 > Anything else is refused (`SchemaKeysChangeRefused`) with the message
 > `schema_keys_change.EXPORT_IMPORT`: *"This project already has history
@@ -23,41 +23,59 @@ GitHub issue #10; plan `.claude/plan-change-schema-keys.md`; built 2026-11-15.
 > project (it is not loaded live into another schema). Test:
 > `scidb/tests/test_schema_keys_linear.py::test_export_then_import_with_a_key_map_rekeys_the_project`.
 >
-> **Which path.** `change_schema_keys` counts the history tables
-> (`_history_rows`: the keyed tables that are not rules). Any row → in place
-> (`_change_in_place`). None → the rebuild (`_rebuild`, re-checked inside the
-> transaction). "Is the dataset empty" (`emptiness.is_empty`) no longer
-> decides the path.
+> **One path.** Empty dataset or not, `change_schema_keys` runs
+> `_change_in_place`; the rules have one owner, `_plan_in_place` (names) and
+> `_refuse_rows_naming` (values under a deleted key). The A8 rebuild
+> (`_rebuild`, `_history_rows`, the `<table>__before_keys_<n>` tables, and the
+> result fields `kept_as`, `rows_carried`, `rebuilt`) is gone: under D12 every
+> allowed change is ADD / RENAME / DROP of a column, which the in-place path
+> already does. This restores issue #10's case: after a failed first load
+> `_run_outcome` holds rows, and renaming a key is allowed again (its values
+> move to the new column). `_record` is never changed.
 >
-> **The rebuild** never removes a row:
-> - `_schema` / `_run_outcome` are empty, so `DROP TABLE` + re-create deletes nothing;
-> - a rule table that holds rows is **renamed aside** to
->   `<table>__before_keys_<n>` (`n` from `_append_seq`), the new-shape table
->   is created under the old name, and the rows are copied in
->   (`SchemaKeysChange.kept_as`, `rows_carried`). An empty rule table is
->   dropped and re-created. The kept table is read by nobody; it is history;
-> - `_record` is never changed (the old `UPDATE _record SET schema_id = NULL`
->   is gone); a record with a location while `_schema` is empty refuses.
+> **Derived objects.** A keyed table's indexes and the variable views hold no
+> rows; each has one owner that renders it from the keys:
+> - indexes: `TableDecl.derived` / `derived_sql(keys)` in `scidb.store.tables`
+>   (`sql(keys)` appends them, so an open creates them);
+> - views: `db_save.variable_view_sql`.
 >
-> **Removed:** the in-place delete used to `DELETE` leftover `_run_outcome`
-> rows and unreferenced `_schema` rows naming the deleted key
-> (`SchemaKeysChange.leftovers_removed`, also in the GUI response). Now those
-> rows refuse the delete. The "empty → any change" rule of the original
-> design is gone: after a failed first load, `_run_outcome` holds rows, so
-> renaming a key those rows name is refused; adding keys (the common fix for
-> a too-coarse key list) still works in place.
+> A change drops them and re-creates them under the new keys. DuckDB 2.0.1
+> refuses `RENAME` / `DROP COLUMN` on an indexed table, and it checks `DROP
+> COLUMN` against the **committed** catalog: `DROP INDEX` then `DROP COLUMN` in
+> one transaction still fails ("an index depends on it"; `RENAME` passes). So
+> `_drop_indexes` runs **before** the transaction (each `DROP INDEX` commits),
+> the transaction runs the ALTERs, drops / re-creates the views
+> (`_views_dropped`) and re-creates the indexes under the new keys
+> (`_create_indexes`); if it fails or is refused, the indexes are re-created
+> under the old keys. A crash between the two leaves only a missing index,
+> which the next open re-creates (`CREATE INDEX IF NOT EXISTS`).
 >
-> Logging: INFO `[schema_keys_change] DDL: <statement>` for every allowed
-> DDL; INFO `in place: history _schema: N row(s), ...`; INFO per rule table
-> `N row(s) copied into the new shape; the old table is kept as ...`; WARN
-> `refused: '<key>' can't be deleted|renamed: rows name it (<table>: N
-> row(s)). This project already has history...`.
+> **Rule for keyed tables: no generated columns**, and no index that does not
+> come from `derived_sql` (a generated column built from keys blocks `RENAME`
+> / `DROP COLUMN` for good). Enforced by
+> `test_keyed_tables_have_no_generated_columns_and_only_declared_indexes`.
+> Today no keyed table declares an index.
+>
+> Logging: INFO `[schema_keys_change] DDL: <statement>` for every DDL
+> (ALTERs, `DROP INDEX`, `CREATE INDEX`); INFO `dropped indexes [...] (N ms)`,
+> `dropped N variable view(s) [...] (N ms)`, `re-created N variable view(s)
+> (N ms)`, `re-created indexes: N index statement(s) under [...] (N ms)` or
+> `restored after the change failed: ...`; INFO per table `<table>: dropped
+> [...], renamed {...}, added [...] (N ms)`; WARN `refused: '<key>' can't be
+> deleted: rows name it (<table>: N row(s)). This project already has
+> history...` or `'<key>' is in use (N record(s), ...)`.
+>
+> Tests: `scidb/tests/test_schema_keys_linear.py` (one path on an empty
+> dataset and one with history; rename after a failed first load keeps the
+> `_run_outcome` rows; rename / delete on a table with a declared column and
+> UNIQUE expression index; a refusal keeps the indexes; the registry rule;
+> the column changes pass the append-only guard).
 
 > **Update 2026-11-15 (branched schema keys).** "Empty" is now the special case
 > "every key is unused". A dataset that holds data can still ADD keys
 > (`extend_schema_keys`) and change keys no record or run names; used keys stay
-> fixed. See `branched-schema-keys.md`. The rebuild below is still what an empty
-> dataset takes, and the popup's wording for a non-empty dataset is now "Add a
+> fixed. See `branched-schema-keys.md`. (The rebuild an empty dataset took is
+> gone since 2026-12-08: one path.) The popup's wording for a non-empty dataset is now "Add a
 > schema key".
 
 > **Update 2026-11-17 (entry point; references follow).** The GUI header has
@@ -99,7 +117,8 @@ That is why "empty" is not a dry run of `clear_plan`: its table counts include
 | a valid key list | `schema_keys_change.validate_schema_keys` |
 | the default proposal | `schema_keys_change.propose_schema_keys` (PathInput keys in template order, then data columns not already listed) |
 | the change | `schema_keys_change.change_schema_keys(db, keys, renames=, reason=)` |
-| the variable views' SQL | `db_save.variable_view_sql` (re-used to rebuild every view) |
+| the variable views' SQL | `db_save.variable_view_sql` (re-used to re-create every view) |
+| a keyed table's indexes | `TableDecl.derived_sql(keys)` (`scidb.store.tables`) |
 | the popup wording | `DuplicateLocationError.remedy` (`_schema_step`) |
 | the mismatch message | `SchemaKeysMismatchError` |
 | the GUI half (find wired PathInputs, reopen) | `scistack_gui.services.schema_keys_service` |
@@ -113,10 +132,9 @@ transaction: the popup's answer can be stale).
 
 | Table kind | On a change |
 |---|---|
-| history (`_schema`, `_run_outcome`) | rebuild: only when already empty, then dropped and re-created for the new keys. `_record` is never changed (2026-12-07). The id sequence is kept, so ids are never reused. In place: columns added / renamed / dropped (all-NULL only). |
-| intent (`__scidb_schema_overrides`, `_expectation_mark`) | rebuild: a non-empty table is renamed aside (kept) and its rows copied into a new-shape table. A kept key keeps its column, a renamed key moves, a new key is NULL (= every value). In place: same ALTERs as history. |
+| history (`_schema`, `_run_outcome`) and intent (`__scidb_schema_overrides`, `_expectation_mark`) | columns added / renamed (values follow) / dropped (all-NULL only). No row is removed or copied; `_record` is never changed. |
 | `_schema_key_type`, `_schema_key_expectation` | append-only and keyed by name: a renamed key's newest row is appended under the new name, and the old name gets a NULL row. A deleted key gets a NULL row. |
-| variable views | dropped first (they reference `_schema`'s columns), re-created after. |
+| derived objects (declared indexes, variable views) | dropped first, re-created under the new keys (see the 2026-12-08 update at the top). |
 
 ## References outside the key tables
 
@@ -188,7 +206,7 @@ and run again" calls `change_schema_keys`, then fires `RERUN_NODE_EVENT`.
 ## Diagnostics
 
 INFO `[emptiness] is_empty: ...`; INFO `[schema_keys_change] old -> new`, per
-table rows carried / rebuilt with ms; WARN on every refusal; GUI INFO
+table ALTERs with ms, derived objects dropped / re-created with ms; WARN on every refusal; GUI INFO
 `[schema_keys] proposal ...` / `change requested ... (project root ...)`;
 INFO `[schema_map] in-place key map visit->session, trial (retired)`;
 `[key_rename] section gui: {...} (N ms)` per section and one summary line;

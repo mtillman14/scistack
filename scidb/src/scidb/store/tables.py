@@ -93,6 +93,13 @@ class TableDecl:
     #: Build one with :meth:`log_table`; write with
     #: ``append_log.append(duck, decl.log, rows)`` / ``append_log.remove``.
     log: LogTable | None = None
+    #: Objects derived from the table that hold no rows: today its indexes
+    #: (``CREATE [UNIQUE] INDEX IF NOT EXISTS ...``), rendered with the
+    #: schema keys like ``statements``. The one owner of the table's indexes:
+    #: a schema-key change drops every index on a keyed table and re-creates
+    #: these under the new keys (RENAME / DROP COLUMN fail on an indexed
+    #: table; plan-schema-keys-one-path.md, D15).
+    derived: tuple[Statement, ...] = ()
 
     def __post_init__(self) -> None:
         if self.log is not None and self.log.name != self.name:
@@ -135,7 +142,11 @@ class TableDecl:
         """The statements to run, with schema-keyed ones rendered. An
         append-only table's log DDL comes first."""
         rendered = [s(schema_keys) if callable(s) else s for s in self.statements]
-        return (self.log.ddl() if self.log is not None else []) + rendered
+        return (self.log.ddl() if self.log is not None else []) + rendered + self.derived_sql(schema_keys)
+
+    def derived_sql(self, schema_keys: Sequence[str]) -> list[str]:
+        """The derived objects' statements (:attr:`derived`), rendered."""
+        return [s(schema_keys) if callable(s) else s for s in self.derived]
 
 
 _DECLS: dict[str, TableDecl] = {}
@@ -294,6 +305,7 @@ def _core(
     bundle: str | None = None,
     cleared: bool = False,
     kept: str = "",
+    derived: Sequence[Statement] = (),
 ) -> TableDecl:
     return declare(
         TableDecl(
@@ -303,6 +315,7 @@ def _core(
             bundle=bundle,
             cleared=cleared,
             kept_reason=kept,
+            derived=tuple(derived),
         )
     )
 
@@ -1007,7 +1020,7 @@ COMMIT_LOG = _core(
 
 def schema_keyed_tables() -> tuple[TableDecl, ...]:
     """scidb tables built from the schema keys (their DDL is a function of
-    them), in declaration order. THE list ``change_schema_keys`` rebuilds:
-    :data:`BUNDLE_INTENT` ones carry rows that must survive a change, the
-    rest are history that is emptied."""
+    them), in declaration order. THE list ``change_schema_keys`` alters.
+    Keyed tables have no generated columns, and their indexes come only
+    from :meth:`TableDecl.derived_sql` (D15)."""
     return tuple(d for d in _core_decls() if any(callable(s) for s in d.statements))
