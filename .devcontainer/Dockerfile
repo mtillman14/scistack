@@ -84,6 +84,26 @@ RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/
 # Install Claude
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
+# Chromium for the GUI browser tests (scistack-gui/tests/e2e).
+# Installed at BUILD time on purpose: init-firewall.sh runs at container
+# start (devcontainer.json postStartCommand) and its allowlist blocks the
+# browser download hosts (cdn.playwright.dev redirects to Google storage),
+# so `playwright install` fails inside a running container (EHOSTUNREACH,
+# 2026-12-08). The build has open network.
+# The version must equal the playwright pin in scistack-gui/pyproject.toml
+# (the [e2e] extra): npm and pip playwright of one version share a browser
+# build. A mismatch shows at test time as "Executable doesn't exist at
+# /ms-playwright/...".
+ARG PLAYWRIGHT_VERSION=1.65.2
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+USER root
+RUN npx -y playwright@${PLAYWRIGHT_VERSION} install --with-deps chromium \
+  && chmod -R a+rX /ms-playwright \
+  && CHROME=$(find /ms-playwright -type f -name chrome -path '*chrome-linux*' | head -n 1) \
+  && test -n "$CHROME" \
+  && echo "Playwright Chromium installed: $CHROME ($("$CHROME" --version))"
+USER node
+
 
 # Copy and set up firewall script
 COPY init-firewall.sh /usr/local/bin/

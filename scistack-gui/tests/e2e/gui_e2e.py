@@ -1,8 +1,11 @@
 """Shared helpers for the browser tests (opt-in: needs Playwright).
 
-``pip install playwright && playwright install chromium``, then
+``pip install playwright==<pin>`` (the pin: the ``e2e`` extra in
+``scistack-gui/pyproject.toml``), then ``playwright install chromium``, then
 ``pytest scistack-gui/tests/e2e -v -rs``. Without Playwright every test here
-skips. Each server runs on a free, non-default port; the page's WebSocket
+skips. In the devcontainer, Chromium comes with the image
+(``.devcontainer/Dockerfile``, ``PLAYWRIGHT_BROWSERS_PATH=/ms-playwright``):
+its firewall blocks ``playwright install`` at run time. Each server runs on a free, non-default port; the page's WebSocket
 follows it (``frontend/src/hooks/wsUrl.ts``).
 
 Selectors are ``data-testid`` attributes (grug follow-up 12), so wording

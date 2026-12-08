@@ -120,7 +120,8 @@ jobs:
           # Same third-party set as the test job (see its comments).
           pip install pandas numpy "duckdb>=2.0" "csv-stats[full]>=0.4.2"
           pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx2 "opentelemetry-api<1.46"
-          pip install playwright
+          # The version's one owner is scistack-gui/pyproject.toml ([e2e] extra).
+          pip install "$(python -c "import tomllib; print(tomllib.load(open('scistack-gui/pyproject.toml','rb'))['project']['optional-dependencies']['e2e'][0])")"
           playwright install --with-deps chromium
           # Diagnostics: same version list as the test job.
           pip list 2>/dev/null | grep -iE "duckdb|fastapi|starlette|opentelemetry|uvicorn|httpx|pydantic"
