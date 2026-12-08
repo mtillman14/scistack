@@ -2,9 +2,11 @@
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
 `datetimes`, `append_only` (the append-only guard; `testing` holds its
-pytest fixture). The tables of a project database, `_schema`
-included, are scidb's (`scidb.store.tables`, `scidb.store.sciduck.SciDuck`). This file is the
-facade; import from `sciduckdb`, not from the modules.
+pytest fixture), `append_log` (the shape and writers of append-only log tables;
+call it as `append_log.append(...)` / `append_log.remove(...)`). The tables of a
+project database, `_schema` included, are scidb's (`scidb.store.tables`,
+`scidb.store.sciduck.SciDuck`). This file is the facade; import from
+`sciduckdb`, not from the modules.
 """
 
 from .connection import (
@@ -14,6 +16,8 @@ from .connection import (
     connect_file,
 )
 from .append_only import AppendOnlyViolation, check_append_only
+from . import append_log
+from .append_log import LogTable, OldTableShapeError
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -44,6 +48,9 @@ from .datetimes import (
 )
 
 __all__ = [
+    "append_log",
+    "LogTable",
+    "OldTableShapeError",
     "schema_str",
     "DuckConnection",
     "DatabaseFileTooNewError",

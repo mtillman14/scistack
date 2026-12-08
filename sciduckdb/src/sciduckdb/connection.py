@@ -142,6 +142,9 @@ class DuckConnection:
         # Called (no arguments) after the outermost ROLLBACK, so a layer above
         # can drop Python-side caches filled by statements that never landed.
         self._rollback_listeners: list = []
+        # Per-thread change id opened by ``change()``; stamped onto log rows
+        # by ``append_log.append``/``remove``.
+        self._change = threading.local()
         logger.debug(
             "DuckDB lock ACQUIRED (read_only=%s): %s", self.read_only, self.db_path
         )
@@ -439,6 +442,27 @@ class DuckConnection:
                 callback()
             except Exception:
                 logger.exception("rollback listener %r failed", callback)
+
+    @contextmanager
+    def change(self, change_id: str | None):
+        """Stamp *change_id* onto every append-only log row this thread
+        writes inside the block (``append_log.append`` / ``remove``).
+
+        Per thread: another thread's writes are not stamped. Nested blocks
+        use the innermost id and restore the outer one on exit. sciduckdb
+        does not know what a change is; the caller (the GUI's undo
+        recording) chooses the id. Opens no transaction."""
+        previous = getattr(self._change, "id", None)
+        self._change.id = change_id
+        logger.debug("change(%s) open thread=%d", change_id, threading.get_ident())
+        try:
+            yield change_id
+        finally:
+            self._change.id = previous
+
+    def current_change(self) -> str | None:
+        """The change id ``change()`` opened on this thread, or ``None``."""
+        return getattr(self._change, "id", None)
 
     @contextmanager
     def transaction(self, label: str = ""):

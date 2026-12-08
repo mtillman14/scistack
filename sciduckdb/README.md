@@ -54,6 +54,7 @@ The supported interface of a connection (`DuckConnection`, which scidb's
 | `table_exists(name)` | whether a table or view exists |
 | `bulk_insert` / `bulk_update` | vectorized multi-row writes (one statement) |
 | `add_rollback_listener(fn)` | call `fn()` after every outermost ROLLBACK |
+| `change(change_id)` / `current_change()` | per-thread context: append-only log rows written inside are stamped with `change_id` |
 | `query(sql)` | `fetchdf` under its user-facing name |
 | `is_open`, `close()`, `reopen()` | connection lifetime; also a context manager |
 
@@ -84,6 +85,57 @@ the `append_only_guard` fixture from `sciduckdb.testing`; the sciduckdb,
 scidb and scistack-gui conftests already import it. Per file:
 `pytestmark = pytest.mark.usefixtures("append_only_guard")`. Any existing
 file, unedited: `SCISTACK_APPEND_ONLY_GUARD=1 python -m pytest <files>`.
+
+## Append-only log tables
+
+The database is append-only (`.claude/plan-duckdb-owned-state.md` D1): no row
+is ever updated or deleted. A mutable concept ("node 7's position") is a
+**log table** `<name>__log` that only gains rows, read through a **view
+`<name>`** showing the latest row per key. Readers keep selecting from
+`<name>`; a write to the view fails loudly. Owner: `sciduckdb.append_log`.
+
+```python
+from sciduckdb import LogTable, append_log
+
+POS = LogTable("_node_positions",
+               columns={"pipeline_id": "VARCHAR", "node_id": "VARCHAR",
+                        "x": "DOUBLE", "y": "DOUBLE"},
+               keys=("pipeline_id", "node_id"))
+append_log.ensure_log(duck, POS)    # old-shape check + DDL (idempotent)
+append_log.append(duck, POS, rows)  # list of dicts or DataFrame, every column
+append_log.remove(duck, POS, keys)  # list of dicts or DataFrame, key columns
+with duck.transaction("rename"):    # rekey / move / rename: remove + append
+    append_log.remove(duck, POS, [old_key])
+    append_log.append(duck, POS, [new_row])
+with duck.change("c42"):            # stamps change_id on rows this thread writes
+    append_log.append(duck, POS, rows)
+```
+
+- **Shape.** `<name>__log` holds the declared columns, then `seq` (primary
+  key, from the one shared sequence `_append_seq`: a global order),
+  `change_id`, `removed` (tombstone) and `written_at`; an index on the keys.
+  The view: `QUALIFY row_number() OVER (PARTITION BY keys ORDER BY seq DESC)
+  = 1 AND NOT removed`. Key columns may hold NULL (they are not in the
+  primary key); NULL keys group together.
+- **`append`** is append-if-changed: a row equal to its key's current row
+  (`IS NOT DISTINCT FROM` on every column) is skipped, so repeated saves
+  don't grow the log. A removed key is re-added. The last row of a key in
+  one call wins. One `INSERT ... SELECT` for any number of rows; only the
+  written keys' log rows are windowed. Returns rows appended.
+- **`remove`** appends a tombstone per live key (absent or already removed
+  keys are skipped). A NOT NULL value column needs a DEFAULT (tombstones
+  write only keys). A keyless table (`keys=()`, one current row) has no remove.
+- **Old files.** `check_shape` (run by `ensure_log` and by scidb's table
+  registry on open) raises `OldTableShapeError` if `<name>` is a plain table:
+  "This project file was created by an older SciStack (table X has the old
+  shape). Create a new project." Not repaired (no migration in beta).
+- **Logging.** Each write logs at DEBUG on `sciduck`: table, rows,
+  appended, skipped as unchanged, `change_id`, a sample of keys.
+- **Not here:** loading/renumbering a bundle's log rows (A7,
+  `table_copy`). A pandas float NaN is stored as NULL.
+- **Timing** (200k log rows, 20k keys, a loaded 8-core container): full view
+  read ~170 ms, point read ~20 ms, append 1 row ~60 ms, append 1000
+  unchanged rows ~155 ms (`tests/test_append_log.py` prints them).
 
 ## Schema ids
 

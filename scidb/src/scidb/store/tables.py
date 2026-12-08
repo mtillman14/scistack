@@ -35,9 +35,11 @@ else in scidb, sciduckdb, scistackplotdb, scistackstatsdb or the GUI.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Sequence
+import weakref
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from sciduckdb import LogTable, append_log
 from scistacklog import Log
 
 from scidb.model.exceptions import TableDeclarationError
@@ -84,10 +86,56 @@ class TableDecl:
     cleared: bool = False
     #: Why ``clear_data`` leaves the table alone (scidb tables not cleared).
     kept_reason: str = ""
+    #: An append-only table (plan D1): its shape, the one owner of its key
+    #: columns. The table is then created as ``<name>__log`` plus a view
+    #: ``<name>`` of the current rows (``sciduckdb.append_log``), and
+    #: ``statements`` holds only extra statements run after that DDL.
+    #: Build one with :meth:`log_table`; write with
+    #: ``append_log.append(duck, decl.log, rows)`` / ``append_log.remove``.
+    log: LogTable | None = None
+
+    def __post_init__(self) -> None:
+        if self.log is not None and self.log.name != self.name:
+            raise TableDeclarationError(
+                f"Table {self.name!r}: its LogTable is named {self.log.name!r}"
+            )
+
+    @classmethod
+    def log_table(
+        cls,
+        name: str,
+        *,
+        owner: str,
+        columns: Mapping[str, str] | Sequence[tuple[str, str]],
+        keys: Sequence[str],
+        statements: Sequence[Statement] = (),
+        bundle: str | None = None,
+        cleared: bool = False,
+        kept_reason: str = "",
+    ) -> "TableDecl":
+        """An append-only table's declaration (pass it to :func:`declare`):
+        ``columns`` ``{name: definition}`` in order, ``keys`` the columns
+        that identify a row (may hold NULL). See ``sciduckdb.LogTable``."""
+        return cls(
+            name=name,
+            statements=tuple(statements),
+            owner=owner,
+            bundle=bundle,
+            cleared=cleared,
+            kept_reason=kept_reason,
+            log=LogTable(name, columns, keys),
+        )
+
+    @property
+    def append_only(self) -> bool:
+        """Whether rows are only ever appended (a log table plus a view)."""
+        return self.log is not None
 
     def sql(self, schema_keys: Sequence[str]) -> list[str]:
-        """The statements to run, with schema-keyed ones rendered."""
-        return [s(schema_keys) if callable(s) else s for s in self.statements]
+        """The statements to run, with schema-keyed ones rendered. An
+        append-only table's log DDL comes first."""
+        rendered = [s(schema_keys) if callable(s) else s for s in self.statements]
+        return (self.log.ddl() if self.log is not None else []) + rendered
 
 
 _DECLS: dict[str, TableDecl] = {}
@@ -204,7 +252,28 @@ def ensure_core(duck, schema_keys: Sequence[str]) -> int:
     return count
 
 
+#: Connection -> append-only table names whose shape was checked on it.
+#: Weak, so a closed and collected connection's entry goes with it.
+_SHAPE_CHECKED: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
+
+
+def _check_log_shapes(duck, decls: list[TableDecl]) -> None:
+    """Refuse an older project file (plan D5): a declared append-only table
+    that exists as a plain table raises ``sciduckdb.OldTableShapeError``.
+    Checked once per connection and table, read-only connections included."""
+    try:
+        checked = _SHAPE_CHECKED.setdefault(duck, set())
+    except TypeError:  # not weak-referenceable (a test double): check every time
+        checked = set()
+    for decl in decls:
+        if decl.log is not None and decl.name not in checked:
+            append_log.check_shape(duck, decl.log)
+            checked.add(decl.name)
+
+
 def _run(duck, decls: Iterable[TableDecl], schema_keys: Sequence[str]) -> int:
+    decls = list(decls)
+    _check_log_shapes(duck, decls)
     if getattr(duck, "read_only", False):
         Log.debug("[tables] read-only connection: no DDL run")
         return 0
