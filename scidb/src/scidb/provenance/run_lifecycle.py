@@ -14,9 +14,10 @@ and **crashed** once it is gone, checked against the stored process id.
 
 **Writer:** ``scidb.provenance.run_summary.RunRecorder`` (``start`` writes
 the started row with the run's id, ``finish`` the ended row), for every
-Python ``for_each``. MATLAB runs write none yet: MATLAB's ``for_each.m``
-does not end every prepared run through the bridge (a Ctrl-C skips it), so
-a long-lived MATLAB process would show a stopped run as running.
+Python ``for_each`` and every MATLAB one: ``scimatlab.bridge.for_each_prepare``
+starts the run, and ``for_each_save`` (in a ``finally``) or ``for_each_end``
+(MATLAB's ``onCleanup``: Ctrl-C, or an error before the save, which reads
+as cancelled) ends it.
 
 **Readers:** :func:`run_states` / :func:`run_state`. The GUI's Runs tab
 lists running and crashed runs beside the recorded ones, and the run report

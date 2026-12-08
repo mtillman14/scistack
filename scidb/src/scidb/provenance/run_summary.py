@@ -41,7 +41,10 @@ mints the run id and writes the "started" row when the loop is about to run
 **MATLAB runs** (their loop runs in MATLAB): ``scimatlab.bridge`` makes the
 recorder in ``for_each_prepare``, and ``for_each_save`` feeds it the loop's
 events, which ``scifor.matlab_loop.assemble`` kept in the Python loop's
-shapes, then finishes it. ``on_error`` is not known there, and no
+shapes, then finishes it. ``for_each_prepare`` also calls ``start`` (the
+run's started row), and every way out of MATLAB's ``for_each.m`` ends it:
+``for_each_save`` in a ``finally``, or ``for_each_end`` from the ``.m``'s
+``onCleanup`` (Ctrl-C, or an error before the save). ``on_error`` is not known there, and no
 ``run_recorded`` event is sent (nothing in MATLAB listens); the GUI finds
 the rows with ``run_summaries(since=, language="matlab")``.
 """
@@ -532,11 +535,14 @@ class RunRecorder:
             )
             return None
         finally:
-            self._end(error)
+            self.end(error)
 
-    def _end(self, error: "BaseException | None") -> None:
+    def end(self, error: "BaseException | None" = None) -> None:
         """The ended row, written whatever happened to the summary: a run
-        without one would read as running, then crashed."""
+        without one would read as running, then crashed. :meth:`finish`
+        calls it; call it alone for a started run that records no summary
+        (the MATLAB bridge, when its loop never reached its summary). Once
+        per started run: later calls do nothing. Never raises."""
         db = self._started_db
         if db is None:
             return

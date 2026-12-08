@@ -49,8 +49,16 @@ alternatives share it). History bundle; emptied by Clear data.
   `scifor.matlab_loop.last_token()`. `matlab_loop.assemble` keeps the finished
   loop's events in the Python loop's shapes; `for_each_save` takes the events
   of the loop planned after that mark (`take_run_events_after`), feeds the
-  recorder and finishes it. No `.m` file changed. A cleanup call with no
-  finished loop records nothing. `on_error` is not known on this path.
+  recorder and finishes it. A cleanup call with no finished loop records no
+  summary. `on_error` is not known on this path.
+  Lifecycle rows (`_run_event`, `scidb.provenance.run_lifecycle`):
+  `for_each_prepare` calls `recorder.start` (so `_run`, `_run_summary` and
+  `_run_event` share one id), and the run is always ended: `for_each_save`
+  ends it in a `finally` (finished; failed when the save raises or the
+  `.m`'s loop catch passes `loop_error`), and `+scidb/for_each.m` holds an
+  `onCleanup` calling `for_each_end(handle)`, which ends a run whose handle
+  was never consumed (Ctrl-C, or an error between prepare and the save) as
+  cancelled; after a save it is a no-op.
 * `finish` never raises (a WARN), and then sends one **`run_recorded`**
   progress event with the `run_id`. That is how a caller learns which report
   to open: the GUI run thread (kept off `run_progress`) and a pipeline's step

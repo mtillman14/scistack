@@ -428,6 +428,11 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     end
 
     handle = int64(prep{'handle'});
+    % Prepare wrote the run's "started" row. Every way out of this function
+    % must end it: for_each_save does on the normal paths; this cleanup
+    % covers Ctrl-C and any error before the save (it does nothing once
+    % for_each_save has consumed the handle).
+    run_end_cleanup = onCleanup(@() end_prepared_run(handle)); %#ok<NASGU>
 
     % --- Endpoint policy results (computed Python-side by _endpoint_policy,
     %     shared with the Python path). MATLAB does the fn WRAPPING below;
@@ -746,7 +751,8 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
         % Surface the error but still attempt to free the prepare-side
         % cache so we don't leak state on partial failures.
         try
-            py.scimatlab.bridge.for_each_save(handle, py.list(), pyargs('save', false));
+            py.scimatlab.bridge.for_each_save(handle, py.list(), pyargs('save', false, ...
+                'loop_error', err.message));
         catch
             % best-effort cleanup
         end
@@ -1028,6 +1034,16 @@ end
 %   - describe_input_for_python: kind-tagged spec serializer for Python
 %   - split_options: name-value vs option splitter
 % =========================================================================
+
+function end_prepared_run(handle)
+%END_PREPARED_RUN  onCleanup body: end a prepared run that never reached
+%   for_each_save (scimatlab.bridge.for_each_end). A no-op after a save.
+    try
+        py.scimatlab.bridge.for_each_end(handle);
+    catch end_err
+        scifor.Log.warn('for_each: could not end the prepared run: %s', end_err.message);
+    end
+end
 
 function note_run_failure(err, fn_name)
 %NOTE_RUN_FAILURE  Add the run-level failure group of an error that escaped

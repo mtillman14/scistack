@@ -649,6 +649,7 @@ def for_each_prepare(
     global _for_each_state_id_counter
     handle = _for_each_state_id_counter
     _for_each_state_id_counter += 1
+    recorder = _new_run_recorder(state.fn_name, locations, where_arg, skip_computed, save)
     _for_each_state_cache[handle] = {
         "state": state,
         "inputs": inputs,
@@ -660,9 +661,14 @@ def for_each_prepare(
         # The run's record (scidb.provenance.run_summary): for_each_save feeds
         # it the MATLAB loop's events and writes it. `loop_mark` is the newest
         # scifor plan token before this run's loop is planned.
-        "run_recorder": _new_run_recorder(state.fn_name, locations, where_arg, skip_computed, save),
+        "run_recorder": recorder,
         "loop_mark": _loop_mark(),
     }
+    # The run's "started" row (scidb.provenance.run_lifecycle), under the id
+    # the save then writes `_run` with. Every way out of +scidb/for_each.m
+    # ends it: for_each_save, or for_each_end from the .m's onCleanup.
+    run_id = recorder.start(_run_db(db))
+    Log.info(f"[bridge] for_each_prepare({fn_name}): handle={handle} run={run_id} started")
 
     from scidb.model.log import Log as _BridgeLog
 
@@ -917,8 +923,10 @@ def for_each_save(
     result_dataframes,
     save: bool = True,
     introspect: bool = False,
+    loop_error=None,
 ):
-    """Bridge entry: run scidb.for_each's save phase.
+    """Bridge entry: run scidb.for_each's save phase, then end the run
+    (its summary and its ended row, scidb.provenance.run_lifecycle).
 
     Parameters
     ----------
@@ -939,6 +947,9 @@ def for_each_save(
         (_record_id_*, _branch_params_*, _call_id, _config_keys, _where).
         _branch_params_* and _config_keys are JSON strings for MATLAB
         compatibility; all other introspect columns are plain strings.
+    loop_error : str or None
+        The message of the error MATLAB's loop raised, when this is the
+        cleanup call after it: the run's ended row then says *failed*.
 
     Returns
     -------
@@ -946,16 +957,102 @@ def for_each_save(
         The merged result table, with one row per combo and metadata +
         output columns. Same shape Python's ``scidb.for_each`` returns.
     """
-    import pandas as pd
-    from scidb.run import external_loop
-    from scifor.foreach import spread_nested_results as _spread_nested_results
-
     cached = _for_each_state_cache.pop(int(handle), None)
     if cached is None:
         raise ValueError(
             f"for_each_save: handle {handle} not found in cache "
             f"(already freed or never registered)"
         )
+
+    # The run's record. Its summary only when the MATLAB loop reached its
+    # summary (a cleanup call after nothing ran, or after the loop raised,
+    # writes none); its ended row always, whatever the save does. Written
+    # after the save, like the Python path.
+    recorder = cached.get("run_recorder")
+    loop_ran = recorder is not None and _observe_matlab_loop(recorder, cached.get("loop_mark", 0))
+    error: "BaseException | None" = RuntimeError(str(loop_error)) if loop_error else None
+    try:
+        return _save_matlab_results(
+            handle, cached, recorder if loop_ran else None, result_dataframes, save, introspect
+        )
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        _end_matlab_run(handle, cached, recorder, loop_ran, error)
+
+
+def _end_matlab_run(handle, cached: dict, recorder, loop_ran: bool, error) -> None:
+    """Write a MATLAB run's summary (when its loop ran) and its ended row
+    (scidb.provenance.run_lifecycle). Never raises."""
+    from scidb.model.log import Log
+
+    if recorder is None:
+        return
+    state = cached["state"]
+    if loop_ran:
+        recorder.finish(
+            _run_db(cached.get("db")),
+            output_types=state.output_types,
+            up_to_date=state.skip_computed_count,
+            error=error,
+        )
+        return
+    Log.debug(
+        f"[bridge] handle={handle}: no finished loop, no run summary; "
+        f"ending run={recorder.run_id} (error={type(error).__name__ if error else None})"
+    )
+    recorder.end(error)
+
+
+def for_each_end(handle) -> bool:
+    """Bridge entry: end a prepared MATLAB run that never reached
+    :func:`for_each_save`. ``+scidb/for_each.m`` calls it from an
+    ``onCleanup``, so it runs on every way out of the function: after a
+    normal save it finds the handle consumed and does nothing; after a
+    Ctrl-C (or a MATLAB error before the save) it frees the prepared state
+    and writes the run's ended row as **cancelled** — MATLAB cannot tell the
+    cleanup which of the two it was, and the run stopped before its save
+    either way. True when it ended a run. Never raises."""
+    from scidb.model.log import Log
+
+    try:
+        cached = _for_each_state_cache.pop(int(handle), None)
+        if cached is None:
+            Log.debug(f"[bridge] for_each_end: handle={handle} already consumed by for_each_save")
+            return False
+        recorder = cached.get("run_recorder")
+        Log.warn(
+            f"[bridge] for_each_end: handle={handle} run="
+            f"{getattr(recorder, 'run_id', None)}: for_each.m stopped before its save "
+            f"(Ctrl-C, or an error before the save) — recording the run as cancelled"
+        )
+        _end_matlab_run(
+            handle, cached, recorder, False,
+            KeyboardInterrupt("for_each.m stopped before its save"),
+        )
+        return True
+    except Exception as exc:  # a cleanup must never raise into MATLAB
+        Log.warn(f"[bridge] for_each_end: handle={handle}: {type(exc).__name__}: {exc}")
+        return False
+
+
+def _run_db(db):
+    """The database a MATLAB run records its lifecycle in: the one it was
+    given, else the configured one (None when there is none)."""
+    if db is not None:
+        return db
+    from scidb.store.database import database_or_none
+
+    return database_or_none()
+
+
+def _save_matlab_results(handle, cached: dict, recorder, result_dataframes, save, introspect):
+    """:func:`for_each_save`'s save phase. *recorder*: the run's, when its
+    MATLAB loop reached its summary, else None."""
+    import pandas as pd
+    from scidb.run import external_loop
+    from scifor.foreach import spread_nested_results as _spread_nested_results
 
     state = cached["state"]
     inputs = cached["inputs"]
@@ -1049,37 +1146,23 @@ def for_each_save(
         f"columns={list(result_tbl.columns)}"
     )
 
-    # The run's record: only when the MATLAB loop reached its summary (a
-    # cleanup call after nothing ran, or after the loop raised, records
-    # nothing). Written in a finally, after the save, like the Python path.
-    recorder = cached.get("run_recorder")
-    loop_ran = recorder is not None and _observe_matlab_loop(recorder, cached.get("loop_mark", 0))
-    if loop_ran:
+    # The run's recorder, when the MATLAB loop reached its summary: the save
+    # writes `_run` under the run's id (scidb.run.foreach_save). for_each_save
+    # writes the summary and the ended row afterwards (_end_matlab_run).
+    if recorder is not None:
         state.run_recorder = recorder
     save_db = db if db is not None and not isinstance(db, type(None)) else None
-    try:
-        result_tbl = external_loop.save_resolved(
-            state=state,
-            result_tbl=result_tbl,
-            # state.inputs, not the cached spec: prepare folded any constant-fed
-            # glue chain into the values (the version keys keep the RAW value and
-            # the glue's identity). Same rule as scidb.for_each's own save call.
-            inputs=state.inputs if state.inputs is not None else inputs,
-            outputs=outputs,
-            save=bool(save),
-            db=save_db,
-        )
-    finally:
-        if loop_ran:
-            from scidb.store.database import database_or_none as _database_or_none
-
-            recorder.finish(
-                save_db if save_db is not None else _database_or_none(),
-                output_types=state.output_types,
-                up_to_date=state.skip_computed_count,
-            )
-        else:
-            _Log.debug(f"[bridge] for_each_save: handle={handle}: no finished loop, run not recorded")
+    result_tbl = external_loop.save_resolved(
+        state=state,
+        result_tbl=result_tbl,
+        # state.inputs, not the cached spec: prepare folded any constant-fed
+        # glue chain into the values (the version keys keep the RAW value and
+        # the glue's identity). Same rule as scidb.for_each's own save call.
+        inputs=state.inputs if state.inputs is not None else inputs,
+        outputs=outputs,
+        save=bool(save),
+        db=save_db,
+    )
 
     if introspect and result_tbl is not None and not result_tbl.empty:
         import json as _json
