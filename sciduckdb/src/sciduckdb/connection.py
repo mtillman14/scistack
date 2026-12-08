@@ -7,6 +7,7 @@ knows nothing about which tables exist.
 """
 
 import logging
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
+
+from . import commit_log
 
 logger = logging.getLogger("sciduck")
 
@@ -145,6 +148,11 @@ class DuckConnection:
         # Per-thread change id opened by ``change()``; stamped onto log rows
         # by ``append_log.append``/``remove``.
         self._change = threading.local()
+        # Commit log (sciduckdb.commit_log): whether the open transaction ran
+        # a statement that changed rows, and whether this file has the
+        # ``_commit_log`` table (None = not checked yet on this connection).
+        self._tx_wrote: bool = False
+        self._commit_log_ready: bool | None = None
         logger.debug(
             "DuckDB lock ACQUIRED (read_only=%s): %s", self.read_only, self.db_path
         )
@@ -242,9 +250,11 @@ class DuckConnection:
             self._log_contended("execute", thread, waited, foreign_tx, sql)
             try:
                 if params:
-                    self.con.execute(sql, params)
+                    cur = self.con.execute(sql, params)
                 else:
-                    self.con.execute(sql)
+                    cur = self.con.execute(sql)
+                if commit_log.is_write_sql(sql):
+                    self._note_write(commit_log.changed_rows(cur), "execute")
             except Exception:
                 logger.exception(
                     "execute FAILED thread=%d tx_owner=%s foreign_tx=%s sql=%s",
@@ -295,7 +305,11 @@ class DuckConnection:
                 _truncate_sql(sql),
             )
             try:
-                return self.con.executemany(sql, params_list)
+                result = self.con.executemany(sql, params_list)
+                if params_list and commit_log.is_write_sql(sql):
+                    # DuckDB reports only the last row's count here.
+                    self._note_write(1, "executemany")
+                return result
             except Exception:
                 logger.exception(
                     "_executemany FAILED thread=%d tx_owner=%s foreign_tx=%s sql=%s",
@@ -337,7 +351,8 @@ class DuckConnection:
             t0 = time.perf_counter()
             self.con.register(view, frame)
             try:
-                self.con.execute(sql)
+                cur = self.con.execute(sql)
+                self._note_write(commit_log.changed_rows(cur), "insert_frame")
             except Exception:
                 logger.exception(
                     "insert_frame FAILED thread=%d tx_owner=%s foreign_tx=%s "
@@ -407,7 +422,8 @@ class DuckConnection:
             )
             self.con.register("_bulk_update_df", df)
             try:
-                self.con.execute(sql)
+                cur = self.con.execute(sql)
+                self._note_write(commit_log.changed_rows(cur), "bulk_update")
             except Exception:
                 logger.exception("bulk_update FAILED table=%s", table)
                 self._recover_from_autocommit_failure()
@@ -435,6 +451,52 @@ class DuckConnection:
         self._tx_owner = None
         self._tx_depth = 0
         self._tx_doomed = False
+        self._tx_wrote = False
+
+    # ------------------------------------------------------------------
+    # Commit log (sciduckdb.commit_log owns what the rows say)
+    # ------------------------------------------------------------------
+
+    def _note_write(self, rows: int, op: str) -> None:
+        """A statement changed *rows* rows. Inside an explicit transaction,
+        mark it as having written (``_commit`` appends the log row); in
+        autocommit, append the log row now. Call with ``_lock`` held, after
+        the statement succeeded."""
+        if rows <= 0 or self.read_only:
+            return
+        if self._tx_owner is not None:
+            self._tx_wrote = True
+            return
+        try:
+            self._append_commit_log(f"autocommit {op}")
+        except Exception:
+            # The write itself has committed; a missing log row costs one
+            # skipped canvas refresh, not the user's data.
+            logger.exception("[commit_log] append after autocommit %s FAILED", op)
+            self._recover_from_autocommit_failure()
+
+    def _append_commit_log(self, via: str) -> None:
+        """Append one ``_commit_log`` row on the raw connection (never through
+        ``execute``, so the append does not mark a write itself). Skipped on a
+        file without the table. Call with ``_lock`` held."""
+        if self._commit_log_ready is None:
+            self._commit_log_ready = bool(
+                self.con.execute(commit_log.EXISTS_SQL, [commit_log.COMMIT_LOG_TABLE]).fetchall()
+            )
+            logger.debug(
+                "[commit_log] %s table %s on %s",
+                commit_log.COMMIT_LOG_TABLE,
+                "present" if self._commit_log_ready else "absent: commits not logged",
+                self.db_path,
+            )
+        if not self._commit_log_ready:
+            return
+        writer, pid = commit_log.writer_kind(), os.getpid()
+        row = self.con.execute(commit_log.INSERT_SQL, [writer, pid]).fetchone()
+        logger.debug(
+            "[commit_log] revision=%s writer=%s pid=%d via=%s",
+            row[0] if row else None, writer, pid, via,
+        )
 
     def _notify_rollback(self) -> None:
         for callback in list(self._rollback_listeners):
@@ -549,13 +611,24 @@ class DuckConnection:
                     self._reset_tx_state()
                 rolled_back = True
             else:
+                logged = False
                 try:
+                    if self._tx_wrote and not self.read_only:
+                        self._append_commit_log("transaction")
+                    logged = True
                     self.con.execute("COMMIT")
                 except Exception:
                     logger.exception(
-                        "_commit FAILED thread=%d tx_owner=%s",
+                        "_commit FAILED thread=%d tx_owner=%s (%s)",
                         thread, self._tx_owner,
+                        "at COMMIT" if logged else "appending the commit log row",
                     )
+                    if not logged:
+                        # The failed append aborted the transaction: end it.
+                        try:
+                            self.con.execute("ROLLBACK")
+                        except Exception:
+                            pass
                     raise
                 finally:
                     self._reset_tx_state()
@@ -843,6 +916,7 @@ class DuckConnection:
                 self.db_path, read_only=getattr(self, "read_only", False)
             )
             self._open = True
+            self._commit_log_ready = None
 
     def __enter__(self):
         """Enter context manager."""

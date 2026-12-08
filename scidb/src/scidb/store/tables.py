@@ -983,6 +983,28 @@ INTENT = _core(
 )
 
 
+# One row per committed write (G2, docs/claude/duckdb-owned-state.md): the
+# revision, who wrote it (gui / script / matlab) and the process id.
+# sciduckdb's commit path appends the rows and reads them
+# (``sciduckdb.commit_log``, the owner of the concept); scidb only declares
+# the table, as it does every table. Append-only: the current revision is
+# the largest one. Not in a bundle: revisions belong to this file.
+COMMIT_LOG = _core(
+    "_commit_log",
+    "CREATE SEQUENCE IF NOT EXISTS _commit_log_seq START 1",
+    """
+    CREATE TABLE IF NOT EXISTS _commit_log (
+        revision BIGINT    PRIMARY KEY DEFAULT nextval('_commit_log_seq'),
+        writer   VARCHAR   NOT NULL CHECK (writer IN ('gui', 'script', 'matlab')),
+        pid      INTEGER   NOT NULL,
+        committed_at TIMESTAMP NOT NULL DEFAULT current_timestamp
+    )
+    """,
+    kept="the database's commit log: which process wrote each change, so the "
+    "VS Code canvas can tell its own writes from others' (G2)",
+)
+
+
 def schema_keyed_tables() -> tuple[TableDecl, ...]:
     """scidb tables built from the schema keys (their DDL is a function of
     them), in declaration order. THE list ``change_schema_keys`` rebuilds:

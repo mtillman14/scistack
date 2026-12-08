@@ -126,9 +126,10 @@ def _notify_db_written(source: str) -> None:
     """Say the server wrote the database WITHOUT asking for a refresh.
 
     For writes that don't change the graph (a dragged node's position). The
-    canvas ignores it; the extension's ``.duckdb`` watcher counts it, like a
-    ``dag_updated``, as this GUI's own write and skips the refresh it would
-    otherwise start ~2 s after every drag (GitHub #23, extension ownWrites.ts).
+    canvas ignores it. The extension's ``.duckdb`` watcher no longer needs it
+    either: since G2 it tells this server's own writes apart by the commit log
+    (``get_db_revision``, extension ownWrites.ts), not by this push's timing
+    (GitHub #23).
     """
     from scistack_gui.runtime.ws_hub import push_message
 

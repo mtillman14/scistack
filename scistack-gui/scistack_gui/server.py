@@ -645,6 +645,13 @@ def main():
 
     set_connection_policy("per_request")
 
+    # Every commit this process makes is logged as the GUI's (the commit log,
+    # sciduckdb.commit_log); the extension skips a file change whose newest
+    # foreign revision it has already drawn (get_db_revision).
+    from scidb import set_writer_kind
+
+    set_writer_kind("gui")
+
     if args.project_root is not None:
         from scistack_gui.project.config import set_project_root_hint
 

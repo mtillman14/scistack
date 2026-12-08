@@ -78,6 +78,11 @@ def main():
     )
     args = parser.parse_args()
 
+    # This process's commits are the GUI's in the commit log (sciduckdb.commit_log).
+    from scidb import set_writer_kind
+
+    set_writer_kind("gui")
+
     if args.project_root is not None:
         from scistack_gui.project.config import set_project_root_hint
 

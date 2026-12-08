@@ -1,6 +1,7 @@
 """sciduckdb: the codec and the locked connection. It creates no tables.
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
+`commit_log` (one row per committed write: who changed the file),
 `datetimes`, `append_only` (the append-only guard; `testing` holds its
 pytest fixture), `append_log` (the shape and writers of append-only log tables;
 call it as `append_log.append(...)` / `append_log.remove(...)`). The tables of a
@@ -18,6 +19,7 @@ from .connection import (
 from .append_only import AppendOnlyViolation, check_append_only
 from . import append_log
 from .append_log import LogTable, OldTableShapeError
+from .commit_log import commit_revisions, set_writer_kind, writer_kind
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -58,6 +60,9 @@ __all__ = [
     "TransactionRolledBackError",
     "AppendOnlyViolation",
     "check_append_only",
+    "commit_revisions",
+    "set_writer_kind",
+    "writer_kind",
     "array_from_storage",
     "count_null_list_elements",
     "count_nan_array_elements",
