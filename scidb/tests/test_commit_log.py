@@ -119,6 +119,22 @@ def test_bulk_writes_are_logged(db):
     assert len(_log(db._duck)) == 2
 
 
+def test_append_log_writes_and_new_locations_are_logged(db):
+    """Regression (B1): append_log writes go through _fetchall_with_frame,
+    which did not note writes, so a group change in autocommit moved no
+    revision. A new location is logged too; an existing one and an
+    unchanged group membership log nothing."""
+    duck = db._duck
+    duck.add_to_group("g", ["A"])
+    assert len(_log(duck)) == 1
+    duck.add_to_group("g", ["A"])  # unchanged: skipped
+    assert len(_log(duck)) == 1
+    duck.get_or_create_schema_id({"subject": "S01"})
+    assert len(_log(duck)) == 2
+    duck.get_or_create_schema_id({"subject": "S01"})  # exists: a read
+    assert len(_log(duck)) == 2
+
+
 def test_writer_kind_is_stamped(db):
     set_writer_kind("gui")
     db._duck.execute("INSERT INTO scratch VALUES (1)")

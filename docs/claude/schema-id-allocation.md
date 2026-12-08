@@ -2,50 +2,118 @@
 
 ## Overview
 
-Each unique combination of schema key values gets a row in the `_schema` table with an integer `schema_id` (primary key). This ID is used as a foreign key in variable data tables. There are two code paths that allocate these IDs, and they must stay consistent to avoid primary key collisions.
+Each unique combination of schema key values (a *location*) gets one row in
+the `_schema` table with an integer `schema_id`. Variable data and `_record`
+refer to it. Since plan WP B1 (`.claude/plan-duckdb-owned-state.md`,
+2026-12-07) the database hands out the ids, and a unique index keeps one row
+per location.
 
 ## The `_schema` Table
 
 ```sql
+CREATE SEQUENCE IF NOT EXISTS _schema_id_seq START 1;
 CREATE TABLE _schema (
-    schema_id INTEGER PRIMARY KEY,
+    schema_id INTEGER PRIMARY KEY DEFAULT nextval('_schema_id_seq'),
     -- one VARCHAR column per schema key (e.g. subject, session, trial)
-)
+);
+CREATE UNIQUE INDEX _schema_location
+    ON _schema ((COALESCE("subject", chr(0))), (COALESCE("session", chr(0))), ...);
 ```
 
-## ID Allocation Strategy: `MAX(schema_id) + 1`
+Declared in `scidb/src/scidb/store/tables.py` (`SCHEMA`,
+`SCHEMA_LOCATION_INDEX`, `NULL_KEY`). The index is in the declaration's
+`derived` (rendered from the keys), so a schema-key change drops it before
+`RENAME/DROP COLUMN` and re-creates it under the new keys (D15,
+`.claude/plan-schema-keys-one-path.md`).
 
-Both paths use the same strategy — `SELECT COALESCE(MAX(schema_id), 0) + 1 FROM _schema` — to allocate the next ID. This is safe for a single-user desktop application (no concurrent writes).
+Why `COALESCE` to `chr(0)`: a location leaves keys NULL, and a plain `UNIQUE`
+treats NULLs as distinct (`NULLS NOT DISTINCT` is a parse error in DuckDB
+2.0.1). `chr(0)` is no `schema_str` spelling, so `''` stays a real value.
 
-### Single-record path: `_get_or_create_schema_id()` (sciduck.py)
+Why no generated location column (the plan's first design): DuckDB 2.0.1
+refuses `RENAME/DROP COLUMN` of a generated column's source, so keyed tables
+have no generated columns (D15; a registry test enforces it).
 
-Called by `DatabaseManager.save()` → `_save_native_with_schema()` and `_save_custom_to_sciduck()`. Flow:
+## Get-or-create (one path)
 
-1. SELECT existing row matching the key values + NULLs for every other key (the key SET; no `schema_level` since 2026-12-06)
-2. If found → return existing `schema_id` (no insert)
-3. If not found → `MAX(schema_id) + 1` → INSERT → return new ID
+`SciDuck.batch_get_or_create_schema_ids(combos)` is the only writer;
+`get_or_create_schema_id(kv)` calls it with one location. Values are spelled
+by `schema_str`; keys outside the dataset schema are ignored. At most three
+statements, whatever the batch size or how many key sets it mixes:
 
-### Batch path: `batch_get_or_create_schema_ids()` (sciduck.py)
+1. Look the locations up: the requested locations are a relation built by
+   `unnest` of one list parameter per key, joined to `_schema` with
+   `IS NOT DISTINCT FROM` on every key. Requests naming one location (e.g.
+   `trial=1.0` and `trial="1"`) collapse to one first.
+2. Insert the missing ones:
+   `INSERT INTO _schema (keys) SELECT DISTINCT ... WHERE NOT EXISTS (same
+   location in _schema)`. `schema_id` comes from the column default.
+3. Look the missing ones up again.
 
-Called by `DatabaseManager.save_batch()`. Flow:
+The insert runs through `execute` (not `fetchall ... RETURNING`), so the
+commit log (C1) sees it. A save runs all of this inside its write
+transaction; alone, each statement autocommits, and `WHERE NOT EXISTS` plus
+the index still keep one row. The function does not open a transaction of its
+own: `DuckConnection` allows one transaction per connection, and threads that
+share a connection would overlap.
 
-1. SELECT all existing rows for each key set (the named keys non-NULL, the rest NULL)
-2. Match in Python against requested combos
-3. For missing combos: allocate a contiguous block starting at `MAX(schema_id) + 1`
-4. Batch INSERT via DataFrame
+`ON CONFLICT DO NOTHING` (no target) on the insert only skips a `schema_id`
+primary-key clash (see the catch-up below); it does not use the expression
+index, so a duplicate location that got past `WHERE NOT EXISTS` raises.
 
-## Historical Bug: Sequence Desync (Fixed)
+Gaps in the numbering are harmless; nothing reads meaning into the ids.
 
-Previously, the single-record path used a DuckDB sequence (`nextval('_schema_id_seq')`) while the batch path used `MAX+1` and tried to resync the sequence afterward. The resync was wrapped in `try/except: pass`, so it could fail silently. When it did, subsequent single-record saves would get already-used IDs from the stale sequence, causing `Duplicate key "schema_id: N" violates primary key constraint`.
+### The counter catch-up
 
-The fix was to make both paths use `MAX+1`, eliminating the sequence entirely. The `_schema_id_seq` sequence still exists in the DDL (for backward compatibility with existing databases) but is no longer read by either path.
+`scidb.project.table_copy.load` copies a bundle's `_schema` verbatim (ids
+included, `_record` points at them), which leaves `_schema_id_seq` behind.
+An insert whose drawn id is taken is skipped. When step 3 still misses a
+location, `_catch_up_schema_id_seq` draws the counter past `MAX(schema_id)`
+(DuckDB has no `setval`), logs a WARNING and retries once. If a location
+still has no row, the call raises.
 
-## Idempotency
+## Concurrency
 
-Schema ID allocation is inherently idempotent — `_get_or_create_schema_id` returns the existing ID if a matching row exists. The broader save idempotency comes from `DatabaseManager.save()` which checks `_record_metadata` for an existing `record_id` (a deterministic hash of class name, schema version, content hash, and metadata) and returns early if found. This means re-running the same save with identical data skips all the way past schema resolution.
+Two connections in one process creating the same location: the second write
+fails with a constraint error instead of leaving two rows
+(`test_interleaved_writers_never_duplicate_a_location`). Threads sharing one
+connection agree on every id (`test_threads_sharing_a_connection_agree`).
 
-## Test Coverage
+## Historical bugs (fixed by B1)
 
-Regression tests in `sciduck/tests/test_sciduck.py`:
-- `test_batch_then_single_schema_id_no_collision` — batch creates entries, then single-record create must not collide
-- `test_single_then_batch_schema_id_no_collision` — single-record create, then batch must reuse the existing ID and not collide on new ones
+- A sequence desync between the single path (`nextval`) and the batch path
+  (`MAX + 1`) once produced duplicate primary keys. After that, both used
+  `MAX + 1`, which agreed only by convention.
+- The old batch path matched `trial=1.0` and `trial="1"` as two missing
+  locations and inserted the same location twice.
+
+## Old project files
+
+A `_schema` whose `schema_id` has no `nextval('_schema_id_seq')` default
+(including any still carrying `schema_level`) is refused on open with
+`sciduckdb.OldTableShapeError` (`SciDuck._check_schema_shape`). It is not
+migrated (plan D5).
+
+## Logging
+
+`[sciduck] schema ids: N request(s), L location(s), F found, I new, counter
+caught up: ... (ms)` at DEBUG per call; the catch-up at WARNING; a refused
+old file at ERROR.
+
+## Timings (2026-12-08, weak dev container, file database)
+
+for_each over 2000 new locations (40 subjects x 50 trials): 0.63-0.65 s
+before B1, 0.70-0.72 s after. `batch_get_or_create_schema_ids` for 2000 new
+locations: ~19 ms before, ~45-50 ms after (the index is ~15 ms of that). A
+lone `get_or_create_schema_id` of a new location in autocommit: ~8 ms before,
+~15-20 ms after; the time is the autocommitted file write, not the index.
+
+## Test coverage
+
+`scidb/tests/test_sciduck.py`: `TestSchemaIdAllocation`,
+`TestOldProjectFilesRefused`, `TestGroupsAppendOnly` (`_variable_groups` is an
+append-only log since B1). All tests in the file run under the
+`append_only_guard` fixture.
+`scidb/tests/test_commit_log.py::test_append_log_writes_and_new_locations_are_logged`:
+a new location and an append-log write each log one commit (B1 found
+`_fetchall_with_frame` writes were not logged).

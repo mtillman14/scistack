@@ -38,7 +38,8 @@ def api_client():
 
 def _make_existing_db(path, schema_key="subject"):
     con = duckdb.connect(str(path))
-    con.execute(f"CREATE TABLE _schema (schema_id INTEGER, {schema_key} INTEGER)")
+    con.execute("CREATE SEQUENCE _schema_id_seq")
+    con.execute(f"CREATE TABLE _schema (schema_id INTEGER DEFAULT nextval('_schema_id_seq'), {schema_key} VARCHAR)")
     con.close()
 
 

@@ -671,8 +671,17 @@ class DuckConnection:
             self.con.register(view, frame)
             try:
                 if params:
-                    return self.con.execute(sql, params).fetchall()
-                return self.con.execute(sql).fetchall()
+                    rows = self.con.execute(sql, params).fetchall()
+                else:
+                    rows = self.con.execute(sql).fetchall()
+                if commit_log.is_write_sql(sql):
+                    # append_log writes through here (an INSERT ... SELECT
+                    # whose one result row is the inserted count): the commit
+                    # log must see it like an ``execute`` write (B1 found
+                    # _variable_groups appends were not logged).
+                    count = rows[0][0] if len(rows) == 1 and isinstance(rows[0][0], int) else len(rows)
+                    self._note_write(count, "_fetchall_with_frame")
+                return rows
             except Exception:
                 logger.exception(
                     "_fetchall_with_frame FAILED thread=%d tx_owner=%s foreign_tx=%s "

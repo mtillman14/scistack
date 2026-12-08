@@ -367,24 +367,47 @@ def _schema_columns(schema_keys: Sequence[str]) -> str:
 # Schema locations and variables (formerly sciduckdb's SciDuck)
 # ---------------------------------------------------------------------------
 
+#: ``_schema``'s location index: one row per location, enforced by the
+#: database (plan-duckdb-owned-state.md B1). A plain ``UNIQUE`` over the key
+#: columns treats NULLs as distinct, and a location leaves keys NULL, so the
+#: index is over each key ``COALESCE``d to :data:`NULL_KEY`. It is a safety
+#: net: the one writer (``SciDuck.batch_get_or_create_schema_ids``) inserts
+#: only locations that do not exist (``WHERE NOT EXISTS``), so a duplicate
+#: here raises loudly. Declared in ``derived`` so a schema-key change drops
+#: and re-creates it (D15).
+SCHEMA_LOCATION_INDEX = "_schema_location"
+#: What an unnamed (NULL) key reads as in :data:`SCHEMA_LOCATION_INDEX`;
+#: ``chr(0)``, which no ``schema_str`` spelling produces.
+NULL_KEY = "chr(0)"
+
+
+def _schema_location_index_sql(schema_keys: Sequence[str]) -> str:
+    """THE location index of ``_schema``, built from the declared keys."""
+    exprs = ", ".join(f'(COALESCE("{k}", {NULL_KEY}))' for k in schema_keys)
+    return f'CREATE UNIQUE INDEX IF NOT EXISTS "{SCHEMA_LOCATION_INDEX}" ON _schema ({exprs})'
+
+
 SCHEMA = _core(
     "_schema",
+    # Ids come from the database's own counter (B1), never "highest + 1".
+    # Gaps are harmless. No generated column (D15): a keyed table's columns
+    # must survive RENAME / DROP COLUMN.
+    "CREATE SEQUENCE IF NOT EXISTS _schema_id_seq START 1",
     lambda keys: f"""
     CREATE TABLE IF NOT EXISTS _schema (
-        schema_id INTEGER PRIMARY KEY,
+        schema_id INTEGER PRIMARY KEY DEFAULT nextval('_schema_id_seq'),
         {_schema_columns(keys)}
     )
     """,
-    "CREATE SEQUENCE IF NOT EXISTS _schema_id_seq START 1",
-    # schema_level ("the deepest named key in list order") is gone since
-    # 2026-12-06: a location is its key SET (plan-order-free-keys.md, stage B).
-    "ALTER TABLE _schema DROP COLUMN IF EXISTS schema_level",
     # Kept by a clear since 2026-12-07 (plan-duckdb-owned-state D8, which
     # supersedes the 2026-11-17 decision to empty it): kept `_record` rows
     # point at these locations, and the database never deletes a row (D1).
     # So after a clear, expected locations, for_each(key=[]) levels and the
-    # location picker still know the old key values.
+    # location picker still know the old key values. A file made before B1
+    # (schema_id without the counter default, or with the old schema_level
+    # column) is refused on open (``SciDuck._check_schema_shape``, D5).
     bundle=BUNDLE_HISTORY, kept=_LOCATIONS,
+    derived=(_schema_location_index_sql,),
 )
 
 # Append-only (plan D1, WP A6): a log keyed by variable_name. A save whose
@@ -406,16 +429,14 @@ VARIABLES = declare(
     )
 )
 
-_core(
+#: Append-only (plan D1, B1): ``SciDuck.add_to_group`` appends a membership,
+#: ``remove_from_group`` appends a tombstone; readers query the view.
+VARIABLE_GROUPS = _core_log(
     "_variable_groups",
-    """
-    CREATE TABLE IF NOT EXISTS _variable_groups (
-        group_name VARCHAR NOT NULL,
-        variable_name VARCHAR NOT NULL,
-        PRIMARY KEY (group_name, variable_name)
-    )
-    """,
-    bundle=BUNDLE_DATA, kept="variable groups (declarations)",
+    columns={"group_name": "VARCHAR NOT NULL", "variable_name": "VARCHAR NOT NULL"},
+    keys=("group_name", "variable_name"),
+    bundle=BUNDLE_DATA,
+    kept="variable groups (declarations)",
 )
 
 # ---------------------------------------------------------------------------

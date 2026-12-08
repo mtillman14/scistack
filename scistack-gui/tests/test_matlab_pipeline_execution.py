@@ -463,7 +463,8 @@ class TestDatabaseHandoffToMatlab:
 
         p = tmp_path / "handoff.duckdb"
         con = duckdb.connect(str(p))
-        con.execute("CREATE TABLE _schema (schema_id INTEGER, subject INTEGER)")
+        con.execute("CREATE SEQUENCE _schema_id_seq")
+        con.execute("CREATE TABLE _schema (schema_id INTEGER DEFAULT nextval('_schema_id_seq'), subject VARCHAR)")
         con.close()
 
         db_mod.init_db(p)
