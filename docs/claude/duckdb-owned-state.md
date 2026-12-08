@@ -391,6 +391,35 @@ saved, named query in the file) would give everyone the same answer.
 
 **Effort:** largest; depends on item 2. **Payoff:** largest.
 
+**Built (WP B3, 2026-12-08).** The rule is three table macros whose bodies
+live in `provenance/query.py` (`current_record_macros`), created on every
+open by `tables.ensure_macros` beside item 2's macros (TEMP copies on a
+read-only connection):
+
+| Macro | One row per | What it says |
+|---|---|---|
+| `scidb_current_run_options()` | (function, output variable) | the run-option set it last ran under |
+| `scidb_record_variant(types, record_ids)` | record | its variant key (function, accumulated constants, consumed locations, PathOutput names), `hand_save`, `run_option_stale`, `renamed_stale` |
+| `scidb_current_record(types, include_excluded)` | saved record | `is_current`, and when not, `superseded_by`: `run_options_family`, `run_options`, `renamed`, `hand_save` or `newer_version` |
+
+Any SQL client can ask `SELECT * FROM scidb_current_record() WHERE
+is_current`. Every Python reader reads them: `current_record_ids`,
+`current_records_by_schema_batch`, `latest_at_location_batch`,
+`variant_keys_batch`, `run_option_superseded_records`,
+`current_run_options`. Candidates start from `_record_save`, so a record
+whose data was deleted or cleared (A9, D8, D9) is never current, and
+excluded records (A5, `not_excluded_sql`) take part only with
+`include_excluded`. MATLAB needed no change: `raw_sql.m` only wraps a
+`where=` fragment for Python's filter and restates no "current" rule; a
+MATLAB user who wants the rule in raw SQL selects from the macro.
+
+Two known differences from the old Python walk, both finer (they split a
+variant the old code merged): constants compare by their stored `repr`, so
+`(1, 2)` and `[1, 2]` differ; and a function consuming one param with two
+values upstream keeps both, where the old walk kept the last one it
+visited. `scidb/tests/test_current_record_view.py` keeps the old code as an
+oracle and checks both agree on each rule.
+
 ### 4. GUI undo: an automatic logbook instead of before-and-after photos
 
 **Plain language.** Each canvas edit, the GUI photographs the canvas tables
@@ -773,7 +802,7 @@ quadrantChart
 | 6 | Drop the scratch copies | Small | Less to go wrong | Time it, then do |
 | 7 | Sanity checks, shared queries | Small | Guards against bad writes from MATLAB | When convenient |
 | 2 | Lineage in one recursive query | Medium | Faster provenance | Do, checked against the old walk |
-| 3 | "Current result" rule as a view | Large | Python and MATLAB agree | Biggest win; after item 2 |
+| 3 | "Current result" rule as a view | Large | Python and MATLAB agree | **Built** (B3): `scidb_current_record()` |
 | 4 | Undo from append-only tables | Large | Removes the photographs and G5 | With the append-only conversion |
 | 5 | Deletes by triggers | Large | Small | Not now; only variable-data tables could ever need it |
 | — | Append-only conversion + sciduckdb guard | Large (about 100 statements) | The decided rule; unlocks 4 and G5 | Plan table by table, guard first |

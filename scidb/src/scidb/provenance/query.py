@@ -800,7 +800,9 @@ def run_option_axes(duck, fn_names) -> dict:
 def current_run_options(duck, fn_names) -> dict:
     """``{(fn_name, output_type): label}`` — the run-option set each function was **most
     recently run under**, judged by the newest ``_record_save`` among the
-    outputs of its invocations.
+    outputs of its invocations. Read from ``scidb_current_run_options()``
+    (:func:`current_record_macros`, plan B3), the same answer the current-record
+    rule compares against; the label is :func:`run_options_label`'s.
 
     This is what "current" means for run options, and it is deliberately
     **per function, not per schema location** — the opposite scope from code
@@ -828,82 +830,23 @@ def current_run_options(duck, fn_names) -> dict:
     names = sorted({n for n in fn_names if n and n != SAVE_FUNCTION_NAME})
     if not names:
         return {}
-    rows = _chunked_in(
-        duck,
-        "SELECT inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
-        "inv.across_variants, inv.iteration_level, orec.type, MAX(rs.timestamp) "
-        "FROM scidb_invocation() inv "
-        "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
-        "JOIN _record orec ON orec.record_id = io.output_record_id "
-        "JOIN _record_save rs ON rs.record_id = io.output_record_id "
-        "WHERE inv.function_name IN ({ph}) "
-        "GROUP BY inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
-        "inv.across_variants, inv.iteration_level, orec.type",
-        names,
+    rows = duck.fetchall(
+        "SELECT function_name, output_type, distribute, as_table, for_columns, "
+        f"across_variants, iteration_level FROM {CURRENT_RUN_OPTIONS_MACRO}() "
+        "WHERE function_name IN (SELECT unnest(?::VARCHAR[]))",
+        [names],
     )
-    newest: dict = {}  # (fn, output type) -> (timestamp, label)
-    for fn_name, dist, at, fc, av, lvl, out_type, ts in rows:
-        label = run_options_label(dist, at, fc, av, lvl)
-        key = (fn_name, out_type)
-        # Label breaks a timestamp tie deterministically, as `_order_versions`
-        # does with the hash.
-        candidate = (ts or "", label)
-        if key not in newest or candidate > newest[key]:
-            newest[key] = candidate
-    return {key: label for key, (_ts, label) in newest.items()}
-
-
-def renamed_superseded_records(duck, record_ids, *, inv_map: dict | None = None) -> set:
-    """Which of ``record_ids`` were produced under a function name that has
-    since been RENAMED (``_function_rename``, written by
-    ``scidb.store.rename.rename_functions``) and were saved before the rename --
-    ``{record_id, ...}``. The one owner of that rule; the load path's latest
-    collapse and node state's current records both ask it.
-
-    The recorded name is identity, so ``filter_emg``'s records and
-    ``emg_alice.filter_emg``'s are two variants at one location: without this
-    a load after Share as library was ambiguous, and a downstream step ran
-    once per name. A record the OLD name writes after the rename (the
-    project still runs its own ``filter_emg`` elsewhere) is current again.
-    """
-    rids = list(dict.fromkeys(record_ids))
-    if not rids:
-        return set()
-    renamed = dict(
-        duck.fetchall("SELECT old_name, MAX(renamed_at) FROM _function_rename GROUP BY old_name")
-    )
-    if not renamed:
-        return set()
-    if inv_map is None:
-        inv_map = producing_invocation_batch(duck, rids)
-    candidates = [rid for rid in rids if rid in inv_map and inv_map[rid][1] in renamed]
-    if not candidates:
-        return set()
-    saved = dict(
-        _chunked_in(
-            duck,
-            "SELECT record_id, MAX(timestamp) FROM _record_save "
-            "WHERE record_id IN ({ph}) GROUP BY record_id",
-            candidates,
-        )
-    )
-    stale = {
-        rid for rid in candidates
-        if (saved.get(rid) or "") <= renamed[inv_map[rid][1]]
+    return {
+        (fn_name, out_type): run_options_label(dist, at, fc, av, lvl)
+        for fn_name, out_type, dist, at, fc, av, lvl in rows
     }
-    if stale:
-        logger.debug(
-            "renamed_supersession: %d of %d record(s) were produced under a name "
-            "since renamed (%s) — not current", len(stale), len(rids), sorted(renamed),
-        )
-    return stale
 
 
-def run_option_superseded_records(
-    duck, record_ids, *, inv_map: dict | None = None, run_map: dict | None = None
-) -> set:
+def run_option_superseded_records(duck, record_ids) -> set:
     """Which of ``record_ids`` were built under a run-option set their producing
-    function has since been re-run away from — ``{record_id, ...}``.
+    function has since been re-run away from — ``{record_id, ...}``. Read from
+    ``scidb_record_variant()``'s ``run_option_stale`` (plan B3), the rule the
+    current-record view applies (:func:`current_record_ids`, rule 2).
 
     **One owner for the global run-option rule.** It was written out twice and
     needed in three places, and the third (node state) never got it: until
@@ -916,11 +859,8 @@ def run_option_superseded_records(
 
     Judged **per function, globally** — see :func:`current_run_options` for why
     that is the right scope and the opposite of the code-version rule. The
-    per-LOCATION family rule in ``_find_record`` is a separate, finer thing that
-    only that caller needs: its variant key splits the two option sets apart
-    (a distributed run's ``output_num`` is the slice index), so it must
-    reconcile them within a location before this rule ever applies.
-    ``current_records_by_schema_batch`` keys more coarsely and needs only this.
+    per-LOCATION family rule (rule 1 of :func:`current_record_ids`) is a
+    separate, finer thing.
 
     Scope is the record's **direct producer**, matching the load path exactly —
     node state's whole job is to predict what a load will hand the next run, so
@@ -930,60 +870,27 @@ def run_option_superseded_records(
     coexist on screen?"), where an upstream flip does make a record stale. That
     difference is intentional; do not merge them without deciding which
     question node state is asking.
-
-    ``inv_map`` / ``run_map`` let a caller that has already batched
-    :func:`producing_invocation_batch` and :func:`invocation_run_options_batch`
-    pass them in rather than pay for them twice (the collapse hot path —
-    ``project_batched_provenance_hot_paths``).
     """
     rids = list(dict.fromkeys(record_ids))
     if not rids:
         return set()
-    if inv_map is None:
-        inv_map = producing_invocation_batch(duck, rids)
-    if not inv_map:
-        return set()
-    if run_map is None:
-        run_map = invocation_run_options_batch(
-            duck, [inv[0] for inv in inv_map.values()]
+    stale = {
+        rid
+        for (rid,) in duck.fetchall(
+            f"SELECT record_id FROM {RECORD_VARIANT_MACRO}(record_ids := ?::VARCHAR[]) "
+            "WHERE run_option_stale",
+            [rids],
         )
-
-    # Cheap gate: only functions that ever ran more than one way can have a
-    # superseded set at all, and that is the ordinary case for every project
-    # that has never flipped a flag.
-    multi_way = run_option_axes(duck, {inv[1] for inv in inv_map.values()})
-    if not multi_way:
-        return set()
-    current = current_run_options(duck, multi_way)
-    if not current:
-        return set()
-    # Currency is per (function, OUTPUT variable): one batched type read.
-    types = dict(
-        _chunked_in(
-            duck, "SELECT record_id, type FROM _record WHERE record_id IN ({ph})", rids
-        )
-    )
-
-    stale = set()
-    for rid in rids:
-        inv = inv_map.get(rid)
-        if inv is None:  # a raw save has no producing invocation and no options
-            continue
-        label = run_map.get(inv[0])
-        wanted = current.get((inv[1], types.get(rid)))
-        if label is not None and wanted is not None and label != wanted:
-            stale.add(rid)
+    }
     if stale:
         # DEBUG, not INFO: node state calls this per variable per canvas
         # refresh, so an INFO line here is a per-refresh multiple — the shape
-        # that made scistack.log 24 MB (2026-09-22). Callers that want a summary
-        # at INFO log their own, once, for the whole collapse (`_find_record`).
+        # that made scistack.log 24 MB (2026-09-22).
         logger.debug(
             "run_option_supersession: %d of %d record(s) were built under a "
-            "superseded run-option set (current: %s)",
+            "superseded run-option set",
             len(stale),
             len(rids),
-            current,
         )
     return stale
 
@@ -3461,65 +3368,309 @@ def _annotate_variants(duck, groups: dict, group_records: dict) -> list[dict]:
 RAW_VARIANT = ("__raw__",)
 
 
-def _variant_consumed_batch(duck, record_ids) -> dict:
-    """``{record_id: (*locations, *pooled inputs)}``: what a record consumed, as the
-    variant key counts it (see :func:`variant_keys_batch`). Each part sorted.
+# ---------------------------------------------------------------------------
+# "Which result is current?": THE rule, as SQL the database owns (plan B3,
+# docs/claude/duckdb-owned-state.md item 3). Three table macros, created by
+# ``scidb.store.tables.ensure_macros`` beside ``graph.provenance_macros`` (TEMP
+# copies on a read-only connection), so MATLAB and a plain SQL client read the
+# same answer ``load``, node state and the location picker get:
+#
+#   SELECT * FROM scidb_current_record() WHERE is_current
+#
+# Python never restates the rule: :func:`current_record_ids`,
+# :func:`current_records_by_schema_batch`, :func:`latest_at_location_batch`,
+# :func:`variant_keys_batch`, :func:`run_option_superseded_records` and
+# :func:`current_run_options` all read these macros. No materialized views in
+# DuckDB 2.0, and a trigger-kept cache would update its own rows (plan D1), so
+# it is computed on read.
+# ---------------------------------------------------------------------------
+#: ``FROM scidb_current_run_options()``: per (function, OUTPUT variable) the
+#: run-option set it was most recently run under (:func:`current_run_options`).
+CURRENT_RUN_OPTIONS_MACRO = "scidb_current_run_options"
+#: ``FROM scidb_record_variant(types := [...], record_ids := [...])``: each
+#: record's variant key and its per-record supersession facts.
+RECORD_VARIANT_MACRO = "scidb_record_variant"
+#: ``FROM scidb_current_record(types := [...], include_excluded := false)``:
+#: every saved record with ``is_current`` and, when not, ``superseded_by``.
+CURRENT_RECORD_MACRO = "scidb_current_record"
 
-    Not :func:`consumed_input_schema_ids`, which is what a ``where=`` load matches
-    against and must keep every location.
-    """
-    ids = list(dict.fromkeys(record_ids))
-    if not ids:
-        return {}
-    rows = _chunked_in(
-        duck,
-        "SELECT io.output_record_id, r.schema_id, ii.param_name, r.type, p.param_name "
-        "FROM _invocation_output io "
-        "JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id "
-        "JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _invocation_pooled p ON p.invocation_id = ii.invocation_id "
-        "AND p.param_name = ii.param_name "
-        "WHERE io.output_record_id IN ({ph}) "
-        f"AND r.type NOT IN {_types_sql(NON_VARIABLE_INPUT_TYPES)} "
-        "AND r.schema_id IS NOT NULL",
-        ids,
-        tail_params=NON_VARIABLE_INPUT_TYPES,
+#: ``superseded_by`` values, in the order the rule applies them.
+SUPERSEDED_FAMILY = "run_options_family"
+SUPERSEDED_RUN_OPTIONS = "run_options"
+SUPERSEDED_RENAMED = "renamed"
+SUPERSEDED_HAND_SAVE = "hand_save"
+SUPERSEDED_NEWER = "newer_version"
+
+#: The identity of an invocation's run-option set, as one string. Equal
+#: exactly when :func:`run_options_label` is equal (each list sorted, an
+#: empty list and NULL alike, ``distribute`` through ``scidb_invocation()``),
+#: but it is a KEY, not the label: the label stays spelled once, in Python.
+_RUN_OPTIONS_KEY_SQL = (
+    "concat('distribute=', COALESCE(inv.distribute, 'false'), "
+    "'; as_table=', array_to_string(list_sort(COALESCE(inv.as_table, []::VARCHAR[])), ','), "
+    "'; for_columns=', array_to_string(list_sort(COALESCE(inv.for_columns, []::VARCHAR[])), ','), "
+    "'; across_variants=', "
+    "array_to_string(list_sort(COALESCE(inv.across_variants, []::VARCHAR[])), ','), "
+    "'; level=', CASE WHEN inv.iteration_level IS NULL THEN '-' "
+    "ELSE '[' || array_to_string(list_sort(inv.iteration_level), '/') || ']' END)"
+)
+
+
+def _lit(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def current_record_macros() -> tuple[tuple[str, str, str], ...]:
+    """``((name, parameters, body), ...)`` for the "which result is current"
+    macros, in creation order; ``ensure_macros`` runs ``CREATE MACRO
+    name(parameters) AS TABLE body``."""
+    from scidb.provenance.graph import (
+        EDGE_CONSTANT,
+        EDGE_CONSTANT_GLUE,
+        EDGE_SELECTION,
+        EDGE_VARIABLE,
+        INVOCATION_MACRO,
+        LINEAGE_EDGE_MACRO,
     )
-    locations: dict = {}
-    pooled: dict = {}
-    for rid, schema_id, param, rtype, pooled_param in rows:
-        if pooled_param is None:
-            locations.setdefault(rid, set()).add(schema_id)
-        else:
-            pooled.setdefault(rid, set()).add((param, rtype))
-    return {
-        rid: (*sorted(locations.get(rid, ())), *sorted(pooled.get(rid, ())))
-        for rid in {*locations, *pooled}
-    }
+
+    save = _lit(SAVE_FUNCTION_NAME)
+    non_variable = "(" + ", ".join(_lit(t) for t in NON_VARIABLE_INPUT_TYPES) + ")"
+
+    # Per (function, output variable): the option set whose outputs were saved
+    # most recently. Ties break on the key, so the answer never flaps.
+    run_options = f"""
+        WITH per_set AS (
+            SELECT inv.function_name, orec.type AS output_type,
+                   {_RUN_OPTIONS_KEY_SQL} AS run_options_key,
+                   any_value(inv.distribute) AS distribute,
+                   any_value(inv.as_table) AS as_table,
+                   any_value(inv.for_columns) AS for_columns,
+                   any_value(inv.across_variants) AS across_variants,
+                   any_value(inv.iteration_level) AS iteration_level,
+                   max(rs.timestamp) AS last_saved
+            FROM {INVOCATION_MACRO}() inv
+            JOIN _invocation_output io ON io.invocation_id = inv.invocation_id
+            JOIN _record orec ON orec.record_id = io.output_record_id
+            JOIN _record_save rs ON rs.record_id = io.output_record_id
+            WHERE inv.function_name <> {save}
+            GROUP BY ALL
+        )
+        SELECT * FROM per_set
+        QUALIFY row_number() OVER (
+            PARTITION BY function_name, output_type
+            ORDER BY last_saved DESC, run_options_key DESC) = 1
+    """
+
+    # Each record's variant key (see variant_keys_batch for what is in it and
+    # why) plus the two per-record rules: the global run-option rule and the
+    # renamed-function rule. Constants accumulate over the whole upstream
+    # closure (scidb_lineage_edge()'s variable edges from each record's
+    # producing invocation, the lowest id: producing_invocation_batch); UNION,
+    # so a cycle ends by itself.
+    record_variant = f"""
+        WITH RECURSIVE
+        seed AS (
+            SELECT r.record_id, r.type FROM _record r
+            WHERE (types IS NULL OR list_contains(types, r.type))
+              AND (record_ids IS NULL OR r.record_id IN (SELECT unnest(record_ids)))
+        ),
+        prod AS (
+            SELECT output_record_id AS record_id, min(invocation_id) AS invocation_id
+            FROM _invocation_output GROUP BY output_record_id
+        ),
+        anc(seed, record_id) AS (
+            SELECT record_id, record_id FROM seed
+            UNION
+            SELECT anc.seed, e.input_record_id
+            FROM anc
+            JOIN prod ON prod.record_id = anc.record_id
+            JOIN {LINEAGE_EDGE_MACRO}() e ON e.invocation_id = prod.invocation_id
+            WHERE e.kind = {_lit(EDGE_VARIABLE)}
+        ),
+        glue_value AS (
+            -- A Parameter-fed glue record's RAW constant (glue_source_batch:
+            -- the lowest input record wins; NULL unless it is a constant).
+            SELECT io.output_record_id AS record_id,
+                   first(CASE WHEN src.type = {_lit(CONSTANT_TYPE)} THEN c.value_repr END
+                         ORDER BY ii.input_record_id) AS value_repr
+            FROM _invocation_output io
+            JOIN _record vr ON vr.record_id = io.output_record_id
+                           AND vr.type = {_lit(CONSTANT_GLUE_TYPE)}
+            JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id
+            LEFT JOIN _record src ON src.record_id = ii.input_record_id
+            LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id
+            GROUP BY io.output_record_id
+        ),
+        inv_const AS (
+            -- One "fn.param=value" per constant an invocation consumed, namespaced
+            -- by the consuming function. A missing value reads as None.
+            SELECT e.invocation_id,
+                   i.function_name || '.' || e.param_name || '=' || COALESCE(
+                       CASE WHEN e.kind = {_lit(EDGE_CONSTANT_GLUE)} THEN g.value_repr
+                            ELSE e.value_repr END, 'None') AS pair
+            FROM {LINEAGE_EDGE_MACRO}() e
+            JOIN _invocation i ON i.invocation_id = e.invocation_id
+            LEFT JOIN glue_value g ON g.record_id = e.input_record_id
+            WHERE e.kind IN ({_lit(EDGE_CONSTANT)}, {_lit(EDGE_SELECTION)},
+                             {_lit(EDGE_CONSTANT_GLUE)})
+        ),
+        branch AS (
+            SELECT anc.seed AS record_id, list_sort(list(DISTINCT ic.pair)) AS pairs
+            FROM anc
+            JOIN prod ON prod.record_id = anc.record_id
+            JOIN inv_const ic ON ic.invocation_id = prod.invocation_id
+            GROUP BY anc.seed
+        ),
+        consumed AS (
+            -- The consumed input locations; a pooled input (_invocation_pooled)
+            -- counts by param and type only. Over every producing invocation.
+            SELECT io.output_record_id AS record_id,
+                   list_sort(list(DISTINCT r.schema_id)
+                             FILTER (WHERE p.param_name IS NULL)) AS locations,
+                   list_sort(list(DISTINCT ii.param_name || ':' || r.type)
+                             FILTER (WHERE p.param_name IS NOT NULL)) AS pooled
+            FROM seed
+            JOIN _invocation_output io ON io.output_record_id = seed.record_id
+            JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id
+            JOIN _record r ON r.record_id = ii.input_record_id
+            LEFT JOIN _invocation_pooled p ON p.invocation_id = ii.invocation_id
+                                          AND p.param_name = ii.param_name
+            WHERE r.type NOT IN {non_variable} AND r.schema_id IS NOT NULL
+            GROUP BY io.output_record_id
+        ),
+        path_out AS (
+            SELECT invocation_id, list_sort(list(param_name || '=' || name)) AS names
+            FROM _invocation_path_output GROUP BY invocation_id
+        ),
+        renamed AS (
+            SELECT old_name, max(renamed_at) AS renamed_at
+            FROM _function_rename GROUP BY old_name
+        ),
+        saved AS (
+            SELECT rs.record_id, max(rs.timestamp) AS saved_at
+            FROM _record_save rs JOIN seed ON seed.record_id = rs.record_id
+            GROUP BY rs.record_id
+        ),
+        v AS (
+            SELECT s.record_id, s.type, prod.invocation_id, inv.function_name,
+                   CASE WHEN prod.invocation_id IS NOT NULL
+                        THEN {_RUN_OPTIONS_KEY_SQL} END AS run_options_key,
+                   COALESCE(array_to_string(b.pairs, ', '), '') AS branch_signature,
+                   list_concat(
+                       COALESCE(CAST(c.locations AS VARCHAR[]),
+                                []::VARCHAR[]),
+                       COALESCE(c.pooled, []::VARCHAR[])) AS consumed,
+                   po.names AS path_outputs,
+                   (prod.invocation_id IS NULL OR inv.function_name = {save}) AS hand_save,
+                   COALESCE(cro.run_options_key <> {_RUN_OPTIONS_KEY_SQL}, false)
+                       AS run_option_stale,
+                   COALESCE(COALESCE(sv.saved_at, '') <= rn.renamed_at, false) AS renamed_stale
+            FROM seed s
+            LEFT JOIN prod ON prod.record_id = s.record_id
+            LEFT JOIN {INVOCATION_MACRO}() inv ON inv.invocation_id = prod.invocation_id
+            LEFT JOIN branch b ON b.record_id = s.record_id
+            LEFT JOIN consumed c ON c.record_id = s.record_id
+            LEFT JOIN path_out po ON po.invocation_id = prod.invocation_id
+            LEFT JOIN {CURRENT_RUN_OPTIONS_MACRO}() cro
+                   ON cro.function_name = inv.function_name AND cro.output_type = s.type
+            LEFT JOIN renamed rn ON rn.old_name = inv.function_name
+            LEFT JOIN saved sv ON sv.record_id = s.record_id
+        )
+        SELECT v.*,
+               CASE WHEN invocation_id IS NULL THEN {_lit(RAW_VARIANT[0])}
+                    ELSE concat_ws(' | ', function_name, '{{' || branch_signature || '}}',
+                                   '[' || array_to_string(consumed, ', ') || ']',
+                                   array_to_string(path_outputs, ', '))
+               END AS variant_key
+        FROM v
+    """
+
+    # The rule over every SAVED record (a record whose data was deleted has no
+    # save event: scidb.store.deleted_records), each at its newest save; an
+    # excluded record (scidb.store.record_exclusion) only when asked for.
+    newest_first = "ORDER BY timestamp DESC, record_id DESC"
+    current_record = f"""
+        WITH cand AS (
+            SELECT r.record_id, r.schema_id, max(rs.timestamp) AS timestamp
+            FROM _record_save rs JOIN _record r ON r.record_id = rs.record_id
+            WHERE (types IS NULL OR list_contains(types, r.type))
+              AND (include_excluded OR {not_excluded_sql("r")})
+            GROUP BY r.record_id, r.schema_id
+        ),
+        v AS (
+            SELECT rv.*, cand.schema_id, cand.timestamp
+            FROM cand JOIN {RECORD_VARIANT_MACRO}(types := types) rv
+                 ON rv.record_id = cand.record_id
+        ),
+        ruled AS (
+            SELECT v.*,
+                CASE
+                    -- 1. Run-option families: within one variant at one location,
+                    --    only the option set holding the newest record survives.
+                    WHEN run_options_key IS DISTINCT FROM first_value(run_options_key) OVER (
+                        PARTITION BY type, schema_id, variant_key {newest_first})
+                        THEN {_lit(SUPERSEDED_FAMILY)}
+                    -- 2. The global run-option rule, 3. renamed functions.
+                    WHEN run_option_stale THEN {_lit(SUPERSEDED_RUN_OPTIONS)}
+                    WHEN renamed_stale THEN {_lit(SUPERSEDED_RENAMED)}
+                    -- 4. Hand saves replace every other variant saved before them.
+                    WHEN NOT hand_save AND timestamp < max(timestamp) FILTER (WHERE hand_save)
+                        OVER (PARTITION BY type, schema_id)
+                        THEN {_lit(SUPERSEDED_HAND_SAVE)}
+                END AS rule
+            FROM v
+        ),
+        ranked AS (
+            SELECT ruled.*, row_number() OVER (
+                PARTITION BY type, schema_id, variant_key, rule IS NULL {newest_first}) AS rn
+            FROM ruled
+        )
+        SELECT record_id, type, schema_id, timestamp, invocation_id, function_name,
+               variant_key, branch_signature, consumed, path_outputs, run_options_key,
+               hand_save, (rule IS NULL AND rn = 1) AS is_current,
+               CASE WHEN rule IS NOT NULL THEN rule
+                    WHEN rn > 1 THEN {_lit(SUPERSEDED_NEWER)} END AS superseded_by
+        FROM ranked
+    """
+    return (
+        (CURRENT_RUN_OPTIONS_MACRO, "", run_options),
+        (RECORD_VARIANT_MACRO, "types := NULL, record_ids := NULL", record_variant),
+        (CURRENT_RECORD_MACRO, "types := NULL, include_excluded := false", current_record),
+    )
 
 
-def variant_keys_batch(
-    duck,
-    record_ids,
-    *,
-    inv_map: dict | None = None,
-    bp_map: dict | None = None,
-) -> dict:
-    """THE variant of each record: ``{record_id: key}`` (P4, 2026-11-01).
+def _variant_key_tuple(row) -> tuple:
+    """A ``scidb_record_variant()`` row's variant key as the Python tuple
+    :func:`variant_keys_batch` returns. ``row`` is ``(invocation_id,
+    function_name, branch_signature, consumed, path_outputs)``."""
+    inv_id, fn_name, signature, consumed, path_outputs = row
+    if inv_id is None:
+        return RAW_VARIANT
+    key = (fn_name, signature, tuple(consumed or ()))
+    if path_outputs:
+        key = key + (tuple(path_outputs),)
+    return key
+
+
+def variant_keys_batch(duck, record_ids) -> dict:
+    """THE variant of each record: ``{record_id: key}`` (P4, 2026-11-01), read
+    from ``scidb_record_variant()`` (plan B3: the database owns the rule).
 
     Two records at one schema location of one variable are the SAME variant
     — one a newer version of the other — exactly when they share this key:
 
     * the producing function's recorded NAME;
-    * the accumulated upstream constants (:func:`branch_params_batch`, as one
-      ``variant_signature``) — a different constant anywhere upstream is a
-      different variant;
-    * the consumed input schema locations (:func:`_variant_consumed_batch`) — the
-      same output location computed from different input locations
-      (``where=Side=='L'`` vs ``'R'``) is a different variant; a re-saved input at
-      the SAME location is not. An input that pooled whatever its location held,
-      with no ``where=``, counts by name and type only: added data is the same
-      variant, just newer, and a selection's narrowing is in the branch params.
+    * the accumulated upstream constants, as one signature (``fn.param=value``
+      pairs, each value its stored ``repr``) — a different constant anywhere
+      upstream is a different variant;
+    * the consumed input schema locations — the same output location computed
+      from different input locations (``where=Side=='L'`` vs ``'R'``) is a
+      different variant; a re-saved input at the SAME location is not. An
+      input that pooled whatever its location held, with no ``where=``, counts
+      by name and type only: added data is the same variant, just newer, and a
+      selection's narrowing is in the branch params;
+    * a named PathOutput (``figure_identity``): two instances never supersede
+      each other. Appended only when present.
 
     Deliberately NOT in the key (decision 2026-11-01, "newer version"):
 
@@ -3533,37 +3684,24 @@ def variant_keys_batch(
     * the input record ids — a changed upstream input is the same variant,
       just newer.
 
-    Raw records (no producing invocation) are :data:`RAW_VARIANT`. Pass the
-    maps when the caller already has them (the load hot path).
+    Raw records (no producing invocation) are :data:`RAW_VARIANT`. Unknown ids
+    are absent.
+
+    Known edges where the SQL key is finer than the pre-B3 Python walk (it
+    compared ``ast.literal_eval``-ed values and let a later ``fn.param`` on the
+    walk overwrite an earlier one): two spellings of one value (``(1, 2)`` and
+    ``[1, 2]``) and one function consuming one param with two values upstream
+    each count as different variants here.
     """
     ids = list(dict.fromkeys(record_ids))
     if not ids:
         return {}
-    if inv_map is None:
-        inv_map = producing_invocation_batch(duck, ids)
-    if bp_map is None:
-        bp_map = branch_params_batch(duck, ids)
-    consumed_map = _variant_consumed_batch(duck, ids)
-    names_map = path_outputs_batch(duck, {inv[0] for inv in inv_map.values() if inv})
-    out: dict = {}
-    for rid in ids:
-        inv = inv_map.get(rid)
-        if inv is None:
-            out[rid] = RAW_VARIANT
-            continue
-        key = (
-            inv[1],
-            variant_signature(bp_map.get(rid, {})),
-            consumed_map.get(rid, ()),
-        )
-        # A named PathOutput is WHICH figure this is (figure_identity): two
-        # instances never supersede each other. Appended only when present,
-        # so every other key is unchanged.
-        names = names_map.get(inv[0])
-        if names:
-            key = key + (tuple(sorted(names.items())),)
-        out[rid] = key
-    return out
+    rows = duck.fetchall(
+        "SELECT record_id, invocation_id, function_name, branch_signature, consumed, "
+        f"path_outputs FROM {RECORD_VARIANT_MACRO}(record_ids := ?::VARCHAR[])",
+        [ids],
+    )
+    return {row[0]: _variant_key_tuple(row[1:]) for row in rows}
 
 
 def path_outputs_batch(duck, invocation_ids) -> dict:
@@ -3594,48 +3732,63 @@ class CurrentRecords:
     #: Locations where an older run-option set lost to a newer one.
     superseded_families: int = 0
     #: Records dropped by the run-option family rule, and by the global
-    #: run-option / renamed-function rules.
+    #: run-option / renamed-function / hand-save rules.
     dropped_by_family: int = 0
     dropped_globally: int = 0
 
 
-def current_record_ids(duck, rows, *, context: str = "current_record_ids") -> CurrentRecords:
-    """THE "which records are current" rule over candidate records.
+def current_record_ids(
+    duck, rows, *, context: str = "current_record_ids", include_excluded: bool = False
+) -> CurrentRecords:
+    """THE "which records are current" rule, read from ``scidb_current_record()``.
 
-    ``rows`` are ``(record_id, type, schema_id, timestamp)``, one per record,
-    ``timestamp`` its newest save. A record is current when it is the newest
-    record of its variant (:func:`variant_keys_batch`) at its own
-    ``(type, schema_id)``, after three supersession rules:
+    ``rows`` are ``(record_id, type, schema_id, timestamp)``: the candidates a
+    caller wants an answer for, each at its newest save. Every caller passes
+    whole locations (every saved record of a type at the locations it asks
+    about), so the answer is the database's: a record is current when it is
+    the newest record of its variant (:func:`variant_keys_batch`) at its own
+    ``(type, schema_id)``, after four supersession rules, applied in this
+    order (``superseded_by`` names the one that dropped a record):
 
-    1. **Run-option families.** ``distribute`` / ``as_table`` /
-       ``across_variants`` are folded into ``invocation_id``, so re-running
-       unchanged code under another flag writes a second record at the same
-       location. Within one variant at one location holding records from more
-       than one option set, only the set holding the most recently saved
-       record survives.
-    2. **Global run-option rule** (:func:`run_option_superseded_records`): a
-       record produced under an option set other than the one its function
-       last ran under is stale even where it is the only record.
-    3. **Renamed functions** (:func:`renamed_superseded_records`): a record of
-       a since-renamed step is history once the new name exists.
-    4. **Hand saves replace.** A record saved by hand (``Var.save(...)``: the
-       raw variant, or a ``__save__`` invocation when the save carried extra
-       keyword arguments) supersedes every OTHER variant's records saved
-       before it at its location (:func:`_replaced_by_hand_saves`). A pipeline
-       run saved after it coexists with it as its own variant.
+    1. **Run-option families** (``run_options_family``). ``distribute`` /
+       ``as_table`` / ``across_variants`` are folded into ``invocation_id``, so
+       re-running unchanged code under another flag writes a second record at
+       the same location. Within one variant at one location holding records
+       from more than one option set, only the set holding the most recently
+       saved record survives.
+    2. **Global run-option rule** (``run_options``,
+       :func:`run_option_superseded_records`): a record produced under an
+       option set other than the one its function last ran under (per output
+       variable, :func:`current_run_options`) is stale even where it is the
+       only record.
+    3. **Renamed functions** (``renamed``): a record of a since-renamed step
+       (``_function_rename``, written by ``scidb.store.rename``) saved before
+       the rename is history. The recorded name is identity, so
+       ``filter_emg``'s records and ``emg_alice.filter_emg``'s are two
+       variants at one location: without this a load after Share as library
+       was ambiguous, and a downstream step ran once per name. A record the
+       OLD name writes after the rename is current again.
+    4. **Hand saves replace** (``hand_save``). A record saved by hand
+       (``Var.save(...)``: the raw variant, or a ``__save__`` invocation when
+       the save carried extra keyword arguments) supersedes every OTHER
+       variant's records saved before it at its location. A pipeline run saved
+       after it coexists with it as its own variant.
 
-    ONE OWNER (P4, 2026-11-01): ``load(version_id="latest")``
-    (``DatabaseManager._find_record``), node state
-    (:func:`latest_at_location_batch`, :func:`superseded_batch`) and the
-    location picker (:func:`current_records_by_schema_batch`) all ask this,
-    so what a load returns and what staleness compares against cannot differ.
+    ONE OWNER (P4, 2026-11-01; SQL since B3, 2026-12-08): the rule lives in
+    the database (:func:`current_record_macros`), and ``load(version_id=
+    "latest")`` (``DatabaseManager._find_record``), node state
+    (:func:`latest_at_location_batch`, :func:`superseded_batch`), the location
+    picker (:func:`current_records_by_schema_batch`) and MATLAB / raw SQL all
+    read it, so what a load returns and what staleness compares against cannot
+    differ.
 
-    A record kept as lineage after its data was deleted (plan D2, D9) is
-    never current: its save events went with its data
-    (``scidb.store.deleted_records``), so it has no ``timestamp`` and every
-    caller, which builds ``rows`` from ``_record_save``, leaves it out. A row
-    with no timestamp is dropped here too, so no caller can make one current.
+    Excluded records are candidates only with ``include_excluded``
+    (``inspect.records(include_excluded=True)``). A record kept as lineage
+    after its data was deleted (plan D2, D9) is never current: its save events
+    went with its data (``scidb.store.deleted_records``); a row with no
+    timestamp is dropped here too.
     """
+    started = time.perf_counter()
     rows = list(rows)
     no_save = [r[0] for r in rows if r[3] is None]
     if no_save:
@@ -3644,56 +3797,53 @@ def current_record_ids(duck, rows, *, context: str = "current_record_ids") -> Cu
             context, len(no_save), no_save[:5],
         )
         rows = [r for r in rows if r[3] is not None]
-    all_rids = [r[0] for r in rows]
-    if not all_rids:
+    if not rows:
         return CurrentRecords(kept=frozenset(), variant_keys={})
-    inv_map = producing_invocation_batch(duck, all_rids)
-    vkeys = variant_keys_batch(duck, all_rids, inv_map=inv_map)
-    run_map = invocation_run_options_batch(duck, [inv[0] for inv in inv_map.values()])
-
-    groups: dict = {}  # (type, schema_id, variant) -> [(timestamp, rid)]
-    families: dict = {}  # (type, schema_id, variant) -> {run options: [(ts, rid)]}
-    for rid, rtype, sid, ts in rows:
-        key = (rtype, sid, vkeys[rid])
-        groups.setdefault(key, []).append((ts, rid))
-        inv = inv_map.get(rid)
-        if inv is not None:
-            families.setdefault(key, {}).setdefault(run_map.get(inv[0]), []).append((ts, rid))
-
-    dropped: set = set()
-    superseded_families = 0
-    for key, by_run in families.items():
-        if len(by_run) < 2:
+    wanted = {r[0] for r in rows}
+    types = sorted({r[1] for r in rows})
+    verdicts = duck.fetchall(
+        "SELECT record_id, type, schema_id, variant_key, invocation_id, function_name, "
+        "branch_signature, consumed, path_outputs, is_current, superseded_by "
+        f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[], include_excluded := ?)",
+        [types, bool(include_excluded)],
+    )
+    kept: set = set()
+    vkeys: dict = {}
+    by_rule: dict = {}
+    family_groups: set = set()
+    for rid, rtype, sid, vkey, *key_cols, is_current, superseded_by in verdicts:
+        if rid not in wanted:
             continue
-        newest_run = max(by_run, key=lambda run: max(by_run[run]))
-        superseded_families += 1
-        lost = [rid for run, members in by_run.items() if run != newest_run for _ts, rid in members]
-        dropped.update(lost)
+        vkeys[rid] = _variant_key_tuple(key_cols)
+        if is_current:
+            kept.add(rid)
+        elif superseded_by is not None:
+            by_rule[superseded_by] = by_rule.get(superseded_by, 0) + 1
+            if superseded_by == SUPERSEDED_FAMILY:
+                family_groups.add((rtype, sid, vkey))
+    unanswered = wanted - vkeys.keys()
+    if unanswered:
+        # The caller passed a record the view does not hold (excluded without
+        # include_excluded, or no save event): it cannot be current.
         logger.debug(
-            "%s: %s at schema_id=%s was run under %s — keeping %r, superseding "
-            "%d record(s) from the other option set(s)",
-            context, key[0], key[1], sorted(by_run, key=str), newest_run, len(lost),
+            "%s: %d candidate(s) are not in %s() (excluded or no save): %s",
+            context, len(unanswered), CURRENT_RECORD_MACRO, sorted(unanswered)[:5],
         )
-    by_family = len(dropped)
-
-    stale = run_option_superseded_records(
-        duck, all_rids, inv_map=inv_map, run_map=run_map
-    ) | renamed_superseded_records(duck, all_rids, inv_map=inv_map)
-    stale |= _replaced_by_hand_saves(rows, vkeys)
-    globally = stale - dropped
-    dropped |= stale
-
-    kept = set()
-    for members in groups.values():
-        live = [m for m in members if m[1] not in dropped]
-        if live:
-            kept.add(max(live)[1])
+    by_family = by_rule.get(SUPERSEDED_FAMILY, 0)
+    globally = sum(
+        n for rule, n in by_rule.items() if rule not in (SUPERSEDED_FAMILY, SUPERSEDED_NEWER)
+    )
+    logger.debug(
+        "%s: %d of %d candidate(s) current over %d type(s) in %.1f ms; superseded %s",
+        context, len(kept), len(wanted), len(types),
+        (time.perf_counter() - started) * 1000, by_rule or "none",
+    )
     return CurrentRecords(
         kept=frozenset(kept),
         variant_keys=vkeys,
-        superseded_families=superseded_families,
+        superseded_families=len(family_groups),
         dropped_by_family=by_family,
-        dropped_globally=len(globally),
+        dropped_globally=globally,
     )
 
 
@@ -3701,33 +3851,27 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
     """Batched :func:`_current_records_by_schema`, which delegates here.
 
     ``{schema_id: [record_id, ...]}``: the CURRENT records of a variable at
-    each location, by THE rule (:func:`current_record_ids`) — the records a
-    ``latest`` load returns and the next run consumes. One owner: before
-    2026-11-01 this kept its own (constants-only) variant key and its own copy
-    of the run-option and renamed rules, and node state could disagree with the
-    load path (2026-09-22, ``test_run_option_variants.py::
+    each location, read from ``scidb_current_record()`` (THE rule,
+    :func:`current_record_ids`) — the records a ``latest`` load returns and
+    the next run consumes. One owner: before 2026-11-01 this kept its own
+    (constants-only) variant key and its own copy of the run-option and
+    renamed rules, and node state could disagree with the load path
+    (2026-09-22, ``test_run_option_variants.py::
     TestNodeStateAgreesWithTheLoadPath``).
     """
+    started = time.perf_counter()
     rows = duck.fetchall(
-        "SELECT type, schema_id, record_id, timestamp FROM ("
-        "SELECT r.type, r.schema_id, rm.record_id, rm.timestamp, "
-        f"{LATEST_SAVE_PER_RECORD_SQL} AS rn "
-        "FROM _record_save rm JOIN _record r ON r.record_id = rm.record_id "
-        "WHERE r.type = ? AND " + not_excluded_sql("r")
-        + ") WHERE rn = 1",
-        [variable_name],
-    )
-    if not rows:
-        return {}
-    current = current_record_ids(
-        duck,
-        [(rid, rtype, sid, ts) for rtype, sid, rid, ts in rows],
-        context=f"current_records_by_schema({variable_name})",
+        f"SELECT schema_id, record_id FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) "
+        "WHERE is_current ORDER BY schema_id, record_id",
+        [[variable_name]],
     )
     out: dict = {}
-    for _rtype, sid, rid, _ts in rows:
-        if rid in current.kept:
-            out.setdefault(sid, []).append(rid)
+    for sid, rid in rows:
+        out.setdefault(sid, []).append(rid)
+    logger.debug(
+        "current_records_by_schema(%s): %d current record(s) at %d location(s) in %.1f ms",
+        variable_name, len(rows), len(out), (time.perf_counter() - started) * 1000,
+    )
     return out
 
 
@@ -3784,44 +3928,33 @@ def latest_at_location_batch(duck, record_ids) -> dict:
     # No early return on an empty `meta`: a record that has vanished from
     # `_record` must still get an entry below, because both per-record helpers
     # return None for it and None != rid is what makes it read as superseded.
-    types = list({rtype for rtype, _sid in meta.values()})
+    types = sorted({rtype for rtype, _sid in meta.values()})
 
-    # Every candidate at every location of interest, in one sweep per type:
-    # each record once, at its newest save event.
-    cand_rows = _chunked_in(
-        duck,
-        "SELECT type, schema_id, record_id, timestamp FROM ("
-        "SELECT r.type, r.schema_id, rm.record_id, rm.timestamp, "
-        f"{LATEST_SAVE_PER_RECORD_SQL} AS rn "
-        "FROM _record_save rm JOIN _record r ON r.record_id = rm.record_id "
-        "WHERE r.type IN ({ph}) AND " + not_excluded_sql("r")
-        + ") WHERE rn = 1",
-        types,
-    )
-    wanted = {(rtype, sid) for rtype, sid in meta.values()}
-    by_loc: dict = {}
-    for rtype, sid, rid, ts in cand_rows:
-        if (rtype, sid) in wanted:
-            by_loc.setdefault((rtype, sid), []).append((ts, rid))
-    for pairs in by_loc.values():
-        pairs.sort(key=lambda p: (p[0], p[1]), reverse=True)
-
-    # The variant half is THE rule (current_record_ids): the current record of
-    # each variant at each location, run-option and renamed supersession
-    # included, exactly what a `latest` load returns.
-    current = current_record_ids(
-        duck,
-        [(rid, rtype, sid, ts) for (rtype, sid), pairs in by_loc.items() for ts, rid in pairs],
-        context="latest_at_location_batch",
-    )
-    vkeys = dict(current.variant_keys)
-    missing = [rid for rid in ids if rid in meta and rid not in vkeys]
-    vkeys.update(variant_keys_batch(duck, missing))
-    current_of: dict = {}  # (type, schema_id, variant) -> current record
-    for (rtype, sid), pairs in by_loc.items():
-        for _ts, rid in pairs:
-            if rid in current.kept:
-                current_of[(rtype, sid, vkeys[rid])] = rid
+    # THE rule (scidb_current_record(), current_record_ids): the current record
+    # of each variant at each location, run-option, renamed and hand-save
+    # supersession included, exactly what a `latest` load returns.
+    vkeys: dict = {}
+    current_of: dict = {}  # (type, schema_id, variant key) -> current record
+    if types:
+        for rid, rtype, sid, vkey, is_current in duck.fetchall(
+            "SELECT record_id, type, schema_id, variant_key, is_current "
+            f"FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[])",
+            [types],
+        ):
+            vkeys[rid] = vkey
+            if is_current:
+                current_of[(rtype, sid, vkey)] = rid
+    # An asked-about record that is no candidate (excluded, or its data
+    # deleted) still has a variant: the current record of THAT variant.
+    missing = [rid for rid in meta if rid not in vkeys]
+    if missing:
+        vkeys.update(
+            duck.fetchall(
+                f"SELECT record_id, variant_key FROM {RECORD_VARIANT_MACRO}"
+                "(record_ids := ?::VARCHAR[])",
+                [missing],
+            )
+        )
 
     out: dict = {}
     for rid in ids:
@@ -4884,36 +5017,3 @@ def variable_content_fingerprint(duck, variable: str) -> tuple[int, int]:
     )
     salt = int(overrides[0] or 0) if overrides else 0
     return (int(row[0]), int(row[1] or 0) ^ salt)
-
-
-def _is_hand_save(variant_key: tuple) -> bool:
-    """A record saved by hand: the raw variant, or a direct save whose extra
-    keyword arguments are anchored on a synthetic ``__save__`` invocation."""
-    return variant_key == RAW_VARIANT or variant_key[0] == SAVE_FUNCTION_NAME
-
-
-def _replaced_by_hand_saves(rows, vkeys: dict) -> set:
-    """Records superseded by a newer hand save at their own location
-    (:func:`current_record_ids`, rule 4; user decision 2026-11-01: a
-    hand-correction REPLACES the pipeline output there, in load and node state
-    alike). ``rows`` are ``(record_id, type, schema_id, timestamp)``."""
-    newest_hand: dict = {}  # (type, schema_id) -> newest hand-save timestamp
-    for rid, rtype, sid, ts in rows:
-        if _is_hand_save(vkeys[rid]):
-            loc = (rtype, sid)
-            if loc not in newest_hand or ts > newest_hand[loc]:
-                newest_hand[loc] = ts
-    replaced = {
-        rid
-        for rid, rtype, sid, ts in rows
-        if not _is_hand_save(vkeys[rid])
-        and (rtype, sid) in newest_hand
-        and ts < newest_hand[(rtype, sid)]
-    }
-    if replaced:
-        logger.debug(
-            "current_record_ids: %d record(s) replaced by a newer hand save at "
-            "their location",
-            len(replaced),
-        )
-    return replaced
