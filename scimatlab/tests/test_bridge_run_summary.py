@@ -132,3 +132,87 @@ def test_an_earlier_standalone_loop_is_not_mistaken_for_this_run(db):
     prep = _prepare(db, [1])
     for_each_save(prep["handle"], [], save=False)
     assert run_summaries(db._duck, "double_rs") == []
+
+
+# ---------------------------------------------------------------------------
+# The run's lifecycle rows (_run_event; scidb.provenance.run_lifecycle):
+# for_each_prepare starts the run, and every way out of +scidb/for_each.m
+# ends it — for_each_save, or for_each_end from the .m's onCleanup.
+# ---------------------------------------------------------------------------
+
+from scidb.provenance.run_lifecycle import run_states  # noqa: E402
+from scimatlab import bridge as _bridge  # noqa: E402
+from scimatlab.bridge import for_each_end  # noqa: E402
+
+
+def _states(db):
+    return [(s.function_name, s.language, s.state) for s in run_states(db._duck)]
+
+
+def test_prepare_starts_the_run_and_a_save_ends_it_under_one_id(db):
+    prep = _prepare(db, [1, 2])
+    # Between prepare and save (the MATLAB loop is going) the run reads as running.
+    assert _states(db) == [("double_rs", "matlab", "running")]
+    _matlab_loop_ran([1, 2], completed=2)
+    for_each_save(prep["handle"], [_result(prep, {1, 2})], save=True)
+
+    (state,) = run_states(db._duck)
+    assert state.state == "finished"
+    (s,) = run_summaries(db._duck, "double_rs")
+    # One id joins _run_event, _run and _run_summary, as on the Python path.
+    assert s.run_id == state.run_id
+    assert [r[0] for r in db._duck.fetchall("SELECT run_id FROM _run")] == [state.run_id]
+    # The onCleanup's call after a save does nothing.
+    assert for_each_end(prep["handle"]) is False
+    assert _states(db) == [("double_rs", "matlab", "finished")]
+
+
+def test_a_run_with_nothing_to_do_ends_finished(db):
+    prep = _prepare(db, [1])
+    for_each_save(prep["handle"], [], save=False)  # the .m's 0-combos path
+    assert _states(db) == [("double_rs", "matlab", "finished")]
+
+
+def test_a_loop_that_raised_ends_the_run_failed(db):
+    prep = _prepare(db, [1])
+    # The .m's catch around scifor.for_each passes MATLAB's error message.
+    for_each_save(prep["handle"], [], save=False, loop_error="Undefined function 'foo'.")
+    assert _states(db) == [("double_rs", "matlab", "failed")]
+    assert run_summaries(db._duck, "double_rs") == []
+
+
+def test_a_save_that_raises_still_ends_the_run_failed(db, monkeypatch):
+    from scidb.run import external_loop
+
+    def _boom(**_kw):
+        raise RuntimeError("save refused")
+
+    monkeypatch.setattr(external_loop, "save_resolved", _boom)
+    prep = _prepare(db, [1])
+    _matlab_loop_ran([1], completed=1)
+    with pytest.raises(RuntimeError, match="save refused"):
+        for_each_save(prep["handle"], [_result(prep, {1})], save=True)
+    assert _states(db) == [("double_rs", "matlab", "failed")]
+
+
+def test_ctrl_c_before_the_save_ends_the_run_cancelled_and_frees_the_handle(db):
+    prep = _prepare(db, [1, 2])
+    handle = int(prep["handle"])
+    # Ctrl-C mid-loop: for_each.m never reaches for_each_save; its onCleanup
+    # calls for_each_end.
+    assert for_each_end(handle) is True
+    assert _states(db) == [("double_rs", "matlab", "cancelled")]
+    assert handle not in _bridge._for_each_state_cache
+    assert for_each_end(handle) is False  # once only
+    with pytest.raises(ValueError, match="not found in cache"):
+        for_each_save(handle, [], save=False)
+
+
+def test_for_each_m_ends_every_prepared_run():
+    """No MATLAB here: check the .m wires the cleanup and the loop error."""
+    src = (
+        Path(__file__).parent.parent / "src" / "scimatlab" / "matlab" / "+scidb" / "for_each.m"
+    ).read_text()
+    assert "onCleanup(@() end_prepared_run(handle))" in src
+    assert "py.scimatlab.bridge.for_each_end(handle)" in src
+    assert "'loop_error', err.message" in src

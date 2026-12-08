@@ -48,6 +48,7 @@ from .entry import (
     codec_storage_columns,
     ensure_variable_classdefs,
     for_each_describe_loaded_input,
+    for_each_end,
     for_each_prepare,
     for_each_save,
     free_batch,

@@ -217,3 +217,17 @@ def test_pid_alive_knows_this_process_and_refuses_invalid_ids():
     assert pid_alive(os.getpid()) is True
     assert pid_alive(0) is False
     assert pid_alive(-1) is False
+
+
+def test_end_alone_ends_a_started_run_once_without_a_summary(db):
+    """RunRecorder.end: the ended row for a started run that records no
+    summary (the MATLAB bridge when its loop never reached its summary)."""
+    from scidb.provenance.run_summary import RunRecorder
+
+    rec = RunRecorder("lc_ext", language="matlab")
+    run_id = rec.start(db)
+    assert run_state(db._duck, run_id).state == RUNNING
+    rec.end(KeyboardInterrupt())
+    rec.end(None)  # once only: the first ending stands
+    assert run_state(db._duck, run_id).state == CANCELLED
+    assert run_summaries(db._duck, "lc_ext") == []
