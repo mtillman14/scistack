@@ -137,6 +137,35 @@ Above 1,000,000 combinations the call raises before building the product. The
 GUI's 📋 Inventory button shows the same table. Details:
 `docs/claude/data-inventory.md`.
 
+## Append-only tables (TableDecl.log)
+
+The database is append-only (`.claude/plan-duckdb-owned-state.md` D1). A
+fixed table whose rows change is declared append-only in
+`scidb.store.tables`; it is then created as a log `<name>__log` plus a view
+`<name>` of the current rows (shape and writers: sciduckdb README, "Append-only
+log tables"). Readers keep querying `<name>`; writers use only
+`append_log.append` / `append_log.remove`.
+
+```python
+from sciduckdb import append_log
+from scidb.store import tables
+
+POSITIONS = tables.declare(tables.TableDecl.log_table(
+    "_pipeline_node_positions", owner="scistack_gui",
+    columns={"pipeline_id": "VARCHAR", "node_id": "VARCHAR", "x": "DOUBLE", "y": "DOUBLE"},
+    keys=("pipeline_id", "node_id"),          # THE owner of the key columns
+    statements=(),                            # extra statements, run after the log DDL
+))
+tables.ensure(duck, POSITIONS.name)
+append_log.append(duck, POSITIONS.log, [{"pipeline_id": "p", "node_id": "7", "x": 1.0, "y": 2.0}])
+```
+
+`decl.append_only` says whether a declaration is one. On open (`ensure` /
+`ensure_core`, read-only connections included) a declared append-only table
+that exists as a plain table is refused with `sciduckdb.OldTableShapeError`:
+"This project file was created by an older SciStack (table X has the old
+shape). Create a new project." Checked once per connection and table.
+
 ## Logging
 
 Every scidb operation logs through the shared [`scistacklog`](../scistacklog/README.md) facade. `configure_database()` points both log files beside the database file and writes a run-context header (package versions, Python version, pid), so each log file is self-describing:

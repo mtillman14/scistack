@@ -1,9 +1,11 @@
 """sciduckdb: the codec and the locked connection. It creates no tables.
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
-`datetimes`. The tables of a project database, `_schema`
-included, are scidb's (`scidb.store.tables`, `scidb.store.sciduck.SciDuck`). This file is the
-facade; import from `sciduckdb`, not from the modules.
+`datetimes`, `append_log` (the shape and writers of append-only log tables;
+call it as `append_log.append(...)` / `append_log.remove(...)`). The tables of a
+project database, `_schema` included, are scidb's (`scidb.store.tables`,
+`scidb.store.sciduck.SciDuck`). This file is the facade; import from
+`sciduckdb`, not from the modules.
 """
 
 from .connection import (
@@ -12,6 +14,8 @@ from .connection import (
     TransactionRolledBackError,
     connect_file,
 )
+from . import append_log
+from .append_log import LogTable, OldTableShapeError
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -42,6 +46,9 @@ from .datetimes import (
 )
 
 __all__ = [
+    "append_log",
+    "LogTable",
+    "OldTableShapeError",
     "schema_str",
     "DuckConnection",
     "DatabaseFileTooNewError",

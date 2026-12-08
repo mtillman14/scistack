@@ -36,6 +36,7 @@ ALLOWED = {
     "scidb/src/scidb/store/db_save.py": "the per-variable <Type>_data tables (dynamic)",
     "scidb/src/scidb/store/db_save_batch.py": "the per-variable <Type>_data tables (dynamic)",
     "scidb/src/scidb/project/verify.py": "an in-memory copy of a bundle, not a project database",
+    "sciduckdb/src/sciduckdb/append_log.py": "the log+view DDL builder; tables declared via TableDecl.log",
     "scistack-gui/scistack_gui/stores/pipeline_store.py": "TableDecls, owner scistack_gui",
     "scistack-gui/scistack_gui/stores/layout.py": "TableDecls, owner scistack_gui",
     "scistack-gui/scistack_gui/stores/node_wiring.py": "TableDecls, owner scistack_gui",
