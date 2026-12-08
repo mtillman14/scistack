@@ -19,14 +19,8 @@ import { usePlanRun, type PlanRequest } from '../context/PlanRunContext'
 import { useRunLog } from '../context/RunLogContext'
 import { useNodeFailures } from '../context/NodeFailuresContext'
 import { movePinsAfterRun, usePinGate } from './Variants/RunPinGate'
+import { runnableSteps, type PlanEntry } from './planEntries'
 
-interface PlanEntry {
-  step: string
-  pipeline: string
-  endpoint: boolean
-  state: 'green' | 'red' | 'unknown'
-  n_combos: number
-}
 
 export default function PipelineRunController() {
   const { planRequest, clearPlan } = usePlanRun()
@@ -129,6 +123,8 @@ function PlanPreviewDialog({
 }) {
   const [entries, setEntries] = useState<PlanEntry[] | null>(null)
   const [error, setError] = useState('')
+  const runnable = runnableSteps(entries)
+  const canRun = !error && runnable.length > 0
 
   useEffect(() => {
     setEntries(null)
@@ -161,6 +157,7 @@ function PlanPreviewDialog({
                 <tr>
                   <th style={styles.th}>step</th>
                   <th style={styles.th}>pipeline</th>
+                  <th style={styles.th}>language</th>
                   <th style={{ ...styles.th, textAlign: 'right' }}>combos</th>
                   <th style={styles.th}>state</th>
                 </tr>
@@ -168,16 +165,18 @@ function PlanPreviewDialog({
               <tbody>
                 {entries.map((e, i) => (
                   <tr key={`${e.pipeline}-${e.step}-${i}`}
-                      style={e.endpoint ? styles.endpointRow : undefined}>
+                      style={e.skip_reason ? styles.skippedRow : e.endpoint ? styles.endpointRow : undefined}>
                     <td style={styles.tdStep}>
                       {e.endpoint && <span style={styles.endpointTag}>endpoint</span>}
                       {e.step}
+                      {e.skip_reason && <div style={styles.skipReason}>skipped: {e.skip_reason}</div>}
                     </td>
                     <td style={styles.tdPipeline}>{e.pipeline}</td>
-                    <td style={{ ...styles.td, textAlign: 'right' }}>{e.n_combos}</td>
+                    <td style={styles.td}>{e.language ?? '—'}</td>
+                    <td style={{ ...styles.td, textAlign: 'right' }}>{e.n_combos ?? '—'}</td>
                     <td style={styles.td}>
-                      <span style={{ ...styles.chip, ...STATE_CHIP[e.state] ?? STATE_CHIP.unknown }}>
-                        {e.state}
+                      <span style={{ ...styles.chip, ...STATE_CHIP[e.skip_reason ? 'red' : e.state] ?? STATE_CHIP.unknown }}>
+                        {e.skip_reason ? 'skipped' : e.state}
                       </span>
                     </td>
                   </tr>
@@ -192,9 +191,10 @@ function PlanPreviewDialog({
             Cancel
           </button>
           <button
-            style={error || entries === null || entries.length === 0 ? styles.runBtnDisabled : styles.runBtn}
-            onClick={() => onRun(request, [...new Set((entries ?? []).map(e => e.step))])}
-            disabled={!!error || entries === null || entries.length === 0}
+            style={canRun ? styles.runBtn : styles.runBtnDisabled}
+            onClick={() => onRun(request, runnable)}
+            disabled={!canRun}
+            title={canRun ? undefined : 'No step in this plan can run'}
             type="button"
           >
             ▶ Run
@@ -294,6 +294,16 @@ const styles: Record<string, React.CSSProperties> = {
   },
   endpointRow: {
     background: 'rgba(162, 28, 175, 0.12)',
+  },
+  skippedRow: {
+    opacity: 0.6,
+  },
+  skipReason: {
+    fontFamily: 'sans-serif',
+    fontSize: 11,
+    color: '#fca5a5',
+    whiteSpace: 'normal',
+    marginTop: 2,
   },
   endpointTag: {
     display: 'inline-block',

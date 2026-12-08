@@ -151,6 +151,8 @@
     "src/components/Sidebar/schemaKeyTypes.test.ts",
     "src/components/bugReport.ts",
     "src/components/bugReport.test.ts",
+    "src/components/planEntries.ts",
+    "src/components/planEntries.test.ts",
     "src/components/schemaText.ts",
     "src/components/schemaText.test.ts",
     "src/components/schemaKeysResult.ts",

@@ -14,8 +14,9 @@ Two jobs:
    Pipelines are built fresh per request (in-session objects; the document
    is the persistent form — spec persistence stays deliberately unbuilt).
 
-``plan_pipeline`` is the plan-preview data source (R2): compile, then
-``pipe.plan(target)`` — nothing executes.
+``plan_pipeline`` is the plan-preview data source (R2): every canvas step
+(``scope_steps``, each name resolved by ``registry.resolve_function``) on the
+route ``start_pipeline_run`` takes (``run_route``) — nothing executes.
 """
 
 from __future__ import annotations
@@ -2538,29 +2539,63 @@ def _scope_function_labels(db, pipeline_id: str, identity=None) -> list[str]:
     return labels
 
 
-def pipeline_has_matlab_steps(db, pipeline_id: str) -> bool:
-    """True if ``pipeline_id``'s scope, or any pipeline it (transitively)
-    uses, contains a MATLAB function node.
+def scope_steps(db, pipeline_id: str) -> list[dict]:
+    """Every function node across ``pipeline_id`` and the pipelines it
+    (transitively) uses, each resolved ONCE through
+    ``registry.resolve_function``:
+    ``[{scope_id, node_id, function, language, reason}]``.
 
-    ``build_backend_pipeline``/``run_pipeline`` can only ever compile
-    Python steps: ``registry.get_function(fn_label)`` raises ``KeyError``
-    for a MATLAB-registered function name, which the per-node loop above
-    already catches and silently skips (logged as a warning) — a MATLAB-
-    containing pipeline run today just quietly omits its MATLAB steps
-    rather than erroring. ``start_pipeline_run`` (``services/run_service.py``) uses this
-    check to route such a pipeline to host-side MATLAB execution instead
-    (see plan-matlab-pipeline-execution.md) — the same
-    ``matlab_registry.is_matlab_function`` over ``_scope_function_node_ids``
-    test ``code_export_service`` already uses to detect a scope's language.
+    ``language`` is ``"python"``, ``"matlab"`` or ``None`` (missing from both
+    registries; ``reason`` says why). Run routing
+    (:func:`pipeline_has_matlab_steps`), the plan preview
+    (:func:`plan_pipeline`) and the MATLAB pipeline script all read this
+    list, so "what will Run do?" has one answer (plan-duckdb-owned-state C4).
     """
-    from scistack_gui.matlab import registry as matlab_registry
+    from scistack_gui.project.registry import resolve_function
     from scistack_gui.services.portability_service import _closure_pipeline_ids
 
-    for pid in _closure_pipeline_ids(db, pipeline_id):
-        for _node_id, fn_label in _scope_function_node_ids(db, pid):
-            if matlab_registry.is_matlab_function(fn_label):
-                return True
-    return False
+    out: list[dict] = []
+    for scope_id in _closure_pipeline_ids(db, pipeline_id):
+        for node_id, fn_label in _scope_function_node_ids(db, scope_id):
+            resolved = resolve_function(fn_label)
+            out.append(
+                {
+                    "scope_id": scope_id,
+                    "node_id": node_id,
+                    "function": fn_label,
+                    "language": resolved.language,
+                    "reason": resolved.reason,
+                }
+            )
+    return out
+
+
+def run_route(steps: list[dict]) -> str:
+    """``"matlab"`` when any of *steps* (from :func:`scope_steps`) is a MATLAB
+    function, else ``"python"``: the route ``start_pipeline_run`` takes. On
+    the MATLAB route the script runs the MATLAB steps only; Python steps are
+    excluded (``generate_matlab_pipeline_command``)."""
+    return "matlab" if any(s["language"] == "matlab" for s in steps) else "python"
+
+
+# What the plan and the MATLAB script say about a Python step on the MATLAB
+# route. One string, so the dialog and the run's warnings read alike.
+PYTHON_ON_MATLAB_ROUTE = (
+    "Python function: excluded from the MATLAB pipeline run; run it separately"
+)
+
+
+def pipeline_has_matlab_steps(db, pipeline_id: str) -> bool:
+    """True if ``pipeline_id``'s scope, or any pipeline it (transitively)
+    uses, contains a MATLAB function node (:func:`run_route` over
+    :func:`scope_steps`).
+
+    ``build_backend_pipeline``/``run_pipeline`` compile Python steps only.
+    ``start_pipeline_run`` (``services/run_service.py``) uses this check to
+    route such a pipeline to host-side MATLAB execution instead (see
+    plan-matlab-pipeline-execution.md).
+    """
+    return run_route(scope_steps(db, pipeline_id)) == "matlab"
 
 
 def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
@@ -2625,15 +2660,19 @@ def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
     vis = Visibility.load(db)
 
     for node_id, fn_label in _scope_function_node_ids(db, pipeline_id):
-        try:
-            fn = registry.get_function(fn_label)
-        except KeyError:
-            logger.warning(
-                "[execution] scope %s: function '%s' not in registry — skipped",
+        resolved = registry.resolve_function(fn_label)
+        if resolved.language != "python":
+            # A MATLAB step is the MATLAB route's to run (run_route); this
+            # compile is Python's. The plan lists both (plan_pipeline).
+            log = logger.info if resolved.language == "matlab" else logger.warning
+            log(
+                "[execution] scope %s: '%s' not compiled into the Python pipeline (%s)",
                 pipeline_id,
                 fn_label,
+                resolved.reason or f"{resolved.language} function",
             )
             continue
+        fn = resolved.fn
         # Scoped to THIS node's own wiring (derive_target_for_node), never
         # every node/call site sharing fn_label — see
         # _scope_function_node_ids for why (same fix as the single-node
@@ -2855,43 +2894,139 @@ def _discard_compiled(built: dict) -> None:
 def plan_pipeline(db, pipeline_id: str, target: str = "") -> list[dict]:
     """The plan-preview data (R2): compile + plan; nothing executes.
 
-    Entries: step, pipeline, endpoint, state (green/red/unknown), n_combos.
-    Functions excluded from compilation because a required input is
-    disconnected (direct) or starved by one (cascaded) still appear here —
-    synthetic entries with n_combos=0 and a skip_reason — rather than
-    silently vanishing from the preview.
+    Entries: step, pipeline, language ("python"/"matlab"/None), endpoint,
+    state (green/red/unknown), n_combos (None when unknown), and, for a step
+    that will NOT run, a skip_reason. Every canvas step of the closure
+    appears (plan-duckdb-owned-state C4): nothing is dropped silently.
+
+    The route is :func:`run_route` over :func:`scope_steps`, as
+    ``start_pipeline_run`` decides it:
+
+    - **python**: the compiled pipeline's own ``plan()``. A Python node that
+      compiled no step (no runnable target) is listed as skipped.
+    - **matlab**: every MATLAB step, as the MATLAB script runs them (state
+      unknown: the MATLAB route has no dry-run). Python steps are skipped
+      with :data:`PYTHON_ON_MATLAB_ROUTE`, the MATLAB script's own warning.
+
+    A function in neither registry is skipped with ``resolve_function``'s
+    reason. Functions excluded because a required input is disconnected
+    (direct) or starved (cascaded) are skipped with that reason.
     """
-    built: dict = {}
-    try:
-        pipe = build_backend_pipeline(db, pipeline_id, built)
-        entries = pipe.plan(target=target or None)
-    finally:
-        _discard_compiled(built)
-    result = [
-        {
-            "step": e["step"],
-            "pipeline": e["pipeline"],
-            "endpoint": bool(e["endpoint"]),
-            "state": e["state"],
-            "n_combos": len(e["combos"]),
-        }
-        for e in entries
-    ]
-    planned_steps = {e["step"] for e in result}
-    for skipped in disconnected_report_entries(db, pipeline_id):
-        if skipped["step"] in planned_steps:
-            continue
-        result.append(
+    from scidb.model.roles import endpoint_kind
+
+    from scistack_gui.stores import pipeline_store
+
+    steps = scope_steps(db, pipeline_id)
+    route = run_route(steps)
+    names = {p["pipeline_id"]: p["name"] for p in pipeline_store.list_pipelines(db)}
+
+    result: list[dict] = []
+    skipped: list[dict] = []
+    if route == "python":
+        built: dict = {}
+        try:
+            pipe = build_backend_pipeline(db, pipeline_id, built)
+            entries = pipe.plan(target=target or None)
+            compiled_nodes = {
+                spec.tag for p in built.values() for spec in p.steps
+            }
+        finally:
+            _discard_compiled(built)
+        result = [
             {
-                "step": skipped["step"],
-                "pipeline": skipped["pipeline"],
+                "step": e["step"],
+                "pipeline": e["pipeline"],
+                "language": "python",
+                "endpoint": bool(e["endpoint"]),
+                "state": e["state"],
+                "n_combos": len(e["combos"]),
+            }
+            for e in entries
+        ]
+        for step in steps:
+            if step["language"] is None:
+                skipped.append(_skipped_entry(names, step, step["reason"]))
+            elif not target and step["node_id"] not in compiled_nodes:
+                skipped.append(
+                    _skipped_entry(
+                        names,
+                        step,
+                        no_target_reason(db, step["node_id"])
+                        or "nothing to run: every target was hidden, or it has "
+                        "never run and has no output line",
+                    )
+                )
+    else:
+        for step in steps:
+            if step["language"] == "matlab":
+                result.append(
+                    {
+                        "step": step["function"],
+                        "pipeline": names.get(step["scope_id"], step["scope_id"]),
+                        "language": "matlab",
+                        "endpoint": endpoint_kind(step["function"]) is not None,
+                        "state": "unknown",
+                        "n_combos": None,
+                    }
+                )
+            elif step["language"] == "python":
+                skipped.append(_skipped_entry(names, step, PYTHON_ON_MATLAB_ROUTE))
+            else:
+                skipped.append(_skipped_entry(names, step, step["reason"]))
+
+    planned_steps = {e["step"] for e in result}
+    language_of = {s["function"]: s["language"] for s in steps}
+    for dis in disconnected_report_entries(db, pipeline_id):
+        if dis["step"] in planned_steps:
+            continue
+        # The disconnected reason is the more specific one for the same step.
+        skipped = [s for s in skipped if s["step"] != dis["step"]]
+        skipped.append(
+            {
+                "step": dis["step"],
+                "pipeline": dis["pipeline"],
+                "language": language_of.get(dis["step"]),
                 "endpoint": False,
                 "state": "red",
                 "n_combos": 0,
-                "skip_reason": skipped["skip_reason"],
+                "skip_reason": dis["skip_reason"],
             }
         )
+    result.extend(skipped)
+    _log_plan_summary(pipeline_id, route, target, steps, result)
     return result
+
+
+def _skipped_entry(names: dict, step: dict, reason: str) -> dict:
+    """A plan row for a :func:`scope_steps` step that will not run."""
+    return {
+        "step": step["function"],
+        "pipeline": names.get(step["scope_id"], step["scope_id"]),
+        "language": step["language"],
+        "endpoint": False,
+        "state": "red",
+        "n_combos": 0,
+        "skip_reason": reason,
+    }
+
+
+def _log_plan_summary(pipeline_id, route, target, steps, result) -> None:
+    """The one plan summary line: what the dialog will show, and why any
+    step won't run (plan-duckdb-owned-state C4)."""
+    runnable = [e for e in result if not e.get("skip_reason")]
+    skipped = [e for e in result if e.get("skip_reason")]
+    logger.info(
+        "[execution] plan %s (route=%s, target=%r): %d canvas step(s); "
+        "%d python, %d matlab runnable; %d skipped%s",
+        pipeline_id,
+        route,
+        target or "",
+        len(steps),
+        sum(1 for e in runnable if e["language"] == "python"),
+        sum(1 for e in runnable if e["language"] == "matlab"),
+        len(skipped),
+        "".join(f"; {e['step']}: {e['skip_reason']}" for e in skipped),
+    )
 
 
 def run_pipeline(

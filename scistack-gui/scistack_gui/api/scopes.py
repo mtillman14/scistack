@@ -252,8 +252,9 @@ def _import_pipeline(req: ImportPipeline) -> dict:
 
 
 def _get_pipeline_plan(db, req: PipelinePlanQuery) -> list:
-    """The plan-preview dialog's data (R2): compile the document scope to a
-    backend pipeline and dry-run plan it — nothing executes."""
+    """The plan-preview dialog's data (R2): every canvas step of the scope,
+    with its language, plus skipped steps with a ``skip_reason``; nothing
+    executes. ``execution_service.plan_pipeline`` owns what Run will do."""
     from scistack_gui.services.execution_service import plan_pipeline
 
     return plan_pipeline(db, req.pipeline_id, req.target or "")

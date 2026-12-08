@@ -976,9 +976,9 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     """Generate a ready-to-paste whole-pipeline MATLAB script.
 
     Scopes to every MATLAB function node in ``pipeline_id`` and every
-    submodule it uses (the set ``pipeline_has_matlab_steps`` routes on: via
-    ``execution_service._scope_function_node_ids`` +
-    ``matlab_registry.is_matlab_function``), resolving each node's
+    submodule it uses (the set ``pipeline_has_matlab_steps`` routes on:
+    ``execution_service.scope_steps``, which resolves each name through
+    ``registry.resolve_function``), resolving each node's
     target(s) with ``execution_service.derive_target_for_node`` — the same
     per-node target derivation ``build_backend_pipeline`` uses for Python
     pipeline runs, so a MATLAB pipeline run sees identical targets to a
@@ -1011,11 +1011,12 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         hidden_call_ids_for_fn,
     )
     from scistack_gui.services.execution_service import (
-        _scope_function_node_ids,
+        PYTHON_ON_MATLAB_ROUTE,
         apply_pending_overrides,
         declared_values_of,
         default_schema_level,
         derive_target_for_node,
+        scope_steps,
         variable_inputs_view,
     )
 
@@ -1052,7 +1053,6 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         name: list(sw.alternatives) for name, sw in _reg.get_parameters_registry().items()
     }
     from scistack_gui.domain.edge_view import effective_edges
-    from scistack_gui.services.portability_service import _closure_pipeline_ids
 
     unapplied = unapplied_bindings(db, pipeline_id)
     if unapplied:
@@ -1069,11 +1069,11 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
 
     # A submodule's steps are this pipeline's steps, as in a Python run
     # (build_backend_pipeline). Each scope's hides come from its own canvas.
-    scoped_nodes = [
-        (scope_id, node_id, fn_label)
-        for scope_id in _closure_pipeline_ids(db, pipeline_id)
-        for node_id, fn_label in _scope_function_node_ids(db, scope_id)
-    ]
+    # Each name resolved once (registry.resolve_function), the same list
+    # the plan preview and run routing read.
+    scoped = scope_steps(db, pipeline_id)
+    scoped_nodes = [(s["scope_id"], s["node_id"], s["function"]) for s in scoped]
+    resolved_of = {(s["scope_id"], s["node_id"]): s for s in scoped}
     logger.info(
         "generate_matlab_pipeline_command: pipeline=%s covers %d function node(s) "
         "across %d scope(s)",
@@ -1085,9 +1085,16 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     steps: list[dict] = []
     warnings: list[str] = []
     excluded_python: set[str] = set()
+    missing: dict[str, str] = {}
     for scope_id, node_id, fn_label in scoped_nodes:
-        if not matlab_registry.is_matlab_function(fn_label):
+        resolved = resolved_of[(scope_id, node_id)]
+        if resolved["language"] == "python":
             excluded_python.add(fn_label)
+            continue
+        if resolved["language"] is None:
+            # Not a Python function either: say what it is (until 2026-12-07
+            # a missing function was reported as "a Python function").
+            missing[fn_label] = resolved["reason"]
             continue
 
         # Only the edges this node's canvas draws (edge_view, the one owner).
@@ -1222,17 +1229,17 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         )
 
     for fn_label in sorted(excluded_python):
-        warnings.append(
-            f"'{fn_label}' is a Python function — excluded from the MATLAB "
-            "pipeline script; run it separately"
-        )
+        warnings.append(f"'{fn_label}': {PYTHON_ON_MATLAB_ROUTE}")
+    for fn_label in sorted(missing):
+        warnings.append(f"'{fn_label}' skipped: {missing[fn_label]}")
 
     logger.info(
         "generate_matlab_pipeline_command: pipeline=%s, matlab_steps=%d, "
-        "excluded_python=%d, project_root=%s",
+        "excluded_python=%d, missing=%s, project_root=%s",
         pipeline_id,
         len(steps),
         len(excluded_python),
+        missing,
         project_root,
     )
 

@@ -44,7 +44,7 @@ def export_pipeline_to_code(db, pipeline_id: str) -> dict:
     """Detect language across the closure and generate a standalone
     script. Raises ValueError for a mixed-language closure (unsupported —
     see module docstring)."""
-    from scistack_gui.matlab import registry as matlab_registry
+    from scistack_gui.project.registry import resolve_function
     from scistack_gui.services.pipeline_service import get_pipeline_graph
     from scistack_gui.services.portability_service import _closure_pipeline_ids
 
@@ -65,8 +65,20 @@ def export_pipeline_to_code(db, pipeline_id: str) -> dict:
 
     ensure_step_names(db, fn_nodes)
 
-    matlab_fns = {f for f in fn_labels if matlab_registry.is_matlab_function(f)}
-    python_fns = fn_labels - matlab_fns
+    # One owner of each name's language (registry.resolve_function, C4). A
+    # name in neither registry is neither language: it is reported, never
+    # counted as Python (as it was until 2026-12-07).
+    resolved = {f: resolve_function(f) for f in fn_labels}
+    matlab_fns = {f for f, r in resolved.items() if r.language == "matlab"}
+    python_fns = {f for f, r in resolved.items() if r.language == "python"}
+    missing = {f: r.reason for f, r in resolved.items() if r.language is None}
+    if missing:
+        logger.warning(
+            "[code_export] export_pipeline_to_code(%s): function(s) in neither "
+            "registry: %s",
+            pipeline_id,
+            missing,
+        )
 
     if python_fns and matlab_fns:
         raise ValueError(
@@ -82,6 +94,10 @@ def export_pipeline_to_code(db, pipeline_id: str) -> dict:
     else:
         script, warnings = _generate_matlab_script(db, pipeline_id, pipeline_ids)
         ext = "m"
+    warnings = [
+        *warnings,
+        *(f"'{f}' skipped: {missing[f]}" for f in sorted(missing)),
+    ]
 
     import re
     from pathlib import Path
@@ -617,6 +633,7 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
     from scistack_gui.services.run_failures import (
         on_error_from_config,
     )
+    from scistack_gui.project.registry import resolve_function
     from scistack_gui.project.step_names import step_name_of
     from scistack_gui.services import where_service
 
@@ -628,6 +645,10 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
     steps: list = []
     for pid in pipeline_ids:
         for node_id, fn_label in _scope_function_node_ids(db, pid):
+            if resolve_function(fn_label).language != "matlab":
+                # A missing function is reported by export_pipeline_to_code;
+                # it never becomes a MATLAB call.
+                continue
             # The node's own canvas's hides (domain.visibility, the one owner).
             hidden_ids = vis.hidden_node_ids(vis.canvas_of_node(node_id))
             targets = apply_pending_overrides(

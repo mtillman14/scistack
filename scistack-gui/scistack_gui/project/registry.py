@@ -21,7 +21,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 from scidb import BaseVariable, EachOf, Parameter, PathInput
 from scidb.project.discover import is_parameter, is_path_input
@@ -1404,16 +1404,13 @@ def function_arguments(name: str):
 
     from scifor.signature import Argument, function_arguments as _arguments
 
-    from scistack_gui.matlab import registry as matlab_registry
-
-    # MATLAB first: a library's MATLAB function (``emg_tools.bandpass``) is
-    # dotted like a Python library reference.
-    if matlab_registry.is_matlab_function(name):
+    resolved = resolve_function(name)
+    if resolved.language == "matlab":
         return [
             Argument(p, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            for p in matlab_registry.get_matlab_function(name).params
+            for p in resolved.fn.params
         ]
-    fn = lookup_function(name)
+    fn = resolved.fn
     if fn is None:
         return None
     inner = getattr(fn, "fcn", None)
@@ -1422,6 +1419,67 @@ def function_arguments(name: str):
         if args is not None:
             return args
     return _arguments(fn)
+
+
+class ResolvedFunction(NamedTuple):
+    """What a canvas function name refers to: ``(language, fn, reason)``.
+
+    ``language`` is ``"python"`` or ``"matlab"``, or ``None`` when the name
+    resolves to nothing; then ``fn`` is ``None`` and ``reason`` says why in
+    words for the user. ``fn`` is the Python callable, or the MATLAB
+    registry's ``MatlabFunctionInfo``.
+    """
+
+    language: "str | None"
+    fn: object
+    reason: "str | None"
+
+
+def resolve_function(name: str) -> ResolvedFunction:
+    """**The one owner** of "which language is canvas function *name*, and is
+    it there at all?" (plan-duckdb-owned-state C4).
+
+    Every scope compiler asks here: the Python pipeline compile, the plan
+    preview, the MATLAB pipeline script, code export and run routing. Until
+    2026-12-07 the Python compile asked only the Python registry and dropped
+    every MATLAB step with a WARN, so a MATLAB submodule's plan had zero
+    steps and the dialog disabled Run.
+
+    MATLAB is asked first, as Run routes: a scope holding any MATLAB function
+    runs on the MATLAB route, and a library's MATLAB function
+    (``emg_tools.bandpass``) is dotted like a Python library reference.
+    """
+    from scistack_gui.matlab import registry as matlab_registry
+
+    if matlab_registry.is_matlab_function(name):
+        return ResolvedFunction("matlab", matlab_registry.get_matlab_function(name), None)
+    fn = lookup_function(name)
+    if fn is not None:
+        return ResolvedFunction("python", fn, None)
+    reason = _missing_function_reason(name)
+    logger.debug("[registry] resolve_function(%r): %s", name, reason)
+    return ResolvedFunction(None, None, reason)
+
+
+def _missing_function_reason(name: str) -> str:
+    """Why *name* is in neither registry, as specific as the load errors allow:
+    a file named after the function that failed to load is named; otherwise
+    the count of failed files is a hint (a Python file that failed to import
+    can define any function)."""
+    import re
+
+    errors = all_load_errors()
+    for err in errors:
+        source = str(err.get("source", ""))
+        # Sources are a path, optionally ``:<line>`` (``_record_load_error``).
+        if Path(re.sub(r":\d+$", "", source)).stem == name:
+            return f"load error in {source}: {err.get('error', '')}".strip()
+    reason = "not found in the Python or MATLAB registry"
+    if errors:
+        reason += (
+            f" ({len(errors)} file(s) failed to load; see Paths -> Discovered Code)"
+        )
+    return reason
 
 
 def get_function(name: str):
