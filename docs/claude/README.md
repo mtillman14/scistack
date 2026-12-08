@@ -147,6 +147,7 @@ Rules:
 ## Storage, identity, provenance (scidb / sciduckdb)
 
 - [A Parameter value is recorded as declared](declared-parameter-spelling.md) — `declared-parameter-spelling.md`
+- [The append-only database: how it works](append-only-database.md) — `append-only-database.md`
 - [Code Discovery: Functions, Submodules, Variables, Parameters, PathInputs](code-discovery-categories.md) — `code-discovery-categories.md`
 - [Config File Format: `scistack.toml`](config-file-formats.md) — `config-file-formats.md`
 - [Constants are not necessarily scalars](constants-are-not-scalars.md) — `constants-are-not-scalars.md`

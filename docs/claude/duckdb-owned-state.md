@@ -1,5 +1,9 @@
 # State DuckDB could own: a DuckDB 2.0 audit
 
+*Implemented since (v0.4.28): how it works now is
+[append-only-database.md](append-only-database.md). This page stays as the
+audit and the reasoning behind it.*
+
 *Written 2026-12-07 against DuckDB 2.0.1 (the floor is `duckdb>=2.0`, owned by
 `sciduckdb/pyproject.toml`). This page is an audit, not a plan: nothing below is
 implemented. It answers the question "which rules and state live in Python that
