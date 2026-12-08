@@ -67,7 +67,7 @@
       },
       {
         "command": "scistack.importProjectBundle",
-        "title": "SciStack: Import Project Bundle…"
+        "title": "SciStack: New Project from Bundle…"
       },
       {
         "command": "scistack.revealStep",

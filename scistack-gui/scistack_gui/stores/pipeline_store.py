@@ -299,6 +299,26 @@ tables.declare(
 )
 
 
+def _seed_root(db) -> None:
+    """The starter rows: the root scope always exists, and is the default
+    hypothesis, tagged the same as any other. Skipped for a database opened
+    to receive a bundle import (``db.starter_rows`` False, owned by
+    ``scidb.configure_database``; plan D13): the bundle carries its own
+    root pipeline, and ``table_copy.load`` refuses a table holding rows."""
+    if not getattr(db, "starter_rows", True):
+        logger.debug("[pipeline_store] root seed skipped: database opened for an import")
+        return
+    _duck(db).execute(
+        "INSERT INTO _pipelines (pipeline_id, name) VALUES (?, ?) "
+        "ON CONFLICT DO NOTHING",
+        [ROOT_SCOPE, ROOT_SCOPE],
+    )
+    _duck(db).execute(
+        "INSERT INTO _hypotheses (pipeline_id) VALUES (?) ON CONFLICT DO NOTHING",
+        [ROOT_SCOPE],
+    )
+
+
 def _ensure_tables(db) -> None:
     """Create pipeline tables if they don't already exist, each with its
     final schema (no migrations — see the module docstring)."""
@@ -384,21 +404,9 @@ def _ensure_tables(db) -> None:
     # --- Nested-pipeline scoping (GUI stage) ---
     tables.ensure(_duck(db), "_pipelines")
     tables.ensure(_duck(db), "_pipeline_uses")
-    # The root scope always exists.
-    _duck(db).execute(
-        "INSERT INTO _pipelines (pipeline_id, name) VALUES (?, ?) "
-        "ON CONFLICT DO NOTHING",
-        [ROOT_SCOPE, ROOT_SCOPE],
-    )
-
     # --- Hypothesis tabs (a hypothesis is a tagged top-level pipeline) ---
     tables.ensure(_duck(db), "_hypotheses")
-    # The root pipeline is the default hypothesis, tagged the same as any
-    # other.
-    _duck(db).execute(
-        "INSERT INTO _hypotheses (pipeline_id) VALUES (?) ON CONFLICT DO NOTHING",
-        [ROOT_SCOPE],
-    )
+    _seed_root(db)
 
     # --- Library-owned pipelines (portability Stage 10) ---
     tables.ensure(_duck(db), "_library_pipelines")

@@ -40,13 +40,19 @@ def open_for_import(
     *,
     project: "Path | None" = None,
     schema_keys: "list[str] | None" = None,
+    starter_rows: bool = True,
 ):
     """Open (or, with *schema_keys*, create) a project WITHOUT discovering or
-    importing any code; return the open database."""
-    return _open(db_path, project=project, discover=False, schema_keys=schema_keys)[0]
+    importing any code; return the open database. ``starter_rows=False``
+    (what a bundle import passes) creates it with no starter rows -- no root
+    pipeline seeded -- so the bundle's rows load into empty tables (plan D13)."""
+    return _open(
+        db_path, project=project, discover=False, schema_keys=schema_keys,
+        starter_rows=starter_rows,
+    )[0]
 
 
-def _open(db_path, *, project, discover: bool, schema_keys):
+def _open(db_path, *, project, discover: bool, schema_keys, starter_rows: bool = True):
     """Open the project; return (the open database, the bootstrap result)."""
     from scistack_gui.runtime import db as gui_db
     from scistack_gui.bootstrap import open_or_create_project
@@ -62,7 +68,7 @@ def _open(db_path, *, project, discover: bool, schema_keys):
 
         set_project_root_hint(project)
     result = open_or_create_project(
-        db_path, schema_keys=schema_keys, discover=discover
+        db_path, schema_keys=schema_keys, discover=discover, starter_rows=starter_rows
     )
     logger.info(
         "[headless] opened %s (discover=%s): %d function(s), %d variable(s) "
@@ -152,7 +158,7 @@ def import_project_bundle(
     root = Path(target_root)
 
     def _open(db_path, keys):
-        return open_for_import(db_path, project=root, schema_keys=keys)
+        return open_for_import(db_path, project=root, schema_keys=keys, starter_rows=False)
 
     return import_project(
         bundle_path,

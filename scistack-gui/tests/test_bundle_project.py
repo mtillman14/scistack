@@ -269,3 +269,47 @@ def test_without_data_the_canvas_is_rebuilt_from_the_snapshot(client, tmp_path):
     report = import_project_bundle(out, tmp_path / "copy")
     assert report.sections["history"]["live"] is False
     assert report.sections["gui"].get("mode") != "verbatim"
+
+
+def _rows(db, table):
+    return sorted(map(repr, db._duck.fetchall(f'SELECT * FROM "{table}"')))
+
+
+def test_import_has_no_starter_rows_the_root_comes_from_the_bundle(client, tmp_path):
+    """Plan D13: the import opens the database without starter rows (no
+    root-pipeline seed), so the verbatim GUI tables load into EMPTY tables
+    and hold exactly the exporter's rows -- the root included."""
+    from scidb.project.bundle import ExportOptions, export_project
+
+    from scistack_gui.headless import bundle_providers, import_project_bundle
+
+    _build_source(client)
+    ps.rename_pipeline(get_db(), "main", "baseline")
+    source = {t: _rows(get_db(), t) for t in ("_pipelines", "_hypotheses")}
+    out = export_project(
+        tmp_path, get_db(), tmp_path / "out" / "study",
+        options=ExportOptions(include_data=True), providers=bundle_providers(),
+    )
+
+    report = import_project_bundle(out, tmp_path / "copy")
+
+    assert report.sections["gui"]["mode"] == "verbatim"
+    assert get_db().starter_rows is False
+    for table, rows in source.items():
+        assert _rows(get_db(), table) == rows, table
+
+
+def test_without_data_the_root_is_created_from_the_bundle(client, tmp_path):
+    """The snapshot path: no seeded root to rename, so the root pipeline is
+    created from the bundle with its exported name and hypothesis."""
+    from scistack_gui.headless import import_project_bundle
+
+    _build_source(client)
+    ps.rename_pipeline(get_db(), "main", "baseline")
+    out = _export(tmp_path)
+
+    import_project_bundle(out, tmp_path / "copy")
+
+    names = {p["pipeline_id"]: p["name"] for p in ps.list_all_pipelines(get_db())}
+    assert names["main"] == "baseline"
+    assert "main" in {h["pipeline_id"] for h in ps.list_hypotheses(get_db())}

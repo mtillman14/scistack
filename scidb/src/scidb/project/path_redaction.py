@@ -29,6 +29,8 @@ from typing import Callable
 
 from scistacklog import Log
 
+from scidb.project.table_copy import _q
+
 #: The label of the exporter's project folder.
 PROJECT = "the project folder"
 
@@ -187,22 +189,69 @@ class PathRedaction:
     def add_table_rule(self, table: str, rule: Callable) -> None:
         """A table whose rows hold a location the textual pass cannot treat
         alone (it would collide with a primary key, or needs the PathInput's
-        name): ``rule(duck, redaction)`` rewrites it in the scratch copy."""
+        name): ``rule(duck, redaction) -> str`` returns the SELECT giving the
+        table's rows without their locations, over the scratch copy. The
+        export writes the table from that query, so nothing is updated or
+        deleted (the database is append-only, plan D1/D13). A rule may
+        create TEMP tables in the scratch copy to select from."""
         self.table_rules[table] = rule
 
 
-def _constant_rule(duck, redaction: PathRedaction) -> None:
-    """PathInput specs in ``_constant`` lose their location; their record ids
-    and content hashes come from the name and do not change."""
-    rows = duck.fetchall(
-        "SELECT record_id, value_repr FROM _constant WHERE value_type = 'PathInput'"
-    )
-    for record_id, value_repr in rows:
+def _spec_select(duck, redaction: PathRedaction, table: str, key: str, where_sql: str) -> str:
+    """The SELECT giving *table* with the PathInput specs in its
+    ``value_repr`` column stripped of their locations, rows matched by the
+    unique column *key*. Only rows meeting *where_sql* are read as specs.
+    The rewritten values sit in a TEMP table of the scratch copy; nothing
+    is updated (plan D1/D13)."""
+    rows = duck.fetchall(f"SELECT {key}, value_repr FROM {_q(table)} WHERE {where_sql}")
+    hidden = []
+    for row_key, value_repr in rows:
         new = redaction.spec(value_repr)
         if new != value_repr:
-            duck.execute("UPDATE _constant SET value_repr = ? WHERE record_id = ?", [new, record_id])
-            redaction.report.hidden.append(("history/_constant", record_id))
-    Log.info(f"[redaction] _constant: {len(rows)} PathInput spec(s) read")
+            hidden.append((str(row_key), new))
+            redaction.report.hidden.append((f"history/{table}", str(row_key)))
+    temp = f"_hidden_{table}"
+    duck.execute(f"CREATE TEMP TABLE {_q(temp)} (k VARCHAR, value_repr VARCHAR)")
+    for row in hidden:
+        duck.execute(f"INSERT INTO {_q(temp)} VALUES (?, ?)", list(row))
+    cols = [
+        r[0]
+        for r in duck.fetchall(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = ? ORDER BY ordinal_position",
+            [table],
+        )
+    ]
+    select = ", ".join(
+        "coalesce(h.value_repr, c.value_repr) AS value_repr" if col == "value_repr" else f"c.{_q(col)}"
+        for col in cols
+    )
+    Log.info(f"[redaction] {table}: {len(rows)} PathInput spec(s) read, {len(hidden)} hidden")
+    return (
+        f"SELECT {select} FROM {_q(table)} AS c "
+        f"LEFT JOIN {_q(temp)} AS h ON h.k = CAST(c.{_q(key)} AS VARCHAR)"
+    )
+
+
+def _constant_rule(duck, redaction: PathRedaction) -> str:
+    """``_constant`` with its PathInput specs' locations removed; their
+    record ids and content hashes come from the name and do not change."""
+    return _spec_select(duck, redaction, "_constant", "record_id", "value_type = 'PathInput'")
+
+
+def _pathinput_spec_rule(duck, redaction: PathRedaction) -> str:
+    """``_pathinput_spec__log`` (every spec a PathInput was run with, plan
+    WP A6) with each spec's location removed. Every row is a spec; ``seq``
+    is the log's unique row id."""
+    return _spec_select(duck, redaction, "_pathinput_spec__log", "seq", "TRUE")
+
+
+#: Tables scidb itself knows hold PathInput specs (the GUI adds its own with
+#: :meth:`PathRedaction.add_table_rule`). Keyed by the dumped table's name.
+_SCIDB_RULES: dict[str, Callable] = {
+    "_constant": _constant_rule,
+    "_pathinput_spec__log": _pathinput_spec_rule,
+}
 
 
 def redact_tables(
@@ -212,10 +261,14 @@ def redact_tables(
     and ``[(where, label, count)]`` of any needle still in a cell.
 
     The live database is never touched: the dump is loaded into a scratch
-    in-memory database, rewritten there, and dumped again. Structural rules
-    first (they note the folders only the rows know), then ONE textual pass
-    over every VARCHAR column, so no list of "columns that may hold a path"
-    can fall out of date."""
+    in-memory database and dumped again THROUGH one SELECT per table that
+    transforms the values while copying (``table_copy.dump(select=...)``),
+    so no row is updated or deleted, not even in the scratch copy (plan
+    D13). Structural rules first (they note the folders only the rows know,
+    and give the table's base SELECT), then ONE textual pass over every
+    VARCHAR column, so no list of "columns that may hold a path" can fall
+    out of date. The leftover check reads the transformed SELECT: exactly
+    what the bundle will hold."""
     from sciduckdb.connection import DuckConnection
 
     from scidb.project import table_copy
@@ -225,48 +278,48 @@ def redact_tables(
     try:
         table_copy.load(scratch, files)
         tables = list(spec.get("tables", {}))
-        rules = {"_constant": _constant_rule, **redaction.table_rules}
+        rules = {**_SCIDB_RULES, **redaction.table_rules}
+        base: dict[str, str] = {}
         for table in tables:
-            if table in rules:
-                rules[table](scratch, redaction)
+            # A log table's rule may be registered under its view's name.
+            rule = rules.get(table) or rules.get(spec["tables"][table].get("view") or "")
+            base[table] = rule(scratch, redaction) if rule else f"SELECT * FROM {table_copy._q(table)}"
+            if rule:
+                Log.debug(f"[redaction] {where}/{table}: structural rule applied while copying")
+        selects: dict[str, str] = {}
         for table in tables:
-            cols = scratch.fetchall(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_name = ? AND data_type = 'VARCHAR'",
-                [table],
-            )
-            for (col,) in cols:
+            exprs = []
+            for col, col_type in [(r[0], r[1]) for r in scratch.fetchall(f"DESCRIBE {base[table]}")]:
                 q = table_copy._q(col)
                 tests = " OR ".join(f"contains({q}, {_sql_literal(n)})" for n in redaction._needles)
-                if not tests:
+                if col_type != "VARCHAR" or not tests:
+                    exprs.append(q)
                     continue
-                n = scratch.fetchone(f"SELECT count(*) FROM {table_copy._q(table)} WHERE {tests}")[0]
+                exprs.append(f"{redaction.sql_replace(q)} AS {q}")
+                n = scratch.fetchone(f"SELECT count(*) FROM ({base[table]}) AS src WHERE {tests}")[0]
                 if n:
-                    scratch.execute(
-                        f"UPDATE {table_copy._q(table)} SET {q} = {redaction.sql_replace(q)} WHERE {tests}"
-                    )
                     key = f"{where}/{table}"
                     redaction.report.replaced[key] = redaction.report.replaced.get(key, 0) + int(n)
-                    Log.debug(f"[redaction] {key}.{col}: {n} cell(s) rewritten")
+                    Log.debug(f"[redaction] {key}.{col}: {n} cell(s) rewritten while copying")
+            selects[table] = f"SELECT {', '.join(exprs)} FROM ({base[table]}) AS src"
         left = []
         for table in tables:
-            for (col,) in scratch.fetchall(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = ?", [table]
-            ):
+            redacted = f"({selects[table]}) AS r"
+            for (col,) in [(r[0],) for r in scratch.fetchall(f"DESCRIBE {selects[table]}")]:
                 q = f"CAST({table_copy._q(col)} AS VARCHAR)"
                 any_hit = " OR ".join(f"contains({q}, {_sql_literal(n)})" for n in redaction._needles)
                 if not any_hit or not scratch.fetchone(
-                    f"SELECT count(*) FROM {table_copy._q(table)} WHERE {any_hit}"
+                    f"SELECT count(*) FROM {redacted} WHERE {any_hit}"
                 )[0]:
                     continue
                 for needle, label in redaction._by_length():
                     n = scratch.fetchone(
-                        f"SELECT count(*) FROM {table_copy._q(table)} "
+                        f"SELECT count(*) FROM {redacted} "
                         f"WHERE contains({q}, {_sql_literal(needle)})"
                     )[0]
                     if n:
                         left.append((f"{where}/{table}.{col}", label, int(n)))
-        out = table_copy.dump(scratch, tables, list(spec.get("views", {})))
+        out = table_copy.dump(scratch, tables, list(spec.get("views", {})), select=selects)
     finally:
         scratch.close()
     return out, left

@@ -7,8 +7,9 @@ Shares its parts with the single-pipeline export (one owner each):
 global state (``export_globals`` / ``apply_globals``) and hypotheses. What is
 different is the target: a whole-project import always goes into a NEW
 project, so there is no reuse-or-fork decision -- every pipeline keeps its id,
-and the root canvas ``main`` (which every new database already has) is filled
-rather than forked into "main (imported)".
+and the root canvas ``main`` is filled
+rather than forked into "main (imported)". The new database has no starter
+rows (plan D13), so the root comes from the bundle like every pipeline.
 
 Hidden pipelines are not exported (hidden means removed from the project's
 working set; feedback_never_delete_mark_hidden). Hidden edges are captured
@@ -109,7 +110,11 @@ class GuiSection:
         resolution: dict[str, str] = {}
         for p in payload["pipelines"]:
             pid = p["pipeline_id"]
-            if pid == ROOT_SCOPE:
+            if pid == ROOT_SCOPE and ROOT_SCOPE not in existing:
+                # The import opened the database without starter rows (plan
+                # D13): the root comes from the bundle, like every pipeline.
+                ps.create_pipeline(db, p["name"], pipeline_id=ROOT_SCOPE)
+            elif pid == ROOT_SCOPE:
                 if p["name"] != existing.get(ROOT_SCOPE):
                     ps.rename_pipeline(db, ROOT_SCOPE, p["name"])
             elif pid not in existing:
@@ -299,20 +304,23 @@ def _verbatim_export(db) -> "dict[str, bytes]":
     return files
 
 
-def _hide_path_input_history(duck, redaction) -> None:
-    """``_pipeline_path_input_history`` in a scratch copy: no root, no location
-    in the template. ``root_folder`` is part of the primary key, so the rows are
-    rebuilt rather than updated: two rows that differed only by root become one."""
+def _hide_path_input_history(duck, redaction) -> str:
+    """The SELECT giving ``_pipeline_path_input_history`` without its
+    locations (a ``path_redaction`` table rule): no root, no location in the
+    template. ``root_folder`` is part of the primary key, so two rows that
+    differed only by root become one. The export writes its Parquet from this
+    query; no row of the scratch copy is updated or deleted (plan D1)."""
     rows = duck.fetchall("SELECT name, template, root_folder FROM _pipeline_path_input_history")
-    hidden = {(name, redaction.template(name, template, root or None), "") for name, template, root in rows}
-    duck.execute("DELETE FROM _pipeline_path_input_history")
-    for row in sorted(hidden):
-        duck.execute(
-            "INSERT INTO _pipeline_path_input_history (name, template, root_folder) VALUES (?, ?, ?)",
-            list(row),
-        )
-    redaction.report.hidden.extend(("gui/verbatim/_pipeline_path_input_history", n) for n, _, _ in sorted(hidden))
+    hidden = sorted({(name, redaction.template(name, template, root or None), "") for name, template, root in rows})
+    duck.execute(
+        "CREATE TEMP TABLE _hidden_path_input_history "
+        "(name VARCHAR, template VARCHAR, root_folder VARCHAR)"
+    )
+    for row in hidden:
+        duck.execute("INSERT INTO _hidden_path_input_history VALUES (?, ?, ?)", list(row))
+    redaction.report.hidden.extend(("gui/verbatim/_pipeline_path_input_history", n) for n, _, _ in hidden)
     logger.info("[bundle_section] hid locations in %d path-input history row(s) -> %d", len(rows), len(hidden))
+    return "SELECT name, template, root_folder FROM _hidden_path_input_history"
 
 
 def _verbatim_import(db, files: "dict[str, bytes]") -> dict:

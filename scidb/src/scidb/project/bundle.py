@@ -1166,9 +1166,11 @@ def _branches_of(project: dict, keys: list) -> list:
 
 
 def _default_open_db(db_path: Path, schema_keys: list[str]):
+    """The new database, opened WITHOUT starter rows (plan D13): the bundle's
+    rows load into empty tables (``table_copy.load`` refuses non-empty ones)."""
     from scidb import configure_database
 
-    return configure_database(db_path, schema_keys)
+    return configure_database(db_path, schema_keys, starter_rows=False)
 
 
 def import_project(
@@ -1192,8 +1194,10 @@ def import_project(
     left out, warned and kept in the imported run history, and derived data is not
     imported. Rules naming only keys (key types, shared / per parent) still
     go live.
-    *open_db(db_path, schema_keys)* creates and opens the database; the GUI
-    passes ``headless.open_for_import`` (no code discovered). A section the
+    *open_db(db_path, schema_keys)* creates and opens the database WITHOUT
+    starter rows (``configure_database(..., starter_rows=False)``; plan D13);
+    the GUI passes ``headless.open_for_import`` (no code discovered, no
+    root-pipeline seed). A section the
     bundle carries but no provider was given for is reported, not dropped
     silently.
     """
