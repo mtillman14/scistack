@@ -372,7 +372,10 @@ _core(
         schema_id      INTEGER,
         content_hash   VARCHAR,
         schema_version INTEGER,
-        excluded       BOOLEAN DEFAULT FALSE
+        excluded       BOOLEAN DEFAULT FALSE,
+        CHECK (type <> ''),
+        -- Constants and PathInput specs are schema-global: no location.
+        CHECK (type NOT IN ('__constant__', '__pathinput__') OR schema_id IS NULL)
     )
     """,
     bundle=BUNDLE_HISTORY, cleared=True,
@@ -537,7 +540,8 @@ _core(
         invocation_id    VARCHAR NOT NULL,
         output_num       INTEGER NOT NULL,
         output_record_id VARCHAR NOT NULL,
-        PRIMARY KEY (invocation_id, output_num)
+        PRIMARY KEY (invocation_id, output_num),
+        CHECK (output_num >= 0)
     )
     """,
     # Indexes for upward/downward traversal: the recursive CTEs join
@@ -655,7 +659,8 @@ VARIANT_PIN = _core(
         reason         VARCHAR NOT NULL,
         pinned_at      VARCHAR NOT NULL,
         released_at    VARCHAR,
-        release_reason VARCHAR
+        release_reason VARCHAR,
+        CHECK (released_at IS NOT NULL OR release_reason IS NULL)
     )
     """,
     bundle=BUNDLE_HISTORY, kept="audit trail; active pins are RELEASED, rows kept",
@@ -695,7 +700,9 @@ TRASH = _core(
         pins_json     VARCHAR NOT NULL,
         fingerprint   VARCHAR NOT NULL,
         bytes         BIGINT NOT NULL,
-        updated_at    VARCHAR NOT NULL
+        updated_at    VARCHAR NOT NULL,
+        CHECK (state IN ('trashed', 'restored', 'purged')),
+        CHECK (bytes >= 0)
     )
     """,
     cleared=True,
@@ -731,7 +738,8 @@ SCHEMA_KEY_ROLE = _core(
         key         VARCHAR NOT NULL,
         role        VARCHAR NOT NULL,
         declared_at VARCHAR NOT NULL,
-        source      VARCHAR NOT NULL
+        source      VARCHAR NOT NULL,
+        CHECK (role IN ('crossed', 'planning', 'ragged'))
     )
     """,
     bundle=BUNDLE_INTENT, kept="key roles: planning / ragged (declarations)",
@@ -767,7 +775,8 @@ SCHEMA_KEY_ORDER = _core(
         scope      VARCHAR,
         position   INTEGER NOT NULL,
         "key"      VARCHAR NOT NULL,
-        PRIMARY KEY (order_name, position)
+        PRIMARY KEY (order_name, position),
+        CHECK (position >= 0)
     )
     """,
     kept="the dataset's key orders: they go with the keys, not with the data",
@@ -831,7 +840,10 @@ RUN_SUMMARY = _core(
         stopped       BOOLEAN,
         language      VARCHAR,
         settings      TEXT,
-        notes         TEXT
+        notes         TEXT,
+        CHECK (coalesce(total, 0) >= 0 AND coalesce(computed, 0) >= 0
+               AND coalesce(up_to_date, 0) >= 0 AND coalesce(failed, 0) >= 0
+               AND coalesce(no_data, 0) >= 0 AND coalesce(saved_records, 0) >= 0)
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_run_summary_fn ON _run_summary (function_name)",
