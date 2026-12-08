@@ -43,6 +43,7 @@ from sciduckdb import LogTable, append_log
 from scistacklog import Log
 
 from scidb.model.exceptions import TableDeclarationError
+from scidb.provenance.graph import CONSTANT_TYPE, PATHINPUT_TYPE
 
 #: A statement, or a function of the dataset schema keys returning one (a
 #: table with one column per schema key).
@@ -538,7 +539,7 @@ SCHEMA_OVERRIDES = _core(
 # Content-addressed and immutable → ONE row, ON CONFLICT DO NOTHING.
 _core(
     "_record",
-    """
+    f"""
     CREATE TABLE IF NOT EXISTS _record (
         record_id      VARCHAR PRIMARY KEY,
         created_at     VARCHAR NOT NULL,
@@ -548,7 +549,7 @@ _core(
         schema_version INTEGER,
         CHECK (type <> ''),
         -- Constants and PathInput specs are schema-global: no location.
-        CHECK (type NOT IN ('__constant__', '__pathinput__') OR schema_id IS NULL)
+        CHECK (type NOT IN ('{CONSTANT_TYPE}', '{PATHINPUT_TYPE}') OR schema_id IS NULL)
     )
     """,
     bundle=BUNDLE_HISTORY, kept=_LINEAGE,
