@@ -249,6 +249,79 @@ def distribute_sql(alias: str = "") -> str:
     return f"COALESCE({p}distribute_to, CAST({p}distribute AS VARCHAR))"
 
 
+# ---------------------------------------------------------------------------
+# Table macros: the shared SQL fragments every provenance reader joins through.
+# Their bodies are defined HERE, from this module's constants, so SQL and Python
+# name the same types and kinds; ``scidb.store.tables.ensure_macros`` creates
+# them in the database (``CREATE OR REPLACE``, on every open, so the body in
+# the file always matches this code).
+# ---------------------------------------------------------------------------
+#: ``FROM scidb_invocation() inv``: ``_invocation`` with ``distribute`` read
+#: through :func:`distribute_sql` (VARCHAR: the stated target, else
+#: ``'true'``/``'false'``). Every reader of the column pair goes through it.
+INVOCATION_MACRO = "scidb_invocation"
+#: ``FROM scidb_lineage_edge() e``: every ``_invocation_input`` edge with its
+#: input's type, constant value and its lineage ``kind`` (``EDGE_*`` below).
+LINEAGE_EDGE_MACRO = "scidb_lineage_edge"
+
+# What an input edge means to an upstream lineage walk (the ``kind`` column of
+# ``scidb_lineage_edge()``). Only ``variable`` edges are walked into.
+#: Display-only constant text (``scidb.model.display``): never a branch param.
+EDGE_DISPLAY = "display"
+#: A PathInput spec, glued or not: no variable, no sweep constant, no parent.
+EDGE_PATH_INPUT = "path_input"
+#: A Merge's own record; its constituents are separate edges.
+EDGE_MERGE = "merge"
+#: A selection's axis: a coordinate, accumulated like a constant.
+EDGE_SELECTION = "selection"
+#: A constant: a branch param, namespaced by the consuming function.
+EDGE_CONSTANT = "constant"
+#: A Parameter-fed glue record: a constant of the consumer (its RAW value).
+EDGE_CONSTANT_GLUE = "constant_glue"
+#: Everything else, an unknown record included: a parent to walk into.
+EDGE_VARIABLE = "variable"
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _sql_in(values) -> str:
+    return "(" + ", ".join(_sql_literal(v) for v in values) + ")"
+
+
+def provenance_macros() -> tuple[tuple[str, str], ...]:
+    """``((name, body), ...)`` for every provenance table macro; the body is
+    what follows ``CREATE MACRO name() AS TABLE``."""
+    from scidb.model.display import DISPLAY_SELECTOR
+
+    invocation = (
+        "SELECT invocation_id, function_name, function_hash, "
+        f"{distribute_sql()} AS distribute, as_table, for_columns, "
+        "across_variants, iteration_level FROM _invocation"
+    )
+    edge = (
+        "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, ii.selector, "
+        "ii.declared_name, r.type AS input_type, c.value_repr, "
+        "CASE "
+        f"WHEN r.type = {_sql_literal(CONSTANT_TYPE)} "
+        f"AND ii.selector = {_sql_literal(DISPLAY_SELECTOR)} "
+        f"THEN {_sql_literal(EDGE_DISPLAY)} "
+        f"WHEN r.type IN {_sql_in((PATHINPUT_TYPE, PATHINPUT_GLUE_TYPE))} "
+        f"THEN {_sql_literal(EDGE_PATH_INPUT)} "
+        f"WHEN r.type = {_sql_literal(MERGE_TYPE)} THEN {_sql_literal(EDGE_MERGE)} "
+        f"WHEN r.type = {_sql_literal(SELECTION_TYPE)} THEN {_sql_literal(EDGE_SELECTION)} "
+        f"WHEN r.type = {_sql_literal(CONSTANT_TYPE)} THEN {_sql_literal(EDGE_CONSTANT)} "
+        f"WHEN r.type = {_sql_literal(CONSTANT_GLUE_TYPE)} "
+        f"THEN {_sql_literal(EDGE_CONSTANT_GLUE)} "
+        f"ELSE {_sql_literal(EDGE_VARIABLE)} END AS kind "
+        "FROM _invocation_input ii "
+        "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
+        "LEFT JOIN _constant c ON c.record_id = ii.input_record_id"
+    )
+    return ((INVOCATION_MACRO, invocation), (LINEAGE_EDGE_MACRO, edge))
+
+
 def compute_invocation_id(
     function_hash: str,
     as_table: Iterable[str] | None,

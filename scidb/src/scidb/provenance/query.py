@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
+import time
 from dataclasses import dataclass
 
 from scidb.model.display import DISPLAY_SELECTOR, is_display_selector
@@ -25,6 +26,10 @@ from scidb.store.record_exclusion import not_excluded_sql
 from scidb.provenance.graph import (
     CONSTANT_TYPE,
     CONSTANT_GLUE_TYPE,
+    EDGE_CONSTANT,
+    EDGE_CONSTANT_GLUE,
+    EDGE_SELECTION,
+    EDGE_VARIABLE,
     GLUE_RECORD_TYPES,
     GLUE_TYPE,
     INTERNAL_RECORD_TYPES,
@@ -36,18 +41,16 @@ from scidb.provenance.graph import (
     SELECTION_TYPE,
     compute_selection_record_id,
     constants_identity_key,
-    distribute_sql,
     level_term,
 )
 from scifor.distribute import distribute_option
 
 logger = logging.getLogger(__name__)
 
-# One distribute value per _invocation row: the stated target, else the flag
-# (graph.distribute_sql, the one reader of the column pair). Read back through
-# distribute_option.
-_DIST = distribute_sql()
-_DIST_INV = distribute_sql("inv")
+# One distribute value per _invocation row (the stated target, else the flag):
+# every reader here selects ``distribute`` FROM ``scidb_invocation()``, the table
+# macro built from graph.distribute_sql, the one reader of the column pair.
+# Read back through distribute_option.
 
 
 def _selection_label(axis_json: str) -> str:
@@ -417,9 +420,38 @@ def output_num_batch(duck, record_ids) -> dict:
     return out
 
 
+# The upstream walk as ONE recursive query (plan B2). ``anc`` holds every record
+# reachable from the seeds through variable edges of each record's producing
+# invocation (the lowest invocation_id, as producing_invocation_batch picks),
+# keyed by record with its SHORTEST distance: ``USING KEY (record_id,
+# min(depth))`` keeps one row per record, so a diamond or a cycle never
+# multiplies rows. Records at ``max_depth`` are in ``anc`` (their producer and
+# edges are read) but not expanded, exactly as the old level-by-level loop did.
+# ``UNION`` (not ``UNION ALL``), chosen deliberately: on DuckDB 2.0.1 both
+# return the same rows, but a UNION recursion stops once an iteration adds no
+# new (record, depth) row, so a cycle ends by itself; UNION ALL goes round the
+# cycle until the depth bound (probe 2026-12-08: 5 ms vs 190 ms at 20 000).
+_UPSTREAM_ANC_SQL = (
+    "WITH RECURSIVE anc(record_id, depth) USING KEY (record_id, min(depth)) AS ("
+    " SELECT DISTINCT s.record_id, 0 FROM (SELECT unnest(?::VARCHAR[]) AS record_id) s"
+    " UNION"
+    " SELECT e.input_record_id, anc.depth + 1"
+    " FROM anc"
+    " JOIN _invocation_output io ON io.output_record_id = anc.record_id"
+    " JOIN scidb_lineage_edge() e ON e.invocation_id = io.invocation_id"
+    " WHERE anc.depth < ? AND e.kind = ?"
+    "   AND io.invocation_id = (SELECT min(io2.invocation_id) FROM _invocation_output io2"
+    "                           WHERE io2.output_record_id = anc.record_id)"
+    ")"
+)
+
+
 def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
     """Load the full upstream subgraph reachable from ``seed_record_ids`` into
-    in-memory adjacency maps using O(max_depth) batched queries.
+    in-memory adjacency maps with a fixed number of queries, whatever the depth:
+    one recursive query for the reachable records and their producers, one for
+    the producers' input edges (classified in SQL by ``scidb_lineage_edge()``),
+    and one :func:`glue_source_batch` for Parameter-fed glue values.
 
     Returns ``(rec_to_inv, inv_constants, inv_var_inputs, inv_fn_hash,
     inv_run_options, rec_type)`` where:
@@ -445,138 +477,85 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
     Together these let a caller reproduce :func:`derived_branch_params` for every
     seed with a pure-Python walk and zero further DB round-trips.
     """
+    started = time.perf_counter()
     rec_to_inv: dict = {}
     inv_constants: dict = {}
     inv_var_inputs: dict = {}
-    inv_fn_name: dict = {}  # invocation_id -> function_name (for constant namespacing)
-    inv_fn_hash: dict = {}  # invocation_id -> function_hash (for code versions)
-    inv_run_options: dict = {}  # invocation_id -> run-options label
-    rec_type: dict = {}  # produced record_id -> its variable type
+    inv_fn_name: dict = {}
+    inv_fn_hash: dict = {}
+    inv_run_options: dict = {}
+    rec_type: dict = {}
+    seeds = list(dict.fromkeys(seed_record_ids))
+    if not seeds or max_depth < 0:
+        return rec_to_inv, inv_constants, inv_var_inputs, inv_fn_hash, inv_run_options, rec_type
 
-    seen_records: set = set()
-    frontier = list(dict.fromkeys(seed_record_ids))
-    depth = 0
-    while frontier and depth <= max_depth:
-        new_records = [r for r in frontier if r not in seen_records]
-        seen_records.update(new_records)
-        if not new_records:
-            break
-
-        # 1) producing invocation (+ fn_name) for each frontier record.
-        inv_rows = _chunked_in(
-            duck,
-            "SELECT io.output_record_id, io.invocation_id, inv.function_name, "
-            "inv.function_hash, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
-            "inv.across_variants, inv.iteration_level, orec.type "
-            "FROM _invocation_output io "
-            "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
-            "LEFT JOIN _record orec ON orec.record_id = io.output_record_id "
-            "WHERE io.output_record_id IN ({ph})",
-            new_records,
-        )
-        for (
-            out_rid,
-            inv_id,
-            fn_name,
-            fn_hash,
-            distribute,
-            as_table,
-            for_columns,
-            across_variants,
-            iteration_level,
-            out_type,
-        ) in inv_rows:
-            rec_type[out_rid] = out_type
-            prev = rec_to_inv.get(out_rid)
-            if prev is None or inv_id < prev[0]:
-                rec_to_inv[out_rid] = (inv_id, fn_name)
-            inv_fn_name[inv_id] = fn_name
-            inv_fn_hash[inv_id] = fn_hash
-            inv_run_options[inv_id] = run_options_label(
-                distribute, as_table, for_columns, across_variants, iteration_level
-            )
-
-        # 2) inputs for the newly discovered invocations (skip ones already loaded).
-        inv_ids = list(
-            dict.fromkeys(
-                rec_to_inv[r][0]
-                for r in new_records
-                if r in rec_to_inv and rec_to_inv[r][0] not in inv_var_inputs
-            )
-        )
-        if not inv_ids:
-            depth += 1
-            frontier = []
-            continue
-
-        in_rows = _chunked_in(
-            duck,
-            "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, r.type, c.value_repr, "
-            "ii.selector "
-            "FROM _invocation_input ii "
-            "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-            "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
-            "WHERE ii.invocation_id IN ({ph})",
-            inv_ids,
-        )
-        for inv_id in inv_ids:
-            inv_var_inputs.setdefault(inv_id, [])
-            inv_constants.setdefault(inv_id, {})
-        next_frontier: list = []
-        var_pairs: dict = {}  # inv_id -> [(param_name, in_rid), ...] for stable sort
-        # A Parameter-fed glued constant is a CONSTANT of the consumer, under
-        # the consumer's own name with its RAW value — exactly what the save
-        # path's branch_params recorded (from __constants) — not a variable
-        # input to walk into.
-        const_glue_src = glue_source_batch(
-            duck, [row[2] for row in in_rows if row[3] == CONSTANT_GLUE_TYPE]
-        )
-        for inv_id, param_name, in_rid, rtype, value_repr, selector in in_rows:
-            if rtype == CONSTANT_TYPE and is_display_selector(selector):
-                # Display-only text (scidb.model.display) is never a branch
-                # param: editing it is a newer version, not another variant.
-                continue
-            if rtype in (PATHINPUT_TYPE, PATHINPUT_GLUE_TYPE):
-                # PathInput spec (glued or not) — neither variable nor sweep
-                # constant, and nothing upstream to walk into.
-                continue
-            if rtype == MERGE_TYPE:
-                # The Merge's own record; its constituents are separate edges.
-                continue
-            if rtype == SELECTION_TYPE:
-                # A coordinate like a constant, so it accumulates downstream and
-                # every reader of branch params splits on it.
-                inv_constants[inv_id][f"{inv_fn_name.get(inv_id)}.{param_name}"] = (
-                    _selection_label(value_repr)
-                )
-                continue
-            if rtype in (CONSTANT_TYPE, CONSTANT_GLUE_TYPE):
-                # Namespace by the producing function name (as derived_branch_params).
-                fn_name = inv_fn_name.get(inv_id)
-                inv_constants[inv_id][f"{fn_name}.{param_name}"] = (
-                    (const_glue_src.get(in_rid) or {}).get("constant_value")
-                    if rtype == CONSTANT_GLUE_TYPE
-                    else _safe_literal(value_repr)
-                )
-            else:
-                var_pairs.setdefault(inv_id, []).append((param_name, in_rid))
-                next_frontier.append(in_rid)
-        # Match invocation_inputs' sort (param_name, record_id) so the per-record
-        # DFS visits ancestors in the same order as derived_branch_params.
-        for inv_id, pairs in var_pairs.items():
-            inv_var_inputs[inv_id] = [rid for _p, rid in sorted(pairs)]
-
-        depth += 1
-        frontier = next_frontier
-
-    return (
-        rec_to_inv,
-        inv_constants,
-        inv_var_inputs,
-        inv_fn_hash,
-        inv_run_options,
-        rec_type,
+    prod_rows = duck.fetchall(
+        _UPSTREAM_ANC_SQL + " "
+        "SELECT io.output_record_id, io.invocation_id, inv.function_name, "
+        "inv.function_hash, inv.distribute, inv.as_table, inv.for_columns, "
+        "inv.across_variants, inv.iteration_level, orec.type "
+        "FROM anc "
+        "JOIN _invocation_output io ON io.output_record_id = anc.record_id "
+        "JOIN scidb_invocation() inv ON inv.invocation_id = io.invocation_id "
+        "LEFT JOIN _record orec ON orec.record_id = io.output_record_id",
+        [seeds, max_depth, EDGE_VARIABLE],
     )
+    for (
+        out_rid, inv_id, fn_name, fn_hash, distribute, as_table, for_columns,
+        across_variants, iteration_level, out_type,
+    ) in prod_rows:
+        rec_type[out_rid] = out_type
+        prev = rec_to_inv.get(out_rid)
+        if prev is None or inv_id < prev[0]:
+            rec_to_inv[out_rid] = (inv_id, fn_name)
+        inv_fn_name[inv_id] = fn_name
+        inv_fn_hash[inv_id] = fn_hash
+        inv_run_options[inv_id] = run_options_label(
+            distribute, as_table, for_columns, across_variants, iteration_level
+        )
+
+    chosen = sorted({inv_id for inv_id, _fn in rec_to_inv.values()})
+    edge_rows = (
+        duck.fetchall(
+            "SELECT invocation_id, param_name, input_record_id, kind, value_repr "
+            "FROM scidb_lineage_edge() "
+            "WHERE invocation_id IN (SELECT unnest(?::VARCHAR[])) "
+            "ORDER BY invocation_id, param_name, input_record_id",
+            [chosen],
+        )
+        if chosen
+        else []
+    )
+    for inv_id in chosen:
+        inv_var_inputs[inv_id] = []
+        inv_constants[inv_id] = {}
+    const_glue_src = glue_source_batch(
+        duck, [row[2] for row in edge_rows if row[3] == EDGE_CONSTANT_GLUE]
+    )
+    for inv_id, param_name, in_rid, kind, value_repr in edge_rows:
+        if kind == EDGE_VARIABLE:
+            # ORDER BY param_name, input_record_id: invocation_inputs' order,
+            # so the per-record DFS visits ancestors as derived_branch_params.
+            inv_var_inputs[inv_id].append(in_rid)
+            continue
+        key = f"{inv_fn_name.get(inv_id)}.{param_name}"
+        if kind == EDGE_SELECTION:
+            inv_constants[inv_id][key] = _selection_label(value_repr)
+        elif kind == EDGE_CONSTANT:
+            inv_constants[inv_id][key] = _safe_literal(value_repr)
+        elif kind == EDGE_CONSTANT_GLUE:
+            inv_constants[inv_id][key] = (const_glue_src.get(in_rid) or {}).get(
+                "constant_value"
+            )
+        # EDGE_DISPLAY / EDGE_PATH_INPUT / EDGE_MERGE: nothing to record.
+
+    logger.debug(
+        "_build_upstream_closure: %d seed(s) -> %d produced record(s), %d "
+        "invocation(s), %d edge(s) in %.1f ms (3 queries, max_depth=%d)",
+        len(seeds), len(rec_to_inv), len(chosen), len(edge_rows),
+        (time.perf_counter() - started) * 1000, max_depth,
+    )
+    return rec_to_inv, inv_constants, inv_var_inputs, inv_fn_hash, inv_run_options, rec_type
 
 
 def branch_params_batch(duck, record_ids, max_depth: int = 20, closure=None) -> dict:
@@ -771,8 +750,8 @@ def invocation_run_options_batch(duck, invocation_ids) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT invocation_id, " + _DIST + ", as_table, for_columns, across_variants, "
-        "iteration_level FROM _invocation WHERE invocation_id IN ({ph})",
+        "SELECT invocation_id, distribute, as_table, for_columns, across_variants, "
+        "iteration_level FROM scidb_invocation() WHERE invocation_id IN ({ph})",
         ids,
     )
     return {
@@ -798,8 +777,8 @@ def run_option_axes(duck, fn_names) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT DISTINCT function_name, " + _DIST + ", as_table, for_columns, "
-        "across_variants, iteration_level FROM _invocation "
+        "SELECT DISTINCT function_name, distribute, as_table, for_columns, "
+        "across_variants, iteration_level FROM scidb_invocation() "
         "WHERE function_name IN ({ph})",
         names,
     )
@@ -851,14 +830,14 @@ def current_run_options(duck, fn_names) -> dict:
         return {}
     rows = _chunked_in(
         duck,
-        "SELECT inv.function_name, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
+        "SELECT inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
         "inv.across_variants, inv.iteration_level, orec.type, MAX(rs.timestamp) "
-        "FROM _invocation inv "
+        "FROM scidb_invocation() inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record orec ON orec.record_id = io.output_record_id "
         "JOIN _record_save rs ON rs.record_id = io.output_record_id "
         "WHERE inv.function_name IN ({ph}) "
-        "GROUP BY inv.function_name, " + _DIST_INV + ", inv.as_table, inv.for_columns, "
+        "GROUP BY inv.function_name, inv.distribute, inv.as_table, inv.for_columns, "
         "inv.across_variants, inv.iteration_level, orec.type",
         names,
     )
@@ -1999,8 +1978,8 @@ def invocation_id_is_current(duck, invocation_id: str) -> bool:
     from scidb.provenance.graph import compute_invocation_id
 
     row = duck.fetchone(
-        "SELECT function_name, function_hash, as_table, " + _DIST + ", across_variants, "
-        "iteration_level FROM _invocation WHERE invocation_id = ?",
+        "SELECT function_name, function_hash, as_table, distribute, across_variants, "
+        "iteration_level FROM scidb_invocation() WHERE invocation_id = ?",
         [invocation_id],
     )
     if row is None:
@@ -2055,8 +2034,8 @@ def stored_invocation_signature(duck, record_id: str):
         return None
     inv_id, _fn_name, fn_hash = inv
     opts = duck.fetchone(
-        "SELECT " + _DIST + ", as_table, for_columns, across_variants, iteration_level "
-        "FROM _invocation WHERE invocation_id = ?",
+        "SELECT distribute, as_table, for_columns, across_variants, iteration_level "
+        "FROM scidb_invocation() WHERE invocation_id = ?",
         [inv_id],
     )
     rows = duck.fetchall(
@@ -2642,8 +2621,8 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
     ``invocation_ids``) to scope node-state checks to one call site.
     """
     inv_rows = duck.fetchall(
-        "SELECT invocation_id, as_table, " + _DIST + ", across_variants, iteration_level "
-        "FROM _invocation WHERE function_name = ?",
+        "SELECT invocation_id, as_table, distribute, across_variants, iteration_level "
+        "FROM scidb_invocation() WHERE function_name = ?",
         [fn_name],
     )
     configs: dict = {}
@@ -2942,9 +2921,9 @@ def recorded_schema_keys(
         return None
     cols = ", ".join(f's."{k}"' for k in keys)
     base = (
-        f"SELECT DISTINCT {_DIST_INV}, {cols} "  # noqa: S608 - keys are the dataset's own
+        f"SELECT DISTINCT inv.distribute, {cols} "  # noqa: S608 - keys are the dataset's own
         "FROM _run_invocation ri "
-        "JOIN _invocation inv ON inv.invocation_id = ri.invocation_id "
+        "JOIN scidb_invocation() inv ON inv.invocation_id = ri.invocation_id "
         "JOIN _invocation_output io ON io.invocation_id = ri.invocation_id "
         "JOIN _record r ON r.record_id = io.output_record_id "
         "LEFT JOIN _schema s ON s.schema_id = r.schema_id "
@@ -3115,8 +3094,8 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
 
     _t_all = _time.perf_counter()
     inv_rows = duck.fetchall(
-        "SELECT invocation_id, function_name, as_table, " + _DIST + ", across_variants, "
-        "function_hash FROM _invocation WHERE function_name != ?",
+        "SELECT invocation_id, function_name, as_table, distribute, across_variants, "
+        "function_hash FROM scidb_invocation() WHERE function_name != ?",
         [SAVE_FUNCTION_NAME],
     )
 

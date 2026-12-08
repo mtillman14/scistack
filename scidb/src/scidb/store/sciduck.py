@@ -111,6 +111,8 @@ class SciDuck(DuckConnection):
         # and under the wrong keys its DDL fails with a binder error.
         self._validate_schema_columns()
         if self.read_only:
+            # TEMP copies: a file last opened writable by older code has none.
+            tables.ensure_macros(self)
             return
         tables.ensure_core(self, self.dataset_schema)
 
