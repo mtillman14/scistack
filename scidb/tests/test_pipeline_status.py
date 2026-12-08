@@ -393,6 +393,180 @@ class TestCodeChanged:
 
 
 # ---------------------------------------------------------------------------
+# Node colour vs status chip (plan-duckdb-owned-state C3 / G4)
+# ---------------------------------------------------------------------------
+
+_FLAKY = {"boom": False}
+
+
+def ps_flaky(signal):
+    if _FLAKY["boom"]:
+        raise ValueError("boom")
+    return signal
+
+
+def ps_gain(signal, k):
+    return signal * k
+
+
+def ps_end(m):
+    return m + 1.0
+
+
+def ps_load(filepath):
+    with open(filepath) as fh:
+        return float(fh.read())
+
+
+def _both(db, fn, outputs, **kw) -> tuple[bool, bool]:
+    """(node colour is red, step_status.needs_running), same arguments."""
+    node = check_node_state(fn, outputs, db=db, **kw)
+    v = st.step_status(db, fn, outputs, **kw)
+    return node["state"] == "red", v.needs_running
+
+
+def _loader_files(root, pairs):
+    for s, t in pairs:
+        (root / s).mkdir(parents=True, exist_ok=True)
+        (root / s / f"{t}.txt").write_text("1.0")
+    from scifor import PathInput
+
+    return PathInput("{subject}/{trial}.txt", root_folder=str(root), name="{subject}/{trial}.txt")
+
+
+class TestNodeColourAgreesWithChip:
+    """Cases where ``check_node_state`` (the colour) and ``step_status``
+    (the chip's ``needs_running``) must give the same answer."""
+
+    def test_all_run(self, db):
+        _seed()
+        _run()
+        assert _both(db, ps_scale, [PsFilt]) == (False, False)
+
+    def test_exclusion_added_after_the_run(self, db):
+        _seed()
+        _run()
+        ex.exclude_schema("bad", db=db, subject="S01", trial="t1")
+        assert _both(db, ps_scale, [PsFilt]) == (False, False)
+
+    def test_variants_scoped_by_call_id(self, db):
+        from scidb.provenance import query as pq
+
+        _seed()
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=["S01"], trial=[])
+        got = {}
+        for c in pq.function_variant_configs(db._duck, "ps_gain"):
+            cid = pq.config_call_id("ps_gain", c)
+            got[c["constants"]["k"]] = _both(db, ps_gain, [PsFilt], call_id=cid)
+        assert got == {1.0: (False, False), 2.0: (True, True)}
+
+    def test_distributed_missing_trial_needs_no_run(self, db):
+        PsRaw.save(np.arange(2.0), subject="S01")
+        for_each(ps_rows, {"signal": PsRaw}, [PsFilt], subject=["S01"], distribute="trial")
+        for i in range(1, 4):
+            PsOther.save(np.array([1.0]), subject="S01", trial=str(i))
+        assert _both(db, ps_rows, [PsFilt]) == (False, False)
+
+    def test_loader_fully_loaded(self, db, tmp_path):
+        from scidb.provenance.state import clear_discovery_cache
+
+        clear_discovery_cache()
+        pi = _loader_files(tmp_path / "files", [("S01", "t1"), ("S01", "t2")])
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=["S01"], trial=["t1", "t2"])
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (False, False)
+
+    def test_missing_input_needs_no_run(self, db):
+        PsRaw.save(1.0, subject="S01", trial="t1")
+        PsRaw.save(2.0, subject="S01", trial="t2")
+        PsOther.save(1.0, subject="S01", trial="t1")
+        for_each(ps_pair, {"a": PsRaw, "b": PsOther}, [PsBoth], subject=[], trial=[])
+        assert _both(db, ps_pair, [PsBoth]) == (False, False)
+
+    def test_never_run(self, db):
+        assert _both(db, ps_scale, [PsFilt], inputs={"signal": PsRaw}) == (True, True)
+        _seed()
+        assert _both(db, ps_scale, [PsFilt], inputs={"signal": PsRaw}) == (True, True)
+
+    def test_states_fixture(self, states_db):
+        assert _both(states_db, ps_scale, [PsFilt]) == (True, True)
+
+
+class TestNodeColourDivergesFromChip:
+    """KNOWN DISAGREEMENTS, pinned as they stand (2026-12-07, plan C3/G4).
+
+    The two calculations mean different things here; which is right is the
+    owner's decision. Each test asserts today's ``(colour red, needs_running)``
+    so a change to either side is made on purpose, not by accident. When one
+    becomes the owner, move the case to ``TestNodeColourAgreesWithChip``.
+    """
+
+    def test_input_at_a_location_excluded_before_the_run(self, db):
+        # Colour ignores exclusions: the excluded input location is an
+        # expected invocation that never ran -> red forever.
+        _seed()
+        ex.exclude_schema("bad", db=db, subject="S01", trial="t1")
+        _run()
+        assert _both(db, ps_scale, [PsFilt]) == (True, False)
+
+    def test_input_scoped_exclusion_before_the_run(self, db):
+        _seed()
+        ex.exclude_schema("bad", db=db, variable=PsRaw, subject="S01", trial="t1")
+        _run()
+        assert _both(db, ps_scale, [PsFilt]) == (True, False)
+
+    def test_unscoped_variants_one_partial(self, db):
+        # Without call_id the colour unions every variant config's expected
+        # set; status pools every variant's records per location.
+        _seed()
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=["S01"], trial=[])
+        assert _both(db, ps_gain, [PsFilt]) == (True, False)
+
+    def test_failed_rerun_keeps_older_record(self, db):
+        # Colour: the expected invocation is still present. Status: the
+        # newest outcome here is a failure newer than the record -> ✕.
+        _seed()
+        _run(ps_flaky)
+        _FLAKY["boom"] = True
+        try:
+            for_each(ps_flaky, {"signal": PsRaw}, [PsFilt], subject=["S01"], trial=["t1"],
+                     skip_computed=False)
+        finally:
+            _FLAKY["boom"] = False
+        assert _both(db, ps_flaky, [PsFilt]) == (False, True)
+
+    def test_grandparent_input_resaved(self, db):
+        # Colour predicts from DIRECT inputs only; status walks the whole
+        # upstream closure (superseded_batch) -> ↻ inputs changed.
+        _seed()
+        _run(ps_scale, {"signal": PsRaw}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        PsRaw.save(np.array([5.0, 6.0]), subject="S01", trial="t1")
+        assert _both(db, ps_end, [PsBoth]) == (False, True)
+
+    def test_hand_save_replaces_one_output(self, db):
+        # Colour: the invocation's output row is still there. Status: the
+        # current record is the hand save, not this step's -> ○ not run.
+        _seed()
+        _run()
+        PsFilt.save(np.array([42.0, 42.0]), subject="S01", trial="t1")
+        assert _both(db, ps_scale, [PsFilt]) == (False, True)
+
+    def test_loader_with_an_unloaded_file_on_disk(self, db, tmp_path):
+        # Colour asks the filesystem (_discovery_gate); status plans from
+        # _schema only, which has never heard of S02.
+        from scidb.provenance.state import clear_discovery_cache
+
+        root = tmp_path / "files"
+        pi = _loader_files(root, [("S01", "t1"), ("S01", "t2")])
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=["S01"], trial=["t1", "t2"])
+        _loader_files(root, [("S02", "t1")])
+        clear_discovery_cache()
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (True, False)
+
+
+# ---------------------------------------------------------------------------
 # Stage 4: findings, outdated flag, what's new
 # ---------------------------------------------------------------------------
 
