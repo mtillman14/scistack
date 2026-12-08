@@ -5,7 +5,9 @@ only reads it:
 
 * runs: ``scidb.provenance.run_summary.run_summaries`` (the ``_run_summary``
   table). A run's ``non_default`` settings were worked out by
-  ``run_summary.non_default_settings`` when it ran.
+  ``run_summary.non_default_settings`` when it ran. Runs that have no
+  summary yet, running or crashed, are ``scidb.provenance.run_lifecycle``'s
+  (``run_states``), listed with that state as their verdict.
 * data tables: ``Inspector.variables()`` (record and variant counts, and
   ``last_saved`` from ``Inspector.last_saved_by_variable``).
 
@@ -46,7 +48,29 @@ def list_runs(db, limit: int = RUNS_LIMIT) -> dict:
         for r in runs
         for d in (r.to_dict(),)
     ]
-    logger.info("[side_panel] list_runs n=%d in %.1f ms", len(out), (time.perf_counter() - t0) * 1000)
+    # Runs with no summary yet: still running, or crashed (started, never
+    # ended, process gone). scidb.provenance.run_lifecycle owns both words.
+    from scidb.provenance.run_lifecycle import run_states
+
+    unfinished = [
+        {
+            "run_id": s.run_id,
+            "function_name": s.function_name,
+            "started_at": s.started_at.isoformat() if hasattr(s.started_at, "isoformat") else s.started_at,
+            "duration_ms": None,
+            "verdict": s.state,
+            "status_line": s.status_line(),
+            "language": s.language,
+            "non_default": [],
+        }
+        for s in run_states(db._duck, unfinished_only=True, limit=max(1, int(limit)))
+    ]
+    if unfinished:
+        out = sorted(out + unfinished, key=lambda r: r["started_at"] or "", reverse=True)[: max(1, int(limit))]
+    logger.info(
+        "[side_panel] list_runs n=%d (running/crashed %s) in %.1f ms",
+        len(out), [(r["run_id"], r["verdict"]) for r in unfinished], (time.perf_counter() - t0) * 1000,
+    )
     return {"runs": out}
 
 

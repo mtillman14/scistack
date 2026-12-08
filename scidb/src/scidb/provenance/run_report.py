@@ -308,6 +308,16 @@ def _source_rid(var_input: dict) -> str:
 def _require_summary(db: "DatabaseManager", run_id: str) -> RunSummary:
     summary = run_summary(db._duck, run_id)
     if summary is None:
+        from scidb.provenance.run_lifecycle import run_state
+
+        state = run_state(db._duck, run_id)
+        if state is not None:
+            # Started, with no summary: still running, or it crashed.
+            Log.info(f"[run_report] run={run_id} has no summary; lifecycle state={state.state}")
+            raise NotFoundError(
+                f"Run {run_id!r} of {state.function_name} has no report: "
+                f"{state.status_line()}"
+            )
         raise NotFoundError(
             f"No run {run_id!r} is recorded in this database. Runs are recorded "
             f"from 2026-11-15 on; `scidb run-report <function>` lists them."

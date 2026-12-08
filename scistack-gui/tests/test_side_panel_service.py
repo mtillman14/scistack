@@ -26,6 +26,39 @@ def test_list_runs_newest_first_and_limited(client):
     assert len(client.get("/api/runs", params={"limit": 1}).json()["runs"]) == 1
 
 
+def test_list_runs_shows_running_and_crashed_runs(client, populated_db):
+    """A run with a started row and no ended row (scidb run_lifecycle) is
+    listed with its state as the verdict: running while its process lives,
+    crashed once it is gone. No recorded run is lost."""
+    import os
+    import subprocess
+    import sys
+
+    from scidb.provenance.run_lifecycle import record_started
+
+    duck = populated_db._duck
+    record_started(duck, "live-run", "bandpass_filter", language="python")
+    # A process id that has certainly exited: a child that already ended.
+    gone = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True, text=True, check=True,
+    )
+    dead_pid = int(gone.stdout.strip())
+    duck.execute(
+        "INSERT INTO _run_event (run_id, event, status, function_name, language, pid, host, written_at) "
+        "SELECT 'dead-run', 'started', NULL, 'bandpass_filter', 'python', ?, host, written_at "
+        "FROM _run_event WHERE run_id = 'live-run'",
+        [dead_pid],
+    )
+
+    runs = {r["run_id"]: r for r in client.get("/api/runs").json()["runs"]}
+    assert runs["live-run"]["verdict"] == "running"
+    assert str(os.getpid()) in runs["live-run"]["status_line"]
+    assert runs["dead-run"]["verdict"] == "crashed"
+    assert "crashed or was killed" in runs["dead-run"]["status_line"]
+    assert any(r["verdict"] == "ok" for r in runs.values())
+
+
 def test_list_data_tables_has_every_variable(client):
     r = client.get("/api/data-tables")
     assert r.status_code == 200, r.text

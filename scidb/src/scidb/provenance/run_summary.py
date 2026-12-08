@@ -28,6 +28,12 @@ After writing it sends one ``run_recorded`` progress event carrying the
 ``run_id``, which is how a caller (the GUI, a pipeline's step report)
 learns which report to open.
 
+The recorder also writes the run's lifecycle rows
+(``scidb.provenance.run_lifecycle``, ``_run_event``): :meth:`RunRecorder.start`
+mints the run id and writes the "started" row when the loop is about to run
+(the save then writes ``_run`` under the same id), and ``finish`` writes the
+"ended" row. So one id joins ``_run``, ``_run_summary`` and ``_run_event``.
+
 **Reader:** :func:`run_summaries` / :func:`run_summary`. The run report
 (``scidb.provenance.run_report``) and the GUI's left-panel Runs tab
 (``list_runs``) are the consumers; nothing else reads the table.
@@ -404,7 +410,12 @@ class RunRecorder:
         #: The ``_run`` row's id, once the save has written one.
         self.saved_run_id: str | None = None
         self.saved_records = 0
+        #: The run's id: minted by :meth:`start` (its "started" row), else by
+        #: :meth:`finish`.
         self.run_id: str | None = None
+        #: The database :meth:`start` wrote a started row to, so
+        #: :meth:`finish` owes it the ended row (scidb.provenance.run_lifecycle).
+        self._started_db: Any = None
 
     # ---- collecting ------------------------------------------------------
 
@@ -465,6 +476,40 @@ class RunRecorder:
 
     # ---- writing ---------------------------------------------------------
 
+    def _not_recorded(self, db) -> str | None:
+        """Why this run writes no record to *db*, or None when it does."""
+        if _SUPPRESSED.get():
+            return "recording suppressed (Try)"
+        if db is None:
+            return "no database"
+        if getattr(db, "read_only", False):
+            return "read-only database"
+        return None
+
+    def start(self, db: "DatabaseManager | None") -> str | None:
+        """Mint the run's id and write its "started" row
+        (scidb.provenance.run_lifecycle), so the run is visible while it
+        runs and a killed run reads as crashed. Call once the run is about
+        to execute; :meth:`finish` then writes the ended row. Returns the
+        run id, or None when nothing was written. Never raises."""
+        fn = self.function_name
+        why = self._not_recorded(db)
+        if why is not None:
+            Log.debug(f"[run_lifecycle] {fn}: {why}; no started row")
+            return None
+        try:
+            from scidb.provenance.graph import generate_run_id
+            from scidb.provenance.run_lifecycle import record_started
+
+            run_id = generate_run_id()
+            record_started(db._duck, run_id, fn, language=self.language)
+        except Exception as e:  # never fail a run over its record
+            Log.warn(f"[run_lifecycle] {fn}: could not store the started row: {type(e).__name__}: {e}")
+            return None
+        self.run_id = run_id
+        self._started_db = db
+        return run_id
+
     def finish(
         self,
         db: "DatabaseManager | None",
@@ -472,9 +517,12 @@ class RunRecorder:
         output_types: list[str],
         up_to_date: int = 0,
         progress_fn: "Callable[[dict], None] | None" = None,
+        error: "BaseException | None" = None,
     ) -> str | None:
         """Write the row and the run's outcome rows; returns the run id, or
-        None when nothing was stored. Never raises."""
+        None when nothing was stored. Then, when :meth:`start` wrote a
+        started row, the ended row: *error* is the exception the run is
+        ending with, if any (``run_lifecycle.end_status``). Never raises."""
         try:
             return self._finish(db, list(output_types or []), int(up_to_date or 0), progress_fn)
         except Exception as e:  # never fail a run over its record
@@ -483,23 +531,42 @@ class RunRecorder:
                 f"summary: {type(e).__name__}: {e}"
             )
             return None
+        finally:
+            self._end(error)
+
+    def _end(self, error: "BaseException | None") -> None:
+        """The ended row, written whatever happened to the summary: a run
+        without one would read as running, then crashed."""
+        db = self._started_db
+        if db is None:
+            return
+        self._started_db = None
+        fn = self.function_name
+        try:
+            from scidb.provenance.run_lifecycle import end_status, record_ended
+
+            status = end_status(cancelled=self.cancelled, stopped=self.stopped, error=error)
+            record_ended(db._duck, self.run_id, fn, status, language=self.language)
+        except Exception as e:  # never fail a run over its record
+            Log.warn(f"[run_lifecycle] {fn}: could not store the ended row: {type(e).__name__}: {e}")
 
     def _finish(self, db, output_types, up_to_date, progress_fn) -> str | None:
         fn = self.function_name
-        if _SUPPRESSED.get():
-            Log.debug(f"[run_summary] {fn}: recording suppressed (Try); run not recorded")
-            return None
-        if db is None:
-            Log.debug(f"[run_summary] {fn}: no database; run not recorded")
-            return None
-        if getattr(db, "read_only", False):
-            Log.debug(f"[run_summary] {fn}: read-only database; run not recorded")
+        why = self._not_recorded(db)
+        if why is not None:
+            Log.debug(f"[run_summary] {fn}: {why}; run not recorded")
             return None
         from scidb.provenance.graph import generate_run_id
 
         t0 = time.perf_counter()
-        run_id = self.saved_run_id or generate_run_id()
-        self.run_id = run_id
+        if self.saved_run_id and self.run_id and self.saved_run_id != self.run_id:
+            Log.warn(
+                f"[run_summary] {fn}: the save wrote _run {self.saved_run_id} but the run "
+                f"started as {self.run_id}; the summary takes the _run id"
+            )
+        run_id = self.saved_run_id or self.run_id or generate_run_id()
+        if self._started_db is None:
+            self.run_id = run_id
         journal = Log.current_run()
         group_id = getattr(journal, "run_id", None)
         c = self.counts

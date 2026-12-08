@@ -820,6 +820,11 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     if state is None:
         return None
     state.run_recorder = recorder
+    # The run's "started" row (scidb.provenance.run_lifecycle): from here
+    # until the `finally` below writes the ended row, the run reads as
+    # running, and as crashed if its process dies.
+    run_db = call.db if call.db is not None else database_or_none()
+    recorder.start(run_db)
 
     # --- Execute: wrap fn for per-combo needs, delegate the loop to scifor,
     #     log the authoritative run summary. ---
@@ -827,6 +832,8 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     # completed combos' results; save those first (never drop data), then
     # re-raise below so the caller's traceback still ends in the user's code.
     stop_exc: "BaseException | None" = None
+    # The exception the run ends with, for its ended row (run_lifecycle).
+    run_error: "BaseException | None" = None
     try:
         try:
             result_tbl = _for_each_execute(
@@ -863,15 +870,19 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
                 save=save,
                 db=call.db,
             )
+    except BaseException as exc:
+        run_error = exc
+        raise
     finally:
         # After the save, so the row carries the `_run` id when one was
         # written; in a finally, so a stopped, cancelled or failed run is
         # recorded too. Never raises.
         recorder.finish(
-            call.db if call.db is not None else database_or_none(),
+            run_db,
             output_types=state.output_types,
             up_to_date=state.skip_computed_count,
             progress_fn=caller_progress_fn,
+            error=run_error or stop_exc,
         )
 
     if stop_exc is not None:
