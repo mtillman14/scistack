@@ -253,6 +253,7 @@ def ensure_core(duck, schema_keys: Sequence[str]) -> int:
     decls = [d for d in _DECLS.values() if d.owner == "scidb"]
     started = time.perf_counter()
     count = _run(duck, decls, schema_keys)
+    ensure_macros(duck)  # after the tables their bodies read
     if count:
         Log.info(
             "[tables] ensured %d tables from %d owner(s) in %.0f ms",
@@ -280,6 +281,30 @@ def _check_log_shapes(duck, decls: list[TableDecl]) -> None:
         if decl.log is not None and decl.name not in checked:
             append_log.check_shape(duck, decl.log)
             checked.add(decl.name)
+
+
+def ensure_macros(duck) -> int:
+    """Create scidb's table macros (``scidb.provenance.graph.provenance_macros``
+    owns their bodies); returns how many. ``CREATE OR REPLACE`` every time,
+    so the definition in the file always matches this code (no stale body
+    after an upgrade). A writable connection stores them in the database,
+    where raw-SQL readers (MATLAB, ``scidb sql``) find them too. A read-only
+    connection cannot store anything, so it gets ``TEMP`` copies of the same
+    bodies (they shadow any older stored ones for this connection)."""
+    from scidb.provenance.graph import provenance_macros
+
+    read_only = getattr(duck, "read_only", False)
+    kind = "TEMP MACRO" if read_only else "MACRO"
+    macros = provenance_macros()
+    for name, body in macros:
+        duck.execute(f"CREATE OR REPLACE {kind} {name}() AS TABLE {body}")
+    if (id(duck), "__macros__") not in _LOGGED:
+        _LOGGED.add((id(duck), "__macros__"))
+        Log.debug(
+            "[tables] ensured %d macro(s) %s (%s)",
+            len(macros), [m[0] for m in macros], kind.lower(),
+        )
+    return len(macros)
 
 
 def _run(duck, decls: Iterable[TableDecl], schema_keys: Sequence[str]) -> int:
