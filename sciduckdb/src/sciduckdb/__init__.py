@@ -1,7 +1,8 @@
 """sciduckdb: the codec and the locked connection. It creates no tables.
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
-`datetimes`. The tables of a project database, `_schema`
+`datetimes`, `append_only` (the append-only guard; `testing` holds its
+pytest fixture). The tables of a project database, `_schema`
 included, are scidb's (`scidb.store.tables`, `scidb.store.sciduck.SciDuck`). This file is the
 facade; import from `sciduckdb`, not from the modules.
 """
@@ -12,6 +13,7 @@ from .connection import (
     TransactionRolledBackError,
     connect_file,
 )
+from .append_only import AppendOnlyViolation, check_append_only
 from .codec import (
     schema_str,
     bulk_df_to_storage_rows,
@@ -47,6 +49,8 @@ __all__ = [
     "DatabaseFileTooNewError",
     "connect_file",
     "TransactionRolledBackError",
+    "AppendOnlyViolation",
+    "check_append_only",
     "array_from_storage",
     "count_null_list_elements",
     "count_nan_array_elements",
