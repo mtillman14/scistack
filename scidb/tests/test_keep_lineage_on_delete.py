@@ -186,7 +186,8 @@ class TestClear:
         marker = last_clear(db._duck)
         assert marker.tombstone_id == result.tombstone.tombstone_id
         assert marker.seq > 0
-        assert db.distinct_schema_values("subject"), "locations are kept (D8)"
+        assert db._duck.distinct_schema_values("subject"), "location rows are kept (D8)"
+        assert db.distinct_schema_values("subject") == [], "but none counts (D16)"
         rid = db._duck.fetchone("SELECT record_id FROM _record WHERE type = 'KlFiltered'")[0]
         assert "data cleared: start over" in deleted_on_batch(db, [rid])[rid]
 

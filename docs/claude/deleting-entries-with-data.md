@@ -143,7 +143,15 @@ the append-only guard refuses a delete on any lineage table.
   - node completeness (`present_invocation_schema_pairs`; otherwise a deleted
     result would leave its node green);
   - `emptiness.variable_record_counts`;
-  - `_any_records_exist`, so a load after a clear says "no saved records".
+  - `_any_records_exist`, so a load after a clear says "no saved records";
+  - `expectation._variable_locations` / `_rare_values`, so a location whose
+    records were all deleted is not "present" (2026-12-08).
+- `for_each` input loading: a variable with no records with data loads as an
+  empty table *with* the schema-key columns
+  (`foreach_load._keyed_if_no_records`). A frame with no columns at all
+  reads to scifor as a constant, so before 2026-12-08 a cleared, deleted or
+  never-saved input reached `fn` as an empty array at every location and the
+  empty result was saved.
 - `emptiness.is_empty` still counts kept records. They still name their
   locations and keys (`key_usage`), so a cleared dataset's existing keys
   stay fixed.
@@ -158,11 +166,17 @@ from `_append_seq`, `cleared_at` in naive UTC). It is the one owner of
 - `outcomes.latest_outcomes`: run outcomes before it are history, not status;
 - `status._resolve_step`: the last run counts only after it;
 - `variant_delete._restore_conflicts`: a delete made before it cannot be
-  restored.
+  restored;
+- `live_locations_sql` (D16): which locations count.
 
 **A clear no longer empties `_schema`** (D8 supersedes the 2026-11-17
-decision). Expected locations and `for_each(key=[])` still see the old key
-values after a clear.
+decision), but after a clear a location counts only if something was saved
+there since (D16, 2026-12-08): `DatabaseManager.distinct_schema_values` /
+`distinct_schema_combinations` apply `deleted_records.live_locations_sql`, so
+`for_each(key=[])`, expected locations and the GUI's level lists forget the
+old key values, as they did when `_schema` was emptied. Key-type checks read
+`SciDuck.distinct_schema_values` (every stored value) instead. Never cleared:
+no change.
 
 ```mermaid
 flowchart LR

@@ -396,24 +396,33 @@ class SciDuck(DuckConnection):
     # Schema introspection
     # ------------------------------------------------------------------
 
-    def distinct_schema_values(self, key: str) -> list:
-        """Return all distinct non-null values for a schema column, sorted."""
+    def distinct_schema_values(self, key: str, row_filter: str | None = None) -> list:
+        """Return all distinct non-null values for a schema column, sorted.
+
+        ``row_filter``: an extra SQL predicate over the ``_schema`` row, the
+        caller's rule for which locations count (``DatabaseManager`` passes
+        ``deleted_records.live_locations_sql``, plan D16). None: every row.
+        """
         if key not in self.dataset_schema:
             raise ValueError(
                 f"'{key}' is not a schema column. Available: {self.dataset_schema}"
             )
+        extra = f"AND {row_filter} " if row_filter else ""
         rows = self.fetchall(
             f'SELECT DISTINCT "{key}" FROM _schema '
-            f'WHERE "{key}" IS NOT NULL '
+            f'WHERE "{key}" IS NOT NULL {extra}'
             f'ORDER BY "{key}"'
         )
         return [r[0] for r in rows]
 
-    def distinct_schema_combinations(self, keys: list[str]) -> list[tuple]:
+    def distinct_schema_combinations(
+        self, keys: list[str], row_filter: str | None = None
+    ) -> list[tuple]:
         """Return all distinct non-null combinations for multiple schema columns.
 
         Args:
             keys: List of schema column names to query.
+            row_filter: as for :meth:`distinct_schema_values`.
 
         Returns:
             List of tuples, each tuple being one existing combination of values
@@ -426,7 +435,9 @@ class SciDuck(DuckConnection):
                     f"'{k}' is not a schema column. Available: {self.dataset_schema}"
                 )
         col_list = ", ".join(f'"{k}"' for k in keys)
-        where_clause = " AND ".join(f'"{k}" IS NOT NULL' for k in keys)
+        where_clause = " AND ".join(
+            [f'"{k}" IS NOT NULL' for k in keys] + ([row_filter] if row_filter else [])
+        )
         order_clause = ", ".join(f'"{k}"' for k in keys)
         rows = self.fetchall(
             f"SELECT DISTINCT {col_list} FROM _schema "

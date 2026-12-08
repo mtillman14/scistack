@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from scidb.model.log import Log
+from scidb.store.deleted_records import has_data_sql
 from scidb.store.record_exclusion import excluded_sql
 from scidb.store.schema_values import schema_str
 from scidb.store.tables import EXPECTATION_MARK, SCHEMA_KEY_EXPECTATION
@@ -818,12 +819,14 @@ def expectation(
 
 def _variable_locations(duck, name: str, schema_keys: list[str]):
     """``{(keyset, values): all_records_excluded}`` for every location the
-    variable has a record at, and how many records have no location."""
+    variable has a record **with data** at, and how many such records have no
+    location. A record kept as lineage after its data was deleted or cleared
+    is absent (plan D9; ``deleted_records.has_data_sql``, the one rule)."""
     cols = ", ".join(f's."{k}"' for k in schema_keys)
     rows = duck.fetchall(
         f"SELECT {cols}, bool_and({excluded_sql('r')}) "
         f"FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "
-        f"WHERE r.type = ? GROUP BY {cols}",
+        f"WHERE r.type = ? AND {has_data_sql('r')} GROUP BY {cols}",
         [name],
     )
     locations = {}
@@ -834,7 +837,7 @@ def _variable_locations(duck, name: str, schema_keys: list[str]):
         locations[(ks, loc)] = bool(row[-1])
     keyless = duck.fetchone(
         "SELECT count(*) FROM _record r WHERE r.type = ? AND NOT EXISTS "
-        "(SELECT 1 FROM _schema s WHERE s.schema_id = r.schema_id)",
+        f"(SELECT 1 FROM _schema s WHERE s.schema_id = r.schema_id) AND {has_data_sql('r')}",
         [name],
     )[0]
     return locations, int(keyless)
@@ -863,7 +866,7 @@ def _variable_keys(duck, name, schema_keys, locations, keyless, tree) -> tuple[l
     # since 2026-12-06.)
     if duck.fetchone("SELECT 1 FROM _variables WHERE variable_name = ?", [name]) is None:
         raise ValueError(f"No variable named {name!r} (no records, not registered).")
-    return [], f"{name} has no records yet, so nothing is expected"
+    return [], f"{name} has no records with data, so nothing is expected"
 
 
 def _universe(db, keys, settings, order, max_combinations) -> list[tuple]:
@@ -934,6 +937,7 @@ def _rare_values(duck, name, keys, settings, at_keys) -> dict:
             f'SELECT s."{key}", list(DISTINCT r.type) '
             f"FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "
             f'WHERE s."{key}" IS NOT NULL AND r.type NOT IN ({placeholders}) '
+            f"AND {has_data_sql('r')} "
             f'GROUP BY s."{key}"',
             list(INTERNAL_RECORD_TYPES),
         )

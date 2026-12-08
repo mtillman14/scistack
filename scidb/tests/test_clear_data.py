@@ -161,7 +161,9 @@ class TestClear:
         invocations = _n(db, "SELECT COUNT(*) FROM _invocation")
         clear_data(db, "debugging")
         assert _n(db, "SELECT COUNT(*) FROM _schema") == schema_rows
-        assert len(db.distinct_schema_values("subject")) == len(SUBJECTS)
+        # The stored location rows stay; which of them COUNT is plan D16
+        # (TestLocationsAfterAClear).
+        assert len(db._duck.distinct_schema_values("subject")) == len(SUBJECTS)
         assert _n(db, "SELECT COUNT(*) FROM _record") == records
         assert _n(db, "SELECT COUNT(*) FROM _invocation") == invocations
         assert _n(db, "SELECT COUNT(*) FROM _data_clear") == 1
@@ -181,6 +183,120 @@ class TestClear:
         assert stone.reason == "debugging"
         assert stone.targets == [{"all": True}]
         assert stone.by_variable == {"CdFiltered": 4, "CdRaw": 2}
+
+
+CALLS: list = []
+
+
+def cd_count(signal):
+    CALLS.append(np.asarray(signal).tolist())
+    return np.asarray(signal)
+
+
+def _run_all(**kw):
+    """for_each over every stored subject (`subject=[]`); returns the calls."""
+    CALLS.clear()
+    for_each(cd_count, {"signal": CdRaw}, [CdTable], subject=[], trial=[], **kw)
+    return list(CALLS)
+
+
+def _expected_subjects(db, variable) -> list:
+    from scidb.provenance.expectation import expectation
+
+    return [r.values.get("subject") for r in expectation(db, variable).rows]
+
+
+class TestLocationsAfterAClear:
+    """Plan D9 and D16 (2026-12-08). The spirit of v0.4.27's
+    ``test_the_data_addresses_go_too`` (user, 2026-11-17), now without
+    deleting `_schema` rows: after a clear, ``for_each(subject=[])`` does not
+    iterate the old subjects and nothing is "expected but missing" there."""
+
+    def test_after_a_clear_nothing_is_iterated_or_expected(self, db):
+        from scidb.provenance.expectation import expectation
+
+        clear_data(db, "debugging")
+        assert db.distinct_schema_values("subject") == []
+        assert db.distinct_schema_combinations(SCHEMA) == []
+        assert _run_all(skip_computed=False) == []
+        assert _rids(db, "CdTable") == set(), "no empty results saved"
+        for variable in ("CdRaw", "CdFiltered"):
+            result = expectation(db, variable)
+            assert result.rows == [], [(r.values, r.status) for r in result.rows]
+            assert result.problems == []
+
+    def test_a_cleared_input_is_absent_even_where_other_data_is_new(self, db):
+        """Subject 05 gets new data of another variable after the clear, so
+        it is a location; the cleared input still has no data there (D9)."""
+        clear_data(db, "debugging")
+        CdTable.save(np.array([9.0]), subject="05", trial=1)
+        assert db.distinct_schema_values("subject") == ["05"]
+        assert _run_all(skip_computed=False) == []
+
+    def test_a_new_save_after_a_clear_is_the_only_location(self, db):
+        from scidb.provenance.expectation import expectation
+
+        clear_data(db, "debugging")
+        CdRaw.save(np.array([3.0]), subject="03", trial=1)
+        assert db.distinct_schema_values("subject") == ["03"]
+        assert _run_all() == [[3.0]]
+        assert _expected_subjects(db, "CdTable") == ["03"]
+        result = expectation(db, "CdRaw")
+        assert [(r.values.get("subject"), r.status) for r in result.rows] == [("03", "present")]
+        assert result.problems == []
+
+    def test_a_resave_at_an_old_location_counts_again(self, db):
+        clear_data(db, "debugging")
+        CdRaw.save(np.array([1.0, 2.0]), subject="02", trial=1)
+        assert db.distinct_schema_values("subject") == ["02"]
+        assert _run_all() == [[1.0, 2.0]]
+
+    def test_the_rule_is_a_no_op_without_a_clear(self, db):
+        """Never cleared: every stored location counts, as before D16, even
+        one whose only record is a lineage-only internal record or another
+        variable's."""
+        CdTable.save(np.array([9.0]), subject="05", trial=1)
+        assert db.distinct_schema_values("subject") == ["01", "02", "05"]
+        assert db.distinct_schema_values("subject") == db._duck.distinct_schema_values("subject")
+        assert db.distinct_schema_combinations(SCHEMA) == db._duck.distinct_schema_combinations(SCHEMA)
+        # 05 has no CdRaw: skipped, never called with an empty array.
+        assert _run_all() == [[1.0, 2.0], [1.0, 2.0]]
+
+
+class TestDeletedInputIsAbsent:
+    """Plan D9: a record whose data a variant delete removed is absent for
+    for_each's input loading: no call with an empty array."""
+
+    def _delete_raw(self, db, subjects):
+        from scidb.store.variant_delete import delete_variant
+
+        rids = [
+            r for (r,) in db._duck.fetchall(
+                "SELECT r.record_id FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "
+                "WHERE r.type = 'CdRaw' AND s.subject IN ("
+                + ", ".join("?" * len(subjects)) + ")",
+                list(subjects),
+            )
+        ]
+        delete_variant(db, [{"variable": "CdRaw", "record_ids": rids}], "bad file")
+
+    def test_one_location_deleted(self, db):
+        self._delete_raw(db, ["02"])
+        assert _run_all(skip_computed=False) == [[1.0, 2.0]]
+
+    def test_every_location_deleted(self, db):
+        self._delete_raw(db, SUBJECTS)
+        assert _run_all(skip_computed=False) == []
+        assert _rids(db, "CdTable") == set(), "no empty results saved"
+        assert _expected_subjects(db, "CdRaw") == []
+
+    def test_a_never_saved_input_is_never_an_empty_call(self, db):
+        class CdNever(BaseVariable):
+            pass
+
+        CALLS.clear()
+        for_each(cd_count, {"signal": CdNever}, [CdTable], subject=[], trial=[])
+        assert CALLS == []
 
 
 class TestAtomic:
