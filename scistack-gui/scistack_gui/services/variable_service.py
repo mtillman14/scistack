@@ -14,6 +14,7 @@ import logging
 
 from fastapi import HTTPException
 from scidb.store.database import DatabaseManager
+from scidb.store.record_exclusion import not_excluded_sql
 
 from scistack_gui.stores import history
 
@@ -328,7 +329,7 @@ def get_variable_records(variable_name: str, db: DatabaseManager) -> dict:
         FROM "{variable_name}_data" t
         JOIN _record r ON t.record_id = r.record_id
         LEFT JOIN _schema s ON r.schema_id = s.schema_id
-        WHERE r.excluded IS DISTINCT FROM TRUE
+        WHERE {not_excluded_sql("r")}
         ORDER BY {", ".join(f's."{k}"' for k in schema_keys) or "t.record_id"}
     """
     try:
@@ -510,7 +511,7 @@ def get_variable_plot_data(variable_name: str, db: DatabaseManager) -> dict:
         FROM "{data_table}" t
         JOIN _record r ON t.record_id = r.record_id
         LEFT JOIN _schema s ON r.schema_id = s.schema_id
-        WHERE r.excluded IS DISTINCT FROM TRUE
+        WHERE {not_excluded_sql("r")}
     """
     try:
         rows = db._duck.fetchall(query)

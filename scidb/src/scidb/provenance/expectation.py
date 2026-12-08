@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from scidb.model.log import Log
+from scidb.store.record_exclusion import excluded_sql
 from scidb.store.schema_values import schema_str
 from scidb.store.tables import EXPECTATION_MARK, SCHEMA_KEY_EXPECTATION
 
@@ -820,7 +821,7 @@ def _variable_locations(duck, name: str, schema_keys: list[str]):
     variable has a record at, and how many records have no location."""
     cols = ", ".join(f's."{k}"' for k in schema_keys)
     rows = duck.fetchall(
-        f"SELECT {cols}, bool_and(coalesce(r.excluded, FALSE)) "
+        f"SELECT {cols}, bool_and({excluded_sql('r')}) "
         f"FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "
         f"WHERE r.type = ? GROUP BY {cols}",
         [name],

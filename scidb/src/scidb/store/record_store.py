@@ -30,6 +30,7 @@ from typing import Any
 import pandas as pd
 
 from scidb.model.log import Log
+from scidb.store.record_exclusion import not_excluded_sql
 from scidb.store.sciduck import SciDuck
 
 
@@ -129,7 +130,7 @@ def record_variable_dtype(duck, variable_name: str, dtype_json: str) -> bool:
 _RECORDS_OF_TYPE = (
     "JOIN _record r ON t.record_id = r.record_id "
     "LEFT JOIN _schema s ON r.schema_id = s.schema_id "
-    "WHERE r.type = ? AND r.excluded IS DISTINCT FROM TRUE"
+    "WHERE r.type = ? AND " + not_excluded_sql("r")
 )
 
 
@@ -249,7 +250,7 @@ class RecordStore:
         row = self._duck.fetchone(
             f"SELECT {counts} FROM _record r "
             f"LEFT JOIN _schema s ON r.schema_id = s.schema_id "
-            f"WHERE r.type = ? AND r.excluded IS DISTINCT FROM TRUE",
+            f"WHERE r.type = ? AND {not_excluded_sql('r')}",
             [type_name],
         )
         if row is None:
@@ -336,7 +337,7 @@ class RecordStore:
             t6c2 = time.perf_counter()
             insert_record_entities(
                 self._duck,
-                [(r[0], r[1], r[2], r[3], r[4], r[5], False) for r in rows.metadata_rows],
+                [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows.metadata_rows],
             )
             timings["record_entities_insert"] = time.perf_counter() - t6c2
             timings["meta_insert"] = time.perf_counter() - t6c

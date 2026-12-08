@@ -29,6 +29,7 @@ Design decisions codified here:
   new record_id cascades as a data change.
 """
 
+from scidb.store import record_exclusion
 import shutil
 from functools import partial
 from pathlib import Path
@@ -500,13 +501,13 @@ class TestMultiOutputSingleFunction:
         greyed on a single excluded output was dropped.)"""
         self._run_multi(db)
 
-        db._duck.execute(
-            "UPDATE _record SET excluded = TRUE "
+        record_exclusion.exclude(db._duck, [rid for (rid,) in db._duck.fetchall(
+            "SELECT record_id FROM _record "
             "WHERE type = ? AND schema_id IN ("
             "  SELECT schema_id FROM _schema WHERE subject = ? AND trial = ?"
             ")",
             [WfMultiB.__name__, "1", "A"],
-        )
+        )])
 
         r = check_node_state(
             multi_output,

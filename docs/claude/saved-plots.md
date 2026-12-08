@@ -79,15 +79,18 @@ saved_at VARCHAR, hidden BOOLEAN, envelope_json VARCHAR,
 PRIMARY KEY (plot_id, version)
 ```
 
-- **`plot_id` is the identity; the name is a label.** Rename is a plain
-  UPDATE of `name`. A new plot that reuses a removed plot's name gets a new
+- **`plot_id` is the identity; the name is a label.** Rename appends one
+  row to the item's label log (`<table>_label`, WP A5). A new plot that reuses a removed plot's name gets a new
   `plot_id` and does not inherit the old history.
 - **Re-saving a visible name appends a version.** The newest version is
   what the list shows and what opens. Older versions open by number
   (`load_saved_plot(version=)`, `plot_saved_history`).
-- The version number is computed inside the INSERT (`MAX(version) + 1`), so
-  two racing saves cannot claim the same one.
-- **Nothing is ever deleted.** "Remove" sets `hidden` on every version.
+- The version number is derived on read (`row_number()` over the item's
+  `version_id`s, which come from `_append_seq`), so two racing saves cannot
+  claim the same one. Storage is append-only since WP A5: `<table>_version`
+  (write-once), `<table>_envelope` (log; a key rename appends a revision) and
+  `<table>_label` (log), joined by a view under the old table name.
+- **Nothing is ever deleted.** "Remove" appends a hidden label row.
   `hide_saved_plot(hidden=False)` brings a plot back, and is refused if
   another visible plot has taken its name in the meantime.
 - **Reads never create the table.** Listing an untouched database does not

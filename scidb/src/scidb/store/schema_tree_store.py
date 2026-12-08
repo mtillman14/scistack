@@ -15,6 +15,14 @@ See docs/claude/branched-schema-keys.md.
   order and tree are the dataset's, and the difference is logged at INFO. A
   different key set is refused by ``SciDuck`` (``SchemaKeysMismatchError``).
 * Written ONLY by creation, ``change_schema_keys`` and ``extend_schema_keys``.
+
+**Stored, not derived** (``.claude/plan-duckdb-owned-state.md`` WP A5). The
+parents are a declaration: a record may name any set of keys (the tree is a
+default, never a firewall), so no data implies them, and the order
+(``key_orders``) holds no parent. So the tree is stored, append-only (D1):
+``_schema_key_parent__log`` has one logical row per key, :func:`write_tree`
+appends only the keys whose parent changed and a tombstone per key that left
+the tree, and the view ``_schema_key_parent`` shows the current tree.
 """
 
 from __future__ import annotations
@@ -25,14 +33,17 @@ from typing import TYPE_CHECKING
 from scifor.schema import SchemaTree
 from sciduckdb import connect_file
 
+from sciduckdb import append_log
+
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
 from scidb.store import key_orders
+from scidb.store.tables import SCHEMA_KEY_PARENT
 
 if TYPE_CHECKING:
     from scidb.store.sciduck import SciDuck
 
-TABLE = "_schema_key_parent"
+TABLE = SCHEMA_KEY_PARENT.name
 
 
 def read_parents(duck: "SciDuck") -> "dict[str, str | None] | None":
@@ -44,11 +55,24 @@ def read_parents(duck: "SciDuck") -> "dict[str, str | None] | None":
 
 
 def write_tree(duck: "SciDuck", tree: SchemaTree) -> None:
-    """Replace the stored parents with *tree*'s. The caller owns the transaction."""
-    duck.execute(f"DELETE FROM {TABLE}")
-    for key, parent in zip(tree.keys, tree.parents, strict=True):
-        duck.execute(f'INSERT INTO {TABLE} ("key", parent) VALUES (?, ?)', [key, parent])
-    Log.info(f"[schema_tree] stored: {tree.describe()}")
+    """Make the stored parents *tree*'s. The caller owns the transaction.
+    Appends only the keys whose parent changed, and a tombstone per stored
+    key not in *tree*."""
+    rows = [
+        {"key": key, "parent": parent}
+        for key, parent in zip(tree.keys, tree.parents, strict=True)
+    ]
+    appended = append_log.append(duck, SCHEMA_KEY_PARENT.log, rows)
+    gone = [
+        {"key": key}
+        for (key,) in duck.fetchall(f'SELECT "key" FROM {TABLE}')
+        if key not in set(tree.keys)
+    ]
+    removed = append_log.remove(duck, SCHEMA_KEY_PARENT.log, gone) if gone else 0
+    Log.info(
+        f"[schema_tree] stored: {tree.describe()} ({appended} key(s) changed, "
+        f"{removed} removed, {len(rows) - appended} unchanged)"
+    )
 
 
 def reconcile(duck: "SciDuck", tree: SchemaTree, *, db_path=None) -> SchemaTree:

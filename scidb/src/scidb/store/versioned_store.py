@@ -4,13 +4,30 @@ Named, versioned, hideable rows: the store behind saved plots and presets.
 Both are "a JSON envelope the user names, re-saves and removes", with the same
 rules (docs/claude/saved-plots.md, docs/claude/plot-presets.md):
 
-* **The id is the identity; the name is a label.** Rename is an UPDATE of
-  ``name``. A new item reusing a removed item's name gets a new id.
+* **The id is the identity; the name is a label.** Rename changes the item's
+  label, once per item. A new item reusing a removed item's name gets a new id.
 * **Re-saving a visible name appends a version.** The newest version is what
-  lists and opens. The version number is computed inside the INSERT, so two
-  racing saves cannot claim the same one.
+  lists and opens.
 * **Nothing is ever deleted** (feedback_never_delete_mark_hidden): "remove"
-  sets ``hidden`` on every version.
+  hides the item.
+
+Storage is append-only (``.claude/plan-duckdb-owned-state.md`` D1, WP A5),
+three pieces plus a view under the store's table name:
+
+* ``<table>_version``, write-once: one row per saved version, ``version_id``
+  from the shared sequence ``_append_seq`` (so two saves, racing or in one
+  transaction, never share one), the item id and ``saved_at``. The version
+  number users see is DERIVED on read: ``row_number()`` over the item's
+  ``version_id``s. Nothing is deleted, so it never changes.
+* ``<table>_envelope``, a log keyed by ``version_id``: a save appends the
+  version's envelope; :meth:`VersionedStore.remap_in_place` (a key rename)
+  appends a remapped revision of it. The old revision stays in the log, and
+  the version number does not move.
+* ``<table>_label``, a log keyed by the item id: scope, name, hidden. Rename
+  and hide append one row per item.
+* The view ``<table>`` joins them into the old row shape
+  (``id, scope, name, version, saved_at, hidden, envelope_json``, plus
+  ``version_id``), so every read and every caller is unchanged.
 * **Reads never create the table.** Writes call :meth:`ensure_table`. The
   table is declared in ``scidb.store.tables`` when the store is constructed, with
   the declaring package as its owner.
@@ -34,6 +51,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from scistacklog import Log
+
+from sciduckdb import LogTable, OldTableShapeError, append_log
 
 from scidb.store import tables
 from scidb.store.tables import TableDecl
@@ -65,32 +84,104 @@ class VersionedStore:
     owner: str
 
     def __post_init__(self) -> None:
-        scope = f"{self.scope_column} VARCHAR NOT NULL," if self.scope_column else ""
+        idc, seq = self.id_column, append_log.SEQUENCE
+        tables.declare(
+            TableDecl(
+                self.versions_table,
+                (
+                    f"CREATE SEQUENCE IF NOT EXISTS {seq}",
+                    f"""
+                    CREATE TABLE IF NOT EXISTS {self.versions_table} (
+                        version_id BIGINT DEFAULT nextval('{seq}') PRIMARY KEY,
+                        {idc}      VARCHAR NOT NULL,
+                        saved_at   VARCHAR NOT NULL
+                    )
+                    """,
+                    f"CREATE INDEX IF NOT EXISTS {self.versions_table}_item "
+                    f"ON {self.versions_table} ({idc})",
+                ),
+                owner=self.owner,
+            )
+        )
+        tables.declare(self._envelope_decl())
+        tables.declare(self._label_decl())
+        scope = f"l.{self.scope_column}, " if self.scope_column else ""
         tables.declare(
             TableDecl(
                 self.table,
                 (
                     f"""
-                    CREATE TABLE IF NOT EXISTS {self.table} (
-                        {self.id_column} VARCHAR NOT NULL,
-                        {scope}
-                        name          VARCHAR NOT NULL,
-                        version       INTEGER NOT NULL,
-                        saved_at      VARCHAR NOT NULL,
-                        hidden        BOOLEAN NOT NULL DEFAULT FALSE,
-                        envelope_json VARCHAR NOT NULL,
-                        PRIMARY KEY ({self.id_column}, version)
-                    )
+                    CREATE VIEW IF NOT EXISTS {self.table} AS
+                    SELECT v.{idc}, {scope}l.name, v.version, v.saved_at, l.hidden,
+                           e.envelope_json, v.version_id
+                    FROM (
+                        SELECT {idc}, version_id, saved_at,
+                               CAST(row_number() OVER (
+                                   PARTITION BY {idc} ORDER BY version_id
+                               ) AS INTEGER) AS version
+                        FROM {self.versions_table}
+                    ) AS v
+                    JOIN {self.label_table} AS l ON l.{idc} = v.{idc}
+                    JOIN {self.envelope_table} AS e ON e.version_id = v.version_id
                     """,
                 ),
                 owner=self.owner,
             )
         )
 
+    def _envelope_decl(self) -> TableDecl:
+        return TableDecl.log_table(
+            self.envelope_table,
+            owner=self.owner,
+            columns={"version_id": "BIGINT NOT NULL", "envelope_json": "VARCHAR"},
+            keys=("version_id",),
+        )
+
+    def _label_decl(self) -> TableDecl:
+        return TableDecl.log_table(
+            self.label_table,
+            owner=self.owner,
+            columns={
+                self.id_column: "VARCHAR NOT NULL",
+                **({self.scope_column: "VARCHAR"} if self.scope_column else {}),
+                "name": "VARCHAR",
+                "hidden": "BOOLEAN NOT NULL DEFAULT FALSE",
+            },
+            keys=(self.id_column,),
+        )
+
+    @property
+    def versions_table(self) -> str:
+        """Write-once: one row per saved version."""
+        return f"{self.table}_version"
+
+    @property
+    def envelope_table(self) -> str:
+        """Log (view) keyed by ``version_id``: each version's envelope."""
+        return f"{self.table}_envelope"
+
+    @property
+    def label_table(self) -> str:
+        """Log (view) keyed by the item id: scope, name, hidden."""
+        return f"{self.table}_label"
+
     # ---- table ----------------------------------------------------------
 
     def ensure_table(self, db) -> None:
-        tables.ensure(db._duck, self.table)
+        """Create the three pieces and the view if absent. An older project
+        whose ``<table>`` is a plain table is refused (plan D5)."""
+        row = db._duck.fetchone(
+            "SELECT table_type FROM information_schema.tables "
+            "WHERE table_name = ? AND table_schema = current_schema()",
+            [self.table],
+        )
+        if row is not None and row[0] == "BASE TABLE":
+            Log.error("[%s] refusing old-shape table %s (a plain table, not a view)",
+                      self.tag, self.table, layer=self.owner)
+            raise OldTableShapeError(self.table)
+        tables.ensure(
+            db._duck, self.versions_table, self.envelope_table, self.label_table, self.table
+        )
 
     def table_exists(self, db) -> bool:
         row = db._duck.fetchone(
@@ -164,20 +255,22 @@ class VersionedStore:
             raise on_clash(current)
         item_id = current[0] if current else uuid.uuid4().hex
         saved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        scope_col = f"{self.scope_column}, " if self.scope_column else ""
-        scope_val = [scope] if self.scope_column else []
-        # One statement: the next version number is decided inside the insert,
-        # so two saves racing on one item cannot both claim the same version.
-        db._duck.execute(
-            f"""
-            INSERT INTO {self.table}
-                ({self.id_column}, {scope_col}name, version, saved_at, hidden, envelope_json)
-            SELECT ?, {"?, " if self.scope_column else ""}?,
-                   COALESCE(MAX(version), 0) + 1, ?, FALSE, ?
-            FROM {self.table} WHERE {self.id_column} = ?
-            """,
-            [item_id, *scope_val, name, saved_at, text, item_id],
-        )
+        duck = db._duck
+        with duck.transaction(f"{self.tag} save"):
+            # version_id comes from the shared sequence, so two saves (racing,
+            # or in one transaction) never share a version; the number users
+            # see is derived from it on read.
+            (version_id,) = duck.fetchone(
+                f"INSERT INTO {self.versions_table} ({self.id_column}, saved_at) "
+                f"VALUES (?, ?) RETURNING version_id",
+                [item_id, saved_at],
+            )
+            append_log.append(
+                duck, self.envelope_log, [{"version_id": version_id, "envelope_json": text}]
+            )
+            label = self._append_label(duck, item_id, scope, name, False)
+        Log.debug("[%s] save %s: version_id=%d, label %s", self.tag, item_id[:8],
+                  version_id, "appended" if label else "unchanged", layer=self.owner)
         row = self.latest(db, item_id)
         Log.info(
             "[%s] saved %s as version %d (%s, %d bytes, envelope format %r)",
@@ -197,10 +290,7 @@ class VersionedStore:
         clash = self.visible_by_name(db, row[1], new_name)
         if clash is not None and clash[0] != item_id:
             raise self.error(self.clash_message(row[1], new_name))
-        db._duck.execute(
-            f"UPDATE {self.table} SET name = ? WHERE {self.id_column} = ?",
-            [new_name, item_id],
-        )
+        self._append_label(db._duck, item_id, row[1], new_name, bool(row[5]))
         Log.info(
             "[%s] renamed %s -> %r (%s)",
             self.tag,
@@ -219,10 +309,7 @@ class VersionedStore:
                 raise self.error(
                     f"{self.clash_message(row[1], row[2])[:-1]}; rename one of them first."
                 )
-        db._duck.execute(
-            f"UPDATE {self.table} SET hidden = ? WHERE {self.id_column} = ?",
-            [bool(hidden), item_id],
-        )
+        self._append_label(db._duck, item_id, row[1], row[2], bool(hidden))
         Log.info(
             "[%s] %s %s (%s)",
             self.tag,
@@ -232,6 +319,25 @@ class VersionedStore:
             layer=self.owner,
         )
         return self.latest(db, item_id)
+
+    @property
+    def envelope_log(self) -> LogTable:
+        return self._envelope_decl().log
+
+    @property
+    def label_log(self) -> LogTable:
+        return self._label_decl().log
+
+    def _append_label(self, duck, item_id: str, scope, name: str, hidden: bool) -> int:
+        """Append the item's label (skipped when unchanged); returns rows appended."""
+        row = {self.id_column: item_id, "name": name, "hidden": bool(hidden)}
+        if self.scope_column:
+            row[self.scope_column] = scope
+        appended = append_log.append(duck, self.label_log, [row])
+        Log.debug("[%s] label %s: name=%r hidden=%s (%s)", self.tag, item_id[:8], name,
+                  bool(hidden), "appended" if appended else "unchanged, skipped",
+                  layer=self.owner)
+        return appended
 
     # ---- reads ----------------------------------------------------------
 
@@ -391,23 +497,43 @@ class VersionedStore:
         return [dict(zip(cols, row)) for row in rows]
 
     def load_rows(self, db, rows: list[dict]) -> int:
-        """Insert *rows* (from :meth:`dump_rows`) verbatim, ids and versions
-        kept; a row already present is left as it is. Returns rows inserted."""
+        """Load *rows* (from :meth:`dump_rows`): ids kept, each item's
+        versions appended in version order, so their numbers come out the
+        same in a store that did not have the item. A version the item
+        already has is left as it is. Each item's label is its newest
+        row's. Returns versions inserted."""
         if not rows:
             return 0
         self.ensure_table(db)
-        cols = self._all_columns()
-        before = db._duck.fetchone(f"SELECT count(*) FROM {self.table}")[0]
-        for row in rows:
-            db._duck.execute(
-                f"INSERT INTO {self.table} ({', '.join(cols)}) "
-                f"VALUES ({', '.join('?' for _ in cols)}) ON CONFLICT DO NOTHING",
-                [row.get(c) for c in cols],
-            )
-        after = db._duck.fetchone(f"SELECT count(*) FROM {self.table}")[0]
-        Log.info("[%s] load_rows: %d of %d row(s) inserted", self.tag, after - before,
+        duck = db._duck
+        by_item: dict = {}
+        for row in sorted(rows, key=lambda r: (r[self.id_column], int(r["version"]))):
+            by_item.setdefault(row[self.id_column], []).append(row)
+        inserted = 0
+        with duck.transaction(f"{self.tag} load_rows"):
+            for item_id, versions in by_item.items():
+                (have,) = duck.fetchone(
+                    f"SELECT count(*) FROM {self.versions_table} WHERE {self.id_column} = ?",
+                    [item_id],
+                )
+                for row in versions:
+                    if int(row["version"]) <= have:
+                        continue
+                    (version_id,) = duck.fetchone(
+                        f"INSERT INTO {self.versions_table} ({self.id_column}, saved_at) "
+                        f"VALUES (?, ?) RETURNING version_id",
+                        [item_id, row["saved_at"]],
+                    )
+                    append_log.append(duck, self.envelope_log, [
+                        {"version_id": version_id, "envelope_json": row["envelope_json"]}
+                    ])
+                    inserted += 1
+                newest = versions[-1]
+                self._append_label(duck, item_id, newest.get(self.scope_column) if self.scope_column else None,
+                                   newest["name"], bool(newest["hidden"]))
+        Log.info("[%s] load_rows: %d of %d row(s) inserted", self.tag, inserted,
                  len(rows), layer=self.owner)
-        return after - before
+        return inserted
 
     def remap_row(self, row: dict, key_map, map_report) -> dict:
         """A dumped row (:meth:`dump_rows`) carried into another schema
@@ -425,22 +551,24 @@ class VersionedStore:
         """Every row (every version, hidden ones too) renamed through
         :meth:`remap_row` when the project's OWN keys change
         (``scidb.project.key_rename``). A rename does not change what a
-        version meant, so each version is rewritten where it is rather than
-        appended: an old version must still open after the old name is gone.
-        Returns the rows rewritten."""
+        version meant, so each version gets a remapped envelope REVISION
+        (appended to ``<table>_envelope``) rather than a new version: its
+        number does not move, and an old version still opens after the old
+        name is gone. Returns the rows rewritten."""
         if key_map.is_identity or not self.table_exists(db):
             return 0
-        rewritten = 0
-        for row in self.dump_rows(db):
+        cols = self._all_columns()
+        revisions = []
+        for values in db._duck.fetchall(
+            f"SELECT {', '.join(cols)}, version_id FROM {self.table} "
+            f"ORDER BY {self.id_column}, version"
+        ):
+            row = dict(zip(cols, values))
             mapped = self.remap_row(row, key_map, map_report)
             if json.loads(mapped["envelope_json"]) == json.loads(row["envelope_json"]):
                 continue
-            db._duck.execute(
-                f"UPDATE {self.table} SET envelope_json = ? "
-                f"WHERE {self.id_column} = ? AND version = ?",
-                [mapped["envelope_json"], row[self.id_column], row["version"]],
-            )
-            rewritten += 1
+            revisions.append({"version_id": values[-1], "envelope_json": mapped["envelope_json"]})
+        rewritten = append_log.append(db._duck, self.envelope_log, revisions) if revisions else 0
         Log.info("[%s] remap_in_place (%s): %d row(s) rewritten", self.tag,
                  key_map.describe(), rewritten, layer=self.owner)
         return rewritten

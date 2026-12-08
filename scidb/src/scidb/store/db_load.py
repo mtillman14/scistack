@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 # loaded by `import scidb`, so this changes neither import order risk nor cost.
 from scidb.model.filters import Filter
 from scidb.model.filters import split_schema_key_filters
+from scidb.store.record_exclusion import excluded_sql, not_excluded_sql
 class LoadMixin:
     """DatabaseManager: loading — finding records, rebuilding their metadata and data, and the bulk DataFrame loading engine."""
 
@@ -94,7 +95,7 @@ class LoadMixin:
         meta_select = (
             "rm.record_id, rm.timestamp, "
             "r.type AS variable_name, r.schema_id, r.content_hash, "
-            "r.schema_version, r.excluded"
+            f"r.schema_version, {excluded_sql('r')} AS excluded"
         )
         meta_from = (
             "FROM _record_save rm "
@@ -103,7 +104,7 @@ class LoadMixin:
         )
 
         excluded_clause = (
-            "" if include_excluded else " AND COALESCE(r.excluded, FALSE) = FALSE"
+            "" if include_excluded else f" AND {not_excluded_sql('r')}"
         )
 
         if record_id is not None:
@@ -137,7 +138,7 @@ class LoadMixin:
 
         # Exclude excluded variants by default
         if not include_excluded:
-            conditions.append("COALESCE(r.excluded, FALSE) = FALSE")
+            conditions.append(not_excluded_sql("r"))
 
         # Filter schema keys via _schema columns in SQL (lists → IN)
         for key, value in schema_keys.items():

@@ -98,7 +98,12 @@ def test_a_database_with_no_stored_parents_gets_the_declared_tree(tmp_path):
     """A database created before trees: its first writable open stores them."""
     path = tmp_path / "t.duckdb"
     db = _open(path, ["a", "b"])
-    db._duck.execute("DELETE FROM _schema_key_parent")
+    # Append-only (WP A5): "no rows" is every stored key tombstoned.
+    from sciduckdb import append_log
+    from scidb.store.tables import SCHEMA_KEY_PARENT
+
+    append_log.remove(db._duck, SCHEMA_KEY_PARENT.log,
+                      db._duck.fetchdf('SELECT "key" FROM _schema_key_parent'))
     db.close()
     db = _open(path, ["a", "b"])
     assert read_parents(db._duck) == {"a": None, "b": "a"}

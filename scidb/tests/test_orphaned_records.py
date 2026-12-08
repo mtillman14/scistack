@@ -65,8 +65,8 @@ def _inject_orphan(db, type_name, subject, distribute=None):
     )
     duck.con.execute(
         "INSERT INTO _record "
-        "(record_id, created_at, type, schema_id, content_hash, schema_version, excluded) "
-        "VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, 1, FALSE)",
+        "(record_id, created_at, type, schema_id, content_hash, schema_version) "
+        "VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, 1)",
         [phantom_rid, type_name, schema_id, "deadbeef" * 2],
     )
     duck.con.execute(

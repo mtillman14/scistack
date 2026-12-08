@@ -25,8 +25,12 @@ re-derives it, so a run and the node state it is judged by cannot disagree
 about what the default is.
 
 Storage: ``_variant_pin``, one row per pin ever made. Moving or releasing a pin
-sets ``released_at`` on the old row and never removes it, so the history of
-"what was the default, when, and why" stays in the database.
+releases the old one and never removes it, so the history of "what was the
+default, when, and why" stays in the database. The table is append-only
+(``.claude/plan-duckdb-owned-state.md`` D1, WP A5): ``_variant_pin__log``
+gains the pin's row when it is made and again, with ``released_at`` and
+``release_reason`` set, when it is released; the view ``_variant_pin`` shows
+each pin's newest row.
 
 **A stored pin names code by HASH, a pin in memory by label.** A card names a
 code version by ordinal (``__code__.fn: "v2"``), and ordinals are recomputed
@@ -48,6 +52,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
+
+from sciduckdb import append_log
 
 from scidb.model.log import Log
 from scidb.store.tables import VARIANT_PIN
@@ -272,16 +278,7 @@ def pin_variant(
         reason=str(reason),
         pinned_at=_now(),
     )
-    db._duck.execute(
-        f"INSERT INTO {TABLE} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, NULL, NULL)",
-        [
-            pin.pin_id,
-            pin.variable,
-            json.dumps(stored, sort_keys=True, default=str),
-            pin.reason,
-            pin.pinned_at,
-        ],
-    )
+    _append(db._duck, pin, json.dumps(stored, sort_keys=True, default=str))
     Log.info(
         f"variant_pins: pinned {name} -> card {hit[0].card_id} "
         f"selection={canonical} stored={stored} ({len(rids)} record(s) now the default"
@@ -327,15 +324,37 @@ def release_pin(db: "DatabaseManager", variable, reason: str) -> VariantPin | No
     return _release(db, pin, str(reason))
 
 
-def _release(db, pin: VariantPin, reason: str) -> VariantPin:
-    released_at = _now()
-    db._duck.execute(
-        f"UPDATE {TABLE} SET released_at = ?, release_reason = ? WHERE pin_id = ?",
-        [released_at, reason, pin.pin_id],
+def _append(duck, pin: VariantPin, selection_json: str) -> int:
+    """Append *pin*'s row (as stored: *selection_json* is the stored form)."""
+    return append_log.append(
+        duck,
+        VARIANT_PIN.log,
+        [
+            {
+                "pin_id": pin.pin_id,
+                "variable": pin.variable,
+                "selection_json": selection_json,
+                "reason": pin.reason,
+                "pinned_at": pin.pinned_at,
+                "released_at": pin.released_at,
+                "release_reason": pin.release_reason,
+            }
+        ],
     )
-    Log.info(f"variant_pins: released {pin.variable} pin {pin.pin_id} reason={reason!r}")
-    pin.released_at = released_at
+
+
+def _release(db, pin: VariantPin, reason: str) -> VariantPin:
+    """Release *pin*: append its stored row again with ``released_at`` and
+    ``release_reason`` set. The stored selection is re-read, not rebuilt from
+    *pin* (whose selection is in today's labels, not the stored hashes)."""
+    duck = db._duck
+    row = duck.fetchone(f"SELECT selection_json FROM {TABLE} WHERE pin_id = ?", [pin.pin_id])
+    if row is None:
+        raise ValueError(f"variant_pins: no stored pin {pin.pin_id} to release")
+    pin.released_at = _now()
     pin.release_reason = reason
+    _append(duck, pin, row[0])
+    Log.info(f"variant_pins: released {pin.variable} pin {pin.pin_id} reason={reason!r}")
     return pin
 
 

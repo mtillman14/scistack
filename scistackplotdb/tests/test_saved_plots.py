@@ -53,13 +53,13 @@ def _stored_json(db, plot_id: str, version: int) -> str:
 
 def _insert_raw(db, envelope_text: str, *, variable="StepLength", name="old") -> str:
     """A row as an older build (or a damaged file) might have left it."""
-    from scistackplotdb.saved import ensure_table
+    from scistackplotdb.saved import STORE
 
-    ensure_table(db)
-    db._duck.execute(
-        f"INSERT INTO {TABLE} VALUES (?, ?, ?, 1, '2026-01-01T00:00:00+00:00', FALSE, ?)",
-        ["legacy0001", variable, name, envelope_text],
-    )
+    # The store is append-only (plan WP A5): a raw row goes in the way a
+    # bundle's rows do.
+    STORE.load_rows(db, [{"plot_id": "legacy0001", "variable": variable, "name": name,
+                          "version": 1, "saved_at": "2026-01-01T00:00:00+00:00",
+                          "hidden": False, "envelope_json": envelope_text}])
     return "legacy0001"
 
 

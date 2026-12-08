@@ -76,6 +76,7 @@ from scifor import schema_types as _scifor_schema_types
 
 from scidb.run.selection_axis import SELECTION_PARAM, selection_axes_of
 from scidb.store.schema_values import schema_str, scidb_key_type_errors
+from scidb.store.record_exclusion import not_excluded_sql
 from scidb.model.variant import match_bare_name
 from scidb.model.filters import Filter, as_filter
 from scidb.run.foreach_call import ForEachCall, RunContext, RunSelection
@@ -1299,7 +1300,7 @@ def _find_skip_gate_record(
     conds = [
         "inv.function_name = ?",
         "r.type = ?",
-        "COALESCE(r.excluded, FALSE) = FALSE",
+        not_excluded_sql("r"),
     ]
     params: list = [fn_name, type_name]
     from scidb.store.unrecorded import is_unrecorded

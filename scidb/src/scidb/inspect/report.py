@@ -26,6 +26,7 @@ from typing import Any
 
 from scidb.model.roles import ROLE_PREFIX, function_role
 from scidb.model.log import Log
+from scidb.store.record_exclusion import not_excluded_sql
 
 # Embedded images above this size fall back to file links (keeps index.html
 # manageable; the artifact copy still lands in artifacts/).
@@ -115,7 +116,7 @@ def collect_report(
     )
     conds = [
         f"({endpoint_like})",
-        "COALESCE(r.excluded, FALSE) = FALSE",
+        not_excluded_sql("r"),
     ]
     params: list = []
     if fn:

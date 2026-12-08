@@ -159,7 +159,12 @@ def test_a_database_made_before_orders_opens_and_gets_its_column_order(path):
     """No ``_schema_key_order`` rows (made before 2026-12-06): the column order
     is written as the default on the first writable open."""
     db = _open(path)
-    db._duck.execute("DELETE FROM _schema_key_order")
+    # Append-only (WP A5): "no rows" is every stored position tombstoned.
+    from sciduckdb import append_log
+    from scidb.store.tables import SCHEMA_KEY_ORDER
+
+    append_log.remove(db._duck, SCHEMA_KEY_ORDER.log, db._duck.fetchdf(
+        "SELECT order_name, position FROM _schema_key_order"))
     db.close()
     assert schema_keys_from_db(path) == KEYS, "column order when nothing is stored"
     db = _open(path)

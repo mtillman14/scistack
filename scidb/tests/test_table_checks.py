@@ -45,7 +45,10 @@ def test_invocation_output_num_not_negative(duck):
 
 
 def test_trash_state_and_bytes(duck):
-    sql = "INSERT INTO _trash VALUES ('t', '{}', 'd', '[]', '[]', '[]', 'f', {}, 'now')"
+    # Append-only (WP A9): the CHECKs live on the log behind the `_trash` view.
+    sql = ("INSERT INTO _trash__log (tombstone_id, state, trash_dir, files_json, ids_json, "
+           "pins_json, fingerprint, bytes, updated_at) "
+           "VALUES ('t', '{}', 'd', '[]', '[]', '[]', 'f', {}, 'now')")
     _refused(duck, sql.format("bogus", 1))
     _refused(duck, sql.format("trashed", -1))
     duck.execute(sql.format("trashed", 1))
@@ -59,13 +62,16 @@ def test_key_role_vocabulary(duck):
 
 
 def test_key_order_position_not_negative(duck):
-    sql = "INSERT INTO _schema_key_order VALUES ('o', NULL, {}, 'k')"
+    sql = ('INSERT INTO _schema_key_order__log (order_name, scope, position, "key") '
+           "VALUES ('o', NULL, {}, 'k')")
     _refused(duck, sql.format(-1))
     duck.execute(sql.format(0))
 
 
 def test_pin_release_reason_needs_release(duck):
-    sql = "INSERT INTO _variant_pin VALUES ('p', 'v', '{{}}', 'why', 'now', {}, {})"
+    sql = ("INSERT INTO _variant_pin__log (pin_id, variable, selection_json, reason, "
+           "pinned_at, released_at, release_reason) "
+           "VALUES ('p', 'v', '{{}}', 'why', 'now', {}, {})")
     _refused(duck, sql.format("NULL", "'oops'"))
     duck.execute(sql.format("NULL", "NULL"))
     duck.execute(sql.format("'later'", "'done'").replace("'p'", "'p2'"))

@@ -40,6 +40,9 @@ import logging
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 
+from scidb.store import record_exclusion
+from scidb.store.record_exclusion import excluded_sql
+
 logger = logging.getLogger(__name__)
 
 
@@ -81,7 +84,7 @@ def _inputs(duck, inv_id: str) -> list[tuple]:
 def _outputs(duck, inv_id: str) -> list[tuple]:
     return duck.fetchall(
         "SELECT io.output_num, io.output_record_id, r.type, r.schema_id, r.content_hash, "
-        "r.schema_version, COALESCE(r.excluded, FALSE) FROM _invocation_output io "
+        f"r.schema_version, {excluded_sql('r')} FROM _invocation_output io "
         "JOIN _record r ON r.record_id = io.output_record_id "
         "WHERE io.invocation_id = ? ORDER BY io.output_num",
         [inv_id],
@@ -150,8 +153,10 @@ def _write(
             _copy_data_rows(duck, type_name, old_rid, new_rid)
         insert_record_entities(
             duck,
-            [(new, stamp[new], t, sid, ch, sv, ex) for _old, new, t, sid, ch, sv, ex in records],
+            [(new, stamp[new], t, sid, ch, sv) for _old, new, t, sid, ch, sv, _ex in records],
         )
+        # An excluded original stays excluded under its new name.
+        record_exclusion.exclude(duck, [new for _old, new, *_rest, ex in records if ex])
         duck.bulk_insert("_record_save", ["record_id", "timestamp"],
                           [(r[1], stamp[r[1]]) for r in records],
                           conflict_cols=["record_id", "timestamp"])

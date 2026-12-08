@@ -9,6 +9,7 @@ they need a name for each. That is what these tests pin down.
 See ``docs/claude/function-version-variants.md``.
 """
 
+from scidb.store import record_exclusion
 import numpy as np
 import pytest
 
@@ -88,7 +89,7 @@ def _run(body, db):
 def _loaded_record_ids(db):
     rows = db._duck.fetchall(
         "SELECT record_id FROM _record WHERE type = ? "
-        "AND COALESCE(excluded, FALSE) = FALSE",
+        "AND " + record_exclusion.not_excluded_sql("_record"),
         ["Loaded"],
     )
     return [row[0] for row in rows]
@@ -122,8 +123,8 @@ def _inject(
     duck = db._duck
     duck.con.execute(
         "INSERT INTO _record "
-        "(record_id, created_at, type, schema_id, content_hash, schema_version, excluded) "
-        "VALUES (?, ?, ?, ?, ?, 1, FALSE)",
+        "(record_id, created_at, type, schema_id, content_hash, schema_version) "
+        "VALUES (?, ?, ?, ?, ?, 1)",
         [record_id, timestamp, vtype, schema_id, "ab" * 32],
     )
     duck.con.execute(
@@ -378,9 +379,7 @@ class TestOrdering:
         sid = _schema_id(db)
         keep = _inject(db, "keep", sid, "2026-09-06T10:00:00", "load_signal", "h1")
         gone = _inject(db, "gone", sid, "2026-09-06T11:00:00", "load_signal", "h2")
-        db._duck.con.execute(
-            "UPDATE _record SET excluded = TRUE WHERE record_id = ?", [gone]
-        )
+        record_exclusion.exclude(db._duck, [gone])
 
         ident = variant_identity_batch(db._duck, [keep])
         assert ident[keep]["fn_version"] is None, (

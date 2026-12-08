@@ -98,7 +98,7 @@ def record_direct_save(
     for name, value in kwargs.items():
         chash = canonical_hash(value)
         crid = compute_constant_record_id(value)
-        entity_rows.append((crid, created_at, CONSTANT_TYPE, None, chash, None, False))
+        entity_rows.append((crid, created_at, CONSTANT_TYPE, None, chash, None))
         constant_rows.append(
             (crid, constant_value_repr(value), constant_value_type(value), chash)
         )
@@ -113,7 +113,6 @@ def record_direct_save(
             "schema_id",
             "content_hash",
             "schema_version",
-            "excluded",
         ),
         entity_rows,
         conflict_cols=["record_id"],
@@ -843,7 +842,7 @@ def record_run(
                     ch,
                 )
                 entity_rows.setdefault(
-                    crid, (crid, created_at, CONSTANT_TYPE, None, ch, None, False)
+                    crid, (crid, created_at, CONSTANT_TYPE, None, ch, None)
                 )
             # PathInput-spec edges are identity too (`_pathinput_bindings`):
             # two files read by one function are two invocations.
@@ -863,7 +862,7 @@ def record_run(
                 ch = canonical_hash(key)
                 constant_rows[b.rid] = (b.rid, key, MERGE_VALUE_TYPE, ch)
                 entity_rows.setdefault(
-                    b.rid, (b.rid, created_at, MERGE_TYPE, None, ch, None, False)
+                    b.rid, (b.rid, created_at, MERGE_TYPE, None, ch, None)
                 )
             if merge_b:
                 Log.debug(
@@ -877,7 +876,7 @@ def record_run(
                 ch = canonical_hash(raw)
                 constant_rows[b.rid] = (b.rid, raw, SELECTION_VALUE_TYPE, ch)
                 entity_rows.setdefault(
-                    b.rid, (b.rid, created_at, SELECTION_TYPE, None, ch, None, False)
+                    b.rid, (b.rid, created_at, SELECTION_TYPE, None, ch, None)
                 )
 
             # Identity — the same recipe as `invocation_identity`, spelled with
@@ -982,7 +981,7 @@ def record_run(
                 constant_rows[prid] = (prid, spec, PATHINPUT_VALUE_TYPE, ch)
                 pathinput_spec_rows[prid] = spec
                 entity_rows.setdefault(
-                    prid, (prid, created_at, PATHINPUT_TYPE, None, ch, None, False)
+                    prid, (prid, created_at, PATHINPUT_TYPE, None, ch, None)
                 )
                 # Which DECLARED PathInput fed this argument — what groups
                 # PathInput-fed steps, on the canvas and in `scidb graph`
@@ -1100,7 +1099,6 @@ def record_run(
             cm.get("schema_version")
             if cm.get("schema_version") is not None
             else g.schema_version,
-            False,
         )
 
     timings["2_assemble_loop"] = time.perf_counter() - _t_assemble
@@ -1250,7 +1248,7 @@ def _add_glue_hop(
 
     entity_rows.setdefault(
         virtual_rid,
-        (virtual_rid, created_at, record_type, schema_id, None, None, False),
+        (virtual_rid, created_at, record_type, schema_id, None, None),
     )
     invocation_rows.setdefault(
         inv_id, (inv_id, display, chain_hash, None, False, None, None, None, None)
@@ -1526,7 +1524,6 @@ def _commit_graph(
                     "schema_id",
                     "content_hash",
                     "schema_version",
-                    "excluded",
                 ),
                 entity_rows.values(),
                 conflict_cols=["record_id"],

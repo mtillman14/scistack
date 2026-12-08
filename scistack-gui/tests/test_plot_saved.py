@@ -59,17 +59,18 @@ def test_open_reconciles_with_todays_data(populated_db):
 
 
 def test_a_drifted_row_opens_with_notes(populated_db):
-    from scistackplotdb.saved import TABLE, ensure_table
+    from scistackplotdb.saved import STORE
 
     spec = _spec(populated_db)
     spec["kind"] = "pie"
     spec["x_layers"] = ["session"]
-    ensure_table(populated_db)
-    populated_db._duck.execute(
-        f"INSERT INTO {TABLE} VALUES ('old00001', 'RawSignal', 'Old', 1, "
-        f"'2026-01-01T00:00:00+00:00', FALSE, ?)",
-        [json.dumps({"format": 0, "spec": spec, "view": VIEW})],
-    )
+    # The store is append-only (plan WP A5): a raw row goes in the way a
+    # bundle's rows do.
+    STORE.load_rows(populated_db, [{
+        "plot_id": "old00001", "variable": "RawSignal", "name": "Old", "version": 1,
+        "saved_at": "2026-01-01T00:00:00+00:00", "hidden": False,
+        "envelope_json": json.dumps({"format": 0, "spec": spec, "view": VIEW}),
+    }])
     opened = saved_plot_service.open_plot(populated_db, "old00001")
     assert sorted(n["path"] for n in opened["plot"]["notes"]) == ["kind", "x_layers"]
     assert opened["plot"]["view"] == VIEW

@@ -450,22 +450,17 @@ def test_export_then_import_with_a_key_map_rekeys_the_project(tmp_path):
 # --- the append-only guard (plan-duckdb-owned-state.md §1) ---------------------------
 
 
-def test_the_column_changes_pass_the_append_only_guard(path, indexed_schema, monkeypatch):
+def test_the_column_changes_pass_the_append_only_guard(path, indexed_schema):
     """Every statement this module runs (ADD / RENAME / DROP of an all-NULL
     column, DROP / CREATE INDEX, the views) passes the guard, on a dataset
-    with history and an indexed keyed table. The key-order and tree rows are
-    written by modules not yet converted to log form (WP A5: ``key_orders``,
-    ``schema_tree_store`` still empty and rewrite), so they are stubbed here;
-    their own suites cover them once converted."""
+    with history and an indexed keyed table, the key-order and tree writes
+    (log form since WP A5) included."""
     from sciduckdb.append_only import guard_enabled
 
     db = _open(path, ["subject", "visit"])
     LinScore.save(1.0, subject="S1")
     _leftover_location(db, subject="S2")
     _run_outcome(db, subject="S2")
-    for name in ("rename_keys", "write_default"):
-        monkeypatch.setattr(skc.key_orders, name, lambda *a, **k: None)
-    monkeypatch.setattr(skc.schema_tree_store, "write_tree", lambda *a, **k: None)
     with guard_enabled():
         change_schema_keys(db, ["subject", "session", "trial"], renames={"visit": "session"})
     db = _open(path, ["subject", "session", "trial"])
