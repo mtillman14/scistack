@@ -137,6 +137,7 @@ _HISTORY = {
     "_run_outcome",  # why a location got no output (2026-11-07)
     "_run_summary",  # what only the run knows: counts, timing, options (2026-11-15)
     "_invocation_path_output",  # PathOutput names, invocation identity (2026-12-03)
+    "_pathinput_spec", "_invocation_input_name",  # append-only logs of the save path (WP A6, 2026-12-08)
 }
 _INTENT = {
     "__scidb_schema_overrides", "_schema_key_type", "_schema_key_role",

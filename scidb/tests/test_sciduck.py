@@ -24,11 +24,9 @@ def duck():
 
 def register(duck: SciDuck, name: str) -> None:
     """A row in ``_variables``, as scidb's save writes one."""
-    duck.execute(
-        "INSERT INTO _variables (variable_name, dtype, description) "
-        "VALUES (?, ?, '')",
-        [name, json.dumps({"mode": "single_column"})],
-    )
+    from scidb.store.record_store import record_variable_dtype
+
+    record_variable_dtype(duck, name, json.dumps({"mode": "single_column"}))
 
 
 # ---------------------------------------------------------------------------

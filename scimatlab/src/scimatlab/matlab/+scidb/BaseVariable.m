@@ -149,7 +149,10 @@ classdef BaseVariable < dynamicprops
             % _record_save delete before the _record delete so the subquery
             % still sees the rows. _variables stores the bare class name.
             duck.con.execute(['DROP TABLE IF EXISTS "' type_name '_data"']);
-            duck.con.execute(['DELETE FROM _variables WHERE variable_name = ''' type_name '''']);
+            % _variables is an append-only log (WP A6): a tombstone removes the
+            % registration (a DELETE on its view would fail).
+            py.sciduckdb.append_log.remove(duck, py.scidb.store.tables.VARIABLES.log, ...
+                py.list({py.dict(pyargs('variable_name', type_name))}));
             duck.con.execute(['DELETE FROM _record_save WHERE record_id IN (SELECT record_id FROM _record WHERE type = ''' type_name ''')']);
             duck.con.execute(['DELETE FROM _record WHERE type = ''' type_name '''']);
             fprintf('Cleared all data for %s\n', type_name);

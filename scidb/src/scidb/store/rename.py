@@ -72,7 +72,7 @@ def _old_invocations(duck, names) -> list[tuple]:
 def _inputs(duck, inv_id: str) -> list[tuple]:
     return duck.fetchall(
         "SELECT ii.param_name, ii.input_record_id, ii.selector, ii.declared_name, r.type "
-        "FROM _invocation_input ii LEFT JOIN _record r ON r.record_id = ii.input_record_id "
+        "FROM _invocation_input_current ii LEFT JOIN _record r ON r.record_id = ii.input_record_id "
         "WHERE ii.invocation_id = ? ORDER BY ii.param_name, ii.input_record_id",
         [inv_id],
     )

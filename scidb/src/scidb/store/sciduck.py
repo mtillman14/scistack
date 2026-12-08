@@ -289,10 +289,15 @@ class SciDuck(DuckConnection):
     # List / inspect
     # ------------------------------------------------------------------
 
+    # ``_variables`` is an append-only log (plan WP A6): a variable's
+    # created_at is its first log row's written_at.
     _LIST_VARIABLES_SQL = """
-            SELECT variable_name, created_at, description
-            FROM _variables
-            ORDER BY variable_name
+            SELECT v.variable_name,
+                   (SELECT min(l.written_at) FROM _variables__log l
+                    WHERE l.variable_name = v.variable_name) AS created_at,
+                   v.description
+            FROM _variables v
+            ORDER BY v.variable_name
         """
 
     def list_variables(self) -> pd.DataFrame:

@@ -268,9 +268,9 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
         "inv.function_hash, r.type, c.value_repr, ii.declared_name "
         "FROM _invocation_output io "
         "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
-        "JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id "
+        "JOIN _invocation_input_current ii ON ii.invocation_id = io.invocation_id "
         "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
+        "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "WHERE io.output_record_id IN ({ph})",
         ids,
     )
@@ -327,7 +327,7 @@ def invocation_call_ids_batch(duck, invocation_ids) -> dict:
         "c.value_repr "
         "FROM _invocation_input ii "
         "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
+        "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "WHERE ii.invocation_id IN ({ph})",
         ids,
     )
@@ -514,7 +514,7 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
             "ii.selector "
             "FROM _invocation_input ii "
             "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-            "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
+            "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
             "WHERE ii.invocation_id IN ({ph})",
             inv_ids,
         )
@@ -1856,9 +1856,9 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
         duck,
         "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, r.type, "
         "c.value_repr, ii.selector, ii.declared_name "
-        "FROM _invocation_input ii "
+        "FROM _invocation_input_current ii "
         "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
+        "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "WHERE ii.invocation_id IN ({ph})",
         ids,
     )
@@ -2063,7 +2063,7 @@ def stored_invocation_signature(duck, record_id: str):
         "c.value_repr "
         "FROM _invocation_input ii "
         "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _constant c ON c.record_id = ii.input_record_id "
+        "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "WHERE ii.invocation_id = ?",
         [inv_id],
     )

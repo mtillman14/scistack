@@ -324,9 +324,8 @@ class TestExpectedLocationsOfEmptyVariable:
         """A variable with no records has no key set. The registered
         ``schema_level`` this used to read ("the deepest key in list order")
         is gone since 2026-12-06 (plan-order-free-keys.md, stage B)."""
-        seeded._duck.execute(
-            "INSERT INTO _variables (variable_name, dtype, description) VALUES (?, ?, ?)",
-            ["EmptyPersonVar", "{}", ""],
-        )
+        from scidb.store.record_store import record_variable_dtype
+
+        record_variable_dtype(seeded._duck, "EmptyPersonVar", "{}")
         result = ex.expectation(seeded, "EmptyPersonVar")
         assert result.keys == [] and result.rows == []

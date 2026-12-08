@@ -411,7 +411,7 @@ def _log_moved_path_inputs(duck, pathinput_spec_rows: dict[str, str]) -> None:
     ids = list(pathinput_spec_rows)
     stored = dict(
         duck.fetchall(
-            f"SELECT record_id, value_repr FROM _constant WHERE record_id IN "
+            f"SELECT record_id, value_repr FROM _constant_current WHERE record_id IN "
             f"({', '.join(['?'] * len(ids))})",
             ids,
         )
@@ -1406,6 +1406,70 @@ def _write_glue_nodes(
     )
 
 
+def _append_pathinput_specs(duck, pathinput_spec_rows: dict[str, str]) -> int:
+    """Append each PathInput's spec (``{record_id: spec}``) to the
+    ``_pathinput_spec`` log; an unchanged spec appends nothing. Returns rows
+    appended."""
+    from sciduckdb import append_log
+
+    from scidb.store import tables
+
+    appended = append_log.append(
+        duck,
+        tables.PATHINPUT_SPEC.log,
+        [{"record_id": rid, "value_repr": spec} for rid, spec in pathinput_spec_rows.items()],
+    )
+    logger.debug(
+        "[provenance] _pathinput_spec: %d spec(s) offered, %d appended (changed)",
+        len(pathinput_spec_rows), appended,
+    )
+    return appended
+
+
+def _append_changed_declared_names(duck, declared_edges: dict) -> int:
+    """Append to ``_invocation_input_name`` each edge whose current declared
+    name (``_invocation_input_current``) differs from this run's
+    (``{(invocation_id, param_name, input_record_id): name}``). An edge this
+    run just wrote already carries its name, so only a renamed edge an
+    earlier run wrote is appended. One read over this run's invocations.
+    Returns rows appended."""
+    from sciduckdb import append_log
+
+    from scidb.store import tables
+
+    inv_ids = sorted({inv for inv, _, _ in declared_edges})
+    # One list parameter, not chunks of 900 placeholders: ~4x faster for
+    # 2000 invocations (A6 timing, 2026-12-08).
+    current = {
+        (inv, param, rid): name
+        for inv, param, rid, name in duck.fetchall(
+            "SELECT invocation_id, param_name, input_record_id, declared_name "
+            "FROM _invocation_input_current "
+            "WHERE invocation_id IN (SELECT unnest(?::VARCHAR[]))",
+            [inv_ids],
+        )
+    }
+    changed = [
+        {"invocation_id": inv, "param_name": param, "input_record_id": rid, "declared_name": name}
+        for (inv, param, rid), name in declared_edges.items()
+        if current.get((inv, param, rid), name) != name
+    ]
+    appended = append_log.append(duck, tables.INVOCATION_INPUT_NAME.log, changed) if changed else 0
+    logger.debug(
+        "[provenance] _invocation_input_name: %d edge name(s) checked, %d renamed, "
+        "%d appended",
+        len(declared_edges), len(changed), appended,
+    )
+    if appended:
+        logger.info(
+            "[provenance] %d existing edge(s) renamed by this run's declared names, "
+            "e.g. %s",
+            appended,
+            [(c["param_name"], c["declared_name"]) for c in changed[:3]],
+        )
+    return appended
+
+
 def _commit_graph(
     duck,
     run_id,
@@ -1478,17 +1542,14 @@ def _commit_graph(
             ),
         )
         # A PathInput's record is keyed by its NAME, so a run over moved files
-        # hits the existing row (DO NOTHING above); its stored spec is
-        # refreshed here so display and re-discovery follow the files.
+        # hits the existing row (DO NOTHING above; _constant is write-once);
+        # the spec it used is appended to the _pathinput_spec log
+        # (append-if-changed), so display and re-discovery follow the files
+        # (_constant_current) and the old spec stays in the history.
         if pathinput_spec_rows:
             _timed(
                 "3b_pathinput_spec",
-                lambda: duck.bulk_update(
-                    "_constant",
-                    ("record_id",),
-                    ("value_repr",),
-                    [(rid, spec) for rid, spec in pathinput_spec_rows.items()],
-                ),
+                lambda: _append_pathinput_specs(duck, pathinput_spec_rows),
             )
         _timed(
             "3c_invocation",
@@ -1547,18 +1608,14 @@ def _commit_graph(
                 conflict_cols=["invocation_id", "param_name", "input_record_id"],
             ),
         )
-        # An edge an EARLIER run wrote keeps its row (DO NOTHING above), so
-        # its declared name is refreshed here: the latest run's naming is the
-        # one the canvas should show.
+        # An edge an EARLIER run wrote keeps its row (DO NOTHING above;
+        # _invocation_input is write-once), so a changed declared name is
+        # appended to the _invocation_input_name log: the latest run's naming
+        # is the one the canvas shows (_invocation_input_current).
         if declared_edges:
             _timed(
                 "declared_names",
-                lambda: duck.bulk_update(
-                    "_invocation_input",
-                    ("invocation_id", "param_name", "input_record_id"),
-                    ("declared_name",),
-                    [(i, p, r, d) for (i, p, r), d in declared_edges.items()],
-                ),
+                lambda: _append_changed_declared_names(duck, declared_edges),
             )
         # Invariant check (Fix B): with cross-run slot seeding, a NEW output record
         # is always assigned a FREE output_num, so an incoming edge must never

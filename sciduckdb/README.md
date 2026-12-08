@@ -52,7 +52,7 @@ The supported interface of a connection (`DuckConnection`, which scidb's
 | `fetch_table` | `(columns, rows)` with NULL kept as `None` (diagnostics) |
 | `fetchdf_if_open` | `fetchdf`, or `None` when the connection is closed |
 | `table_exists(name)` | whether a table or view exists |
-| `bulk_insert` / `bulk_update` | vectorized multi-row writes (one statement) |
+| `bulk_insert` | vectorized multi-row insert (one statement); there is no bulk update (the database is append-only) |
 | `in_transaction` | whether an explicit transaction is open (caches use it to tell committed from may-roll-back) |
 | `change(change_id)` / `current_change()` | per-thread context: append-only log rows written inside are stamped with `change_id` |
 | `query(sql)` | `fetchdf` under its user-facing name |
@@ -147,7 +147,7 @@ connection's commit path.
 
 - A "write" is a statement that changed rows: `INSERT` / `UPDATE` /
   `DELETE` / `MERGE` / `TRUNCATE` through `execute`, `insert_frame`,
-  `bulk_insert`, `bulk_update`, with a row count above 0. DDL is not counted
+  `bulk_insert`, with a row count above 0. DDL is not counted
   (a writable open runs dozens of `CREATE ... IF NOT EXISTS`).
 - An explicit transaction that wrote gets one row, just before its `COMMIT`;
   an autocommitted write gets one right after it. Rollbacks, reads and

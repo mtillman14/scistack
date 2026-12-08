@@ -48,9 +48,9 @@ is a first-class node rather than a flat edge table.
 | Table | Purpose |
 |---|---|
 | `_record` | Every entity. `record_id, created_at, type, schema_id, content_hash, schema_version, excluded`. Variables: `type` = class name, `schema_id` set. Constants: `type = '__constant__'`, `schema_id` NULL. PathInput specs: `type = '__pathinput__'`, `schema_id` NULL. Content-addressed, immutable, one row each (`ON CONFLICT DO NOTHING`). |
-| `_constant` | A constant/pathinput entity's value: `record_id, value_repr, value_type, content_hash`. |
+| `_constant` | A constant/pathinput entity's value: `record_id, value_repr, value_type, content_hash`. Write-once. A PathInput run over moved files appends its spec to the `_pathinput_spec` log (append-if-changed); read a value through the `_constant_current` view (latest spec over the first one). |
 | `_invocation` | One row per unique function call: `invocation_id, function_name, function_hash, as_table (VARCHAR[]), distribute, across_variants (VARCHAR[])`. (`as_table`/`distribute`/`across_variants` are identity-bearing run options, hence invariant per invocation, hence stored as queryable columns not JSON — `RunOptions` in `foreach_config`; `across_variants` added 2026-09-20 so an explicitly pooled input is a recorded fact, not a prediction.) |
-| `_invocation_input` | Edges call→input: `(invocation_id, param_name, input_record_id, selector)`, PK `(invocation_id, param_name, input_record_id)`. `selector` carries ColumnSelection JSON, else NULL. |
+| `_invocation_input` | Edges call→input: `(invocation_id, param_name, input_record_id, selector)`, PK `(invocation_id, param_name, input_record_id)`. `selector` carries ColumnSelection JSON, else NULL. Write-once; a later run that names an edge differently appends to the `_invocation_input_name` log; read `declared_name` through the `_invocation_input_current` view (WP A6). |
 | `_invocation_output` | Edges call→output: `(invocation_id, output_num, output_record_id)`, PK `(invocation_id, output_num)`. |
 | `_run` | Append-only audit, one row per `for_each` **execution**: `run_id, timestamp, function_name, where_clause, origin`. No user identity (D-2026-10-08-1). |
 | `_run_invocation` | Many-to-many run↔invocation. |
@@ -73,7 +73,7 @@ is a first-class node rather than a flat edge table.
   `ON CONFLICT DO NOTHING`, re-saving an excluded record no longer un-excludes
   it; exclusion persists until explicitly re-included.
 - **`_schema`** — schema-key combinations → `schema_id`. A location is its key set and values (no `schema_level` since 2026-12-06).
-- **`_variables`** — registered variable types + their `dtype` metadata.
+- **`_variables`** — registered variable types + their `dtype` metadata. An append-only log (`_variables__log` behind the view): every save path writes it through `record_store.record_variable_dtype`, which appends only when the dtype changed (WP A6).
 - **`<Type>_data`** — per-type data tables (the actual values).
 - **`<Type>` view** — joins data + `_schema` + `_record.excluded` (one row per
   record_id).
