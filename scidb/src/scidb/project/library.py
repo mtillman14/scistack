@@ -297,7 +297,7 @@ _LIB_PYPROJECT = """\
 name = "{name}"
 version = "{version}"
 description = "A SciStack library: shared pipelines and the code they run."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
 {dependencies}]
 

@@ -165,7 +165,20 @@ failed at startup for every fresh install.
 
 ## Python version floor
 
-The real floor is **3.10**, for a reason unrelated to policy: many modules use
+The floor is **3.11** (since 2026-12-08), set by DuckDB: sciduckdb requires
+`duckdb>=2.0` (storage version 69, and 2.0-only SQL such as an aggregate in a
+recursive CTE's `USING KEY`), and DuckDB 2.x declares `requires_python>=3.11`.
+On 3.10, pip silently resolves DuckDB 1.5.6. CI's 3.10 leg did exactly that,
+because `dev-install.sh` is `--no-deps` and CI installed a bare `duckdb`, and
+it failed with hundreds of `ParserException`s. Now CI installs
+`"duckdb>=2.0"`, the matrix is 3.11/3.12/3.13, and
+`sciduckdb.connection._check_duckdb_version` raises one `ImportError` at
+import on DuckDB < 2. The `tomli ; python_version < '3.11'` markers and the
+`tomllib`/`tomli` fallbacks are now inert; they were left in place.
+
+The history below explains the older 3.10 floor:
+
+The earlier floor was **3.10**, for a reason unrelated to policy: many modules use
 PEP 604 unions (`str | None`) in `def` signatures without
 `from __future__ import annotations`, and those annotations evaluate at
 definition time. `scifor/pathinput.py:55`, `scidb/store/database.py:163`

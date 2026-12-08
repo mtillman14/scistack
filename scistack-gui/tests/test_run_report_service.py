@@ -5,10 +5,10 @@ tests pin that the one handler reaches each part, that errors map to HTTP
 statuses, and that ``run_done.reports`` names the stored run of a click.
 """
 
-import threading
 import time
 
 from scistack_gui.services.run_report_service import reports_wire
+from tests.run_wait import wait_for_runs
 
 
 def post(client, body):
@@ -87,14 +87,6 @@ def test_reports_wire_keeps_run_order_and_drops_unrecorded_steps():
     ]
 
 
-def _wait_for_threads(prefix: str = "Thread-", timeout: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not [t for t in threading.enumerate() if t.name.startswith(prefix)]:
-            return
-        time.sleep(0.05)
-
-
 def test_run_done_names_the_stored_run(client, bp_node_id, monkeypatch):
     """A real run through the run thread: scidb's ``run_recorded`` event is
     kept off the progress stream and its id lands in run_done.reports."""
@@ -106,7 +98,7 @@ def test_run_done_names_the_stored_run(client, bp_node_id, monkeypatch):
         "function_name": "bandpass_filter", "variants": [], "node_id": bp_node_id,
     })
     assert r.status_code == 200, r.text
-    _wait_for_threads()
+    wait_for_runs()
     (done,) = [m for m in emitted if m.get("type") == "run_done"]
     assert not [
         m for m in emitted if m.get("type") == "run_progress" and m["event"] == "run_recorded"

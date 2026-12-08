@@ -20,7 +20,7 @@ dynamic = ["version", "dependency-coversioning"]
 description = "GUI for SciStack pipelines"
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.100.0",
     # fastapi 0.165's telemetry module calls opentelemetry._logs.get_logger

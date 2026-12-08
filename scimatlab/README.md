@@ -7,7 +7,7 @@ Provides `scidb.BaseVariable` and `scidb.for_each` for MATLAB, with full provena
 ## Requirements
 
 - MATLAB R2021b or later (for name=value argument syntax)
-- Python 3.10+ with the `scidb` and `scimatlab` packages installed
+- Python 3.11+ with the `scidb` and `scimatlab` packages installed
 - MATLAB's Python environment configured (`pyenv`)
 
 ## Setup

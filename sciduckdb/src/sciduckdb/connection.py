@@ -48,6 +48,39 @@ class DatabaseFileTooNewError(duckdb.IOException):
     """
 
 
+def _check_duckdb_version(version: str) -> None:
+    """Refuse a DuckDB older than 2.0, the floor in sciduckdb/pyproject.toml.
+
+    SciStack's SQL uses DuckDB 2.0 syntax (an aggregate in a recursive CTE's
+    ``USING KEY``, modifying CTEs). On 1.x each query fails on its own as a
+    ParserException far from the cause. pip installs 1.x when the floor is
+    bypassed (``--no-deps``) or when Python is 3.10, which DuckDB 2 does not
+    support, so this checks once at import and says which.
+    """
+    import sys
+
+    try:
+        major = int(version.split(".", 1)[0])
+    except ValueError:
+        logger.warning("Unparseable DuckDB version %r; skipping the 2.0 check", version)
+        return
+    if major >= 2:
+        return
+    logger.error(
+        "DuckDB too old: installed_duckdb=%s python=%s (%s)",
+        version, sys.version.split()[0], sys.executable,
+    )
+    raise ImportError(
+        f"SciStack needs DuckDB 2.0 or newer, but this Python environment has "
+        f"DuckDB {version}. DuckDB 2 needs Python 3.11 or newer; this is "
+        f"Python {sys.version.split()[0]}. Upgrade DuckDB:\n"
+        f'    "{sys.executable}" -m pip install -U "duckdb>=2.0"'
+    )
+
+
+_check_duckdb_version(duckdb.__version__)
+
+
 # DuckDB's main header (first block of the file): 8-byte checksum, b"DUCK",
 # uint64 storage version, flags, then the writer's version string (32 bytes
 # at offset 52) and source id (32 bytes at offset 84).

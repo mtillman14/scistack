@@ -3,7 +3,7 @@
 # override this for files under them; everything else uses these settings.
 # Keep this in sync with those per-package blocks.
 
-target-version = "py310"
+target-version = "py311"
 line-length = 88
 
 # Don't lint vendored / generated / build output, or non-source content

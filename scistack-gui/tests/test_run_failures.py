@@ -13,21 +13,12 @@ See docs/claude/error-surfacing.md.
 """
 
 import logging
-import threading
-import time
 
 import pytest
 
 from scifor.failures import StoppedRun, attach_stopped_run, failure_from_exception
 from scistack_gui.services.run_failures import RunFailures, on_error_from_config
-
-
-def _wait_for_threads(prefix: str = "Thread-", timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not [t for t in threading.enumerate() if t.name.startswith(prefix)]:
-            return
-        time.sleep(0.05)
+from tests.run_wait import wait_for_runs
 
 
 def _group(reason="KeyError: 'chan'", *, no_data=False, count=2, line=12):
@@ -83,7 +74,7 @@ def _run(client, bp_node_id, monkeypatch, fake, run_options=None):
         body["run_options"] = run_options
     r = client.post("/api/run", json=body)
     assert r.status_code == 200
-    _wait_for_threads()
+    wait_for_runs()
     (done,) = [m for m in emitted if m.get("type") == "run_done"]
     text = "".join(m.get("text", "") for m in emitted if m.get("type") == "run_output")
     return done, text, emitted

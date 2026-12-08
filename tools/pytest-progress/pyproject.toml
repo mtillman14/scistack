@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 name = "scistack-pytest-progress"
 version = "0.1.0"
 description = "Writes live pytest progress to a JSON file for the Claude Code status line"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["pytest>=7"]
 
 [project.entry-points.pytest11]

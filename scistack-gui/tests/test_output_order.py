@@ -17,6 +17,7 @@ from scidb import BaseVariable, for_each
 from scistack_gui.project import registry as _registry
 from scistack_gui.domain.graph_builder import build_function_nodes
 from conftest import RawSignal
+from tests.run_wait import wait_for_runs
 
 
 def _cid(seed: str) -> str:
@@ -24,18 +25,6 @@ def _cid(seed: str) -> str:
     import hashlib
 
     return hashlib.sha256(seed.encode()).hexdigest()[:16]
-
-
-def _wait_for_threads(prefix: str, timeout: float = 2.0) -> None:
-    """Wait for background run threads to finish before DB teardown."""
-    import threading
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not [t for t in threading.enumerate() if t.name.startswith(prefix)]:
-            break
-        time.sleep(0.05)
 
 
 class OrderTen(BaseVariable):
@@ -112,7 +101,7 @@ def test_canvas_run_of_a_two_output_function_writes_both(client, monkeypatch, po
         },
     )
     assert r.status_code == 200
-    _wait_for_threads("Thread-")
+    wait_for_runs()
     print(f"[diagnostic] for_each outputs per call: {calls}")
     assert calls, "for_each was never called"
     assert handles == ["OrderTen", "OrderSix"]
@@ -265,7 +254,7 @@ def _canvas_run(client, monkeypatch, db, label, fn):
         json={"function_name": label, "variants": [], "output_types": handles},
     )
     assert r.status_code == 200
-    _wait_for_threads("Thread-")
+    wait_for_runs()
     return handles, calls
 
 

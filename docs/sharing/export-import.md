@@ -41,7 +41,7 @@ For an import to work on another computer, the project has to say which packages
 [project]
 name = "my_study"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "scidb",
     "numpy",

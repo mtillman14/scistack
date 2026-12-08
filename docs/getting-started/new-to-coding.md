@@ -4,8 +4,8 @@ This page is for you if you have never written code before, or you are setting u
 
 It takes about 30 minutes. You only do it once per computer.
 
-<!-- Ground truth: requires-python = ">=3.10" in every package's pyproject.toml;
-     CI tests 3.10, 3.12 and 3.13 (.github/workflows). Extension ids from the
+<!-- Ground truth: requires-python = ">=3.11" in every package's pyproject.toml;
+     CI tests 3.11, 3.12 and 3.13 (.github/workflows). Extension ids from the
      VS Code Marketplace. scistack init's .gitignore (scidb/project/init.py
      _GITIGNORE) lists .venv/ and venv/ (test_project_init.py guards it). -->
 
@@ -57,10 +57,10 @@ VS Code is also available as a Snap (`sudo snap install code --classic`).
 
 ## Step 2: Install Python
 
-SciStack supports **Python 3.10 or newer**, and is tested on 3.10, 3.12 and 3.13. If you are starting fresh, install **Python 3.12**.
+SciStack supports **Python 3.11 or newer** (its database engine, DuckDB 2, needs 3.11), and is tested on 3.11, 3.12 and 3.13. If you are starting fresh, install **Python 3.12**.
 
 /// warning | Using SciStack from MATLAB?
-MATLAB supports only certain Python versions, and the list depends on your MATLAB release. Check [MathWorks' compatibility table](https://www.mathworks.com/support/requirements/python-compatibility.html) and install the newest Python version that appears in both that table and SciStack's range (3.10+).
+MATLAB supports only certain Python versions, and the list depends on your MATLAB release. Check [MathWorks' compatibility table](https://www.mathworks.com/support/requirements/python-compatibility.html) and install the newest Python version that appears in both that table and SciStack's range (3.11+).
 ///
 
 First, check whether a suitable Python is already installed. Open a terminal and run:
@@ -70,7 +70,7 @@ First, check whether a suitable Python is already installed. Open a terminal and
 py --list
 ```
 
-This lists every Python version installed by the official installer. If you see `3.10` or higher, skip to [Step 3](#step-3-install-git-optional). If you get an error, or only older versions, install Python:
+This lists every Python version installed by the official installer. If you see `3.11` or higher, skip to [Step 3](#step-3-install-git-optional). If you get an error, or only older versions, install Python:
 
 1. Go to [python.org/downloads/windows](https://www.python.org/downloads/windows/) and download the **Windows installer (64-bit)** for Python 3.12.
 2. Run it. On the first screen, **tick "Add python.exe to PATH"** before clicking **Install Now**. This is the step people most often miss.
@@ -88,7 +88,7 @@ Windows ships a placeholder `python` command that opens the Microsoft Store. If 
 python3 --version
 ```
 
-If this prints `Python 3.10` or higher, skip to [Step 3](#step-3-install-git-optional). If it prints an older version, or macOS offers to install the "command line developer tools", install Python:
+If this prints `Python 3.11` or higher, skip to [Step 3](#step-3-install-git-optional). If it prints an older version, or macOS offers to install the "command line developer tools", install Python:
 
 - **Option A (simplest):** download the **macOS 64-bit universal2 installer** for Python 3.12 from [python.org/downloads/macos](https://www.python.org/downloads/macos/) and run it. When it finishes, double-click **Install Certificates.command** in the folder that opens.
 - **Option B (if you use [Homebrew](https://brew.sh/)):** `brew install python@3.12`
@@ -103,7 +103,7 @@ On macOS, the command is `python3`, not `python`, until you activate a virtual e
 python3 --version
 ```
 
-Most distributions include Python. Ubuntu 22.04 ships 3.10 and Ubuntu 24.04 ships 3.12, both supported. You also need the `venv` module, which Debian and Ubuntu package separately:
+Most distributions include Python. Ubuntu 24.04 ships 3.12, which is supported. Ubuntu 22.04 ships 3.10, which is too old: install 3.12 as below. You also need the `venv` module, which Debian and Ubuntu package separately:
 
 ```bash
 # Ubuntu / Debian
@@ -114,7 +114,7 @@ sudo apt install python3 python3-venv python3-pip
 sudo dnf install python3 python3-pip
 ```
 
-If your distribution's Python is older than 3.10, install a newer one from your package manager (for example `sudo apt install python3.12 python3.12-venv` where available) and use `python3.12` in place of `python3` below.
+If your distribution's Python is older than 3.11, install a newer one from your package manager (for example `sudo apt install python3.12 python3.12-venv` where available) and use `python3.12` in place of `python3` below.
 ////
 
 ## Step 3: Install Git (optional)
@@ -260,7 +260,7 @@ The `.venv` folder is specific to your computer and can be several hundred megab
 Run these in a new VS Code terminal in your project folder. Each should succeed:
 
 ```bash
-python --version          # 3.10 or higher
+python --version          # 3.11 or higher
 python -c "import sys; print(sys.executable)"   # a path inside .venv
 python -c "import scidb; print('SciStack is installed')"
 ```

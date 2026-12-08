@@ -21,7 +21,6 @@ paths without needing one (same approach as test_code_export.py).
 from __future__ import annotations
 
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -29,18 +28,7 @@ from scidb import BaseVariable
 from scistack_gui.matlab import registry as matlab_registry
 from scistack_gui.runtime.db import get_db
 from scistack_gui.matlab.parser import MatlabFunctionInfo
-
-
-def _wait_for_threads(prefix: str, timeout: float = 2.0) -> None:
-    """Wait for any background run threads to finish before DB teardown
-    (mirrors test_api.py's helper — a MATLAB-routed run must NOT spawn one
-    of these; a Python-only run still does)."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        live = [t for t in threading.enumerate() if t.name.startswith(prefix)]
-        if not live:
-            break
-        time.sleep(0.05)
+from tests.run_wait import wait_for_runs
 
 
 class MatlabOutput(BaseVariable):
@@ -174,7 +162,7 @@ class TestStartPipelineRunMatlabRouting:
 
         result = start_pipeline_run("main", mode="all", run_id="rid_python")
         assert result == {"run_id": "rid_python"}
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
 
 class TestGenerateMatlabPipelineCommandService:
@@ -297,7 +285,7 @@ class TestStandaloneSidecarRouting:
             result = start_pipeline_run(pid, mode="all", run_id="rid_sidecar")
             assert result == {"run_id": "rid_sidecar"}
 
-            _wait_for_threads("Thread-")
+            wait_for_runs()
             assert fake.started is True
             assert len(fake.commands) == 1
             assert "@matlab_proc" in fake.commands[0]
@@ -325,7 +313,7 @@ class TestStandaloneSidecarRouting:
 
             result = start_pipeline_run(pid, mode="all", run_id="rid_unavailable")
             assert result == {"run_id": "rid_unavailable"}
-            _wait_for_threads("Thread-")
+            wait_for_runs()
         finally:
             matlab_registry._matlab_functions.pop("matlab_proc", None)
 
@@ -408,7 +396,7 @@ class TestStartMatlabSidecarRun:
         )
         assert result == {"run_id": "rid_2", "sidecar_available": True}
 
-        _wait_for_threads("Thread-")
+        wait_for_runs()
         assert fake.commands == ["disp('hi')"]
 
     def test_unhealthy_engine_refuses_before_running_anything(self, monkeypatch):
@@ -438,7 +426,7 @@ class TestStartMatlabSidecarRun:
         monkeypatch.setattr(matlab_sidecar, "get_sidecar", lambda: fake)
 
         start_matlab_sidecar_run("disp('hi')", "rid_3")
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         # The run is abandoned before MATLAB is asked to do any work.
         assert fake.commands == []
@@ -496,7 +484,7 @@ class TestDatabaseHandoffToMatlab:
 
         try:
             start_matlab_sidecar_run("disp('hi')", "rid_handoff")
-            _wait_for_threads("Thread-")
+            wait_for_runs()
 
             assert observed["db_open_during_run"] is False
             assert observed["matlab_could_open"] is True, observed.get("error")

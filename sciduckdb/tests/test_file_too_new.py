@@ -80,3 +80,30 @@ def test_writer_version_read_from_real_file(tmp_path):
     assert connection._read_writer_version(str(path)).startswith(
         "v" + duckdb.__version__
     )
+
+
+# --- The installed DuckDB itself is too old -----------------------------------
+# CI's Python 3.10 leg got DuckDB 1.5.6 (DuckDB 2 needs 3.11) and failed with
+# hundreds of ParserExceptions from 2.0-only SQL. The import-time check turns
+# that into one error naming the version, the Python, and the fix.
+
+
+def test_duckdb_1x_is_refused_with_version_python_and_fix(caplog):
+    with caplog.at_level("ERROR", logger="sciduck"):
+        with pytest.raises(ImportError) as info:
+            connection._check_duckdb_version("1.5.6")
+    msg = str(info.value)
+    assert "1.5.6" in msg
+    assert "2.0" in msg
+    assert "3.11" in msg
+    assert 'pip install -U "duckdb>=2.0"' in msg
+    assert "installed_duckdb=1.5.6" in caplog.text
+
+
+@pytest.mark.parametrize("version", ["2.0.0", "2.0.1", "2.1.0-dev42", "3.0.0"])
+def test_duckdb_2_and_later_pass(version):
+    connection._check_duckdb_version(version)
+
+
+def test_the_installed_duckdb_passes():
+    connection._check_duckdb_version(duckdb.__version__)

@@ -21,7 +21,6 @@ import os
 import subprocess
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +30,7 @@ import scistack_gui.runtime.db as _gui_db
 from scidb import configure_database
 from scistack_gui.stores import pipeline_store
 from scistack_gui.project import registry as _registry
+from tests.run_wait import wait_for_runs
 
 MODULE = "export_round_trip_steps"
 
@@ -62,19 +62,6 @@ def _counts(db) -> dict:
         "invocations": duck.fetchone("SELECT COUNT(*) FROM _invocation")[0],
         "invocation_ids": sorted(r[0] for r in duck.fetchall("SELECT invocation_id FROM _invocation")),
     }
-
-
-def _wait_for_runs(timeout: float = 30.0) -> None:
-    from scistack_gui.services import run_service as run_api
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with run_api._active_runs_lock:
-            busy = bool(run_api._active_runs)
-        if not busy:
-            return
-        time.sleep(0.05)
-    raise AssertionError("the GUI run did not finish")
 
 
 @pytest.fixture
@@ -145,7 +132,7 @@ def test_an_exported_script_reproduces_the_gui_run(project):
         json={"function_name": "scale_round_trip", "variants": [], "node_id": node["id"]},
     )
     assert r.status_code == 200, r.text
-    _wait_for_runs()
+    wait_for_runs()
     # The build after a GUI run gives a hand-placed node an id in the grammar
     # (it claimed history at dispatch), so the node is named after it.
     node = _function_node(client)

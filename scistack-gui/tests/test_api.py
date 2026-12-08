@@ -27,6 +27,7 @@ from scistack_gui.stores import pipeline_store as _pipeline_store
 from scistack_gui.project import registry as _registry
 
 from scidb import BaseVariable, configure_database, for_each
+from tests.run_wait import wait_for_runs
 
 # ---------------------------------------------------------------------------
 # /api/info
@@ -627,7 +628,7 @@ class TestDisconnectedEdges:
             "/api/run", json={"function_name": "bandpass_filter", "variants": []}
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
         assert captured == [], "disconnected function must never reach for_each"
 
     def test_run_blocked_emits_explicit_disconnected_error(
@@ -645,7 +646,7 @@ class TestDisconnectedEdges:
             "/api/run", json={"function_name": "bandpass_filter", "variants": []}
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         done = [m for m in emitted if m.get("type") == "run_done"]
         assert len(done) == 1
@@ -721,7 +722,7 @@ class TestDisconnectedEdges:
             "/api/run", json={"function_name": "bandpass_filter", "variants": []}
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         assert len(captured) == 1, "reconnected function must run, not stay blocked"
         assert captured[0]["inputs"]["signal"] is OtherSignal5
@@ -770,7 +771,7 @@ class TestDisconnectedEdges:
             "/api/run", json={"function_name": "bandpass_filter", "variants": []}
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
         assert captured == [], "partially-reconnected function must stay blocked"
 
 
@@ -1025,16 +1026,6 @@ class TestWiringMutationBroadcasts:
 # ---------------------------------------------------------------------------
 
 
-def _wait_for_threads(prefix: str, timeout: float = 2.0) -> None:
-    """Wait for any background run threads to finish before DB teardown."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        live = [t for t in threading.enumerate() if t.name.startswith(prefix)]
-        if not live:
-            break
-        time.sleep(0.05)
-
-
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 class TestRunEndpoint:
     def test_returns_run_id(self, client):
@@ -1049,7 +1040,7 @@ class TestRunEndpoint:
         data = r.json()
         assert "run_id" in data
         assert data["run_id"]  # non-empty
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
     def test_accepts_caller_supplied_run_id(self, client):
         r = client.post(
@@ -1062,7 +1053,7 @@ class TestRunEndpoint:
         )
         assert r.status_code == 200
         assert r.json()["run_id"] == "my_run_42"
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
     def test_forwards_schema_keys_not_schema_level_to_for_each(self, client, monkeypatch):
         """Regression test: scidb.for_each's real parameter is `schema_keys`
@@ -1100,7 +1091,7 @@ class TestRunEndpoint:
             json={"function_name": "bandpass_filter", "variants": []},
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         assert captured, "for_each was never called"
         assert "schema_level" not in captured
@@ -1149,7 +1140,7 @@ class TestRunEndpoint:
             json={"function_name": "bandpass_filter", "variants": []},
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         assert captured == [], "hidden combo must never reach for_each"
 
@@ -1167,7 +1158,7 @@ class TestRunEndpoint:
         )
         assert r.status_code == 200
         assert "run_id" in r.json()
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
     def test_cancel_run_unknown_id_returns_error(self, client):
         """cancel_run on a run_id that isn't active should return ok=False."""
@@ -1362,7 +1353,7 @@ class TestRunEndpoint:
         )
         assert r.status_code == 200
         run_id = r.json()["run_id"]
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         done = [m for m in emitted if m.get("type") == "run_done"]
         assert len(done) == 1
@@ -1964,7 +1955,7 @@ class TestManualInputEdgesOnHistoryNodes:
 
         r = wide.post("/api/run", json={"function_name": "bandpass_filter", "variants": []})
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         assert len(captured) == 1
         assert captured[0]["inputs"]["signal"] is RawSignal
@@ -1983,7 +1974,7 @@ class TestManualInputEdgesOnHistoryNodes:
             json={"function_name": "bandpass_filter", "variants": [], "node_id": bp_node_id},
         )
         assert r.status_code == 200
-        _wait_for_threads("Thread-")
+        wait_for_runs()
         assert len(captured) == 1
         assert captured[0]["inputs"]["side"] is side_var
 
@@ -2005,7 +1996,7 @@ class TestManualInputEdgesOnHistoryNodes:
         monkeypatch.setattr(run_api, "for_each", lambda *a, **k: captured.append(k) or None)
 
         wide.post("/api/run", json={"function_name": "bandpass_filter", "variants": []})
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         sel = captured[0]["inputs"]["side"]
         assert isinstance(sel, ColumnSelection)
@@ -2321,7 +2312,7 @@ class TestGraduationCarriesNodeConfig:
             "/api/run",
             json={"function_name": "bandpass_filter", "variants": [], "node_id": bp_node_id},
         )
-        _wait_for_threads("Thread-")
+        wait_for_runs()
 
         sel = captured[0]["inputs"]["signal"]
         assert isinstance(sel, ColumnSelection) and sel.columns == ["a"]

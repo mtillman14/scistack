@@ -16,6 +16,7 @@ from scidb import BaseVariable, for_each
 from conftest import RawSignal
 from scistack_gui.stores import history
 from scistack_gui.project import registry as _registry
+from tests.run_wait import wait_for_runs
 
 
 class PortTen(BaseVariable):
@@ -224,7 +225,7 @@ def test_canvas_run_writes_ports_in_port_order_and_records_their_names(
               "output_types": ["peak", "mean"]},
     )
     assert r.status_code == 200
-    _wait_for_threads("Thread-")
+    wait_for_runs()
     assert seen == [(["PortSix", "PortTen"], ["peak", "mean"])]
 
 
@@ -271,12 +272,3 @@ def test_an_unconnected_port_refuses_the_run(client, populated_db):
         declared_output_classes(populated_db, nid, "ported")
 
 
-def _wait_for_threads(prefix: str, timeout: float = 2.0) -> None:
-    import threading
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not [t for t in threading.enumerate() if t.name.startswith(prefix)]:
-            break
-        time.sleep(0.05)
