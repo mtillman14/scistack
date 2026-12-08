@@ -95,14 +95,14 @@ def transaction(db, label: str):
 #: Every table `_ensure_tables` creates here, for undo (`scistack_gui.stores.history`).
 #: A new table must be added, or `test_every_gui_table_is_tracked` fails.
 #: These are the LOGICAL names: an append-only table is listed by its view
-#: (``_pipeline_nodes``), never by its ``__log`` table.
+#: (``_pipeline_nodes``), never by its ``__log`` table. Undo reads the logs
+#: (WP A10), so each is a keyed log. The two write-once PathInput fact tables
+#: are not undone (``history.UNTRACKED_TABLES`` says why).
 UNDOABLE_TABLES: tuple[str, ...] = (
     "_pipeline_nodes",
     "_node_config",
     "_pipeline_builtin_functions",
     "_pipeline_parameter_value_groups",
-    "_pipeline_path_input_history",
-    "_pipeline_path_input_renames",
     "_pipelines",
     "_pipeline_uses",
     "_hypotheses",
