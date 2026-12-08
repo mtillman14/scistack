@@ -69,6 +69,11 @@ STEP_PT = 0.5
 #: grows, so a short panel at a big size can be left with one number.
 MIN_TICK_LABELS = 3
 
+#: A grid cell narrower or shorter than this (inches) is too small to search:
+#: three tick labels at the bottom reference (8pt, about twice that apart)
+#: need about half an inch. ``settle`` draws the bottom unsearched.
+MIN_SEARCH_CELL_IN = 0.5
+
 #: Neighbouring text may touch by this much before it counts as overlap.
 OVERLAP_TOLERANCE_PT = 0.5
 #: Content past the canvas edge, as ``figure_file.OVERFLOW_TOLERANCE_IN``.
@@ -363,6 +368,22 @@ def is_auto(resolved: "ResolvedPlot") -> bool:
     return resolved.spec.style.text.base is None
 
 
+def cramped_grid(resolved: "ResolvedPlot", width_in: float, height_in: float) -> str | None:
+    """Why the panel grid is too dense for any reference to lay out
+    cleanly, or None. A grid cell under :data:`MIN_SEARCH_CELL_IN` on a side
+    cannot hold :data:`MIN_TICK_LABELS` tick labels even at the bottom of the
+    range (rule 3 / 4), so :func:`settle` draws the bottom without laying the
+    figure out at all."""
+    rows, cols = max(1, resolved.grid_rows), max(1, resolved.grid_cols)
+    cell_w, cell_h = width_in / cols, height_in / rows
+    if min(cell_w, cell_h) >= MIN_SEARCH_CELL_IN:
+        return None
+    return (
+        f"{rows} x {cols} panel grid: cells of {cell_w:.2f} x {cell_h:.2f} in, "
+        f"under {MIN_SEARCH_CELL_IN}in"
+    )
+
+
 #: ``(resolved.layout_key(), width, height, text)`` -> ``(weakref(resolved), result)``.
 #: One resolve is laid out by the preview's decisions, then drawn by plotly,
 #: then perhaps saved, and the next GUI request rebuilds an EQUAL figure:
@@ -413,6 +434,25 @@ def settle(
             layer=LAYER,
         )
         return with_sizes(resolved, hit[1])
+
+    span = reference_range(text)
+    cramped = cramped_grid(resolved, width, height) if span is not None else None
+    if cramped is not None:
+        # The search would end at the bottom anyway, and each of its layouts
+        # walks every panel (a 720-panel facet grid took minutes a layout).
+        bottom = span[0]
+        sizes, clamped = drawn_sizes(bottom, text)
+        result = AutoTextSize(
+            target=text.target, reference=bottom, span=span, sizes=sizes, clamped=clamped,
+            failing=(cramped,), width_in=width, height_in=height,
+        )
+        Log.warn(
+            "auto text size%s: not searched, drawn at the bottom: %s",
+            f" ({resolved.figure_label})" if resolved.figure_label else "",
+            result.describe(),
+            layer=LAYER,
+        )
+        return with_sizes(resolved, result)
 
     if measure is None:
         try:

@@ -284,6 +284,9 @@ def _render(resolved: ResolvedPlot):
                         axes[row][col].set_visible(False)
 
             _apply_axes_cosmetics(fig, axes, resolved, n_rows, n_cols, at_cell)
+            _widen_views_to_ticks(
+                [ax for row_axes in axes for ax in row_axes], "y" if horizontal else "x"
+            )
             lap("cosmetics")
             # What every layout pass below walks. Thousands here is the cause
             # of a slow figure, whatever the row count says (the overlay drew
@@ -358,6 +361,84 @@ def _render(resolved: ResolvedPlot):
 
 
 # ---------------------------------------------------------------------------
+# Per-panel axis calls on SHARED axes.
+#
+# sharex/sharey tie a faceted grid's axes into one share group, and
+# matplotlib walks the whole group on every tick or limit call: set_ticks /
+# set_ylim visit each sibling's view, and each visit scans (and sorts) the
+# group again. One call per panel is then O(panels^3): 72 bar panels took 4 s
+# a layout, 216 took 50 s, and the 720-panel all-facet figure
+# (tests/integration/test_edge_specs.py [bar-FFFFF]) ran for hours inside the
+# auto text size search. The figure-wide categories and limits are the same
+# on every panel, so the calls below skip what the axis already holds, and
+# the one thing a skipped set_ticks did besides — widen the view to the
+# ticks — is done once per share group by `_widen_views_to_ticks`.
+
+def _set_category_ticks(axis, positions, labels) -> None:
+    """``axis.set_ticks(positions, labels)``, skipped when the axis's ticker
+    (on a shared axis, every sibling's) already holds exactly these."""
+    from matplotlib.ticker import FixedFormatter, FixedLocator
+
+    positions = [float(p) for p in positions]
+    labels = [str(label) for label in labels]
+    locator = axis.get_major_locator()
+    formatter = axis.get_major_formatter()
+    if (
+        isinstance(locator, FixedLocator)
+        and isinstance(formatter, FixedFormatter)
+        and [float(p) for p in locator.locs] == positions
+        and [str(s) for s in formatter.seq] == labels
+    ):
+        return
+    # Not set_ticks: it widens the view to the ticks, which reads the view,
+    # and a view read after a mark was drawn autoscales the whole share
+    # group (the other axis's too). The widening is `_widen_views_to_ticks`.
+    axis.set_major_locator(FixedLocator(positions))
+    axis.set_major_formatter(FixedFormatter(labels))
+
+
+def _set_value_limits(ax, which: str, low: float, high: float) -> None:
+    """``ax.set_ylim`` / ``set_xlim``, skipped when the axis already shows
+    exactly these limits with autoscale off (what the call would leave), as a
+    shared axis does once any sibling has set them."""
+    autoscale_on = ax.get_autoscaley_on() if which == "y" else ax.get_autoscalex_on()
+    if not autoscale_on and tuple(
+        float(v) for v in (ax.get_ylim() if which == "y" else ax.get_xlim())
+    ) == (float(low), float(high)):
+        return
+    (ax.set_ylim if which == "y" else ax.set_xlim)(low, high)
+
+
+def _widen_views_to_ticks(axes, which: str) -> None:
+    """Widen each axis's view to its fixed ticks, once per share group (the
+    ticker is the group's): what every skipped ``set_ticks`` would have done."""
+    from matplotlib.ticker import FixedLocator
+
+    seen: set[int] = set()
+    panels = 0
+    for ax in axes:
+        axis = ax.yaxis if which == "y" else ax.xaxis
+        if not ax.get_visible():
+            continue
+        panels += 1
+        if id(axis.major) in seen:
+            continue
+        seen.add(id(axis.major))
+        locator = axis.get_major_locator()
+        if isinstance(locator, FixedLocator) and len(locator.locs):
+            # set_ticks with the locs it holds: the formatter is untouched.
+            axis.set_ticks(list(locator.locs))
+    if panels > len(seen):
+        # The figure a slow faceted render is diagnosed from: how many panels
+        # share each category axis (each shared call walks all of them).
+        Log.debug(
+            "category %s axis: %d panel(s) in %d share group(s); ticks and limits "
+            "set once per group",
+            which,
+            panels,
+            len(seen),
+            layer=LAYER,
+        )
 
 
 def _draw_panel(ax, frame: pd.DataFrame, resolved: ResolvedPlot) -> None:
@@ -684,8 +765,7 @@ def _draw_bars(ax, frame, resolved) -> None:
             continue
         ax.bar(positions, centre, width=width, yerr=error, bottom=bottom, **style)
         if ticks is not None:
-            ax.set_xticks(range(len(ticks)))
-            ax.set_xticklabels([resolved.text.x_tick(t) for t in ticks])
+            _set_category_ticks(ax.xaxis, range(len(ticks)), [resolved.text.x_tick(t) for t in ticks])
 
 
 def _x_levels(frame: pd.DataFrame, resolved: ResolvedPlot) -> list[Any]:
@@ -747,8 +827,7 @@ def _draw_distribution(ax, frame, resolved, *, violin: bool) -> None:
             # Boxes carry no legend handle of their own; a proxy patch does.
             ax.plot([], [], color=color, linewidth=6, label=resolved.text.color_level(level))
 
-    ax.set_xticks(range(len(order)))
-    ax.set_xticklabels([resolved.text.x_tick(v) for v in order])
+    _set_category_ticks(ax.xaxis, range(len(order)), [resolved.text.x_tick(v) for v in order])
 
 
 def _draw_not_plotted_note(fig, resolved: ResolvedPlot) -> float:
@@ -1021,14 +1100,13 @@ def _apply_axes_cosmetics(fig, axes, resolved: ResolvedPlot, n_rows, n_cols, at_
                 # (base.drawable_limits) — matplotlib would ignore it, silently.
                 limits = drawable_limits(limits, log=style.log_y)
                 if limits:
-                    ax.set_ylim(*limits)
+                    _set_value_limits(ax, "y", *limits)
             if resolved.x_plan:
                 # A nested axis is keyed by composed leaf keys the user must
                 # never see: ticks show the innermost layer, and the layers
                 # above it become brackets under the axis.
                 plan = resolved.x_plan
-                ax.set_xticks(range(len(plan.order)))
-                ax.set_xticklabels(plan.tick_labels)
+                _set_category_ticks(ax.xaxis, range(len(plan.order)), plan.tick_labels)
                 # The brackets are drawn after layout (`_fit_x_labels`): they
                 # sit a measured distance below the FITTED tick labels.
             elif is_categorical_x(resolved) and resolved.kind in (
@@ -1037,8 +1115,9 @@ def _apply_axes_cosmetics(fig, axes, resolved: ResolvedPlot, n_rows, n_cols, at_
                 PlotKind.SPAGHETTI,
             ):
                 order = list(resolved.x_order or [])
-                ax.set_xticks(range(len(order)))
-                ax.set_xticklabels([resolved.text.x_tick(v) for v in order])
+                _set_category_ticks(
+                    ax.xaxis, range(len(order)), [resolved.text.x_tick(v) for v in order]
+                )
 
             # tick_params, NOT set_visible() on the Text objects: with
             # sharex/sharey, get_xticklabels() regenerates the tick list and the
@@ -1077,15 +1156,13 @@ def _apply_horizontal_cosmetics(ax, resolved: ResolvedPlot, panel, row: int, col
     if limits:
         limits = drawable_limits(limits, log=style.log_y)
         if limits:
-            ax.set_xlim(*limits)
+            _set_value_limits(ax, "x", *limits)
     if resolved.x_plan:
         plan = resolved.x_plan
-        ax.set_yticks(range(len(plan.order)))
-        ax.set_yticklabels(plan.tick_labels)
+        _set_category_ticks(ax.yaxis, range(len(plan.order)), plan.tick_labels)
     elif is_categorical_x(resolved):
         order = list(resolved.x_order or [])
-        ax.set_yticks(range(len(order)))
-        ax.set_yticklabels([resolved.text.x_tick(v) for v in order])
+        _set_category_ticks(ax.yaxis, range(len(order)), [resolved.text.x_tick(v) for v in order])
     # set_inverted, not invert_yaxis(): the latter TOGGLES, and on panels
     # sharing y each call would flip every one of them back.
     ax.yaxis.set_inverted(True)
