@@ -179,7 +179,11 @@ class TestReadOnlyGuard:
 
     def test_dml_rejected(self, insp):
         with pytest.raises(Exception, match="(?i)read.only"):
-            insp._db._duck.execute("DELETE FROM _record_save")
+            insp._db._duck.execute(
+                # An INSERT: the append-only guard (WP A11) refuses a DELETE
+                # before DuckDB's read-only check would see it.
+                "INSERT INTO _record_save SELECT * FROM _record_save"
+            )
 
     def test_read_only_flag_set(self, insp):
         assert insp._db.read_only is True

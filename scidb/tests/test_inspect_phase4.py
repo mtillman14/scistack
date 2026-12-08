@@ -124,7 +124,10 @@ class TestSql:
         assert payload["rows"] == [[2]]
 
     def test_cli_write_fails(self, db_path, capsys):
-        assert main(["--db", str(db_path), "sql", "DELETE FROM _record_save"]) == 1
+        # An INSERT: the append-only guard (WP A11) refuses a DELETE before
+        # DuckDB's read-only check would see it.
+        sql = "INSERT INTO _record_save SELECT * FROM _record_save"
+        assert main(["--db", str(db_path), "sql", sql]) == 1
         assert "read-only" in capsys.readouterr().err.lower()
 
 

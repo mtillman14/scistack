@@ -91,7 +91,9 @@ def test_null_schema_id_with_save_events(db):
     """A record moved to a NULL schema_id is still found (NULL-safe)."""
     LatestIn.save(np.arange(3.0), db=db, subject=1)
     rid = _rid(db, "LatestIn", 1)
-    db._duck.execute("UPDATE _record SET schema_id = NULL WHERE record_id = ?", [rid])
+    # Fabricate the state on the raw connection under the append-only guard
+    # (test-only; the guard refuses an UPDATE, WP A11).
+    db._duck.con._raw.execute("UPDATE _record SET schema_id = NULL WHERE record_id = ?", [rid])
     info = _latest(db, rid)
     assert info["schema_id"] is None
     assert info["latest_variant"] == rid

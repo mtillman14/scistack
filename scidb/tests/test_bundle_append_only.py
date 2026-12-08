@@ -24,7 +24,6 @@ import numpy as np
 import pytest
 
 from sciduckdb import LogTable, append_log
-from sciduckdb.append_only import guard_enabled
 from sciduckdb.connection import DuckConnection
 
 from scidb.project import table_copy
@@ -60,7 +59,7 @@ def test_load_refuses_a_target_table_with_rows_and_writes_nothing():
     b.execute("CREATE TABLE t_a (k VARCHAR PRIMARY KEY)")
     b.execute("INSERT INTO t_a VALUES ('mine'), ('also mine')")
     try:
-        with guard_enabled(), pytest.raises(table_copy.TargetNotEmptyError) as err:
+        with pytest.raises(table_copy.TargetNotEmptyError) as err:
             table_copy.load(b, files)
         assert err.value.nonempty == {"t_a": 2}
         assert "t_a (2 row(s))" in str(err.value)
@@ -97,8 +96,7 @@ def test_a_log_table_loads_in_seq_order_renumbered_from_the_target():
     append_log.append(b, OTHER, [{"k": str(i), "v": "x"} for i in range(7)])
     used = b.fetchone('SELECT max(seq) FROM "_t_other__log"')[0]
     try:
-        with guard_enabled():
-            out = table_copy.load(b, files)
+        out = table_copy.load(b, files)
         loaded = _log_rows(b, POS)
         # Same history, same order; only seq differs, contiguous past the target's.
         assert [r[:5] for r in loaded] == [r[:5] for r in source]
@@ -110,8 +108,7 @@ def test_a_log_table_loads_in_seq_order_renumbered_from_the_target():
         }
         assert b.fetchall('SELECT * FROM "_t_positions" ORDER BY node_id') == source_view
         # The sequence continues after the loaded history: no collision.
-        with guard_enabled():
-            append_log.append(b, POS, [{"pipeline_id": "p", "node_id": "3", "x": 3.0}])
+        append_log.append(b, POS, [{"pipeline_id": "p", "node_id": "3", "x": 3.0}])
         assert _log_rows(b, POS)[-1][5] > new_seqs[-1]
     finally:
         b.close()
@@ -153,8 +150,7 @@ def test_seq_tables_are_renumbered_together_keeping_the_global_order():
     b.execute("CREATE SEQUENCE _append_seq")
     b.execute("SELECT nextval('_append_seq') FROM range(40)")  # the target moved on
     try:
-        with guard_enabled():
-            out = table_copy.load(b, files)
+        out = table_copy.load(b, files)
         assert order(b) == source
         assert min(lo for lo, _ in (r["to"] for r in out["renumbered"].values())) == 41
         assert set(out["renumbered"]) == {"_t_positions__log", "_t_marker", "_t_other__log"}
@@ -171,9 +167,29 @@ def test_a_log_table_loads_into_a_database_that_lacks_it():
 
     b = DuckConnection(":memory:")
     try:
-        with guard_enabled():
-            table_copy.load(b, files)
+        table_copy.load(b, files)
         assert b.fetchall('SELECT node_id, x FROM "_t_positions"') == [("1", 1.0)]
+    finally:
+        b.close()
+
+
+def test_a_table_whose_default_draws_a_sequence_loads_where_the_sequence_is_missing():
+    """``_schema``'s ``schema_id`` defaults to ``nextval('_schema_id_seq')``
+    (WP B1); the export's scratch database has no such sequence, so the load
+    creates it before the table (A11 straggler: GUI export with hidden
+    locations failed with "_schema_id_seq does not exist")."""
+    a = DuckConnection(":memory:")
+    a.execute("CREATE SEQUENCE t_id_seq START 1")
+    a.execute("CREATE TABLE t_ids (id INTEGER PRIMARY KEY DEFAULT nextval('t_id_seq'), v VARCHAR)")
+    a.execute("INSERT INTO t_ids (v) VALUES ('x'), ('y')")
+    files = table_copy.dump(a, ["t_ids"])
+    a.close()
+
+    b = DuckConnection(":memory:")
+    try:
+        table_copy.load(b, files)
+        assert b.fetchall("SELECT id, v FROM t_ids ORDER BY id") == [(1, "x"), (2, "y")]
+        assert b.fetchone("SELECT count(*) FROM duckdb_sequences() WHERE sequence_name = 't_id_seq'")[0] == 1
     finally:
         b.close()
 
@@ -191,8 +207,7 @@ def test_redaction_transforms_while_copying_and_flags_leftovers():
     a.close()
 
     redaction = PathRedaction("/home/me/project")
-    with guard_enabled():
-        out, left = redact_tables(files, redaction, "history")
+    out, left = redact_tables(files, redaction, "history")
     assert left == []
     assert ("history/_constant", "r1") in redaction.report.hidden
 
@@ -216,8 +231,7 @@ def test_redaction_transforms_while_copying_and_flags_leftovers():
     b.execute("INSERT INTO leak VALUES ('a', ['/elsewhere/raw/S01'])")
     leak_files = table_copy.dump(b, ["leak"])
     b.close()
-    with guard_enabled():
-        _, left = redact_tables(leak_files, other, "history")
+    _, left = redact_tables(leak_files, other, "history")
     assert left == [("history/leak.blob", "PathInput X", 1)]
 
 
@@ -293,8 +307,7 @@ def test_a_view_over_a_log_travels_only_with_its_log():
     assert list(spec["views"]) == ["v_plain"]
     b = DuckConnection(":memory:")
     try:
-        with guard_enabled():
-            table_copy.load(b, files)
+        table_copy.load(b, files)
         assert b.fetchall("SELECT count(*) FROM v_plain") == [(0,)]
     finally:
         b.close()

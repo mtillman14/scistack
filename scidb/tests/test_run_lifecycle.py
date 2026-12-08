@@ -64,12 +64,10 @@ def _isolated(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def db(tmp_path, request):
+def db(tmp_path):
     database = configure_database(tmp_path / "lc.duckdb", SCHEMA)
     LcRaw.save(1.0, subject="S01")
     LcRaw.save(9.0, subject="S02")
-    # Set-up stays outside the A2 guard; the runs below are inside it.
-    request.getfixturevalue("append_only_guard")
     yield database
     database.close()
 

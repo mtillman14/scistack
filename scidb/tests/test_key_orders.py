@@ -76,7 +76,9 @@ def test_a_reorder_rewrites_no_table(path, caplog):
     with caplog.at_level("INFO"):
         result = change_schema_keys(db, ["task", "subject", "speed", "trial"])
     assert result.reordered
-    assert "rebuilt" not in caplog.text and "DROP" not in caplog.text
+    # Indexes are dropped and re-created under the new order (plan D15: a key
+    # change re-creates the declared indexes); no TABLE is dropped or rebuilt.
+    assert "rebuilt" not in caplog.text and "DROP TABLE" not in caplog.text
     db = _open(path, ["task", "subject", "speed", "trial"])
     assert db.dataset_schema_keys == ["task", "subject", "speed", "trial"]
     assert _snapshot(db) == before, "the same rows and schema_ids"

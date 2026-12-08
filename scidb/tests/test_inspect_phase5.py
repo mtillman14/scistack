@@ -95,7 +95,12 @@ class TestMutatorRoundTrip:
         with Inspector.open(db_path) as insp:
             assert not hasattr(insp, "exclude_schema")
             with pytest.raises(Exception, match="(?i)read.only"):
-                insp._db._duck.execute("DELETE FROM __scidb_schema_overrides")
+                # An INSERT: the append-only guard (WP A11) refuses a DELETE
+                # before DuckDB's read-only check would see it.
+                insp._db._duck.execute(
+                    "INSERT INTO __scidb_schema_overrides "
+                    "SELECT * FROM __scidb_schema_overrides"
+                )
 
 
 class TestLockContention:

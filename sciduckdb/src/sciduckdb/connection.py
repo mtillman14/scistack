@@ -17,6 +17,7 @@ import duckdb
 import pandas as pd
 
 from . import commit_log
+from .append_only import GuardedConnection
 
 logger = logging.getLogger("sciduck")
 
@@ -153,7 +154,12 @@ class DuckConnection:
         logger.debug(
             "DuckDB lock ACQUIRED (read_only=%s): %s", self.read_only, self.db_path
         )
-        self.con = connect_file(self.db_path, read_only=self.read_only)
+        # Every statement that reaches DuckDB through this connection is
+        # checked against the append-only rule (plan D1, D10, D11; owner:
+        # sciduckdb.append_only). There is no switch to turn it off (D3).
+        self.con = GuardedConnection(
+            connect_file(self.db_path, read_only=self.read_only), self
+        )
         self._open = True
 
     # ------------------------------------------------------------------
@@ -229,7 +235,7 @@ class DuckConnection:
         )
 
     def execute(self, sql: str, params=None) -> None:
-        """Run one statement that returns no rows (DDL, INSERT, UPDATE, DELETE).
+        """Run one statement that returns no rows (DDL, INSERT; a DELETE only inside ``allow_data_delete``).
 
         Returns nothing, on purpose. DuckDB's connection returns itself from
         ``execute()``, and fetching from it after this method releases
@@ -873,8 +879,9 @@ class DuckConnection:
             self.db_path,
         )
         with self._lock:
-            self.con = connect_file(
-                self.db_path, read_only=getattr(self, "read_only", False)
+            self.con = GuardedConnection(
+                connect_file(self.db_path, read_only=getattr(self, "read_only", False)),
+                self,
             )
             self._open = True
             self._commit_log_ready = None

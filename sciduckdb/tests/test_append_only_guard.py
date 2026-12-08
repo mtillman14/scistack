@@ -1,25 +1,20 @@
-"""The append-only guard (plan WP A2; D1, D3, D4, D10, D11).
+"""The append-only guard (plan WP A2, always on since A11; D1, D3, D4,
+D10, D11).
 
-Every statement that reaches DuckDB through a ``DuckConnection`` is checked
-while the guard is on: UPDATE, DELETE, TRUNCATE, upserts, data-modifying
-CTEs and data-dropping DDL are refused with ``AppendOnlyViolation``. The
-one allowance is ``duck.allow_data_delete(reason, tables)``.
+Every statement that reaches DuckDB through a ``DuckConnection`` is
+checked: UPDATE, DELETE, TRUNCATE, upserts, data-modifying CTEs and
+data-dropping DDL are refused with ``AppendOnlyViolation``. The one
+allowance is ``duck.allow_data_delete(reason, tables)``.
 """
 
 import logging
-import os
-import subprocess
-import sys
-import textwrap
 import threading
 import time
-from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from sciduckdb import AppendOnlyViolation, DuckConnection, check_append_only
-from sciduckdb.append_only import guard_enabled
 
 
 @pytest.fixture
@@ -71,7 +66,7 @@ METHODS = {
 
 @pytest.mark.parametrize("method", sorted(METHODS))
 @pytest.mark.parametrize("form", sorted(FORBIDDEN))
-def test_refuses_each_form_through_each_method(duck, append_only_guard, method, form):
+def test_refuses_each_form_through_each_method(duck, method, form):
     before = _rows(duck)
     with pytest.raises(AppendOnlyViolation, match="append-only"):
         METHODS[method](duck, FORBIDDEN[form])
@@ -90,20 +85,20 @@ def test_bulk_update_is_gone(duck):
 _UPSERT_CONFLICT = ['k") DO UPDATE SET v = excluded.v --']
 
 
-def test_insert_frame_checks_the_statement_it_builds(duck, append_only_guard):
+def test_insert_frame_checks_the_statement_it_builds(duck):
     frame = pd.DataFrame({"k": [1], "v": ["z"], "updated_at": [None]})
     with pytest.raises(AppendOnlyViolation, match="DO UPDATE"):
         duck.insert_frame("t", frame, conflict=_UPSERT_CONFLICT)
     assert _rows(duck)[0][1] == "a"
 
 
-def test_bulk_insert_checks_the_statement_it_builds(duck, append_only_guard):
+def test_bulk_insert_checks_the_statement_it_builds(duck):
     with pytest.raises(AppendOnlyViolation, match="DO UPDATE"):
         duck.bulk_insert("t", ["k", "v"], [(1, "z")], conflict_cols=_UPSERT_CONFLICT)
     assert _rows(duck)[0][1] == "a"
 
 
-def test_frame_insert_with_do_nothing_passes(duck, append_only_guard):
+def test_frame_insert_with_do_nothing_passes(duck):
     frame = pd.DataFrame({"k": [1, 3], "v": ["z", "c"]})
     duck.insert_frame("t", frame, conflict=["k"])
     duck.bulk_insert("t", ["k", "v"], [(4, "d")], conflict_cols=["k"])
@@ -128,34 +123,37 @@ def test_frame_insert_with_do_nothing_passes(duck, append_only_guard):
     "ALTER TABLE t ADD COLUMN IF NOT EXISTS extra INTEGER",
     "CREATE INDEX IF NOT EXISTS t_v ON t (v)",
 ])
-def test_allows(duck, append_only_guard, sql):
+def test_allows(duck, sql):
     duck.execute(sql)
 
 
-def test_drop_view_is_not_checked(duck, append_only_guard):
+def test_drop_view_is_not_checked(duck):
     duck.execute("CREATE VIEW v_t AS SELECT * FROM t")
     duck.execute("DROP VIEW v_t")
 
 
-def test_guard_is_off_without_the_fixture(duck):
-    """A2 does not wire the guard in for good (that is A11)."""
-    duck.execute("UPDATE t SET v = 'z' WHERE k = 1")
-    assert _rows(duck)[0][1] == "z"
-
-
-def test_guard_covers_connections_opened_before_it_and_turns_off_after(duck):
-    with guard_enabled():
+def test_guard_is_always_on(tmp_path):
+    """WP A11: every DuckConnection is guarded from the moment it opens;
+    there is no switch, fixture or environment variable (D3)."""
+    db = DuckConnection(tmp_path / "on.duckdb")
+    try:
+        db.execute("CREATE TABLE t (x INTEGER)")
+        db.execute("INSERT INTO t VALUES (1)")
         with pytest.raises(AppendOnlyViolation):
-            duck.execute("UPDATE t SET v = 'z'")
-        with guard_enabled():  # re-entrant
-            pass
-        with pytest.raises(AppendOnlyViolation):
-            duck.execute("UPDATE t SET v = 'z'")
-    duck.execute("UPDATE t SET v = 'z' WHERE k = 1")
-    assert _rows(duck)[0][1] == "z"
+            db.execute("UPDATE t SET x = 2")
+        assert db.fetchall("SELECT x FROM t") == [(1,)]
+    finally:
+        db.close()
 
 
-def test_reopen_keeps_the_guard(tmp_path, append_only_guard):
+def test_a_cursor_of_the_connection_is_guarded_too(duck):
+    cur = duck.con.cursor()
+    with pytest.raises(AppendOnlyViolation):
+        cur.execute("DELETE FROM t")
+    assert len(_rows(duck)) == 2
+
+
+def test_reopen_keeps_the_guard(tmp_path):
     db = DuckConnection(tmp_path / "x.duckdb")
     db.execute("CREATE TABLE t (x INTEGER)")
     db.close()
@@ -170,7 +168,7 @@ def test_reopen_keeps_the_guard(tmp_path, append_only_guard):
 # ----------------------------------------------------------------------
 
 
-def test_drop_table_with_rows_refused_empty_allowed(duck, append_only_guard):
+def test_drop_table_with_rows_refused_empty_allowed(duck):
     with pytest.raises(AppendOnlyViolation, match="DROP TABLE"):
         duck.execute("DROP TABLE t")
     with pytest.raises(AppendOnlyViolation, match="DROP TABLE"):
@@ -182,7 +180,7 @@ def test_drop_table_with_rows_refused_empty_allowed(duck, append_only_guard):
     assert not duck.table_exists("empty_t")
 
 
-def test_create_or_replace_table_with_rows_refused(duck, append_only_guard):
+def test_create_or_replace_table_with_rows_refused(duck):
     with pytest.raises(AppendOnlyViolation, match="CREATE OR REPLACE TABLE"):
         duck.execute("CREATE OR REPLACE TABLE t (x INTEGER)")
     duck.execute("CREATE TABLE empty_t (x INTEGER)")
@@ -191,7 +189,7 @@ def test_create_or_replace_table_with_rows_refused(duck, append_only_guard):
     assert len(_rows(duck)) == 2
 
 
-def test_alter_drop_column_with_values_refused_all_null_allowed(duck, append_only_guard):
+def test_alter_drop_column_with_values_refused_all_null_allowed(duck):
     with pytest.raises(AppendOnlyViolation, match="DROP COLUMN"):
         duck.execute("ALTER TABLE t DROP COLUMN v")
     duck.execute("ALTER TABLE t DROP COLUMN updated_at")  # all NULL
@@ -199,7 +197,7 @@ def test_alter_drop_column_with_values_refused_all_null_allowed(duck, append_onl
     assert duck.fetch_table("SELECT * FROM t")[0] == ["k", "v"]
 
 
-def test_ddl_check_inside_a_transaction_does_not_abort_it(duck, append_only_guard):
+def test_ddl_check_inside_a_transaction_does_not_abort_it(duck):
     with duck.transaction("ddl"):
         duck.execute("CREATE TABLE empty_t (x INTEGER)")
         duck.execute("DROP TABLE empty_t")
@@ -208,7 +206,7 @@ def test_ddl_check_inside_a_transaction_does_not_abort_it(duck, append_only_guar
     assert len(_rows(duck)) == 3
 
 
-def test_read_only_connection_skips_ddl_queries(tmp_path, append_only_guard):
+def test_read_only_connection_skips_ddl_queries(tmp_path):
     path = tmp_path / "ro.duckdb"
     rw = DuckConnection(path)
     rw.execute("CREATE TABLE t (x INTEGER)")
@@ -226,7 +224,7 @@ def test_read_only_connection_skips_ddl_queries(tmp_path, append_only_guard):
 # ----------------------------------------------------------------------
 
 
-def test_allowance_permits_delete_on_its_tables_only(duck, append_only_guard):
+def test_allowance_permits_delete_on_its_tables_only(duck):
     with duck.allow_data_delete("variant delete", ["MyVar"]):
         duck.execute('DELETE FROM "MyVar" WHERE k = 1')
         duck.execute("DELETE FROM myvar WHERE k = 2")  # identifiers ignore case
@@ -244,14 +242,14 @@ def test_allowance_permits_delete_on_its_tables_only(duck, append_only_guard):
     assert len(_rows(duck)) == 2
 
 
-def test_allowance_ends_at_exit(duck, append_only_guard):
+def test_allowance_ends_at_exit(duck):
     with duck.allow_data_delete("variant delete", "MyVar"):
         pass
     with pytest.raises(AppendOnlyViolation):
         duck.execute('DELETE FROM "MyVar"')
 
 
-def test_allowance_is_per_thread(duck, append_only_guard):
+def test_allowance_is_per_thread(duck):
     errors = []
 
     def other():
@@ -268,7 +266,7 @@ def test_allowance_is_per_thread(duck, append_only_guard):
     assert len(_rows(duck, "MyVar")) == 2
 
 
-def test_allowance_is_per_connection(duck, append_only_guard):
+def test_allowance_is_per_connection(duck):
     other = DuckConnection(":memory:")
     other.execute("CREATE TABLE MyVar (k INTEGER)")
     try:
@@ -293,7 +291,7 @@ def test_allowance_needs_reason_and_tables(duck):
 # ----------------------------------------------------------------------
 
 
-def test_refusal_inside_a_transaction_leaves_the_database_unchanged(duck, append_only_guard):
+def test_refusal_inside_a_transaction_leaves_the_database_unchanged(duck):
     before = _rows(duck)
     with pytest.raises(AppendOnlyViolation):
         with duck.transaction("mixed"):
@@ -303,7 +301,7 @@ def test_refusal_inside_a_transaction_leaves_the_database_unchanged(duck, append
     assert duck._tx_depth == 0
 
 
-def test_refusal_logs_error(duck, append_only_guard, caplog):
+def test_refusal_logs_error(duck, caplog):
     with caplog.at_level(logging.DEBUG, logger="sciduck"):
         with pytest.raises(AppendOnlyViolation):
             duck.execute("UPDATE t SET v = 'z'")
@@ -314,7 +312,7 @@ def test_refusal_logs_error(duck, append_only_guard, caplog):
     assert "UPDATE" in msg and "thread=" in msg and "tx_owner=" in msg
 
 
-def test_allowed_delete_logs_info(duck, append_only_guard, caplog):
+def test_allowed_delete_logs_info(duck, caplog):
     with caplog.at_level(logging.INFO, logger="sciduck"):
         with duck.allow_data_delete("variant delete", ["MyVar"]):
             duck.execute('DELETE FROM "MyVar" WHERE k = 1')
@@ -345,33 +343,3 @@ def test_prefilter_cost_is_small():
     print(f"check_append_only pre-filter miss: {per_call_us:.2f} us/statement")
     assert per_call_us < 50
 
-
-# ----------------------------------------------------------------------
-# The env var switch (run existing files under the guard, unedited)
-# ----------------------------------------------------------------------
-
-
-def test_env_var_runs_unedited_tests_under_the_guard(tmp_path):
-    (tmp_path / "conftest.py").write_text(
-        "from sciduckdb.testing import append_only_guard, append_only_guard_from_env  # noqa\n"
-    )
-    (tmp_path / "test_inner.py").write_text(textwrap.dedent("""
-        from sciduckdb import DuckConnection
-
-        def test_update():
-            d = DuckConnection(":memory:")
-            d.execute("CREATE TABLE t (x INTEGER)")
-            d.execute("UPDATE t SET x = 1")
-    """))
-    src = str(Path(__file__).resolve().parent.parent / "src")
-    base_env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
-
-    # One run only (a pytest subprocess is slow to start); the env-unset path
-    # is test_guard_is_off_without_the_fixture, in this process.
-    env = {**base_env, "SCISTACK_APPEND_ONLY_GUARD": "1"}
-    on = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=180,
-    )
-    assert on.returncode == 1, on.stdout + on.stderr
-    assert "AppendOnlyViolation" in on.stdout

@@ -225,6 +225,12 @@ SUPPORTED_MODULES: tuple[str, ...] = (
     "scidb.model.variable",
     "scidb.model.variant",
     "scidb.store.variant_pins",
+    # record_exclusion owns "is this record excluded?" since the exclusion
+    # became an append-only log (WP A5); the GUI's variable list filters with
+    # its not_excluded_sql. run_lifecycle owns a run's started/ended/crashed
+    # state (WP C2); the GUI's run watcher and side panel read it.
+    "scidb.store.record_exclusion",
+    "scidb.provenance.run_lifecycle",
     # Sidebar delete with undo (#26): variant_delete owns what a delete
     # removes, trash owns putting it back; the GUI's delete service and
     # history store call both.

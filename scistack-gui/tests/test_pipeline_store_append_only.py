@@ -9,9 +9,8 @@ Every converted operation has the regression pair (plan §3.3):
   deleted: the log before the operation is an unchanged prefix of the log
   after it.
 
-Every test runs under the append-only guard (the ``db`` fixture switches it
-on once the project is open), so any UPDATE, DELETE or upsert reaching
-DuckDB fails the test.
+The append-only guard is always on (WP A11), so any UPDATE, DELETE or
+upsert reaching DuckDB fails the test.
 """
 
 import json
@@ -25,14 +24,10 @@ from scistack_gui.stores import pipeline_store as ps
 
 
 @pytest.fixture
-def db(tmp_path, request):
-    """A fresh project with the GUI tables, opened BEFORE the guard goes on
-    (opening a project is other packages' write path), then guarded for the
-    whole test (minus WP A4's tables until A4 merges: graduation, rebase and
-    clearing a pipeline also write the intent store)."""
+def db(tmp_path):
+    """A fresh project with the GUI tables."""
     db = configure_database(tmp_path / "a3.duckdb", ["subject"])
     ps._ensure_tables(db)
-    request.getfixturevalue("append_only_guard")
     return db
 
 

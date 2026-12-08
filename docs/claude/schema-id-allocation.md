@@ -112,8 +112,8 @@ lone `get_or_create_schema_id` of a new location in autocommit: ~8 ms before,
 
 `scidb/tests/test_sciduck.py`: `TestSchemaIdAllocation`,
 `TestOldProjectFilesRefused`, `TestGroupsAppendOnly` (`_variable_groups` is an
-append-only log since B1). All tests in the file run under the
-`append_only_guard` fixture.
+append-only log since B1). The append-only guard is always on (WP A11), so
+every test in the file runs under it.
 `scidb/tests/test_commit_log.py::test_append_log_writes_and_new_locations_are_logged`:
 a new location and an append-log write each log one commit (B1 found
 `_fetchall_with_frame` writes were not logged).

@@ -17,7 +17,6 @@ import pytest
 
 from sciduckdb import DuckConnection, commit_revisions, set_writer_kind, writer_kind
 from scidb import configure_database
-from sciduckdb.append_only import guard_enabled
 
 
 @pytest.fixture
@@ -29,11 +28,7 @@ def db(tmp_path):
     configure_database(path, ["subject"]).close()
     database = configure_database(path, ["subject"])
     database._duck.execute("CREATE TABLE IF NOT EXISTS scratch (x INTEGER PRIMARY KEY)")
-    # The commit-log insert is append-only: every test on this database runs
-    # under the A2 guard. Set-up stays outside it (configure_database still
-    # has unconverted writes until A5).
-    with guard_enabled():
-        yield database
+    yield database
     database.close()
 
 

@@ -455,14 +455,11 @@ def test_the_column_changes_pass_the_append_only_guard(path, indexed_schema):
     column, DROP / CREATE INDEX, the views) passes the guard, on a dataset
     with history and an indexed keyed table, the key-order and tree writes
     (log form since WP A5) included."""
-    from sciduckdb.append_only import guard_enabled
-
     db = _open(path, ["subject", "visit"])
     LinScore.save(1.0, subject="S1")
     _leftover_location(db, subject="S2")
     _run_outcome(db, subject="S2")
-    with guard_enabled():
-        change_schema_keys(db, ["subject", "session", "trial"], renames={"visit": "session"})
+    change_schema_keys(db, ["subject", "session", "trial"], renames={"visit": "session"})
     db = _open(path, ["subject", "session", "trial"])
     assert db._duck.fetchall("SELECT subject FROM _run_outcome") == [("S2",)]
     db.close()

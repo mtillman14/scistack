@@ -28,7 +28,7 @@ from scidb.store.clear_data import clear_data
 from scidb.store.deleted_records import deleted_on_batch, last_clear, with_data
 from scidb.store.trash import TrashConflict
 from scidb.store.variant_delete import delete_plan, delete_variant, restore_deleted
-from sciduckdb.append_only import AppendOnlyViolation, guard_enabled
+from sciduckdb.append_only import AppendOnlyViolation
 
 SCHEMA = ["subject", "trial"]
 SUBJECTS = ["01", "02"]
@@ -67,11 +67,7 @@ def db(tmp_path):
     _scifor.set_schema([])
     database = configure_database(tmp_path / "kl.duckdb", SCHEMA)
     _seed(database)
-    # The guard (the `append_only_guard` fixture's switch) goes on after the
-    # setup: `configure_database` still rewrites `_schema_key_order` with a
-    # DELETE until WP A5 converts it. Everything a test does runs under it.
-    with guard_enabled():
-        yield database
+    yield database
     database.close()
     _scifor.set_schema([])
 
@@ -231,8 +227,7 @@ class TestClear:
     def _rerun(self, db):
         _seed(db)
         before = {r for (r,) in db._duck.fetchall("SELECT record_id FROM _record_save")}
-        with guard_enabled():
-            clear_data(db, "start over")
+        clear_data(db, "start over")
         assert _node_state(db)["state"] == "red"
         _seed(db)
         after = {r for (r,) in db._duck.fetchall("SELECT record_id FROM _record_save")}

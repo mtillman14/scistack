@@ -2,9 +2,9 @@
 
 Modules: `codec` (values <-> DuckDB columns), `connection` (`DuckConnection`),
 `commit_log` (one row per committed write: who changed the file),
-`datetimes`, `append_only` (the append-only guard; `testing` holds its
-pytest fixture), `append_log` (the shape and writers of append-only log tables;
-call it as `append_log.append(...)` / `append_log.remove(...)`). The tables of a
+`datetimes`, `append_only` (the append-only guard, always on), `append_log`
+(the shape and writers of append-only log tables; call it as
+`append_log.append(...)` / `append_log.remove(...)`). The tables of a
 project database, `_schema` included, are scidb's (`scidb.store.tables`,
 `scidb.store.sciduck.SciDuck`). This file is the facade; import from
 `sciduckdb`, not from the modules.

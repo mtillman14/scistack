@@ -31,20 +31,16 @@ import scifor as _scifor
 from scidb import BaseVariable, PathInput, configure_database, for_each
 from scidb.provenance import query as pq
 from scidb.store.record_store import record_variable_dtype
-from sciduckdb.append_only import guard_enabled
 
 SUBJECTS = ["01", "02"]
 
 
 @pytest.fixture
 def db(tmp_path):
-    """A database whose every statement after the open runs under the
-    append-only guard. The open itself is not guarded: it still runs
-    writes other work packages convert (A5's key-order seed)."""
+    """A fresh database (the append-only guard is always on, WP A11)."""
     _scifor.set_schema([])
     db = configure_database(tmp_path / "a6.duckdb", ["subject"])
-    with guard_enabled():
-        yield db
+    yield db
     _scifor.set_schema([])
     db.close()
 

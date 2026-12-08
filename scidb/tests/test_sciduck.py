@@ -13,9 +13,6 @@ import pytest
 
 from scidb.store.sciduck import SciDuck
 
-# Every test here runs under the append-only guard (plan D1, WP A2).
-pytestmark = pytest.mark.usefixtures("append_only_guard")
-
 
 @pytest.fixture
 def duck():

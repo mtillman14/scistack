@@ -28,9 +28,6 @@ from scistack_gui.app import create_app
 
 from scidb import BaseVariable, configure_database, for_each
 
-# The append-only guard fixtures (sciduckdb/testing.py says how to use them).
-from sciduckdb.testing import append_only_guard, append_only_guard_from_env  # noqa: F401
-
 # ---------------------------------------------------------------------------
 # Test variable classes — defined at module level so they are always present
 # in BaseVariable._all_subclasses when the test client is created.
