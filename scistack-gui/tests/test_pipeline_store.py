@@ -14,6 +14,18 @@ import pytest
 from scistack_gui.stores import pipeline_store
 
 
+@pytest.fixture(autouse=True)
+def _append_only_guard_after_setup(request):
+    """Every test body here runs under the append-only guard (plan WP A3).
+    It goes on after the database fixture: building ``populated_db`` runs
+    scidb's own save path, which other work packages convert."""
+    if "populated_db" in request.fixturenames:
+        request.getfixturevalue("populated_db")
+    # Minus WP A4's tables until A4 merges (conftest._A4_TABLES).
+    request.getfixturevalue("append_only_guard_except_a4")
+    yield
+
+
 class TestHiddenCombos:
     def test_hide_combo_lands_in_hidden_node_ids(self, populated_db):
         db = populated_db

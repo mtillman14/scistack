@@ -300,20 +300,16 @@ def write(db, plan: AdoptionPlan, combos: list[dict]) -> "str | None":
         return None
     t0 = time.perf_counter()
     with library_lock.library_writes():
-        duck = db._duck
-        for node_id, node_type, label, scope in plan.nodes:
-            duck.execute(
-                "INSERT INTO _pipeline_nodes (node_id, node_type, label, pipeline_id) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT (node_id) DO NOTHING",
-                [node_id, node_type, label, scope],
-            )
+        from scistack_gui.stores import pipeline_store as ps
+
+        # _pipeline_nodes is append-only (plan-duckdb-owned-state A3): its one
+        # writer is pipeline_store.
+        ps.add_nodes_if_absent(db, list(plan.nodes))
         for edge in plan.edges:
             intent_store.write_manual_edge(db, edge)
         # What the recorded runs of each adopted step agree on (selectors, run
         # options) becomes the node's own settings, never overriding one the
         # user already made. Written with the node, so once.
-        from scistack_gui.stores import pipeline_store as ps
-
         fn_labels = {nid: label for nid, t, label, _s in plan.nodes if t == "functionNode"}
         for node_id, recorded in recorded_node_settings(db, fn_labels).items():
             existing = ps.get_node_config(db, node_id) or {}

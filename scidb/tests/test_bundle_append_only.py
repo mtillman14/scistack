@@ -275,3 +275,26 @@ def test_the_cleared_marker_travels_with_the_history(project, tmp_path):  # noqa
         assert lo <= marker.seq <= hi
     finally:
         target.close()
+
+
+def test_a_view_over_a_log_travels_only_with_its_log():
+    """A section that lists every view (the data section) but not a log's
+    table must not carry that log's view: loading it would name a missing
+    ``__log`` table (seen when the GUI pipeline tables became logs, WP A3)."""
+    a = DuckConnection(":memory:")
+    append_log.ensure_log(a, POS)
+    append_log.append(a, POS, [{"pipeline_id": "p", "node_id": "1", "x": 1.0}])
+    a.execute("CREATE TABLE t_plain (k VARCHAR)")
+    a.execute("CREATE VIEW v_plain AS SELECT * FROM t_plain")
+    files = table_copy.dump(a, ["t_plain"], ["_t_positions", "v_plain"])
+    a.close()
+
+    spec = json.loads(files[table_copy.TABLES_FILE])
+    assert list(spec["views"]) == ["v_plain"]
+    b = DuckConnection(":memory:")
+    try:
+        with guard_enabled():
+            table_copy.load(b, files)
+        assert b.fetchall("SELECT count(*) FROM v_plain") == [(0,)]
+    finally:
+        b.close()

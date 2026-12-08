@@ -20,6 +20,13 @@ Tables created in the user's .duckdb file:
 These tables are created lazily on first access so they are always present
 regardless of whether init_db() or configure_database() was used to open the DB.
 
+Append-only (plan-duckdb-owned-state D1, WP A3): every table above except
+the two PathInput history tables is a log ``<name>__log`` read through a
+view ``<name>`` of its current rows. Nothing here UPDATEs or DELETEs: a
+change appends a row (``_append``), a removal appends a tombstone
+(``_remove``), and a rekey is both in one transaction. See
+``sciduckdb.append_log`` and docs/claude/duckdb-owned-state.md.
+
 Nested pipelines (GUI stage, plan-gui-nested-pipelines.md)
 ----------------------------------------------------------
 Every node belongs to exactly one pipeline SCOPE (``pipeline_id``); the
@@ -61,6 +68,8 @@ import json
 import logging
 import uuid
 
+from sciduckdb import append_log
+
 from scidb.store import tables
 from scidb.store.tables import TableDecl
 
@@ -85,6 +94,8 @@ def transaction(db, label: str):
 
 #: Every table `_ensure_tables` creates here, for undo (`scistack_gui.stores.history`).
 #: A new table must be added, or `test_every_gui_table_is_tracked` fails.
+#: These are the LOGICAL names: an append-only table is listed by its view
+#: (``_pipeline_nodes``), never by its ``__log`` table.
 UNDOABLE_TABLES: tuple[str, ...] = (
     "_pipeline_nodes",
     "_node_config",
@@ -141,64 +152,61 @@ GUARDED_WRITES: tuple[str, ...] = (
 
 # The tables this module owns, declared through scidb (scidb.store.tables owns
 # every table of a project database; this module creates them on first use).
-tables.declare(
-    TableDecl(
+#
+# The document tables are APPEND-ONLY (.claude/plan-duckdb-owned-state.md D1,
+# WP A3): each is a log ``<name>__log`` plus a view ``<name>`` of the current
+# rows, declared with ``TableDecl.log_table`` -- the one owner of its key
+# columns (what was the primary key). Readers query ``<name>`` as before;
+# every write goes through ``_append`` / ``_remove`` below
+# (``sciduckdb.append_log``), never UPDATE, DELETE or an upsert. A value
+# column that must not be NULL carries a DEFAULT, because a tombstone row
+# writes only the key columns.
+NODES = tables.declare(
+    TableDecl.log_table(
         "_pipeline_nodes",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_nodes (
-                node_id     VARCHAR PRIMARY KEY,
-                node_type   VARCHAR NOT NULL,
-                label       VARCHAR NOT NULL,
-                pipeline_id VARCHAR NOT NULL DEFAULT 'main'
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "node_id": "VARCHAR NOT NULL",
+            "node_type": "VARCHAR NOT NULL DEFAULT ''",
+            "label": "VARCHAR NOT NULL DEFAULT ''",
+            "pipeline_id": "VARCHAR NOT NULL DEFAULT 'main'",
+        },
+        keys=("node_id",),
     )
 )
-tables.declare(
-    TableDecl(
+NODE_CONFIG = tables.declare(
+    TableDecl.log_table(
         "_node_config",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _node_config (
-                node_id VARCHAR PRIMARY KEY,
-                config  VARCHAR NOT NULL DEFAULT '{}'
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "node_id": "VARCHAR NOT NULL",
+            "config": "VARCHAR NOT NULL DEFAULT '{}'",
+        },
+        keys=("node_id",),
     )
 )
-tables.declare(
-    TableDecl(
+BUILTIN_FUNCTIONS = tables.declare(
+    TableDecl.log_table(
         "_pipeline_builtin_functions",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_builtin_functions (
-                name     VARCHAR PRIMARY KEY,
-                language VARCHAR NOT NULL
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "name": "VARCHAR NOT NULL",
+            "language": "VARCHAR NOT NULL DEFAULT ''",
+        },
+        keys=("name",),
     )
 )
-tables.declare(
-    TableDecl(
+VALUE_GROUPS = tables.declare(
+    TableDecl.log_table(
         "_pipeline_parameter_value_groups",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_parameter_value_groups (
-                param_name    VARCHAR PRIMARY KEY,
-                kind          VARCHAR NOT NULL,
-                spec          VARCHAR NOT NULL DEFAULT '{}',
-                member_values VARCHAR NOT NULL DEFAULT '[]'
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "param_name": "VARCHAR NOT NULL",
+            "kind": "VARCHAR NOT NULL DEFAULT ''",
+            "spec": "VARCHAR NOT NULL DEFAULT '{}'",
+            "member_values": "VARCHAR NOT NULL DEFAULT '[]'",
+        },
+        keys=("param_name",),
     )
 )
 tables.declare(
@@ -232,71 +240,142 @@ tables.declare(
         owner="scistack_gui",
     )
 )
-tables.declare(
-    TableDecl(
+PIPELINES = tables.declare(
+    TableDecl.log_table(
         "_pipelines",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipelines (
-                pipeline_id VARCHAR PRIMARY KEY,
-                name        VARCHAR NOT NULL,
-                hidden      BOOLEAN DEFAULT FALSE
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "pipeline_id": "VARCHAR NOT NULL",
+            "name": "VARCHAR NOT NULL DEFAULT ''",
+            "hidden": "BOOLEAN NOT NULL DEFAULT FALSE",
+        },
+        keys=("pipeline_id",),
     )
 )
-tables.declare(
-    TableDecl(
+USES = tables.declare(
+    TableDecl.log_table(
         "_pipeline_uses",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _pipeline_uses (
-                use_id             VARCHAR PRIMARY KEY,
-                parent_pipeline_id VARCHAR NOT NULL,
-                child_pipeline_id  VARCHAR NOT NULL,
-                binding_json       VARCHAR DEFAULT '{}'
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "use_id": "VARCHAR NOT NULL",
+            "parent_pipeline_id": "VARCHAR NOT NULL DEFAULT ''",
+            "child_pipeline_id": "VARCHAR NOT NULL DEFAULT ''",
+            "binding_json": "VARCHAR DEFAULT '{}'",
+        },
+        keys=("use_id",),
     )
 )
-tables.declare(
-    TableDecl(
+HYPOTHESES = tables.declare(
+    TableDecl.log_table(
         "_hypotheses",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _hypotheses (
-                pipeline_id          VARCHAR PRIMARY KEY,
-                research_question    VARCHAR DEFAULT '',
-                hypothesis_statement VARCHAR DEFAULT '',
-                evidence_for         VARCHAR DEFAULT '[]',
-                evidence_against     VARCHAR DEFAULT '[]'
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "pipeline_id": "VARCHAR NOT NULL",
+            "research_question": "VARCHAR DEFAULT ''",
+            "hypothesis_statement": "VARCHAR DEFAULT ''",
+            "evidence_for": "VARCHAR DEFAULT '[]'",
+            "evidence_against": "VARCHAR DEFAULT '[]'",
+        },
+        keys=("pipeline_id",),
     )
 )
-tables.declare(
-    TableDecl(
+LIBRARY_PIPELINES = tables.declare(
+    TableDecl.log_table(
         "_library_pipelines",
-        (
-            """
-            CREATE TABLE IF NOT EXISTS _library_pipelines (
-                pipeline_id     VARCHAR PRIMARY KEY,
-                library         VARCHAR NOT NULL,
-                pipeline_name   VARCHAR NOT NULL,
-                doc_pipeline_id VARCHAR NOT NULL,
-                definition_hash VARCHAR NOT NULL
-            )
-            """,
-        ),
         owner="scistack_gui",
+        columns={
+            "pipeline_id": "VARCHAR NOT NULL",
+            "library": "VARCHAR NOT NULL DEFAULT ''",
+            "pipeline_name": "VARCHAR NOT NULL DEFAULT ''",
+            "doc_pipeline_id": "VARCHAR NOT NULL DEFAULT ''",
+            "definition_hash": "VARCHAR NOT NULL DEFAULT ''",
+        },
+        keys=("pipeline_id",),
     )
 )
+
+
+def _append(db, decl: TableDecl, rows: "list[dict]", op: str) -> int:
+    """Append *rows* (each a full row of *decl*) to its log; a row equal to
+    its key's current row is skipped. The one writer of this module's
+    append-only tables. Returns rows appended."""
+    if not rows:
+        return 0
+    assert decl.log is not None
+    n = append_log.append(_duck(db), decl.log, rows)
+    logger.debug(
+        "[pipeline_store] %s: append %s rows=%d appended=%d skipped_unchanged=%d "
+        "change_id=%s",
+        op, decl.name, len(rows), n, len(rows) - n, _duck(db).current_change(),
+    )
+    return n
+
+
+def _remove(db, decl: TableDecl, keys: "list[dict]", op: str) -> int:
+    """Tombstone *keys* (dicts of *decl*'s key columns) in its log; an absent
+    key is skipped. The rows' history stays. Returns tombstones appended."""
+    if not keys:
+        return 0
+    assert decl.log is not None
+    n = append_log.remove(_duck(db), decl.log, keys)
+    logger.debug(
+        "[pipeline_store] %s: remove %s keys=%d tombstoned=%d change_id=%s",
+        op, decl.name, len(keys), n, _duck(db).current_change(),
+    )
+    return n
+
+
+def _current(db, decl: TableDecl, where: str = "", params: "list | None" = None) -> "list[dict]":
+    """The current rows of *decl* (its view) matching *where*, as full-row
+    dicts -- what a read-modify-append starts from."""
+    assert decl.log is not None
+    cols = decl.log.column_names
+    sql = f'SELECT {", ".join(cols)} FROM "{decl.name}"'
+    if where:
+        sql += f" WHERE {where}"
+    return [dict(zip(cols, r)) for r in _duck(db).fetchall(sql, params or [])]
+
+
+def _add_if_absent(db, decl: TableDecl, rows: "list[dict]", op: str) -> int:
+    """Append each row whose key has no current row (what ``INSERT ... ON
+    CONFLICT DO NOTHING`` did): an existing row is left as it is."""
+    if not rows:
+        return 0
+    assert decl.log is not None
+    keys = decl.log.keys
+    where = " OR ".join(
+        "(" + " AND ".join(f"{k} = ?" for k in keys) + ")" for _ in rows
+    )
+    params = [r[k] for r in rows for k in keys]
+    present = {tuple(r[k] for k in keys) for r in _current(db, decl, where, params)}
+    return _append(
+        db, decl, [r for r in rows if tuple(r[k] for k in keys) not in present], op
+    )
+
+
+def _set_columns(
+    db, decl: TableDecl, where: str, params: list, values: dict, op: str
+) -> int:
+    """What ``UPDATE <decl> SET values WHERE where`` did: append each matching
+    current row with *values* in place. No match, no write. Returns rows
+    appended (an unchanged row is skipped)."""
+    rows = _current(db, decl, where, params)
+    return _append(db, decl, [{**r, **values} for r in rows], op)
+
+
+def _pipeline_row(pipeline_id: str, name: str, hidden: bool = False) -> dict:
+    return {"pipeline_id": pipeline_id, "name": name, "hidden": bool(hidden)}
+
+
+def _hypothesis_row(pipeline_id: str) -> dict:
+    """A freshly tagged hypothesis: every field at its empty value."""
+    return {
+        "pipeline_id": pipeline_id,
+        "research_question": "",
+        "hypothesis_statement": "",
+        "evidence_for": "[]",
+        "evidence_against": "[]",
+    }
 
 
 def _seed_root(db) -> None:
@@ -304,19 +383,20 @@ def _seed_root(db) -> None:
     hypothesis, tagged the same as any other. Skipped for a database opened
     to receive a bundle import (``db.starter_rows`` False, owned by
     ``scidb.configure_database``; plan D13): the bundle carries its own
-    root pipeline, and ``table_copy.load`` refuses a table holding rows."""
+    root pipeline, and ``table_copy.load`` refuses a table holding rows.
+    One read for both; a write only on first use (append-only, WP A3)."""
     if not getattr(db, "starter_rows", True):
         logger.debug("[pipeline_store] root seed skipped: database opened for an import")
         return
-    _duck(db).execute(
-        "INSERT INTO _pipelines (pipeline_id, name) VALUES (?, ?) "
-        "ON CONFLICT DO NOTHING",
+    seeded = _duck(db).fetchone(
+        "SELECT (SELECT count(*) FROM _pipelines WHERE pipeline_id = ?), "
+        "(SELECT count(*) FROM _hypotheses WHERE pipeline_id = ?)",
         [ROOT_SCOPE, ROOT_SCOPE],
     )
-    _duck(db).execute(
-        "INSERT INTO _hypotheses (pipeline_id) VALUES (?) ON CONFLICT DO NOTHING",
-        [ROOT_SCOPE],
-    )
+    if not seeded[0]:
+        _append(db, PIPELINES, [_pipeline_row(ROOT_SCOPE, ROOT_SCOPE)], "seed root")
+    if not seeded[1]:
+        _append(db, HYPOTHESES, [_hypothesis_row(ROOT_SCOPE)], "seed root")
 
 
 def _ensure_tables(db) -> None:
@@ -526,10 +606,9 @@ def write_builtin_function(db, name: str, language: str) -> None:
         language,
     )
     _ensure_tables(db)
-    _duck(db).execute(
-        "INSERT INTO _pipeline_builtin_functions (name, language) VALUES (?, ?) "
-        "ON CONFLICT (name) DO UPDATE SET language = excluded.language",
-        [name, language],
+    _append(
+        db, BUILTIN_FUNCTIONS, [{"name": name, "language": language}],
+        "write_builtin_function",
     )
 
 
@@ -589,13 +668,23 @@ def update_node_config(db, node_id: str, config: dict) -> None:
     from scistack_gui.stores import intent_store
 
     config = intent_store.split_node_config(db, node_id, dict(config))
+    _append_config_row(db, node_id, config)
 
-    _duck(db).execute(
-        """
-        INSERT INTO _node_config (node_id, config) VALUES (?, ?)
-        ON CONFLICT (node_id) DO UPDATE SET config = excluded.config
-        """,
-        [node_id, json.dumps(config)],
+
+def write_config_blob(db, node_id: str, blob: dict) -> None:
+    """Store *blob* as *node_id*'s ``_node_config`` row, as it is: no lock
+    check and no intent split. The one writer of ``_node_config`` rows
+    (``update_node_config`` and ``step_names.set_step_name`` call it)."""
+    _ensure_tables(db)
+    _append_config_row(db, node_id, blob)
+
+
+def _append_config_row(db, node_id: str, blob: dict) -> None:
+    """The ``_node_config`` append itself; the caller has ensured the tables
+    (``_ensure_tables`` costs ~15 ms, so a save runs it once, not twice)."""
+    _append(
+        db, NODE_CONFIG, [{"node_id": node_id, "config": json.dumps(blob)}],
+        "write_config_blob",
     )
 
 
@@ -712,8 +801,8 @@ def delete_node(db, node_id: str) -> None:
     from scistack_gui.stores import library_lock
 
     library_lock.check_node(db, node_id, "removing a node")
-    _duck(db).execute("DELETE FROM _pipeline_nodes WHERE node_id = ?", [node_id])
-    logger.info("[pipeline_store] Node deleted from _pipeline_nodes table")
+    _remove(db, NODES, [{"node_id": node_id}], "delete_node")
+    logger.info("[pipeline_store] Node removed from _pipeline_nodes (tombstoned)")
 
 
 def manual_node_row(db, node_id: str) -> "tuple[str, str] | None":
@@ -746,9 +835,9 @@ def move_pipeline_use_parent(db, use_id: str, new_parent_pipeline_id: str) -> No
 
     library_lock.check_scope(db, _use_parent(db, use_id), "moving a submodule out")
     library_lock.check_scope(db, new_parent_pipeline_id, "moving a submodule in")
-    _duck(db).execute(
-        "UPDATE _pipeline_uses SET parent_pipeline_id = ? WHERE use_id = ?",
-        [new_parent_pipeline_id, use_id],
+    _set_columns(
+        db, USES, "use_id = ?", [use_id],
+        {"parent_pipeline_id": new_parent_pipeline_id}, "move_pipeline_use_parent",
     )
 
 
@@ -763,9 +852,9 @@ def move_node_scope(db, node_id: str, new_pipeline_id: str) -> None:
 
     library_lock.check_node(db, node_id, "moving a node out")
     library_lock.check_scope(db, new_pipeline_id, "moving a node in")
-    _duck(db).execute(
-        "UPDATE _pipeline_nodes SET pipeline_id = ? WHERE node_id = ?",
-        [new_pipeline_id, node_id],
+    _set_columns(
+        db, NODES, "node_id = ?", [node_id], {"pipeline_id": new_pipeline_id},
+        "move_node_scope",
     )
 
 
@@ -842,8 +931,7 @@ def migrate_node_config(db, old_id: str, new_id: str) -> dict:
     target = get_node_config(db, new_id)
     replaced = {k: target[k] for k in merged if k in target and target[k] != merged[k]}
     update_node_config(db, new_id, {**target, **merged})
-    for nid in source_rows:
-        _duck(db).execute("DELETE FROM _node_config WHERE node_id = ?", [nid])
+    _remove(db, NODE_CONFIG, [{"node_id": nid} for nid in source_rows], "migrate_node_config")
 
     logger.info(
         "[pipeline_store] graduation: config keys %s moved from %s to %s",
@@ -910,7 +998,7 @@ def graduate_manual_node(db, old_id: str, new_id: str) -> None:
             canonical,
             "canonical row created" if created else "canonical row already stored",
         )
-    _duck(db).execute("DELETE FROM _pipeline_nodes WHERE node_id = ?", [old_id])
+    _remove(db, NODES, [{"node_id": old_id}], "graduate_manual_node")
     rename_edge_endpoints(db, old_id, new_id)
 
 
@@ -945,31 +1033,32 @@ def rebase_node(db, old_bare: str, new_bare: str, new_label: "str | None" = None
     def _rebased(nid: str) -> "str | None":
         return intent_store._rebase(nid, old_bare, new_bare)
 
-    # Insert-then-delete rather than UPDATE: node_id is the PRIMARY KEY, and
-    # DuckDB's handling of key updates has varied between versions.
-    for nid, node_type, label, pipeline_id in _duck(db).fetchall(
-        "SELECT node_id, node_type, label, pipeline_id FROM _pipeline_nodes"
-    ):
-        new_id = _rebased(nid)
-        if new_id is None:
-            continue
-        _duck(db).execute("DELETE FROM _pipeline_nodes WHERE node_id = ?", [nid])
-        _duck(db).execute(
-            "INSERT INTO _pipeline_nodes (node_id, node_type, label, pipeline_id) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-            [new_id, node_type, new_label or label, pipeline_id],
-        )
-        counts["nodes"] += 1
-    for nid, config in _duck(db).fetchall("SELECT node_id, config FROM _node_config"):
-        new_id = _rebased(nid)
-        if new_id is None:
-            continue
-        _duck(db).execute("DELETE FROM _node_config WHERE node_id = ?", [nid])
-        _duck(db).execute(
-            "INSERT INTO _node_config (node_id, config) VALUES (?, ?) ON CONFLICT DO NOTHING",
-            [new_id, config],
-        )
-        counts["configs"] += 1
+    # A rekey is remove(old key) + append(new key), in one transaction. A new
+    # id that already has a row keeps it (the old ON CONFLICT DO NOTHING).
+    def _rekey(decl: TableDecl, relabel: bool) -> int:
+        current = {r["node_id"]: r for r in _current(db, decl)}
+        final = dict(current)
+        moved = 0
+        for nid, row in current.items():
+            new_id = _rebased(nid)
+            if new_id is None:
+                continue
+            final.pop(nid, None)
+            if new_id not in final:
+                new_row = {**row, "node_id": new_id}
+                if relabel and new_label:
+                    new_row["label"] = new_label
+                final[new_id] = new_row
+            moved += 1
+        with _duck(db).transaction(f"rebase {decl.name}"):
+            _remove(db, decl, [{"node_id": k} for k in current if k not in final], "rebase_node")
+            _append(
+                db, decl, [r for k, r in final.items() if current.get(k) != r], "rebase_node"
+            )
+        return moved
+
+    counts["nodes"] = _rekey(NODES, relabel=True)
+    counts["configs"] = _rekey(NODE_CONFIG, relabel=False)
 
     counts["statements"] = intent_store.rekey_subject(db, old_bare, new_bare)
     counts["wiring"] = node_wiring.rekey_node(db, old_bare, new_bare)
@@ -994,15 +1083,8 @@ def relabel_manual_nodes(db, node_type: str, old_label: str, new_label: str) -> 
     :func:`rebase_node` cannot find by id. Their label is what graduation
     matches on (``graph_builder.merge_manual_nodes``)."""
     _ensure_tables(db)
-    rows = _duck(db).fetchall(
-        "SELECT node_id FROM _pipeline_nodes WHERE node_type = ? AND label = ?",
-        [node_type, old_label],
-    )
-    if rows:
-        _duck(db).execute(
-            "UPDATE _pipeline_nodes SET label = ? WHERE node_type = ? AND label = ?",
-            [new_label, node_type, old_label],
-        )
+    rows = _current(db, NODES, "node_type = ? AND label = ?", [node_type, old_label])
+    _append(db, NODES, [{**r, "label": new_label} for r in rows], "relabel_manual_nodes")
     return len(rows)
 
 
@@ -1174,10 +1256,11 @@ def create_pipeline(db, name: str, pipeline_id: "str | None" = None) -> str:
     # label. Reserving names, hidden ones included, meant "main copy" could
     # never be made again after it was deleted. rename_pipeline never checked.
     pipeline_id = pipeline_id or f"pipe_{uuid.uuid4().hex[:12]}"
-    _duck(db).execute(
-        "INSERT INTO _pipelines (pipeline_id, name) VALUES (?, ?)",
-        [pipeline_id, name],
-    )
+    # An id is created once: the old primary key refused a second row, and
+    # an append would silently overwrite the first.
+    if _current(db, PIPELINES, "pipeline_id = ?", [pipeline_id]):
+        raise ValueError(f"pipeline {pipeline_id!r} already exists")
+    _append(db, PIPELINES, [_pipeline_row(pipeline_id, name)], "create_pipeline")
     logger.info("[pipeline_store] create_pipeline: '%s' -> %s", name, pipeline_id)
     return pipeline_id
 
@@ -1192,16 +1275,17 @@ def rename_pipeline(db, pipeline_id: str, name: str) -> None:
     name = str(name).strip()
     if not name:
         raise ValueError("pipeline name must be non-empty")
-    _duck(db).execute(
-        "UPDATE _pipelines SET name = ? WHERE pipeline_id = ?",
-        [name, pipeline_id],
-    )
-    # Pipeline-node labels on parent canvases display the child's name.
-    _duck(db).execute(
-        "UPDATE _pipeline_nodes SET label = ? WHERE node_id IN "
-        "(SELECT use_id FROM _pipeline_uses WHERE child_pipeline_id = ?)",
-        [name, pipeline_id],
-    )
+    with _duck(db).transaction("rename pipeline"):
+        _set_columns(
+            db, PIPELINES, "pipeline_id = ?", [pipeline_id], {"name": name},
+            "rename_pipeline",
+        )
+        # Pipeline-node labels on parent canvases display the child's name.
+        _set_columns(
+            db, NODES,
+            "node_id IN (SELECT use_id FROM _pipeline_uses WHERE child_pipeline_id = ?)",
+            [pipeline_id], {"label": name}, "rename_pipeline",
+        )
 
 
 def _hard_delete_pipeline(db, pipeline_id: str) -> None:
@@ -1223,13 +1307,13 @@ def _hard_delete_pipeline(db, pipeline_id: str) -> None:
 
     for nid in node_ids:
         intent_store.delete_edges_touching(db, nid)
-    _duck(db).execute(
-        "DELETE FROM _pipeline_nodes WHERE pipeline_id = ?", [pipeline_id]
-    )
-    _duck(db).execute(
-        "DELETE FROM _pipeline_uses WHERE parent_pipeline_id = ?", [pipeline_id]
-    )
-    _duck(db).execute("DELETE FROM _pipelines WHERE pipeline_id = ?", [pipeline_id])
+    # Tombstones, not deletes: the rows' history stays (plan D1).
+    op = "_hard_delete_pipeline"
+    with _duck(db).transaction("hard delete pipeline"):
+        _remove(db, NODES, [{"node_id": nid} for nid in node_ids], op)
+        uses = _current(db, USES, "parent_pipeline_id = ?", [pipeline_id])
+        _remove(db, USES, [{"use_id": u["use_id"]} for u in uses], op)
+        _remove(db, PIPELINES, [{"pipeline_id": pipeline_id}], op)
     logger.info(
         "[pipeline_store] _hard_delete_pipeline: %s (%d node(s) removed)",
         pipeline_id,
@@ -1265,16 +1349,17 @@ def hide_pipeline(db, pipeline_id: str) -> None:
     )[0][0]
     if visible_count <= 1:
         raise ValueError("cannot hide the last remaining pipeline")
-    _duck(db).execute(
-        "UPDATE _pipelines SET hidden = TRUE WHERE pipeline_id = ?", [pipeline_id]
+    _set_columns(
+        db, PIPELINES, "pipeline_id = ?", [pipeline_id], {"hidden": True}, "hide_pipeline"
     )
     logger.info("[pipeline_store] hide_pipeline: %s", pipeline_id)
 
 
 def unhide_pipeline(db, pipeline_id: str) -> None:
     _ensure_tables(db)
-    _duck(db).execute(
-        "UPDATE _pipelines SET hidden = FALSE WHERE pipeline_id = ?", [pipeline_id]
+    _set_columns(
+        db, PIPELINES, "pipeline_id = ?", [pipeline_id], {"hidden": False},
+        "unhide_pipeline",
     )
     logger.info("[pipeline_store] unhide_pipeline: %s", pipeline_id)
 
@@ -1349,11 +1434,18 @@ def add_pipeline_use(
             f"('{child_pipeline_id}' already reaches '{parent_pipeline_id}')"
         )
     use_id = use_id or f"use_{uuid.uuid4().hex[:12]}"
-    _duck(db).execute(
-        "INSERT INTO _pipeline_uses "
-        "(use_id, parent_pipeline_id, child_pipeline_id, binding_json) "
-        "VALUES (?, ?, ?, ?)",
-        [use_id, parent_pipeline_id, child_pipeline_id, json.dumps(binding or {})],
+    # A use id is placed once (the old primary key refused a second row).
+    if _current(db, USES, "use_id = ?", [use_id]):
+        raise ValueError(f"pipeline use {use_id!r} already exists")
+    _append(
+        db, USES,
+        [{
+            "use_id": use_id,
+            "parent_pipeline_id": parent_pipeline_id,
+            "child_pipeline_id": child_pipeline_id,
+            "binding_json": json.dumps(binding or {}),
+        }],
+        "add_pipeline_use",
     )
     child_name = next(
         p["name"] for p in list_pipelines(db) if p["pipeline_id"] == child_pipeline_id
@@ -1376,8 +1468,8 @@ def remove_pipeline_use(db, use_id: str) -> None:
     from scistack_gui.stores import library_lock
 
     library_lock.check_scope(db, _use_parent(db, use_id), "removing a submodule")
-    _duck(db).execute("DELETE FROM _pipeline_uses WHERE use_id = ?", [use_id])
-    _duck(db).execute("DELETE FROM _pipeline_nodes WHERE node_id = ?", [use_id])
+    _remove(db, USES, [{"use_id": use_id}], "remove_pipeline_use")
+    _remove(db, NODES, [{"node_id": use_id}], "remove_pipeline_use")
     from scistack_gui.stores import intent_store
 
     intent_store.delete_edges_touching(db, use_id)
@@ -1431,9 +1523,9 @@ def set_use_child(db, use_id: str, child_pipeline_id: str, child_name: str) -> N
 
     parent = _use_parent(db, use_id)
     library_lock.check_scope(db, parent, "changing a submodule")
-    _duck(db).execute(
-        "UPDATE _pipeline_uses SET child_pipeline_id = ? WHERE use_id = ?",
-        [child_pipeline_id, use_id],
+    _set_columns(
+        db, USES, "use_id = ?", [use_id], {"child_pipeline_id": child_pipeline_id},
+        "set_use_child",
     )
     _upsert_node(db, use_id, "pipelineNode", child_name, parent)
     logger.info("[pipeline_store] set_use_child: %s -> %s", use_id, child_pipeline_id)
@@ -1453,9 +1545,9 @@ def update_use_binding(db, use_id: str, binding: dict) -> None:
     # The binding of a placement ON the project's canvas is the project's to
     # set; only a submodule placed INSIDE a library pipeline is refused.
     library_lock.check_scope(db, _use_parent(db, use_id), "changing a submodule binding")
-    _duck(db).execute(
-        "UPDATE _pipeline_uses SET binding_json = ? WHERE use_id = ?",
-        [json.dumps(binding), use_id],
+    _set_columns(
+        db, USES, "use_id = ?", [use_id], {"binding_json": json.dumps(binding)},
+        "update_use_binding",
     )
     logger.info("[pipeline_store] update_use_binding: %s -> %s", use_id, binding)
 
@@ -1503,10 +1595,7 @@ def tag_as_hypothesis(db, pipeline_id: str) -> None:
     """Tag an EXISTING pipeline as a hypothesis (e.g. after duplicating
     one) — a no-op if it's already tagged."""
     _ensure_tables(db)
-    _duck(db).execute(
-        "INSERT INTO _hypotheses (pipeline_id) VALUES (?) ON CONFLICT DO NOTHING",
-        [pipeline_id],
-    )
+    _add_if_absent(db, HYPOTHESES, [_hypothesis_row(pipeline_id)], "tag_as_hypothesis")
     logger.info("[pipeline_store] tag_as_hypothesis: %s", pipeline_id)
 
 
@@ -1514,7 +1603,7 @@ def create_hypothesis(db, name: str) -> str:
     """Create a new pipeline and tag it as a hypothesis; returns its pipeline_id."""
     _ensure_tables(db)
     pipeline_id = create_pipeline(db, name)
-    _duck(db).execute("INSERT INTO _hypotheses (pipeline_id) VALUES (?)", [pipeline_id])
+    _append(db, HYPOTHESES, [_hypothesis_row(pipeline_id)], "create_hypothesis")
     logger.info("[pipeline_store] create_hypothesis: '%s' -> %s", name, pipeline_id)
     return pipeline_id
 
@@ -1529,30 +1618,21 @@ def update_hypothesis(
 ) -> None:
     """Update whichever fields are provided; ``None`` leaves a field unchanged."""
     _ensure_tables(db)
-    known = _duck(db).fetchall(
-        "SELECT 1 FROM _hypotheses WHERE pipeline_id = ?", [pipeline_id]
-    )
+    known = _current(db, HYPOTHESES, "pipeline_id = ?", [pipeline_id])
     if not known:
         raise ValueError(f"'{pipeline_id}' is not a hypothesis pipeline")
-    fields, values = [], []
+    values: dict = {}
     if research_question is not None:
-        fields.append("research_question = ?")
-        values.append(research_question)
+        values["research_question"] = research_question
     if hypothesis_statement is not None:
-        fields.append("hypothesis_statement = ?")
-        values.append(hypothesis_statement)
+        values["hypothesis_statement"] = hypothesis_statement
     if evidence_for is not None:
-        fields.append("evidence_for = ?")
-        values.append(json.dumps(evidence_for))
+        values["evidence_for"] = json.dumps(evidence_for)
     if evidence_against is not None:
-        fields.append("evidence_against = ?")
-        values.append(json.dumps(evidence_against))
-    if not fields:
+        values["evidence_against"] = json.dumps(evidence_against)
+    if not values:
         return
-    values.append(pipeline_id)
-    _duck(db).execute(
-        f"UPDATE _hypotheses SET {', '.join(fields)} WHERE pipeline_id = ?", values
-    )
+    _append(db, HYPOTHESES, [{**known[0], **values}], "update_hypothesis")
     logger.info("[pipeline_store] update_hypothesis: %s", pipeline_id)
 
 
@@ -1848,13 +1928,15 @@ def set_parameter_value_group(
     """Record *values* as one generated set for *param_name*, replacing any
     previous one (one group per Parameter — see the table comment)."""
     _ensure_tables(db)
-    _duck(db).execute(
-        "INSERT INTO _pipeline_parameter_value_groups "
-        "(param_name, kind, spec, member_values) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT (param_name) DO UPDATE SET "
-        "kind = excluded.kind, spec = excluded.spec, "
-        "member_values = excluded.member_values",
-        [param_name, kind, json.dumps(spec), json.dumps(list(values))],
+    _append(
+        db, VALUE_GROUPS,
+        [{
+            "param_name": param_name,
+            "kind": kind,
+            "spec": json.dumps(spec),
+            "member_values": json.dumps(list(values)),
+        }],
+        "set_parameter_value_group",
     )
     logger.debug(
         "[pipeline_store] recorded generated set for %r: kind=%s, %d member(s)",
@@ -1868,10 +1950,7 @@ def clear_parameter_value_group(db, param_name: str) -> None:
     """Forget the generated set for *param_name*, if any. The values
     themselves live in source and are untouched — only the grouping goes."""
     _ensure_tables(db)
-    _duck(db).execute(
-        "DELETE FROM _pipeline_parameter_value_groups WHERE param_name = ?",
-        [param_name],
-    )
+    _remove(db, VALUE_GROUPS, [{"param_name": param_name}], "clear_parameter_value_group")
 
 
 def get_parameter_value_groups(db) -> dict:
@@ -2040,12 +2119,25 @@ def list_hidden_edges(db, pipeline_id: "str | None" = None) -> list[dict]:
 def _upsert_node(
     db, node_id: str, node_type: str, label: str, pipeline_id: str = ROOT_SCOPE
 ) -> None:
-    _duck(db).execute(
-        "INSERT INTO _pipeline_nodes (node_id, node_type, label, pipeline_id) "
-        "VALUES (?, ?, ?, ?) "
-        "ON CONFLICT (node_id) DO UPDATE SET node_type = excluded.node_type, "
-        "label = excluded.label, pipeline_id = excluded.pipeline_id",
-        [node_id, node_type, label, pipeline_id],
+    _append(db, NODES, [_node_row(node_id, node_type, label, pipeline_id)], "_upsert_node")
+
+
+def _node_row(node_id: str, node_type: str, label: str, pipeline_id: str) -> dict:
+    return {
+        "node_id": node_id,
+        "node_type": node_type,
+        "label": label,
+        "pipeline_id": pipeline_id,
+    }
+
+
+def add_nodes_if_absent(db, nodes: "list[tuple[str, str, str, str]]") -> int:
+    """Store each ``(node_id, node_type, label, pipeline_id)`` that has no
+    ``_pipeline_nodes`` row yet; a stored node is left as it is (canvas
+    adoption, ``services/adoption``). Returns rows added."""
+    _ensure_tables(db)
+    return _add_if_absent(
+        db, NODES, [_node_row(*n) for n in nodes], "add_nodes_if_absent"
     )
 
 
@@ -2103,14 +2195,16 @@ def set_library_owner(
 ) -> None:
     """Record that *library*'s *pipeline_name* owns *pipeline_id*."""
     _ensure_tables(db)
-    _duck(db).execute(
-        "INSERT INTO _library_pipelines "
-        "(pipeline_id, library, pipeline_name, doc_pipeline_id, definition_hash) "
-        "VALUES (?, ?, ?, ?, ?) ON CONFLICT (pipeline_id) DO UPDATE SET "
-        "library = excluded.library, pipeline_name = excluded.pipeline_name, "
-        "doc_pipeline_id = excluded.doc_pipeline_id, "
-        "definition_hash = excluded.definition_hash",
-        [pipeline_id, library, pipeline_name, doc_pipeline_id, definition_hash],
+    _append(
+        db, LIBRARY_PIPELINES,
+        [{
+            "pipeline_id": pipeline_id,
+            "library": library,
+            "pipeline_name": pipeline_name,
+            "doc_pipeline_id": doc_pipeline_id,
+            "definition_hash": definition_hash,
+        }],
+        "set_library_owner",
     )
 
 
@@ -2118,7 +2212,7 @@ def release_library_owner(db, pipeline_id: str) -> None:
     """*pipeline_id* is no longer library-owned (Make my own copy, 10c): it
     becomes an ordinary, editable pipeline. Its content is untouched."""
     _ensure_tables(db)
-    _duck(db).execute("DELETE FROM _library_pipelines WHERE pipeline_id = ?", [pipeline_id])
+    _remove(db, LIBRARY_PIPELINES, [{"pipeline_id": pipeline_id}], "release_library_owner")
     logger.info("[pipeline_store] release_library_owner: %s is editable now", pipeline_id)
 
 
@@ -2154,13 +2248,11 @@ def clear_pipeline_content(db, pipeline_id: str) -> dict:
         ends = [v.get("source") or "", v.get("target") or ""]
         if any(e in use_ids or intent_store.scope_of_node(db, e) == pipeline_id for e in ends if e):
             n_edges += intent_store.delete_manual_edge(db, st.subject_ref)
-    for nid in node_ids:
-        _duck(db).execute("DELETE FROM _node_config WHERE node_id = ?", [nid])
+    op = "clear_pipeline_content"
+    _remove(db, NODE_CONFIG, [{"node_id": nid} for nid in node_ids], op)
     n_statements = intent_store.delete_scope(db, pipeline_id)
-    _duck(db).execute("DELETE FROM _pipeline_nodes WHERE pipeline_id = ?", [pipeline_id])
-    _duck(db).execute(
-        "DELETE FROM _pipeline_uses WHERE parent_pipeline_id = ?", [pipeline_id]
-    )
+    _remove(db, NODES, [{"node_id": nid} for nid in node_ids], op)
+    _remove(db, USES, [{"use_id": uid} for uid in use_ids], op)
     out = {
         "nodes": len(node_ids),
         "uses": len(use_ids),
