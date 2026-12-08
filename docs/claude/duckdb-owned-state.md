@@ -460,6 +460,15 @@ node state and "which result is current" (item 3). The append-only guard
 ([plan](../../.claude/plan-duckdb-owned-state.md), WP A2) only marks these two
 modules as the allowed exception; it doesn't change what they delete.
 
+**Built (WP A9, 2026-12-07).** Both deletes now remove only the `<Type>_data`
+rows and their `_record_save` save events, inside `allow_data_delete`. Every
+lineage row stays. A record has data exactly when it has a save event. Most
+readers already start from `_record_save`; node completeness and emptiness
+were changed to check it. A clear appends one `_data_clear` marker row (`seq`
+from `_append_seq`), the one owner of "cleared". Details:
+[deleting-entries-with-data.md](deleting-entries-with-data.md), "Lineage is
+kept".
+
 ### 6. Scratch copies in memory
 
 **Plain language.** Python keeps scratch copies of a few small lists (which

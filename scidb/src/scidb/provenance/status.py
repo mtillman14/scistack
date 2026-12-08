@@ -578,7 +578,15 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     else:
         step_level = list(resolved.keys)
 
-    summaries = run_summaries(duck, fn_name, outputs=out_names or None, limit=1)
+    # Runs before the last clear are history, not status (plan D8: the
+    # cleared marker is the one owner of "cleared").
+    from scidb.store.deleted_records import last_clear
+
+    marker = last_clear(duck)
+    summaries = run_summaries(
+        duck, fn_name, outputs=out_names or None, limit=1,
+        since=marker.cleared_at if marker is not None else None,
+    )
     last_run = summaries[0].started_at if summaries else None
     ever_ran = bool(summaries) or bool(recorded is not None)
     Log.debug(

@@ -3,8 +3,10 @@
 ``.claude/plan-clear-data.md``; user decisions 2026-10-21. What is pinned:
 
 1. **The plan writes nothing**, and the clear removes exactly what it counted.
-2. **Every record, its run history and its location (``_schema``) go**; the run LOG (``_run``), the
-   variable registrations, exclusions, tombstones and pin rows stay.
+2. **Only the variables' data goes** (``<Type>_data`` and ``_record_save``,
+   plan D8); lineage, locations (``_schema``), the run log, the variable
+   registrations, exclusions, tombstones and pin rows stay, and one cleared
+   marker is appended.
 3. **A re-run after a clear reproduces the same record ids** (content
    identity is untouched).
 4. **An emptied table takes a new column set** on the next save.
@@ -88,7 +90,15 @@ def _n(db, sql: str) -> int:
 
 
 def _rids(db, type_name: str) -> set:
-    return {r for (r,) in db._duck.fetchall("SELECT record_id FROM _record WHERE type = ?", [type_name])}
+    """Records of the type that have data (a clear keeps the `_record` rows
+    as lineage, plan D2, D8)."""
+    return {
+        r for (r,) in db._duck.fetchall(
+            "SELECT DISTINCT r.record_id FROM _record r JOIN _record_save s "
+            "ON s.record_id = r.record_id WHERE r.type = ?",
+            [type_name],
+        )
+    }
 
 
 def _snapshot(db) -> dict:
@@ -142,21 +152,19 @@ class TestClear:
         CdTable.save(pd.DataFrame({"b": [1.0]}), subject="02", trial=1)
         assert db.stored_data_columns(CdTable.table_name()) == ["b"]
 
-    def test_the_data_addresses_go_too(self, db):
-        """A clear removes the schema key combinations, not only the values
-        (user, 2026-11-17): a kept ``_schema`` left every variable "expected
-        but missing" at its old locations, and for_each(subject=[]) still
-        iterated the old subjects."""
-        from scidb.provenance.expectation import expectation
-
-        assert len(db.distinct_schema_values("subject")) == len(SUBJECTS)
+    def test_the_locations_and_lineage_stay(self, db):
+        """Plan D8 (2026-12-07) supersedes the 2026-11-17 decision to empty
+        ``_schema``: the database never deletes a row (D1), and the kept
+        ``_record`` rows (lineage, D2) point at these locations."""
+        schema_rows = _n(db, "SELECT COUNT(*) FROM _schema")
+        records = _n(db, "SELECT COUNT(*) FROM _record")
+        invocations = _n(db, "SELECT COUNT(*) FROM _invocation")
         clear_data(db, "debugging")
-        assert _n(db, "SELECT COUNT(*) FROM _schema") == 0
-        assert db.distinct_schema_values("subject") == []
-        assert db.distinct_schema_combinations(SCHEMA) == []
-        result = expectation(db, "CdFiltered")
-        assert result.rows == [], [(r.values, r.status) for r in result.rows]
-        assert result.problems == []
+        assert _n(db, "SELECT COUNT(*) FROM _schema") == schema_rows
+        assert len(db.distinct_schema_values("subject")) == len(SUBJECTS)
+        assert _n(db, "SELECT COUNT(*) FROM _record") == records
+        assert _n(db, "SELECT COUNT(*) FROM _invocation") == invocations
+        assert _n(db, "SELECT COUNT(*) FROM _data_clear") == 1
 
     def test_declarations_and_audit_survive_pins_are_released(self, db):
         exclude_schema("bad subject", db=db, subject="02")
@@ -208,7 +216,7 @@ class TestCanvasAndBackup:
             clear_data(db, "x")
         assert _snapshot(db) == before
         clear_data(db, "x", allow_canvas=True)
-        assert _n(db, "SELECT COUNT(*) FROM _record") == 0
+        assert _n(db, "SELECT COUNT(*) FROM _record_save") == 0
 
     def test_backup_copies_the_file_first(self, db):
         result = clear_data(db, "x", backup=True)
@@ -241,7 +249,7 @@ class TestCanvasAndBackup:
         result = clear_data(db, "x", backup=True)
         monkeypatch.undo()
 
-        assert _n(db, "SELECT COUNT(*) FROM _record") == 0
+        assert _n(db, "SELECT COUNT(*) FROM _record_save") == 0
         con = duckdb.connect(str(result.backup_path), read_only=True)
         try:
             assert con.execute("SELECT COUNT(*) FROM _record").fetchone()[0] == records_before
@@ -272,6 +280,8 @@ class TestClassification:
                 "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
             )
         }
+        # An append-only table is stored as `<name>__log` behind a view `<name>`.
+        tables = {t[: -len("__log")] if t.endswith("__log") else t for t in tables}
         unclassified = sorted(tables - data_tables - set(CLEARED_TABLES) - set(KEPT_TABLES))
         assert unclassified == [], (
             "classify each table where it is declared, in scidb/store/tables.py "
@@ -280,7 +290,10 @@ class TestClassification:
 
     def test_kept_and_cleared_do_not_overlap(self):
         assert not set(CLEARED_TABLES) & set(KEPT_TABLES)
-        assert "_run" in KEPT_TABLES and "_run_invocation" in CLEARED_TABLES
+        assert "_run" in KEPT_TABLES and "_run_invocation" in KEPT_TABLES
+        # Plan D8: a clear deletes only the variables' data. Besides every
+        # `<Type>_data` table, that is the save events, and nothing else.
+        assert CLEARED_TABLES == ("_record_save",)
 
 
 @pytest.fixture

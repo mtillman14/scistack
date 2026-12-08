@@ -524,10 +524,12 @@ class TestBothSavePaths:
 
 
 class TestRecordsThatMoveOrGo:
-    def test_clearing_the_database_empties_the_marker(self, db):
-        from scidb.store.tables import cleared_tables
+    def test_clearing_the_database_keeps_the_marker(self, db):
+        """Lineage is kept on a clear (plan-duckdb-owned-state D2, D8)."""
+        from scidb.store.tables import cleared_tables, kept_tables
 
-        assert "_invocation_pooled" in cleared_tables()
+        assert "_invocation_pooled" not in cleared_tables()
+        assert "_invocation_pooled" in kept_tables()
 
     def test_a_rename_carries_the_axis_and_the_marker(self, db):
         from scidb import rename_functions
@@ -547,7 +549,7 @@ class TestRecordsThatMoveOrGo:
         assert markers == len(SUBJECTS)
         assert _selection_edges(db) == 2 * len(SUBJECTS), "old and carried calls"
 
-    def test_deleting_one_card_keeps_the_other_and_removes_its_markers(self, db):
+    def test_deleting_one_card_keeps_the_other_and_its_lineage(self, db):
         from scidb.store.variant_delete import delete_variant
 
         _run(db, _only("t1"))
@@ -561,4 +563,4 @@ class TestRecordsThatMoveOrGo:
         delete_variant(db, target, "selected the wrong minute")
         assert _labels(db) == {"S1": ["trial=t2"], "S2": ["trial=t2"]}
         (markers,) = db._duck.fetchone("SELECT COUNT(*) FROM _invocation_pooled")
-        assert markers == len(SUBJECTS)
+        assert markers == 2 * len(SUBJECTS), "lineage is kept (plan D2)"

@@ -41,9 +41,12 @@ class LoadMixin:
     """DatabaseManager: loading — finding records, rebuilding their metadata and data, and the bulk DataFrame loading engine."""
 
     def _any_records_exist(self: "DatabaseManager", type_name: str) -> bool:
-        """Return True if any records of this type have ever been saved."""
+        """Return True if any record of this type has data. A record kept as
+        lineage after its data was deleted (``scidb.store.deleted_records``)
+        does not count, so a load after a clear says "no saved records"."""
         rows = self._duck.fetchall(
-            "SELECT 1 FROM _record WHERE type = ? LIMIT 1",
+            "SELECT 1 FROM _record_save rs JOIN _record r ON r.record_id = rs.record_id "
+            "WHERE r.type = ? LIMIT 1",
             [type_name],
         )
         return len(rows) > 0

@@ -242,9 +242,15 @@ def record_not_saved(
 
 def latest_outcomes(duck, schema_keys: list[str], variable: str) -> list[Outcome]:
     """The current outcome per (function, location) of every run that listed
-    *variable* among its outputs. ``[]`` before the table exists."""
+    *variable* among its outputs. ``[]`` before the table exists. Outcomes
+    recorded before the last clear (``deleted_records.last_clear``, the one
+    owner of "cleared", plan D8) are history, not status, and are left out."""
+    from scidb.store.deleted_records import last_clear
+
     if not duck.table_exists(TABLE):
         return []
+    marker = last_clear(duck)
+    since = marker.cleared_at if marker is not None else datetime.min
     key_cols = ", ".join(f'"{k}"' for k in schema_keys)
     rows = duck.fetchall(
         f"""
@@ -256,9 +262,10 @@ def latest_outcomes(duck, schema_keys: list[str], variable: str) -> list[Outcome
             ) AS rn
             FROM {TABLE}
             WHERE list_contains(output_types, ?) AND outcome <> '{FINDING}'
+              AND recorded_at > ?
         ) WHERE rn = 1
         """,
-        [variable],
+        [variable, since],
     )
     n = len(schema_keys)
     out = []

@@ -1,17 +1,47 @@
-"""Clear every record from a project database, keeping the pipeline.
+"""Clear every variable's data from a project database, keeping the pipeline
+and the lineage.
 
-The second sanctioned real delete in scidb, beside ``variant_delete`` (user
+The second sanctioned data delete in scidb, beside ``variant_delete`` (user
 request 2026-10-21, ``.claude/plan-clear-data.md``): while debugging, wipe the
-data and its run history, then re-run from a clean slate.
+data, then re-run from a clean slate.
 
 Two steps, like ``variant_delete``:
 
 1. :func:`clear_plan` is a dry run. It counts what would go, per variable
    and per table, and writes nothing.
 2. :func:`clear_data` re-plans inside one transaction, refuses if the counts
-   differ from the plan the user saw (``expect_fingerprint``), deletes, writes
-   a tombstone, releases every active pin and commits. Any failure rolls the
-   whole thing back.
+   differ from the plan the user saw (``expect_fingerprint``), deletes the
+   data, writes a tombstone and the cleared marker, releases every active pin
+   and commits. Any failure rolls the whole thing back.
+
+**What goes** (plan ``.claude/plan-duckdb-owned-state.md`` D8, 2026-12-07;
+it supersedes the earlier lists here and the 2026-11-17 decision to empty
+``_schema``): only the variables' data. That is every ``<Type>_data`` table's
+rows (the tables and their views stay, and an empty table takes a new column
+set on the next save: ``DatabaseManager._check_column_set``) and the save
+events ``_record_save``, the one declared table with ``TableDecl.cleared``
+(:data:`CLEARED_TABLES`). The deletes run inside
+``duck.allow_data_delete(...)`` naming exactly these tables, the append-only
+guard's one allowance.
+
+**What stays:** everything else, because the database never deletes a row
+(D1) and lineage is kept (D2): ``_record``, ``_invocation*``, ``_constant``,
+``_function_source``, ``_schema`` (the locations), the run log and run
+history (``_run*``, ``_run_outcome``, ``_run_summary``), pins (released,
+rows kept), tombstones, the trash state, exclusions, key types and the key
+tree, expectation settings and marks, variable registrations. Each kept
+table says why where it is declared (:data:`KEPT_TABLES`). Saved plots/stats
+and every GUI table are not scidb's and are untouched.
+
+**The cleared marker.** A clear appends one row to ``_data_clear``
+(``deleted_records.write_clear_marker``; its ``seq`` is from
+``_append_seq``). It is the one owner of "cleared": every record saved
+before it is gone (its save events went with its data, so load, node state
+and "current" no longer see it), and run outcomes and run summaries recorded
+before it are history, not status. Lineage views show a kept record as
+"deleted on <date> (data cleared: <reason>)"
+(``deleted_records.deleted_on_batch``). A variant delete made before the
+clear can no longer be restored (``variant_delete._restore_conflicts``).
 
 **Which tables** is decided by ONE classification, on each table's
 ``scidb.store.tables.TableDecl`` (``cleared=True``, or ``kept_reason``), where the
@@ -20,24 +50,11 @@ from it, and ``tables.declare`` refuses a scidb table with neither. The guard
 test ``test_every_scidb_table_is_classified`` fails when a table a used
 database holds is in neither list.
 
-Emptied: every variable's data rows (the tables and their views stay, and an
-empty table takes a new column set on the next save:
-``DatabaseManager._check_column_set``), ``_record``, ``_record_save``,
-``_constant``, ``_invocation*``, ``_function_source``, ``_run_invocation``
-and ``_schema``: every location the database knew of, so nothing still
-"expects" the old schema key combinations (user decision 2026-11-17).
-
-Kept: the run log ``_run`` (that a run happened, when, from where; user
-decision 2026-10-21), pins (released, rows kept), tombstones, schema
-exclusions, schema key types and the key tree, expectation key settings and
-marks (stated intent: declared values and Expected marks still expect their
-locations), variable registrations. Saved plots/stats and every GUI table
-are not scidb's and are untouched.
-
 **A GUI project is refused** unless ``allow_canvas=True``. The GUI's clear
 (``scistack_gui.services.clear_service``) passes it after canvas adoption has
 stored every node and edge that came from history
-(plan-canvas-as-document Stage 2); this layer cannot do that itself.
+(plan-canvas-as-document Stage 2). Since lineage is kept, history no longer
+disappears on a clear; the refusal stays until the GUI flow is revisited.
 """
 
 from __future__ import annotations
@@ -59,7 +76,7 @@ if TYPE_CHECKING:
     from scidb.store.variant_delete import Tombstone
 
 #: Emptied by a clear, besides every variable's own data table
-#: (``TableDecl.cleared``).
+#: (``TableDecl.cleared``): the variables' data, ``_record_save``.
 CLEARED_TABLES: tuple[str, ...] = table_registry.cleared_tables()
 
 #: Every other scidb table, and why a clear leaves it alone
@@ -210,9 +227,10 @@ def clear_data(
     backup: bool = False,
     allow_canvas: bool = False,
 ) -> ClearResult:
-    """Delete every record and its run history; keep the pipeline, the run
-    log and every declaration. Cannot be undone (except from ``backup``);
-    leaves a tombstone."""
+    """Delete every variable's data; keep the pipeline, the lineage, the run
+    history and every declaration. Cannot be undone (except from ``backup``);
+    leaves a tombstone and the cleared marker."""
+    from scidb.store.deleted_records import write_clear_marker
     from scidb.store.variant_delete import write_tombstone
     from scidb.store.variant_pins import forget_type_graph, release_pin
 
@@ -245,14 +263,15 @@ def clear_data(
                     f"nothing was deleted. Re-plan and confirm again."
                 )
             deleted: dict[str, int] = {}
-            for table, n in plan.table_rows.items():
-                t_table = time.perf_counter()
-                duck.execute(f'DELETE FROM "{table}"')
-                deleted[table] = n
-                Log.info(
-                    f"clear_data: emptied {table} ({n} row(s), "
-                    f"{(time.perf_counter() - t_table) * 1000:.1f} ms)"
-                )
+            with duck.allow_data_delete(f"clear data: {reason}", list(plan.table_rows)):
+                for table, n in plan.table_rows.items():
+                    t_table = time.perf_counter()
+                    duck.execute(f'DELETE FROM "{table}"')
+                    deleted[table] = n
+                    Log.info(
+                        f"clear_data: emptied {table} ({n} row(s), "
+                        f"{(time.perf_counter() - t_table) * 1000:.1f} ms)"
+                    )
             tomb = write_tombstone(
                 duck,
                 reason,
@@ -260,6 +279,7 @@ def clear_data(
                 plan.by_variable,
                 [],  # every record: listing them would only copy the database
             )
+            marker = write_clear_marker(duck, tomb.tombstone_id, reason)
             released = []
             for variable in plan.pins_to_release:
                 if release_pin(db, variable, f"database cleared (tombstone {tomb.tombstone_id})"):
@@ -268,16 +288,13 @@ def clear_data(
         Log.warn("clear_data: failed; rolled back, nothing was deleted")
         raise
     forget_type_graph(duck)
-    # The clear emptied `_trash`, so no earlier delete can be undone now; its
-    # files would only take disk space.
-    from scidb.store.trash import sweep_orphans
-
-    sweep_orphans(db)
-    forget = getattr(db, "_forget_schema_key_kinds", None)
-    if forget is not None:
-        forget()
+    # `_trash` and `_schema` are kept now (D1, D8): no orphan sweep and no
+    # schema-key-kind reset. A delete made before this clear is refused on
+    # restore (`variant_delete._restore_conflicts`); `trash.purge_trash`
+    # frees its files.
     Log.info(
-        f"clear_data: tombstone {tomb.tombstone_id}: deleted {plan.total_records} "
+        f"clear_data: tombstone {tomb.tombstone_id}, cleared marker seq={marker.seq}: "
+        f"deleted the data of {plan.total_records} "
         f"record(s) {plan.by_variable}; rows={deleted}; kept {plan.runs_kept} run(s); "
         f"released pins={released}; backup={backup_path}; reason={reason!r} "
         f"({(time.perf_counter() - t0) * 1000:.1f} ms)"

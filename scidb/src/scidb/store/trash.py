@@ -179,34 +179,45 @@ def write_state(
     released_pins: list[dict],
     fingerprint: str,
 ) -> None:
-    """Record a trashed delete (replacing the row of a redone one). The caller
-    holds the transaction."""
-    duck.execute(f"DELETE FROM {TRASH_TABLE} WHERE tombstone_id = ?", [tombstone_id])
-    duck.execute(
-        f"INSERT INTO {TRASH_TABLE} (tombstone_id, state, trash_dir, files_json, "
-        "ids_json, pins_json, fingerprint, bytes, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            tombstone_id,
-            STATE_TRASHED,
-            str(writer.directory),
-            json.dumps(writer.files),
-            json.dumps(
+    """Record a trashed delete. A redo appends a new current row for its
+    tombstone; the log keeps the earlier ones (``_trash`` is append-only).
+    The caller holds the transaction."""
+    _append_row(
+        duck,
+        {
+            "tombstone_id": tombstone_id,
+            "state": STATE_TRASHED,
+            "trash_dir": str(writer.directory),
+            "files_json": json.dumps(writer.files),
+            "ids_json": json.dumps(
                 {"record_ids": record_ids, "invocation_ids": invocation_ids, "run_ids": run_ids}
             ),
-            json.dumps(released_pins, sort_keys=True, default=str),
-            fingerprint,
-            writer.bytes,
-            datetime.now().isoformat(),
-        ],
+            "pins_json": json.dumps(released_pins, sort_keys=True, default=str),
+            "fingerprint": fingerprint,
+            "bytes": writer.bytes,
+            "updated_at": datetime.now().isoformat(),
+        },
     )
 
 
 def set_state(duck, tombstone_id: str, state: str) -> None:
-    duck.execute(
-        f"UPDATE {TRASH_TABLE} SET state = ?, updated_at = ? WHERE tombstone_id = ?",
-        [state, datetime.now().isoformat(), tombstone_id],
+    """Append the tombstone's current row again, with a new ``state``."""
+    cols = list(TRASH.log.column_names)
+    row = duck.fetchone(
+        f"SELECT {', '.join(cols)} FROM {TRASH_TABLE} WHERE tombstone_id = ?", [tombstone_id]
     )
+    if row is None:
+        raise ValueError(f"trash: no state row for tombstone {tombstone_id}")
+    current = dict(zip(cols, row))
+    current.update(state=state, updated_at=datetime.now().isoformat())
+    _append_row(duck, current)
+
+
+def _append_row(duck, row: dict) -> None:
+    from sciduckdb import append_log
+
+    n = append_log.append(duck, TRASH.log, [row])
+    Log.debug(f"trash: {row['tombstone_id']} -> {row['state']} ({n} row appended)")
 
 
 def _entry_from_row(row) -> TrashEntry:
@@ -344,7 +355,7 @@ def purge_trash(
 
 def sweep_orphans(db: "DatabaseManager") -> list[str]:
     """Remove trash folders no ``trashed`` row points at: left by a crash
-    between writing the files and committing, or by a clear."""
+    between writing the files and committing."""
     root = trash_root(db)
     if root is None or not root.exists():
         return []
