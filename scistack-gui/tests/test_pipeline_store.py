@@ -649,3 +649,22 @@ class TestGraduationMovesNodeConfig:
         pipeline_store.graduate_manual_node(db, self.OLD, self.NEW)
         assert self.OLD not in pipeline_store.get_manual_nodes(db)
         assert pipeline_store.get_node_config(db, self.NEW) == {"schemaLevel": ["subject"]}
+
+
+class TestManualNodeScopeInTransaction:
+    def test_missing_table_does_not_abort_enclosing_transaction(self, tmp_path):
+        """DuckDB 2.0 aborts an explicit transaction on any statement error, so
+        a missing _pipeline_nodes must be checked for, not caught."""
+        from types import SimpleNamespace
+
+        from sciduckdb.connection import DuckConnection
+
+        duck = DuckConnection(tmp_path / "t.duckdb")
+        try:
+            db = SimpleNamespace(_duck=duck)
+            with duck.transaction("test"):
+                assert pipeline_store.manual_node_scope(db, "n1") is None
+                duck.execute("CREATE TABLE _after (x INTEGER)")  # would fail if aborted
+            assert duck.table_exists("_after")
+        finally:
+            duck.close()

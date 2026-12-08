@@ -135,3 +135,34 @@ class TestForEachIntegration:
 
         # Function was called but without metadata kwargs
         assert call_args == {"called": True}
+
+
+class TestSaveGeneratedStopsAfterFirstFailure:
+    """DuckDB 2.0 aborts the transaction on any statement error, so the
+    generates_file loop must not carry on after the first failed item."""
+
+    def test_later_items_not_attempted(self):
+        from types import SimpleNamespace
+
+        from scidb.run import foreach_save
+
+        calls = []
+
+        def boom(**kw):
+            calls.append(kw["record_id"])
+            raise RuntimeError("boom")
+
+        db = SimpleNamespace(
+            _duck=SimpleNamespace(get_or_create_schema_id=lambda k: 0),
+            _save_record_event=boom,
+        )
+        item = lambda: SimpleNamespace(metadata={"subject": 1}, edges=())  # noqa: E731
+        plan = SimpleNamespace(
+            generated=[(Figure, 0, item()), (Figure, 0, item())],
+            schema_keys={"subject"},
+            fn_name="f",
+        )
+        report = foreach_save.SaveReport()
+        foreach_save._save_generated(plan, SimpleNamespace(), db, report)
+        assert len(calls) == 1
+        assert len(report.failures) == 1

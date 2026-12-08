@@ -448,12 +448,13 @@ def manual_node_scope(db, node_id: str) -> "str | None":
     legacy row — the import would re-enter itself. A database with no
     ``_pipeline_nodes`` yet has no manual nodes, which is the ``None`` answer.
     """
-    try:
-        row = _duck(db).fetchone(
-            "SELECT pipeline_id FROM _pipeline_nodes WHERE node_id = ?", [node_id]
-        )
-    except Exception:  # the table does not exist yet
+    # Check first rather than catch: DuckDB 2.0 aborts an explicit transaction
+    # on any statement error, and this runs inside the scope services' ones.
+    if not _duck(db).table_exists("_pipeline_nodes"):
         return None
+    row = _duck(db).fetchone(
+        "SELECT pipeline_id FROM _pipeline_nodes WHERE node_id = ?", [node_id]
+    )
     if row is None:
         return None
     return row[0] or ROOT_SCOPE
