@@ -24,6 +24,8 @@ replaces `.claude/plan-append-only-guard.md`.*
 | D10 | **The guard also checks `insert_frame`** (and so `bulk_insert`): the same SQL check runs on every statement that reaches DuckDB, bulk inserts included. | Owner, 2026-12-07 |
 | D12 | **Schema-key changes stay linear.** A key change is allowed only when it removes nothing. Adding a key, and renaming a key that no row names, are allowed. Deleting a key is allowed only if its column is empty in every table. The rebuild runs only when the location and run-outcome tables are empty. Anything else is refused: "this project already has history under the current keys; export it and import into a new project with the new keys" (`import_project` already takes `schema_keys` + `key_map`). No location history, no generations. | Owner, 2026-12-07 |
 | D13 | **Import creates the project.** Import stays the one way to *make* a project from a bundle (`import_project` already refuses a folder that holds a project). It opens the new database **without starter rows** (`open_for_import` skips the GUI's first-write seed), loads the bundle, and `table_copy.load` **refuses a non-empty target table** instead of deleting its rows. Log tables are loaded in their original `seq` order and renumbered from the new project's `_append_seq`, so the history stays linear. Export redaction transforms values while copying. In the GUI this is "New project from bundle…", not an action on an open project. | Owner, 2026-12-07 |
+| D14 | **Schema-key kind caches are invalidated by the commit revision** (C1), not by a rollback listener: B4 measured the uncached reads as too slow (~4 ms per restored value, ~10 ms per key). `_registered_types` stays as it is; it also maps names to classes. Once the caches no longer use it, `add_rollback_listener` is removed. | Owner, 2026-12-07 |
+| D15 | **Schema-key changes take one path** (`.claude/plan-schema-keys-one-path.md`): A8's rebuild and its renamed-aside tables are removed. A rename is refused only when a record or run stores the key's *name* (`key_usage`). Values in key columns follow `RENAME COLUMN`, so rows in `_schema` / `_run_outcome` no longer block it. This loosens D12's rename rule. Keyed tables have no generated columns; their indexes come from the declaration, and a key change drops and re-creates them. | Owner, 2026-12-07 |
 
 Standing project rules apply to every package (CLAUDE.md):
 - one owner per concept (NOTE 4);
@@ -112,6 +114,7 @@ flowchart TD
     C4 --> C5
     C1 & C2 --> C5
     C1 --> A11
+    C1 --> B4
 ```
 
 **Can start immediately, in parallel:** A1, A2, B2, B4, B5, B6, C1, C3, C4,
@@ -681,16 +684,38 @@ Log the table name.
 
 #### B4. Drop the rollback-listener caches (item 6)
 
-- **Depends on:** none.
+- **Depends on:** C1 (the commit revision). Re-scoped by D14 after the
+  first attempt measured the uncached reads as too slow (2026-12-07).
 - **Owns:**
   - `DatabaseManager._forget_uncommitted_caches`
     (`scidb/src/scidb/store/database.py` ~855);
+  - the schema-key kind caches in `store/db_schema_keys.py`;
   - `DuckConnection.add_rollback_listener` (`connection.py` ~416): only its
     removal, coordinated with A11.
-- **Design:**
-  1. Time the uncached reads (registered types, schema-key kinds) first.
-  2. If they're fast, delete the caches and the listener.
-  3. If not, stop and report the numbers.
+- **Design (D14):**
+  1. The kind caches (`_schema_key_numeric_cache`,
+     `_schema_key_datetime_cache`) store the commit revision they were
+     filled at, and refill when C1's current revision differs. Reading the
+     revision must be cheap; time it and report the number.
+  2. A rolled-back write never moves the revision, so the cache never
+     shows uncommitted kinds. A write inside the open transaction must still
+     be seen by the writer: clear the cache on this connection's own writes
+     to schema-keyed tables, or on transaction begin (choose and explain).
+  3. `_registered_types` stays as a name → class map. Today the listener
+     also forgets a type whose registration was rolled back. Keep that
+     safety without the listener. Record the revision R current at
+     registration time, and treat the entry as **unconfirmed** until the
+     current revision is greater than R. While it is unconfirmed, a save
+     checks the table (about 2.3 ms). After a commit, that check succeeds
+     and confirms the entry. After a rollback, the revision is still R, the
+     check finds no row, and the type is registered again. The same rule
+     covers kind-cache entries filled inside an open transaction. Add a test: a registration that was rolled back is
+     re-registered on the next save.
+  4. Remove `_forget_uncommitted_caches` and `add_rollback_listener` once
+     nothing uses them.
+- **Tests:** a rolled-back key-kind change isn't visible afterwards; an
+  external commit that changes a key's kind is seen; a load of 10k rows
+  takes the same time as before (report both).
 
 #### B5. CHECK constraints and shared macros (item 7)
 
@@ -893,6 +918,7 @@ Log the table name.
 | Q3 | ~~How does a kept record with deleted data appear?~~ | | **Answered: D9** |
 | Q4 | ~~Robust import into a new project?~~ | | **Answered: D13** |
 | Q5 | ~~Refuse dropping tables?~~ | | **Answered: D11** |
+| Q6 | ~~Keep the rollback listener for the caches?~~ | | **Answered: D14** |
 
 ---
 
