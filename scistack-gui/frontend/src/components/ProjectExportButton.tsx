@@ -10,7 +10,7 @@
  * a path chosen in the host's save dialog (VS Code) or typed (browser).
  *
  * Importing a bundle makes a NEW project, so it is not here: it is the
- * extension's "SciStack: Import Project Bundle…" command.
+ * extension's "SciStack: New Project from Bundle…" command.
  */
 
 import { useState } from 'react'

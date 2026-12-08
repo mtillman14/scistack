@@ -91,7 +91,7 @@ Whoever imports the bundle chooses their own folder for each path input.
 An import always makes a **new** project folder. It runs none of the bundle's code until you say you trust it, because running it (or installing its packages) runs code someone else wrote.
 
 1. Create and activate a virtual environment for the new project, on a [local disk](../getting-started/installation.md#keep-the-project-on-a-local-disk), and install SciStack into it ([New to Coding?](../getting-started/new-to-coding.md) steps 4 and 7).
-2. In VS Code, open the Command Palette (**View → Command Palette…**) and run **SciStack: Import Project Bundle…**.
+2. In VS Code, open the Command Palette (**View → Command Palette…**) and run **SciStack: New Project from Bundle…**.
 3. Pick the `.sciproject` file and answer the questions:
     - **The new project's folder.**
     - **Your schema.** Keep the exporter's schema, or enter your own keys. With your own schema the exporter's history isn't loaded (it describes a dataset of a different shape), and every node starts as not run.
@@ -103,7 +103,7 @@ An import always makes a **new** project folder. It runs none of the bundle's co
 5. Click **Trust, Install and Open**: SciStack installs the packages the project lists that you don't have yet, at the exporter's versions, and opens the project. **Trust and Open** opens it without installing anything.
 
 /// info | 📷 Screenshot
-**Show:** the Command Palette with **SciStack: Import Project Bundle…** highlighted.
+**Show:** the Command Palette with **SciStack: New Project from Bundle…** highlighted.
 ///
 
 /// info | 📷 Screenshot

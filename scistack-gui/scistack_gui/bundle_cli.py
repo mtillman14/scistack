@@ -4,7 +4,7 @@ project bundles from the terminal (``.claude/plan-portability.md`` Stage 8).
 
 The commands live here, not in the ``scistack`` package, because the GUI
 needs them too and ``scistack-gui`` must never depend on ``scistack``: the
-VS Code extension's "Import Project Bundle" command runs
+VS Code extension's "New Project from Bundle" command runs
 ``python -m scistack_gui.bundle_cli import ... --json`` in a separate process
 (an import opens the NEW project's database, and a GUI session's process
 already holds its own). ``scistack/__main__.py`` mounts the same parsers

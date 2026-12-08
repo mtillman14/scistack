@@ -548,11 +548,13 @@ def init_db(db_path: Path) -> DatabaseManager:
     return _db
 
 
-def create_db(db_path: Path, schema_keys: list) -> DatabaseManager:
+def create_db(db_path: Path, schema_keys: list, *, starter_rows: bool = True) -> DatabaseManager:
     """
     Create a new SciStack database at db_path with the given schema keys
     (a plain list, or one list per branch).
     The parent directory must already exist. Fails if the file already exists.
+    ``starter_rows=False``: opened to receive a bundle import, so nothing
+    writes starter rows (``scidb.configure_database``; plan D13).
     """
     logger.info(
         "[db] create_db: creating new database at %s with schema keys: %s",
@@ -573,7 +575,7 @@ def create_db(db_path: Path, schema_keys: list) -> DatabaseManager:
 
     n_keys = len(as_tree(schema_keys).keys)
     logger.info("[db] configuring new database with %d schema key(s)", n_keys)
-    _db = scidb.configure_database(db_path, schema_keys)
+    _db = scidb.configure_database(db_path, schema_keys, starter_rows=starter_rows)
     _db_path = db_path
     _db_open = True
 

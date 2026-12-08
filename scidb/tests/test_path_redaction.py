@@ -197,3 +197,36 @@ def test_preview_says_paths_were_hidden(project, tmp_path):
     info = bundle.preview(out, providers=[EntitiesSection()])
     assert info["paths_hidden"] is True and info["exported_root"] is None
 
+
+
+def test_hide_covers_specs_in_the_pathinput_spec_log(project, tmp_path):
+    """A PathInput run again over MOVED files appends its new spec to the
+    ``_pathinput_spec`` log (plan WP A6), not to ``_constant``. That new root
+    is quoted nowhere else, so only a structural rule on the log hides it;
+    the export writes the log through that rule while copying (plan D13)."""
+    from sciduckdb import append_log
+    from sciduckdb.append_only import guard_enabled
+
+    from scidb.store.tables import PATHINPUT_SPEC
+
+    _, db = project
+    moved = "/moved/elsewhere/data"
+    spec = PathInput("{subject}/{session}.csv", name="RAW", root_folder=moved).to_spec()
+    append_log.append(db._duck, PATHINPUT_SPEC.log, [{"record_id": "r1", "value_repr": spec}])
+
+    with guard_enabled():
+        out = _export(project, tmp_path, hide=True)
+
+    history = read_bundle(out).sections["history"]
+    path = out.parent / "spec_log.parquet"
+    path.write_bytes(history["_pathinput_spec__log.parquet"])
+    rows = duckdb.connect().execute(
+        "SELECT record_id, value_repr FROM read_parquet(?)", [path.as_posix()]
+    ).fetchall()
+    assert [r[0] for r in rows] == ["r1"]
+    value = json.loads(rows[0][1])
+    assert value["name"] == "RAW" and value["root_folder"] is None
+    assert value["template"] == "{subject}/{session}.csv"
+    assert moved not in _all_text(out)
+    # The live log keeps the real location.
+    assert moved in db._duck.fetchone("SELECT value_repr FROM _pathinput_spec")[0]

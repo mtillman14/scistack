@@ -881,8 +881,9 @@ TRASH = declare(
 # The "cleared" marker (plan-duckdb-owned-state D8; scidb.store.deleted_records,
 # the one owner of "cleared"): one row per clear, write-once. Run outcomes and
 # run summaries recorded before the newest marker are history, not status.
-# `cleared_at` is naive UTC like `_run_outcome.recorded_at`. Not bundled: its
-# `seq` comes from this project's `_append_seq`.
+# `cleared_at` is naive UTC like `_run_outcome.recorded_at`. Bundled with the
+# history it governs; its `seq` is renumbered from the importing project's
+# `_append_seq` on load (table_copy, plan D13).
 DATA_CLEAR = _core(
     "_data_clear",
     "CREATE SEQUENCE IF NOT EXISTS _append_seq",
@@ -894,6 +895,7 @@ DATA_CLEAR = _core(
         reason       VARCHAR NOT NULL
     )
     """,
+    bundle=BUNDLE_HISTORY,
     kept="the cleared markers: the one owner of 'cleared' (plan D8)",
 )
 

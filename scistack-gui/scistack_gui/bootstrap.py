@@ -42,6 +42,7 @@ def open_or_create_project(
     init_project_files: bool = True,
     entities_file: "str | Path | None" = None,
     discover: bool = True,
+    starter_rows: bool = True,
 ) -> BootstrapResult:
     """Import pipeline code, then open (or create) ``db_path``.
 
@@ -52,6 +53,10 @@ def open_or_create_project(
     and the layout file, and an imported bundle's code must not run before
     the user has trusted it. The project root is still resolved and pinned
     (``scifor.project.root.set_project_root``), as discovery would have done.
+
+    ``starter_rows=False`` creates the database to RECEIVE a bundle import:
+    no starter rows (no auto-registered types, no root-pipeline seed;
+    ``scidb.configure_database``, plan D13).
 
     If ``schema_keys`` is given and ``db_path`` does not exist yet, the
     database is created with those schema keys. Otherwise ``db_path`` must
@@ -91,11 +96,13 @@ def open_or_create_project(
         create_new = False
 
     logger.info(
-        "[bootstrap] open_or_create_project: db_path=%s create_new=%s module=%s project=%s",
+        "[bootstrap] open_or_create_project: db_path=%s create_new=%s module=%s "
+        "project=%s starter_rows=%s",
         db_path,
         create_new,
         module,
         project,
+        starter_rows,
     )
 
     warnings: list[str] = []
@@ -234,7 +241,7 @@ def open_or_create_project(
             db_path,
             schema_keys,
         )
-        db = create_db(db_path, schema_keys)
+        db = create_db(db_path, schema_keys, starter_rows=starter_rows)
     else:
         logger.info("[bootstrap] opening existing database %s", db_path)
         db = init_db(db_path)

@@ -1,5 +1,5 @@
 /**
- * The vscode-free half of "SciStack: Import Project Bundle…"
+ * The vscode-free half of "SciStack: New Project from Bundle…"
  * (.claude/plan-portability.md Stage 8): building the
  * `python -m scistack_gui.bundle_cli` command line, reading its one-line
  * JSON answer, and rendering the import report. The dialogs and the process

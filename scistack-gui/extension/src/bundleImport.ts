@@ -1,5 +1,5 @@
 /**
- * "SciStack: Import Project Bundle…" (.claude/plan-portability.md Stage 8).
+ * "SciStack: New Project from Bundle…" (.claude/plan-portability.md Stage 8).
  *
  * An import makes a NEW project, with its own database, so it runs in its
  * own short-lived process (`python -m scistack_gui.bundle_cli import`, the
@@ -67,7 +67,7 @@ export async function importProjectBundle(
     canSelectFiles: true,
     canSelectMany: false,
     filters: { 'SciStack project': [PROJECT_BUNDLE_EXTENSION.slice(1)] },
-    title: 'Import a SciStack project bundle',
+    title: 'New project from a SciStack bundle',
   });
   if (!picked || picked.length === 0) return;
   const bundle = picked[0].fsPath;

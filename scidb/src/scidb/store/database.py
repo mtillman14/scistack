@@ -104,6 +104,8 @@ def configure_database(
     dataset_db_path: str | Path,
     dataset_schema_keys: list[str],
     schema_key_types: "dict[str, str] | None" = None,
+    *,
+    starter_rows: bool = True,
 ) -> "DatabaseManager":
     """
     Configure the global database connection.
@@ -138,6 +140,15 @@ def configure_database(
             raises ``SchemaKeyTypeConflictError``. Omitting the argument
             uses whatever is stored. Change a stored type with
             ``db.set_schema_key_type`` or the GUI's Numeric checkbox.
+        starter_rows: False opens the database to RECEIVE a bundle import
+            (``scidb.project.bundle.import_project``, plan D13): no starter
+            rows are written -- the known variable types are not
+            auto-registered (a type registers on first use instead), and
+            ``db.starter_rows`` tells the layers above (the GUI's root-pipeline
+            seed) to write none either. The import's ``table_copy.load``
+            refuses a table that already holds rows, so this is what lets it
+            load the bundle's rows into empty tables. The one owner of "no
+            starter rows".
 
     Returns:
         The DatabaseManager instance
@@ -169,9 +180,16 @@ def configure_database(
                 dataset_schema_keys=dataset_schema_keys,
                 dataset_schema_key_types=schema_key_types,
             )
-        with timer.phase("register_types"):
-            for cls in BaseVariable._all_subclasses.values():
-                db.register(cls)
+        db.starter_rows = starter_rows
+        if starter_rows:
+            with timer.phase("register_types"):
+                for cls in BaseVariable._all_subclasses.values():
+                    db.register(cls)
+        else:
+            Log.info(
+                f"configure_database: starter_rows=False (opened for an import): "
+                f"{len(BaseVariable._all_subclasses)} known type(s) not auto-registered"
+            )
         db.set_current_db()
 
         # Propagate schema keys to scifor so that DataFrame detection and
@@ -601,6 +619,10 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
         RawSignal.save(np.eye(3), subject=1, session=1)
         loaded = RawSignal.load(subject=1, session=1)
     """
+
+    #: False when ``configure_database(..., starter_rows=False)`` opened it to
+    #: receive a bundle import: nothing may write starter rows (plan D13).
+    starter_rows: bool = True
 
     def __init__(
         self,
