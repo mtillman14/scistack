@@ -85,7 +85,7 @@ the first, and used its vocabulary to answer the second:
 
 | | question | answer | consumer |
 |---|---|---|---|
-| **Supersession key** | "does this new record *replace* that old one, or coexist with it?" | ONE rule since 2026-11-01 (`provenance_query.variant_keys_batch` + `current_record_ids`): producing function name + accumulated constants + consumed input locations, with run-option and renamed-function supersession, and a newer hand save replacing every variant saved before it at its location; never the function hash. A newer record of another variant never makes consumers stale | `load`, node state, `find_record_id`, the location picker |
+| **Supersession key** | "does this new record *replace* that old one, or coexist with it?" | ONE rule since 2026-11-01, SQL since 2026-12-08 (the `scidb_current_record()` macro, read by `provenance_query.variant_keys_batch` + `current_record_ids`): producing function name + accumulated constants + consumed input locations, with run-option and renamed-function supersession, and a newer hand save replacing every variant saved before it at its location; never the function hash. A newer record of another variant never makes consumers stale | `load`, node state, `find_record_id`, the location picker |
 | **Display discriminator** | "these records coexist on screen — what do I *call* each one?" | `variant_identity_batch` — branch params + `fn_version` / `is_latest` | variable panel, Plot Studio |
 
 The supersession answer is **right and did not change**: a body edit produces a

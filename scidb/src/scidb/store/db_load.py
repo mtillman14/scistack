@@ -194,6 +194,7 @@ class LoadMixin:
                 self._duck,
                 list(zip(df["record_id"], df["variable_name"], df["schema_id"], df["timestamp"])),
                 context=f"_find_record({type_name}, latest)",
+                include_excluded=include_excluded,
             )
             if current.dropped_by_family or current.dropped_globally:
                 Log.info(

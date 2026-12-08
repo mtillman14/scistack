@@ -286,19 +286,23 @@ def _check_log_shapes(duck, decls: list[TableDecl]) -> None:
 
 def ensure_macros(duck) -> int:
     """Create scidb's table macros (``scidb.provenance.graph.provenance_macros``
-    owns their bodies); returns how many. ``CREATE OR REPLACE`` every time,
+    owns the lineage ones, ``scidb.provenance.query.current_record_macros``
+    the "which result is current" ones, which read the lineage ones); returns
+    how many. ``CREATE OR REPLACE`` every time,
     so the definition in the file always matches this code (no stale body
     after an upgrade). A writable connection stores them in the database,
     where raw-SQL readers (MATLAB, ``scidb sql``) find them too. A read-only
     connection cannot store anything, so it gets ``TEMP`` copies of the same
     bodies (they shadow any older stored ones for this connection)."""
     from scidb.provenance.graph import provenance_macros
+    from scidb.provenance.query import current_record_macros
 
     read_only = getattr(duck, "read_only", False)
     kind = "TEMP MACRO" if read_only else "MACRO"
-    macros = provenance_macros()
-    for name, body in macros:
-        duck.execute(f"CREATE OR REPLACE {kind} {name}() AS TABLE {body}")
+    macros = [(name, "", body) for name, body in provenance_macros()]
+    macros += current_record_macros()
+    for name, params, body in macros:
+        duck.execute(f"CREATE OR REPLACE {kind} {name}({params}) AS TABLE {body}")
     if (id(duck), "__macros__") not in _LOGGED:
         _LOGGED.add((id(duck), "__macros__"))
         Log.debug(
@@ -883,7 +887,7 @@ _core(
 # recorded name is identity, so after a rename the old name's records are
 # a different variant from the new name's; this fact is what makes the
 # old name's records saved before ``renamed_at`` stale for "current"
-# (``provenance_query.renamed_superseded_records``) -- kept, never latest.
+# (``scidb_current_record()``, rule 3: ``provenance_query.current_record_ids``) -- kept, never latest.
 _core(
     "_function_rename",
     """
