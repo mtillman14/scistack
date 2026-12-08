@@ -226,6 +226,10 @@ class TraceNode:
     #: ``include_runs=True`` — it is an extra join, and most trace callers are
     #: asking about the recipe rather than the executions.
     runs: list[RunRef] = field(default_factory=list)
+    #: ``"deleted on <date> (<reason>)"`` when the record is kept as lineage
+    #: but its data was deleted (plan D2, D9; ``scidb.store.deleted_records``).
+    #: None when its data is present.
+    deleted: str | None = None
 
 
 @dataclass
@@ -1002,6 +1006,9 @@ class Inspector:
         }
         saves = self._latest_saves_batch(rids)
         run_info = self._run_info_batch(rids)
+        from scidb.store.deleted_records import deleted_on_batch
+
+        deleted = deleted_on_batch(self._db, rids)
         path_specs = {
             inv_id: provenance_query.invocation_path_inputs(duck, inv_id)
             for inv_id in {p[0] for p in producing.values()}
@@ -1072,6 +1079,7 @@ class Inspector:
                         ordinals.get(inv[1], {}).get(inv[2]) if inv else None
                     ),
                     runs=runs,
+                    deleted=deleted.get(nrid),
                 )
             )
         edges = [

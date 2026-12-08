@@ -53,10 +53,18 @@ def test_one_good_save_makes_it_not_empty(db):
     assert scidb.is_empty(db) is False
 
 
-def test_clear_data_makes_it_empty_again(db):
+def test_clear_data_keeps_it_not_empty(db):
+    """Since plan-duckdb-owned-state D2/D8 (2026-12-07) a clear deletes only
+    the data and keeps the records as lineage. They still name their keys
+    (``key_usage``), so the keys stay fixed and the dataset is not "empty"
+    (the ``DuplicateLocationError`` remedy must not offer a key change),
+    while no variable has data left to count."""
+    from scidb.store.emptiness import variable_record_counts
+
     IeDemo.save(1.0, db=db, subject="S1")
     clear_data(db, "test")
-    assert scidb.is_empty(db) is True
+    assert scidb.is_empty(db) is False
+    assert variable_record_counts(db) == {}
 
 
 @pytest.mark.parametrize("saved", [False, True])

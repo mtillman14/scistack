@@ -130,8 +130,10 @@ def _snapshot(db):
 def _low_hz_values(db, variable):
     from scidb.provenance.query import branch_params_batch
 
+    # Records with data: a delete keeps the `_record` rows as lineage (plan D2).
     rids = [r[0] for r in db._duck.fetchall(
-        "SELECT record_id FROM _record WHERE type = ?", [variable]
+        "SELECT DISTINCT r.record_id FROM _record r JOIN _record_save s "
+        "ON s.record_id = r.record_id WHERE r.type = ?", [variable]
     )]
     return sorted(bp.get("vd_bandpass.low_hz") for bp in branch_params_batch(db._duck, rids).values())
 
@@ -164,8 +166,10 @@ class TestDelete:
         result = delete_variant(db, _target(db, 10), "bad calibration",
                                 expect_fingerprint=plan.fingerprint)
         assert result.plan.record_ids == plan.record_ids
-        assert _count(db, "_record", "WHERE record_id IN (" + ", ".join("?" * len(plan.record_ids)) + ")",
-                      plan.record_ids) == 0
+        in_plan = "WHERE record_id IN (" + ", ".join("?" * len(plan.record_ids)) + ")"
+        # The data goes; the `_record` rows stay as lineage (plan D2).
+        assert _count(db, "_record_save", in_plan, plan.record_ids) == 0
+        assert _count(db, "_record", in_plan, plan.record_ids) == len(plan.record_ids)
         assert _low_hz_values(db, "VdFiltered") == [20, 20]
         assert _low_hz_values(db, "VdSteps") == [20, 20]
 
@@ -184,11 +188,10 @@ class TestDelete:
         # Shared constants and the raw input are never touched.
         assert after["_constant"] == before["_constant"]
         assert after["VdRaw_data"] == before["VdRaw_data"]
-        # The low_hz=10 bandpass run produced only deleted records: gone. The
-        # detect run also produced the surviving low_hz=20 steps: kept.
-        runs = {r[0] for r in db._duck.fetchall("SELECT function_name FROM _run")}
-        assert runs == {"vd_bandpass", "vd_detect"}
-        assert after["_run"] == before["_run"] - 1
+        # Lineage is kept (plan D2): every run, invocation and edge stays.
+        for table in ("_record", "_invocation", "_invocation_input",
+                      "_invocation_output", "_run", "_run_invocation"):
+            assert after[table] == before[table], table
 
     def test_the_load_afterwards_is_unambiguous(self, db):
         with pytest.raises(AmbiguousVersionError):
@@ -242,7 +245,7 @@ class TestAtomic:
         real = variant_delete._delete_in
 
         def failing(duck, table, column, ids):
-            if table == "_record":
+            if table == "_record_save":
                 raise RuntimeError("simulated failure")
             return real(duck, table, column, ids)
 
@@ -408,7 +411,8 @@ class TestTrash:
         e = trash.entry(db, tid)
         assert e.state == trash.STATE_TRASHED
         assert e.files and all(p.exists() for p in trash.file_paths(e))
-        assert sum(f["rows"] for f in e.files if f["table"] == "_record") == 4
+        assert sum(f["rows"] for f in e.files if f["table"] == "_record_save") == 4
+        assert {f["table"] for f in e.files} == {"VdFiltered_data", "VdSteps_data", "_record_save"}
         (stone,) = tombstones(db)
         assert stone.trash_state == trash.STATE_TRASHED
 
@@ -418,7 +422,7 @@ class TestTrash:
         assert _rows(db) != before
         restored = restore_deleted(db, result.tombstone.tombstone_id)
         assert _rows(db) == before
-        assert restored.restored_rows["_record"] == 4
+        assert restored.restored_rows["_record_save"] == 4
         # Both variants are back, so the unnamed load is ambiguous again.
         with pytest.raises(AmbiguousVersionError):
             VdFiltered.load(subject="01")
@@ -463,7 +467,7 @@ class TestTrash:
             subject=list(SUBJECTS), trial=[],
         )
         before = _rows(db)
-        with pytest.raises(TrashConflict, match="exist again"):
+        with pytest.raises(TrashConflict, match="have data again"):
             restore_deleted(db, result.tombstone.tombstone_id)
         assert _rows(db) == before
         assert trash.entry(db, result.tombstone.tombstone_id).state == trash.STATE_TRASHED
@@ -472,7 +476,7 @@ class TestTrash:
         real = variant_delete._delete_in
 
         def failing(duck, table, column, ids):
-            if table == "_record":
+            if table == "_record_save":
                 raise RuntimeError("simulated failure")
             return real(duck, table, column, ids)
 

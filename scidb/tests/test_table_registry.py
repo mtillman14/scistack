@@ -145,12 +145,11 @@ _INTENT = {
 }
 _DATA = {"_registered_types", "_variables", "_variable_groups", "_record_save"}
 _CLEARED = {
-    "_schema",  # the data addresses go with the data (2026-11-17)
-    "_record", "_constant", "_invocation", "_function_source",
-    "_invocation_input", "_invocation_output", "_invocation_pooled", "_run_invocation",
-    "_function_rename", "_record_save", "_run_outcome", "_run_summary",
-    "_trash",  # undo trash of variant deletes; meaningless after a clear (2026-11-19)
-    "_invocation_path_output",  # goes with its invocation (2026-12-03)
+    # Plan-duckdb-owned-state D8 (2026-12-07): a clear deletes only the
+    # variables' data, the `<Type>_data` rows and the save events. Lineage,
+    # locations, run history and the trash state are kept (D1, D2); this
+    # supersedes the 2026-11-17 / 2026-11-19 / 2026-12-03 entries here.
+    "_record_save",
 }
 
 

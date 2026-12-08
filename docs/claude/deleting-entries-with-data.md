@@ -82,7 +82,12 @@ This amends `undo-redo.md`'s "data is never undoable".
     - A mirror per `<Type>_data` would be a second owner of each column list.
     - Parquet keeps the column types.
     - Purging frees disk space.
-- **State:** one `_trash` row per tombstone (`trashed` / `restored` / `purged`).
+  - Since 2026-12-07 (plan-duckdb-owned-state WP A9) the files hold only
+    data: the `<Type>_data` rows and the `_record_save` rows. Lineage is
+    never deleted, so it is never trashed (see "Lineage is kept" below).
+- **State:** the current `_trash` row per tombstone (`trashed` / `restored` /
+  `purged`). `_trash` is append-only since 2026-12-07: a log `_trash__log`
+  behind the view `_trash`; a state change appends a row.
   - It also holds the record / invocation / run ids, the released pins and the
     plan fingerprint.
   - `Tombstone.trash_state` reads it. `None` means a hard delete: a clear, a
@@ -91,15 +96,15 @@ This amends `undo-redo.md`'s "data is never undoable".
   the files in one transaction, then re-pins the released pins.
   - It is refused (`trash.TrashConflict`, nothing written) when:
     - a file is missing or a table is gone;
-    - a record, invocation or run id is live again (a re-run);
-    - an edge would point at something deleted since.
+    - a record has data again (a re-run saved it: it has a `_record_save` row);
+    - a clear ran since the delete (records saved before a clear stay gone, D8).
 - **Redo** (`delete_again`) re-plans with a `record_ids` target and requires the
   original fingerprint. A record computed from the restored data since then
   makes the redo refuse rather than delete something unplanned. It reuses the
   tombstone.
 - **Purge:** `trash.purge_trash` (`scidb purge-trash --yes`).
   `trash.sweep_orphans` removes folders with no `trashed` row: left by a crash
-  mid-delete, or after `clear_data` (which empties `_trash` and calls the sweep).
+  mid-delete. (Before 2026-12-07 `clear_data` emptied `_trash` too; it keeps it now.)
 - **Failure:** a delete that rolls back removes its folder (`TrashWriter.discard`).
 - **Ctrl Z.** One Delete is one undoable handler call, so one Ctrl Z step.
   - The service calls `history.note_trash(tombstone_id)` after the scidb delete;
@@ -112,6 +117,61 @@ This amends `undo-redo.md`'s "data is never undoable".
     (`history._purge_aged_out`).
   - The Variants popup's delete is undoable the same way (2026-11-19).
 
+## Lineage is kept; only data is deleted (2026-12-07)
+
+Plan `.claude/plan-duckdb-owned-state.md`, decisions D1, D2, D8 and D9, WP A9.
+The database is append-only; its one exception is deleting variables' data.
+
+**What a variant delete or a clear deletes:** the `<Type>_data` rows and the
+`_record_save` save events of the records, nothing else
+(`deleted_records.data_tables`). Both run inside
+`duck.allow_data_delete(reason, tables)`, which names exactly those tables, so
+the append-only guard refuses a delete on any lineage table.
+
+**What stays:** `_record`, `_invocation*`, `_run*`, `_constant`,
+`_function_source`, `_schema`, tombstones, pins, the trash state.
+
+**"Record kept, data gone".** Owner: `scidb/store/deleted_records.py`.
+
+- A variable record has data exactly when it has a save event
+  (`has_data_sql`). `_record_save` is classified as data where it is declared:
+  its bundle section is `data`.
+- Load, the skip gate, `current_record_ids` and variant cards already start
+  from `_record_save`, so a record whose data is gone is absent there with no
+  change.
+- Readers that start from `_record` or the graph ask `has_data_sql`:
+  - node completeness (`present_invocation_schema_pairs`; otherwise a deleted
+    result would leave its node green);
+  - `emptiness.variable_record_counts`;
+  - `_any_records_exist`, so a load after a clear says "no saved records".
+- `emptiness.is_empty` still counts kept records. They still name their
+  locations and keys (`key_usage`), so a cleared dataset's existing keys
+  stay fixed.
+- Lineage views say why: `TraceNode.deleted` (`Inspector.trace`) reads
+  `deleted_on_batch`, which gives "deleted on <date> (<reason>)" from the
+  newest tombstone that applies. A clear's tombstone applies to every record.
+
+**The cleared marker (D8).** `clear_data` appends one `_data_clear` row (`seq`
+from `_append_seq`, `cleared_at` in naive UTC). It is the one owner of
+"cleared". Readers:
+
+- `outcomes.latest_outcomes`: run outcomes before it are history, not status;
+- `status._resolve_step`: the last run counts only after it;
+- `variant_delete._restore_conflicts`: a delete made before it cannot be
+  restored.
+
+**A clear no longer empties `_schema`** (D8 supersedes the 2026-11-17
+decision). Expected locations and `for_each(key=[])` still see the old key
+values after a clear.
+
+```mermaid
+flowchart LR
+    D["delete / clear"] -->|allow_data_delete| T["Type_data rows<br/>_record_save rows"]
+    D -.->|kept| L["_record, _invocation*, _run*,<br/>_constant, _schema"]
+    C["clear"] --> M["_data_clear marker<br/>(seq from _append_seq)"]
+    M --> S["outcomes / status / restore<br/>ignore what came before"]
+```
+
 ## Known gaps
 
 - A Parameter target matches plain constant edges only. A value that reaches a
@@ -119,3 +179,10 @@ This amends `undo-redo.md`'s "data is never undoable".
   not found.
 - Trash files stay on this machine; a bundle does not carry them.
 - `clear_data` is still a hard delete (its own `--backup` is the undo).
+- Only `Inspector.trace` shows "deleted on <date>" so far. The other history
+  views (run reports, `upstream_provenance`, the GUI panels) show a deleted
+  record without that note.
+- `_data_clear` travels in no bundle. An imported project does not know about
+  an earlier clear.
+- The clear's GUI-canvas refusal is still in place. It was needed because a
+  clear used to delete history; it no longer does.

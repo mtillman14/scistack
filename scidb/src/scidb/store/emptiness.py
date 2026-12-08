@@ -31,20 +31,29 @@ def _internal_types_sql() -> str:
 
 
 def variable_record_counts(db: "DatabaseManager") -> dict[str, int]:
-    """``{variable: saved records}``, internal record types excluded."""
+    """``{variable: saved records with data}``, internal record types
+    excluded. A record kept as lineage after its data was deleted
+    (``scidb.store.deleted_records``) is not counted."""
+    from scidb.store.deleted_records import has_data_sql
+
     duck = db._duck
     if not duck.table_exists("_record"):
         return {}
     rows = duck.fetchall(
-        f"SELECT type, COUNT(*) FROM _record WHERE type NOT IN "
-        f"({_internal_types_sql()}) GROUP BY type ORDER BY type"
+        f"SELECT r.type, COUNT(*) FROM _record r WHERE r.type NOT IN "
+        f"({_internal_types_sql()}) AND {has_data_sql('r')} GROUP BY r.type ORDER BY r.type"
     )
     return {rtype: int(n) for rtype, n in rows}
 
 
 def is_empty(db: "DatabaseManager") -> bool:
     """True when no variable holds a saved record. One ``EXISTS``, so it never
-    counts a large table."""
+    counts a large table.
+
+    A record kept as lineage after its data was deleted (a clear, a variant
+    delete: plan D2) still counts: it still names its location and its keys
+    (``key_usage``), so a cleared dataset's existing keys stay fixed, and the
+    ``DuplicateLocationError`` remedy must not say they can still change."""
     started = time.perf_counter()
     duck = db._duck
     first = None

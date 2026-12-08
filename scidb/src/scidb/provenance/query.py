@@ -2605,7 +2605,13 @@ def present_invocation_schema_pairs(duck, inv_ids) -> set:
     invocation_id, distinguished only by the output's schema location. For
     variable-input functions each combo already has a distinct invocation_id, so
     this reduces to plain invocation presence.
+
+    An output whose data was deleted is kept as lineage (plan D2) but does not
+    count: ``deleted_records.has_data_sql``. Without it a deleted or cleared
+    result would leave its node green.
     """
+    from scidb.store.deleted_records import has_data_sql
+
     ids = list(inv_ids)
     if not ids:
         return set()
@@ -2614,7 +2620,7 @@ def present_invocation_schema_pairs(duck, inv_ids) -> set:
         f"SELECT DISTINCT io.invocation_id, r.schema_id "
         f"FROM _invocation_output io "
         f"JOIN _record r ON r.record_id = io.output_record_id "
-        f"WHERE io.invocation_id IN ({placeholders})",
+        f"WHERE io.invocation_id IN ({placeholders}) AND {has_data_sql('r')}",
         ids,
     )
     return {(r[0], r[1]) for r in rows}
@@ -3643,8 +3649,21 @@ def current_record_ids(duck, rows, *, context: str = "current_record_ids") -> Cu
     (:func:`latest_at_location_batch`, :func:`superseded_batch`) and the
     location picker (:func:`current_records_by_schema_batch`) all ask this,
     so what a load returns and what staleness compares against cannot differ.
+
+    A record kept as lineage after its data was deleted (plan D2, D9) is
+    never current: its save events went with its data
+    (``scidb.store.deleted_records``), so it has no ``timestamp`` and every
+    caller, which builds ``rows`` from ``_record_save``, leaves it out. A row
+    with no timestamp is dropped here too, so no caller can make one current.
     """
     rows = list(rows)
+    no_save = [r[0] for r in rows if r[3] is None]
+    if no_save:
+        logger.debug(
+            "%s: %d candidate(s) have no save event (data deleted?); not current: %s",
+            context, len(no_save), no_save[:5],
+        )
+        rows = [r for r in rows if r[3] is not None]
     all_rids = [r[0] for r in rows]
     if not all_rids:
         return CurrentRecords(kept=frozenset(), variant_keys={})

@@ -26,18 +26,20 @@ wrote the same records, a redo when the plan is no longer the same. The trash
 lasts until ``trash.purge_trash``. See
 ``docs/claude/deleting-entries-with-data.md``.
 
-What is removed, for the planned records:
+What is removed, for the planned records (since 2026-12-07, plan
+``.claude/plan-duckdb-owned-state.md`` WP A9, D2 and D9): **only their data**,
+the ``<Type>_data`` rows and the ``_record_save`` save events
+(``deleted_records.data_tables``), inside
+``duck.allow_data_delete(...)``, the append-only guard's one allowance.
 
-* ``<Type>_data`` rows, ``_record_save`` and ``_record``;
-* ``_invocation_output`` edges, and ``_invocation_input`` edges into them;
-* invocations left with no output, with their ``_invocation_input`` and
-  ``_run_invocation`` rows;
-* runs left with no invocation.
-
-What survives: shared ``__constant__`` / ``__pathinput__`` records (other
-variants use them), ``_function_source``, ``_schema`` rows, files on disk
-(``generates_file``), and any invocation or run that also produced a record
-that is not being deleted.
+Everything else is lineage and stays: ``_record``, every ``_invocation*``
+edge, ``_run*``, ``_constant``, ``_function_source``, ``_schema``, files on
+disk (``generates_file``). A kept record without data is absent for load,
+node state and "current" (it has no save event), and lineage views show it
+as "deleted on <date>" (``scidb.store.deleted_records``, the owner of
+"record kept, data gone"). ``DeletePlan.invocation_ids`` / ``run_ids`` still
+name the invocations and runs left with no data, for the dialog; they are
+not deleted.
 
 Target kinds (a list of dicts, combined as a union):
 
@@ -88,6 +90,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
+from scidb.store.deleted_records import cleared_since, data_tables, has_data_sql, with_data
 from scidb.store.tables import VARIANT_TOMBSTONE
 
 if TYPE_CHECKING:
@@ -518,6 +521,18 @@ def delete_plan(db: "DatabaseManager", targets: list[dict]) -> DeletePlan:
         raise ValueError("delete: no targets")
     seeds, warnings = _located_seeds(db, targets)
     downstream = _downstream(duck, seeds) if seeds else set()
+    # Only records whose data is still there can be deleted. The walk above
+    # still crosses kept records whose data is gone (lineage stays, D2), and
+    # glue / constant records, which have no data of their own.
+    walked = seeds | downstream
+    deletable = with_data(duck, walked, variables_only=True)
+    if len(deletable) < len(walked):
+        Log.debug(
+            f"delete_plan: {len(walked) - len(deletable)} walked record(s) have no "
+            f"data to delete (internal types, or deleted before); not planned"
+        )
+    seeds &= deletable
+    downstream &= deletable
     rids = sorted(seeds | downstream)
     rid_set = set(rids)
 
@@ -562,10 +577,13 @@ def delete_plan(db: "DatabaseManager", targets: list[dict]) -> DeletePlan:
             )
         }
     outputs = pq.invocation_outputs_batch(duck, sorted(touched))
+    # Left with no data: every output planned, or already without data.
+    every_out = {out_rid for outs in outputs.values() for _n, out_rid, _t in outs}
+    no_data = every_out - with_data(duck, every_out)
     dead_invs = sorted(
         inv
         for inv in touched
-        if all(out_rid in rid_set for _n, out_rid, _t in outputs.get(inv, ()))
+        if all(out_rid in rid_set or out_rid in no_data for _n, out_rid, _t in outputs.get(inv, ()))
     )
     run_rows = pq._chunked_in(
         duck,
@@ -585,7 +603,8 @@ def delete_plan(db: "DatabaseManager", targets: list[dict]) -> DeletePlan:
     if affected_types:
         remaining = pq._chunked_in(
             duck,
-            "SELECT type, schema_id, record_id FROM _record WHERE type IN ({ph})",
+            "SELECT r.type, r.schema_id, r.record_id FROM _record r "
+            f"WHERE r.type IN ({{ph}}) AND {has_data_sql('r')}",
             affected_types,
         )
         kept: dict = {}
@@ -671,19 +690,16 @@ def _delete_in(duck, table: str, column: str, ids) -> int:
     return int(n)
 
 
-def _remove_rows(duck, plan: DeletePlan, writer) -> dict:
-    """Delete the plan's rows, table by table, each saved to the trash first
-    (``writer.save``; a no-op writer makes it a hard delete). Returns
+def _remove_rows(duck, plan: DeletePlan, writer, reason: str) -> dict:
+    """Delete the plan's records' DATA (``<Type>_data`` rows and their
+    ``_record_save`` save events: ``deleted_records.data_tables``), each
+    table's rows saved to the trash first (``writer.save``; a no-op writer
+    makes it a hard delete). Lineage is kept (plan D2). Returns
     ``{table: rows deleted}``. The caller holds the transaction.
 
-    The order matters for the trash: each step's rows are saved AFTER the
-    earlier steps deleted theirs, so every row lands in exactly one file."""
-    from scidb.provenance.graph import GLUE_RECORD_TYPES
+    The deletes run inside ``duck.allow_data_delete`` naming exactly these
+    tables, so the append-only guard refuses any other (a lineage table)."""
     from scidb.provenance.query import _chunked_in
-
-    def move(table, column, ids):
-        writer.save(table, column, ids)
-        return _delete_in(duck, table, column, ids)
 
     types = {
         t
@@ -693,29 +709,17 @@ def _remove_rows(duck, plan: DeletePlan, writer) -> dict:
             plan.record_ids,
         )
     }
-
+    tables = data_tables(duck, types)
     deleted: dict = {}
-    deleted["_invocation_output"] = move("_invocation_output", "output_record_id", plan.record_ids)
-    deleted["_invocation_input"] = move(
-        "_invocation_input", "input_record_id", plan.record_ids
-    ) + move("_invocation_input", "invocation_id", plan.invocation_ids)
-    deleted["_invocation_output"] += move("_invocation_output", "invocation_id", plan.invocation_ids)
-    deleted["_run_invocation"] = move("_run_invocation", "invocation_id", plan.invocation_ids)
-    deleted["_invocation_pooled"] = move("_invocation_pooled", "invocation_id", plan.invocation_ids)
-    deleted["_invocation_path_output"] = move(
-        "_invocation_path_output", "invocation_id", plan.invocation_ids
-    )
-    deleted["_invocation"] = move("_invocation", "invocation_id", plan.invocation_ids)
-    deleted["_run_outputs"] = move("_run_outputs", "run_id", plan.run_ids)
-    deleted["_run"] = move("_run", "run_id", plan.run_ids)
-    for t in sorted(types):
-        if t in GLUE_RECORD_TYPES:
-            continue
-        table = f"{t}_data"
-        if duck.table_exists(table):
-            deleted[table] = move(table, "record_id", plan.record_ids)
-    deleted["_record_save"] = move("_record_save", "record_id", plan.record_ids)
-    deleted["_record"] = move("_record", "record_id", plan.record_ids)
+    with duck.allow_data_delete(f"variant delete: {reason}", tables):
+        for table in tables:
+            t0 = time.perf_counter()
+            writer.save(table, "record_id", plan.record_ids)
+            deleted[table] = _delete_in(duck, table, "record_id", plan.record_ids)
+            Log.info(
+                f"delete_variant: deleted {deleted[table]} row(s) from {table} "
+                f"({(time.perf_counter() - t0) * 1000:.1f} ms)"
+            )
     return deleted
 
 
@@ -771,7 +775,7 @@ def _execute(
             if not plan.record_ids:
                 raise ValueError(f"{label}: the targets match no records")
 
-            deleted = _remove_rows(duck, plan, writer)
+            deleted = _remove_rows(duck, plan, writer, reason)
 
             if redo_of is None:
                 tomb = write_tombstone(
@@ -851,45 +855,22 @@ def _restore_conflicts(db, e) -> list[str]:
     for table in sorted({f["table"] for f in e.files}):
         if not duck.table_exists(table):
             conflicts.append(f"table {table} no longer exists")
-    for table, column, ids, what in (
-        ("_record", "record_id", e.record_ids, "record"),
-        ("_invocation", "invocation_id", e.invocation_ids, "invocation"),
-        ("_run", "run_id", e.run_ids, "run"),
-    ):
-        back = _live(duck, table, column, ids)
-        if back:
-            conflicts.append(
-                f"{len(back)} {what}(s) exist again (re-run since the delete?), "
-                f"e.g. {sorted(back)[:3]}"
-            )
-    # Edges must point at something: a restored row or a live one.
-    restored_invs = set(e.invocation_ids)
-    for table in (
-        "_invocation_input", "_invocation_output", "_run_invocation", "_invocation_pooled",
-        "_invocation_path_output",
-    ):
-        wanted = trash.distinct_in_files(duck, e, table, "invocation_id") - restored_invs
-        gone = wanted - _live(duck, "_invocation", "invocation_id", wanted)
-        if gone:
-            conflicts.append(
-                f"{len(gone)} {table} row(s) belong to invocation(s) deleted since, "
-                f"e.g. {sorted(gone)[:3]}"
-            )
-    wanted = trash.distinct_in_files(duck, e, "_invocation_input", "input_record_id") - set(e.record_ids)
-    gone = wanted - _live(duck, "_record", "record_id", wanted)
-    if gone:
+    # The trash holds only data (lineage was kept, plan D2), so the one
+    # collision is a record whose data is back: a re-run saved it again.
+    back = _live(duck, "_record_save", "record_id", e.record_ids)
+    if back:
         conflicts.append(
-            f"{len(gone)} input record(s) of restored invocations were deleted since, "
-            f"e.g. {sorted(gone)[:3]}"
+            f"{len(back)} record(s) have data again (re-run since the delete?), "
+            f"e.g. {sorted(back)[:3]}"
         )
-    restored_runs = set(e.run_ids)
-    wanted = (
-        trash.distinct_in_files(duck, e, "_run_invocation", "run_id")
-        | trash.distinct_in_files(duck, e, "_run_outputs", "run_id")
-    ) - restored_runs
-    gone = wanted - _live(duck, "_run", "run_id", wanted)
-    if gone:
-        conflicts.append(f"{len(gone)} run(s) were deleted since, e.g. {sorted(gone)[:3]}")
+    # A clear since: records saved before its marker count as gone (D8), so
+    # their data must not come back from an older delete's trash.
+    marker = cleared_since(duck, e.updated_at)
+    if marker is not None:
+        conflicts.append(
+            f"the data was cleared since this delete (on {marker.cleared_at:%Y-%m-%d %H:%M} "
+            f"UTC: {marker.reason}); records saved before a clear stay gone"
+        )
     return conflicts
 
 
@@ -901,7 +882,7 @@ def restore_conflicts(db: "DatabaseManager", tombstone_id: str) -> list[str]:
 
     e = trash.entry(db, tombstone_id)
     if e is None:
-        return [f"delete {tombstone_id} has no trash (a hard delete, or the database was cleared)"]
+        return [f"delete {tombstone_id} has no trash (a hard delete: a database with no file)"]
     if e.state != trash.STATE_TRASHED:
         return [f"delete {tombstone_id}: its trash is {e.state}"]
     return _restore_conflicts(db, e)
@@ -930,7 +911,7 @@ def redo_conflicts(db: "DatabaseManager", tombstone_id: str) -> list[str]:
 def restore_deleted(db: "DatabaseManager", tombstone_id: str) -> RestoreResult:
     """Undo a delete: put every trashed row back, re-activate the pins it
     released, and mark it ``restored``. All or nothing: any conflict (a re-run
-    wrote the same records, something it pointed at was deleted since, a file
+    saved the same records again, the data was cleared since, a file
     is missing) raises ``trash.TrashConflict`` and writes nothing."""
     from scidb.store import trash
     from scidb.store.variant_pins import active_pins, forget_type_graph, pin_variant
@@ -941,7 +922,7 @@ def restore_deleted(db: "DatabaseManager", tombstone_id: str) -> RestoreResult:
     if e is None:
         raise trash.TrashConflict(
             f"restore {tombstone_id}: not undoable",
-            ["no trash for this delete (a hard delete, a cleared database, or an unknown id)"],
+            ["no trash for this delete (a hard delete, or an unknown id)"],
         )
     if e.state != trash.STATE_TRASHED:
         raise trash.TrashConflict(

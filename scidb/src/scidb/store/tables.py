@@ -322,6 +322,13 @@ def _core(
 
 #: The run log a clear keeps (user decision 2026-10-21).
 _RUN_LOG = "the run log: that a run happened, when, and its origin (user decision 2026-10-21)"
+#: Lineage a data delete keeps (plan-duckdb-owned-state D2; D8 for a clear).
+_LINEAGE = "lineage: kept when variables' data is deleted (plan D2, D8)"
+#: Locations a clear keeps (D8 supersedes the 2026-11-17 decision to empty them).
+_LOCATIONS = "locations: kept records point at them, and no row is ever deleted (plan D1, D8)"
+#: Run history a clear keeps; its cleared marker (``_data_clear``) makes rows
+#: recorded before it history rather than status.
+_RUN_HISTORY = "run history: kept, and read as status only after the last clear marker (plan D8)"
 
 
 def _schema_columns(schema_keys: Sequence[str]) -> str:
@@ -344,13 +351,12 @@ SCHEMA = _core(
     # schema_level ("the deepest named key in list order") is gone since
     # 2026-12-06: a location is its key SET (plan-order-free-keys.md, stage B).
     "ALTER TABLE _schema DROP COLUMN IF EXISTS schema_level",
-    # Cleared (user decision 2026-11-17): a clear removes the data ADDRESSES
-    # too, not only the values. Expected locations, for_each(key=[]) levels
-    # and the location picker all read their key values from here, so a kept
-    # _schema left every node "expected but missing" after a clear. Ids
-    # restart at 1; record ids hash key VALUES, not schema_id, so a re-run
-    # still reproduces them, and no reader caches a schema_id across calls.
-    bundle=BUNDLE_HISTORY, cleared=True,
+    # Kept by a clear since 2026-12-07 (plan-duckdb-owned-state D8, which
+    # supersedes the 2026-11-17 decision to empty it): kept `_record` rows
+    # point at these locations, and the database never deletes a row (D1).
+    # So after a clear, expected locations, for_each(key=[]) levels and the
+    # location picker still know the old key values.
+    bundle=BUNDLE_HISTORY, kept=_LOCATIONS,
 )
 
 # Append-only (plan D1, WP A6): a log keyed by variable_name. A save whose
@@ -409,6 +415,13 @@ _core(
 # uniquely provides is per-save recency for the "latest" variant collapse
 # (``_record`` is inserted ON CONFLICT DO NOTHING, so its ``created_at`` is
 # frozen at the first save).
+#
+# DATA, not lineage (its bundle section is `data`, beside the `<Type>_data`
+# tables): a data delete (`variant_delete`, `clear_data`) removes a record's
+# save events with its data rows, and keeps the `_record` row and the graph.
+# So a variable record has data exactly when it has a save event
+# (`scidb.store.deleted_records`, the owner of "record kept, data gone"). The
+# only table a clear empties (`cleared=True`), besides every `<Type>_data`.
 _core(
     "_record_save",
     """
@@ -465,7 +478,7 @@ _core(
         CHECK (type NOT IN ('__constant__', '__pathinput__') OR schema_id IS NULL)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # Constant values (parallel to a variable's "<Type>_data" table).
@@ -479,7 +492,7 @@ _core(
         content_hash VARCHAR
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # A PathInput's stored SPEC (template, root_folder, ...) follows its files:
@@ -554,7 +567,7 @@ _core(
     )
     """,
     "ALTER TABLE _invocation ADD COLUMN IF NOT EXISTS distribute_to VARCHAR",
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # Which inputs of an invocation pooled whatever its location held, with no
@@ -572,7 +585,7 @@ _core(
         PRIMARY KEY (invocation_id, param_name)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # The NAME of each PathOutput an invocation wrote (scidb.model.figure_identity):
@@ -591,7 +604,7 @@ _core(
         PRIMARY KEY (invocation_id, param_name)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # The code behind a ``function_hash``. Purely additive: the hash is already
@@ -620,7 +633,7 @@ _core(
         PRIMARY KEY (function_hash, unit_name)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # What was fed into a call, and the argument slot it filled. ``selector``
@@ -647,7 +660,7 @@ _core(
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_inv_input_inv ON _invocation_input (invocation_id)",
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # The latest run's declared name for an edge an EARLIER run wrote: the edge
@@ -700,7 +713,7 @@ _core(
     # Indexes for upward/downward traversal: the recursive CTEs join
     # output_record_id -> invocation_id -> input_record_id repeatedly.
     "CREATE INDEX IF NOT EXISTS idx_inv_output_rid ON _invocation_output (output_record_id)",
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # Audit log: one row per for_each EXECUTION (fresh row every run, even when
@@ -776,7 +789,7 @@ _core(
         PRIMARY KEY (run_id, invocation_id)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # A function RENAMED (Share as library / Make my own copy:
@@ -795,7 +808,7 @@ _core(
         PRIMARY KEY (old_name, new_name, renamed_at)
     )
     """,
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 
 # ---------------------------------------------------------------------------
@@ -838,27 +851,50 @@ VARIANT_TOMBSTONE = _core(
 # deleted rows were saved as Parquet files beside the database
 # (``scidb.store.trash``), so the delete can be undone. Its own table rather
 # than tombstone columns: an existing database gains it on open, with no
-# migration (beta rule). No bundle carries it (the files stay on this machine),
-# and a clear empties it: restoring a delete onto a cleared database would
-# bring back records whose locations are gone.
-TRASH = _core(
-    "_trash",
+# migration (beta rule). No bundle carries it (the files stay on this machine).
+#
+# Append-only (plan D1; WP A9 converted it because the restore path writes it,
+# overlapping WP A5): a log keyed by tombstone_id plus a view `_trash` of the
+# current row; a state change appends a row. A clear keeps it; a delete made
+# before a clear is refused on restore instead
+# (`variant_delete._restore_conflicts`).
+TRASH = declare(
+    TableDecl.log_table(
+        "_trash",
+        owner=CORE_OWNER,
+        columns={
+            "tombstone_id": "VARCHAR",
+            "state": "VARCHAR CHECK (state IN ('trashed', 'restored', 'purged'))",
+            "trash_dir": "VARCHAR",
+            "files_json": "VARCHAR",
+            "ids_json": "VARCHAR",
+            "pins_json": "VARCHAR",
+            "fingerprint": "VARCHAR",
+            "bytes": "BIGINT CHECK (bytes >= 0)",
+            "updated_at": "VARCHAR",
+        },
+        keys=("tombstone_id",),
+        kept_reason="the undo state of variant deletes (append-only; plan D1)",
+    )
+)
+
+# The "cleared" marker (plan-duckdb-owned-state D8; scidb.store.deleted_records,
+# the one owner of "cleared"): one row per clear, write-once. Run outcomes and
+# run summaries recorded before the newest marker are history, not status.
+# `cleared_at` is naive UTC like `_run_outcome.recorded_at`. Not bundled: its
+# `seq` comes from this project's `_append_seq`.
+DATA_CLEAR = _core(
+    "_data_clear",
+    "CREATE SEQUENCE IF NOT EXISTS _append_seq",
     """
-    CREATE TABLE IF NOT EXISTS _trash (
-        tombstone_id  VARCHAR PRIMARY KEY,
-        state         VARCHAR NOT NULL,
-        trash_dir     VARCHAR NOT NULL,
-        files_json    VARCHAR NOT NULL,
-        ids_json      VARCHAR NOT NULL,
-        pins_json     VARCHAR NOT NULL,
-        fingerprint   VARCHAR NOT NULL,
-        bytes         BIGINT NOT NULL,
-        updated_at    VARCHAR NOT NULL,
-        CHECK (state IN ('trashed', 'restored', 'purged')),
-        CHECK (bytes >= 0)
+    CREATE TABLE IF NOT EXISTS _data_clear (
+        seq          BIGINT DEFAULT nextval('_append_seq') PRIMARY KEY,
+        tombstone_id VARCHAR NOT NULL,
+        cleared_at   TIMESTAMP NOT NULL,
+        reason       VARCHAR NOT NULL
     )
     """,
-    cleared=True,
+    kept="the cleared markers: the one owner of 'cleared' (plan D8)",
 )
 
 # Schema key types are dataset INTENT (user decision 2026-11-01): the type
@@ -962,7 +998,7 @@ RUN_OUTCOME = _core(
     # 'finding', the record it is about, and its kind. Added 2026-11-20.
     "ALTER TABLE _run_outcome ADD COLUMN IF NOT EXISTS record_id VARCHAR",
     "ALTER TABLE _run_outcome ADD COLUMN IF NOT EXISTS finding VARCHAR",
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_RUN_HISTORY,
 )
 
 # What only the run itself knows (scidb.provenance.run_summary, the one
@@ -1000,7 +1036,7 @@ RUN_SUMMARY = _core(
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_run_summary_fn ON _run_summary (function_name)",
-    bundle=BUNDLE_HISTORY, cleared=True,
+    bundle=BUNDLE_HISTORY, kept=_RUN_HISTORY,
 )
 
 # Which schema-key values a variable is expected to have
