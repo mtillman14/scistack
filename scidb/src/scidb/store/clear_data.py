@@ -38,8 +38,10 @@ and every GUI table are not scidb's and are untouched.
 ``_append_seq``). It is the one owner of "cleared": every record saved
 before it is gone (its save events went with its data, so load, node state
 and "current" no longer see it), and run outcomes and run summaries recorded
-before it are history, not status. Lineage views show a kept record as
-"deleted on <date> (data cleared: <reason>)"
+before it are history, not status. A location counts again only once
+something is saved there (D16, ``deleted_records.live_locations_sql``), so
+``for_each(subject=[])`` and expected locations forget the old subjects.
+Lineage views show a kept record as "deleted on <date> (data cleared: <reason>)"
 (``deleted_records.deleted_on_batch``). A variant delete made before the
 clear can no longer be restored (``variant_delete._restore_conflicts``).
 

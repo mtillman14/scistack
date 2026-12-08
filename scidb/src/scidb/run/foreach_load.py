@@ -415,6 +415,34 @@ def _drop_unpopulated_schema_columns_in_place(
     return loaded
 
 
+def _keyed_if_no_records(loaded: Any, db: Any, type_name: str) -> Any:
+    """The input table of a variable with no records with data: zero rows,
+    but keyed (every schema key, plus ``__record_id`` / ``__branch_params``).
+    Any other *loaded* value is returned unchanged.
+
+    ``_load_var_type_as_spread`` (``load_all_as_df``) answers "nothing" with
+    a frame that has no columns at all (``for_columns`` reads that as "no
+    saved records yet", so it stays). scifor treats a table without
+    schema-key columns as a CONSTANT handed whole to every call. So a never-saved, cleared or deleted input
+    (plan D9) reached ``fn`` as an empty array at every location, and its
+    empty result was saved (found 2026-12-08). Keyed, the table is per
+    location like any other, every location finds no rows and is skipped as
+    "no data", exactly like a location the variable was never saved at.
+    """
+    import pandas as pd
+
+    if not isinstance(loaded, pd.DataFrame) or len(loaded.columns) > 0:
+        return loaded
+    keys = list(getattr(db, "dataset_schema_keys", None) or [])
+    Log.info(
+        f"[load] {type_name}: no records with data — an empty keyed table, so "
+        f"every location skips it as no data (never an empty call)"
+    )
+    return pd.DataFrame(
+        {c: pd.Series(dtype=object) for c in [*keys, "__record_id", "__branch_params"]}
+    )
+
+
 def _load_input(
     var_spec: Any,
     db: Any | None,
@@ -673,6 +701,10 @@ def _load_input(
                 branch_params_filter=branch_params_filter,
                 use_default=use_default,
             )
+            loaded_df = _keyed_if_no_records(
+                loaded_df, db if db is not None else database_or_none(),
+                getattr(var_spec.data, "__name__", type(var_spec.data).__name__),
+            )
             loaded_df = _drop_unpopulated_schema_columns(
                 loaded_df,
                 _get_schema_keys(db),
@@ -712,6 +744,10 @@ def _load_input(
                     where,
                     branch_params_filter=branch_params_filter,
                     use_default=use_default,
+                )
+                loaded_df = _keyed_if_no_records(
+                    loaded_df, _check_db,
+                    getattr(var_spec, "__name__", type(var_spec).__name__),
                 )
                 return _drop_unpopulated_schema_columns(
                     loaded_df,

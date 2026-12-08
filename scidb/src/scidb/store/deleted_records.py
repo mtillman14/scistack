@@ -32,7 +32,9 @@ count as present.
   record. A clear also appends one **cleared marker** row to ``_data_clear``
   (:func:`write_clear_marker`), with a ``seq`` from ``_append_seq``. That
   marker is the one owner of "cleared": run outcomes and run summaries
-  recorded before it are history, not status (:func:`last_clear`).
+  recorded before it are history, not status (:func:`last_clear`), and a
+  location counts as existing only if something was saved there after it
+  (:func:`live_locations_sql`, plan D16).
 """
 
 from __future__ import annotations
@@ -150,6 +152,34 @@ def last_clear(duck) -> ClearMarker | None:
     if row is None:
         return None
     return ClearMarker(seq=int(row[0]), tombstone_id=row[1], cleared_at=row[2], reason=row[3])
+
+
+def live_locations_sql(duck, alias: str = "_schema") -> str | None:
+    """THE rule for "which locations exist" after a clear (plan D16).
+
+    A SQL predicate over a ``_schema`` row aliased *alias*: true when a record
+    with data sits at that location. ``None`` when the database was never
+    cleared: then every ``_schema`` row counts, exactly as before D16.
+
+    A clear deletes every save event (``_record_save``), and only a save (or
+    restoring a delete made after the clear) writes one, so "a record with
+    data at the location" is "something was saved there after the latest
+    clear". The ``_schema`` rows themselves stay (D1, D2): lineage still
+    points at them. Consumers: ``DatabaseManager.distinct_schema_values`` and
+    ``distinct_schema_combinations``, which ``for_each(key=[])``,
+    ``expectation`` and the GUI's level lists read.
+
+    Known edge: data saved after the clear and then removed by a variant
+    delete no longer marks its location (it is absent, D9).
+    """
+    marker = last_clear(duck)
+    if marker is None:
+        return None
+    return (
+        "EXISTS (SELECT 1 FROM _record _loc_r JOIN _record_save _loc_s "
+        "ON _loc_s.record_id = _loc_r.record_id "
+        f"WHERE _loc_r.schema_id = {alias}.schema_id)"
+    )
 
 
 def cleared_since(duck, local_iso: str) -> ClearMarker | None:

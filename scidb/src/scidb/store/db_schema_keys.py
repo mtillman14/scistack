@@ -456,14 +456,35 @@ class SchemaKeysMixin:
         because this is where ``for_each(subject=[], session=[])`` gets its
         levels — so it decides the iteration order, and therefore the row
         order of every table ``for_each`` hands back, and the GUI's level lists.
+
+        **Which locations count** (plan D16): after a clear, only those where
+        something was saved since (``deleted_records.live_locations_sql``, the
+        one rule; this and :meth:`distinct_schema_combinations` are its
+        consumers). The ``_schema`` rows of older locations stay, for lineage.
+        Never cleared: every stored location. Key-type checks read the raw
+        values from ``self._duck`` instead, since a type applies to every
+        stored row.
         """
 
         return order_levels(
             key,
-            self._duck.distinct_schema_values(key),
+            self._duck.distinct_schema_values(key, row_filter=self._live_locations_sql(key)),
             declared=self.dataset_schema_key_order or {},
             fallback=lambda values: values,
         )
+
+    def _live_locations_sql(self: "DatabaseManager", what) -> "str | None":
+        """The D16 location rule (``deleted_records.live_locations_sql``),
+        logged when it narrows anything."""
+        from scidb.store.deleted_records import live_locations_sql
+
+        rule = live_locations_sql(self._duck)
+        if rule is not None:
+            Log.debug(
+                f"[locations] {what}: database was cleared, so only locations "
+                "saved to since the latest clear count (D16)"
+            )
+        return rule
 
     def distinct_schema_combinations(self: "DatabaseManager", keys: list[str]) -> list[tuple]:
         """Return all distinct combinations for multiple schema keys.
@@ -472,6 +493,10 @@ class SchemaKeysMixin:
             keys: List of schema key names (e.g. ["subject", "session"])
 
         Returns:
-            List of tuples of distinct non-null value combinations (strings)
+            List of tuples of distinct non-null value combinations (strings).
+            After a clear, only locations saved to since (plan D16, as for
+            :meth:`distinct_schema_values`).
         """
-        return self._duck.distinct_schema_combinations(keys)
+        return self._duck.distinct_schema_combinations(
+            keys, row_filter=self._live_locations_sql(keys)
+        )

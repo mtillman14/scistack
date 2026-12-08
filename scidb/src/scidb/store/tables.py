@@ -432,8 +432,9 @@ SCHEMA = _core(
     # Kept by a clear since 2026-12-07 (plan-duckdb-owned-state D8, which
     # supersedes the 2026-11-17 decision to empty it): kept `_record` rows
     # point at these locations, and the database never deletes a row (D1).
-    # So after a clear, expected locations, for_each(key=[]) levels and the
-    # location picker still know the old key values. A file made before B1
+    # Which of them still COUNT after a clear (for_each(key=[]) levels,
+    # expected locations, the location picker) is D16:
+    # `deleted_records.live_locations_sql`. A file made before B1
     # (schema_id without the counter default, or with the old schema_level
     # column) is refused on open (``SciDuck._check_schema_shape``, D5).
     bundle=BUNDLE_HISTORY, kept=_LOCATIONS,
