@@ -327,8 +327,11 @@ def test_a_depth_that_is_not_collapsed_names_the_choices(symmetry):
 
 
 def test_kind_switches_on_a_cached_plan_all_draw(symmetry, waveform):
-    from scistackplot.reduce.resolve import resolve as reduce_mod
+    import importlib
 
+    # The MODULE: `scistackplot.reduce.resolve` as an attribute is the
+    # `resolve` function (reduce/__init__ re-exports it over the submodule).
+    reduce_mod = importlib.import_module("scistackplot.reduce.resolve")
     reduce_mod._plan_cache.clear()
     for kind in (PlotKind.BAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.SCATTER, PlotKind.STRIP, PlotKind.BAR):
         figure, _, _ = resolve_one(_bar(symmetry, kind=kind), symmetry, 0)

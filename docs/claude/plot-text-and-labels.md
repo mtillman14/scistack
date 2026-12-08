@@ -130,6 +130,17 @@ At the bottom with rules still failing, the bottom is drawn, the existing
 fitting (rotate / thin / legend below) handles the rest, and the INFO line
 says `at the bottom, still failing: …`.
 
+**A cramped grid is not searched** (2026-12-08, `autosize.cramped_grid`). A
+grid cell under `MIN_SEARCH_CELL_IN` (0.5 in) on a side cannot show 3 tick
+labels at any reference, so `settle` draws the bottom without laying out
+anything, and WARNs `not searched, drawn at the bottom: … R x C panel grid:
+cells of … in`. Each layout of a dense facet grid walks every panel; the
+720-panel all-facet sweep case (`test_edge_specs [bar-FFFFF]`) spent hours
+in this search. The renderer side of that bug: per-panel tick and limit calls
+on shared axes were O(panels³) in matplotlib, and are now made once per share
+group (`mpl._set_category_ticks`, `_set_value_limits`,
+`_widen_views_to_ticks`; tests in `tests/test_dense_facet_grid.py`).
+
 Removed with the per-element search: `MIN_DATA_FRACTION` (the plot-area
 rule; panel sizing is not text's job), per-element blame, `VERIFY_ROUNDS`,
 `CEILING_RATIOS`, `textsize.MEDIUM/LARGE/SMALL`.
