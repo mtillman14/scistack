@@ -152,6 +152,7 @@ Rules:
 - [Constants are not necessarily scalars](constants-are-not-scalars.md) — `constants-are-not-scalars.md`
 - [Database Model — Canonical Reference](database-model.md) — `database-model.md`
 - [Datetime round-trip (naive, tz-aware, NaT)](datetime-roundtrip.md) — `datetime-roundtrip.md`
+- [State DuckDB could own: a DuckDB 2.0 audit](duckdb-owned-state.md) — `duckdb-owned-state.md`
 - [DuckDB Transaction Safety in save()](duckdb-transaction-safety.md) — `duckdb-transaction-safety.md`
 - [Entity declaration surfaces](entity-declaration-surfaces.md) — `entity-declaration-surfaces.md`
 - [Entity editability: how the GUI and script authoring modes cohere](entity-editability-model.md) — `entity-editability-model.md`
