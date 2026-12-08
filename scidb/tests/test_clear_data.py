@@ -262,8 +262,12 @@ class TestClassification:
         clear_data(db, "x")  # creates the tombstone table too
         duck = db._duck
         data_tables = {t for (t,) in duck.fetchall("SELECT DISTINCT table_name FROM _registered_types")}
+        from sciduckdb.append_log import LOG_SUFFIX
+
+        # An append-only table is classified under its declared name (the
+        # view readers query), not its ``<name>__log`` storage (WP A6).
         tables = {
-            t
+            t.removesuffix(LOG_SUFFIX)
             for (t,) in duck.fetchall(
                 "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
             )

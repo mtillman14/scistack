@@ -353,18 +353,23 @@ SCHEMA = _core(
     bundle=BUNDLE_HISTORY, cleared=True,
 )
 
-_core(
-    "_variables",
-    """
-    CREATE TABLE IF NOT EXISTS _variables (
-        variable_name VARCHAR PRIMARY KEY,
-        dtype VARCHAR,
-        created_at TIMESTAMP DEFAULT current_timestamp,
-        description VARCHAR DEFAULT ''
+# Append-only (plan D1, WP A6): a log keyed by variable_name. A save whose
+# dtype changed appends one row; the earlier dtype stays in the log. The one
+# writer is ``scidb.store.record_store.record_variable_dtype``. ``created_at``
+# is the first log row's ``written_at`` (``SciDuck.list_variables``).
+VARIABLES = declare(
+    TableDecl.log_table(
+        "_variables",
+        owner=CORE_OWNER,
+        columns={
+            "variable_name": "VARCHAR",
+            "dtype": "VARCHAR",
+            "description": "VARCHAR DEFAULT ''",
+        },
+        keys=("variable_name",),
+        bundle=BUNDLE_DATA,
+        kept_reason="variable registrations and dtype metadata",
     )
-    """,
-    "ALTER TABLE _variables DROP COLUMN IF EXISTS schema_level",
-    bundle=BUNDLE_DATA, kept="variable registrations and dtype metadata",
 )
 
 _core(
@@ -475,6 +480,37 @@ _core(
     )
     """,
     bundle=BUNDLE_HISTORY, cleared=True,
+)
+
+# A PathInput's stored SPEC (template, root_folder, ...) follows its files:
+# its record is keyed by the NAME, so a run over moved files hits the
+# write-once ``_constant`` row, and the spec it used is appended here
+# (append-if-changed: an unchanged spec appends nothing). The old spec stays
+# in the log. ``_constant_current`` is THE read of a constant's value: the
+# latest PathInput spec over ``_constant``'s first one (plan D1, WP A6).
+PATHINPUT_SPEC = declare(
+    TableDecl.log_table(
+        "_pathinput_spec",
+        owner=CORE_OWNER,
+        columns={"record_id": "VARCHAR", "value_repr": "VARCHAR"},
+        keys=("record_id",),
+        statements=(
+            """
+            CREATE OR REPLACE VIEW _constant_current AS
+            SELECT c.record_id,
+                   COALESCE(s.value_repr, c.value_repr) AS value_repr,
+                   c.value_type,
+                   c.content_hash
+            FROM _constant c
+            LEFT JOIN _pathinput_spec s ON s.record_id = c.record_id
+            """,
+        ),
+        bundle=BUNDLE_HISTORY,
+        kept_reason=(
+            "append-only log (plan D1): readers start from _constant, which "
+            "a clear empties, so a kept spec is never read on its own"
+        ),
+    )
 )
 
 # Activities: one row per UNIQUE function call (content-addressed).
@@ -612,6 +648,41 @@ _core(
     """,
     "CREATE INDEX IF NOT EXISTS idx_inv_input_inv ON _invocation_input (invocation_id)",
     bundle=BUNDLE_HISTORY, cleared=True,
+)
+
+# The latest run's declared name for an edge an EARLIER run wrote: the edge
+# row is write-once (its declared_name is the first run's), and a later run
+# that names it differently appends here (plan D1, WP A6).
+# ``_invocation_input_current`` is THE read of an edge's declared name.
+INVOCATION_INPUT_NAME = declare(
+    TableDecl.log_table(
+        "_invocation_input_name",
+        owner=CORE_OWNER,
+        columns={
+            "invocation_id": "VARCHAR",
+            "param_name": "VARCHAR",
+            "input_record_id": "VARCHAR",
+            "declared_name": "VARCHAR",
+        },
+        keys=("invocation_id", "param_name", "input_record_id"),
+        statements=(
+            """
+            CREATE OR REPLACE VIEW _invocation_input_current AS
+            SELECT ii.invocation_id, ii.param_name, ii.input_record_id, ii.selector,
+                   COALESCE(n.declared_name, ii.declared_name) AS declared_name
+            FROM _invocation_input ii
+            LEFT JOIN _invocation_input_name n
+              ON n.invocation_id = ii.invocation_id
+             AND n.param_name = ii.param_name
+             AND n.input_record_id = ii.input_record_id
+            """,
+        ),
+        bundle=BUNDLE_HISTORY,
+        kept_reason=(
+            "append-only log (plan D1): readers start from _invocation_input, "
+            "which a clear empties, so a kept name is never read on its own"
+        ),
+    )
 )
 
 # What a call produced. Multiple rows for multi-output functions.

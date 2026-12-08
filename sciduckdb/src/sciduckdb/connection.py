@@ -386,49 +386,6 @@ class DuckConnection:
             table, pd.DataFrame(rows, columns=list(columns)), conflict=conflict_cols
         )
 
-    def bulk_update(self, table: str, key_cols, set_cols, rows) -> int:
-        """Update many rows with a single vectorized ``UPDATE ... FROM``.
-
-        The update counterpart of :meth:`bulk_insert`, for the same reason
-        (per-row statements against a PK table are pathologically slow).
-        ``rows`` are value tuples in ``key_cols + set_cols`` order; a row
-        whose key matches nothing is ignored, and a matched row whose
-        ``set_cols`` already hold the given values is left untouched
-        (``IS DISTINCT FROM``), so re-running is a no-op. Returns the number
-        of rows handed in (DuckDB does not report the changed count here).
-        Safe inside an open transaction, like ``bulk_insert``.
-        """
-        rows = list(rows)
-        if not rows:
-            return 0
-        key_cols, set_cols = list(key_cols), list(set_cols)
-        df = pd.DataFrame(rows, columns=key_cols + set_cols)
-        set_str = ", ".join(f'"{c}" = d."{c}"' for c in set_cols)
-        match = " AND ".join(f'"{table}"."{c}" = d."{c}"' for c in key_cols)
-        changed = " OR ".join(
-            f'"{table}"."{c}" IS DISTINCT FROM d."{c}"' for c in set_cols
-        )
-        sql = (
-            f'UPDATE "{table}" SET {set_str} FROM _bulk_update_df AS d '
-            f"WHERE {match} AND ({changed})"
-        )
-        with self._lock:
-            logger.debug(
-                "bulk_update thread=%d table=%s rows=%d",
-                threading.get_ident(), table, len(rows),
-            )
-            self.con.register("_bulk_update_df", df)
-            try:
-                cur = self.con.execute(sql)
-                self._note_write(commit_log.changed_rows(cur), "bulk_update")
-            except Exception:
-                logger.exception("bulk_update FAILED table=%s", table)
-                self._recover_from_autocommit_failure()
-                raise
-            finally:
-                self._unregister_frame("_bulk_update_df")
-        return len(rows)
-
     def allow_data_delete(self, reason: str, tables):
         """``with duck.allow_data_delete(reason, tables):`` — the append-only
         guard's one allowance (plan D1/D4): ``DELETE FROM`` on ``tables``

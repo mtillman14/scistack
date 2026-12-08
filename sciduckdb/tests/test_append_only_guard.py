@@ -80,13 +80,9 @@ def test_refuses_each_form_through_each_method(duck, append_only_guard, method, 
     assert duck.fetchone("SELECT 1") == (1,)
 
 
-def test_bulk_update_is_refused_while_it_exists(duck, append_only_guard):
-    """A6 removes bulk_update; until then it is an UPDATE and refused."""
-    if not hasattr(duck, "bulk_update"):
-        pytest.skip("bulk_update removed (WP A6)")
-    with pytest.raises(AppendOnlyViolation, match="UPDATE"):
-        duck.bulk_update("t", ["k"], ["v"], [(1, "z")])
-    assert _rows(duck)[0][1] == "a"
+def test_bulk_update_is_gone(duck):
+    """WP A6 removed bulk_update (an UPDATE); nothing writes in place."""
+    assert not hasattr(duck, "bulk_update")
 
 
 # A conflict "column" that turns insert_frame's DO NOTHING into DO UPDATE:

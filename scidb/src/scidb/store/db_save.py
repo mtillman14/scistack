@@ -46,6 +46,7 @@ from scidb.provenance.graph import insert_record_entity
 from scidb.provenance.save import record_direct_save
 from scidb.store.db_helpers import _ordered_data_columns
 from scidb.store.emptiness import is_empty
+from scidb.store.record_store import record_variable_dtype
 class SaveMixin:
     """DatabaseManager: saving one record — registration, duplicate-location and column-set checks, columnar and native storage, stored column types."""
 
@@ -223,7 +224,7 @@ class SaveMixin:
         self._ensure_columnar_table(table_name, variable_class, df)
         self.record_store.insert_columnar_frames(table_name, [(record_id, df)])
 
-        # Upsert into _variables (one row per variable)
+        # The variable's dtype (append-only: record_variable_dtype)
         if dict_of_arrays:
             dtype_json = json.dumps(
                 {
@@ -241,12 +242,7 @@ class SaveMixin:
             )
         else:
             dtype_json = json.dumps({"custom": True})
-        self._duck.execute(
-            "INSERT INTO _variables (variable_name, dtype, description) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-            [variable_class.__name__, dtype_json, ""],
-        )
+        record_variable_dtype(self._duck, variable_class.__name__, dtype_json)
 
         return schema_id
 
@@ -605,13 +601,8 @@ class SaveMixin:
                 f"_save_native: inserted single record into '{table_name}', record_id={record_id[:12]}"
             )
 
-        # Upsert into _variables (one row per variable)
-        self._duck.execute(
-            "INSERT INTO _variables (variable_name, dtype, description) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-            [variable_class.__name__, json.dumps(dtype_meta), ""],
-        )
+        # The variable's dtype (append-only: record_variable_dtype)
+        record_variable_dtype(self._duck, variable_class.__name__, json.dumps(dtype_meta))
 
         return schema_id
 

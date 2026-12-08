@@ -88,6 +88,40 @@ class BatchRows:
         return aligned
 
 
+def record_variable_dtype(duck, variable_name: str, dtype_json: str) -> bool:
+    """Record *variable_name*'s stored dtype in ``_variables``: THE one writer
+    of that table, for every save path (``_save_columnar``, ``_save_native``,
+    :meth:`RecordStore.write_batch_rows`).
+
+    ``_variables`` is an append-only log (plan D1, WP A6). An unchanged dtype
+    appends nothing, so steady-state saves don't grow the log; a changed one
+    appends one row (description kept) and the earlier dtype stays in the
+    history. One point read per call, and an append only on a change.
+    Returns whether a row was appended."""
+    from sciduckdb import append_log
+
+    from scidb.store import tables
+
+    current = duck.fetchone(
+        "SELECT dtype, description FROM _variables WHERE variable_name = ?",
+        [variable_name],
+    )
+    if current is not None and current[0] == dtype_json:
+        Log.debug(f"[_variables] {variable_name}: dtype unchanged, nothing appended")
+        return False
+    description = current[1] if current is not None and current[1] is not None else ""
+    appended = append_log.append(
+        duck,
+        tables.VARIABLES.log,
+        [{"variable_name": variable_name, "dtype": dtype_json, "description": description}],
+    )
+    Log.debug(
+        f"[_variables] {variable_name}: dtype "
+        f"{'registered' if current is None else 'changed'}, appended {appended} row(s)"
+    )
+    return appended > 0
+
+
 #: The non-excluded records of ONE variable type (``r.type = ?``), joined to
 #: their data table ``t`` and schema location ``s``. Every per-variable read
 #: filters on ``_record.type``: ``_registered_types.table_name`` is not
@@ -307,15 +341,10 @@ class RecordStore:
             timings["record_entities_insert"] = time.perf_counter() - t6c2
             timings["meta_insert"] = time.perf_counter() - t6c
 
-            # Upsert _variables (one row per variable)
+            # The variable's dtype (append-only, once per batch).
             t6d = time.perf_counter()
-            self._duck.execute(
-                "INSERT INTO _variables (variable_name, dtype, description) "
-                "VALUES (?, ?, ?) "
-                "ON CONFLICT (variable_name) DO UPDATE SET dtype = excluded.dtype",
-                [type_name, json.dumps(rows.dtype_meta), ""],
-            )
-            timings["variables_upsert"] = time.perf_counter() - t6d
+            record_variable_dtype(self._duck, type_name, json.dumps(rows.dtype_meta))
+            timings["variables_dtype"] = time.perf_counter() - t6d
             t6e = time.perf_counter()
         timings["commit"] = time.perf_counter() - t6e
         timings["batch_inserts"] = time.perf_counter() - t6

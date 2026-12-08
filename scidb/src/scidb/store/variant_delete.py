@@ -254,8 +254,8 @@ def _parameter_edges(duck, name: str) -> list[tuple[str, str]]:
 
     candidates = duck.fetchall(
         "SELECT ii.invocation_id, c.value_repr, ii.param_name, "
-        "ii.declared_name FROM _invocation_input ii "
-        "JOIN _constant c ON c.record_id = ii.input_record_id "
+        "ii.declared_name FROM _invocation_input_current ii "
+        "JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "JOIN _record r ON r.record_id = ii.input_record_id "
         "WHERE r.type = ? AND (ii.declared_name = ? OR "
         "(ii.declared_name IS NULL AND ii.param_name = ?))",
@@ -380,7 +380,7 @@ def _seed_records(db, targets: list[dict]) -> tuple[set, list[str]]:
                 rid
                 for rid, value_repr in duck.fetchall(
                     "SELECT r.record_id, c.value_repr FROM _record r "
-                    "JOIN _constant c ON c.record_id = r.record_id WHERE r.type = ?",
+                    "JOIN _constant_current c ON c.record_id = r.record_id WHERE r.type = ?",
                     [PATHINPUT_TYPE],
                 )
                 if (parse_path_input_spec(value_repr) or {}).get("name") == name
@@ -408,7 +408,7 @@ def _seed_records(db, targets: list[dict]) -> tuple[set, list[str]]:
                 rows = duck.fetchall(
                     "SELECT ii.invocation_id, c.value_repr FROM _invocation_input ii "
                     "JOIN _invocation inv ON inv.invocation_id = ii.invocation_id "
-                    "JOIN _constant c ON c.record_id = ii.input_record_id "
+                    "JOIN _constant_current c ON c.record_id = ii.input_record_id "
                     "WHERE inv.function_name = ? AND ii.param_name = ?",
                     [target["function"], target["param"]],
                 )
