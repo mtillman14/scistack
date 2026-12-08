@@ -241,7 +241,14 @@ class TestDeleteEntity:
 
 
 def _count(db, variable):
-    return db._duck.fetchone("SELECT COUNT(*) FROM _record WHERE type = ?", [variable])[0]
+    # Records that still have data. Lineage rows (_record) are kept when data
+    # is deleted (plan D2/D9), so counting _record alone no longer drops to 0.
+    from scidb.store.deleted_records import has_data_sql
+
+    return db._duck.fetchone(
+        f"SELECT COUNT(*) FROM _record r WHERE r.type = ? AND {has_data_sql('r')}",
+        [variable],
+    )[0]
 
 
 class TestUndo:
