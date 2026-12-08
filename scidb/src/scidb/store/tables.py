@@ -1146,23 +1146,25 @@ EXPECTATION_MARK = _core(
 
 # Statements about runs (scidb.provenance.intent; docs/claude/intent-and-fact.md). The
 # GUI writes most of them, scidb reads them, so scidb declares the table
-# (design review 07, G4).
-INTENT = _core(
-    "_intent",
-    """
-    CREATE TABLE IF NOT EXISTS _intent (
-        subject_kind VARCHAR NOT NULL,
-        subject_ref  VARCHAR NOT NULL,
-        scope        VARCHAR NOT NULL DEFAULT 'global',
-        aspect       VARCHAR NOT NULL,
-        aspect_key   VARCHAR NOT NULL DEFAULT '',
-        value_json   VARCHAR NOT NULL DEFAULT 'null',
-        origin       VARCHAR NOT NULL DEFAULT 'store',
-        stated_at    VARCHAR NOT NULL DEFAULT '',
-        PRIMARY KEY (subject_kind, subject_ref, scope, aspect, aspect_key)
+# (design review 07, G4). Append-only (plan D1, WP A4): ``_intent__log`` plus
+# the view ``_intent``; the GUI's ``stores.intent_store`` is the one writer.
+INTENT = declare(
+    TableDecl.log_table(
+        "_intent",
+        owner=CORE_OWNER,
+        columns={
+            "subject_kind": "VARCHAR NOT NULL",
+            "subject_ref": "VARCHAR NOT NULL",
+            "scope": "VARCHAR NOT NULL DEFAULT 'global'",
+            "aspect": "VARCHAR NOT NULL",
+            "aspect_key": "VARCHAR NOT NULL DEFAULT ''",
+            "value_json": "VARCHAR NOT NULL DEFAULT 'null'",
+            "origin": "VARCHAR NOT NULL DEFAULT 'store'",
+            "stated_at": "VARCHAR NOT NULL DEFAULT ''",
+        },
+        keys=("subject_kind", "subject_ref", "scope", "aspect", "aspect_key"),
+        kept_reason="statements about runs (what the canvas asks for): intent, not results",
     )
-    """,
-    kept="statements about runs (what the canvas asks for): intent, not results",
 )
 
 

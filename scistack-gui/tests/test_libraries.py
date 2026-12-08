@@ -290,7 +290,12 @@ def test_every_guarded_write_checks_the_lock():
         assert "library_lock.check_" in src, f"pipeline_store.{name} never checks the lock"
     for name in ("put_statements", "clear_aspect", "delete_statements", "delete_scope"):
         src = inspect.getsource(getattr(intent_store, name))
-        assert "library_lock" in src or "_check_deletion" in src, name
+        # The deleters withdraw through ``_remove_where`` (WP A4: tombstones,
+        # not DELETE), which runs ``_check_deletion`` unless told not to.
+        assert "library_lock" in src or "_check_deletion" in src or (
+            "_remove_where(" in src and "check=False" not in src
+        ), name
+    assert "_check_deletion(" in inspect.getsource(intent_store._remove_where)
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,6 @@ Sets up a real DuckDB database populated with variable data and a for_each
 run so that the full API surface can be exercised end-to-end.
 """
 
-import re
 import sys
 from pathlib import Path
 
@@ -31,38 +30,6 @@ from scidb import BaseVariable, configure_database, for_each
 
 # The append-only guard fixtures (sciduckdb/testing.py says how to use them).
 from sciduckdb.testing import append_only_guard, append_only_guard_from_env  # noqa: F401
-
-#: Tables plan WP A4 converts (intent store, node wiring, layout). Until A4
-#: merges, ``append_only_guard_except_a4`` lets statements on them through
-#: (logged at WARNING); every other table is fully checked. Delete this and
-#: the fixture when A4 lands, and use ``append_only_guard``.
-_A4_TABLES = re.compile(
-    r"\b(?:FROM|INTO|UPDATE)\s+\"?(_intent|_node_wiring|_adopted|_pipeline_node_positions"
-    r"|_pipeline_notes|_pipeline_palette_parameters)\b",
-    re.IGNORECASE,
-)
-
-
-@pytest.fixture
-def append_only_guard_except_a4(monkeypatch):
-    """The append-only guard, minus WP A4's tables (see ``_A4_TABLES``).
-    Request it AFTER any fixture that opens a project: opening one runs
-    scidb's own write path, which other work packages convert."""
-    import logging
-
-    from sciduckdb import append_only
-
-    original = append_only.guard_statement
-
-    def guard_but_a4(duck, raw_con, sql):
-        if isinstance(sql, str) and _A4_TABLES.search(sql):
-            logging.getLogger(__name__).warning("A4 table, not checked yet: %s", sql)
-            return
-        original(duck, raw_con, sql)
-
-    monkeypatch.setattr(append_only, "guard_statement", guard_but_a4)
-    with append_only.guard_enabled():
-        yield
 
 # ---------------------------------------------------------------------------
 # Test variable classes — defined at module level so they are always present

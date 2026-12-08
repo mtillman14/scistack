@@ -45,6 +45,7 @@ import logging
 from datetime import datetime
 
 from scidb.store import tables
+from sciduckdb import append_log
 from scidb.provenance.intent import (
     INTENT_TABLE,
     ASPECT_COLNAME,
@@ -98,8 +99,14 @@ def _duck(db):
     return _d(db)
 
 
-#: For undo (`scistack_gui.stores.history`): the table this module owns.
+#: For undo (`scistack_gui.stores.history`): the table this module owns,
+#: named by its logical (view) name; WP A10 reads its log.
 UNDOABLE_TABLES: tuple[str, ...] = ("_intent",)
+
+#: ``_intent``'s append-only shape (declared by scidb, ``tables.INTENT``): the
+#: one owner of its key columns. Every write here goes through
+#: ``append_log.append`` / ``append_log.remove`` (plan D1, WP A4).
+_INTENT_LOG = tables.INTENT.log
 
 #: Portability (see ``pipeline_store.PORTABILITY``): statements about canvas
 #: nodes travel in ``services.canvas_snapshot`` (resolved per scope).
@@ -132,38 +139,55 @@ def put_statements(db, statements) -> int:
             db, st.subject_kind, st.subject_ref, st.scope, st.value, f"setting {st.aspect}"
         )
     rows = [
-        (
-            st.subject_kind,
-            st.subject_ref,
-            st.scope,
-            st.aspect,
-            st.key or "",
-            json.dumps(st.value),
-            st.surface,
-            str(st.stated_at or datetime.now().isoformat()),
-        )
+        {
+            "subject_kind": st.subject_kind,
+            "subject_ref": st.subject_ref,
+            "scope": st.scope,
+            "aspect": st.aspect,
+            "aspect_key": st.key or "",
+            "value_json": json.dumps(st.value),
+            "origin": st.surface,
+            "stated_at": str(st.stated_at or datetime.now().isoformat()),
+        }
         for st in statements
     ]
-    for row in rows:
-        _duck(db).execute(
-            """
-            INSERT INTO _intent (subject_kind, subject_ref, scope, aspect,
-                                 aspect_key, value_json, origin, stated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (subject_kind, subject_ref, scope, aspect, aspect_key)
-            DO UPDATE SET value_json = excluded.value_json,
-                          origin = excluded.origin,
-                          stated_at = excluded.stated_at
-            """,
-            list(row),
-        )
-    if rows:
-        logger.info(
-            "[intent_store] wrote %d statement(s): %s",
-            len(rows),
-            sorted({(r[1], r[3], r[4]) for r in rows}),
-        )
+    if not rows:
+        return 0
+    _keep_unchanged_stamps(db, rows)
+    appended = append_log.append(_duck(db), _INTENT_LOG, rows)
+    logger.info(
+        "[intent_store] wrote %d statement(s) (%d appended, %d unchanged): %s",
+        len(rows),
+        appended,
+        len(rows) - appended,
+        sorted({(r["subject_ref"], r["aspect"], r["aspect_key"]) for r in rows}),
+    )
     return len(rows)
+
+
+def _keep_unchanged_stamps(db, rows: list[dict]) -> None:
+    """A statement re-stated with the same value and origin is not a new
+    statement: give it the current row's ``stated_at``, so ``append`` sees an
+    identical row and skips it, and saving a panel again does not grow the
+    log. (Before the log, the upsert re-stamped it; ``stated_at`` only breaks
+    ties in ``scidb.provenance.intent._rank``.)"""
+    refs = sorted({r["subject_ref"] for r in rows})
+    key = lambda r: (  # noqa: E731
+        r["subject_kind"], r["subject_ref"], r["scope"], r["aspect"], r["aspect_key"]
+    )
+    current = {}
+    for chunk in range(0, len(refs), 1000):
+        part = refs[chunk : chunk + 1000]
+        for kind, ref, scope, asp, akey, raw, origin, stated_at in _duck(db).fetchall(
+            "SELECT subject_kind, subject_ref, scope, aspect, aspect_key, value_json, "
+            f"origin, stated_at FROM _intent WHERE subject_ref IN ({', '.join('?' * len(part))})",
+            part,
+        ):
+            current[(kind, ref, scope, asp, akey)] = (raw, origin, stated_at)
+    for r in rows:
+        held = current.get(key(r))
+        if held is not None and held[0] == r["value_json"] and held[1] == r["origin"]:
+            r["stated_at"] = held[2]
 
 
 def load_statements(
@@ -259,31 +283,59 @@ def _check_deletion(db, where: str, params: list, what: str) -> None:
         library_lock.check_statement(db, kind, ref, scope, value, what)
 
 
+_KEY_COLUMNS = _INTENT_LOG.keys
+
+
+def _remove_where(db, where: str, params: list, what: str, *, check: bool = True) -> int:
+    """Withdraw every current statement matching *where* (SQL over the
+    ``_intent`` view): library-lock check (:func:`_check_deletion`, unless
+    ``check=False``), then one tombstone per statement (``append_log.remove``).
+    The log keeps the rows; nothing is deleted. Returns how many were withdrawn."""
+    if check:
+        _check_deletion(db, where, params, what)
+    keys = [
+        dict(zip(_KEY_COLUMNS, row))
+        for row in _duck(db).fetchall(
+            f"SELECT {', '.join(_KEY_COLUMNS)} FROM _intent WHERE {where}", params
+        )
+    ]
+    if not keys:
+        return 0
+    removed = append_log.remove(_duck(db), _INTENT_LOG, keys)
+    logger.debug("[intent_store] %s: withdrew %d statement(s) where %s %s", what, removed, where, params)
+    return removed
+
+
 def delete_scope(db, scope: str) -> int:
     """Every statement made at *scope* (a library pipeline's re-sync clears
     its canvas before re-seeding it). Returns the count."""
-    _check_deletion(db, "scope = ?", [scope], "clearing the canvas")
-    before = _duck(db).fetchone("SELECT count(*) FROM _intent WHERE scope = ?", [scope])
-    _duck(db).execute("DELETE FROM _intent WHERE scope = ?", [scope])
-    return int(before[0]) if before else 0
+    return _remove_where(db, "scope = ?", [scope], "clearing the canvas")
 
 
 def clear_aspect(db, subject_ref: str, aspect: str, scope: str = GLOBAL_SCOPE) -> int:
     """Delete one subject's statements for one aspect in one scope."""
-    _check_deletion(
+    return _remove_where(
         db, "subject_ref = ? AND aspect = ? AND scope = ?", [subject_ref, aspect, scope],
         f"clearing {aspect}",
     )
-    before = _duck(db).fetchone(
-        "SELECT count(*) FROM _intent WHERE subject_ref = ? AND aspect = ? AND scope = ?",
-        [subject_ref, aspect, scope],
-    )
-    _duck(db).execute(
-        "DELETE FROM _intent WHERE subject_ref = ? AND aspect = ? AND scope = ?",
-        [subject_ref, aspect, scope],
-    )
-    return int(before[0]) if before else 0
 
+
+
+def _replace_aspect(db, subject_ref: str, aspect: str, scope: str, statements: list) -> None:
+    """Make *statements* the whole of one subject's *aspect* in *scope*: what
+    the setters' "replace" means. Only keys no longer stated are withdrawn
+    and only changed statements appended, so saving a panel again appends
+    nothing (the old clear-then-put appended a tombstone and a copy of every
+    statement on each save once the table became a log, plan WP A4)."""
+    keep = sorted({st.key or "" for st in statements})
+    where = "subject_ref = ? AND aspect = ? AND scope = ?"
+    params: list = [subject_ref, aspect, scope]
+    if keep:
+        where += f" AND aspect_key NOT IN ({', '.join('?' * len(keep))})"
+        params += keep
+    with _duck(db).transaction(f"intent_store.replace {aspect}"):
+        _remove_where(db, where, params, f"clearing {aspect}")
+        put_statements(db, statements)
 
 
 def delete_statements(
@@ -319,10 +371,7 @@ def delete_statements(
         clauses.append("subject_ref LIKE ?")
         params.append(ref_prefix.replace("%", "\\%") + "%")
     where = " AND ".join(clauses)
-    _check_deletion(db, where, params, f"removing {aspect}")
-    before = _duck(db).fetchone(f"SELECT count(*) FROM _intent WHERE {where}", params)
-    _duck(db).execute(f"DELETE FROM _intent WHERE {where}", params)
-    return int(before[0]) if before else 0
+    return _remove_where(db, where, params, f"removing {aspect}")
 
 def rekey_subject(db, old_ref: str, new_ref: str, *, old_wins: bool = True) -> int:
     """Move every statement from *old_ref* to *new_ref* — what graduation
@@ -345,31 +394,34 @@ def rekey_subject(db, old_ref: str, new_ref: str, *, old_wins: bool = True) -> i
     from dataclasses import replace
 
     moved = 0
-    for st in load_statements(db, subject_refs=[old_ref]):
-        existing = _duck(db).fetchone(
-            "SELECT value_json FROM _intent WHERE subject_kind = ? AND subject_ref = ? "
-            "AND scope = ? AND aspect = ? AND aspect_key = ?",
-            [st.subject_kind, new_ref, st.scope, st.aspect, st.key or ""],
-        )
-        if existing is not None and not old_wins:
-            continue
-        if existing is not None and existing[0] != json.dumps(st.value):
-            try:
-                previous = json.loads(existing[0])
-            except (TypeError, ValueError):
-                previous = existing[0]
-            logger.info(
-                "[intent_store] rekey %s -> %s: %s%s previous value %r replaced by %r",
-                old_ref,
-                new_ref,
-                st.aspect,
-                f".{st.key}" if st.key else "",
-                previous,
-                st.value,
+    # A rekey is appends plus tombstones, in one transaction (plan §3.1).
+    with _duck(db).transaction("intent_store.rekey_subject"):
+        for st in load_statements(db, subject_refs=[old_ref]):
+            existing = _duck(db).fetchone(
+                "SELECT value_json FROM _intent WHERE subject_kind = ? AND subject_ref = ? "
+                "AND scope = ? AND aspect = ? AND aspect_key = ?",
+                [st.subject_kind, new_ref, st.scope, st.aspect, st.key or ""],
             )
-        put_statements(db, [replace(st, subject_ref=new_ref)])
-        moved += 1
-    _duck(db).execute("DELETE FROM _intent WHERE subject_ref = ?", [old_ref])
+            if existing is not None and not old_wins:
+                continue
+            if existing is not None and existing[0] != json.dumps(st.value):
+                try:
+                    previous = json.loads(existing[0])
+                except (TypeError, ValueError):
+                    previous = existing[0]
+                logger.info(
+                    "[intent_store] rekey %s -> %s: %s%s previous value %r replaced by %r",
+                    old_ref,
+                    new_ref,
+                    st.aspect,
+                    f".{st.key}" if st.key else "",
+                    previous,
+                    st.value,
+                )
+            put_statements(db, [replace(st, subject_ref=new_ref)])
+            moved += 1
+        # No library check here, as before: graduation is internal bookkeeping.
+        _remove_where(db, "subject_ref = ?", [old_ref], "rekeying a subject", check=False)
     if moved:
         logger.info(
             "[intent_store] rekeyed %d statement(s): %s -> %s",
@@ -466,10 +518,12 @@ def move_subject_scope(db, node_id: str, src_scope: str, dst_scope: str) -> int:
     ]
     if not rows:
         return 0
-    put_statements(db, [replace(st, scope=dst_scope) for st in rows])
-    where, params = "subject_ref = ? AND scope = ?", [bare, src_scope]
-    _check_deletion(db, where, params, "moving a node's settings")
-    _duck(db).execute(f"DELETE FROM _intent WHERE {where}", params)
+    # A move is appends plus tombstones, in one transaction (plan §3.1).
+    with _duck(db).transaction("intent_store.move_subject_scope"):
+        put_statements(db, [replace(st, scope=dst_scope) for st in rows])
+        _remove_where(
+            db, "subject_ref = ? AND scope = ?", [bare, src_scope], "moving a node's settings"
+        )
     logger.info(
         "[intent_store] moved %d statement(s) of %s: %s -> %s (%s)",
         len(rows),
@@ -529,12 +583,16 @@ def move_edge_hides(db, src_scope: str, dst_scope: str, is_moved) -> list[str]:
             src_scope, dst_scope, len(rows),
         )
         return []
-    put_statements(db, [replace(st, scope=dst_scope) for st in moving + crossing])
-    for st in moving:
-        where = "subject_ref = ? AND scope = ? AND aspect = ? AND aspect_key = ?"
-        params = [st.subject_ref, src_scope, ASPECT_HIDDEN, HIDDEN_EDGE_KEY]
-        _check_deletion(db, where, params, "moving a removed line")
-        _duck(db).execute(f"DELETE FROM _intent WHERE {where}", params)
+    # A move is appends plus tombstones, in one transaction (plan §3.1).
+    with _duck(db).transaction("intent_store.move_edge_hides"):
+        put_statements(db, [replace(st, scope=dst_scope) for st in moving + crossing])
+        for st in moving:
+            _remove_where(
+                db,
+                "subject_ref = ? AND scope = ? AND aspect = ? AND aspect_key = ?",
+                [st.subject_ref, src_scope, ASPECT_HIDDEN, HIDDEN_EDGE_KEY],
+                "moving a removed line",
+            )
     moved = [st.subject_ref for st in moving]
     copied = [st.subject_ref for st in crossing]
     logger.info(
@@ -653,7 +711,6 @@ def set_column_selections(
 
     bare = strip_placement(node_id)
     scope = scope or scope_of_node(db, node_id)
-    clear_aspect(db, bare, ASPECT_COLUMNS, scope)
     statements = []
     for param, raw in (selections or {}).items():
         sel = normalize(ASPECT_COLUMNS, raw)
@@ -669,7 +726,7 @@ def set_column_selections(
                 scope=scope,
             )
         )
-    put_statements(db, statements)
+    _replace_aspect(db, bare, ASPECT_COLUMNS, scope, statements)
 
 
 def set_colname_inputs(
@@ -686,10 +743,12 @@ def set_colname_inputs(
 
     bare = strip_placement(node_id)
     scope = scope or scope_of_node(db, node_id)
-    clear_aspect(db, bare, ASPECT_COLNAME, scope)
     params = normalize_colname_inputs(names)
-    put_statements(
+    _replace_aspect(
         db,
+        bare,
+        ASPECT_COLNAME,
+        scope,
         [
             Statement(
                 subject_kind=SUBJECT_CALL_SITE,
@@ -758,10 +817,12 @@ def set_pathoutput_inputs(
         named = {**stated_pathoutput_names(db, node_id, scope), **given}
     else:
         named = {**given, **{str(k): str(v).strip() for k, v in (names or {}).items()}}
-    clear_aspect(db, bare, ASPECT_PATHOUTPUT, scope)
     stated = normalize_pathoutput_inputs(templates)
-    put_statements(
+    _replace_aspect(
         db,
+        bare,
+        ASPECT_PATHOUTPUT,
+        scope,
         [
             Statement(
                 subject_kind=SUBJECT_CALL_SITE,
@@ -790,20 +851,16 @@ def set_run_options(
 
     bare = strip_placement(node_id)
     scope = scope or scope_of_node(db, node_id)
-    clear_aspect(db, bare, ASPECT_RUN_OPTIONS, scope)
-    if options:
-        put_statements(
-            db,
-            [
-                Statement(
-                    subject_kind=SUBJECT_CALL_SITE,
-                    subject_ref=bare,
-                    aspect=ASPECT_RUN_OPTIONS,
-                    value=dict(options),
-                    scope=scope,
-                )
-            ],
+    statements = [
+        Statement(
+            subject_kind=SUBJECT_CALL_SITE,
+            subject_ref=bare,
+            aspect=ASPECT_RUN_OPTIONS,
+            value=dict(options),
+            scope=scope,
         )
+    ] if options else []
+    _replace_aspect(db, bare, ASPECT_RUN_OPTIONS, scope, statements)
 
 
 def set_schema_location(
@@ -825,21 +882,17 @@ def set_schema_location(
 
     bare = strip_placement(node_id)
     scope = scope or scope_of_node(db, node_id)
-    clear_aspect(db, bare, ASPECT_SCHEMA_LOCATION, scope)
     value = {k: v for k, v in (location or {}).items() if k in SCHEMA_LOCATION_KEYS}
-    if value:
-        put_statements(
-            db,
-            [
-                Statement(
-                    subject_kind=SUBJECT_CALL_SITE,
-                    subject_ref=bare,
-                    aspect=ASPECT_SCHEMA_LOCATION,
-                    value=value,
-                    scope=scope,
-                )
-            ],
+    statements = [
+        Statement(
+            subject_kind=SUBJECT_CALL_SITE,
+            subject_ref=bare,
+            aspect=ASPECT_SCHEMA_LOCATION,
+            value=value,
+            scope=scope,
         )
+    ] if value else []
+    _replace_aspect(db, bare, ASPECT_SCHEMA_LOCATION, scope, statements)
 
 
 def _set_schema_location_from_blob(db, node_id: str, blob_part, *, scope=None) -> None:
