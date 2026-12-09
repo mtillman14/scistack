@@ -7,8 +7,8 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
 ## Principles
 
-1. **Workflow order.** The rail has five collapsible groups, in the order a figure
-   is built: Data, Chart, Structure, Statistics, Appearance. A new control goes
+1. **Workflow order.** The rail has six collapsible groups, in the order a figure
+   is built: Data, Figure, Chart, Structure, Statistics, Appearance. A new control goes
    in the group that matches the question it answers, not wherever there is room.
 2. **What is drawn vs. how it looks.** Data, Chart, Structure and Statistics
    change *what* the figure shows (`PlotSpec` meaning fields). Appearance only
@@ -37,6 +37,10 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 | | Schema keys | location picker button | `location_filter` |
 | | Filters | level pickers, range | `filters` |
 | | Time zone (only when a datetime is in play; `capabilities.time_zone`) | Place at: Local time / Convert to <zone> / Other zone… (docs/claude/plot-datetimes.md) | `time_zone` |
+| **Figure** (layers plan; `FigureGroup.tsx`, edits in `layers.ts`) | One figure per… | Not set / Whole dataset / a schema key | `figure_level` (setting it clears `roles`/`groups`: the backend's `figure_level_roles` decides, explicit roles win) |
+| | Inside each figure (only with a level) | Colour by (keys inside the figure), Draw (Individual / Summary), Shade (1-D Individual: One colour / Light → dark); the backend's `marks[].text` verbatim | `color`, `summary` (+ line↔band), `shade` |
+| | Panels (only with a level and 2+ variant rows) | per row: Own panel / With <row>; the refusal (`capabilities.panels.conflicts`) | `variant_sets[].panel` |
+| | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); + Add axis line… (scalar variables) | `references` |
 | **Chart** | Plot type | kind grid | `kind` |
 | | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `custom.as_table` |
 | | | Per-record value (1-D only) | `cell_statistic` |
@@ -45,18 +49,19 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 | | | grouping list: include, order, colour; name = slot dropdown when combines exist | `roles[f]='group'`, `groups`, `color`; dropdown → `combine.ts switchSlot` |
 | | Compare (when `capabilities.comparison`; after Grouping) | Mode (Off / Difference / % change), Layer, Reference level; paired/per-summary note; dropped units from `layout.meta.comparison` | `comparison` via `compare.ts` (docs/claude/compare-to-reference.md) |
 | | Factors | role per non-grouped factor; name = slot dropdown | `roles` (facet / iterate / collapse) |
+| | Shelves (replaces Factors with a plot level on a categorical plot) | each key inside the figure on x / Panels / Average over, as `marks[0]` placed it; the sample marked | `roles` via `setRole` (group / facet / collapse) |
 | | Layout (only when a factor has the subplot role) | N rows/cols, row/col slots (one panel: locked 1 × 1, slots hidden) | `facet` |
 | **Statistics** (only when summarising or a sample overlay exists) | Summary | Centre, Spread, Weight by N | `aggregate.{statistic,error,pooled}` |
 | | Show sample | key ticks, Join, Colour points by, Show in legend | `show_sample`, `join_sample`, `sample_color`, `sample_in_legend` |
 | | Difference bars (group also shown when only this is available; `capabilities.difference_bars`) | Panel dropdown, per bar: label box + ✕; + Add difference bar → click two marks in the preview (hover band, Esc cancels); "In other figures" | `difference_bars` via `differenceBars.ts`; picking state and plot `onClick`/`onHover` in PlotStudio (docs/claude/difference-bars.md) |
-| **Appearance** (starts closed) | Size | Aspect | `style.{width,height}` via `commitSize` (aspect is DERIVED from the size; Custom is a disabled readout; the toolbar's Lock aspect checkbox → `figureSize.resizeFigure`) |
+| **Appearance** (starts closed; by scale: X axis, Y axis, Panels, Colours, Text, Marks, Labels, Size, Figure hooks) | Size | Aspect | `style.{width,height}` via `commitSize` (aspect is DERIVED from the size; Custom is a disabled readout; the toolbar's Lock aspect checkbox → `figureSize.resizeFigure`) |
 | | Y axis | scope ticks, Min/Max | `y_axis.{scope,minimum,maximum}` |
 | | Panels (only with 2+ faceted panels, from `layout.meta.panel_overrides`) | Y titles (every panel / first column only); Panel dropdown (+ "Not in this figure"); Min/Max, Y title, Show (follow/show/hide), Clear | `style.y_titles`; `panel_overrides` via `panelOverrides.ts` (docs/claude/per-panel-overrides.md) |
-| | X tick labels | Show missing levels (only when the figure lacks some of the plot's x levels; `meta.missing_x`), Rotation, Show, Hide labels the legend repeats | `show_missing_levels`, `style.{tick_rotation,tick_every,hide_legend_ticks}` |
+| | X axis | Show missing levels (only when the figure lacks some of the plot's x levels; `meta.missing_x`), Rotation, Show, Hide labels the legend repeats | `show_missing_levels`, `style.{tick_rotation,tick_every,hide_legend_ticks}` |
 | | Marks | Line weight, Sample weight | `style.{line_weight,sample_weight}` |
 | | Text | Font (empty = auto), Print / Slide, per-element sizes, Reset | `style.text` (`base` = Font, `target` = Print/Slide; auto: `autosize`) |
 | | Labels | titles, aliases, ↑/✕ project | `style.{title,x_label,y_label}`, `aliases`, project `[aliases]` |
-| | Colours | swatch picker + hex/rgb box per painted level, Marks row, ↑/✕ project | `colors`, `style.mark_color`, project `[colors]` |
+| | Colours | Coloured by <key> (read-only; chosen in Figure or Grouping), swatch picker + hex/rgb box per painted level, Marks row, ↑/✕ project | `colors`, `style.mark_color`, project `[colors]` |
 | **Figure toolbar** | — | Preview at (default Fit pane), W, H, unit (in/mm/px) | view state `previewMode`; W/H write `style.{width,height}` via `commitSize`; unit is per-viewer localStorage `scistack.plotStudio.sizeUnit` |
 | | — | Format, Save image / Save all, Save data (CSV) + depth chooser, Export code, Add to pipeline | actions, nothing in the spec |
 

@@ -1001,114 +1001,14 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
         panelOverrides: panelOverrideCount,
       })}
     >
-      <Section
-        title="Size"
-        hint="Applies to saved images, exported code and the pipeline step. Pick a ratio here and set the width in the toolbar over the figure (journal columns: 3.5 in single, 7.2 in double); the height follows."
-      >
-        <label style={styles.factorRow}>
-          <span style={styles.factorName}>Aspect</span>
-          <select
-            value={aspect}
-            onChange={e => onAspect(e.target.value)}
-            style={styles.select}
-          >
-            {presets.map(preset => (
-              <option
-                key={preset.name}
-                value={preset.name}
-                title={preset.ratio == null ? 'The size matches no ratio. Pick a ratio to set the height from the width.' : preset.hint}
-                disabled={preset.ratio == null}
-              >
-                {preset.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </Section>
-
-      <Section
-        title={gridMeta.axis_sides?.y === 'bottom' ? 'Y axis (values, along the bottom)' : 'Y axis'}
-        hint="Which plots share one y scale. Nothing ticked means every plot in the dataset gets the same limits; ticking everything autoscales each subplot to its own data."
-      >
-        {yScopeFactors.length === 0 ? (
-          <div style={styles.hint}>
-            One plot, so there is nothing to separate — give a factor the
-            <em> separate figures</em> or <em>subplot</em> role to scale
-            them apart.
-          </div>
-        ) : (
-          yScopeFactors.map(name => (
-            <label key={name} style={styles.factorRow}>
-              <input
-                type="checkbox"
-                checked={yScope.includes(name)}
-                onChange={e => toggleYScope(name, e.target.checked)}
-              />
-              <span style={styles.factorName}>{name}</span>
-            </label>
-          ))
-        )}
-        <div style={styles.gridSizeRow}>
-          <LimitInput
-            label="Min"
-            value={spec?.y_axis?.minimum ?? null}
-            onChange={v => setYAxis({ minimum: v })}
-            temporal={temporalMeta !== null}
-            onDate={v => setYAxis({ minimum: v })}
-          />
-          <LimitInput
-            label="Max"
-            value={spec?.y_axis?.maximum ?? null}
-            onChange={v => setYAxis({ maximum: v })}
-            temporal={temporalMeta !== null}
-            onDate={v => setYAxis({ maximum: v })}
-          />
-        </div>
-        {/* The rule AND the numbers it produced: "why is this 0.61?" has to
-            have an answer the user can read off the panel. */}
-        <div style={styles.layoutNote}>
-          {yScope.length === 0
-            ? 'Same limits everywhere'
-            : `Separate limits per ${yScope.join(', ')}`}
-          {appliedYLimits
-            ? ` — ${formatLimit(appliedYLimits[0], temporalMeta !== null)} to ${formatLimit(appliedYLimits[1], temporalMeta !== null)}`
-            : ''}
-          {panelOverrideCount > 0
-            ? ` (${panelOverrideCount} panel${panelOverrideCount === 1 ? '' : 's'} set in Panels)`
-            : ''}
-        </div>
-      </Section>
-
-      {/* One faceted panel's own y limits and y title, and which panels
-          draw a y title at all. Only for a grid of faceted panels. */}
-      {offersPanels(panelMeta) && panelMeta && (
-        <Section
-          title="Panels"
-          hint="Settings for one subplot, over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure. Hiding y titles gives their room back to the panels."
-        >
-          <PanelsSection
-            meta={panelMeta}
-            overrides={spec?.panel_overrides}
-            yTitles={(spec?.style?.y_titles as YTitles | undefined) ?? 'every_panel'}
-            onOverrides={setPanelOverrides}
-            onYTitles={value => setStyle({ y_titles: value })}
-            renderLimit={(label, value, placeholder, onChange) => (
-              <LimitInput
-                label={label}
-                value={value}
-                placeholder={placeholder}
-                onChange={onChange}
-              />
-            )}
-          />
-        </Section>
-      )}
-
+      {/* Appearance by scale (layers plan, Stage 11): one section per thing
+          the reader decodes — x, y, colour — then text and marks, then size.
+          Moves only: every field these write is unchanged. */}
       {/* x tick labels: fitted by default (strip a shared ID prefix,
           wrap, shrink, rotate, every k-th). Any of these may be fixed;
           a fixed value is kept even where it overlaps, and the notice
           below says so. */}
-      <Section title="X tick labels">
+      <Section title="X axis">
         {(() => {
           // Offered only when it would change something: the plot holds
           // x levels this figure has no data for (ResolvedPlot.missing_x).
@@ -1196,35 +1096,104 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
         })()}
       </Section>
 
-      {/* Both mark weights in one place: a spaghetti's own points + lines
-          (StyleOptions.line_weight) and the sample overlay's
-          (StyleOptions.sample_weight). Python says when each applies
-          (layout.meta.mark_weights, capabilities.sample_overlay). */}
-      {(markWeights?.lines?.applies ||
-        (capabilities?.sample_overlay?.available &&
-          capabilities.sample_overlay.form !== 'rug' &&
-          capabilities.sample_overlay.shown.length > 0)) && (
-        <Section title="Marks">
-          {markWeights?.lines?.applies && (
-            <WeightInput
-              label="Line weight"
-              value={typeof spec?.style?.line_weight === 'number' ? spec.style.line_weight : null}
-              title={weightTitle(markWeights.lines, 'lines')}
-              onChange={value => setWeight('line_weight', value)}
-            />
-          )}
-          {capabilities?.sample_overlay?.available &&
-            capabilities.sample_overlay.form !== 'rug' &&
-            capabilities.sample_overlay.shown.length > 0 && (
-              <WeightInput
-                label="Sample weight"
-                value={typeof spec?.style?.sample_weight === 'number' ? spec.style.sample_weight : null}
-                title={weightTitle(markWeights?.sample, 'sample points')}
-                onChange={value => setWeight('sample_weight', value)}
+      <Section
+        title={gridMeta.axis_sides?.y === 'bottom' ? 'Y axis (values, along the bottom)' : 'Y axis'}
+        hint="Which plots share one y scale. Nothing ticked means every plot in the dataset gets the same limits; ticking everything autoscales each subplot to its own data."
+      >
+        {yScopeFactors.length === 0 ? (
+          <div style={styles.hint}>
+            One plot, so there is nothing to separate — give a factor the
+            <em> separate figures</em> or <em>subplot</em> role to scale
+            them apart.
+          </div>
+        ) : (
+          yScopeFactors.map(name => (
+            <label key={name} style={styles.factorRow}>
+              <input
+                type="checkbox"
+                checked={yScope.includes(name)}
+                onChange={e => toggleYScope(name, e.target.checked)}
+              />
+              <span style={styles.factorName}>{name}</span>
+            </label>
+          ))
+        )}
+        <div style={styles.gridSizeRow}>
+          <LimitInput
+            label="Min"
+            value={spec?.y_axis?.minimum ?? null}
+            onChange={v => setYAxis({ minimum: v })}
+            temporal={temporalMeta !== null}
+            onDate={v => setYAxis({ minimum: v })}
+          />
+          <LimitInput
+            label="Max"
+            value={spec?.y_axis?.maximum ?? null}
+            onChange={v => setYAxis({ maximum: v })}
+            temporal={temporalMeta !== null}
+            onDate={v => setYAxis({ maximum: v })}
+          />
+        </div>
+        {/* The rule AND the numbers it produced: "why is this 0.61?" has to
+            have an answer the user can read off the panel. */}
+        <div style={styles.layoutNote}>
+          {yScope.length === 0
+            ? 'Same limits everywhere'
+            : `Separate limits per ${yScope.join(', ')}`}
+          {appliedYLimits
+            ? ` — ${formatLimit(appliedYLimits[0], temporalMeta !== null)} to ${formatLimit(appliedYLimits[1], temporalMeta !== null)}`
+            : ''}
+          {panelOverrideCount > 0
+            ? ` (${panelOverrideCount} panel${panelOverrideCount === 1 ? '' : 's'} set in Panels)`
+            : ''}
+        </div>
+      </Section>
+
+      {/* One faceted panel's own y limits and y title, and which panels
+          draw a y title at all. Only for a grid of faceted panels. */}
+      {offersPanels(panelMeta) && panelMeta && (
+        <Section
+          title="Panels"
+          hint="Settings for one subplot, over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure. Hiding y titles gives their room back to the panels."
+        >
+          <PanelsSection
+            meta={panelMeta}
+            overrides={spec?.panel_overrides}
+            yTitles={(spec?.style?.y_titles as YTitles | undefined) ?? 'every_panel'}
+            onOverrides={setPanelOverrides}
+            onYTitles={value => setStyle({ y_titles: value })}
+            renderLimit={(label, value, placeholder, onChange) => (
+              <LimitInput
+                label={label}
+                value={value}
+                placeholder={placeholder}
+                onChange={onChange}
               />
             )}
+          />
         </Section>
       )}
+
+      {/* Mark colours per painted level, and the single mark colour.
+          A CSV plot has no project: the plot's own colours only. */}
+      <Section title="Colours">
+        {/* Which key paints the marks is chosen in Figure › Colour by (or
+            Structure › Grouping): shown here read-only, so the palette and the
+            key it paints read together. */}
+        {spec?.color && <div style={styles.hint}>Coloured by {spec.color}</div>}
+        <ColorsSection
+          colorable={
+            (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)
+              ?.colorable ?? []
+          }
+          colors={spec?.colors}
+          markColor={plotMarkColor(spec?.style)}
+          onColors={setColors}
+          onMarkColor={setMarkColor}
+          onProject={writeProjectColor}
+          projectEnabled={!csvPath}
+        />
+      </Section>
 
       {/* One box per text element (StyleOptions.text). Font empty =
           AUTO: Python sizes every empty element as large as the figure
@@ -1370,6 +1339,36 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
         </div>
       </Section>
 
+      {/* Both mark weights in one place: a spaghetti's own points + lines
+          (StyleOptions.line_weight) and the sample overlay's
+          (StyleOptions.sample_weight). Python says when each applies
+          (layout.meta.mark_weights, capabilities.sample_overlay). */}
+      {(markWeights?.lines?.applies ||
+        (capabilities?.sample_overlay?.available &&
+          capabilities.sample_overlay.form !== 'rug' &&
+          capabilities.sample_overlay.shown.length > 0)) && (
+        <Section title="Marks">
+          {markWeights?.lines?.applies && (
+            <WeightInput
+              label="Line weight"
+              value={typeof spec?.style?.line_weight === 'number' ? spec.style.line_weight : null}
+              title={weightTitle(markWeights.lines, 'lines')}
+              onChange={value => setWeight('line_weight', value)}
+            />
+          )}
+          {capabilities?.sample_overlay?.available &&
+            capabilities.sample_overlay.form !== 'rug' &&
+            capabilities.sample_overlay.shown.length > 0 && (
+              <WeightInput
+                label="Sample weight"
+                value={typeof spec?.style?.sample_weight === 'number' ? spec.style.sample_weight : null}
+                title={weightTitle(markWeights?.sample, 'sample points')}
+                onChange={value => setWeight('sample_weight', value)}
+              />
+            )}
+        </Section>
+      )}
+
       {/* Titles and display aliases. A CSV plot has no project, so it gets
           the plot's own aliases without the project buttons. */}
       <Section title="Labels">
@@ -1394,21 +1393,29 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
         />
       </Section>
 
-      {/* Mark colours per painted level, and the single mark colour.
-          A CSV plot has no project: the plot's own colours only. */}
-      <Section title="Colours">
-        <ColorsSection
-          colorable={
-            (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)
-              ?.colorable ?? []
-          }
-          colors={spec?.colors}
-          markColor={plotMarkColor(spec?.style)}
-          onColors={setColors}
-          onMarkColor={setMarkColor}
-          onProject={writeProjectColor}
-          projectEnabled={!csvPath}
-        />
+      <Section
+        title="Size"
+        hint="Applies to saved images, exported code and the pipeline step. Pick a ratio here and set the width in the toolbar over the figure (journal columns: 3.5 in single, 7.2 in double); the height follows."
+      >
+        <label style={styles.factorRow}>
+          <span style={styles.factorName}>Aspect</span>
+          <select
+            value={aspect}
+            onChange={e => onAspect(e.target.value)}
+            style={styles.select}
+          >
+            {presets.map(preset => (
+              <option
+                key={preset.name}
+                value={preset.name}
+                title={preset.ratio == null ? 'The size matches no ratio. Pick a ratio to set the height from the width.' : preset.hint}
+                disabled={preset.ratio == null}
+              >
+                {preset.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </Section>
 
       {/* The project's figure hooks ([[figure_hooks]]): they finish every

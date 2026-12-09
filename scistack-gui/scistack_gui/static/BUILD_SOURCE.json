@@ -1,7 +1,7 @@
 {
- "hash": "530be32ae923d37959cb222bc6951ece8c835ba1a90a41068b1ba118230e2d7c",
+ "hash": "7b9b84d5ab65c0b33b992abba4457de764e6ef59db525238a6196ae92ff66e5b",
  "target": "standalone",
- "commit": "e0cccef7-dirty",
+ "commit": "25f2a9f3-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -73,7 +73,7 @@
   "src/components/PlotStudio/PanelsSection.tsx": "3678c6d80e95b696f229743842ed7ce5f182115ca509f2baf6f2a2595fa0f247",
   "src/components/PlotStudio/PlotStudio.tsx": "77e456b7369243700ff47c0497f67c3bc0b703200912d151dcb40f96228b6245",
   "src/components/PlotStudio/PlotStudioControls.tsx": "0ca14d914dc91fa8773d690cf61f43bd90e7fd1438c39c8e0e43d514654bd165",
-  "src/components/PlotStudio/PlotStudioRail.tsx": "db623e3ade835034dee6b6032f08fff6d8b5fd8fb93ff86025177f2086ec81cf",
+  "src/components/PlotStudio/PlotStudioRail.tsx": "d9f6f59d8ffe8dbfa54e66150418df56c896188eba6de7ef62f35ffbb2ffe784",
   "src/components/PlotStudio/PlotTypeControls.tsx": "366b22f999ab10db3e5aa97de2b116e6b435bc4e341f86689c21e9340c4561ce",
   "src/components/PlotStudio/PresetsSection.tsx": "ef5e17bde6871bab59f0a87cab8385ef8afa127b605db6240288f7bf3241d12b",
   "src/components/PlotStudio/SavedPlotsRail.tsx": "ea90ed717fd950637d000d98f75cc7aef7403096e87d077adae33d62dd1ca8f4",
