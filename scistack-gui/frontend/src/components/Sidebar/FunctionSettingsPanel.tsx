@@ -933,7 +933,11 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
   }, [refetchHidden])
 
   // Helper to update function node data and persist config to backend.
+  // The edit is a draft from now until a canvas refresh started after the
+  // save shows it (nodeDrafts.ts): a refresh already in flight must not
+  // undo it, or ▶ Run sends the old value (Best Player J1, 2026-12-08).
   const updateNodeData = useCallback((patch: Record<string, unknown>) => {
+    const version = markNodeDirty(id, patch)
     setNodes(nds => {
       const updated = nds.map(node =>
         node.id === id
@@ -957,12 +961,16 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
         if (d.pathOutputs) config.pathOutputs = d.pathOutputs
         if (d.pathOutputNames) config.pathOutputNames = d.pathOutputNames
         callBackend('put_node_config', { node_id: id, config })
-          .then(() => clearNodeDirty(id))
-          .catch(err => console.error('[FunctionSettings] save error:', err))
+          .then(() => clearNodeDirty(id, version))
+          .catch(err => {
+            // Failed: the next refresh shows what the server kept.
+            console.error('[FunctionSettings] save error:', err)
+            clearNodeDirty(id, version)
+          })
       }
       return updated
     })
-  }, [id, setNodes, clearNodeDirty])
+  }, [id, setNodes, markNodeDirty, clearNodeDirty])
 
   // Canvas-only variant — updates node data without saving to backend.
   // Used by useCommittedInput's onLiveChange for text fields. Marks the

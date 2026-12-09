@@ -333,8 +333,10 @@ export default function PipelineDAG() {
       // in-progress, unsaved draft back to the last-saved value.
       if (scopeChanged) return laidOut
       return carrySelection(prev, laidOut.map(n => {
-        const patch = getDirtyPatch(n.id)
-        return patch ? { ...n, data: { ...n.data, ...patch } } : n
+        const patch = getDirtyPatch(n.id, refresh.startedAt)
+        if (!patch) return n
+        console.info(`[canvas] refresh #${refresh.seq} keeps the unsaved/just-saved edit to ${n.id}: ${Object.keys(patch).join(', ')}`)
+        return { ...n, data: { ...n.data, ...patch } }
       }))
     })
     setEdges(prev => overlayEdges(data.edges, prev, overlay))

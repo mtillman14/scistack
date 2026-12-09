@@ -19,13 +19,16 @@
  * the pending patch on top of the freshly fetched node so an unrelated
  * refetch -- like the one triggered by dragging a brand new node onto the
  * canvas -- can't silently revert an unsaved draft back to the last-saved
- * value. Cleared once the panel's save round-trip actually lands.
+ * value. Kept until a refetch that STARTED after the save landed
+ * (nodeDrafts.ts owns that rule): a refetch already in flight when the save
+ * landed still carries the old value.
  */
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
 import { callBackend, pageUndo } from '../api'
 import { survivingBreadcrumb } from './survivingBreadcrumb'
 import { descendInto } from './descendInto'
+import { NodeDrafts } from './nodeDrafts'
 
 export interface BindingSpec {
   key_map?: Record<string, string>
@@ -72,9 +75,12 @@ interface ScopeContextValue {
   renameInPath: (pipeline_id: string, name: string) => void
   graphVersion: number
   bumpGraph: () => void
-  markNodeDirty: (nodeId: string, patch: Record<string, unknown>) => void
-  clearNodeDirty: (nodeId: string) => void
-  getDirtyPatch: (nodeId: string) => Record<string, unknown> | undefined
+  /** An edit to *nodeId*'s data (nodeDrafts.ts); returns its version. */
+  markNodeDirty: (nodeId: string, patch: Record<string, unknown>) => number
+  /** That version's save landed (or failed). */
+  clearNodeDirty: (nodeId: string, version: number) => void
+  /** The edit to lay over a snapshot started at *refreshStartedAt*. */
+  getDirtyPatch: (nodeId: string, refreshStartedAt: number) => Record<string, unknown> | undefined
 }
 
 const ScopeContext = createContext<ScopeContextValue | null>(null)
@@ -157,19 +163,19 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
 
   // A ref, not state: patches land here on every keystroke and must not
   // trigger a re-render of the whole scope tree.
-  const dirtyNodeDataRef = useRef<Map<string, Record<string, unknown>>>(new Map())
+  const draftsRef = useRef(new NodeDrafts())
 
-  const markNodeDirty = useCallback((nodeId: string, patch: Record<string, unknown>) => {
-    const existing = dirtyNodeDataRef.current.get(nodeId) ?? {}
-    dirtyNodeDataRef.current.set(nodeId, { ...existing, ...patch })
-  }, [])
+  const markNodeDirty = useCallback(
+    (nodeId: string, patch: Record<string, unknown>) => draftsRef.current.mark(nodeId, patch),
+    []
+  )
 
-  const clearNodeDirty = useCallback((nodeId: string) => {
-    dirtyNodeDataRef.current.delete(nodeId)
+  const clearNodeDirty = useCallback((nodeId: string, version: number) => {
+    draftsRef.current.saved(nodeId, version, performance.now())
   }, [])
 
   const getDirtyPatch = useCallback(
-    (nodeId: string) => dirtyNodeDataRef.current.get(nodeId),
+    (nodeId: string, refreshStartedAt: number) => draftsRef.current.patchFor(nodeId, refreshStartedAt),
     []
   )
 

@@ -139,6 +139,8 @@
     "src/context/survivingBreadcrumb.test.ts",
     "src/context/descendInto.ts",
     "src/context/descendInto.test.ts",
+    "src/context/nodeDrafts.ts",
+    "src/context/nodeDrafts.test.ts",
     "src/components/Sidebar/sourceLocation.ts",
     "src/components/Sidebar/sourceLocation.test.ts",
     "src/components/Sidebar/pathInputAliases.ts",
