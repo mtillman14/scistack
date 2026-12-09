@@ -49,6 +49,10 @@ def db(tmp_path):
     _scifor.set_schema([])
     database = configure_database(tmp_path / "dl.duckdb", SCHEMA)
     # "01" is the wrong spelling of subject 1 (the key was not numeric).
+    # Declared "string" so the two spellings stay two subjects: an undeclared
+    # key with both spellings is refused before running (B1,
+    # foreach_prepare._refuse_ambiguous_spellings).
+    database.set_schema_key_type("subject", "string")
     for subject in ("01", "1", "2"):
         for trial in (1, 2):
             DlRaw.save(np.array([1.0, 2.0]), subject=subject, trial=trial)
