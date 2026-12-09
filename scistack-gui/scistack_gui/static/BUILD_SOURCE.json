@@ -1,7 +1,7 @@
 {
- "hash": "7b9b84d5ab65c0b33b992abba4457de764e6ef59db525238a6196ae92ff66e5b",
+ "hash": "e3cbb72e89e7218f35a7f4af923411538fb9911f07e3b40df27c37758ce06f00",
  "target": "standalone",
- "commit": "25f2a9f3-dirty",
+ "commit": "6aaf9ed0-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -64,7 +64,7 @@
   "src/components/PlotStudio/CustomFigure.tsx": "345beb3b1fe066cb824e248292dd785a6a614456827724e7272a43c32da0e5c4",
   "src/components/PlotStudio/DagPicker.tsx": "ff521e2d0eef7ee7ecae702f57dbd812bf74a4bbc9fea56c2087818a2856ed01",
   "src/components/PlotStudio/DifferenceBarsSection.tsx": "fcd71cf723e05c011abc78b523f5451290f35b50877428a92fbab6a4773fc962",
-  "src/components/PlotStudio/FigureGroup.tsx": "822ed51097ec04fc20bc5ef2422d21b996af0ca2db50b0ecf1dd1533000f3a54",
+  "src/components/PlotStudio/FigureGroup.tsx": "d8741544a308bd394dde2d62986649059f5e10bfa1f0091dd732b4012d6de166",
   "src/components/PlotStudio/FigureHooksSection.tsx": "4f9cdab4c6707245cc5d8a3ca5175f59e334d6a99acb2b394f851e8eba8a0731",
   "src/components/PlotStudio/GroupingDagPopup.tsx": "5457c5d13cecd0237623626b123db9dee178cda5bf5a2c7316c05646fa87e951",
   "src/components/PlotStudio/InstanceBar.tsx": "0db67e3246eb3d12288f0815f40834e9f22e9bbcbeb2e7b6c24e0c007291fb53",

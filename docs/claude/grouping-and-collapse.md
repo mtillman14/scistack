@@ -189,6 +189,31 @@ its source. Plan: `.claude/plot-studio-combine-section.md`.
   (`speed` beside a grouped `trial`); spaghetti with < 2 layers pulls the
   deepest iterated factor in as the lines.
 
+## The plot level (layers plan, 2026-12-08)
+
+`PlotSpec.figure_level` ("one figure per …": a schema key, or
+`"__whole__"`, or None) is the coarse switch above the per-key roles.
+`roles.figure_level_roles` derives every key's role from it:
+
+* Keys above the level are drawn as separate figures.
+* For a 1-D plot, keys below the level become the lines. In Summary
+  (`PlotSpec.summary`), they are collapsed into a band instead.
+* For a categorical plot, the deepest key below the level is the sample, and
+  the others go on x.
+
+An explicit `roles` entry always wins. Setting a level in the GUI clears
+`roles`/`groups`, so the level decides first.
+
+**Shade.** With a level set, overlaid lines are never dashed.
+`PlotSpec.shade = "gradient"` gives a light → dark ramp over the deepest
+key's declared order (`resolve._shade_styles`, `render/base.shaded_color`).
+`"mono"` is the default and keeps one colour. The legend shows one
+"trial 1 → 7" entry (`ResolvedPlot.shade_label`).
+
+**What the marks are** is reported by `capability.mark_plan` (`marks[].text`)
+and drawn as the caption strip (`role_labels.role_caption`, which is
+`layout.meta.caption`). The GUI never derives this text itself.
+
 ## Where things live
 
 | question | owner |

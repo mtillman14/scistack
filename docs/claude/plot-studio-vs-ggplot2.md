@@ -1,6 +1,21 @@
 # Plot Studio's rail compared with ggplot2's layers
 
-**Written:** 2026-12-08. Status: **analysis plus a proposal, not implemented.**
+**Written:** 2026-12-08. Status: **implemented** on branch
+`plot-studio-layers-and-levels` (plan: `.claude/plan-plot-studio-layers-and-levels.md`).
+Where the build deviates from the decisions below:
+
+- Panel sharing is a derived `Panel` factor, not a LevelGroup.
+- Axis lines are their own `PlotSpec.references` list, not a
+  `VariantSet.reference`.
+
+Still deferred:
+
+- "Show data" under a 1-D Summary.
+- Widening `where` (decision 8).
+- An own panel for an axis line that matches no series (it is refused
+  instead).
+- Axis lines in exported code (they appear in the preview only, and codegen
+  WARNs).
 The rail as built is described in [plot-studio-controls.md](plot-studio-controls.md).
 This doc explains how the rail relates to ggplot2's grammar of graphics, what
 to borrow from it, and what to leave out.

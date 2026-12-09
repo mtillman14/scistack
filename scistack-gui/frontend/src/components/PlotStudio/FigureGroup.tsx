@@ -37,6 +37,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
         <label style={styles.factorRow}>
           <span style={styles.factorName}>Figure</span>
           <select
+            data-testid="figure-level-select"
             value={level ?? NOT_SET}
             onChange={e => {
               const value = e.target.value === NOT_SET ? null : e.target.value
@@ -77,6 +78,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
           <label style={styles.factorRow}>
             <span style={styles.factorName}>Draw</span>
             <select
+              data-testid="figure-draw-select"
               value={spec.summary ? 'summary' : 'individual'}
               onChange={e => dispatchSpec({ type: 'setSummary', summary: e.target.value === 'summary' })}
               style={styles.select}
@@ -166,6 +168,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
         })}
         {offered.length > 0 && (
           <select
+            data-testid="add-axis-line"
             value=""
             onChange={e => e.target.value && dispatchSpec({ type: 'addReference', variable: e.target.value })}
             style={styles.select}
@@ -194,7 +197,7 @@ export interface CaptionItem {
 export function RoleCaption({ caption }: { caption?: CaptionItem[] }) {
   if (!caption?.length) return null
   return (
-    <div style={{ ...styles.hint, fontStyle: 'normal', padding: '4px 12px', margin: 0 }}>
+    <div data-testid="role-caption" style={{ ...styles.hint, fontStyle: 'normal', padding: '4px 12px', margin: 0 }}>
       {caption.map((item, index) => (
         <span key={item.key}>
           {index > 0 ? ' · ' : ''}

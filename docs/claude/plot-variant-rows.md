@@ -59,6 +59,15 @@ VariantSet(name=None,       selection={"bandpass.low_hz": ["20", "50"]})
   `Variant` factor whose levels are the names, and it takes a role — colour,
   facet, separate figures — like any other factor. That is the whole feature:
   "v1 against v3" becomes one figure instead of two.
+- **Under a plot level, rows are LAYERS, not a comparison (layers plan,
+  2026-12-08).** With `PlotSpec.figure_level` set, every row is drawn in the
+  same figure, and each row gets its own panel unless `VariantSet.panel` names
+  another row to share with. The `Variant` factor still exists, but the
+  derived `Panel` factor (`reduce/panel_assignment.py`, `PANEL_FACTOR`) is what
+  facets. Sharing is refused when the declared `[units]` differ, when the
+  shapes differ (a vector beside a scalar), or when the named anchor is
+  unknown. `capabilities.panels.conflicts` gives the reason, and the GUI shows
+  it verbatim. With no plot level, the behaviour above is unchanged.
 - **`name=None` means "call me whatever my selection says"** (`auto_label`:
   `bandpass v1 · low_hz=20`). The GUI keeps it None until the user types over
   it, so the label stays true while the selection is still being edited.

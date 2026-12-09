@@ -250,6 +250,31 @@ default = "#333333"               # the one colour of a figure with no colour la
   `set_project_color` canonicalises to `#rrggbb` before writing.
 - **Diagnosing:** `grep "\[colors\]" scistack.log`.
 
+## `[units]`: variable units for figures
+
+Added 2026-12-08 (layers plan, Stage 5).
+
+```toml
+# scistack.toml
+[units]
+KneeAngle = "deg"
+PeakKneeAngleTime = "s"
+```
+
+- **Optional and partial.** A variable with no entry has an unknown unit, and
+  that never blocks anything.
+- **One question only.** Plot Studio asks whether two variable rows may share
+  a panel's axis (`VariantSet.panel`). Declared units that DIFFER are refused
+  (`panel_assignment.panel_conflicts`). Anything undeclared is allowed. The
+  unit TEXT is compared as written: `"deg"` and `"degrees"` differ, and there
+  is no unit algebra.
+- **Owner:** `scifor.project.units` (`normalize`, `project_units`). It is read
+  live, like `[colors]`, and cached on the file's mtime. scistackplot reads it
+  through `LongTable.units_source` / `unit_of()`, which `ScidbSource` fills.
+  `config_file.TABLE_ORDER` round-trips it.
+- **Diagnosing:** `grep "\[units\]" scistack.log` and
+  `grep "\[panel_conflict\]" scistack.log`.
+
 ## `[outputs]`: the project's output folder
 
 ```toml
