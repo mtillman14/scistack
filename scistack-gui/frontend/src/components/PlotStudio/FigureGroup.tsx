@@ -6,7 +6,7 @@
 import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
-import { figureLevelOptions, figureSummary, layerNames, WHOLE_DATASET } from './layers'
+import { figureLevelOptions, figureSummary, insideKeys, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
@@ -15,7 +15,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
   if (!spec) return null
   const keyNames = schemaKeys.map(f => f.name)
   const level = spec.figure_level ?? null
-  const inside = level === null ? [] : level === WHOLE_DATASET ? keyNames : keyNames.slice(keyNames.indexOf(level) + 1)
+  const inside = insideKeys(keyNames, level)
   const vector = (capabilities?.raw_shape ?? capabilities?.shape) === '1d'
   const layers = layerNames(spec)
   const rows = spec.variant_sets ?? []
@@ -202,5 +202,56 @@ export function RoleCaption({ caption }: { caption?: CaptionItem[] }) {
         </span>
       ))}
     </div>
+  )
+}
+
+/** Structure as shelves (Stage 10): with a plot level on a categorical plot,
+ *  each key inside the figure sits on x, Panels or Average over — as the
+ *  backend placed it (`mark_plan`). Moving a key writes its role through
+ *  `setRole`, and an explicit role wins over the plot level's. The sample a
+ *  spread is drawn over is the backend's (`collapse.sample`). */
+export function ShelvesSection({ s }: { s: PlotStudioState }) {
+  const { spec, capabilities, schemaKeys, setRole } = s
+  const inside = insideKeys(schemaKeys.map(f => f.name), spec?.figure_level)
+  const placed = shelvesOf(inside, capabilities?.marks?.[0])
+  const sample = capabilities?.collapse?.sample
+  return (
+    <Section
+      title="Shelves"
+      hint="Inside each figure, every key is on x, in panels, or averaged over. Move a key to another shelf to change what the figure compares."
+    >
+      {(Object.keys(SHELF_LABELS) as Shelf[]).map(shelf => (
+        <div key={shelf}>
+          <div style={styles.factorName}>
+            {SHELF_LABELS[shelf]}
+            {shelf === 'x' && spec?.color ? ` (● ${spec.color})` : ''}
+          </div>
+          {placed[shelf].length === 0 && <div style={styles.hint}>—</div>}
+          {placed[shelf].map(key => (
+            <label key={key} style={styles.factorRow}>
+              <span style={styles.factorName}>
+                {key}
+                {shelf === 'average' && key === sample ? ' (the sample)' : ''}
+              </span>
+              <select
+                value={shelf}
+                onChange={e => {
+                  const to = e.target.value as Shelf
+                  console.info('[Plot Studio] shelf', key, shelf, '->', to)
+                  setRole(key, SHELF_ROLE[to])
+                }}
+                style={styles.select}
+              >
+                {(Object.keys(SHELF_LABELS) as Shelf[]).map(option => (
+                  <option key={option} value={option}>
+                    {SHELF_LABELS[option]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      ))}
+    </Section>
   )
 }

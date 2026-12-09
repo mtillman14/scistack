@@ -83,3 +83,15 @@ test('the collapsed summary restates the spec', () => {
   assert.equal(figureSummary(spec), 'one figure per subject · summary · 1 axis line')
   assert.equal(figureSummary(setFigureLevel(base, WHOLE_DATASET)), 'one figure · individual')
 })
+
+test('shelves show where the backend put each key; the rest are on x', async () => {
+  const { shelvesOf, insideKeys, SHELF_ROLE } = await import('./layers.js')
+  assert.deepEqual(insideKeys(['subject', 'condition', 'trial'], 'subject'), ['condition', 'trial'])
+  assert.deepEqual(insideKeys(['subject', 'trial'], WHOLE_DATASET), ['subject', 'trial'])
+  assert.deepEqual(insideKeys(['subject'], null), [])
+  assert.deepEqual(
+    shelvesOf(['subject', 'condition', 'trial'], { panels: [], averaged: ['subject', 'trial'] }),
+    { x: ['condition'], panels: [], average: ['subject', 'trial'] },
+  )
+  assert.equal(SHELF_ROLE.average, 'collapse')
+})

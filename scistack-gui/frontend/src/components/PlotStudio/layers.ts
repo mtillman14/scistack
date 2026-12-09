@@ -95,3 +95,37 @@ export function figureSummary(spec: PlotSpec | null): string {
   if (refs) parts.push(`${refs} axis line${refs === 1 ? '' : 's'}`)
   return parts.join(' · ')
 }
+
+// --- Structure as shelves (Stage 10) ------------------------------------------
+
+/** Where a key inside a categorical figure goes. */
+export type Shelf = 'x' | 'panels' | 'average'
+
+export const SHELF_LABELS: Record<Shelf, string> = { x: 'x', panels: 'Panels', average: 'Average over' }
+
+/** The role a shelf writes: an explicit role wins over the plot level's. */
+export const SHELF_ROLE: Record<Shelf, 'group' | 'facet' | 'collapse'> = {
+  x: 'group',
+  panels: 'facet',
+  average: 'collapse',
+}
+
+/** The keys inside the figure on each shelf, as the BACKEND placed them
+ *  (`mark_plan`: `panels`, `averaged`); the rest are on x. Never derived here. */
+export function shelvesOf(
+  inside: string[],
+  mark: { panels: string[]; averaged: string[] } | undefined,
+): Record<Shelf, string[]> {
+  const panels = inside.filter(k => mark?.panels.includes(k))
+  const average = inside.filter(k => mark?.averaged.includes(k))
+  const x = inside.filter(k => !panels.includes(k) && !average.includes(k))
+  return { x, panels, average }
+}
+
+/** The keys inside a figure at `level`, outermost first. */
+export function insideKeys(schemaKeys: string[], level: string | null | undefined): string[] {
+  if (!level) return []
+  if (level === WHOLE_DATASET) return schemaKeys
+  const at = schemaKeys.indexOf(level)
+  return at < 0 ? [] : schemaKeys.slice(at + 1)
+}

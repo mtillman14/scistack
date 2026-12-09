@@ -32,6 +32,7 @@ import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { gridSections, withOption, withSlot } from './plotTypes'
 import { type Colorable, plotMarkColor } from './colorEdit'
 import WhereCheckSection, { WhereCheckEntry } from './WhereCheckSection'
+import { ShelvesSection } from './FigureGroup'
 
 /** The rail's Data group, moved verbatim out of PlotStudio's render. */
 export function DataGroup({ s }: { s: PlotStudioState }) {
@@ -601,6 +602,9 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         </Section>
       )}
 
+      {spec?.figure_level && (capabilities?.raw_shape ?? capabilities?.shape) !== '1d' && !spec?.x_measure ? (
+        <ShelvesSection s={s} />
+      ) : (
       <Section
         title="Factors"
         hint="Everything not grouped: separate figures, separate panels, or collapsed (averaged). The last collapsed key is the sample the error bars are drawn over."
@@ -640,6 +644,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
           </label>
         ))}
       </Section>
+      )}
 
       {faceted && (
         <Section
