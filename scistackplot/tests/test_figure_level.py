@@ -72,7 +72,7 @@ def test_no_level_leaves_todays_behaviour(vector):
 
 def test_numeric_one_figure_per_subject_colour_by_condition(vector, caplog):
     spec = _numeric(figure_level="subject", color="condition")
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.DEBUG):
         assignment = complete_assignment(spec, vector)
     assert assignment.roles == {
         "subject": Role.ITERATE,

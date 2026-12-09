@@ -88,6 +88,7 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # checked against its keys (a level it lacks iterates everything).
     "figure_level": _T,
     "summary": _T,
+    "shade": _T,
     "variant_sets": _D,
     "x_measure": _T,
     "roles": _T,

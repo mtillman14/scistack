@@ -304,6 +304,12 @@ class ResolvedPlot:
     #: decided once in ``reduce`` so every panel and both renderers draw the
     #: same level in the same style, and the legend can list them.
     dash_styles: dict[str, str] = field(default_factory=dict)
+    #: ``{shade id: fraction}`` for the whole figure: with a plot level set
+    #: (``PlotSpec.figure_level``) and ``shade="gradient"``, each individually
+    #: drawn mark of the deepest key is shaded from light (0) to its colour (1)
+    #: in the key's natural order, instead of being dashed. Decided once in
+    #: ``reduce`` like ``dash_styles``; ``render.base.shaded_color`` applies it.
+    shade_styles: dict[str, float] = field(default_factory=dict)
     #: "Show sample" (``PlotSpec.show_sample``): the shown keys, outermost
     #: first â the identity of one overlay point â empty when no overlay is
     #: drawn. ``sample_join`` says whether the points sharing that identity
@@ -528,6 +534,7 @@ class ResolvedPlot:
             "data_warnings": list(self.data_warnings),
             "series_offsets": dict(self.series_offsets),
             "dash_styles": dict(self.dash_styles),
+            "shade_styles": dict(self.shade_styles),
             "temporal_x": self.temporal_x.to_dict() if self.temporal_x is not None else None,
             "y_categories": list(self.y_categories) if self.y_categories is not None else None,
             "bins": self.bins.to_dict() if self.bins is not None else None,

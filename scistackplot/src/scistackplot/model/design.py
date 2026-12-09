@@ -64,6 +64,7 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     # so they change which rows a figure averages: design.
     "figure_level": _D,
     "summary": _D,
+    "shade": _P,
     "variant_sets": _D,
     "x_measure": _D,
     "roles": _D,
@@ -127,6 +128,7 @@ LABELS: dict[str, str] = {
     "roles": "Roles",
     "figure_level": "One figure per",
     "summary": "Summary",
+    "shade": "Shade",
     "groups": "Grouping order",
     "aggregate.pooled": "Weight by N",
     "cell_statistic": "Cell statistic",

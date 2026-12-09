@@ -467,7 +467,7 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
             derived[key] = Role.GROUP if key in x_keys else Role.COLLAPSE
         average = [k for k in inside if derived[k] is Role.COLLAPSE]
 
-    Log.info(
+    Log.debug(
         "[figure_level] level=%s mode=%s iterate=%s inside=%s x=%s colour=%s "
         "shade=%s panels=%s average=%s (explicit roles win: %s)",
         level,

@@ -308,7 +308,7 @@ def _generate_plot_function(
         "    import matplotlib.pyplot as plt",
         *(
             ["    from matplotlib.lines import Line2D"]
-            if _sample_color_of(spec, table, roles, shape)
+            if _sample_color_of(spec, table, roles, shape) or _shade_layers(spec, table, roles, shape)
             else []
         ),
         *(["    import numpy as np"] if collapsing or spec.kind in CONTINUOUS_X_KINDS else []),
@@ -323,6 +323,7 @@ def _generate_plot_function(
             ["    import re"]
             if spec.kind is PlotKind.SPAGHETTI
             or _uses_dashes(spec, table, roles, shape)
+            or len(_shade_layers(spec, table, roles, shape)) > 1
             or _overlay_of(spec, table, roles, shape) is not None
             else []
         ),
@@ -909,7 +910,7 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
         lines.extend([f"df[{_SERIES_COLUMN!r}] = \"\"", ""])
 
     dash_layers = [name for name in series_layers if name != grouping.color]
-    if spec.kind in (PlotKind.LINE, PlotKind.BAND) and dash_layers:
+    if spec.kind in (PlotKind.LINE, PlotKind.BAND) and dash_layers and spec.figure_level is None:
         # The uncoloured part of the identity, told apart by dash style — the
         # rule is restated (natural-sorted ids, cycling) rather than frozen as
         # a literal, because under ITERATE the endpoint sees one figure's ids
@@ -1322,8 +1323,75 @@ def _composed(columns: list[str], frame: str = "df") -> str:
     return composed
 
 
+def _shade_layers(spec, table, roles, shape) -> list[str]:
+    """The uncoloured series layers a gradient shade is drawn over, outermost
+    first, or ``[]``: what ``ResolvedPlot.shade_styles`` shades."""
+    if spec.kind not in (PlotKind.LINE, PlotKind.BAND) or spec.figure_level is None:
+        return []
+    if spec.shade != "gradient":
+        return []
+    grouping = grouping_layers(spec, table, roles, spec.kind, shape=shape)
+    return list(
+        reversed([n for n in grouping.series if n != grouping.color and table.has_factor(n)])
+    )
+
+
+def _shade_lines(spec, table: LongTable, layers: list[str], color: str | None) -> list[str]:
+    """The gradient shade as seaborn draws it: ``hue`` on ``_shade_hue``
+    (colour | series id), each value painted its colour lightened by
+    the rule of ``render.base.shade_mix``, restated rather than imported."""
+    from ..render.base import SHADE_LIGHTEST
+
+    lines = [
+        f"# gradient shade per {', '.join(layers)} (plot level): lighter to darker",
+        "from matplotlib.colors import to_hex, to_rgb",
+        f"df[\"_shade_id\"] = {_composed(layers)}",
+    ]
+    if len(layers) == 1:
+        declared = [str(v) for v in _declared_levels(table, layers[0])]
+        lines.append(
+            f"_shade_ids = {_IN_ORDER}(df[\"_shade_id\"], {declared!r})"
+        )
+    else:
+        lines.append(
+            "_shade_ids = sorted(df[\"_shade_id\"].unique(), key=lambda s: [(0, int(c)) "
+            "if c.isdigit() else (1, c) for c in re.split(r\"(\\d+)\", s) if c])"
+        )
+    lines.extend(
+        [
+            "_shade_frac = {s: (i / (len(_shade_ids) - 1) if len(_shade_ids) > 1 else 1.0) "
+            "for i, s in enumerate(_shade_ids)}",
+            f"_mix = lambda c, f: to_hex(tuple(v + (1 - v) * {SHADE_LIGHTEST!r} * (1 - f) "
+            "for v in to_rgb(c)))",
+        ]
+    )
+    if color:
+        lines.extend(
+            [
+                f"df[\"_shade_hue\"] = df[{color!r}].astype(str) + \" | \" + df[\"_shade_id\"]",
+                "_shade_order = [f\"{v} | {s}\" for v in _hue_order for s in _shade_ids]",
+                "_shade_palette = {f\"{v} | {s}\": _mix(_hue_palette[v], _shade_frac[s]) "
+                "for v in _hue_order for s in _shade_ids}",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "df[\"_shade_hue\"] = df[\"_shade_id\"]",
+                "_shade_order = list(_shade_ids)",
+                f"_shade_palette = {{s: _mix({_mark_color(spec, table)}, _shade_frac[s]) "
+                "for s in _shade_ids}",
+            ]
+        )
+    return [*lines, ""]
+
+
 def _uses_dashes(spec, table, roles, shape) -> bool:
     if spec.kind not in (PlotKind.LINE, PlotKind.BAND):
+        return False
+    if spec.figure_level is not None:
+        # A plot level shades (or not, mono) instead of dashing
+        # (reduce: `shade_styles`).
         return False
     grouping = grouping_layers(spec, table, roles, spec.kind, shape=shape)
     return any(
@@ -2352,15 +2420,36 @@ def _plot_call(
         )
 
     aliases = _export_aliases(spec, table, roles, shape)
+    shade_layers = _shade_layers(spec, table, roles, shape)
+    shade_lines: list[str] = []
+    if shade_layers:
+        # The gradient shade (plot level): seaborn's hue becomes colour | id,
+        # each painted lighter-to-darker; the legend is rebuilt below with the
+        # colours only, as the preview lists them.
+        shade_lines = _shade_lines(spec, table, shade_layers, color)
+        args = [
+            a for a in args
+            if not a.startswith(("hue=", "hue_order=", "palette=", "legend=", "color="))
+        ]
+        args.extend(
+            ['hue="_shade_hue"', "hue_order=_shade_order", "palette=_shade_palette", "legend=False"]
+        )
     lines = [
         *order_lines,
         *_ci95_lines(spec, shape),
         *palette_lines,
+        *shade_lines,
         *_alias_definition_lines(aliases),
         f"g = {call}(",
         *[f"    {arg}," for arg in args],
         ")",
     ]
+    if shade_layers and color and _color_level_count(spec, table, color) >= 2:
+        title = aliases.text.name(color, color)
+        lines.append(
+            "g.add_legend(legend_data={str(v): Line2D([], [], color=_hue_palette[v]) "
+            f"for v in _hue_order}}, title={title!r})"
+        )
     if kind in BAR_KINDS and stacks(spec) and color:
         lines.extend(_stack_lines(is_horizontal(kind)))
     categories = _y_categories(spec, table)

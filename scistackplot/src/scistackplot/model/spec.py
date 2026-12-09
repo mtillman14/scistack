@@ -1644,6 +1644,11 @@ class PlotSpec:
     #: when :attr:`figure_level` is set, for numeric plots (1-D, x–y);
     #: categorical plots summarise through their kind.
     summary: bool = False
+    #: How the deepest key's individual marks are told apart when a plot level
+    #: is set and they are drawn one each: "gradient" shades each mark of a
+    #: colour lighter to darker in the key's declared order (trial 1 → 5), "mono"
+    #: draws them all in their colour. Display only.
+    shade: str = "mono"
 
     # ---- convenience accessors ------------------------------------------
 
@@ -1822,6 +1827,8 @@ class PlotSpec:
         # exactly as it did before these existed (stored plots, docstrings).
         if not raw.get("summary"):
             raw.pop("summary", None)
+        if raw.get("shade") == "mono":
+            raw.pop("shade", None)
         # Unset text tables are absent, as unset sizes are (null-dropped), so a
         # panel that clears its last ratio matches the saved spec again.
         text = raw["style"]["text"]
@@ -1899,6 +1906,7 @@ class PlotSpec:
             where_check=WhereCheck.from_dict(raw.get("where_check")),
             figure_level=raw.get("figure_level"),
             summary=bool(raw.get("summary", False)),
+            shade=str(raw.get("shade") or "mono"),
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

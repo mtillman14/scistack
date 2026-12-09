@@ -64,6 +64,7 @@ from .base import (
     color_groups,
     dash_levels,
     dash_style,
+    shaded_color,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -1286,6 +1287,8 @@ def _line_traces(subset, resolved, base, color) -> list[dict]:
         ys = _values(rows[encoding.y])
         # A one-point series has no segment to draw (render.base.is_lone_point).
         lone = is_lone_point(ys)
+        # A gradient shade lightens each series of a colour (render.base).
+        drawn = shaded_color(resolved, rows, color)
         traces.append(
             {
                 **base,
@@ -1294,13 +1297,13 @@ def _line_traces(subset, resolved, base, color) -> list[dict]:
                 "mode": "lines+markers" if lone else "lines",
                 **(
                     # pt -> px at 96 dpi, the same marker as the matplotlib preview.
-                    {"marker": {"color": color, "size": LONE_POINT_MARKER_PT * 4 / 3}}
+                    {"marker": {"color": drawn, "size": LONE_POINT_MARKER_PT * 4 / 3}}
                     if lone
                     else {}
                 ),
                 "x": _values(rows[encoding.x]),
                 "y": ys,
-                "line": {"color": color, "width": 1.5, "dash": dash_style(resolved, rows)},
+                "line": {"color": drawn, "width": 1.5, "dash": dash_style(resolved, rows)},
                 "opacity": resolved.spec.style.alpha,
                 "hovertext": str(series_id) if series_id is not None else None,
             }

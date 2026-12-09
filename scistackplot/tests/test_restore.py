@@ -230,6 +230,7 @@ def full_spec() -> PlotSpec:
         ],
         figure_level="subject",
         summary=True,
+        shade="gradient",
     )
 
 

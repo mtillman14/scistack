@@ -59,6 +59,7 @@ from .base import (
     color_groups,
     dash_levels,
     dash_style,
+    shaded_color,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -650,7 +651,7 @@ def _draw_lines(ax, frame, resolved) -> None:
             ax.plot(
                 positions,
                 ys,
-                color=color,
+                color=shaded_color(resolved, line_rows, color),
                 alpha=style.alpha,
                 linewidth=1.4,
                 marker=LONE_POINT_MARKER if lone else None,

@@ -15,7 +15,7 @@ here, not in TypeScript (CLAUDE.md NOTE 3).
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Sequence
 
 from scistacklog import Log
@@ -527,12 +527,17 @@ def capabilities(
 
         entries = [*entries, *plot_type_entries(list(plot_types), raw_shape, roles)]
 
+    marks = [plan.to_dict() for plan in mark_plan(spec, collapsed, roles=roles, raw_shape=raw_shape)]
+
     return {
         # What the FIGURE is — scalar while a cell collapse is in effect. The
         # panel keys its scalar-only controls (the measure range filter) off
         # this, and they apply to the collapsed value, which is the only thing
         # they could mean.
         "shape": str(shape),
+        # One line per layer saying how it draws (`mark_plan`); empty without
+        # a plot level. The GUI shows `text` verbatim.
+        "marks": marks,
         # What the DATA is. The two differ only during a cell collapse, and the
         # badge shows both so a figure never silently claims to be drawing
         # samples.
@@ -626,6 +631,96 @@ def capabilities(
     }
 
 
+@dataclass(frozen=True)
+class MarkPlan:
+    """How one layer draws under a plot level (``PlotSpec.figure_level``):
+    the mark rule of docs/claude/plot-studio-vs-ggplot2.md, stated so the GUI
+    shows it verbatim instead of re-deriving it (one owner)."""
+
+    variable: str
+    kind: str
+    color: str | None
+    shade: str | None
+    panels: tuple[str, ...]
+    averaged: tuple[str, ...]
+    summary: bool
+    reference: bool
+    text: str
+
+    def to_dict(self) -> dict:
+        return {
+            "variable": self.variable,
+            "kind": self.kind,
+            "color": self.color,
+            "shade": self.shade,
+            "panels": list(self.panels),
+            "averaged": list(self.averaged),
+            "summary": self.summary,
+            "reference": self.reference,
+            "text": self.text,
+        }
+
+
+def mark_plan(
+    spec: PlotSpec,
+    table: LongTable,
+    *,
+    roles: dict[str, Role] | None = None,
+    raw_shape: Shape | None = None,
+) -> list[MarkPlan]:
+    """One :class:`MarkPlan` per layer, or ``[]`` without a plot level.
+
+    The kind is the one the figure draws (``spec.kind``); the rule it follows
+    is ``default_plot``"'s (1-D: a line per record, a band in Summary;
+    scalars: per ``available_plots``). ``roles`` are the completed roles.
+    """
+    if spec.is_empty or spec.figure_level is None:
+        return []
+    from .roles import hierarchy_keys
+
+    roles = roles if roles is not None else complete_assignment(spec, table).roles
+    raw_shape = raw_shape or table.shape_of(spec.y_measure)
+    color = spec.color if spec.color in roles else None
+    inside = [k for k in hierarchy_keys(table) if roles.get(k) is not Role.ITERATE]
+    panels = tuple(k for k in inside if roles.get(k) is Role.FACET)
+    averaged = tuple(k for k in inside if roles.get(k) is Role.COLLAPSE)
+    one_each = [k for k in inside if roles.get(k) is Role.GROUP and k != color]
+    shade = one_each[-1] if one_each and raw_shape is Shape.SERIES_1D and not spec.summary else None
+    numeric = raw_shape is Shape.SERIES_1D or spec.x_measure is not None
+    if numeric and spec.summary:
+        what = f"{spec.aggregate.statistic} \u00b1 {spec.aggregate.error} over {', '.join(averaged) or 'nothing'}"
+    elif numeric:
+        what = f"one {spec.kind} per {shade}" if shade else f"one {spec.kind}"
+    else:
+        what = f"{spec.kind}"
+        if averaged:
+            what += f", averaged over {', '.join(averaged)}"
+    parts = [what]
+    if color:
+        parts.append(f"coloured by {color}")
+    if shade and spec.shade == "gradient":
+        parts.append(f"shaded by {shade}")
+    if panels:
+        parts.append(f"panels by {', '.join(panels)}")
+    variables = [vs.variable or spec.y_measure for vs in spec.variant_sets] or list(spec.measures)
+    plans = [
+        MarkPlan(
+            variable=str(name),
+            kind=str(spec.kind),
+            color=color,
+            shade=shade,
+            panels=panels,
+            averaged=averaged,
+            summary=spec.summary,
+            reference=False,
+            text="; ".join(parts),
+        )
+        for name in dict.fromkeys(variables)
+    ]
+    Log.debug("[mark_plan] %s", [p.text for p in plans], layer="scistackplot")
+    return plans
+
+
 def empty_capabilities(spec: PlotSpec) -> dict:
     """The capability report of a figure with no data (``PlotSpec.empty``).
 
@@ -638,6 +733,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
     Log.info("[empty_spec] capabilities: no variable plotted", layer="scistackplot")
     return {
         "empty": True,
+        "marks": [],
         "shape": "",
         "raw_shape": "",
         "cell_collapse": {

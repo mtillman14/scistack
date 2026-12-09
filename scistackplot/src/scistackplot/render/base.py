@@ -605,6 +605,33 @@ def lone_point_marker_code(axes: str) -> list[str]:
     ]
 
 
+#: How light the FIRST mark of a gradient shade is: its colour mixed this far
+#: toward white. The last mark is the colour itself. Codegen emits the same
+#: number, so the export shades as the preview does.
+SHADE_LIGHTEST = 0.65
+
+
+def shade_mix(color: str, fraction: float) -> str:
+    """``color`` lightened for a shade ``fraction`` (0 lightest, 1 the colour
+    itself): mixed toward white by ``SHADE_LIGHTEST * (1 - fraction)``."""
+    from matplotlib.colors import to_hex, to_rgb
+
+    amount = SHADE_LIGHTEST * (1.0 - fraction)
+    r, g, b = to_rgb(color)
+    return to_hex((r + (1 - r) * amount, g + (1 - g) * amount, b + (1 - b) * amount))
+
+
+def shaded_color(resolved: ResolvedPlot, rows: pd.DataFrame, color: str) -> str:
+    """The colour one series is drawn in: ``color`` itself, or, with a
+    gradient shade (``resolved.shade_styles``), lightened for its place in the
+    deepest key's order. Both renderers call this, so they shade alike."""
+    column = resolved.encoding.dash
+    if not resolved.shade_styles or not column or column not in rows.columns or rows.empty:
+        return color
+    fraction = resolved.shade_styles.get(str(rows[column].iloc[0]))
+    return color if fraction is None else shade_mix(color, fraction)
+
+
 def dash_style(resolved: ResolvedPlot, rows: pd.DataFrame) -> str:
     """The dash name for a run of rows (one series), ``"solid"`` when the
     figure has no dash layer."""

@@ -1705,11 +1705,28 @@ def _build_figure(
             )
 
             dash_layers = [name for name in series_layers if name != color]
-            dash_styles = (
-                _dash_styles(panels) if spec.kind in (PlotKind.LINE, PlotKind.BAND) else {}
-            )
+            lines = spec.kind in (PlotKind.LINE, PlotKind.BAND)
+            shade_styles: dict[str, float] = {}
+            shading = lines and spec.figure_level is not None
+            dash_styles = _dash_styles(panels) if lines and not shading else {}
+            if shading:
+                # With a plot level the uncoloured layer is the deepest key,
+                # drawn one mark each: told apart by SHADE (or not at all, mono),
+                # never by dash (plan-plot-studio-layers-and-levels, Stage 4).
+                ids = _dash_ids(panels)
+                if len(dash_layers) == 1 and table.has_factor(dash_layers[0]):
+                    # One key (the usual case: trial): its DECLARED order, so a
+                    # gradient follows the schema's order, never a text sort.
+                    declared = [str(v) for v in table.factor(dash_layers[0]).levels]
+                    ids.sort(key=lambda sid: declared.index(sid) if sid in declared else len(declared))
+                shade_styles = _shade_styles(ids) if spec.shade == "gradient" else {}
+                Log.debug(
+                    "[shade] %s over %s: %d id(s) instead of dashes",
+                    spec.shade, dash_layers, len(ids), layer=LAYER,
+                )
             encoding = _encoding_for(
-                spec.kind, color, shape, bool(series_layers or unit_layers), bool(dash_styles)
+                spec.kind, color, shape, bool(series_layers or unit_layers),
+                bool(dash_styles or shade_styles),
             )
             # What this figure's text reads as (`aliases`): merged once per
             # resolve, told here which factor plays which role. Checked before
@@ -1881,6 +1898,7 @@ def _build_figure(
             ),
             series_offsets=line_offsets,
             dash_styles=dash_styles,
+            shade_styles=shade_styles,
             sample_shown=list(overlay.shown) if overlay_frame is not None else [],
             sample_join=bool(join.join) if join is not None else False,
             sample_join_reason=join.reason if join is not None else "",
@@ -2262,17 +2280,23 @@ def _fit_panels(
     return notes
 
 
+def _dash_ids(panels: list[Panel]) -> list[str]:
+    """The uncoloured series ids across the WHOLE figure, in natural order:
+    what a dash style (or, with a plot level, a shade) is assigned to."""
+    ids: set[str] = set()
+    for panel in panels:
+        if DASH in panel.frame.columns and not panel.frame.empty:
+            ids.update(str(v) for v in panel.frame[DASH].dropna().unique())
+    return sorted(ids, key=natural_sort_key)
+
+
 def _dash_styles(panels: list[Panel]) -> dict[str, str]:
     """One dash style per uncoloured series id across the WHOLE figure, in
     natural order of the ids, cycling through ``DASH_CYCLE``. Figure-wide so
     a subject keeps its dash in every panel and every colour. Warns past the
     cycle: seven dashed lines are not distinguishable, and Separate panels is
     the honest fix."""
-    ids: set[str] = set()
-    for panel in panels:
-        if DASH in panel.frame.columns and not panel.frame.empty:
-            ids.update(str(v) for v in panel.frame[DASH].dropna().unique())
-    ordered = sorted(ids, key=natural_sort_key)
+    ordered = _dash_ids(panels)
     styles = {sid: DASH_CYCLE[i % len(DASH_CYCLE)] for i, sid in enumerate(ordered)}
     if len(ordered) > len(DASH_CYCLE):
         Log.warn(
@@ -2283,6 +2307,14 @@ def _dash_styles(panels: list[Panel]) -> dict[str, str]:
             layer=LAYER,
         )
     return styles
+
+
+def _shade_styles(ordered: list[str]) -> dict[str, float]:
+    """``{shade id: fraction}``: the ids in natural order, spread from 0
+    (lightest) to 1 (the colour itself). One id is drawn in its colour."""
+    if len(ordered) <= 1:
+        return {sid: 1.0 for sid in ordered}
+    return {sid: i / (len(ordered) - 1) for i, sid in enumerate(ordered)}
 
 
 def _spaghetti_offsets(panels: list[Panel]) -> dict[str, float]:
