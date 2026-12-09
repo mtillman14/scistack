@@ -542,6 +542,15 @@ def _docstring(spec: PlotSpec, table: LongTable, roles: dict, y_plan: _YLimitPla
     # been collapsed by the time any of these decisions apply, and asking the
     # table would describe the data instead of the plot — nested-x groups would
     # go unmentioned and the y-limit plan would be computed for a line.
+    if spec.references:
+        # Axis lines are read from other variables and joined on their keys
+        # (reduce.reference); the exported function has only its own inputs.
+        names = ", ".join(r.variable for r in spec.references)
+        note += (
+            f"\n\n    Axis lines from {names} are drawn in the preview only: this "
+            f"function does not load those variables."
+        )
+        Log.warn("[reference] export: axis lines from %s are not in the generated code", names, layer=LAYER)
     shape_of_y = effective_shape(spec, table)
     if cell_collapses(spec, table):
         note += (

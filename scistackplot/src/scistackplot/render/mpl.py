@@ -60,6 +60,7 @@ from .base import (
     dash_levels,
     dash_style,
     shaded_color,
+    reference_color,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -264,6 +265,7 @@ def _render(resolved: ResolvedPlot):
                 else:
                     _draw_panel(ax, panel.frame, resolved)
                     _draw_fits(ax, panel, resolved)
+                    _draw_references(ax, panel, resolved)
                 t1 = time.perf_counter()
                 runs, drawn = _draw_sample(ax, panel, resolved)
                 drawn += _draw_rug(ax, panel, resolved)
@@ -529,6 +531,22 @@ def _draw_histogram(ax, frame, resolved) -> None:
             for patch, kind in zip(bars.patches, subset[BIN_KIND], strict=True):
                 if is_special_bin(kind):
                     patch.set_hatch(SPECIAL_BIN_HATCH)
+
+
+def _draw_references(ax, panel, resolved: ResolvedPlot) -> None:
+    """Axis lines from scalar variables (``Panel.references``): a line at
+    each value, its band (mean ± error) when it has one, in its trace's
+    colour (``base.reference_color``). Tagged ``gid="reference"``."""
+    from ..reduce.reference import BAND_ALPHA
+
+    for mark in panel.references:
+        color = reference_color(resolved, mark)
+        vertical = mark.axis == "x"
+        if mark.low is not None and mark.high is not None and mark.high > mark.low:
+            span = ax.axvspan if vertical else ax.axhspan
+            span(mark.low, mark.high, color=color, alpha=BAND_ALPHA, linewidth=0, zorder=1.5)
+        line = ax.axvline if vertical else ax.axhline
+        line(mark.value, color=color, linewidth=1.2, linestyle="--", gid="reference", zorder=2.5)
 
 
 def _draw_fits(ax, panel, resolved: ResolvedPlot) -> None:

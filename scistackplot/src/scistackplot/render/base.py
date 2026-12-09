@@ -632,6 +632,20 @@ def shaded_color(resolved: ResolvedPlot, rows: pd.DataFrame, color: str) -> str:
     return color if fraction is None else shade_mix(color, fraction)
 
 
+def reference_color(resolved: ResolvedPlot, mark) -> str:
+    """The colour of one axis line (``reduce.reference.ReferenceMark``): its
+    series' colour and shade, exactly as the trace it belongs to is drawn
+    (``palette_for`` then ``shade_styles``); neutral when it belongs to none.
+    Both renderers call this."""
+    from ..reduce.reference import NEUTRAL_COLOR
+
+    if mark.color_level is None and mark.dash_id is None:
+        return NEUTRAL_COLOR
+    color = palette_for(resolved, mark.color_level, 0)
+    fraction = resolved.shade_styles.get(mark.dash_id) if mark.dash_id is not None else None
+    return color if fraction is None else shade_mix(color, fraction)
+
+
 def dash_style(resolved: ResolvedPlot, rows: pd.DataFrame) -> str:
     """The dash name for a run of rows (one series), ``"solid"`` when the
     figure has no dash layer."""

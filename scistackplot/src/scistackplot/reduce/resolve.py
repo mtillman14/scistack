@@ -426,6 +426,7 @@ def resolve(
                     axis_frame=plan.frame,
                 )
             )
+            _attach_references(figures[-1], group, plan)
         for figure in figures:
             figure.fanout_notes = plan.notes
             figure.data_warnings = plan.data_warnings
@@ -946,6 +947,7 @@ def resolve_one(
         figure.reduction = _with_plan_steps(plan, figure)
         _attach_temporal(figure, plan)
         _attach_categories(figure, plan)
+        _attach_references(figure, group, plan)
         siblings = _difference_sibling_indices(plan, position)
         if siblings:
             with timing.phase("difference_siblings", extra=f"{len(siblings)} figure(s)"):
@@ -1973,6 +1975,41 @@ def _category_positions(plan: "_Plan") -> list[str] | None:
     if info.categorical is not CategoricalStat.VALUE:
         return None
     return [str(level) for level in info.levels]
+
+
+def _attach_references(figure: ResolvedPlot, group: pd.DataFrame, plan: "_Plan") -> None:
+    """Each panel's axis lines (``PlotSpec.references``; ``reduce.reference``,
+    the one owner), from the figure's own rows before reduction. A reference
+    that cannot be drawn is logged with its reason and skipped."""
+    spec, table = plan.spec, plan.table
+    if not spec.references:
+        return
+    from .reference import reference_marks, reference_problem
+
+    layers = grouping_layers(spec, table, plan.roles, spec.kind)
+    color = layers.color if layers.color in group.columns else None
+    # Outermost first: how the marks' `__dash` id is composed (`_series_key`).
+    uncoloured = list(
+        reversed([n for n in layers.series if n != color and n in group.columns])
+    )
+    for ref in spec.references:
+        problem = reference_problem(spec, table, ref)
+        if problem is not None:
+            Log.warn("[reference] %s not drawn: %s", ref.variable, problem, layer=LAYER)
+            continue
+        keys = table.measure(ref.variable).keys
+        for panel in figure.panels:
+            rows = group
+            for name, value in panel.key.items():
+                if name in rows.columns:
+                    rows = rows[rows[name].astype(str) == str(value)]
+            marks = reference_marks(spec, rows, ref, color=color, uncoloured=uncoloured, keys=keys)
+            panel.references.extend(marks)
+        Log.debug(
+            "[reference] %s on %s: %s line(s) over %d panel(s)",
+            ref.variable, ref.axis,
+            [len(p.references) for p in figure.panels], len(figure.panels), layer=LAYER,
+        )
 
 
 def _attach_categories(figure: ResolvedPlot, plan: "_Plan") -> None:

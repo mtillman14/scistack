@@ -2145,12 +2145,17 @@ def _table_for(source, spec):
     it takes to get that variable loaded and stacked. ``x_measure`` is passed
     separately because it joins rather than stacks.
     """
-    return source.get_table(
+    from scistackplot.reduce.reference import attach_references
+
+    table = source.get_table(
         spec.variant_variables(),
         x_measure=spec.x_measure,
         factor_variables=list(spec.factor_variables),
         where_check=spec.where_check,
     )
+    # Axis lines (`spec.references`) are read like covariates and joined on
+    # their own keys, never stacked (scistackplot.reduce.reference).
+    return attach_references(source, table, spec) if spec.references else table
 
 
 def _load(db, spec_payload: dict, *, csv_path: str | None, label: str):

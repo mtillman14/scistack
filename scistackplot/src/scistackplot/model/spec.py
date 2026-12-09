@@ -1183,6 +1183,35 @@ class VariantSet:
         )
 
 
+@dataclass(frozen=True)
+class ReferenceLine:
+    """A scalar variable drawn as AXIS LINES on the figure (layers plan,
+    Stage 6; decision 6): "the knee angle per trial, with a vertical line at
+    each trial's peak-angle time".
+
+    One line per series the figure draws, in that series' colour and shade,
+    when the variable is recorded at the series' level (a trial-level peak
+    time); a mean line and an error band (``PlotSpec.aggregate.error``) when
+    several values meet in one series (Summary, or a finer variable); ONE
+    neutral line when every series shares the value (a subject-level
+    value). ``reduce.reference`` owns how it is joined and drawn.
+    """
+
+    #: The scalar variable whose values the lines are drawn at.
+    variable: str
+    #: ``"x"``: vertical lines at x = value (a time on a trace's axis);
+    #: ``"y"``: horizontal lines at y = value.
+    axis: str = "x"
+
+    def to_dict(self) -> dict:
+        return {"variable": self.variable, "axis": self.axis}
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "ReferenceLine":
+        axis = str(raw.get("axis") or "x")
+        return cls(variable=str(raw["variable"]), axis=axis if axis in ("x", "y") else "x")
+
+
 @dataclass
 class CustomPlot:
     """
@@ -1638,6 +1667,8 @@ class PlotSpec:
     #: factor still needing a role of its own (``validate`` refuses to pool
     #: them silently).
     variant_sets: list[VariantSet] = field(default_factory=list)
+    #: Scalar variables drawn as axis lines (:class:`ReferenceLine`).
+    references: list[ReferenceLine] = field(default_factory=list)
     #: "One figure per …": the schema key whose locations each get a figure,
     #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
     #: per-factor roles alone (every spec written before 2026-12-08).
@@ -1834,6 +1865,9 @@ class PlotSpec:
         raw["custom"] = self.custom.to_dict() if self.custom else None
         # Written only when set, so every spec without a plot level reads
         # exactly as it did before these existed (stored plots, docstrings).
+        raw["references"] = [r.to_dict() for r in self.references]
+        if not raw["references"]:
+            del raw["references"]
         if not raw.get("summary"):
             raw.pop("summary", None)
         if raw.get("shade") == "mono":
@@ -1911,6 +1945,9 @@ class PlotSpec:
             ],
             variant_sets=[
                 VariantSet.from_dict(s) for s in (raw.get("variant_sets") or [])
+            ],
+            references=[
+                ReferenceLine.from_dict(r) for r in (raw.get("references") or [])
             ],
             where_check=WhereCheck.from_dict(raw.get("where_check")),
             figure_level=raw.get("figure_level"),

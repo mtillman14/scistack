@@ -65,6 +65,7 @@ from .base import (
     dash_levels,
     dash_style,
     shaded_color,
+    reference_color,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -326,6 +327,7 @@ def render(
             traces.extend(_rug_traces(panel, resolved, x_axis, y_axis))
             traces.extend(_fit_traces(panel, resolved, x_axis, y_axis))
             _add_fit_annotations(layout, panel, resolved, x_axis, y_axis)
+            _add_reference_shapes(layout, panel, resolved, x_axis, y_axis)
             if is_horizontal(resolved.kind):
                 # Difference bars are never drawn on a horizontal kind
                 # (diffbars.HORIZONTAL_REASON), so the panel's own limits.
@@ -1275,6 +1277,42 @@ def _spaghetti_traces(subset, resolved, base, color) -> list[dict]:
             }
         )
     return traces
+
+
+def _add_reference_shapes(layout, panel, resolved, x_axis: str, y_axis: str) -> None:
+    """Axis lines from scalar variables (``Panel.references``) as layout
+    shapes on this panel's axes, spanning the other axis's domain — the
+    matplotlib side's ``axvline`` / ``axhline`` / span. Named
+    ``reference:`` and ``reference-band:`` so tests and templates find them."""
+    from ..reduce.reference import BAND_ALPHA
+
+    if not panel.references:
+        return
+    shapes = layout.setdefault("shapes", [])
+    for index, mark in enumerate(panel.references):
+        color = reference_color(resolved, mark)
+        if mark.axis == "x":
+            place = {"xref": x_axis, "yref": f"{y_axis} domain", "y0": 0, "y1": 1}
+            at = lambda a, b: {"x0": a, "x1": b}  # noqa: E731
+        else:
+            place = {"yref": y_axis, "xref": f"{x_axis} domain", "x0": 0, "x1": 1}
+            at = lambda a, b: {"y0": a, "y1": b}  # noqa: E731
+        if mark.low is not None and mark.high is not None and mark.high > mark.low:
+            shapes.append(
+                {
+                    "name": f"reference-band:{mark.variable}:{index}",
+                    "type": "rect", **place, **at(mark.low, mark.high),
+                    "fillcolor": color, "opacity": BAND_ALPHA,
+                    "line": {"width": 0}, "layer": "below",
+                }
+            )
+        shapes.append(
+            {
+                "name": f"reference:{mark.variable}:{index}",
+                "type": "line", **place, **at(mark.value, mark.value),
+                "line": {"color": color, "width": 1.6, "dash": "dash"},
+            }
+        )
 
 
 def _line_traces(subset, resolved, base, color) -> list[dict]:

@@ -59,6 +59,7 @@ from scistackplot import (
     StyleOptions,
     TextSizes,
     VariantSet,
+    ReferenceLine,
     YAxis,
     reconcile,
     restore_spec,
@@ -232,6 +233,7 @@ def full_spec() -> PlotSpec:
         figure_level="subject",
         summary=True,
         shade="gradient",
+        references=[ReferenceLine("PeakTime", axis="y")],
     )
 
 

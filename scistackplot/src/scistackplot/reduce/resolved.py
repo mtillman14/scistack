@@ -195,6 +195,10 @@ class Panel:
     #: the pooled panel), in colour order. Built by ``reduce`` from the
     #: panel's own points; drawn as the line, band and annotation.
     fits: list = field(default_factory=list)
+    #: Axis lines from scalar variables (``PlotSpec.references``): one
+    #: ``reference.ReferenceMark`` each, built by ``reduce.reference`` from
+    #: this panel's rows; drawn over the marks.
+    references: list = field(default_factory=list)
 
     @property
     def title(self) -> str:
@@ -576,6 +580,7 @@ class ResolvedPlot:
                         _frame_records(panel.sample) if panel.sample is not None else None
                     ),
                     "fits": [fit.to_dict() for fit in panel.fits],
+                    "references": [mark.to_dict() for mark in panel.references],
                 }
                 for panel in self.panels
             ],

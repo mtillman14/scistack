@@ -65,6 +65,8 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "figure_level": _D,
     "summary": _D,
     "shade": _P,
+    # Axis lines from another variable: drawn over the rows, never changing them.
+    "references": _P,
     "variant_sets": _D,
     "x_measure": _D,
     "roles": _D,
@@ -129,6 +131,7 @@ LABELS: dict[str, str] = {
     "figure_level": "One figure per",
     "summary": "Summary",
     "shade": "Shade",
+    "references": "Axis lines",
     "groups": "Grouping order",
     "aggregate.pooled": "Weight by N",
     "cell_statistic": "Cell statistic",

@@ -89,6 +89,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "figure_level": _T,
     "summary": _T,
     "shade": _T,
+    # Names variables, like `measures`: the target's own, never stored.
+    "references": _D,
     "variant_sets": _D,
     "x_measure": _T,
     "roles": _T,

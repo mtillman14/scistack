@@ -529,6 +529,12 @@ def capabilities(
 
     marks = [plan.to_dict() for plan in mark_plan(spec, collapsed, roles=roles, raw_shape=raw_shape)]
     panels = panel_report(spec, table)
+    from ..reduce.reference import reference_problem
+
+    references = [
+        {**ref.to_dict(), "problem": reference_problem(spec, table, ref)}
+        for ref in spec.references
+    ]
 
     return {
         # What the FIGURE is — scalar while a cell collapse is in effect. The
@@ -542,6 +548,8 @@ def capabilities(
         # Under a plot level: each row's panel and, for a row refused the
         # panel it asked for, why (reduce.panel_assignment).
         "panels": panels,
+        # Axis lines (`spec.references`), each with why it is not drawn, or None.
+        "references": references,
         # What the DATA is. The two differ only during a cell collapse, and the
         # badge shows both so a figure never silently claims to be drawing
         # samples.
@@ -759,6 +767,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "empty": True,
         "marks": [],
         "panels": {"labels": {}, "conflicts": {}},
+        "references": [],
         "shape": "",
         "raw_shape": "",
         "cell_collapse": {

@@ -317,6 +317,18 @@ Each stage = one commit. The user runs the listed tests between commits.
   .venv-linux/bin/python -m pytest scistackplot/tests/test_reference_lines.py scistackplotdb/tests/test_reference_broadcast.py scistackplot/tests/test_location_filter.py scistackplot/tests/test_mpl_plotly.py scistackplot/tests/test_codegen.py
   ```
 
+- **As built (2026-12-08):** a separate `PlotSpec.references: list[ReferenceLine]`
+  (variable, axis), not `VariantSet.reference`: variant rows stack, and
+  stacking needs one shape and level. Loaded through `covariate_values`
+  (`reduce.reference.attach_references`, called by the GUI's `_table_for`)
+  and joined as a scalar measure on its own keys. Whether lines are
+  individual, mean ± band, or one neutral line follows from the data per
+  series, so no `summary` flag is needed.
+- **Deferred:** `where` widening (decision 8); a reference with no matching
+  panel getting its own panel (decision 7: it is refused with a reason
+  instead); reference lines in the exported code (the docstring and a WARN
+  say it is preview-only).
+
 ## Stage 7: role caption (scistackplot)
 
 - `role_labels.role_caption(spec, table) -> list[{key, value}]`, using the
