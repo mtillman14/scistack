@@ -312,6 +312,25 @@ class LongTable:
     #: colour text, ``thing`` -> ``{level: colour text}``), or None. A reader,
     #: not a snapshot, for the reasons :attr:`aliases_source` gives. Read
     #: through :meth:`project_colors`.
+    #: Where the PROJECT's variable units come from: a zero-argument callable
+    #: returning ``{variable: unit text}`` (``scifor.project.units``), or None.
+    #: A reader, like :attr:`colors_source`. Read through :meth:`unit_of`.
+    units_source: Any = None
+
+    def unit_of(self, variable: str) -> str | None:
+        """The declared unit of *variable*, or None ("unit unknown"). The
+        measure's own ``MeasureInfo.unit`` wins; then the project's
+        ``[units]``. Never raises: a figure never fails over a unit."""
+        if variable in self.measure_names and self.measure(variable).unit:
+            return self.measure(variable).unit
+        if self.units_source is None:
+            return None
+        try:
+            return (self.units_source() or {}).get(variable)
+        except Exception as exc:
+            Log.warn("project units unavailable (%s) — treated as unknown", exc, layer="scistackplot")
+            return None
+
     colors_source: Any = None
 
     def project_colors(self) -> tuple[str | None, dict[str, dict[str, str]]]:

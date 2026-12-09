@@ -1144,6 +1144,12 @@ class VariantSet:
     #: freezes it. Set by answering "switch to latest" when a saved plot finds
     #: newer data (``scistackplotdb.saved.follow_latest_saved_plot``).
     follow_latest: bool = False
+    #: Which panel this row draws in, under a plot level
+    #: (``PlotSpec.figure_level``): None is the row's OWN panel, another row's
+    #: name shares that row's panel. Compiled to the derived ``Panel``
+    #: factor (``reduce.panel_assignment``), refused with a reason when the two cannot
+    #: share an axis (``reduce.panel_assignment.panel_conflicts``).
+    panel: str | None = None
 
     def to_dict(self) -> dict:
         out = {
@@ -1158,6 +1164,8 @@ class VariantSet:
             out["frozen"] = {column: list(levels) for column, levels in self.frozen.items()}
         if self.follow_latest:
             out["follow_latest"] = True
+        if self.panel is not None:
+            out["panel"] = self.panel
         return out
 
     @classmethod
@@ -1171,6 +1179,7 @@ class VariantSet:
                 for column, levels in (raw.get("frozen") or {}).items()
             },
             follow_latest=bool(raw.get("follow_latest", False)),
+            panel=raw.get("panel"),
         )
 
 

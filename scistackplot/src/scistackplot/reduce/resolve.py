@@ -124,7 +124,7 @@ from .categorical import (
 )
 from .chain import collapse_passes
 from .temporal import LOG_REASON, apply_temporal, apply_temporal_x
-from .variants import apply_variant_sets, strip_answered_roles
+from .variants import VARIANT_FACTOR, apply_variant_sets, strip_answered_roles
 
 LAYER = "scistackplot"
 
@@ -1714,12 +1714,19 @@ def _build_figure(
                 # drawn one mark each: told apart by SHADE (or not at all, mono),
                 # never by dash (plan-plot-studio-layers-and-levels, Stage 4).
                 ids = _dash_ids(panels)
-                if len(dash_layers) == 1 and table.has_factor(dash_layers[0]):
-                    # One key (the usual case: trial): its DECLARED order, so a
-                    # gradient follows the schema's order, never a text sort.
-                    declared = [str(v) for v in table.factor(dash_layers[0]).levels]
-                    ids.sort(key=lambda sid: declared.index(sid) if sid in declared else len(declared))
-                shade_styles = _shade_styles(ids) if spec.shade == "gradient" else {}
+                if VARIANT_FACTOR in dash_layers:
+                    # Rows sharing a panel, coloured by a schema key: shade
+                    # tells trials apart, nothing tells the rows apart.
+                    Log.warn(
+                        "[shade] rows share a panel but are coloured by %r, so they "
+                        "are drawn alike; colour by %s to tell them apart",
+                        color, VARIANT_FACTOR, layer=LAYER,
+                    )
+                shade_styles = (
+                    _shade_styles(ids, list(reversed(dash_layers)), table)
+                    if spec.shade == "gradient"
+                    else {}
+                )
                 Log.debug(
                     "[shade] %s over %s: %d id(s) instead of dashes",
                     spec.shade, dash_layers, len(ids), layer=LAYER,
@@ -2309,12 +2316,37 @@ def _dash_styles(panels: list[Panel]) -> dict[str, str]:
     return styles
 
 
-def _shade_styles(ordered: list[str]) -> dict[str, float]:
-    """``{shade id: fraction}``: the ids in natural order, spread from 0
-    (lightest) to 1 (the colour itself). One id is drawn in its colour."""
-    if len(ordered) <= 1:
-        return {sid: 1.0 for sid in ordered}
-    return {sid: i / (len(ordered) - 1) for i, sid in enumerate(ordered)}
+def _shade_styles(ids: list[str], layers: list[str], table: LongTable) -> dict[str, float]:
+    """``{shade id: fraction}`` from 0 (lightest) to 1 (the colour itself).
+
+    ``layers`` are the uncoloured series layers, outermost first, as the ids
+    are composed (``SERIES_SEPARATOR``). The SHADE key is the deepest schema
+    key among them (trial); its position in its DECLARED order sets the
+    fraction, so a gradient follows the schema, never a text sort, and a
+    second uncoloured layer (``Variant``: two rows sharing a panel) does not
+    stretch the ramp. Without a schema key the ids' natural order is used.
+    """
+    depths = table.factor_depths
+    keyed = [(i, n) for i, n in enumerate(layers) if depths.get(n) is not None]
+    if not keyed:
+        ordered = list(ids)
+        if len(ordered) <= 1:
+            return {sid: 1.0 for sid in ordered}
+        return {sid: i / (len(ordered) - 1) for i, sid in enumerate(ordered)}
+    position, key = max(keyed, key=lambda pair: depths[pair[1]])
+    present = set()
+    parts = {}
+    for sid in ids:
+        pieces = sid.split(SERIES_SEPARATOR) if len(layers) > 1 else [sid]
+        value = pieces[position] if position < len(pieces) else sid
+        parts[sid] = value
+        present.add(value)
+    declared = [str(v) for v in table.factor(key).levels if str(v) in present]
+    declared += sorted(present - set(declared), key=natural_sort_key)
+    span = max(len(declared) - 1, 1)
+    if len(declared) == 1:
+        return {sid: 1.0 for sid in ids}
+    return {sid: declared.index(parts[sid]) / span for sid in ids}
 
 
 def _spaghetti_offsets(panels: list[Panel]) -> dict[str, float]:

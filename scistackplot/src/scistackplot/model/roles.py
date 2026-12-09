@@ -48,6 +48,7 @@ from .spec import (
 )
 from .table import LongTable
 from ..reduce.temporal import BAR_REASON, normalize_mode
+from ..reduce.panel_assignment import PANEL_FACTOR
 from ..reduce.variants import VARIABLE_COLUMN, VARIANT_FACTOR
 from ..reduce.weights import weight_problem
 
@@ -482,6 +483,11 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
         sorted(k for k in spec.roles if k in keys) or "none",
         layer=LAYER,
     )
+    if table.has_factor(PANEL_FACTOR):
+        # Each layer's panel (reduce.panel_assignment): rows sharing one are
+        # told apart by Variant, which keeps its own default (GROUP, coloured
+        # when nothing else is).
+        derived[PANEL_FACTOR] = Role.FACET
     return derived
 
 

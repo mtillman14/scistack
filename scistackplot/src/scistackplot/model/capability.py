@@ -528,6 +528,7 @@ def capabilities(
         entries = [*entries, *plot_type_entries(list(plot_types), raw_shape, roles)]
 
     marks = [plan.to_dict() for plan in mark_plan(spec, collapsed, roles=roles, raw_shape=raw_shape)]
+    panels = panel_report(spec, table)
 
     return {
         # What the FIGURE is — scalar while a cell collapse is in effect. The
@@ -538,6 +539,9 @@ def capabilities(
         # One line per layer saying how it draws (`mark_plan`); empty without
         # a plot level. The GUI shows `text` verbatim.
         "marks": marks,
+        # Under a plot level: each row's panel and, for a row refused the
+        # panel it asked for, why (reduce.panel_assignment).
+        "panels": panels,
         # What the DATA is. The two differ only during a cell collapse, and the
         # badge shows both so a figure never silently claims to be drawing
         # samples.
@@ -661,6 +665,26 @@ class MarkPlan:
         }
 
 
+def panel_report(spec: PlotSpec, table: LongTable) -> dict:
+    """``{"labels": {row: panel}, "conflicts": {row: reason}}`` for the rows
+    of a plot-level figure; both empty otherwise. ``table`` is the source
+    table (before the rows fold into ``Variant``)."""
+    from ..reduce.panel_assignment import panel_conflicts, panel_labels
+    from ..reduce.variants import defined_sets, set_name
+
+    sets = defined_sets(spec.variant_sets)
+    if spec.figure_level is None or len(sets) < 2:
+        return {"labels": {}, "conflicts": {}}
+    names = [
+        set_name(s, i, primary=spec.y_measure, latest_column=table.latest_column)
+        for i, s in enumerate(sets)
+    ]
+    return {
+        "labels": panel_labels(spec, table, names, sets),
+        "conflicts": panel_conflicts(spec, table, names, sets),
+    }
+
+
 def mark_plan(
     spec: PlotSpec,
     table: LongTable,
@@ -734,6 +758,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
     return {
         "empty": True,
         "marks": [],
+        "panels": {"labels": {}, "conflicts": {}},
         "shape": "",
         "raw_shape": "",
         "cell_collapse": {

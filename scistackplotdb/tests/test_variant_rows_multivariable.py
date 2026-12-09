@@ -455,3 +455,33 @@ def test_the_stacked_export_loads_current_code_like_the_preview(scaled_two_versi
 
     assert '"scaled": Variant(Scaled, code_version=\'latest\'),' in code.foreach_source
     assert '"raw": Variant(StepLength, code_version=\'latest\'),' in code.foreach_source
+
+
+# --- layers: panel assignment reads the project's [units] (Stage 5) -----------
+
+
+def test_declared_units_decide_whether_two_variables_share_a_panel(scaled, monkeypatch):
+    """`ScidbSource` hands the table a live `[units]` reader: different
+    declared units refuse a shared panel, the same (or unknown) units share."""
+    import scifor.project.units as units
+    from scistackplot import capabilities
+
+    table = ScidbSource(scaled).get_table(["StepLength", "Scaled"])
+    spec = _spec(
+        roles={},
+        kind=PlotKind.SCATTER,
+        figure_level="subject",
+        variant_sets=[
+            VariantSet(name="Raw", variable="StepLength"),
+            VariantSet(name="Scaled", variable="Scaled", panel="Raw"),
+        ],
+    )
+
+    monkeypatch.setattr(units, "project_units", lambda: {"StepLength": "m", "Scaled": "cm"})
+    report = capabilities(spec, table)["panels"]
+    assert report["labels"] == {"Raw": "Raw", "Scaled": "Scaled"}
+    assert "cm" in report["conflicts"]["Scaled"]
+
+    monkeypatch.setattr(units, "project_units", lambda: {"StepLength": "m"})
+    report = capabilities(spec, table)["panels"]
+    assert report == {"labels": {"Raw": "Raw", "Scaled": "Raw"}, "conflicts": {}}

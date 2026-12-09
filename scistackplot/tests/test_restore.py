@@ -226,6 +226,7 @@ def full_spec() -> PlotSpec:
                 variable="Filtered",
                 frozen={"Code:load": ["v1", "v2"]},
                 follow_latest=True,
+                panel="Hip",
             )
         ],
         figure_level="subject",

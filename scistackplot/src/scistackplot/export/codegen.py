@@ -323,7 +323,6 @@ def _generate_plot_function(
             ["    import re"]
             if spec.kind is PlotKind.SPAGHETTI
             or _uses_dashes(spec, table, roles, shape)
-            or len(_shade_layers(spec, table, roles, shape)) > 1
             or _overlay_of(spec, table, roles, shape) is not None
             else []
         ),
@@ -1342,21 +1341,22 @@ def _shade_lines(spec, table: LongTable, layers: list[str], color: str | None) -
     the rule of ``render.base.shade_mix``, restated rather than imported."""
     from ..render.base import SHADE_LIGHTEST
 
+    # The SHADE key is the deepest schema key among the layers (what
+    # `reduce._shade_styles` ramps over); the other layers (Variant) are
+    # separate lines through `units=` and need no hue of their own.
+    depths = table.factor_depths
+    key = max(
+        (n for n in layers if depths.get(n) is not None),
+        key=lambda n: depths[n],
+        default=layers[-1],
+    )
+    declared = [str(v) for v in _declared_levels(table, key)]
     lines = [
-        f"# gradient shade per {', '.join(layers)} (plot level): lighter to darker",
+        f"# gradient shade per {key} (plot level): lighter to darker",
         "from matplotlib.colors import to_hex, to_rgb",
-        f"df[\"_shade_id\"] = {_composed(layers)}",
+        f"df[\"_shade_id\"] = df[{key!r}].astype(str)",
+        f"_shade_ids = {_IN_ORDER}(df[\"_shade_id\"], {declared!r})",
     ]
-    if len(layers) == 1:
-        declared = [str(v) for v in _declared_levels(table, layers[0])]
-        lines.append(
-            f"_shade_ids = {_IN_ORDER}(df[\"_shade_id\"], {declared!r})"
-        )
-    else:
-        lines.append(
-            "_shade_ids = sorted(df[\"_shade_id\"].unique(), key=lambda s: [(0, int(c)) "
-            "if c.isdigit() else (1, c) for c in re.split(r\"(\\d+)\", s) if c])"
-        )
     lines.extend(
         [
             "_shade_frac = {s: (i / (len(_shade_ids) - 1) if len(_shade_ids) > 1 else 1.0) "

@@ -313,6 +313,11 @@ class BaseSource:
         only."""
         return None
 
+    def _units_source(self) -> "Callable[[], dict] | None":
+        """The live reader of this source's PROJECT ``[units]``, or None —
+        the twin of :meth:`_colors_source` (``scifor.project.units``)."""
+        return None
+
     def _attach_project_sources(self, table: LongTable) -> LongTable:
         """``table`` carrying :meth:`_aliases_source` and
         :meth:`_colors_source`, set once at build time (a copy, before it is
@@ -324,6 +329,9 @@ class BaseSource:
         colors = self._colors_source()
         if colors is not None and table.colors_source is None:
             changes["colors_source"] = colors
+        units = self._units_source()
+        if units is not None and table.units_source is None:
+            changes["units_source"] = units
         return replace(table, **changes) if changes else table
 
     def _current_table_cache(self) -> dict:

@@ -1098,6 +1098,23 @@ def apply_variant_sets(spec: PlotSpec, table: LongTable) -> LongTable:
     )
     log_effective_selections(names, sets, counts, table)
 
+    present = [name for name, count in zip(names, counts, strict=True) if count]
+    if spec.figure_level is not None and len(present) > 1:
+        # Under a plot level each row is a layer with its own panel unless it
+        # shares another's (reduce.panel_assignment: the one owner).
+        from .panel_assignment import PANEL_FACTOR, panel_labels
+
+        labels = panel_labels(spec, table, names, sets)
+        kept[PANEL_FACTOR] = kept[VARIANT_FACTOR].map(labels)
+        factors.insert(
+            1,
+            FactorInfo(
+                name=PANEL_FACTOR,
+                levels=list(dict.fromkeys(labels[name] for name in present)),
+                is_variant=True,
+            ),
+        )
+
     return replace(table, frame=kept, factors=factors)
 
 

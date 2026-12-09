@@ -311,6 +311,18 @@ class ScidbSource(BaseSource):
 
         return read
 
+    def _units_source(self):
+        """Reads the project's ``[units]`` on every call (live, cached on the
+        file's mtime). scifor owns the grammar; Plot Studio only compares the
+        text when two variables would share a panel."""
+
+        def read() -> dict:
+            from scifor.project.units import project_units
+
+            return project_units()
+
+        return read
+
     def _cache_generation(self):
         """The declared ``[schema_keys]`` level order, as a hashable value.
 

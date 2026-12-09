@@ -219,6 +219,13 @@ Each stage = one commit. The user runs the listed tests between commits.
     drawn marks back.
 - **Show data** in Summary is the existing `show_sample`. Make it always
   offered in Summary (decision 2).
+  - **As built (2026-12-08):** scalar Summary uses `show_sample` as-is. The
+    overlay refuses BAND, so on a 1-D Summary "Show data" is a second, faint
+    Individual layer of the same variable. It lands in Stage 5, with layers.
+  - **As built:** shade is a per-series colour (`ResolvedPlot.shade_styles`,
+    `render.base.shaded_color`), not the overlay path. Codegen draws it as
+    seaborn `hue` on colour | id with a restated palette.
+  - Tests are in `test_shade_gradient.py` (the preview, both renderers and the export) and `test_mark_plan.py`.
 - **Dash styles:** when `figure_level` is set, there are no uncoloured series
   layers left (they went to panels), so the dash cycle doesn't fire. With
   `figure_level=None` the dash rule is untouched.
@@ -258,6 +265,14 @@ Each stage = one commit. The user runs the listed tests between commits.
   ```
   .venv-linux/bin/python -m pytest scistackplot/tests/test_panel_assignment.py scistackplot/tests/test_reduction_combine.py scistackplot/tests/test_multi_variable_pooling.py scistackplot/tests/test_variant_row_selection.py scistackplotdb/tests/test_variant_rows_multivariable.py scifor/tests/test_project_units.py
   ```
+
+- **As built (2026-12-08):** `Panel` is a derived factor beside `Variant`
+  (`reduce/panel_assignment.py`), NOT a LevelGroup: a combine averages the
+  levels it buckets, and two variables in one panel are two traces. A shared
+  panel coloured by a schema key logs a WARN (rows drawn alike).
+- **Deferred:** "Show data" on a 1-D Summary as a faint Individual layer. A
+  layer with its own roles in the same figure needs two resolves composed
+  into one figure, which no stage builds. Scalar Summary has Show data.
 
 ## Stage 6: axis lines from scalar layers (scistackplot, scistackplotdb)
 
