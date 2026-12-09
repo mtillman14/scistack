@@ -290,3 +290,28 @@ def test_stored_variant_pins_never_carry_a_freeze(populated_db):
 
     stored = intent_store.variant_selections(populated_db, "FilteredSignal")
     assert stored == [{"name": None, "selection": {}}]
+
+
+def test_an_empty_figure_is_not_saved(populated_db):
+    """Layers plan, Stage 8: a saved plot is filed under its variable, so an
+    empty studio says why it cannot be saved instead of storing nothing."""
+    reply = saved_plot_service.save(populated_db, "RawSignal", "Empty", {"measures": []}, None)
+    assert reply["ok"] is False and "Add a variable" in reply["message"]
+    assert saved_plot_service.list_plots(populated_db, "RawSignal")["plots"] == []
+
+
+def test_a_saved_plot_keeps_its_plot_level_and_layers(populated_db):
+    from scistack_gui.services import plot_service
+
+    spec = plot_service.describe(populated_db, "RawSignal")["spec"]
+    spec.update(figure_level="subject", summary=True, shade="gradient")
+    spec["variant_sets"] = [
+        {"name": "Raw", "selection": {}, "variable": "RawSignal"},
+        {"name": "Filtered", "selection": {}, "variable": "FilteredSignal", "panel": "Raw"},
+    ]
+    saved = saved_plot_service.save(populated_db, "RawSignal", "Layers", spec, None)
+    opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
+    reopened = opened["plot"]["spec"]
+    assert reopened["figure_level"] == "subject" and reopened["summary"] is True
+    assert reopened["shade"] == "gradient"
+    assert reopened["variant_sets"][1]["panel"] == "Raw"

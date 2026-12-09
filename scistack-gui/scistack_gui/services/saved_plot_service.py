@@ -98,6 +98,11 @@ def save(
     """
     from scistackplotdb import SavedPlotExists, save_plot
 
+    if not (spec or {}).get("measures"):
+        # A saved plot is filed under its variable; an empty figure has none.
+        logger.info("[empty_spec] save refused: the figure plots no variable")
+        return {"ok": False, "message": "Add a variable before saving: an empty figure has nothing to save."}
+
     if node_id:
         # Opened on an instance: edit the shared look of ITS saved plot (F4).
         from scistack_gui.services import plot_instance_service

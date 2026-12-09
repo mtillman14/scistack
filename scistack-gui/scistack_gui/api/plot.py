@@ -94,6 +94,9 @@ class DescribeRequest(BaseModel):
     #: filters, which one was clicked (`filter_index`) and whether the click
     #: plots `variable` against the filter's variable (`against`).
     where_check: dict[str, Any] | None = None
+    #: Open the studio EMPTY (no variable; layers are added from the rail),
+    #: instead of on the first plottable measure.
+    empty: bool | None = False
 
 
 class WhereCheckNodesRequest(BaseModel):
@@ -440,6 +443,7 @@ def _describe(db, req: DescribeRequest) -> dict:
         refresh=bool(req.refresh),
         csv_path=req.csv_path,
         where_check=req.where_check,
+        empty=bool(req.empty),
     )
 
 

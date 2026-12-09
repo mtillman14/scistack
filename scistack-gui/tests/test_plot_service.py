@@ -3022,3 +3022,64 @@ def test_a_colour_that_is_not_one_is_an_answer_not_an_error(tmp_path, monkeypatc
 
     assert reply["ok"] is False
     assert "not a colour" in reply["error"]
+
+
+# --- layers and levels (plan-plot-studio-layers-and-levels, Stage 8) ----------
+
+
+def test_describe_can_open_the_studio_empty(populated_db, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        result = plot_service.describe(populated_db, empty=True)
+    assert result["variable"] is None
+    assert result["spec"]["measures"] == []
+    assert result["capabilities"]["empty"] is True
+    assert result["capabilities"]["marks"] == [] and result["capabilities"]["references"] == []
+    assert {m["name"] for m in result["catalog"]["measures"]} >= {"RawSignal"}
+    assert "[empty_spec] describe" in caplog.text
+    json.dumps(result)
+
+
+def test_an_empty_spec_resolves_to_no_figures_and_takes_no_load(populated_db, monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("an empty spec must not load a table")
+
+    monkeypatch.setattr(plot_service, "_table_for", refuse)
+    result = plot_service.resolve_figures(populated_db, {"measures": []})
+    assert result["ok"] is True and result["empty"] is True and result["figures"] == []
+    report = plot_service.capabilities_for(populated_db, {"measures": []})
+    assert report["empty"] is True and report["available"] == []
+
+
+def test_one_figure_per_subject_through_the_service(populated_db):
+    """The plot level, the mark plan and the caption reach the panel."""
+    spec = plot_service.describe(populated_db, "RawSignal")["spec"]
+    spec["roles"] = {}
+    spec["figure_level"] = "subject"
+    spec["color"] = None
+    spec["kind"] = "line"
+
+    result = plot_service.resolve_figures(populated_db, spec)
+    assert result["ok"] is True, result["error"]
+    subjects = {f["key"].get("subject") for f in result["figures"]}
+    assert len(result["figures"]) == len(subjects) > 1, "one figure per subject"
+    caption = result["figures"][0]["figure"]["layout"]["meta"]["caption"]
+    assert caption[0] == {"key": "Separate figures", "value": "subject"}
+
+    report = plot_service.capabilities_for(populated_db, spec)
+    assert report["marks"] and report["marks"][0]["kind"] == "line"
+    assert report["panels"] == {"labels": {}, "conflicts": {}}
+
+
+def test_two_variables_as_layers_share_a_panel_on_request(populated_db):
+    spec = plot_service.describe(populated_db, "RawSignal")["spec"]
+    spec.update(roles={}, color=None, kind="line", figure_level="subject")
+    spec["variant_sets"] = [
+        {"name": "Raw", "selection": {}, "variable": "RawSignal"},
+        {"name": "Filtered", "selection": {}, "variable": "FilteredSignal", "panel": "Raw"},
+    ]
+    report = plot_service.capabilities_for(populated_db, spec)
+    assert report["panels"] == {"labels": {"Raw": "Raw", "Filtered": "Raw"}, "conflicts": {}}
+    result = plot_service.resolve_figures(populated_db, spec)
+    assert result["ok"] is True, result["error"]

@@ -360,9 +360,14 @@ def describe(
     refresh: bool = False,
     csv_path: str | None = None,
     where_check: dict | None = None,
+    empty: bool = False,
 ) -> dict:
     """
     Everything the panel needs to open on a variable.
+
+    ``empty`` opens the studio with NO variable (``PlotSpec.empty``): the
+    catalog and the panel's vocabularies, an empty spec and its empty
+    capability report. A variable is then added as a layer.
 
     With no ``variable``, returns just the catalog (what is plottable at all).
     With one, adds that variable's factors, a default spec, and the capability
@@ -405,11 +410,12 @@ def describe(
                 csv_path=csv_path,
                 timing=timing,
                 where_check=where_check,
+                empty=empty,
             )
 
 
 def _describe(
-    db, variable, *, refresh, csv_path, timing=None, where_check=None
+    db, variable, *, refresh, csv_path, timing=None, where_check=None, empty=False
 ) -> dict:
     """:func:`describe`'s body, run with the database connection held.
 
@@ -427,6 +433,20 @@ def _describe(
         source = get_source(db, refresh=refresh, csv_path=csv_path)
     with phase("catalog"):
         catalog = source.describe()
+
+    if empty:
+        from scistackplot import PlotSpec, capabilities
+        from scistackplot.model.design import design_paths
+
+        spec = PlotSpec.empty()
+        logger.info("[empty_spec] describe: the studio opens with no variable")
+        return {
+            "catalog": catalog, "variable": None, "eligible": True, "reason": None,
+            "table": None, "spec": spec.to_dict(), "capabilities": capabilities(spec, None),
+            "design_fields": design_paths(), "joinable_with": [], "stackable_with": [],
+            "stackable_refused": {}, "groupable_variables": [], "groupable_refused": {},
+            "image_formats": supported_formats(), "figure_presets": presets_payload(),
+        }
 
     # Entry points that name no variable (the CSV command, the palette with an
     # empty box) open on the first plottable measure rather than on nothing.
@@ -1036,6 +1056,12 @@ def resolve_figures(
         # The hold ends with the load (see `_load`); reducing and rendering are
         # pure memory.
         _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_resolve")
+        if spec.is_empty:
+            return {
+                "ok": True, "error": None, "empty": True, "figures": [],
+                "not_plotted": _not_plotted_total([]), "figure_labels": [],
+                "figure_count": 0, "figure_index": 0, "notes": [], "data_warnings": [],
+            }
         try:
             if figure_index is not None:
                 figure, labels, index = resolve_one(
@@ -2186,9 +2212,13 @@ def _load(db, spec_payload: dict, *, csv_path: str | None, label: str):
     """
     from scistack_gui.runtime.db import db_connection
 
+    spec = _spec_from_payload(spec_payload)
+    if spec.is_empty:
+        # Nothing to load: no connection taken, no table (every consumer of an
+        # empty spec answers without one: capabilities, resolve).
+        return None, spec, None
     with db_connection(label, needed=not csv_path):
         source = get_source(db, csv_path=csv_path)
-        spec = _spec_from_payload(spec_payload)
         table = _table_for(source, spec)
     return source, spec, table
 
@@ -2198,7 +2228,10 @@ def _spec_from_payload(payload: dict):
 
     _require_scistackplot()
     if not payload or not payload.get("measures"):
-        raise ValueError("A plot spec needs at least one measure (variable name).")
+        # An empty studio (every variable removed, or opened blank) is a valid
+        # figure with nothing in it: `PlotSpec.empty`, never an error.
+        logger.info("[empty_spec] plot request with no variable: an empty figure")
+        return PlotSpec.empty() if not payload else PlotSpec.from_dict({**payload, "measures": []})
     return PlotSpec.from_dict(payload)
 
 
