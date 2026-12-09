@@ -133,6 +133,10 @@ SCALAR_KINDS = (
 #: compare, difference bars) does not apply.
 CONTINUOUS_X_KINDS = (PlotKind.HISTOGRAM, PlotKind.KDE, PlotKind.REGRESSION)
 
+#: ``PlotSpec.figure_level`` for "one figure of the whole dataset": every schema
+#: key is drawn inside the one figure. A sentinel, not a key name.
+WHOLE_DATASET = "*"
+
 #: Kinds that draw the DISTRIBUTION of their one measure along x — binned
 #: (histogram) or smoothed (KDE) — with y saying how much of it lies there.
 #: The one statement of "univariate": each draws the sample, refuses an x
@@ -1625,6 +1629,21 @@ class PlotSpec:
     #: factor still needing a role of its own (``validate`` refuses to pool
     #: them silently).
     variant_sets: list[VariantSet] = field(default_factory=list)
+    #: "One figure per …": the schema key whose locations each get a figure,
+    #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
+    #: per-factor roles alone (every spec written before 2026-12-08).
+    #:
+    #: When set, ``roles.figure_level_roles`` derives a role for every schema
+    #: key the spec's ``roles`` leaves unset: keys at or above the level are
+    #: ITERATE; keys below it are drawn INSIDE the figure (docs/claude/
+    #: plot-studio-vs-ggplot2.md, decisions 1, 5, 11). An explicit role in
+    #: ``roles`` always wins (the Advanced override).
+    figure_level: str | None = None
+    #: Inside each figure: draw the deepest key's records individually
+    #: (False), or summarise them as mean ± error (True, "Summary"). Read only
+    #: when :attr:`figure_level` is set, for numeric plots (1-D, x–y);
+    #: categorical plots summarise through their kind.
+    summary: bool = False
 
     # ---- convenience accessors ------------------------------------------
 
@@ -1799,6 +1818,10 @@ class PlotSpec:
             del raw["derived"]
         raw["comparison"] = self.comparison.to_dict() if self.comparison else None
         raw["custom"] = self.custom.to_dict() if self.custom else None
+        # Written only when set, so every spec without a plot level reads
+        # exactly as it did before these existed (stored plots, docstrings).
+        if not raw.get("summary"):
+            raw.pop("summary", None)
         # Unset text tables are absent, as unset sizes are (null-dropped), so a
         # panel that clears its last ratio matches the saved spec again.
         text = raw["style"]["text"]
@@ -1874,6 +1897,8 @@ class PlotSpec:
                 VariantSet.from_dict(s) for s in (raw.get("variant_sets") or [])
             ],
             where_check=WhereCheck.from_dict(raw.get("where_check")),
+            figure_level=raw.get("figure_level"),
+            summary=bool(raw.get("summary", False)),
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

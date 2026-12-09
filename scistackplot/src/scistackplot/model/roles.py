@@ -37,6 +37,7 @@ from ..reduce.stacking import stacks
 from .spec import (
     BAR_KINDS,
     CONTINUOUS_X_KINDS,
+    WHOLE_DATASET,
     UNIVARIATE_KINDS,
     MAX_X_LAYERS,
     OVERLAY_KINDS,
@@ -348,6 +349,12 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
                 )
             roles[factor.name] = Role.COLLAPSE
 
+    # The plot level ("one figure per subject") derives a role for every
+    # schema key the spec left unset. An explicit role always wins.
+    if spec.figure_level is not None:
+        for name, role in figure_level_roles(spec, table).items():
+            roles.setdefault(name, role)
+
     defaulted_variant: str | None = None
     for factor in table.factors:
         if factor.name in roles:
@@ -371,6 +378,111 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     if color is None and defaulted_variant is not None:
         color = defaulted_variant
     return Assignment(roles=roles, groups=groups, color=color)
+
+
+def hierarchy_keys(table: LongTable) -> list[str]:
+    """The keys a plot level can sort: plain factors with a schema depth
+    (schema keys and joined factor variables), outermost first. Variant
+    axes, struct fields and combine-replaced sources keep their own rules."""
+    depths = table.factor_depths
+    keys = [
+        f.name
+        for f in _plain(table)
+        if depths.get(f.name) is not None and not f.combined_into
+    ]
+    return sorted(keys, key=lambda name: (depths[name], keys.index(name)))
+
+
+def is_numeric_plot(spec: PlotSpec, table: LongTable) -> bool:
+    """A NUMERIC plot draws marks along a number line (a 1-D measure's index,
+    or an x measure); a CATEGORICAL one puts schema keys on x. The plot level
+    sorts the keys inside a figure differently for the two (decisions 5, 11)."""
+    if spec.x_measure is not None:
+        return True
+    measure = spec.y_measure
+    return measure in table.measure_names and table.shape_of(measure) is Shape.SERIES_1D
+
+
+def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
+    """The roles ``spec.figure_level`` implies for every hierarchy key.
+
+    The one owner of "one figure per …" (plan-plot-studio-layers-and-levels,
+    Stage 3; docs/claude/plot-studio-vs-ggplot2.md, "How the two models meet"):
+
+    * keys at or above the level → ITERATE, one figure per location;
+    * keys below it are drawn INSIDE the figure:
+
+      - **numeric** plots (1-D, x–y): the colour key (``spec.color``, chosen by
+        the user, never automatic) is a coloured GROUP layer; the deepest key is
+        the sample, drawn one mark each (GROUP, shaded) or averaged when
+        ``spec.summary`` (COLLAPSE); every other key is a panel (FACET);
+      - **categorical** plots: keys the spec puts on x (explicit GROUP) stay
+        there, and when it names none the outermost key inside the figure is
+        x; every leftover key is averaged over (COLLAPSE), so the sample is
+        the outermost averaged key.
+
+    Callers merge with ``setdefault``: an explicit role in ``spec.roles``
+    wins. Returns ``{}`` when the level is None.
+    """
+    level = spec.figure_level
+    if level is None:
+        return {}
+    keys = hierarchy_keys(table)
+    depths = table.factor_depths
+    if level == WHOLE_DATASET:
+        cut = 0
+    elif level in depths:
+        cut = depths[level]
+    else:
+        # The level is not in this table (a subject-level variable asked for
+        # one figure per trial): every key this table has is at or above it.
+        cut = math.inf
+    above = [k for k in keys if depths[k] <= cut]
+    inside = [k for k in keys if depths[k] > cut]
+    derived: dict[str, Role] = {k: Role.ITERATE for k in above}
+
+    numeric = is_numeric_plot(spec, table)
+    colour = spec.color if spec.color in inside else None
+    shade: list[str] = []
+    average: list[str] = []
+    x_keys: list[str] = []
+    panels: list[str] = []
+    if numeric and inside:
+        deepest = inside[-1]
+        for key in inside:
+            if key == colour:
+                derived[key] = Role.GROUP
+            elif key == deepest:
+                derived[key] = Role.COLLAPSE if spec.summary else Role.GROUP
+            else:
+                derived[key] = Role.FACET
+        shade = [deepest] if deepest != colour and not spec.summary else []
+        average = [deepest] if deepest != colour and spec.summary else []
+        panels = [k for k in inside if derived[k] is Role.FACET]
+    elif inside:
+        x_keys = [k for k in inside if spec.roles.get(k) is Role.GROUP]
+        if not x_keys and table.shape_of(spec.y_measure) in (Shape.SCALAR, Shape.CATEGORICAL):
+            x_keys = [inside[0]]
+        for key in inside:
+            derived[key] = Role.GROUP if key in x_keys else Role.COLLAPSE
+        average = [k for k in inside if derived[k] is Role.COLLAPSE]
+
+    Log.info(
+        "[figure_level] level=%s mode=%s iterate=%s inside=%s x=%s colour=%s "
+        "shade=%s panels=%s average=%s (explicit roles win: %s)",
+        level,
+        "numeric" if numeric else "categorical",
+        above,
+        inside,
+        x_keys,
+        colour,
+        shade,
+        panels,
+        average,
+        sorted(k for k in spec.roles if k in keys) or "none",
+        layer=LAYER,
+    )
+    return derived
 
 
 def complete_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:

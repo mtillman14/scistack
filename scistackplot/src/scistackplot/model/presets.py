@@ -84,6 +84,10 @@ _D, _V, _R, _T = (
 #: is classified as a whole.
 FIELD_CLASSES: dict[str, FieldClass] = {
     "measures": _D,
+    # Like `roles`: a way of laying out the keys, applied to any variable and
+    # checked against its keys (a level it lacks iterates everything).
+    "figure_level": _T,
+    "summary": _T,
     "variant_sets": _D,
     "x_measure": _T,
     "roles": _T,

@@ -60,6 +60,10 @@ _SPLIT_BLOCKS: dict[str, type] = {"aggregate": Aggregation}
 #: Every ``PlotSpec`` field, classified. Paths into split blocks are dotted.
 DESIGN_FIELDS: dict[str, SyncClass] = {
     "measures": _D,
+    # The plot level and Individual/Summary write roles (roles.figure_level_roles),
+    # so they change which rows a figure averages: design.
+    "figure_level": _D,
+    "summary": _D,
     "variant_sets": _D,
     "x_measure": _D,
     "roles": _D,
@@ -121,6 +125,8 @@ LABELS: dict[str, str] = {
     "variant_sets": "Variants",
     "x_measure": "X variable",
     "roles": "Roles",
+    "figure_level": "One figure per",
+    "summary": "Summary",
     "groups": "Grouping order",
     "aggregate.pooled": "Weight by N",
     "cell_statistic": "Cell statistic",

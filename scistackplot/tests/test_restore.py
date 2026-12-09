@@ -228,6 +228,8 @@ def full_spec() -> PlotSpec:
                 follow_latest=True,
             )
         ],
+        figure_level="subject",
+        summary=True,
     )
 
 
