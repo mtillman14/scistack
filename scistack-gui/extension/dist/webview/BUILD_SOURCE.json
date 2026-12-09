@@ -1,7 +1,7 @@
 {
- "hash": "e3cbb72e89e7218f35a7f4af923411538fb9911f07e3b40df27c37758ce06f00",
+ "hash": "53a81eabec9702fc9abc6f7eaa56db3fa0a2bfb1d9480dbda26b62fce9731f5f",
  "target": "webview",
- "commit": "6aaf9ed0-dirty",
+ "commit": "700968e3-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -64,7 +64,7 @@
   "src/components/PlotStudio/CustomFigure.tsx": "345beb3b1fe066cb824e248292dd785a6a614456827724e7272a43c32da0e5c4",
   "src/components/PlotStudio/DagPicker.tsx": "ff521e2d0eef7ee7ecae702f57dbd812bf74a4bbc9fea56c2087818a2856ed01",
   "src/components/PlotStudio/DifferenceBarsSection.tsx": "fcd71cf723e05c011abc78b523f5451290f35b50877428a92fbab6a4773fc962",
-  "src/components/PlotStudio/FigureGroup.tsx": "d8741544a308bd394dde2d62986649059f5e10bfa1f0091dd732b4012d6de166",
+  "src/components/PlotStudio/FigureGroup.tsx": "49c60031a6976f77c368e93cc50c50ce82b2c5bcca225e11559e61ab38951341",
   "src/components/PlotStudio/FigureHooksSection.tsx": "4f9cdab4c6707245cc5d8a3ca5175f59e334d6a99acb2b394f851e8eba8a0731",
   "src/components/PlotStudio/GroupingDagPopup.tsx": "5457c5d13cecd0237623626b123db9dee178cda5bf5a2c7316c05646fa87e951",
   "src/components/PlotStudio/InstanceBar.tsx": "0db67e3246eb3d12288f0815f40834e9f22e9bbcbeb2e7b6c24e0c007291fb53",
@@ -98,7 +98,7 @@
   "src/components/PlotStudio/figureUnits.ts": "5cfab224f17276c0332f0e6a558fae2654111750c2bd23bdfa004c989b4389e4",
   "src/components/PlotStudio/groups.ts": "f90eb132677e9fe4ce896f62d4fd531f0e476947ead2910c0810b52ab86c5dee",
   "src/components/PlotStudio/kindTiles.ts": "2a20ea749072a3156315527201cab99bf9f61b7919789e8c41b63dc13f6721af",
-  "src/components/PlotStudio/layers.ts": "f6d7e40025b99c0051dba99457eedb0ff6e163ec48fea774913e426a8b330168",
+  "src/components/PlotStudio/layers.ts": "063d65d1b173568ab26fc87ce2fa116ffcfffe88e3e6ef424774fa2a6e170316",
   "src/components/PlotStudio/locationSelection.ts": "5508a06b1b97bc4c23715dd27d580cba4e595945485c3ea88ae8d0785c56ae55",
   "src/components/PlotStudio/markWeights.ts": "a4a88417ab36774074732892e1ec997ae22024d016b257485d267dfe30b89bf7",
   "src/components/PlotStudio/notPlotted.ts": "5ad890035a1a478760d3ea4813ce0abbd9648fa41548c899705572d23d77b97f",

@@ -112,6 +112,26 @@ read them from there.
 - **Never derived in the GUI:** roles, mark text, panel refusals, reference
   problems, the caption. If one looks wrong, the bug is in scistackplot.
 
+## Colouring each layer (2026-12-09)
+
+Each layer can be given its own hex code, with no new spec field:
+
+- With Colour by on the automatic option (`spec.color` None) and 2+ layers,
+  the backend paints by `Variant`: one colour per layer, in its own panel or a
+  shared one.
+- `layout.meta.colorable` lists `Variant` with one level per layer name.
+  Appearance › Colours shows a hex box for each, and an edit writes
+  `PlotSpec.colors["Variant"][<layer name>]`. "↑ project" writes
+  `[colors.Variant]`.
+- That is the same three-layer lookup as every factor
+  ([plot-colors.md](plot-colors.md)). Plotly, matplotlib and the exported code
+  all honour it.
+- The Figure group labels the empty Colour by option from `colorable`
+  (`layers.automaticColourLabel`: "Automatic: Variant"), never by guessing.
+- **One colour channel.** Choosing a schema key in Colour by paints by that key
+  instead. The Figure group says so (`layerColourNote`).
+- Pinned by `scistackplot/tests/test_layer_colors.py`.
+
 ## The empty studio
 
 A spec with no measures is valid (`PlotSpec.is_empty`):

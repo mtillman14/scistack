@@ -129,3 +129,25 @@ export function insideKeys(schemaKeys: string[], level: string | null | undefine
   const at = schemaKeys.indexOf(level)
   return at < 0 ? [] : schemaKeys.slice(at + 1)
 }
+
+// --- Layer colours ------------------------------------------------------------
+
+/** What Colour by's empty option reads. With no colour chosen the backend may
+ *  still paint by a factor of its own (`Variant` with 2+ layers: one colour per
+ *  layer); `colorable` (`layout.meta.colorable`) reports it, so say so rather
+ *  than "Nothing". Never decided here. */
+export function automaticColourLabel(
+  color: string | null | undefined,
+  colorable: { factor: string | null; role: string; name: string }[],
+): string {
+  if (color) return 'Nothing'
+  const painted = colorable.find(entry => entry.role === 'colour' && entry.factor)
+  return painted ? `Automatic: ${painted.name}` : 'Nothing'
+}
+
+/** The note under Colour by when a chosen key would override the layers'
+ *  own colours (2+ layers share one colour channel). */
+export function layerColourNote(color: string | null | undefined, layerCount: number): string | null {
+  if (!color || layerCount < 2) return null
+  return `Colouring by ${color} replaces each layer's own colour. Choose the automatic option to colour each layer, then set its hex in Appearance › Colours.`
+}

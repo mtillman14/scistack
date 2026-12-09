@@ -53,6 +53,10 @@ a thing READS as, and a colour is how it is PAINTED. They are two concepts,
 so they have two owners (CLAUDE.md NOTE 4). They share only the lookup keys
 (below) and the TOML string escaping (`scifor.project.aliases._toml_str/_toml_key`).
 
+**Layers under a plot level** are coloured through the same lookup, keyed by
+`Variant` and the layer's name. See "Colouring each layer" in
+[plot-layers-and-levels.md](plot-layers-and-levels.md).
+
 ## Owners
 
 | Concept | Owner |

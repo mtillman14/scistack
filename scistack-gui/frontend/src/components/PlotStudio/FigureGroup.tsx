@@ -6,12 +6,13 @@
 import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
-import { figureLevelOptions, figureSummary, insideKeys, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import type { Colorable } from './colorEdit'
+import { automaticColourLabel, figureLevelOptions, figureSummary, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
 export function FigureGroup({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, describe, openGroups, toggleGroup, dispatchSpec } = s
+  const { spec, capabilities, schemaKeys, describe, openGroups, toggleGroup, dispatchSpec, figures } = s
   if (!spec) return null
   const keyNames = schemaKeys.map(f => f.name)
   const level = spec.figure_level ?? null
@@ -20,6 +21,9 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
   const layers = layerNames(spec)
   const rows = spec.variant_sets ?? []
   const marks = capabilities?.marks ?? []
+  // What paints the marks, as the backend reports it (the Colours section's source).
+  const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
+  const colourNote = layerColourNote(spec.color, layers.length)
   const panels = capabilities?.panels
   const references = spec.references ?? []
   const refReports = capabilities?.references ?? []
@@ -67,7 +71,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
               onChange={e => dispatchSpec({ type: 'setColor', factor: e.target.value || null })}
               style={styles.select}
             >
-              <option value="">Nothing</option>
+              <option value="">{automaticColourLabel(spec.color, colorable)}</option>
               {inside.map(key => (
                 <option key={key} value={key}>
                   {key}
@@ -75,6 +79,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
               ))}
             </select>
           </label>
+          {colourNote && <div style={styles.hint}>{colourNote}</div>}
           <label style={styles.factorRow}>
             <span style={styles.factorName}>Draw</span>
             <select

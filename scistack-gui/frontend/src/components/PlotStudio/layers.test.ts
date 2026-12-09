@@ -95,3 +95,14 @@ test('shelves show where the backend put each key; the rest are on x', async () 
   )
   assert.equal(SHELF_ROLE.average, 'collapse')
 })
+
+test('Colour by names the colour the backend paints with when none is chosen', async () => {
+  const { automaticColourLabel, layerColourNote } = await import('./layers.js')
+  const variant = [{ factor: 'Variant', role: 'colour', name: 'Variant' }]
+  assert.equal(automaticColourLabel(null, variant), 'Automatic: Variant')
+  assert.equal(automaticColourLabel(null, [{ factor: null, role: 'marks', name: 'Marks' }]), 'Nothing')
+  assert.equal(automaticColourLabel('condition', variant), 'Nothing')
+  assert.equal(layerColourNote(null, 2), null)
+  assert.equal(layerColourNote('condition', 1), null)
+  assert.match(layerColourNote('condition', 2) ?? '', /replaces each layer's own colour/)
+})
