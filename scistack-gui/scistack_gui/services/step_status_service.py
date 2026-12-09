@@ -124,21 +124,17 @@ def _attach_outdated_variants(
     """``"2 outdated variants"`` on a variable node (scidb owns the flag).
     *variant_cards*: ``{variable: VariantCards}`` the build already made
     (``canvas_variants``), reused instead of built again."""
-    from scidb.inspect.variant_cards import variant_outdated
-
     var_nodes = [n for n in nodes if n.get("type") == "variableNode"][:OUTDATED_VARIABLE_CAP]
     t0 = time.perf_counter()
+    names = [
+        n["data"]["label"]
+        for n in var_nodes
+        if n["data"].get("label") and (n["data"].get("total_records") or n["data"].get("record_count"))
+    ]
+    counts = outdated_counts(db, names, registry, variant_cards)
     n_flagged = 0
     for node in var_nodes:
-        name = (node.get("data") or {}).get("label")
-        if not name or not (node["data"].get("total_records") or node["data"].get("record_count")):
-            continue
-        try:
-            rows = variant_outdated(db, name, registry, cards=variant_cards.get(name))
-        except Exception as e:
-            logger.debug("[step_status] %s: outdated flag not computed: %s", name, e)
-            continue
-        n = sum(1 for r in rows if r["outdated"] is True)
+        n = counts.get(node["data"].get("label"), 0)
         if n:
             node["data"]["outdated_variants"] = n
             n_flagged += 1
@@ -146,6 +142,66 @@ def _attach_outdated_variants(
         "[step_status] outdated variants: %d of %d variable node(s) flagged in %.1f ms",
         n_flagged, len(var_nodes), (time.perf_counter() - t0) * 1000,
     )
+
+
+def outdated_counts(db, names, registry: dict, variant_cards: dict) -> dict[str, int]:
+    """``{variable: number of outdated variants}`` (scidb
+    ``variant_outdated`` owns the flag). A variable whose flag fails is left
+    out and logged; callers show it as not outdated, as the canvas always has."""
+    from scidb.inspect.variant_cards import variant_outdated
+
+    out: dict[str, int] = {}
+    for name in names:
+        if name in out:
+            continue
+        try:
+            rows = variant_outdated(db, name, registry, cards=variant_cards.get(name))
+        except Exception as e:
+            logger.debug("[step_status] %s: outdated flag not computed: %s", name, e)
+            continue
+        out[name] = sum(1 for r in rows if r["outdated"] is True)
+    return out
+
+
+def members_wire(db, members: "dict | None", nodes: list[dict], record_counts: dict, variant_cards: dict) -> "dict | None":
+    """The graph's ``pipeline_members`` (docs/claude/left-panel.md):
+    ``{"variables": {name: outdated variants}, "functions": [names]}`` for
+    the pipeline and every submodule inside it
+    (``scope_service.pipeline_members``). A variable on this canvas reuses
+    its node's count; one inside a submodule is counted here, by the same
+    :func:`outdated_counts`. A variable whose flag failed is listed with 0. Never
+    raises."""
+    if members is None:
+        return None
+    from scistack_gui.services.graph_service import fn_registry_for
+
+    t0 = time.perf_counter()
+    on_canvas = {
+        n["data"]["label"]: int(n["data"].get("outdated_variants") or 0)
+        for n in nodes
+        if n.get("type") == "variableNode" and (n.get("data") or {}).get("label")
+    }
+    inner = sorted(
+        v for v in members["variables"]
+        if v not in on_canvas and record_counts.get(v, 0) > 0
+    )[:OUTDATED_VARIABLE_CAP]
+    try:
+        registry = fn_registry_for(members["functions"]) if inner else {}
+        counts = outdated_counts(db, inner, registry, variant_cards)
+    except Exception as e:  # the panel's colour is never worth a failed canvas
+        logger.warning("[step_status] members: outdated not computed: %s: %s", type(e).__name__, e)
+        counts = {}
+    variables = {
+        v: on_canvas[v] if v in on_canvas else counts.get(v, 0)
+        for v in sorted(members["variables"])
+    }
+    logger.info(
+        "[step_status] pipeline_members: %d variable(s) (%d inside submodules, %d outdated), "
+        "%d function(s) in %.1f ms",
+        len(variables), len(inner), sum(1 for c in variables.values() if c),
+        len(members["functions"]), (time.perf_counter() - t0) * 1000,
+    )
+    return {"variables": variables, "functions": sorted(members["functions"])}
 
 
 def data_view(

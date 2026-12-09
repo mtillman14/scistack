@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect } from 'react'
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
+import { extraInputsNote, glueHandles } from './glueHandles'
 
 interface GlueNodeData {
   label: string
@@ -37,11 +38,9 @@ export default function GlueNode({ id, data }: Props) {
   const updateNodeInternals = useUpdateNodeInternals()
 
   const inputParams = data.input_params ?? {}
-  const leftHandles = Object.entries(inputParams).map(([param, type]) => ({
-    id: `in__${param}`,
-    label: param,
-    title: type ? `${param}: ${type}` : param,
-  }))
+  // Piped first (signature order); the rest are extra inputs (constants).
+  const leftHandles = glueHandles(inputParams)
+  const extrasNote = extraInputsNote(inputParams)
 
   // Same remeasure dance as FunctionNode: a node dropped on the canvas
   // changes its handle set once the signature resolves, and every handle's
@@ -69,7 +68,10 @@ export default function GlueNode({ id, data }: Props) {
               id={h.id}
               type="target"
               position={Position.Left}
-              style={handleStyle(i, leftHandles.length, 'left')}
+              style={{
+                ...handleStyle(i, leftHandles.length, 'left'),
+                ...(leftHandles.length > 1 && !h.piped ? styles.extraHandle : {}),
+              }}
               title={h.title}
             />
           ))
@@ -84,6 +86,7 @@ export default function GlueNode({ id, data }: Props) {
       <div style={styles.subtitle}>
         {data.language === 'matlab' ? 'MATLAB glue' : 'glue'}
         {data.per_schema_key ? ' · per schema key' : ''}
+        {extrasNote ? ` · ${extrasNote}` : ''}
       </div>
 
       {leftHandles.length === 0 && (
@@ -129,6 +132,12 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 2,
     textTransform: 'uppercase',
     letterSpacing: '0.04em',
+  },
+  // An extra input (a constant) is drawn hollow, so the piped handle reads
+  // as the one the data flows through.
+  extraHandle: {
+    background: '#ffffff',
+    border: '1.5px solid #6b7280',
   },
   hint: {
     marginTop: 4,

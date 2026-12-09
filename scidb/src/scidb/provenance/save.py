@@ -966,6 +966,8 @@ def record_run(
                         declared_edges=declared_edges,
                         run_output_edges=run_output_edges,
                         run_inv_ids=run_inv_ids,
+                        extras=_parse_json_dict(meta.get("__glue_extras")).get(param),
+                        constant_rows=constant_rows,
                     )
                 elif declared:
                     crid = next(b.rid for b in bindings if b.param == param)
@@ -1032,6 +1034,8 @@ def record_run(
                         declared_edges=declared_edges,
                         run_output_edges=run_output_edges,
                         run_inv_ids=run_inv_ids,
+                        extras=_parse_json_dict(meta.get("__glue_extras")).get(param),
+                        constant_rows=constant_rows,
                     )
                 elif declared:
                     declared_edges[(inv_id, param, prid)] = declared
@@ -1118,6 +1122,7 @@ def record_run(
         input_edges,
         run_output_edges,
         run_inv_ids,
+        constant_rows,
     )
     timings["2b_glue_nodes"] = time.perf_counter() - _t_glue
 
@@ -1236,6 +1241,8 @@ def _add_glue_hop(
     input_edges: dict,
     run_output_edges: dict,
     run_inv_ids: set,
+    extras: "dict | None" = None,
+    constant_rows: "dict | None" = None,
 ) -> None:
     """The rows of ONE glue hop — ``source --(inv, 'input')--> inv -->
     virtual`` — THE one writer of their shapes, for both heads
@@ -1248,9 +1255,14 @@ def _add_glue_hop(
     * one ``_invocation`` named after the chain (``glue_a > glue_b``) with the
       chain hash as its ``function_hash``, full width (a glue hop has no
       level, so NULL);
-    * its input edge (source → glue) and output edge (glue → virtual).
+    * its input edge (source → glue) and output edge (glue → virtual);
+    * one ``__constant__`` record and edge per **extra input**
+      (``extras`` = ``{glue name: {argument: value}}``, ``glue.chain_extras``),
+      on ``graph.glue_extra_param(glue, argument)``. These are what the
+      backward readers rebuild ``__glue_extras`` from (``query.call_site_cfg``);
+      identity does not need them (the extras are already in ``chain_hash``).
     """
-    from scidb.provenance.graph import GLUE_INPUT_PARAM
+    from scidb.provenance.graph import GLUE_INPUT_PARAM, glue_extra_param
 
     entity_rows.setdefault(
         virtual_rid,
@@ -1262,6 +1274,23 @@ def _add_glue_hop(
     input_edges.setdefault((inv_id, GLUE_INPUT_PARAM, source_rid), None)
     run_output_edges.setdefault((inv_id, 0), virtual_rid)
     run_inv_ids.add(inv_id)
+    for glue_name, args in sorted((extras or {}).items()):
+        for arg, value in sorted((args or {}).items()):
+            ch = canonical_hash(value)
+            crid = constant_record_id_from_hash(ch)
+            if constant_rows is not None:
+                constant_rows[crid] = (
+                    crid,
+                    constant_value_repr(value),
+                    constant_value_type(value),
+                    ch,
+                )
+            entity_rows.setdefault(
+                crid, (crid, created_at, CONSTANT_TYPE, None, ch, None)
+            )
+            input_edges.setdefault(
+                (inv_id, glue_extra_param(glue_name, arg), crid), None
+            )
 
 
 def _write_head_glue_hop(
@@ -1283,6 +1312,8 @@ def _write_head_glue_hop(
     declared_edges: dict,
     run_output_edges: dict,
     run_inv_ids: set,
+    extras: "dict | None" = None,
+    constant_rows: "dict | None" = None,
 ) -> str:
     """Add the history hop of one glue chain headed by a NON-variable input,
     returning the glue invocation's id:
@@ -1318,6 +1349,8 @@ def _write_head_glue_hop(
         input_edges=input_edges,
         run_output_edges=run_output_edges,
         run_inv_ids=run_inv_ids,
+        extras=extras,
+        constant_rows=constant_rows,
     )
     if declared:
         declared_edges[(glue_inv, GLUE_INPUT_PARAM, source_rid)] = declared
@@ -1341,6 +1374,7 @@ def _write_glue_nodes(
     input_edges: dict,
     run_output_edges: dict,
     run_inv_ids: set,
+    constant_rows: "dict | None" = None,
 ) -> None:
     """Add the virtual glue records + their invocations and edges.
 
@@ -1363,6 +1397,7 @@ def _write_glue_nodes(
     from scidb.model.log import Log
     from scidb.provenance.graph import GLUE_TYPE, compute_glue_invocation_id
     from scidb.provenance.query import GLUE_NAME_SEPARATOR
+    from scidb.run.glue import chain_extras
 
     # schema_id of each source record — the virtual record sits at the same
     # schema location, so upstream_provenance and node state line up.
@@ -1382,6 +1417,7 @@ def _write_glue_nodes(
     n_records = 0
     for param, (chain_h, set_sig, mapping) in sorted(glue_virtual.items()):
         chain = glue_chains.get(param) or []
+        extras = chain_extras(chain)
         display = (
             GLUE_NAME_SEPARATOR.join(getattr(s, "name", "glue") for s in chain)
             or "glue"
@@ -1401,6 +1437,8 @@ def _write_glue_nodes(
                 input_edges=input_edges,
                 run_output_edges=run_output_edges,
                 run_inv_ids=run_inv_ids,
+                extras=extras,
+                constant_rows=constant_rows,
             )
             n_records += 1
 

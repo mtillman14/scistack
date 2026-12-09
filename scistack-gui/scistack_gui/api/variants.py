@@ -58,11 +58,16 @@ class ParameterValue(BaseModel):
 
 
 class DeletePlanRequest(BaseModel):
-    variable: str
+    #: "" only with ``location``.
+    variable: str = ""
     #: The card to delete whole, or "" with ``record_ids`` naming only some of
     #: its records (the per-location delete).
     card_id: str = ""
     record_ids: list[str] = []
+    #: A Data view row's path, ``{key: value as shown}``: delete that location
+    #: across every variable (scidb target ``{"location": ...}``). With it,
+    #: ``variable`` and ``card_id`` are ignored.
+    location: dict[str, Any] = {}
     #: The "also remove <value> from <Parameter>" choices; each widens the
     #: delete to every variant built with that value.
     remove_parameter_values: list[ParameterValue] = []
@@ -113,7 +118,7 @@ def _delete_variant_plan(db, req: DeletePlanRequest) -> dict:
     from scistack_gui.services import variant_cards_service
 
     return variant_cards_service.delete_variant_plan(
-        db, req.variable, req.card_id, _values(req), req.record_ids
+        db, req.variable, req.card_id, _values(req), req.record_ids, req.location
     )
 
 
@@ -128,6 +133,7 @@ def _delete_variant(db, req: DeleteRequest) -> dict:
         req.fingerprint,
         _values(req),
         req.record_ids,
+        req.location,
     )
 
 

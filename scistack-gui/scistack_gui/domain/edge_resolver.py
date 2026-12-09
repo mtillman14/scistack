@@ -353,7 +353,27 @@ class ResolvedEdges:
     # and letting scidb decide (or refuse — ``check_glue_executable``) is what
     # keeps an unsupported chain a loud error instead of a silently missing
     # argument.
-    glue_chains: dict[str, list[str]] = field(default_factory=dict)
+    #
+    # Stored as LINKS, ``{param: [{"name", "extras": {glue arg: binding}}]}``
+    # (``resolve_glue_links``); ``glue_chains`` (names) and ``glue_extras`` are
+    # views of it, so the two can never disagree (plan-glue-extra-inputs E7).
+    glue_links: dict[str, list[dict]] = field(default_factory=dict)
+
+    @property
+    def glue_chains(self) -> dict[str, list[str]]:
+        """``{param: [glue node name, ...]}`` in application order."""
+        return {p: [link["name"] for link in links] for p, links in self.glue_links.items()}
+
+    @property
+    def glue_extras(self) -> dict[str, dict[str, dict[str, dict]]]:
+        """``{param: {glue name: {glue arg: binding}}}`` for glue with extra
+        inputs; params without any are absent."""
+        out: dict = {}
+        for p, links in self.glue_links.items():
+            by_glue = {link["name"]: dict(link["extras"]) for link in links if link["extras"]}
+            if by_glue:
+                out[p] = by_glue
+        return out
 
     @property
     def input_types(self) -> dict:
@@ -616,31 +636,52 @@ def resolve_glue_chain(
     manual_edges: list[dict],
     manual_nodes: dict[str, dict],
     existing_node_labels: dict[str, str],
-    _seen: set[str] | None = None,
 ) -> tuple[list[str], dict | None]:
+    """``(chain_names, head_binding)``: :func:`resolve_glue_links` without the
+    extras, for callers that compare chains by name
+    (``graph_builder.history_glue_on_canvas``). One walk, two views."""
+    links, head = resolve_glue_links(
+        glue_node_id, manual_edges, manual_nodes, existing_node_labels
+    )
+    return [link["name"] for link in links], head
+
+
+def resolve_glue_links(
+    glue_node_id: str,
+    manual_edges: list[dict],
+    manual_nodes: dict[str, dict],
+    existing_node_labels: dict[str, str],
+    _seen: set[str] | None = None,
+) -> tuple[list[dict], dict | None]:
     """Walk back from a glue node to the thing it ultimately reshapes.
 
-    Returns ``(chain_names, head_binding)`` — the glue node names in
-    APPLICATION order (upstream first) and the binding of whatever sits at the
-    head of the chain, or ``(chain, None)`` when the chain is not wired to a
-    bindable source at all.
+    Returns ``(links, head_binding)``. ``links`` are the glue nodes in
+    APPLICATION order (upstream first), each ``{"name", "extras"}`` with
+    ``extras`` = ``{glue parameter: binding}`` for its extra inputs. The head
+    is the binding of whatever sits at the start of the chain, or ``None``
+    when the chain is not wired to a bindable source at all.
+
+    **The piped edge is chosen by parameter, not by edge order** (since
+    2026-12-08). It is the edge on ``in__<first parameter>``
+    (``glue_extras.piped_param``, the order the node's handles are drawn in).
+    Every other edge on a handle naming one of the glue's parameters is an
+    EXTRA input, resolved by ``resolve_source_binding`` (the owner shared with
+    direct edges). Until then only the first edge in the list was followed and
+    the rest were dropped with a warning, so a two-parameter glue failed mid-run
+    with a TypeError, or piped the wrong input when the edges were listed in
+    the other order.
+
+    An edge on a handle that is NOT one of the glue's parameters is stale (the
+    parameter was renamed) and is reported, never used. When the signature is
+    unknown, the first edge is followed as before, with a warning.
 
     The head is resolved by ``resolve_source_binding``, so a Parameter or a
-    PathInput head resolves exactly as it would on a direct edge. This used to
-    return a bare variable label and ``None`` for everything else, which made
-    the caller skip the binding entirely — a ``Parameter -> glue -> fn`` chain
-    lost its argument with only a warning to show for it.
-
-    Glue chains: a glue node may be fed by another glue node, which is how a
-    two-step reshape is expressed. The recursion is depth-guarded by
-    ``_seen`` — a cycle on the canvas must not hang the graph build.
-
-    Only the glue node's FIRST incoming edge is followed. A glue node may
-    take N parameters (``scidb.run.glue.GlueSpec.extra_inputs``), but exactly one
-    of them is the *piped* input whose provenance flows through; the GUI has
-    no way to express the others yet, so extra incoming edges are reported
-    rather than silently folded in.
+    PathInput head resolves exactly as it would on a direct edge. A glue node
+    may be fed by another glue node (a two-step reshape); the recursion is
+    guarded by ``_seen`` so a cycle on the canvas cannot hang the graph build.
     """
+    from scistack_gui.domain.glue_extras import glue_params
+
     if _seen is None:
         _seen = set()
     bare = strip_placement(glue_node_id)
@@ -654,6 +695,7 @@ def resolve_glue_chain(
 
     meta = manual_nodes.get(glue_node_id) or manual_nodes.get(bare) or {}
     name = meta.get("label") or bare
+    link: dict = {"name": name, "extras": {}}
 
     incoming = [
         e
@@ -666,34 +708,86 @@ def resolve_glue_chain(
             "[edge_resolver] glue node %r has no incoming edge — nothing to reshape",
             name,
         )
-        return [name], None
-    if len(incoming) > 1:
-        # Name the edges AND their handles. The common cause is a rename: the
-        # glue's parameter was ``value``, an edge was drawn to ``in__value``,
-        # the parameter was renamed and a second edge drawn to ``in__<new>``
-        # — leaving the STALE edge first in the list and therefore the one
-        # followed. Without the handles in the log that is invisible.
-        logger.warning(
-            "[edge_resolver] glue node %r has %d incoming edges %s; only the "
-            "first is the piped input (extra glue inputs are not expressible "
-            "on the canvas yet) — the others are ignored. If one names a "
-            "parameter the glue no longer has, delete that edge",
-            name,
-            len(incoming),
-            [
-                f"{e.get('id')}:{e.get('targetHandle')}<-{e.get('source')}"
-                for e in incoming
-            ],
-        )
+        return [link], None
 
-    source = incoming[0].get("source", "")
+    params = glue_params(name)
+    by_param = {e["targetHandle"][len(IN_HANDLE_PREFIX):]: e for e in incoming}
+    if params:
+        piped = params[0]
+        stale = [
+            f"{e.get('id')}:{e.get('targetHandle')}<-{e.get('source')}"
+            for p, e in by_param.items()
+            if p not in params
+        ]
+        if stale:
+            # The common cause is a rename: an edge drawn to ``in__value``,
+            # the parameter renamed, a second edge drawn to ``in__<new>``.
+            logger.warning(
+                "[edge_resolver] glue node %r: edge(s) %s target no parameter "
+                "of the glue (its parameters: %s) and are ignored. If one names "
+                "a parameter the glue no longer has, delete that edge",
+                name,
+                stale,
+                params,
+            )
+        piped_edge = by_param.get(piped)
+        for arg in params[1:]:
+            edge = by_param.get(arg)
+            if edge is None:
+                continue
+            binding = resolve_source_binding(
+                edge.get("source", ""), manual_nodes, existing_node_labels
+            )
+            if binding is None:
+                logger.warning(
+                    "[edge_resolver] glue node %r: extra input %r is fed by %s, "
+                    "which is not a bindable source; the parameter stays unbound",
+                    name,
+                    arg,
+                    edge.get("source"),
+                )
+                continue
+            link["extras"][arg] = binding
+        if link["extras"]:
+            logger.info(
+                "[edge_resolver] glue node %r: piped %r, extra input(s) %s",
+                name,
+                piped,
+                {a: (b["kind"], b["ref"]) for a, b in link["extras"].items()},
+            )
+        if piped_edge is None:
+            logger.warning(
+                "[edge_resolver] glue node %r has no edge on its piped "
+                "parameter %r (handle in__%s) — nothing to reshape",
+                name,
+                piped,
+                piped,
+            )
+            return [link], None
+    else:
+        piped_edge = incoming[0]
+        if len(incoming) > 1:
+            logger.warning(
+                "[edge_resolver] glue node %r: its signature is unknown, so the "
+                "piped input cannot be told from extra inputs; following the "
+                "first edge %s and ignoring %s. If one names a parameter the "
+                "glue no longer has, delete that edge",
+                name,
+                f"{piped_edge.get('id')}:{piped_edge.get('targetHandle')}",
+                [
+                    f"{e.get('id')}:{e.get('targetHandle')}<-{e.get('source')}"
+                    for e in incoming[1:]
+                ],
+            )
+
+    source = piped_edge.get("source", "")
     if is_glue_node(source, manual_nodes):
-        upstream_chain, head = resolve_glue_chain(
+        upstream, head = resolve_glue_links(
             source, manual_edges, manual_nodes, existing_node_labels, _seen
         )
-        return [*upstream_chain, name], head
+        return [*upstream, link], head
 
-    return [name], resolve_source_binding(source, manual_nodes, existing_node_labels)
+    return [link], resolve_source_binding(source, manual_nodes, existing_node_labels)
 
 
 def resolve_function_edges(
@@ -733,7 +827,7 @@ def resolve_function_edges(
     """
     bindings: dict[str, dict] = {}
     output_types: list[str] = []
-    glue_chains: dict[str, list[str]] = {}
+    glue_links: dict[str, list[dict]] = {}
     dropped = 0
 
     def _bind(param: str, binding: dict, edge: dict) -> None:
@@ -814,11 +908,12 @@ def resolve_function_edges(
                     _drop(edge, "glue edge carries no 'in__<param>' handle")
                     continue
                 param = th[len(IN_HANDLE_PREFIX) :]
-                chain, head = resolve_glue_chain(
+                links, head = resolve_glue_links(
                     source, manual_edges, manual_nodes, existing_node_labels
                 )
-                if chain:
-                    glue_chains[param] = chain
+                chain = [link["name"] for link in links]
+                if links:
+                    glue_links[param] = links
                 if head is not None:
                     _bind(param, head, edge)
                     # §6's diagnostic trail assumed the head was always a
@@ -908,11 +1003,11 @@ def resolve_function_edges(
         "resolve_function_edges: bindings=%s outputs=%s glue=%s dropped=%d",
         bindings,
         output_types,
-        glue_chains,
+        glue_links,
         dropped,
     )
     return ResolvedEdges(
-        bindings=bindings, output_types=output_types, glue_chains=glue_chains
+        bindings=bindings, output_types=output_types, glue_links=glue_links
     )
 
 

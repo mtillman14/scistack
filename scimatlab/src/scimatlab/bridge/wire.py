@@ -110,6 +110,10 @@ def _reconstruct_glue_chains(glue):
                 if language == "python"
                 else None
             )
+            # Extra inputs (constants) of a Python glue, and the argument the
+            # flowing input is piped into (+scidb/for_each.m forwards both
+            # from the GUI's struct). GlueSpec unwraps and validates them.
+            extras = spec.get("extra_inputs")
             specs.append(
                 GlueSpec(
                     name=name,
@@ -118,6 +122,10 @@ def _reconstruct_glue_chains(glue):
                     source_text=str(spec.get("source_text", "")),
                     source_file=source_file,
                     per_schema_key=bool(spec.get("per_schema_key", False)),
+                    pipe_param=str(spec["pipe_param"]) if spec.get("pipe_param") else None,
+                    extra_inputs={str(k): v for k, v in dict(extras).items()}
+                    if extras
+                    else {},
                 )
             )
         if specs:

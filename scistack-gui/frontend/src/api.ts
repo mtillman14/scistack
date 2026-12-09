@@ -9,6 +9,7 @@
 
 import { askText } from './components/dialogs'
 import { WebviewRpc } from './webviewRpc';
+import { RequestCoalescer } from './requestCoalescer';
 import { UndoStack, taskChange, type Change } from './undo';
 import type { ApiParams } from './generated/api-types';
 
@@ -32,6 +33,7 @@ if (isVSCode) {
 
     // Notification (no id) — dispatched via notificationHandlers
     if (msg.method) {
+      noteServerMessage(msg);
       _notificationHandlers.forEach(h => h(msg));
     }
   });
@@ -158,8 +160,25 @@ const COALESCABLE_METHODS = new Set([
   'list_hypotheses',
 ]);
 
-/** In-flight coalescable requests, keyed by method + params. */
-const inFlight = new Map<string, Promise<unknown>>();
+/** In-flight coalescable requests, keyed by method + params; a change notice
+ *  from the server ends sharing (requestCoalescer.ts). */
+const coalescer = new RequestCoalescer();
+
+/**
+ * Every server push passes through here first (the WebSocket in the browser,
+ * postMessage in VS Code), so a read sent before a change is never shared
+ * with a caller reacting to that change.
+ */
+export function noteServerMessage(msg: Record<string, unknown>): void {
+  const kind = (msg.type ?? msg.method) as string | undefined;
+  const detached = coalescer.noteServerMessage(kind);
+  if (detached.length) {
+    console.info(
+      `[api] ${kind}: ${detached.length} in-flight read(s) sent before it are no longer shared`,
+      detached.map(k => k.slice(0, 80)),
+    );
+  }
+}
 
 /**
  * The pipeline page's undo stack — the default surface for every undoable
@@ -281,15 +300,7 @@ function callUnrecorded(method: string, params: Record<string, unknown>): Promis
 
   // Same method AND same params — a different pipeline_id is a different
   // request and must not be served another scope's response.
-  const key = `${method}:${JSON.stringify(params)}`;
-  const existing = inFlight.get(key);
-  if (existing) return existing;
-
-  // Cleared on settle, so this only ever merges genuinely concurrent callers
-  // and never caches a stale result for a later fetch.
-  const request = send().finally(() => { inFlight.delete(key); });
-  inFlight.set(key, request);
-  return request;
+  return coalescer.run(`${method}:${JSON.stringify(params)}`, send);
 }
 
 function callVSCode(method: string, params: Record<string, unknown>): Promise<unknown> {

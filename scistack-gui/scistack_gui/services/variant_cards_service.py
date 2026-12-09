@@ -230,23 +230,29 @@ def pin_newest_variant(db, variable: str, reason: str) -> dict:
 
 
 def _delete_targets(
-    variable: str, card_id: str, remove_parameter_values, record_ids=None
+    variable: str, card_id: str, remove_parameter_values, record_ids=None, location=None
 ) -> list[dict]:
     """A whole card, or (``record_ids``) only the named records of it: the
-    popup's per-location delete. Either is widened by Parameter removals."""
-    if record_ids:
+    popup's per-location delete. Either is widened by Parameter removals.
+    ``location`` (a Data view row, ``{key: value as shown}``) is instead that
+    location across every variable; scidb owns what it means
+    (``variant_delete.location_schema_ids``)."""
+    if location:
+        targets = [{"location": dict(location)}]
+    elif record_ids:
         targets = [{"variable": variable, "record_ids": list(record_ids)}]
     elif card_id:
         targets = [{"variable": variable, "card_id": card_id}]
     else:
-        raise ValueError("delete needs a card_id or record_ids")
+        raise ValueError("delete needs a card_id, record_ids or a location")
     for item in remove_parameter_values or ():
         targets.append({"parameter": item["parameter"], "value": item["value"]})
+    logger.info(f"[variants] delete targets: {targets}")
     return targets
 
 
 def delete_variant_plan(
-    db, variable: str, card_id: str, remove_parameter_values=None, record_ids=None
+    db, variable: str, card_id: str, remove_parameter_values=None, record_ids=None, location=None
 ) -> dict:
     """The confirmation dialog's contents: ``Inspector.delete_plan`` for the
     card, widened by any "also remove from the Parameter" choices. Record ids
@@ -254,7 +260,7 @@ def delete_variant_plan(
     kept, so the confirm step can refuse if the database changed."""
     from scistack_gui.runtime.db import db_connection
 
-    targets = _delete_targets(variable, card_id, remove_parameter_values, record_ids)
+    targets = _delete_targets(variable, card_id, remove_parameter_values, record_ids, location)
     with db_connection("delete_variant_plan"):
         plan = db.inspect.delete_plan(targets)
     payload = _jsonable(plan)
@@ -264,6 +270,8 @@ def delete_variant_plan(
     payload["total_records"] = plan.total_records
     payload["invocation_count"] = len(plan.invocation_ids)
     payload["run_count"] = len(plan.run_ids)
+    payload["removed_location_count"] = len(plan.removed_schema_ids)
+    payload.pop("removed_schema_ids", None)
     return payload
 
 
@@ -275,6 +283,7 @@ def delete_variant(
     fingerprint: str,
     remove_parameter_values=None,
     record_ids=None,
+    location=None,
 ) -> dict:
     """Delete the card (and, if asked, every variant built with the removed
     Parameter values), then take those values out of the Parameters' source.
@@ -290,7 +299,7 @@ def delete_variant(
     from scistack_gui.project import registry
     from scistack_gui.services.layout_service import update_parameter
 
-    targets = _delete_targets(variable, card_id, remove_parameter_values, record_ids)
+    targets = _delete_targets(variable, card_id, remove_parameter_values, record_ids, location)
     result = Mutator(db).delete_variant(targets, reason, expect_fingerprint=fingerprint)
     # One Ctrl Z restores the data too (scidb trash; GitHub #26).
     from scistack_gui.stores import history

@@ -108,6 +108,29 @@ class GlueChainOrderError(GlueError):
     matlab_identifier = "scidb:glue:chainOrder"
 
 
+class GlueExtraInputError(GlueError):
+    """A glue's extra input is not a single constant value.
+
+    An extra input (``GlueSpec.extra_inputs``) is a constant or a
+    single-valued Parameter. A variable, a PathInput, a Merge or a
+    multi-valued Parameter is refused by name rather than passed to the body
+    as an object it cannot use (docs/claude/free-code-glue-nodes.md §4b).
+    """
+
+    matlab_identifier = "scidb:glue:extraInput"
+
+
+class GlueUnboundParameterError(GlueError):
+    """A required parameter of a glue body has no binding.
+
+    Raised before the run starts, instead of a ``TypeError`` from inside the
+    loop. The usual cause is a glue node with a second parameter whose edge
+    was never drawn, or a target rebuilt without its extra inputs.
+    """
+
+    matlab_identifier = "scidb:glue:unboundParameter"
+
+
 # ---------------------------------------------------------------------------
 # Spec
 # ---------------------------------------------------------------------------
@@ -131,6 +154,12 @@ class GlueSpec:
     The rest are bound by their own edges and arrive as ``extra_inputs``,
     keyed by the glue's own parameter names. ``pipe_param`` names the piped
     one; omitted, it is the function's first parameter.
+
+    **Extra inputs are constants** (since 2026-12-08). Each value is unwrapped
+    with ``parameter.single_value`` on construction; a multi-valued
+    Parameter, a variable class or a PathInput is refused
+    (:class:`GlueExtraInputError`). Their content is part of :attr:`hash`, so
+    a changed extra moves every glue identity derived from it.
 
     Parameter *names* never bind anything: the caller states the bindings, the
     same edges-only rule ordinary function inputs have followed since
@@ -164,10 +193,19 @@ class GlueSpec:
                 f"GlueSpec '{self.name}': python glue needs a callable, an "
                 f"explicit hash, or its source text"
             )
+        self.extra_inputs = {
+            k: _normalize_extra_input(self.name, k, v)
+            for k, v in dict(self.extra_inputs).items()
+        }
+        if self.pipe_param and self.pipe_param in self.extra_inputs:
+            raise GlueExtraInputError(
+                f"glue '{self.name}': parameter '{self.pipe_param}' is both the "
+                f"piped input and an extra input"
+            )
 
     @property
-    def hash(self) -> str:
-        """Content-derived identity, 16 hex chars.
+    def body_hash(self) -> str:
+        """Content hash of the body alone, 16 hex chars (cached in ``_hash``).
 
         Deliberately never derived from the node's display name: two different
         glue bodies sharing a name must not collide into one provenance node —
@@ -176,6 +214,38 @@ class GlueSpec:
         if self._hash is None:
             self._hash = _compute_glue_hash(self)
         return self._hash
+
+    @property
+    def extras_hash(self) -> str:
+        """Content hash of the extra inputs, or ``""`` when there are none.
+
+        THE one place an extra input enters identity. ``canonical_hash`` is the
+        same hash a constant input gets, so ``Parameter(3)`` and ``3`` hash
+        alike (both arrive unwrapped by ``single_value``).
+        """
+        if not self.extra_inputs:
+            return ""
+        from scicanonicalhash import canonical_hash
+
+        return canonical_hash(
+            {k: self.extra_inputs[k] for k in sorted(self.extra_inputs)}
+        )[:16]
+
+    @property
+    def hash(self) -> str:
+        """Identity of this glue node, 16 hex chars: the body, plus the extra
+        inputs when it has any.
+
+        Everything glue-identity reads this: :func:`chain_hash` (so every
+        virtual glue record id, whichever head) and :func:`chain_hashes` (the
+        ``__glue_hashes`` version key). A glue with no extras keeps exactly its
+        body hash, so adding this left every existing glue identity unchanged.
+        """
+        extras = self.extras_hash
+        if not extras:
+            return self.body_hash
+        payload = f"{self.body_hash}|extras:{extras}"
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
     def call(self, value: Any) -> Any:
         """Invoke the glue body on ``value``. Python glue only.
@@ -210,6 +280,130 @@ class GlueSpec:
                 f"parameter could not be determined; set pipe_param explicitly"
             )
         return params[0]
+
+
+def _describe_extra_kind(value: Any) -> str | None:
+    """Why ``value`` cannot be an extra input, or None when it can.
+
+    An extra is a constant (``is_constant_input``) after ``single_value``.
+    Anything else gets a sentence naming what it is, so the refusal says
+    what was wired, not only that it was wrong.
+    """
+    from scifor import EachOf
+
+    if isinstance(value, EachOf):
+        n = len(getattr(value, "alternatives", ()) or ())
+        return (
+            f"a multi-valued Parameter ({n} values). An extra input is passed "
+            f"to the glue body as one value, and a glue extra does not fan "
+            f"the run out over values"
+        )
+    if is_pathinput_input(value):
+        return "a PathInput, which resolves per combo and is not a constant"
+    if not is_constant_input(value):
+        return (
+            f"a loadable input ({getattr(value, '__name__', type(value).__name__)}). "
+            f"Only constants can be glue extras; join a variable with a Merge "
+            f"node or an ordinary function node instead"
+        )
+    return None
+
+
+def _normalize_extra_input(glue_name: str, param: str, value: Any) -> Any:
+    """One extra input as the value the glue body receives.
+
+    A single-valued Parameter becomes its value (``single_value``, the one
+    owner of that unwrapping); anything that is not a constant is refused.
+    """
+    from scidb.model.parameter import single_value
+
+    value = single_value(value)
+    why = _describe_extra_kind(value)
+    if why is not None:
+        raise GlueExtraInputError(
+            f"glue '{glue_name}': extra input '{param}' is {why}."
+        )
+    return value
+
+
+def _signature_parameters(fn: Callable) -> "list[Any] | None":
+    """The glue body's parameters, or None when they cannot be read."""
+    import inspect
+
+    try:
+        return list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):  # builtins, C callables
+        return None
+
+
+def check_glue_bindings(chains: GlueChains) -> None:
+    """Refuse any glue in ``chains`` whose required parameters are not all
+    bound (:func:`_check_spec_bindings`). Called once, in prepare."""
+    for param in sorted(chains):
+        for spec in chains[param]:
+            _check_spec_bindings(param, spec)
+
+
+def _check_spec_bindings(param: str, spec: GlueSpec) -> None:
+    """Refuse a Python glue whose required parameters are not all bound.
+
+    Bound means: the piped parameter (``pipe_param``, or the first one), plus
+    every key of ``extra_inputs``. Also refuses an extra or a ``pipe_param``
+    that names no parameter of the body (unless it takes ``**kwargs``).
+
+    This turns the ``TypeError`` a missing extra used to raise inside the loop
+    into a refusal before the run starts, naming the glue and the parameter.
+    MATLAB glue is not checked here: its signature lives in a ``.m`` file this
+    process does not parse (MATLAB glue with extras is refused anyway,
+    :func:`check_glue_executable`).
+    """
+    import inspect
+
+    if spec.fn is None:
+        return
+    params = _signature_parameters(spec.fn)
+    if params is None:
+        Log.debug(
+            f"[glue] '{spec.name}' on '{param}': signature unreadable, "
+            f"bindings not checked"
+        )
+        return
+    positional = [
+        p
+        for p in params
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+    ]
+    names = [p.name for p in positional]
+    takes_kwargs = any(p.kind is p.VAR_KEYWORD for p in params)
+    piped = spec.pipe_param or (names[0] if names else None)
+
+    unknown = [
+        n
+        for n in ([spec.pipe_param] if spec.pipe_param else []) + sorted(spec.extra_inputs)
+        if n not in names and not takes_kwargs
+    ]
+    if unknown:
+        raise GlueUnboundParameterError(
+            f"glue '{spec.name}' on parameter '{param}': {unknown} "
+            f"{'is not a parameter' if len(unknown) == 1 else 'are not parameters'} "
+            f"of the glue body (its parameters: {names}). If the glue was "
+            f"edited, delete the edge to the old parameter"
+        )
+
+    bound = set(spec.extra_inputs) | ({piped} if piped else set())
+    missing = [
+        p.name
+        for p in positional
+        if p.default is inspect.Parameter.empty and p.name not in bound
+    ]
+    if missing:
+        raise GlueUnboundParameterError(
+            f"glue '{spec.name}' on parameter '{param}': required "
+            f"parameter{'s' if len(missing) > 1 else ''} {missing} "
+            f"{'have' if len(missing) > 1 else 'has'} no input. The piped "
+            f"table goes to '{piped}'; every other required parameter needs "
+            f"an extra input (a constant or a single-valued Parameter)"
+        )
 
 
 def _compute_glue_hash(spec: GlueSpec) -> str:
@@ -294,6 +488,14 @@ def constant_glue_rid(raw_record_id: str, entry: dict) -> str:
 def chain_names(chain: Sequence[GlueSpec]) -> list[str]:
     """Glue node names in application order — the call-site-bearing half."""
     return [s.name for s in chain]
+
+
+def chain_extras(chain: Sequence[GlueSpec]) -> dict[str, dict[str, Any]]:
+    """``{glue name: {parameter: value}}`` for each glue in the chain that has
+    extra inputs — the call-site half of the extras (``__glue_extras``), as
+    ``chain_names`` is of the chain. Values are already unwrapped
+    (``single_value``)."""
+    return {s.name: dict(s.extra_inputs) for s in chain if s.extra_inputs}
 
 
 def chain_hashes(chain: Sequence[GlueSpec]) -> list[str]:
@@ -386,6 +588,16 @@ def check_glue_executable(chains: GlueChains, run_language: str) -> None:
     """
     for param in sorted(chains):
         for spec in chains[param]:
+            if spec.language == "matlab" and spec.extra_inputs:
+                # v1 scope (docs/claude/free-code-glue-nodes.md §4b): MATLAB
+                # calls glue handles with one positional argument
+                # (+scidb/for_each.m), so the extras would never reach it.
+                raise GlueExtraInputError(
+                    f"glue '{spec.name}' on parameter '{param}' is MATLAB and "
+                    f"has extra inputs {sorted(spec.extra_inputs)}. Extra "
+                    f"inputs are supported for Python glue only; rewrite "
+                    f"'{spec.name}' in Python, or remove its extra inputs."
+                )
             if spec.language == "matlab" and run_language != "matlab":
                 raise GlueLanguageMismatchError(
                     f"glue '{spec.name}' on parameter '{param}' is MATLAB, but "
@@ -948,6 +1160,17 @@ def log_chains(chains: GlueChains) -> None:
         chain = chains[param]
         desc = ", ".join(f"{s.name}@{s.hash[:8]}" for s in chain)
         Log.info(f"[glue] '{param}': chain = [{desc}]")
+        for s in chain:
+            if s.extra_inputs:
+                Log.info(
+                    f"[glue] '{param}': '{s.name}' piped into "
+                    f"'{s.pipe_param or '<first parameter>'}', extra inputs "
+                    f"{ {k: s.extra_inputs[k] for k in sorted(s.extra_inputs)} }"
+                )
+                Log.debug(
+                    f"[glue] '{s.name}': body_hash={s.body_hash} "
+                    f"extras_hash={s.extras_hash} hash={s.hash}"
+                )
 
 
 @dataclass

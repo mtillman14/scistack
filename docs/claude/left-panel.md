@@ -36,12 +36,39 @@ in SidePanel.tsx (the canvas's dark palette), the one place they are set.
 | Tab | Shows | Source (the one owner) |
 |---|---|---|
 | Runs (default) | one card per stored run, newest first: function name, time, status line, non-default settings as chips. Green = `ok`, red = `failed`/`partial`, neutral = cancelled / stopped / nothing ran | `list_runs` → `scidb.provenance.run_summary.run_summaries` (`_run_summary`) |
-| Data | one card per Variable: name, last save, record and variant counts. Green = up to date, red = some variant outdated, neutral = not on the canvas ("not in pipeline"). Sort: A–Z (default), Z–A, modified newest first, modified oldest first. Click → data view filtered to it | `list_data_tables` → `Inspector.variables()` (counts, `last_saved_by_variable`); colour from the canvas graph's `variableNode.data.outdated_variants` |
+| Data | one card per Variable: name, last save, record and variant counts. Green = up to date, red = some variant outdated, neutral = not in this pipeline or any submodule in it ("not in pipeline"). Sort: A–Z (default), Z–A, modified newest first, modified oldest first. Click → data view filtered to it | `list_data_tables` → `Inspector.variables()` (counts, `last_saved_by_variable`); colour from the graph's `pipeline_members.variables` |
 | Steps | the former native tree (GitHub #28): steps in pipeline order with verdict, reasons, outputs, Exclusions (N). Click → data view | the canvas graph (`pipelineTreeCore.ts`) |
 
 The "Clean Up Outdated Variants…" command, formerly a right-click on the
 tree's session row, is in the VS Code panel's "⋯" title menu. Both GUIs
 also have "Clean up outdated…" in the data view.
+
+## "This pipeline only" and submodules (2026-12-08)
+
+The root graph carries `pipeline_members`: `{"variables": {name: outdated
+variants}, "functions": [names]}` for the root canvas **and every submodule
+placed in it, at any depth**. Before this, the Data tab joined against the
+root canvas's variable nodes only, so a variable drawn inside a submodule
+showed "not in pipeline".
+
+| Piece | Owner |
+|---|---|
+| Which pipelines a pipeline contains | `pipeline_store.pipelines_inside` (also the placement cycle check) |
+| Which nodes each of those canvases shows | `scope_service.pipeline_members`: `resolve_scope_view` per canvas less nodes hidden there, on the build's full graph before it narrows |
+| Outdated count | `step_status_service.outdated_counts` (scidb `variant_outdated`), used by the canvas nodes and by `members_wire` for variables inside submodules |
+| Filter and colour rules | `sidePanelCore.ts`: `dataCards`, `pipelineCards`, `pipelineRuns` |
+
+Runs and Data each have a **This pipeline only** checkbox (on by default,
+remembered per tab: `scistack.sidePanel.runs.thisPipelineOnly`,
+`scistack.sidePanel.data.thisPipelineOnly`). Off lists every variable /
+run in the database; variables outside the pipeline stay neutral. A run
+belongs to the pipeline when its `function_name` is the label of a
+function or glue node in it. With no graph yet (canvas not open) the box
+cannot filter: everything shows, with a note saying so.
+
+Only computed when the build has run states (the canvas's normal build).
+A nested scope's graph carries its own members (that scope plus what is
+inside it); the panel only reads the root's.
 
 ## Non-default settings (scidb owns the rule)
 
@@ -104,9 +131,9 @@ Data cards stay neutral and the Steps tab says to open the canvas.
 | Where | Line |
 |---|---|
 | SciStack output channel | `[side] state → <label> (<why>; graph yes/no)`, `[side] list_runs → <label> in N ms`, `[side] <method> failed …`, `[side] revealStep …` |
-| scistack.log (Python) | `[side_panel] list_runs n=… in … ms`, `[side_panel] list_data_tables n=… in … ms` |
+| scistack.log (Python) | `[side_panel] list_runs n=… in … ms`, `[side_panel] list_data_tables n=… in … ms`, `[scope_service] pipeline_members <id>: N canvas(es) […], N variable(s), N function(s)`, `[step_status] pipeline_members: N variable(s) (N inside submodules, N outdated)` |
 | scidb debug log | `[run_summary] non_default fn=… -> [...]` (and `… not computed: <err>` if it raised; the run still goes on) |
-| webview / browser console | `[side] host=vscode|browser`, `[side] graph published (N nodes, …)` (browser), `[side] list_runs in N ms`, `[side] getState failed …`, `[side] left panel opened|collapsed` (browser), `[runsDock] showing N of M runs` |
+| webview / browser console | `[side] host=vscode|browser`, `[side] graph published (N nodes, …)` (browser), `[side] list_runs in N ms`, `[side] runs|data: showing N of M (this pipeline only|all pipelines)`, `[side] scistack.sidePanel.*.thisPipelineOnly = …`, `[side] getState failed …`, `[side] left panel opened|collapsed` (browser), `[runsDock] showing N of M runs` |
 
 ## Not done (deliberately)
 

@@ -184,6 +184,13 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
     tooltip `meanings` (`status.MEANINGS`, the one owner;
     `dataView.legendEntries`). ＋ new stays its own state (the node chip and
     its click-through use it).
+  - The view opens with every state ticked **except excluded** (user
+    decision 2026-12-08; `dataView.defaultStates`, `HIDDEN_BY_DEFAULT`), so
+    excluded locations stay out of sight until ticked. Clicking a state
+    toggles it. A chip's click-through still opens with only its own
+    states; a request with no states (`[]`) gets the opening filter. Only a
+    filter that differs from the opening one auto-expands every kept row.
+    A leaf row is kept when any column's cell there has a ticked state.
   - One word in the cell pane: Exclude here… / Exclude V only… (Include
     again… / Include V again… on ⊘). "Mark missing / present as expected"
     are API presets (Python, MATLAB), not GUI buttons.

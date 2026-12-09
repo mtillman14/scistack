@@ -1754,6 +1754,19 @@ def build_graph(
         if n.get("type") == "functionNode" and (n.get("data") or {}).get("disconnected")
     }
     inner = submodule_canvases(db, nodes, edges) if fn_disconnected else None
+    # What this pipeline contains, submodules included, for the left panel's
+    # "this pipeline only" and its Data colours (docs/claude/left-panel.md).
+    # Read from the full graph, before it narrows to this canvas.
+    from scistack_gui.services.scope_service import pipeline_members
+
+    members = (
+        pipeline_members(
+            db, nodes, edges, pipeline_id, manual_nodes=manual_nodes,
+            vis=edge_view.visibility, positions_by_scope=positions_by_scope,
+        )
+        if with_run_states
+        else None
+    )
 
     logger.info("[pipeline] Filtering graph to scope %s", pipeline_id)
     from scistack_gui.domain.scope_filter import resolve_scope_view
@@ -1866,6 +1879,9 @@ def build_graph(
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
         attach_step_verdicts(db, nodes, variant_cards=variant_cards)
+        from scistack_gui.services.step_status_service import members_wire
+
+        pipeline_members_wire = members_wire(db, members, nodes, record_counts, variant_cards)
 
     logger.info("[pipeline] Graph build complete - assembling final result")
     if not with_run_states:
@@ -1911,6 +1927,7 @@ def build_graph(
         from scistack_gui.services.step_status_service import exclusions_wire
 
         result["exclusions"] = exclusions_wire(db)
+        result["pipeline_members"] = pipeline_members_wire
     # How much of this canvas is stored rows vs. re-derived from run history
     # on every build (plan-canvas-as-document Stage 0). The stages that
     # follow drive `nodes_derived` and `edges_derived` to zero.

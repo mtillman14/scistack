@@ -639,6 +639,9 @@ def _inferred_targets(resolved, inferred_constants: dict[str, list]) -> list[dic
         "bindings": resolved.bindings,
         "input_types": resolved.input_types,
         "glue_chains": dict(resolved.glue_chains),
+        # {param: {glue: {glue arg: binding}}}: the glue's extra inputs
+        # (domain/glue_extras.py), resolved to values by build_run_glue.
+        "glue_extras": resolved.glue_extras,
     }
     if not inferred_constants:
         return [
@@ -694,6 +697,7 @@ def _target_key(t: dict) -> str:
             constants_identity_key(t.get("constants")),
             t.get("bindings") or {},
             t.get("glue_chains") or {},
+            t.get("glue_extras") or {},
         ],
         sort_keys=True,
         default=str,
@@ -1011,6 +1015,10 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         for t in matching:
             if resolved.glue_chains and not t.get("glue_chains"):
                 t["glue_chains"] = dict(resolved.glue_chains)
+            # Extras are bindings, which only the canvas has; history records
+            # their values. The canvas's win, as for the chain itself.
+            if resolved.glue_extras and not t.get("glue_extras"):
+                t["glue_extras"] = resolved.glue_extras
         _attach_declared_values(matching, port_defaults)
         return _attach_stated_inputs(
             db,
@@ -2426,11 +2434,13 @@ def build_run_glue(target: dict, function_name: str) -> dict:
     the consumer's identity.
     """
     from scidb.run.glue import GlueSpec
+    from scistack_gui.domain.glue_extras import extra_input, piped_param
     from scistack_gui.project import registry
 
     chains = target.get("glue_chains") or {}
     if not chains:
         return {}
+    all_extras = target.get("glue_extras") or {}
 
     matlab_names, matlab_source = _matlab_glue_sources()
 
@@ -2438,12 +2448,21 @@ def build_run_glue(target: dict, function_name: str) -> dict:
     for param, names in chains.items():
         specs = []
         for name in names:
+            # Extra inputs by the glue's own parameter names. A declaration
+            # that no longer exists leaves the parameter out, so scidb refuses
+            # it as unbound, naming it (domain/glue_extras.extra_input).
+            extras = {
+                arg: obj
+                for arg, binding in ((all_extras.get(param) or {}).get(name) or {}).items()
+                if (obj := extra_input(binding)) is not None
+            }
             if name in matlab_names:
                 specs.append(
                     GlueSpec(
                         name=name,
                         language="matlab",
                         source_text=matlab_source(name),
+                        extra_inputs=extras,
                     )
                 )
                 continue
@@ -2459,7 +2478,24 @@ def build_run_glue(target: dict, function_name: str) -> dict:
                 )
                 specs = []
                 break
-            specs.append(GlueSpec(name=name, fn=fn))
+            # The piped parameter is stated, never inferred by scidb: the GUI
+            # chose the piped EDGE by this same rule (glue_extras.piped_param).
+            specs.append(
+                GlueSpec(
+                    name=name,
+                    fn=fn,
+                    pipe_param=piped_param(name) if extras else None,
+                    extra_inputs=extras,
+                )
+            )
+            if extras:
+                logger.info(
+                    "[execution] '%s': glue '%s' on '%s' gets extra input(s) %s",
+                    function_name,
+                    name,
+                    param,
+                    sorted(extras),
+                )
         if specs:
             out[param] = specs
             logger.info(

@@ -586,10 +586,11 @@ export interface PendingValue {
 export interface DeleteRequest {
   card_id?: string
   fingerprint: string
+  location?: object
   reason: string
   record_ids?: string[]
   remove_parameter_values?: ParameterValue[]
-  variable: string
+  variable?: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -605,9 +606,10 @@ export interface ParameterValue {
  */
 export interface DeletePlanRequest {
   card_id?: string
+  location?: object
   record_ids?: string[]
   remove_parameter_values?: ParameterValue[]
-  variable: string
+  variable?: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

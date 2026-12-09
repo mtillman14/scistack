@@ -1,6 +1,7 @@
 /**
  * The left panel's Runs/Data rules: run colour, the table ↔ canvas join for
- * out-of-date, and the four sort orders.
+ * out-of-date (submodules included), "this pipeline only", and the four
+ * sort orders.
  */
 
 import assert from 'node:assert/strict'
@@ -9,11 +10,14 @@ import { test } from 'node:test'
 import {
   DEFAULT_SORT,
   dataCards,
+  pipelineCards,
+  pipelineRuns,
   isSortMode,
   runTone,
   shortTime,
   sortCards,
   type DataTableRow,
+  type RunRow,
 } from './sidePanelCore.js'
 
 const rows: DataTableRow[] = [
@@ -55,13 +59,12 @@ test('run tone: ok green, failed or partial red, the rest neutral', () => {
   assert.equal(runTone('nothing_ran'), 'neutral')
 })
 
-test('freshness comes from the canvas; off-canvas tables are unknown', () => {
+test('freshness comes from pipeline_members, submodule variables included', () => {
+  // Only the root canvas draws A; b sits inside a placed submodule, so it is
+  // not a node here but is still a member (regression: "not in pipeline").
   const graph = {
-    nodes: [
-      { id: 'v1', type: 'variableNode', data: { label: 'A', outdated_variants: 2 } },
-      { id: 'v2', type: 'variableNode', data: { label: 'b', outdated_variants: 0 } },
-      { id: 'f', type: 'functionNode', data: { label: 'c' } },
-    ],
+    nodes: [{ id: 'v1', type: 'variableNode', data: { label: 'A', outdated_variants: 2 } }],
+    pipeline_members: { variables: { A: 2, b: 0 }, functions: ['f'] },
   }
   const cards = Object.fromEntries(dataCards(rows, graph).map(c => [c.name, c]))
   assert.equal(cards.A.freshness, 'outdated')
@@ -69,6 +72,32 @@ test('freshness comes from the canvas; off-canvas tables are unknown', () => {
   assert.equal(cards.b.freshness, 'current')
   assert.equal(cards.c.freshness, 'unknown')
   assert.equal(dataCards(rows, null)[0].freshness, 'unknown')
+})
+
+test('this pipeline only: data cards and runs of its members; all otherwise', () => {
+  const graph = { nodes: [], pipeline_members: { variables: { A: 0, b: 1 }, functions: ['inner_fn'] } }
+  const cards = dataCards(rows, graph)
+  const only = pipelineCards(cards, graph, true)
+  assert.equal(only.filtered, true)
+  assert.deepEqual(names(only.shown).sort(), ['A', 'b'])
+  assert.equal(pipelineCards(cards, graph, false).shown.length, rows.length)
+
+  const run = (id: string, fn: string): RunRow => ({
+    run_id: id, function_name: fn, started_at: null, duration_ms: null,
+    verdict: 'ok', status_line: '', language: null, non_default: [],
+  })
+  const runs = [run('1', 'inner_fn'), run('2', 'elsewhere')]
+  assert.deepEqual(pipelineRuns(runs, graph, true).shown.map(r => r.run_id), ['1'])
+  assert.equal(pipelineRuns(runs, graph, false).shown.length, 2)
+})
+
+test('this pipeline only shows everything when the graph does not say', () => {
+  // No canvas open (null), or a build without run states (no members).
+  for (const graph of [null, { nodes: [] }]) {
+    const r = pipelineCards(dataCards(rows, graph), graph, true)
+    assert.equal(r.filtered, false)
+    assert.equal(r.shown.length, rows.length)
+  }
 })
 
 test('shortTime trims to the minute', () => {

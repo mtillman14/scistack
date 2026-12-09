@@ -342,6 +342,10 @@ def _normalize_glue(
         # One gate for every head, before any body runs: a run that is going
         # to be refused is refused before it reshapes anything.
         _glue.check_glue_executable(glue_chains, glue_language)
+        # Every required parameter of each glue body is bound (piped + extra
+        # inputs), checked here — where the run starts — and not in
+        # normalize_glue, which node-state prediction also calls.
+        _glue.check_glue_bindings(glue_chains)
         split = _glue.split_chains(inputs, glue_chains)
 
         # Constant-fed glue (the Parameter case) is applied HERE, before Step 8
@@ -373,6 +377,54 @@ class _ResolvedIterables(NamedTuple):
     #: from disk. No ``_schema`` row can name such a value yet, so the
     #: existing-combinations filter must not run over them.
     disk_filled_keys: frozenset
+
+
+def _refuse_ambiguous_spellings(key: str, values: list) -> None:
+    """Raise ``SchemaKeyTypeError`` when the grid of an UNDECLARED schema key
+    holds two spellings of one number ("001" and "1").
+
+    The combo-to-row matcher (``scifor.keys``) compares by number whenever the
+    input's key column is numeric, so both spellings select the SAME rows,
+    while lineage (``RunBindings``) knows records only by their stored
+    spelling. The run then computes the "001" combos on the rows of trial 1
+    and saves them with no input edges: wrong data, broken lineage, and a
+    stray call site the GUI draws as a second node. Regression: filterXSENS,
+    2026-12-08 (``.claude/plan-cleared-loader-and-stray-node.md``, B1).
+
+    Same contract as the PathInput bridge on an undeclared key: the dataset has
+    proven the spelling ambiguous, so the user declares the key once. A
+    declared key never reaches here (numeric canonicalizes, string keeps the
+    spelling and matches as text).
+    """
+    from scifor.keys import key_number
+
+    from scidb.model.exceptions import SchemaKeyTypeError
+
+    by_number: dict = {}
+    for v in values:
+        if v is None or isinstance(v, bool):
+            continue
+        n = key_number(v)
+        if n != n:  # NaN: not a number, never bridged
+            continue
+        by_number.setdefault(n, []).append(schema_str(v))
+    clashes = {n: sorted(set(vs)) for n, vs in by_number.items() if len(set(vs)) > 1}
+    if not clashes:
+        return
+    examples = [vs for _n, vs in sorted(clashes.items())][:3]
+    Log.warn(
+        f"[key-types] '{key}': {len(clashes)} number(s) stored under more than "
+        f"one spelling in this run's grid, e.g. {examples}; refusing to run "
+        f"until '{key}' is declared"
+    )
+    raise SchemaKeyTypeError(
+        f"Schema key '{key}' has no declared type, and this run's {key} values "
+        f"include different spellings of the same number, e.g. {examples}. "
+        f"Combos would match the same input rows twice. Declare '{key}' "
+        f"numeric (the spellings merge: the GUI's Numeric checkbox, "
+        f"db.set_schema_key_type('{key}', 'numeric', confirm_respelling=True)) "
+        f"or string (each spelling is its own {key})."
+    )
 
 
 def _resolve_iterables(
@@ -619,6 +671,8 @@ def _resolve_iterables(
         _sk_types = getattr(_resolved_db_for_str, "dataset_schema_key_types", {}) or {}
         stringify_count = 0
         for key in list(metadata_iterables.keys()):
+            if key in _sk_set and _sk_types.get(key) is None:
+                _refuse_ambiguous_spellings(key, metadata_iterables[key])
             if key in _sk_set:
                 # Declared-numeric keys canonicalize unconditionally — every
                 # spelling of the same number ("001", 1, 1.0) collapses to one

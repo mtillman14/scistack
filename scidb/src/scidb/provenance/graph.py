@@ -47,6 +47,9 @@ __all__ = [
     "path_input_key_of",
     "strip_path_input_specs",
     "GLUE_INPUT_PARAM",
+    "GLUE_EXTRA_PARAM_PREFIX",
+    "glue_extra_param",
+    "parse_glue_extra_param",
     "GLUE_TYPE",
     "CONSTANT_GLUE_TYPE",
     "PATHINPUT_GLUE_TYPE",
@@ -185,6 +188,29 @@ INTERNAL_RECORD_TYPES = (
 # (edges do), and a stable name keeps the id reproducible when the glue body is
 # reformatted.
 GLUE_INPUT_PARAM = "input"
+
+# ``param_name`` prefix of a glue invocation's EXTRA-input edges: one per
+# constant extra input (``GlueSpec.extra_inputs``), ``extra:<glue>:<arg>``,
+# pointing at an ordinary ``__constant__`` record. The glue name is part of it
+# because one hop applies a whole chain, and two glue nodes in it may both take
+# an argument of the same name. Readers take the hop's SOURCE from the
+# ``GLUE_INPUT_PARAM`` edge only, never from these.
+GLUE_EXTRA_PARAM_PREFIX = "extra:"
+
+
+def glue_extra_param(glue_name: str, arg: str) -> str:
+    """The ``param_name`` of one glue extra-input edge."""
+    return f"{GLUE_EXTRA_PARAM_PREFIX}{glue_name}:{arg}"
+
+
+def parse_glue_extra_param(param_name: str) -> "tuple[str, str] | None":
+    """``(glue name, argument)`` for a glue extra-input edge, else None."""
+    if not param_name or not param_name.startswith(GLUE_EXTRA_PARAM_PREFIX):
+        return None
+    glue_name, sep, arg = param_name[len(GLUE_EXTRA_PARAM_PREFIX):].rpartition(":")
+    if not sep or not glue_name or not arg:
+        return None
+    return glue_name, arg
 
 # All record_ids (variables, constants, outputs) are 16 hex chars so they join
 # uniformly across the bipartite graph. Matches scicanonicalhash.generate_record_id.

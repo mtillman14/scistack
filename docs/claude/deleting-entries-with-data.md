@@ -146,6 +146,14 @@ the append-only guard refuses a delete on any lineage table.
   - `_any_records_exist`, so a load after a clear says "no saved records";
   - `expectation._variable_locations` / `_rare_values`, so a location whose
     records were all deleted is not "present" (2026-12-08).
+  - a PathInput loader's **expected** set (`realized_inputless_invocations`,
+    and through it `realized_inputless_schema_ids`), so a location the loader
+    wrote before a clear or delete is no longer expected (2026-12-08). Before
+    this, "expected" read every location ever written and "present" only those
+    with data. Trial "001" was saved before `trial` was declared numeric, then
+    cleared, then re-run at "1", so `loadXSENSOneFile` stayed red forever. A
+    deleted output whose file is still on disk is reported missing by
+    `state._discovery_gate`. Test: `scidb/tests/test_cleared_loader_state.py`.
 - `for_each` input loading: a variable with no records with data loads as an
   empty table *with* the schema-key columns
   (`foreach_load._keyed_if_no_records`). A frame with no columns at all
@@ -185,6 +193,49 @@ flowchart LR
     C["clear"] --> M["_data_clear marker<br/>(seq from _append_seq)"]
     M --> S["outcomes / status / restore<br/>ignore what came before"]
 ```
+
+## Data popup deletes: a variant, a location everywhere (2026-12-08)
+
+Plan `.claude/plan-data-view-deletes.md`. All three popup deletes (cell,
+variant, location) run one flow, `DataViewPopup.planAndDelete`: dry run,
+confirm text from `dataView.ts deletePlanText`, reason, delete with the
+fingerprint. All go through the existing `delete_variant_plan` /
+`delete_variant` RPCs, so all are one Ctrl Z.
+
+- **Delete V<n>…** (beside the variant picker, focused on one variable): the
+  shown card whole, every location. Target `{"variable", "card_id"}`; nothing
+  new below the GUI.
+- **Delete <location> everywhere…** (cell pane): the ROW's full path, across
+  every variable. For a wrong key spelling, e.g. `subject=01` beside
+  `subject=1` when the key was not ticked numeric.
+  - scidb target `{"location": {key: stored text}}`, resolved by
+    `variant_delete.location_schema_ids`: exact VARCHAR match (no numeric
+    canonicalisation, on purpose), deeper rows included, `—` = NULL,
+    `(all)` = any; a location naming no key is refused (that is a clear).
+  - The data delete alone would leave the `_schema` rows counting as
+    locations (before any clear every row counts), so the row would come back
+    as "missing". The delete also writes `_location_removal` rows
+    (`deleted_records.write_location_removal`, the one writer; table in
+    `tables.py`, bundled with history, no `seq`).
+  - The one rule, `deleted_records.live_locations_sql`, is now
+    `has data at the location OR (never cleared AND not removed)`; `None`
+    (every row counts, zero cost) when never cleared and nothing removed.
+  - Undo restores the data, so the location is live again; redo keeps the
+    first delete's markers. Saving there again brings it back.
+  - GUI: `DeletePlanRequest.location` (variable optional); the plan reply
+    adds `removed_location_count`.
+  - Tests: `scidb/tests/test_delete_location.py`,
+    `scistack-gui/tests/test_variants_popup_service.py::TestDeleteLocationEverywhere`,
+    `dataView.test.ts` ("deletePlanText…").
+  - Logs: `delete_plan: location {...} -> N schema row(s), M record(s)`,
+    `[deleted_records] location removal: tombstone=… N schema row(s)`,
+    `[variants] delete targets: …`, GUI console `[DataView] delete plan …`.
+
+Not covered: key-type impact checks (`schema_types`) still read every stored
+value, so declaring a key numeric after removing `"01"` still asks to confirm
+the re-spelling; an exclusion at a removed location still shows its row; a
+removed location whose data is re-saved and then deleted per cell stays
+removed.
 
 ## Known gaps
 

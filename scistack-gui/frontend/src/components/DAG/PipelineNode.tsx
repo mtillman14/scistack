@@ -149,6 +149,9 @@ export default function PipelineNode({ id, data }: Props) {
     : ''
   return (
     <div
+      data-testid="node-submodule"
+      data-label={data.label}
+      data-run-state={data.run_state ?? 'none'}
       style={{
         ...styles.container,
         ...(stateStyle ? { border: `2px double ${stateStyle.border}`, background: stateStyle.background } : {}),

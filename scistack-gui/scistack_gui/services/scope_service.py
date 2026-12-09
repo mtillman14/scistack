@@ -11,6 +11,7 @@ map to protocol errors.
 from __future__ import annotations
 
 import logging
+import time
 
 from scifor.failures import ActionableError
 
@@ -300,7 +301,8 @@ def extract_to_submodule(pipeline_id: str, node_ids: list[str], name: str) -> di
             "%d node(s) move",
             [label_of(n) for n in split.sources],
             [label_of(n) for n in split.sinks],
-            [label_of(n) for n in split.glue],
+            # Two glues can share a label (one function, two nodes): show ids.
+            [f"{label_of(n)} ({n})" for n in split.glue],
             len(split.moved),
         )
     node_id_set = split.moved
@@ -1016,6 +1018,57 @@ def submodule_canvases(db, nodes: list, edges: list) -> "tuple[dict, dict]":
             len(c_edges),
         )
     return canvases, child_of_use
+
+
+#: Node types whose label is a function a run is recorded under.
+_STEP_NODE_TYPES = ("functionNode", "glueNode")
+
+
+def pipeline_members(
+    db, nodes: list, edges: list, pipeline_id: str, *, manual_nodes: dict, vis, positions_by_scope: dict
+) -> "dict | None":
+    """``{"canvases", "variables", "functions"}``: what *pipeline_id* contains,
+    its own canvas plus every submodule placed on it at any depth
+    (``pipeline_store.pipelines_inside``). The left panel's "this pipeline
+    only" (docs/claude/left-panel.md).
+
+    *nodes*/*edges* are the build's full graph before it narrows to one
+    canvas. Each canvas is ``scope_filter.resolve_scope_view`` less the nodes
+    hidden on it, the same narrowing :func:`submodule_canvases` uses, so a
+    member is exactly a node the user sees on one of those canvases.
+    *manual_nodes*, *vis* (``Visibility``) and *positions_by_scope* are the
+    build's own, passed in rather than read again (statement budget,
+    tests/test_get_pipeline_statement_budget.py). None,
+    logged, if it cannot be worked out: the canvas never fails over it."""
+    from scistack_gui.domain.scope_filter import resolve_scope_view
+    from scistack_gui.stores import pipeline_store as ps
+
+    t0 = time.perf_counter()
+    variables: set[str] = set()
+    functions: set[str] = set()
+    try:
+        canvases = {pipeline_id} | ps.pipelines_inside(db, pipeline_id)
+        for canvas in sorted(canvases):
+            c_nodes, _ = resolve_scope_view(nodes, edges, canvas, manual_nodes, positions_by_scope)
+            for n in c_nodes:
+                label = (n.get("data") or {}).get("label")
+                if not label or vis.node_hidden_on(canvas, n["id"]):
+                    continue
+                if n.get("type") == "variableNode":
+                    variables.add(label)
+                elif n.get("type") in _STEP_NODE_TYPES:
+                    functions.add(label)
+    except Exception as e:
+        logger.warning("[scope_service] pipeline_members %s not computed: %s: %s",
+                       pipeline_id, type(e).__name__, e)
+        return None
+    logger.info(
+        "[scope_service] pipeline_members %s: %d canvas(es) %s, %d variable(s), "
+        "%d function(s) in %.1f ms",
+        pipeline_id, len(canvases), sorted(canvases), len(variables), len(functions),
+        (time.perf_counter() - t0) * 1000,
+    )
+    return {"canvases": canvases, "variables": variables, "functions": functions}
 
 
 def build_pipeline_nodes(

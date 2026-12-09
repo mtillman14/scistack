@@ -627,11 +627,18 @@ def split_selection(selected, edges, manual_nodes: dict, owner_of) -> SelectionS
 
     **Glue** (user decision 2026-11-19) is a situation-specific adapter that
     makes code from different origins fit, which a reusable submodule should
-    not carry. A selected glue node moves only when everything feeding it AND
-    everything it feeds move: ``fn -> var -> glue -> fn`` moves it, while
-    ``PathInput -> glue -> fn`` leaves it beside the PathInput, feeding the
-    new input port. This is repeated until nothing changes, so a glue chain off
-    an outside source stays out whole.
+    not carry. A selected glue node stays out when it is on the selection's
+    edge: nothing that feeds it moves, or nothing it feeds moves.
+    ``PathInput -> glue -> fn`` leaves it beside the PathInput, feeding the new
+    input port. It moves when at least one feeder AND at least one consumer
+    move: ``fn -> var -> glue -> fn`` moves it, and so does
+    ``var -> glue <- Parameter`` then ``glue -> fn``, whose Parameter becomes an
+    input port. Keeping such a glue out would make a path leave the selection
+    and come back (:func:`find_reentry`), so the extract would always be
+    refused (scistack-debug.log 2026-12-08 19:09:12,
+    ``LoadedGAITRite -> glue_convert_gait_events_seconds_to_samples ->
+    splitTrials...``). This is repeated until nothing changes, so a glue chain
+    off an outside source stays out whole.
 
     *edges* are the edges drawn on the canvas; *owner_of(edge end)* is the
     selected node id an end names (bare or placed spelling), else ``None``.
@@ -662,11 +669,18 @@ def split_selection(selected, edges, manual_nodes: dict, owner_of) -> SelectionS
             if not is_glue(node, manual_nodes):
                 continue
             ins, outs = feeders.get(node, []), consumers.get(node, [])
-            if ins and outs and all(n in moved for n in ins + outs):
+            if any(n in moved for n in ins) and any(n in moved for n in outs):
                 continue
             moved.discard(node)
             glue_out.add(node)
             changed = True
+            logger.debug(
+                "[ports] split_selection: glue %s stays out (on the selection's "
+                "edge): feeders %s, consumers %s (None = not selected)",
+                node,
+                [(n, n in moved) for n in ins],
+                [(n, n in moved) for n in outs],
+            )
     return SelectionSplit(moved, sources, sinks, sorted(glue_out))
 
 

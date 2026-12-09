@@ -1495,8 +1495,11 @@ def list_hidden_pipelines(db) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _uses_reachable(db, start_id: str) -> set:
-    """Pipeline ids reachable from start_id through _pipeline_uses edges."""
+def pipelines_inside(db, start_id: str) -> set:
+    """Pipeline ids reachable from start_id through _pipeline_uses edges: every
+    submodule placed on it, at any depth (start_id itself not included). The
+    one owner of "what a pipeline contains": the placement cycle check and the
+    left panel's pipeline membership (scope_service.pipeline_members)."""
     reachable: set = set()
     frontier = [start_id]
     while frontier:
@@ -1536,7 +1539,7 @@ def add_pipeline_use(
     for pid in (parent_pipeline_id, child_pipeline_id):
         if pid not in known:
             raise ValueError(f"unknown pipeline_id '{pid}'")
-    if child_pipeline_id == parent_pipeline_id or parent_pipeline_id in _uses_reachable(
+    if child_pipeline_id == parent_pipeline_id or parent_pipeline_id in pipelines_inside(
         db, child_pipeline_id
     ):
         raise ValueError(

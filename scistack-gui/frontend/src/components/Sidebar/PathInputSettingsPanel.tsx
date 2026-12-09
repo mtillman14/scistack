@@ -508,6 +508,7 @@ export default function PathInputSettingsPanel({ id, label, template, root_folde
                     <label style={styles.numericLabel} title={box.title}>
                       <input
                         type="checkbox"
+                        data-testid={`key-numeric-${k}`}
                         checked={box.checked}
                         disabled={box.disabled}
                         onChange={e => setNumeric(k, e.target.checked)}

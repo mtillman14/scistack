@@ -32,12 +32,34 @@ inside on purpose (a library that loads its own data), move it in afterwards.
 
 **Glue stays outside unless it sits inside** (user decision 2026-11-19). A glue
 node is a situation-specific adapter that makes code from different origins fit,
-which a reusable submodule should not carry. A selected glue moves only when
-everything feeding it and everything it feeds move. This is repeated until nothing
-changes, so a glue chain off an outside source stays out whole.
+which a reusable submodule should not carry. A selected glue stays out only when
+it is on the selection's **edge**: nothing feeding it moves, or nothing it feeds
+moves. It moves when at least one feeder and at least one consumer move. This is
+repeated until nothing changes, so a glue chain off an outside source stays out whole.
 `PathInput -> glue -> fn` keeps the glue beside the PathInput, feeding the new
 input port. `fn -> var -> glue -> fn` moves it, because the first step always
-needs it to feed the second. An explicitly selected glue the rule keeps out stays
+needs it to feed the second. `var -> glue(df, fs) <- Parameter`, `glue -> fn`
+moves it too, and `fs` becomes an input port wired to the Parameter on the parent.
+
+Why "any", not "all" (2026-12-08): until then a glue moved only when *every*
+feeder moved. A Parameter feeding it is a source and always stays out, so such a
+glue stayed out while the nodes on both sides of it moved. That is exactly a path
+leaving and re-entering the selection, so `find_reentry` refused every extract
+containing it (scistack-debug.log 2026-12-08 19:09:12, `LoadedGAITRite ->
+glue_convert_gait_events_seconds_to_samples -> splitTrials...`). **Whenever a glue
+has a moved feeder and a moved consumer, keeping it out guarantees a refusal**, so
+the two rules cannot both hold; the glue rule yields. Tests:
+`test_a_glue_moves_only_between_two_moved_nodes` (the Parameter rows),
+`test_a_glue_fed_by_a_moved_var_and_an_outside_parameter_moves`.
+
+Order of decisions in `scope_service.extract_to_submodule`, for reading a
+refusal in the log: (1) `split_selection` sets sources, sinks and glue aside
+(INFO `kept outside as sources … / sinks … / glue …`, glue as `label (id)`,
+since two glue nodes can share a function; DEBUG `[ports] split_selection: glue
+… stays out` gives each kept glue's feeders and consumers); (2) `find_reentry`
+checks what is left (WARN `a path leaves and re-enters the selection`);
+(3) `plan_boundary` makes the ports. A refusal naming a glue in its path almost
+always means step (1) kept that glue out. An explicitly selected glue the rule keeps out stays
 out. It is listed as `glue` in the extract's `kept outside` INFO line
 (`SelectionSplit.glue`). Existing submodules keep their glue: move it out by
 hand.

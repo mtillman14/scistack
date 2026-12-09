@@ -137,6 +137,7 @@ _HISTORY = {
     "_invocation_path_output",  # PathOutput names, invocation identity (2026-12-03)
     "_pathinput_spec", "_invocation_input_name",  # append-only logs of the save path (WP A6, 2026-12-08)
     "_data_clear",  # the cleared markers travel with the history they govern (WP A7, 2026-12-08)
+    "_location_removal",  # removed-location markers travel with the _schema ids they name (2026-12-08)
     "_record_exclusion",  # the excluded flag, out of the write-once _record (A5, 2026-12-07)
 }
 _INTENT = {

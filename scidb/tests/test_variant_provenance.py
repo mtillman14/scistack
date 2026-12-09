@@ -515,7 +515,9 @@ class TestBatching:
 
     def test_call_id_helper_is_bounded(self, reproduced_record):
         """A fixed handful of reads whatever the input size: invocations,
-        input edges, glue sources, glue ids."""
+        glue ids, input edges, glue sources, PathOutput names (since
+        2026-12-08, when this reader moved onto the shared backward mapping,
+        ``call_site_cfg``, which needs the names for the call id)."""
         db = reproduced_record
         inv_ids = [
             r[0] for r in db._duck.fetchall("SELECT invocation_id FROM _invocation")
@@ -525,7 +527,7 @@ class TestBatching:
             db, lambda: invocation_call_ids_batch(db._duck, inv_ids)
         )
 
-        assert calls <= 4, f"{calls} queries for {len(inv_ids)} invocations"
+        assert calls <= 5, f"{calls} queries for {len(inv_ids)} invocations"
 
     def test_producers_helper_issues_one_query(self, reproduced_record):
         db = reproduced_record

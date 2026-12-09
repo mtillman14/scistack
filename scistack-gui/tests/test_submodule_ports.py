@@ -192,6 +192,7 @@ class TestSourcesAndSinks:
         "g2": {"type": "glueNode", "label": "g2"},
         "f2": {"type": "functionNode", "label": "f2"},
         "v2": {"type": "variableNode", "label": "V2"},
+        "prm": {"type": "parameterNode", "label": "fs"},
     }
 
     @pytest.mark.parametrize(
@@ -215,6 +216,21 @@ class TestSourcesAndSinks:
             ([("f1", "v1"), ("v1", "g1"), ("g1", "f2")], {"f1", "v1", "g1"}, ["g1"]),
             # Nothing feeds it.
             ([("g1", "f2"), ("f2", "v2")], {"g1", "f2", "v2"}, ["g1"]),
+            # scistack-debug.log 2026-12-08 19:09:12: var -> glue <- Parameter,
+            # glue -> fn. The Parameter stays out (a source); the glue sits
+            # between two moved nodes, so it moves and fs becomes an input port.
+            # Keeping it out made LoadedGAITRite -> glue -> splitTrials re-enter.
+            (
+                [("f1", "v1"), ("v1", "g1"), ("prm", "g1"), ("g1", "f2"), ("f2", "v2")],
+                {"f1", "v1", "g1", "prm", "f2", "v2"},
+                [],
+            ),
+            # The same with the Parameter left unselected.
+            (
+                [("f1", "v1"), ("v1", "g1"), ("prm", "g1"), ("g1", "f2"), ("f2", "v2")],
+                {"f1", "v1", "g1", "f2", "v2"},
+                [],
+            ),
         ],
     )
     def test_a_glue_moves_only_between_two_moved_nodes(self, edges, selected, glue_out):
@@ -325,6 +341,63 @@ class TestSourcesAndSinks:
 
         assert r.status_code == 200, r.text
         assert ps.manual_node_row(get_db(), glue_id)[1] == r.json()["pipeline_id"]
+        assert _connections() == before
+
+    def test_a_glue_fed_by_a_moved_var_and_an_outside_parameter_moves(
+        self, client, glue_project
+    ):
+        """scistack-debug.log 2026-12-08 19:09:12: glue_convert_gait_events_
+        seconds_to_samples(df, fs) took df from LoadedGAITRite (moves) and fs
+        from a Parameter (a source, stays out). The glue was kept out, so
+        LoadedGAITRite -> glue -> splitTrials left the selection and came back,
+        and the extract was refused. It moves now; fs becomes an input port."""
+        client.post("/api/glue", json={"name": "convert"})
+        r = client.put(
+            "/api/glue",
+            json={
+                "name": "glue_convert",
+                "source": "def glue_convert(df, fs):\n    return df * fs\n",
+            },
+        )
+        assert r.status_code == 200, r.text
+        glue_id = "var__glue_convert__ef56ab12"
+        for node_id, kind, label in [
+            ("pathInput__src", "pathInputNode", "src"),
+            ("param__fs", "parameterNode", "fs"),
+            ("mf_a", "functionNode", "fa"),
+            ("mv_a", "variableNode", "VarA"),
+            (glue_id, "glueNode", "glue_convert"),
+            ("mf_b", "functionNode", "fb"),
+            ("mv_b", "variableNode", "VarB"),
+        ]:
+            _place(client, node_id, kind, label)
+        for edge_id, source, target, handle in [
+            ("c0", "pathInput__src", "mf_a", "in__path"),
+            ("c1", "mf_a", "mv_a", None),
+            ("c2", "mv_a", glue_id, "in__df"),
+            ("c3", "param__fs", glue_id, "in__fs"),
+            ("c4", glue_id, "mf_b", "in__x"),
+            ("c5", "mf_b", "mv_b", None),
+        ]:
+            body = {"source": source, "target": target}
+            if handle:
+                body["target_handle"] = handle
+            assert client.put(f"/api/edges/{edge_id}", json=body).status_code == 200
+        before = _connections()
+
+        r = client.post(
+            "/api/pipelines/main/extract",
+            json={
+                "node_ids": ["param__fs", "mf_a", "mv_a", glue_id, "mf_b", "mv_b"],
+                "name": "inner",
+            },
+        )
+
+        assert r.status_code == 200, r.text
+        inner = r.json()["pipeline_id"]
+        assert ps.manual_node_row(get_db(), glue_id)[1] == inner
+        # The Parameter stays on main, feeding the glue through an input port.
+        assert ps.manual_node_row(get_db(), "param__fs")[1] != inner
         assert _connections() == before
 
 

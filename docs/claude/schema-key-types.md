@@ -138,6 +138,20 @@ stored identity to protect, and scifor never sees schema policy.
 
 ## Notes / edges
 
+- **An undeclared key whose grid holds two spellings of one number is
+  refused (2026-12-08).** `foreach_prepare._refuse_ambiguous_spellings` raises
+  `SchemaKeyTypeError` before anything runs. Example: `trial=[]` resolved from
+  a database holding both "001" and "1". The reason is that the row matcher
+  (`scifor.keys.numeric_mask`) compares by number whenever the input's key
+  column is numeric, so both spellings select the same rows. Lineage
+  (`RunBindings`) only knows records by their stored spelling, so the "001"
+  combos were computed on trial 1's rows and saved with no input edges. That
+  made a second call site, which the GUI drew as a second node (filterXSENS,
+  `scistack-debug.log` 17:14). Same contract as the PathInput bridge: declare
+  the key numeric (the spellings merge) or string (they stay apart). The
+  save-side tripwire for any cause of the same symptom is
+  `foreach_save._warn_partially_unbound`. Test:
+  `scidb/tests/test_grid_spelling_clash.py`.
 - Canonicalization can collapse discovered combos that differed only in
   spelling (both `6MWT-1.mat` and `6MWT-001.mat` on disk) — deduped in Step 5.
   If such a tie needs *resolving* per combo, the fallback's ambiguity

@@ -1429,6 +1429,12 @@
           "default": "",
           "type": "string"
         },
+        "location": {
+          "additionalProperties": true,
+          "default": {},
+          "tsType": "object",
+          "type": "object"
+        },
         "record_ids": {
           "default": [],
           "items": {
@@ -1444,12 +1450,10 @@
           "type": "array"
         },
         "variable": {
+          "default": "",
           "type": "string"
         }
       },
-      "required": [
-        "variable"
-      ],
       "title": "DeletePlanRequest",
       "type": "object"
     },
@@ -1461,6 +1465,12 @@
         },
         "fingerprint": {
           "type": "string"
+        },
+        "location": {
+          "additionalProperties": true,
+          "default": {},
+          "tsType": "object",
+          "type": "object"
         },
         "reason": {
           "type": "string"
@@ -1480,11 +1490,11 @@
           "type": "array"
         },
         "variable": {
+          "default": "",
           "type": "string"
         }
       },
       "required": [
-        "variable",
         "reason",
         "fingerprint"
       ],

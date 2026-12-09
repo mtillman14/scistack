@@ -31,7 +31,10 @@ import {
   columnHeader,
   dataKindText,
   dataKindTitle,
+  defaultStates,
+  deletePlanText,
   filterRows,
+  isDefaultFilter,
   footerTitle,
   inheritedFrom,
   legendEntries,
@@ -39,6 +42,7 @@ import {
   type CellState,
   type Column,
   type DataViewReply,
+  type DeletePlanReply,
   type Row,
   type Step,
 } from './dataView'
@@ -64,6 +68,28 @@ function stepsText(steps: Step[]): string {
   return steps.map(([k, v]) => `${k}=${v}`).join(', ') || '(whole dataset)'
 }
 
+/** The one flow of the popup's deletes: scidb's dry run, the confirm text
+ *  (`deletePlanText`), a reason, then the delete with the plan's fingerprint
+ *  (refused if the database changed). `request` is the `delete_variant_plan`
+ *  body. True when something was deleted. */
+async function planAndDelete(what: string, request: Record<string, unknown>, suggestion: string): Promise<boolean> {
+  try {
+    const plan = await callBackend('delete_variant_plan', request) as DeletePlanReply
+    console.info(`[DataView] delete plan ${what}: ${plan.total_records} record(s)`, plan.by_variable,
+      `removed locations ${plan.removed_location_count ?? 0}`)
+    if (!plan.total_records) { await showMessage(`Nothing to delete for ${what}.`); return false }
+    if (!await askConfirm(deletePlanText(what, plan), 'Delete')) return false
+    const reason = await askText('Why is this data being deleted?', suggestion)
+    if (!reason) return false
+    await callBackend('delete_variant', { ...request, reason, fingerprint: plan.fingerprint })
+    console.info(`[DataView] deleted ${what} reason=${reason}`)
+    return true
+  } catch (err) {
+    await showMessage((err as Error).message)
+    return false
+  }
+}
+
 interface Selected {
   column: Column
   row: Row
@@ -81,7 +107,10 @@ interface CellRecord {
 export default function DataViewPopup({ request, onClose }: { request: DataViewRequest; onClose: () => void }) {
   const [reply, setReply] = useState<DataViewReply | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [states, setStates] = useState<string[]>(request.states ?? [])
+  // The ticked states. null = the opening filter (every state but
+  // excluded, dataView.defaultStates), worked out once the legend is known.
+  // A chip's request names its own; [] (no reason) means the opening one.
+  const [states, setStates] = useState<string[] | null>(request.states?.length ? request.states : null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Selected | null>(null)
   const [cleanupOpen, setCleanupOpen] = useState(Boolean(request.cleanup))
@@ -141,15 +170,34 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     reply.schema_keys,
     i => reply.orders?.[reply.location_orders?.[i] ?? 0],
   ) : []), [reply])
-  const shown = useMemo(() => filterRows(rows, columns, states), [rows, columns, states])
-  // A filter opens every row it kept, so the bad locations are in view.
-  useEffect(() => { if (states.length) setExpanded(new Set(allRowIds(shown))) }, [states, shown])
+  const allStates = useMemo(() => (reply ? legendEntries(reply).map(e => e.state) : []), [reply])
+  const ticked = useMemo(() => states ?? defaultStates(allStates), [states, allStates])
+  const shown = useMemo(() => filterRows(rows, columns, ticked), [rows, columns, ticked])
+  const changedFilter = ticked.length > 0 && !isDefaultFilter(ticked, allStates)
+  // A filter the user (or a chip) chose opens every row it kept, so the bad
+  // locations are in view. The opening filter leaves rows as they are.
+  useEffect(() => { if (changedFilter) setExpanded(new Set(allRowIds(shown))) }, [changedFilter, shown])
+  useEffect(() => {
+    if (reply) console.info(`[DataView] filter: ${ticked.join(', ') || '(none: every row)'}${states === null ? ' (opening default)' : ''}; ${allRowIds(shown).length} of ${allRowIds(rows).length} row(s) shown`)
+  }, [reply, ticked, states, shown, rows])
 
   const toggleFilter = (f: CellState[]) => {
     setStates(prev => {
-      const on = f.every(s => prev.includes(s))
-      return on ? prev.filter(s => !(f as string[]).includes(s)) : [...new Set([...prev, ...f])]
+      const cur = prev ?? defaultStates(allStates)
+      const on = f.every(s => cur.includes(s))
+      return on ? cur.filter(s => !(f as string[]).includes(s)) : [...new Set([...cur, ...f])]
     })
+  }
+
+  // The shown variant of the one focused variable, whole: every location.
+  const deleteVariant = async () => {
+    const v = reply?.variant
+    const name = variables?.[0]
+    if (!v?.selected_card_id || !name) return
+    const label = v.choices.find(c => c.card_id === v.selected_card_id)?.label ?? 'variant'
+    const done = await planAndDelete(`${name} ${label} (every location)`,
+      { variable: name, card_id: v.selected_card_id }, 'erroneous run')
+    if (done) { setSelected(null); setVariant(undefined); load() }
   }
 
   const renderRow = (row: Row): JSX.Element[] => {
@@ -183,6 +231,8 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 : `${col.variable}: not at this level`}
               onClick={() => setSelected({ column: col, row, cell })}
               data-inherited={from ? 'true' : undefined}
+              data-variable={col.variable}
+              data-state={cell?.state ?? 'none'}
             >
               {cell
                 ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}) }}>{cell.glyph}</span>
@@ -217,9 +267,9 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
               <button
                 key={e.state}
                 type="button"
-                style={{ ...styles.filter, ...(states.includes(e.state) ? styles.filterOn : {}) }}
+                style={{ ...styles.filter, ...(ticked.includes(e.state) ? styles.filterOn : {}) }}
                 onClick={() => toggleFilter([e.state])}
-                title={`${e.meaning} Click to show only these.`}
+                title={`${e.meaning} Click to show or hide these.`}
               ><span style={{ color: STATE_COLOR[e.state] }}>{e.glyph}</span> {e.label}</button>
             ))}
           </div>
@@ -258,6 +308,14 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                     <option key={c.card_id} value={c.card_id}>{c.label} — {c.records} record(s)</option>
                   ))}
                 </select>
+                {reply.variant.selected_card_id && (
+                  <button
+                    type="button"
+                    style={{ ...styles.action, ...styles.danger }}
+                    title="Delete this variant's data at every location, and everything computed from it"
+                    onClick={deleteVariant}
+                  >Delete {reply.variant.choices.find(c => c.card_id === reply.variant!.selected_card_id)?.label ?? 'variant'}…</button>
+                )}
                 {reply.variant.run && (
                   <button
                     type="button"
@@ -367,24 +425,17 @@ function CellPane({ selected, onChanged, onClose }: {
 
   const deleteHere = async () => {
     if (ids.length === 0) return
-    try {
-      const plan = await callBackend('delete_variant_plan', { variable: column.variable, record_ids: ids }) as {
-        total_records: number; downstream_by_variable: Record<string, number>; fingerprint: string
-      }
-      const down = Object.entries(plan.downstream_by_variable ?? {}).map(([v, n]) => `${n} ${v}`).join(', ')
-      const ok = await askConfirm(
-        `Delete ${column.variable} at ${locText}: ${plan.total_records} record(s)` +
-        (down ? `, including downstream ${down}` : '') + '. Ctrl Z undoes it.', 'Delete')
-      if (!ok) return
-      const reason = await askText('Why is this data being deleted?', 'erroneous run')
-      if (!reason) return
-      await callBackend('delete_variant', {
-        variable: column.variable, record_ids: ids, reason, fingerprint: plan.fingerprint,
-      })
-      onChanged()
-    } catch (err) {
-      await showMessage((err as Error).message)
-    }
+    if (await planAndDelete(`${column.variable} at ${locText}`,
+      { variable: column.variable, record_ids: ids }, 'erroneous run')) onChanged()
+  }
+
+  // The ROW's location (its full path, not the column's projection), across
+  // every variable: e.g. subject=01 stored beside subject=1 because the key
+  // was not numeric. scidb also stops counting it as a location.
+  const rowText = stepsText(row.path)
+  const deleteEverywhere = async () => {
+    if (await planAndDelete(`${rowText} from every variable`,
+      { location: Object.fromEntries(row.path) }, 'wrong schema key value')) { onClose(); onChanged() }
   }
 
   return (
@@ -433,6 +484,11 @@ function CellPane({ selected, onChanged, onClose }: {
         )}
         {ids.length > 0 && (
           <button type="button" style={{ ...styles.action, ...styles.danger }} onClick={deleteHere}>Delete this variant here…</button>
+        )}
+        {row.path.length > 0 && (
+          <button type="button" style={{ ...styles.action, ...styles.danger }} onClick={deleteEverywhere}
+            title={`Delete every variable's data at ${rowText} (and below), and what was computed from it; the row leaves the Data view. For a wrong key value, e.g. 01 beside 1 when a key was not ticked numeric.`}
+          >Delete {rowText} everywhere…</button>
         )}
       </div>
       {previewOpen && (

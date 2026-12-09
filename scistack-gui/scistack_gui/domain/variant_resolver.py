@@ -285,6 +285,7 @@ def compute_call_id(
     """
     from scidb.run.foreach_config import CallSite, RunOptions
 
+    from scistack_gui.domain.glue_extras import call_site_extras
     from scistack_gui.domain.edge_resolver import (
         BINDING_MERGE,
         BINDING_PATHINPUT,
@@ -357,6 +358,9 @@ def compute_call_id(
             across_variants=tuple(across_variants),
         ),
         glue={p: list(names) for p, names in (target.get("glue_chains") or {}).items()},
+        # By value, as scidb's ForEachConfig emits __glue_extras: a Parameter
+        # bound to a glue extra contributes its single value here.
+        glue_extras=call_site_extras(target.get("glue_extras")),
         path_outputs=path_outputs,
     ).call_id
 

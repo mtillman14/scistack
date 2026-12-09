@@ -596,6 +596,21 @@ class TestAcrossVariantsIsAFact:
             for cfg in pq.function_variant_configs(db._duck, "pooled")
         }
         assert forward in via_configs
+        # The THIRD backward reconstruction (trace trees, scidb.inspect):
+        # it built its own config and, until 2026-12-08, never read
+        # across_variants.
+        inv_ids = [
+            r[0]
+            for r in db._duck.fetchall(
+                "SELECT invocation_id FROM _invocation WHERE function_name = ?",
+                ["pooled"],
+            )
+        ]
+        via_trace = set(pq.invocation_call_ids_batch(db._duck, inv_ids).values())
+        assert via_trace == {forward}, (
+            f"invocation_call_ids_batch gave {sorted(map(str, via_trace))}, "
+            f"forward is {forward}"
+        )
         # ...and differs from the split call site's id: two different call sites.
         assert forward != ForEachConfig(pooled, {"value": Scaled}).to_call_id()
 

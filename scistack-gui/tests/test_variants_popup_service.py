@@ -161,8 +161,29 @@ class TestDeleteOneLocation:
         assert len(after["locations"]) == len(card["locations"]) - 1
 
     def test_neither_a_card_nor_records_is_refused(self, two_cards):
-        with pytest.raises(ValueError, match="card_id or record_ids"):
+        with pytest.raises(ValueError, match="card_id, record_ids or a location"):
             svc.delete_variant_plan(two_cards, "FilteredSignal", "")
+
+
+class TestDeleteLocationEverywhere:
+    """The Data popup's "Delete <location> everywhere…" (2026-12-08): a
+    row's path, every variable there, and the location stops counting."""
+
+    def test_plan_then_delete_a_subject_everywhere(self, two_cards):
+        plan = svc.delete_variant_plan(two_cards, "", "", location={"subject": "1"})
+        # 2 sessions x (RawSignal + 2 FilteredSignal variants).
+        assert plan["by_variable"] == {"FilteredSignal": 4, "RawSignal": 2}
+        assert plan["removed_location_count"] >= 2
+        assert "removed_schema_ids" not in plan
+        svc.delete_variant(
+            two_cards, "", "", "wrong subject spelling", plan["fingerprint"],
+            location={"subject": "1"},
+        )
+        assert [str(v) for v in two_cards.distinct_schema_values("subject")] == ["2"]
+
+    def test_the_whole_dataset_is_refused(self, two_cards):
+        with pytest.raises(ValueError, match="whole dataset"):
+            svc.delete_variant_plan(two_cards, "", "", location={"subject": "(all)"})
 
 
 class TestDelete:

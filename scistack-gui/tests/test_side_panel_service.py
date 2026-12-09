@@ -70,3 +70,38 @@ def test_list_data_tables_has_every_variable(client):
     assert tables["FilteredSignal"]["record_count"] == 4
     assert tables["FilteredSignal"]["last_saved"]
     assert tables["FilteredSignal"]["variant_count"] >= 1
+
+
+def test_root_graph_members_include_submodule_contents(client):
+    """The left panel's "this pipeline only" and its Data colours read the
+    root graph's ``pipeline_members`` (scope_service.pipeline_members):
+    the root canvas plus every submodule placed on it, at any depth. A
+    variable inside a placed submodule is a member, with its outdated count;
+    one on a pipeline nobody placed is not. Regression: a submodule's
+    variables showed "not in pipeline" in the Data tab."""
+    loading = client.post("/api/pipelines", json={"name": "loading"}).json()["pipeline_id"]
+    inner = client.post("/api/pipelines", json={"name": "inner"}).json()["pipeline_id"]
+    other = client.post("/api/pipelines", json={"name": "other"}).json()["pipeline_id"]
+    assert client.post("/api/pipelines/main/uses", json={"child_pipeline_id": loading}).status_code == 200
+    # Nested: main -> loading -> inner.
+    assert client.post(f"/api/pipelines/{loading}/uses", json={"child_pipeline_id": inner}).status_code == 200
+    # A position in a scope is the membership record of a history node.
+    client.put("/api/layout/var__FilteredSignal", json={"x": 0, "y": 0, "pipeline_id": inner})
+    fn_id = next(
+        n["id"] for n in client.get("/api/pipeline").json()["nodes"]
+        if n["type"] == "functionNode" and n["data"].get("label") == "bandpass_filter"
+    )
+    client.put(f"/api/layout/{fn_id}", json={"x": 0, "y": 0, "pipeline_id": loading})
+    client.put("/api/layout/var__RawSignal", json={"x": 0, "y": 0, "pipeline_id": other})
+
+    root = client.get("/api/pipeline").json()
+    root_labels = {n["data"].get("label") for n in root["nodes"]}
+    assert "FilteredSignal" not in root_labels, "drawn on the nested canvas, not root"
+    members = root["pipeline_members"]
+    assert members["variables"] == {"FilteredSignal": 0}
+    assert members["functions"] == ["bandpass_filter"]
+
+    # The unplaced pipeline's own graph names only what it holds.
+    assert client.get("/api/pipeline", params={"pipeline_id": other}).json()[
+        "pipeline_members"
+    ]["variables"] == {"RawSignal": 0}

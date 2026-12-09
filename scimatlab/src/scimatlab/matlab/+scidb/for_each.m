@@ -1765,12 +1765,29 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                         ['glue.%s element %d is a struct but has no name/' ...
                          'source_file fields.'], param, ci);
                 end
-                chain_list.append(py.dict(pyargs( ...
+                py_entry = py.dict(pyargs( ...
                     'name', h.name, ...
                     'language', 'python', ...
                     'source_text', '', ...
                     'source_file', h.source_file, ...
-                    'per_schema_key', false)));
+                    'per_schema_key', false));
+                % Extra inputs (constants) for a Python glue: the piped
+                % argument and argument -> value, built by the GUI
+                % (matlab_command_format._format_glue_struct). Python's
+                % GlueSpec unwraps and hashes them (scidb.run.glue).
+                if isfield(h, 'extra_inputs') && isstruct(h.extra_inputs)
+                    py_extras = py.dict();
+                    extra_names = fieldnames(h.extra_inputs);
+                    for ei = 1:numel(extra_names)
+                        py_extras{extra_names{ei}} = scidb.internal.to_python( ...
+                            h.extra_inputs.(extra_names{ei}));
+                    end
+                    py_entry{'extra_inputs'} = py_extras;
+                    if isfield(h, 'pipe_param') && strlength(string(h.pipe_param)) > 0
+                        py_entry{'pipe_param'} = char(h.pipe_param);
+                    end
+                end
+                chain_list.append(py_entry);
                 labels{end+1} = sprintf('%s (python)', h.name); %#ok<AGROW>
                 continue;
             end

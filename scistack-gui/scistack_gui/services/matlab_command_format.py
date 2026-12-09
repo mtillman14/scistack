@@ -1860,11 +1860,25 @@ def _format_glue_struct(glue: dict[str, list[dict]] | None) -> str:
         elements = []
         for spec in chain:
             if (spec.get("language") or "matlab") == "python":
+                # Extra inputs (constants) ride on the element:
+                # 'pipe_param' names the piped argument and 'extra_inputs' is
+                # a struct of argument -> value, forwarded to Python by
+                # +scidb/for_each.m:build_glue_chains.
+                # _format_matlab_struct_literal owns the cell-in-struct trap.
+                extra = ""
+                if spec.get("extra_inputs") is not None:
+                    extra = ", 'pipe_param', {}, 'extra_inputs', {}".format(
+                        _format_matlab_value(spec.get("pipe_param") or ""),
+                        _format_matlab_struct_literal(
+                            dict(sorted(spec["extra_inputs"].items()))
+                        ),
+                    )
                 elements.append(
                     "struct('name', {}, 'language', 'python', "
-                    "'source_file', {})".format(
+                    "'source_file', {}{})".format(
                         _format_matlab_value(spec.get("name", "")),
                         _format_matlab_value(spec.get("source_file") or ""),
+                        extra,
                     )
                 )
             else:

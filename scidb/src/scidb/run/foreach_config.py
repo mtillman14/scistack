@@ -30,6 +30,7 @@ from scidb.provenance.graph import level_term
 from scidb.provenance.graph import normalize_as_table
 from scidb.provenance.graph import path_input_key_of
 from scidb.run.glue import chain_hashes
+from scidb.run.glue import chain_extras
 from scidb.run.glue import chain_names
 from scifor import ColName
 from scifor import PathInput
@@ -181,6 +182,10 @@ _CALL_ID_INCLUDED_KEYS = (
     "__as_table",
     "__across_variants",
     "__glue",
+    # Glue extra inputs (constants) by value, {param: {glue: {arg: value}}}:
+    # like __constants, a changed value is a different call site. Present only
+    # when some glue has extras, so every other call id is unchanged.
+    "__glue_extras",
     # A named PathOutput's NAME (scidb.model.figure_identity): which figure
     # this is. Present only when the call has a PathOutput.
     "__path_outputs",
@@ -302,6 +307,11 @@ class CallSite:
     constants: Mapping[str, Any] = field(default_factory=dict)
     options: RunOptions = field(default_factory=lambda: RunOptions())
     glue: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    #: ``{param: {glue name: {glue parameter: value}}}`` — the constant extra
+    #: inputs of the glue on each param (``glue.chain_extras``).
+    glue_extras: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(
+        default_factory=dict
+    )
     #: ``{param: PathOutput name}`` (figure_identity.path_output_names).
     path_outputs: Mapping[str, str] = field(default_factory=dict)
 
@@ -330,6 +340,13 @@ class CallSite:
             keys["__across_variants"] = pooled
         if self.glue:
             keys["__glue"] = {p: list(self.glue[p]) for p in sorted(self.glue)}
+        extras = {
+            p: {g: dict(self.glue_extras[p][g]) for g in sorted(self.glue_extras[p])}
+            for p in sorted(self.glue_extras)
+            if self.glue_extras[p]
+        }
+        if extras:
+            keys["__glue_extras"] = extras
         named = path_outputs_term(self.path_outputs)
         if named:
             keys[PATH_OUTPUTS_KEY] = named
@@ -399,6 +416,7 @@ class ForEachConfig:
             constants=self._get_direct_constants(),
             options=self.options,
             glue={p: chain_names(c) for p, c in self.glue.items()},
+            glue_extras={p: chain_extras(c) for p, c in self.glue.items()},
             path_outputs=path_output_names(self.inputs),
         )
 

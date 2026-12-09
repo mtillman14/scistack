@@ -55,6 +55,13 @@ Target kinds (a list of dicts, combined as a union):
   ``declared_name``, else its argument name). This is the canvas Parameter
   node's identity, so "remove 10 from this Parameter" needs no canvas wiring.
 
+* ``{"location": {key: stored text}}``: every record at that location, of
+  every variable, deeper rows included (the Data popup's "Delete <location>
+  everywhere…", 2026-12-08; :func:`location_schema_ids`). The delete also
+  marks the location's ``_schema`` rows removed, so it stops counting as a
+  location (``deleted_records.live_locations_sql``) until data is saved
+  there again or the delete is undone.
+
 Any target may carry ``"locations"``: a location selection (``include`` /
 ``exclude_levels``, ``scifor.locations.LocationFilter``) restricting its own
 records before the downstream closure (GitHub #28's per-location delete).
@@ -90,7 +97,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
-from scidb.store.deleted_records import cleared_since, data_tables, has_data_sql, with_data
+from scidb.store.deleted_records import (
+    cleared_since,
+    data_tables,
+    has_data_sql,
+    with_data,
+    write_location_removal,
+)
 from scidb.store.tables import VARIANT_TOMBSTONE
 
 if TYPE_CHECKING:
@@ -121,6 +134,10 @@ class DeletePlan:
     #: refuses when its own plan's fingerprint differs.
     fingerprint: str
     warnings: list[str] = field(default_factory=list)
+    #: ``_schema`` rows the ``location`` targets name; the delete marks them
+    #: removed (``deleted_records.write_location_removal``), so they stop
+    #: counting as locations.
+    removed_schema_ids: list[int] = field(default_factory=list)
 
     @property
     def total_records(self) -> int:
@@ -298,6 +315,52 @@ def _outputs_of(duck, invs) -> set:
     }
 
 
+def location_schema_ids(db: "DatabaseManager", location: dict) -> list[int]:
+    """THE ``_schema`` rows a ``{"location": …}`` target means: every row
+    whose stored text equals each given key's value, deeper rows included
+    (``{"subject": "01"}`` is every session and trial of subject ``01``).
+
+    Values match the stored VARCHAR exactly, with no numeric
+    canonicalisation: the point of a location delete is often to remove a
+    wrong spelling (``"01"`` beside ``"1"``). The Data view's words are
+    accepted as it shows them: ``—`` (not recorded) matches NULL and
+    ``(all)`` matches any value. A location naming no key (the whole
+    dataset) is refused: that is a clear (``scidb clear``)."""
+    from scidb.provenance.inventory import ALL_LEVELS
+    from scidb.store.unrecorded import UNRECORDED_TEXT
+
+    keys = list(db.dataset_schema_keys)
+    unknown = sorted(k for k in location if k not in keys)
+    if unknown:
+        raise ValueError(f"delete: {unknown} are not schema keys {keys}")
+    clauses: list[str] = []
+    params: list = []
+    for key in keys:
+        if key not in location:
+            continue
+        value = location[key]
+        if value is not None and str(value) == ALL_LEVELS:
+            continue
+        if value is None or str(value) == UNRECORDED_TEXT:
+            clauses.append(f'"{key}" IS NULL')
+        else:
+            clauses.append(f'"{key}" = ?')
+            params.append(str(value))
+    if not clauses:
+        raise ValueError(
+            "delete: this location names no key value, so it is the whole "
+            "dataset; refusing (use a clear for that)"
+        )
+    sids = [
+        int(sid)
+        for (sid,) in db._duck.fetchall(
+            f"SELECT schema_id FROM _schema WHERE {' AND '.join(clauses)}", params
+        )
+    ]
+    Log.debug(f"location_schema_ids: {location} -> {len(sids)} schema row(s)")
+    return sorted(sids)
+
+
 def _seed_records(db, targets: list[dict]) -> tuple[set, list[str]]:
     """Resolve the targets to record ids. Returns ``(rids, warnings)``."""
     from scidb.provenance import query as pq
@@ -393,6 +456,25 @@ def _seed_records(db, targets: list[dict]) -> tuple[set, list[str]]:
                 warnings.append(f"PathInput {name}: nothing was computed from it")
                 continue
             seeds.update(fed)
+        elif "location" in target:
+            # A location, across every variable (the Data popup's "Delete
+            # <location> everywhere…"). Internal records there (constants,
+            # specs) have no data and drop out in `delete_plan`.
+            sids = location_schema_ids(db, target["location"] or {})
+            rids = [
+                rid
+                for (rid,) in pq._chunked_in(
+                    duck, "SELECT record_id FROM _record WHERE schema_id IN ({ph})", sids
+                )
+            ] if sids else []
+            Log.info(
+                f"delete_plan: location {target['location']} -> {len(sids)} "
+                f"schema row(s), {len(rids)} record(s)"
+            )
+            if not rids:
+                warnings.append(f"location {target['location']}: no records there")
+                continue
+            seeds.update(rids)
         elif "variable" in target:
             # A whole variable: every record of the type, records hidden with
             # `exclude_variant` included (they are on no card).
@@ -650,6 +732,9 @@ def delete_plan(db: "DatabaseManager", targets: list[dict]) -> DeletePlan:
         pins_to_release=pins_to_release,
         fingerprint=fingerprint,
         warnings=warnings,
+        removed_schema_ids=sorted(
+            {sid for t in targets if "location" in t for sid in location_schema_ids(db, t["location"] or {})}
+        ),
     )
     Log.info(
         f"delete_plan: {len(rids)} record(s) ({len(seeds)} named, "
@@ -784,6 +869,10 @@ def _execute(
                 )
             else:
                 tomb = next(t for t in tombstones(db) if t.tombstone_id == redo_of)
+            # A redo keeps the first delete's markers (append-only), so it
+            # writes none.
+            if redo_of is None and plan.removed_schema_ids:
+                write_location_removal(duck, tomb.tombstone_id, plan.removed_schema_ids)
             released: list[str] = []
             released_pins: list[dict] = []
             for variable in plan.pins_to_release:

@@ -453,6 +453,79 @@ single_column | multi_column | dataframe` plus column types). Deliberately not
 scaffolded into the file as a comment: a comment goes stale on rewire, the panel
 re-reads on every open.
 
+### 4b. Extra inputs (since 2026-12-08; scidb only so far)
+
+A glue may take more than one parameter. One is the **piped** input (the
+table, constant or path flowing to the consumer; `pipe_param`, default the
+first parameter). The others are **extra inputs**, `GlueSpec.extra_inputs`,
+passed by keyword:
+
+```python
+GlueSpec(name="glue_shift", fn=glue_shift, extra_inputs={"offset": Parameter(10)})
+```
+
+- **Extras are constants only:** a literal or a single-valued Parameter,
+  unwrapped by `parameter.single_value`. `GlueExtraInputError` refuses, on
+  construction, a multi-valued Parameter (a glue extra does not fan the run
+  out), a variable class and a PathInput.
+- **Identity:** `GlueSpec.hash` is the body hash, plus `extras_hash`
+  (`canonical_hash` of the extras) when there are any. Everything glue
+  identity reads goes through `hash`: `chain_hash` (the virtual record id of
+  every kind of head, and the glue invocation's `function_hash`) and the
+  `__glue_hashes` version key. So a changed extra recomputes, on every head.
+  A glue with **no** extras keeps exactly its body hash, so existing results
+  did not go stale when this shipped.
+- **Bindings are checked before the run:** `check_glue_bindings`, called in
+  prepare, raises `GlueUnboundParameterError` when a required parameter of a
+  Python glue body has no input, or an extra names no parameter. This used to
+  be a `TypeError` from inside the loop. It is deliberately not in
+  `normalize_glue`, because node-state prediction calls that too.
+- **MATLAB glue with extras is refused** (`check_glue_executable`):
+  `+scidb/for_each.m` calls glue handles with one positional argument.
+- **Call site and history:** the extras are also a call-site key,
+  `__glue_extras = {param: {glue: {argument: value}}}`
+  (`glue.chain_extras`, emitted only when present). Like `__constants`, a
+  changed value is a different call site, so it shows up as a sibling variant.
+  `pipeline_variants` reports it as `glue_extras`. The glue hop records each
+  extra as an ordinary `__constant__` record on an `extra:<glue>:<argument>`
+  edge (`graph.glue_extra_param`, written by `save._add_glue_hop`). The
+  backward readers rebuild it from there through `query.call_site_cfg`. The
+  hop's **source** is read from the `input` edge only (`glue_source`,
+  `glue_source_batch`); before that filter, the lowest-rid tie-break could
+  have picked a constant extra as the thing being reshaped.
+- **One backward mapping:** `query.call_site_cfg` is the only place history
+  becomes call-site fields, for all three backward readers
+  (`pipeline_variants`, `function_variant_configs`,
+  `invocation_call_ids_batch`). Until 2026-12-08 each built its own, and the
+  trace-tree reader returned wrong call ids for `AcrossVariants` calls
+  (pinned in `test_identity_parity.py`).
+- **On the canvas (since 2026-12-08):** a glue node draws one `in__<arg>`
+  handle per parameter, piped first. `edge_resolver.resolve_glue_links`
+  chooses the piped edge **by parameter** (the glue's first, from
+  `domain/glue_extras.piped_param`), never by edge order, and resolves every
+  other edge on a parameter handle as an extra. An edge on a handle that is no
+  parameter of the glue is reported and ignored. `ResolvedEdges` stores the
+  links; `glue_chains` and `glue_extras` are views of them. Targets carry
+  `glue_extras` (`{param: {glue: {arg: binding}}}`).
+  `domain/glue_extras.py` is the GUI's one owner of the piped-parameter rule and
+  of binding → value. `build_run_glue` always states `pipe_param`, and
+  `variant_resolver.compute_call_id` hashes the same values scidb does.
+  `glueHandles.ts` draws extra handles hollow and shows "+N extra inputs".
+- **Export and MATLAB:** the Python export writes a glue with extras as
+  `GlueSpec(name=..., fn=..., pipe_param=..., extra_inputs={...})` (same hash
+  as the run). The MATLAB export refuses one by name (a handle takes one
+  argument). The MATLAB run command sends Python glue's extras as
+  `'pipe_param'` / `'extra_inputs'` struct fields, which
+  `+scidb/for_each.m:build_glue_chains` forwards and `scimatlab.bridge.wire`
+  puts on the `GlueSpec`. MATLAB glue with extras is refused when the command
+  is generated (`MatlabBindingError`).
+- **What may feed an extra** is scidb's rule. The GUI passes a variable class
+  or a PathInput through as the object it is, so `GlueExtraInputError` names
+  it.
+- **Variable extras are deferred.** See that plan's last section for the
+  traps: identity belongs in the graph, variants, filters, and the MATLAB
+  PathInput path.
+
 ---
 
 ## 5. A glue node is not a step

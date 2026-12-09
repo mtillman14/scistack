@@ -220,6 +220,7 @@ def build_save_plan(
     # row — a per-row warning would print once per record.
     selectors_recorded: dict = {}
     rows_without_bindings = 0
+    unbound_at: list[dict] = []
     # One invocation id per distinct edge set: a fan-out emits thousands of
     # rows sharing one invocation, and the id is a hash over every edge.
     inv_id_cache: dict = {}
@@ -236,11 +237,17 @@ def build_save_plan(
             selectors_recorded.update({e.param: e.selector for e in edges if e.selector})
         else:
             rows_without_bindings += 1
+            if len(unbound_at) < 3:
+                unbound_at.append(
+                    {k: row[k] for k in meta_cols if k in schema_keys_set and k in row}
+                )
         save_metadata = _row_save_metadata(
             row, edges, meta_cols, config_keys, direct_constants, schema_keys_set,
             fn_name, state.bindings, inv_id_cache,
         )
         _collect_row_items(plan, row, save_metadata, edges, meta_cols, state.generates_file)
+
+    _warn_partially_unbound(state, fn_name, rows_without_bindings, len(rows), unbound_at)
 
     for output_name, stats in plan.spread_outputs.items():
         Log.info(
@@ -269,6 +276,33 @@ def build_save_plan(
         f"{len(plan.batches)} batch group(s), {len(plan.generated)} generates_file item(s)"
     )
     return plan
+
+
+def _warn_partially_unbound(
+    state: "_ForEachState", fn_name: str, n_unbound: int, n_rows: int, examples: list
+) -> None:
+    """Some rows, not all, of a run with variable inputs bound no input record.
+
+    Those rows are saved as if the function had read nothing, so their
+    invocation has a different shape from the rest of the run: wrong lineage,
+    and a stray call site the GUI draws as a second node. Seen when the grid
+    held "001" and "1" for an undeclared numeric-looking key (filterXSENS,
+    2026-12-08): the row matcher fed the "001" combos the rows of trial 1, but
+    no record lives at "001". ``_log_input_provenance_sources`` covers the
+    all-rows case; this names the locations of the partial one.
+    """
+    if not n_unbound or n_unbound == n_rows:
+        return
+    var_params = variable_input_params(state.config_keys)
+    if not var_params:
+        return
+    Log.warn(
+        f"[batch_save] {fn_name!r}: {n_unbound} of {n_rows} saved row(s) bound "
+        f"NO record of variable input(s) {var_params}, e.g. at {examples}. "
+        f"They are saved as if nothing was read (no _invocation_input edges). "
+        f"Check that the grid's values are spelled like the input's saved "
+        f"locations (an undeclared schema key with '001' and '1'?)."
+    )
 
 
 def _log_pinned_outputs(db: Any, outputs: "list[Any]", fn_name: str) -> None:

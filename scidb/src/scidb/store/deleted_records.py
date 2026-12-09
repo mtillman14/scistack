@@ -45,12 +45,13 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from scidb.model.log import Log
-from scidb.store.tables import DATA_CLEAR, cleared_tables
+from scidb.store.tables import DATA_CLEAR, LOCATION_REMOVAL, cleared_tables
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
 
 CLEAR_TABLE = DATA_CLEAR.name
+LOCATION_REMOVAL_TABLE = LOCATION_REMOVAL.name
 
 
 def _internal_types_sql() -> str:
@@ -155,31 +156,83 @@ def last_clear(duck) -> ClearMarker | None:
 
 
 def live_locations_sql(duck, alias: str = "_schema") -> str | None:
-    """THE rule for "which locations exist" after a clear (plan D16).
+    """THE rule for "which locations exist" (plan D16; removed locations
+    2026-12-08).
 
-    A SQL predicate over a ``_schema`` row aliased *alias*: true when a record
-    with data sits at that location. ``None`` when the database was never
-    cleared: then every ``_schema`` row counts, exactly as before D16.
+    A SQL predicate over a ``_schema`` row aliased *alias*::
+
+        a record with data sits there
+        OR (the database was never cleared AND the location was not removed)
+
+    ``None`` when the database was never cleared and no location was ever
+    removed: then every ``_schema`` row counts, exactly as before D16.
 
     A clear deletes every save event (``_record_save``), and only a save (or
     restoring a delete made after the clear) writes one, so "a record with
     data at the location" is "something was saved there after the latest
-    clear". The ``_schema`` rows themselves stay (D1, D2): lineage still
-    points at them. Consumers: ``DatabaseManager.distinct_schema_values`` and
-    ``distinct_schema_combinations``, which ``for_each(key=[])``,
-    ``expectation`` and the GUI's level lists read.
+    clear". A location delete (``variant_delete`` target ``{"location": …}``)
+    marks the ``_schema`` rows it matched in ``_location_removal``
+    (:func:`write_location_removal`), so they stop counting even though
+    nothing was cleared; saving there again (or undoing the delete) brings
+    the location back. The ``_schema`` rows themselves stay (D1, D2): lineage
+    still points at them. Consumers: ``DatabaseManager.distinct_schema_values``
+    and ``distinct_schema_combinations``, which ``for_each(key=[])``,
+    ``expectation``, the Data view and the GUI's level lists read.
 
     Known edge: data saved after the clear and then removed by a variant
-    delete no longer marks its location (it is absent, D9).
+    delete no longer marks its location (it is absent, D9). Likewise data
+    saved at a removed location and later deleted again leaves it removed.
     """
     marker = last_clear(duck)
-    if marker is None:
+    removed = _any_location_removed(duck)
+    if marker is None and not removed:
         return None
-    return (
+    has_data = (
         "EXISTS (SELECT 1 FROM _record _loc_r JOIN _record_save _loc_s "
         "ON _loc_s.record_id = _loc_r.record_id "
         f"WHERE _loc_r.schema_id = {alias}.schema_id)"
     )
+    if marker is not None:
+        return has_data
+    return (
+        f"({has_data} OR {alias}.schema_id NOT IN "
+        f"(SELECT schema_id FROM {LOCATION_REMOVAL_TABLE}))"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Removed locations (Data popup "Delete <location> everywhere…", 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def _any_location_removed(duck) -> bool:
+    if not duck.table_exists(LOCATION_REMOVAL_TABLE):
+        return False
+    return duck.fetchone(f"SELECT 1 FROM {LOCATION_REMOVAL_TABLE} LIMIT 1") is not None
+
+
+def write_location_removal(duck, tombstone_id: str, schema_ids) -> int:
+    """Mark *schema_ids* as removed locations (the one writer of
+    ``_location_removal``). The caller (``variant_delete``) holds the
+    transaction of the delete that removed their data. Returns the rows
+    written."""
+    ids = sorted({int(s) for s in schema_ids if s is not None})
+    if not ids:
+        return 0
+    at = datetime.now().isoformat(timespec="seconds")
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        duck.execute(
+            f"INSERT INTO {LOCATION_REMOVAL_TABLE} (tombstone_id, schema_id, removed_at) VALUES "
+            + ", ".join(["(?, ?, ?)"] * len(chunk)),
+            [v for sid in chunk for v in (tombstone_id, sid, at)],
+        )
+    Log.info(
+        f"[deleted_records] location removal: tombstone={tombstone_id} "
+        f"{len(ids)} schema row(s) no longer count as locations "
+        f"(schema_ids {ids[:10]}{' …' if len(ids) > 10 else ''})"
+    )
+    return len(ids)
 
 
 def cleared_since(duck, local_iso: str) -> ClearMarker | None:

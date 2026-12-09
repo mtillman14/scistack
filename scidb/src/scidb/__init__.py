@@ -139,10 +139,12 @@ from scidb.run.foreach_config import ForEachConfig
 from scidb.run.glue import (
     GlueChainOrderError,
     GlueError,
+    GlueExtraInputError,
     GlueLanguageMismatchError,
     GlueRowsChangedError,
     GlueSchemaKeysAlteredError,
     GlueSpec,
+    GlueUnboundParameterError,
 )
 from scidb.model.lineage_save import save
 from scidb.model.log import Log
@@ -382,4 +384,6 @@ __all__ = [
     "GlueSchemaKeysAlteredError",
     "GlueLanguageMismatchError",
     "GlueChainOrderError",
+    "GlueExtraInputError",
+    "GlueUnboundParameterError",
 ]

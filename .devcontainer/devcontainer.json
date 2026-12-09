@@ -48,7 +48,12 @@
   "containerEnv": {
     "NODE_OPTIONS": "--max-old-space-size=4096",
     "CLAUDE_CONFIG_DIR": "/home/node/.claude",
-    "POWERLEVEL9K_DISABLE_GITSTATUS": "true"
+    "POWERLEVEL9K_DISABLE_GITSTATUS": "true",
+    // Single owner for pytest tmp_path cleanup in the dev container (applies to
+    // every package's test run). Keep tmp dirs only for failed tests, and only
+    // from the most recent run: full runs otherwise leave 5-15 GB in
+    // /tmp/pytest-of-node. CI runners are ephemeral, so CI does not need this.
+    "PYTEST_ADDOPTS": "-o tmp_path_retention_policy=failed -o tmp_path_retention_count=1"
   },
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=delegated",
   "workspaceFolder": "/workspace",

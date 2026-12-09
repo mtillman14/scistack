@@ -211,3 +211,120 @@ class TestIdentityIsStillPythons:
     def test_glue_type_is_the_shared_sentinel(self):
         # The MATLAB path must not invent its own record type.
         assert GLUE_TYPE == "__glue__"
+
+
+# ---------------------------------------------------------------------------
+# Extra inputs (constants) on Python glue in a MATLAB run, 2026-12-08
+# ---------------------------------------------------------------------------
+PY_GLUE_SRC = (
+    "def glue_shift(emg, offset):\n"
+    "    out = emg.copy()\n"
+    "    out[out.columns[-1]] = out[out.columns[-1]] + offset\n"
+    "    return out\n"
+)
+
+
+def _py_chain(path, extras, pipe_param="emg"):
+    entry = {
+        "name": "glue_shift",
+        "language": "python",
+        "source_text": "",
+        "source_file": str(path),
+        "per_schema_key": False,
+    }
+    if extras is not None:
+        entry["extra_inputs"] = extras
+        entry["pipe_param"] = pipe_param
+    return {"emg": [entry]}
+
+
+class TestPythonGlueExtrasCrossTheBridge:
+    """+scidb/for_each.m forwards a Python glue's 'pipe_param' and
+    'extra_inputs' (built by the GUI's _format_glue_struct); the bridge must
+    put them on the GlueSpec, or the glue fails as unbound in prepare."""
+
+    def test_the_spec_carries_the_extras_and_the_piped_argument(self, tmp_path):
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        (spec,) = _reconstruct_glue_chains(_py_chain(path, {"offset": 10.0}))["emg"]
+        assert spec.language == "python"
+        assert spec.pipe_param == "emg"
+        assert spec.extra_inputs == {"offset": 10.0}
+
+    def test_the_extras_are_part_of_the_hash(self, tmp_path):
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        a = _reconstruct_glue_chains(_py_chain(path, {"offset": 10.0}))["emg"][0]
+        b = _reconstruct_glue_chains(_py_chain(path, {"offset": 20.0}))["emg"][0]
+        assert a.body_hash == b.body_hash
+        assert a.hash != b.hash
+
+    def test_no_extras_is_the_old_spec(self, tmp_path):
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        (spec,) = _reconstruct_glue_chains(_py_chain(path, None))["emg"]
+        assert spec.extra_inputs == {}
+        assert spec.pipe_param is None
+        assert spec.hash == spec.body_hash
+
+    def test_prepare_applies_the_glue_with_its_extra(self, db, tmp_path):
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        _seed(db, "RawEmg_G9")
+        register_matlab_variable("Filtered_G9")
+
+        prep = for_each_prepare(
+            "analyze",
+            "hash1",
+            {"emg": _var_spec("RawEmg_G9")},
+            ["Filtered_G9"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue=_py_chain(path, {"offset": 10.0}),
+        )
+        assert prep["full_combos"], "prepare produced no combos"
+
+    def test_prepare_refuses_a_python_glue_whose_extra_never_arrived(
+        self, db, tmp_path
+    ):
+        """The guard for a MATLAB struct that lost its extras: refused before
+        the run, naming the argument, not a TypeError inside the loop."""
+        from scidb import GlueUnboundParameterError
+
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        _seed(db, "RawEmg_G10")
+        register_matlab_variable("Filtered_G10")
+
+        with pytest.raises(GlueUnboundParameterError, match="'offset'"):
+            for_each_prepare(
+                "analyze",
+                "hash1",
+                {"emg": _var_spec("RawEmg_G10")},
+                ["Filtered_G10"],
+                {},
+                db=db,
+                schema_keys=["subject", "trial"],
+                glue=_py_chain(path, None),
+            )
+
+    def test_matlab_glue_with_extras_is_refused(self, db):
+        from scidb import GlueExtraInputError
+
+        _seed(db, "RawEmg_G11")
+        register_matlab_variable("Filtered_G11")
+        chain = _chain()
+        chain["emg"][0]["extra_inputs"] = {"k": 1}
+
+        with pytest.raises(GlueExtraInputError, match="Python glue only"):
+            for_each_prepare(
+                "analyze",
+                "hash1",
+                {"emg": _var_spec("RawEmg_G11")},
+                ["Filtered_G11"],
+                {},
+                db=db,
+                schema_keys=["subject", "trial"],
+                glue=chain,
+            )

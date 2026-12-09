@@ -48,6 +48,11 @@ export interface GraphPayload {
   edges?: WireEdge[]
   pipeline_id?: string
   exclusions?: WireExclusion[]
+  /** What this pipeline contains, submodules at any depth included
+   *  (scope_service.pipeline_members): each variable with its outdated
+   *  variant count, and every function a run may be recorded under. Absent
+   *  from an older backend or a build without run states. */
+  pipeline_members?: { variables: Record<string, number>; functions: string[] } | null
 }
 
 export interface StepRow {

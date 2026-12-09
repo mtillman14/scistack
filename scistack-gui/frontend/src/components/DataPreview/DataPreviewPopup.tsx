@@ -55,7 +55,7 @@ export default function DataPreviewPopup({
 
   return (
     <div style={modalStyles.overlay} onClick={onClose}>
-      <div style={styles.dialog} onClick={e => e.stopPropagation()}>
+      <div style={styles.dialog} onClick={e => e.stopPropagation()} data-testid="data-preview">
         <div style={styles.header}>
           <span style={modalStyles.dialogTitle}>Data preview: {title}</span>
           <button style={styles.close} onClick={onClose} title="Close" type="button">×</button>
@@ -129,7 +129,7 @@ export default function DataPreviewPopup({
             <div style={styles.message}>
               {result.truncated ? `First ${rows.length} of ${result.n_rows} rows` : 'Rows'}
             </div>
-            <table style={styles.table}>
+            <table style={styles.table} data-testid="data-preview-rows">
               <thead>
                 <tr>{rowColumns.map(c => <th key={c} style={styles.th}>{c}</th>)}</tr>
               </thead>

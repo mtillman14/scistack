@@ -34,3 +34,28 @@ a run with many failures stops at each one. `on_error` is unaffected.
 
 The SciStack output channel logs `[debugger] stop on error: ...` or `could not set stop on error`.
 If nothing stops, check that line first, then VS Code's Breakpoints panel.
+
+## A node stays red after a successful run (stale shared read, 2026-12-08)
+
+**Symptom:** a step runs fine (the run report says so), but its node stays
+red until something else rebuilds the canvas, for example opening main or the
+Data view. Found by `tests/e2e/test_xsens_submodule_journey.py` (X1).
+
+**Cause:** `api.ts` lets concurrent identical reads share one request
+(`COALESCABLE_METHODS`, including `get_pipeline`). A canvas refresh sent while
+the step was still running was in flight when the run's `dag_updated` arrived.
+The refresh that `dag_updated` started joined it and got the graph from
+*before* the run saved.
+
+**Rule now:** a change notice (`dag_updated`, `run_done`) ends sharing.
+`requestCoalescer.ts` owns it, and `api.noteServerMessage` is called for every
+server push, from both `useWebSocket` (browser) and the VS Code `message`
+listener. Reads sent before the notice finish for their own callers. Every later
+caller sends a fresh request. Browser console line:
+`[api] dag_updated: N in-flight read(s) sent before it are no longer shared`.
+Unit test: `frontend/src/requestCoalescer.test.ts`.
+
+**How it showed in scistack.log:** two `canvas refresh #N` reports for one
+`dag_updated`, the newer one fast (178 ms) with no
+`Starting graph build orchestration` line of its own, because it never reached
+the server.

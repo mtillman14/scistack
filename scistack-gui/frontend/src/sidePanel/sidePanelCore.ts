@@ -5,8 +5,9 @@
  * Every fact is someone else's: a run's verdict, status line and
  * non-default settings are scidb's (`list_runs` → `_run_summary`); a
  * table's counts and last save are scidb's Inspector (`list_data_tables`);
- * whether it is out of date is the canvas graph's (`outdated_variants`).
- * This module only colours, joins and sorts.
+ * whether it is out of date, and whether it is in the open pipeline at all
+ * (submodules included), is the graph's `pipeline_members`. This module only
+ * colours, joins, filters and sorts.
  */
 
 import type { GraphPayload } from './pipelineTreeCore.js'
@@ -39,7 +40,7 @@ export function runTone(verdict: string): RunTone {
   return 'neutral'
 }
 
-/** Up to date / out of date / not on the canvas (so not judged). */
+/** Up to date / out of date / not in this pipeline (so not judged). */
 export type Freshness = 'current' | 'outdated' | 'unknown'
 
 export interface DataCard extends DataTableRow {
@@ -47,21 +48,44 @@ export interface DataCard extends DataTableRow {
   outdated_variants: number
 }
 
-/** Each table joined with the canvas graph's out-of-date count for it. */
+/** What the open pipeline contains, submodules at any depth included: the
+ *  graph's `pipeline_members` (scope_service.pipeline_members, the one
+ *  owner). null when the graph does not say (no canvas open yet). */
+export function pipelineMembers(graph: GraphPayload | null): { variables: Map<string, number>; functions: Set<string> } | null {
+  const m = graph?.pipeline_members
+  if (!m) return null
+  return { variables: new Map(Object.entries(m.variables)), functions: new Set(m.functions) }
+}
+
+/** Each table joined with the pipeline's out-of-date count for it. A
+ *  variable inside a submodule is judged like one on the root canvas. */
 export function dataCards(tables: DataTableRow[], graph: GraphPayload | null): DataCard[] {
-  const outdated = new Map<string, number>()
-  for (const n of graph?.nodes ?? []) {
-    if (n.type !== 'variableNode' || !n.data.label) continue
-    outdated.set(n.data.label, (outdated.get(n.data.label) ?? 0) + (n.data.outdated_variants ?? 0))
-  }
+  const members = pipelineMembers(graph)
   return tables.map(t => {
-    const count = outdated.get(t.name)
+    const count = members?.variables.get(t.name)
     return {
       ...t,
       outdated_variants: count ?? 0,
       freshness: count === undefined ? 'unknown' : count > 0 ? 'outdated' : 'current',
     }
   })
+}
+
+/** "This pipeline only": the cards of variables in it. Every card when the
+ *  graph does not say what the pipeline holds (`filtered: false`), so the
+ *  panel never hides everything for want of a canvas. */
+export function pipelineCards(cards: DataCard[], graph: GraphPayload | null, thisPipelineOnly: boolean): { shown: DataCard[]; filtered: boolean } {
+  const members = pipelineMembers(graph)
+  if (!thisPipelineOnly || !members) return { shown: cards, filtered: false }
+  return { shown: cards.filter(c => members.variables.has(c.name)), filtered: true }
+}
+
+/** "This pipeline only" for runs: those of a function in it. The same
+ *  fallback as {@link pipelineCards}. */
+export function pipelineRuns(runs: RunRow[], graph: GraphPayload | null, thisPipelineOnly: boolean): { shown: RunRow[]; filtered: boolean } {
+  const members = pipelineMembers(graph)
+  if (!thisPipelineOnly || !members) return { shown: runs, filtered: false }
+  return { shown: runs.filter(r => members.functions.has(r.function_name)), filtered: true }
 }
 
 export const SORT_MODES = [

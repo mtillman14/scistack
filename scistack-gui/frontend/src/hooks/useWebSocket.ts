@@ -19,6 +19,7 @@
 
 import { useEffect, useRef, useCallback } from 'react'
 import { wsUrl } from './wsUrl'
+import { noteServerMessage } from '../api'
 
 type MessageHandler = (msg: Record<string, unknown>) => void
 
@@ -87,6 +88,7 @@ function getSocket(): WebSocket | null {
   socket.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data)
+      noteServerMessage(msg)
       _handlers.forEach(h => h(msg))
     } catch {
       // ignore malformed messages

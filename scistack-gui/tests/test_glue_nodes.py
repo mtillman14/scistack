@@ -57,11 +57,12 @@ class TestHandleIdContract:
     """
 
     def test_input_handles_use_the_function_node_prefix(self):
-        tsx = (
-            Path(__file__).parent.parent
-            / "frontend/src/components/DAG/GlueNode.tsx"
-        ).read_text()
-        assert "`in__${param}`" in tsx
+        dag = Path(__file__).parent.parent / "frontend/src/components/DAG"
+        tsx = (dag / "GlueNode.tsx").read_text()
+        # The input handles are built by glueHandles.ts (piped first, since
+        # 2026-12-08); GlueNode renders them.
+        assert "`in__${param}`" in (dag / "glueHandles.ts").read_text()
+        assert "glueHandles(" in tsx
         assert 'id="out__"' in tsx
 
     def test_glue_node_type_string_matches_the_frontend(self):

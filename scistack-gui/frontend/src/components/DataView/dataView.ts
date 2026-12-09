@@ -214,6 +214,24 @@ export function inheritedFrom(column: Column, path: Step[]): Step[] | null {
   return path.filter(([k]) => column.keys.includes(k))
 }
 
+/** States the filter row leaves unticked when the view opens: an excluded
+ *  location is one the user chose to leave out, so it stays out of sight
+ *  until asked for (user decision 2026-12-08). */
+export const HIDDEN_BY_DEFAULT: readonly CellState[] = ['excluded']
+
+/** The states ticked when the view opens with no filter of its own: every
+ *  state the reply knows (its legend), less {@link HIDDEN_BY_DEFAULT}. */
+export function defaultStates(all: readonly CellState[]): CellState[] {
+  return all.filter(s => !HIDDEN_BY_DEFAULT.includes(s))
+}
+
+/** Whether *states* is the opening filter (same states, any order). A
+ *  filter the user changed opens every row it kept; the opening one does not. */
+export function isDefaultFilter(states: readonly string[], all: readonly CellState[]): boolean {
+  const d = new Set<string>(defaultStates(all))
+  return states.length === d.size && states.every(s => d.has(s))
+}
+
 /** Rows (and their parents) where any of *columns* has one of *states*;
  *  every row when *states* is empty. */
 export function filterRows(rows: Row[], columns: Column[], states: string[]): Row[] {
@@ -268,4 +286,32 @@ export function dataKindText(kind: DataKind | undefined, maxFields = 6): string 
 export function dataKindTitle(kind: DataKind | undefined): string {
   if (!kind || kind.columns.length === 0) return ''
   return kind.columns.map(c => `${c.name}: ${c.kind}${c.duckdb_type ? ` (${c.duckdb_type})` : ''}`).join('\n')
+}
+
+/** The reply of `delete_variant_plan` (scidb `DeletePlan`, ids dropped). */
+export interface DeletePlanReply {
+  total_records: number
+  by_variable: Record<string, number>
+  downstream_by_variable: Record<string, number>
+  removed_location_count?: number
+  warnings?: string[]
+  fingerprint: string
+}
+
+/** THE confirm text of the Data popup's deletes (a cell, a variant, a
+ *  location everywhere): what goes, what goes with it downstream, and
+ *  whether rows leave the view. The counts are scidb's plan. */
+export function deletePlanText(what: string, plan: DeletePlanReply): string {
+  const counts = (m: Record<string, number> | undefined) =>
+    Object.entries(m ?? {}).map(([v, n]) => `${n} ${v}`).join(', ')
+  const parts = [`Delete ${what}: ${plan.total_records} record(s)`]
+  const all = counts(plan.by_variable)
+  if (all && Object.keys(plan.by_variable).length > 1) parts[0] += ` (${all})`
+  const down = counts(plan.downstream_by_variable)
+  if (down) parts.push(`including downstream ${down}`)
+  const gone = plan.removed_location_count ?? 0
+  if (gone) parts.push(`${gone} location row(s) leave the Data view`)
+  let text = parts.join(', ') + '. Ctrl Z undoes it.'
+  if (plan.warnings?.length) text += `\n⚠ ${plan.warnings.join('\n⚠ ')}`
+  return text
 }

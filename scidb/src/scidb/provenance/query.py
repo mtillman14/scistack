@@ -32,6 +32,7 @@ from scidb.provenance.graph import (
     EDGE_CONSTANT_GLUE,
     EDGE_SELECTION,
     EDGE_VARIABLE,
+    GLUE_INPUT_PARAM,
     GLUE_RECORD_TYPES,
     GLUE_TYPE,
     INTERNAL_RECORD_TYPES,
@@ -44,6 +45,7 @@ from scidb.provenance.graph import (
     compute_selection_record_id,
     constants_identity_key,
     level_term,
+    parse_glue_extra_param,
 )
 from scifor.distribute import distribute_option
 
@@ -271,7 +273,7 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
     rows = _chunked_in(
         duck,
         "SELECT io.output_record_id, ii.input_record_id, inv.function_name, "
-        "inv.function_hash, r.type, c.value_repr, ii.declared_name "
+        "inv.function_hash, r.type, c.value_repr, ii.declared_name, ii.param_name "
         "FROM _invocation_output io "
         "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
         "JOIN _invocation_input_current ii ON ii.invocation_id = io.invocation_id "
@@ -281,10 +283,24 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
         ids,
     )
     best: dict = {}
-    for out_rid, src_rid, *rest in rows:
+    # {virtual rid: {glue name: {argument: value}}} from the hop's extra-input
+    # edges (graph.glue_extra_param). The SOURCE is the GLUE_INPUT_PARAM edge
+    # only: an extra is a constant, and the lowest-rid tie-break below would
+    # otherwise pick it as the thing the glue reshapes.
+    extras: dict = {}
+    for out_rid, src_rid, fn_name, fn_hash, src_type, value_repr, declared, param in rows:
+        parsed = parse_glue_extra_param(param)
+        if parsed is not None:
+            glue_name, arg = parsed
+            extras.setdefault(out_rid, {}).setdefault(glue_name, {})[arg] = (
+                _safe_literal(value_repr)
+            )
+            continue
+        if param != GLUE_INPUT_PARAM:
+            continue
         prev = best.get(out_rid)
         if prev is None or src_rid < prev[0]:
-            best[out_rid] = (src_rid, *rest)
+            best[out_rid] = (src_rid, fn_name, fn_hash, src_type, value_repr, declared)
     out: dict = {}
     for out_rid, (src_rid, fn_name, fn_hash, src_type, value_repr, declared) in (
         best.items()
@@ -299,6 +315,7 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
             "constant_value": _safe_literal(value_repr) if is_const else None,
             "path_input_spec": value_repr if is_pi else None,
             "declared_name": declared if (is_const or is_pi) else None,
+            "extras": extras.get(out_rid) or {},
         }
     return out
 
@@ -311,7 +328,8 @@ def invocation_call_ids_batch(duck, invocation_ids) -> dict:
     (``__fn`` / ``__inputs`` / ``__constants`` / ``__distribute`` /
     ``__as_table`` / ``__glue``), and :func:`config_call_id` owns that recipe so
     this reverse direction keeps matching the forward
-    ``ForEachConfig.to_call_id``. Batched — a bounded number of queries however
+    ``ForEachConfig.to_call_id``; the fields come from :func:`call_site_cfg`,
+    the one backward mapping. Batched — a bounded number of queries however
     many invocations are asked about, because a trace tree resolves them all at
     once (the N+1 rule).
 
@@ -323,80 +341,29 @@ def invocation_call_ids_batch(duck, invocation_ids) -> dict:
         return {}
     inv_rows = _chunked_in(
         duck,
-        "SELECT invocation_id, function_name, as_table, distribute "
+        "SELECT invocation_id, function_name, as_table, distribute, across_variants "
         "FROM _invocation WHERE invocation_id IN ({ph})",
         ids,
     )
-    edge_rows = _chunked_in(
-        duck,
-        "SELECT ii.invocation_id, ii.param_name, ii.input_record_id, r.type, "
-        "c.value_repr "
-        "FROM _invocation_input ii "
-        "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "LEFT JOIN _constant_current c ON c.record_id = ii.input_record_id "
-        "WHERE ii.invocation_id IN ({ph})",
-        ids,
-    )
-    glue_srcs = glue_source_batch(
-        duck, {row[2] for row in edge_rows if row[3] in GLUE_RECORD_TYPES}
-    )
     glue_invs = glue_invocation_ids(duck)
+    steps = [
+        row
+        for row in inv_rows
+        if row[0] not in glue_invs and row[1] != SAVE_FUNCTION_NAME
+    ]
+    step_ids = [row[0] for row in steps]
+    edges_by_inv = invocation_edges_batch(duck, step_ids)
+    names_by_inv = path_outputs_batch(duck, step_ids)
 
-    def _empty_cfg() -> dict:
-        return {
-            "input_types": {},
-            "constants": {},
-            "path_inputs": {},
-            "glue_chains": {},
-            "merges": {},
-        }
-
-    cfgs: dict = {}
-    for inv_id, param, in_rid, rtype, value_repr in edge_rows:
-        cfg = cfgs.setdefault(inv_id, _empty_cfg())
-        if rtype == SELECTION_TYPE:
-            continue  # a variant of this call site, never a different one
-        if rtype == MERGE_TYPE:
-            # Named by its key, as the forward call_site_inputs names it;
-            # applied after the loop so a constituent edge under the same
-            # param (lineage) cannot overwrite it.
-            cfg["merges"][param] = value_repr
-            continue
-        if rtype == PATHINPUT_TYPE:
-            cfg["path_inputs"][param] = value_repr
-        elif rtype == CONSTANT_TYPE:
-            cfg["constants"][param] = _safe_literal(value_repr)
-        elif rtype in GLUE_RECORD_TYPES:
-            src = glue_srcs.get(in_rid) or {}
-            if rtype == CONSTANT_GLUE_TYPE:
-                # A Parameter-fed glue: the call's constant is the RAW value,
-                # exactly what the forward ForEachConfig recorded.
-                cfg["constants"][param] = src.get("constant_value")
-            elif rtype == PATHINPUT_GLUE_TYPE:
-                # A PathInput-fed glue: the call's input is the PathInput,
-                # exactly what the forward ForEachConfig recorded in __inputs.
-                cfg["path_inputs"][param] = src.get("path_input_spec")
-            else:
-                cfg["input_types"][param] = src.get("variable_type") or GLUE_TYPE
-            cfg["glue_chains"][param] = (
-                src.get("chain_hash") or "",
-                tuple(src.get("chain_names") or ()),
-            )
-        else:
-            cfg["input_types"][param] = rtype
-
-    out: dict = {}
-    for inv_id, fn_name, as_table, distribute in inv_rows:
-        if inv_id in glue_invs or fn_name == SAVE_FUNCTION_NAME:
-            out[inv_id] = None
-            continue
-        base = cfgs.get(inv_id) or _empty_cfg()
-        base["input_types"].update(base.pop("merges", {}))
-        cfg = {
-            **base,
-            "as_table": sorted(as_table) if as_table else [],
-            "distribute": bool(distribute),
-        }
+    out: dict = {row[0]: None for row in inv_rows}
+    for inv_id, fn_name, as_table, distribute, across_variants in steps:
+        cfg = call_site_cfg(
+            edges_by_inv.get(inv_id) or {},
+            as_table=as_table,
+            distribute=distribute,
+            across_variants=across_variants,
+            path_outputs=names_by_inv.get(inv_id),
+        )
         out[inv_id] = config_call_id(fn_name, cfg)
     return out
 
@@ -1637,9 +1604,9 @@ def glue_source(duck, virtual_record_id: str) -> dict | None:
         "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
         "JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id "
         "LEFT JOIN _record r ON r.record_id = ii.input_record_id "
-        "WHERE io.output_record_id = ? "
+        "WHERE io.output_record_id = ? AND ii.param_name = ? "
         "ORDER BY ii.input_record_id LIMIT 1",
-        [virtual_record_id],
+        [virtual_record_id, GLUE_INPUT_PARAM],
     )
     if not rows:
         return None
@@ -1812,6 +1779,7 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
                 "glue_chain_hash": src.get("chain_hash") or "",
                 "glue_record_id": in_rid,
                 "constant_record_id": src.get("record_id"),
+                "glue_extras": src.get("extras") or {},
             }
         elif rtype == PATHINPUT_GLUE_TYPE:
             # A PathInput-fed glue (docs/claude/free-code-glue-nodes.md §1):
@@ -1827,6 +1795,7 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
                 "glue_chain_hash": src.get("chain_hash") or "",
                 "glue_record_id": in_rid,
                 "pathinput_record_id": src.get("record_id"),
+                "glue_extras": src.get("extras") or {},
             }
         elif rtype == GLUE_TYPE:
             src = glue_src.get(in_rid) or {}
@@ -1838,6 +1807,7 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
                     "glue_chain": src.get("chain_names") or [],
                     "glue_chain_hash": src.get("chain_hash") or "",
                     "glue_source_record_id": src.get("record_id"),
+                    "glue_extras": src.get("extras") or {},
                 }
             )
         else:
@@ -2556,47 +2526,32 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
         pooled = sorted(across_variants or [])
         # selectors per param from the edges (raw JSON strings)
         selectors = dict(edges.get("selectors", {}))
-        input_types = {i["param_name"]: i["variable_type"] for i in var_inputs}
-        # A Merge-fed argument is named by its key, as the forward side names it.
-        input_types.update(edges.get("merges", {}))
-        # Glue chains fed into this param, recovered from the virtual record's
-        # producing invocation. Part of the config key: two call sites differing
-        # only by their glue are different wirings.
-        glue_chains = {
-            i["param_name"]: (i["glue_chain_hash"], tuple(i["glue_chain"]))
-            for i in var_inputs
-            if i.get("glue_chain")
-        }
-        # Parameter-fed glue: ``constants`` holds the RAW value; the edge the
-        # call recorded binds the virtual glue record — a fixed rid per (raw
-        # value, chain, glued value), so prediction replays it as recorded
-        # instead of re-running the glue. Its chain is part of the call site.
+        path_outputs = dict(names_by_inv.get(inv_id) or {})
+        # The call-site fields through the ONE backward mapping
+        # (call_site_cfg): variable types (with Merge keys), raw constants,
+        # PathInput specs, and the glue chain of every head. Two call sites
+        # differing only by their glue are different wirings.
+        site_cfg = call_site_cfg(
+            edges,
+            as_table=as_table,
+            distribute=distribute,
+            across_variants=across_variants,
+            path_outputs=path_outputs,
+        )
+        input_types = site_cfg["input_types"]
+        glue_chains = site_cfg["glue_chains"]
+        path_inputs = site_cfg["path_inputs"]
+        # Glued Parameter / PathInput heads: the edge the call recorded binds
+        # the virtual glue record (a fixed rid per raw value or PathInput,
+        # chain and glued value), so prediction replays it as recorded
+        # instead of re-running the glue.
         constant_glue = {
             p: g["glue_record_id"] for p, g in edges.get("constant_glue", {}).items()
         }
-        glue_chains.update(
-            {
-                p: (g["glue_chain_hash"], tuple(g["glue_chain"]))
-                for p, g in edges.get("constant_glue", {}).items()
-                if g.get("glue_chain")
-            }
-        )
-        # PathInput-fed glue: same idea — the recorded edge binds the virtual
-        # glue record (a fixed rid per (PathInput, chain)), replayed as
-        # recorded. Its chain is part of the call site.
         pathinput_glue = {
             p: g["glue_record_id"] for p, g in edges.get("pathinput_glue", {}).items()
         }
-        glue_chains.update(
-            {
-                p: (g["glue_chain_hash"], tuple(g["glue_chain"]))
-                for p, g in edges.get("pathinput_glue", {}).items()
-                if g.get("glue_chain")
-            }
-        )
         display = dict(edges.get("display") or {})
-        path_outputs = dict(names_by_inv.get(inv_id) or {})
-        path_inputs = dict(edges.get("path_inputs", {}))
         at = sorted(as_table) if as_table else []
         key = (
             # Named outputs are which figure (identity); display text is a
@@ -2611,6 +2566,7 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
             tuple(sorted(pathinput_glue.items())),
             tuple(sorted(path_inputs.items())),
             tuple(sorted(glue_chains.items())),
+            constants_identity_key(site_cfg["glue_extras"]),
             tuple(at),
             distribute_option(distribute),
             tuple(pooled),
@@ -2631,6 +2587,8 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 "pathinput_glue": pathinput_glue,
                 "path_inputs": path_inputs,
                 "glue_chains": glue_chains,
+                # {param: {glue: {argument: value}}} (call_site_cfg).
+                "glue_extras": site_cfg["glue_extras"],
                 "as_table": at,
                 # {param: PathOutput name} (scidb.model.figure_identity).
                 "path_outputs": path_outputs,
@@ -2944,6 +2902,73 @@ def finest_schema_keys(levels, schema_keys, tree=None) -> list[str]:
     )
 
 
+def call_site_cfg(
+    edges: dict,
+    *,
+    as_table=None,
+    distribute=False,
+    across_variants=None,
+    path_outputs=None,
+) -> dict:
+    """The call-site fields of one recorded call, from its edges
+    (:func:`invocation_edges_batch`) and its stored run options.
+
+    THE one backward mapping from history to what :func:`config_call_id`
+    hashes. Every backward reader goes through it: ``pipeline_variants``,
+    ``function_variant_configs`` and ``invocation_call_ids_batch``. Until
+    2026-12-08 each built these fields itself, and the trace-tree reader
+    (``invocation_call_ids_batch``) silently dropped ``across_variants`` and
+    ``path_outputs`` and counted display-only constants as identity, so its
+    call ids disagreed with the canvas's for those calls. A new call-site
+    field is added here and nowhere else on the backward side.
+
+    Returns ``input_types`` (variables, with Merge keys), ``constants`` (raw
+    values, display-only excluded), ``path_inputs``, ``glue_chains``
+    (``{param: (chain_hash, names)}`` over every head), ``glue_extras``
+    (``{param: {glue: {argument: value}}}``), and the run options
+    in the spelling ``RunOptions.from_config`` reads.
+    """
+    var_inputs = edges.get("var_inputs") or []
+    input_types = {i["param_name"]: i["variable_type"] for i in var_inputs}
+    input_types.update(edges.get("merges") or {})
+    glue_chains = {
+        i["param_name"]: (i["glue_chain_hash"], tuple(i["glue_chain"]))
+        for i in var_inputs
+        if i.get("glue_chain")
+    }
+    glue_extras = {
+        i["param_name"]: i["glue_extras"] for i in var_inputs if i.get("glue_extras")
+    }
+    for head_key in ("constant_glue", "pathinput_glue"):
+        glue_chains.update(
+            {
+                p: (g["glue_chain_hash"], tuple(g["glue_chain"]))
+                for p, g in (edges.get(head_key) or {}).items()
+                if g.get("glue_chain")
+            }
+        )
+        glue_extras.update(
+            {
+                p: g["glue_extras"]
+                for p, g in (edges.get(head_key) or {}).items()
+                if g.get("glue_extras")
+            }
+        )
+    return {
+        "input_types": input_types,
+        "constants": dict(edges.get("constants") or {}),
+        "path_inputs": dict(edges.get("path_inputs") or {}),
+        "glue_chains": glue_chains,
+        # {param: {glue name: {argument: value}}}: the glue's constant extra
+        # inputs, read back from the hop's extra edges (call site, by value).
+        "glue_extras": glue_extras,
+        "as_table": sorted(as_table) if as_table else [],
+        "distribute": distribute_option(distribute),
+        "across_variants": sorted(across_variants or []),
+        "path_outputs": dict(path_outputs or {}),
+    }
+
+
 def config_call_id(fn_name: str, cfg: dict) -> str:
     """The call-site id a variant config reconstructs to.
 
@@ -2962,6 +2987,7 @@ def config_call_id(fn_name: str, cfg: dict) -> str:
         constants=cfg.get("constants", {}),
         options=RunOptions.from_config(cfg),
         glue={p: names for p, (_h, names) in (cfg.get("glue_chains") or {}).items()},
+        glue_extras=cfg.get("glue_extras") or {},
         path_outputs=cfg.get("path_outputs") or {},
     ).call_id
 
@@ -2994,7 +3020,6 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
     """
     import time as _time
 
-    from scidb.run.foreach_config import CallSite, RunOptions
     from scidb.model.log import Log
 
     # Per-phase totals. Until 2026-09-24 this loop issued four queries PER
@@ -3071,22 +3096,22 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
         # A Merge-fed argument rides as its to_key() JSON too
         # (scidb.provenance.graph.parse_merge_spec reads it back).
         input_types.update(edges.get("merges", {}))
-        glue_names = {
-            i["param_name"]: list(i["glue_chain"])
-            for i in var_inputs
-            if i.get("glue_chain")
-        }
-        # Parameter-fed and PathInput-fed glue are part of the call site too.
-        for head_key in ("constant_glue", "pathinput_glue"):
-            glue_names.update(
-                {
-                    p: list(g["glue_chain"])
-                    for p, g in edges.get(head_key, {}).items()
-                    if g.get("glue_chain")
-                }
-            )
         # {param: PathOutput name}: which named figure (scidb.model.figure_identity).
         path_outputs = dict(names_by_inv.get(inv_id) or {})
+        # The call-site fields through the ONE backward mapping, and the call
+        # id from them. Three readers each building their own is how the
+        # trace-tree reader drifted (2026-12-08).
+        site_cfg = call_site_cfg(
+            edges,
+            as_table=as_table,
+            distribute=distribute,
+            across_variants=across_variants,
+            path_outputs=path_outputs,
+        )
+        site_call_id = config_call_id(fn_name, site_cfg)
+        # {param: [glue node name, ...]} over every head, for the group key
+        # and the report.
+        glue_names = {p: list(names) for p, (_h, names) in site_cfg["glue_chains"].items()}
         at = sorted(as_table) if as_table else []
 
         # NB: where= is NOT part of config-variant identity. A where= filter's
@@ -3119,28 +3144,17 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                 tuple(sorted(input_types.items())),
                 constants_identity_key(constants),
                 tuple(sorted((k, tuple(v)) for k, v in glue_names.items())),
+                constants_identity_key(site_cfg["glue_extras"]),
                 tuple(at),
                 distribute_option(distribute),
                 tuple(pooled),
                 tuple(sorted(path_outputs.items())),
             )
             if gkey not in groups:
-                site = CallSite(
-                    fn_name=fn_name,
-                    inputs=input_types,
-                    constants=constants,
-                    options=RunOptions(
-                        distribute=distribute,
-                        as_table=at or None,
-                        across_variants=pooled,
-                    ),
-                    glue=glue_names,
-                    path_outputs=path_outputs,
-                )
                 groups[gkey] = {
                     "function_name": fn_name,
                     "output_type": out_type,
-                    "call_id": site.call_id,
+                    "call_id": site_call_id,
                     "input_types": input_types,
                     "constants": constants,
                     # The run-option set this variant ran under. Already part of
@@ -3174,6 +3188,10 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
                     # site interposed on its inputs. Part of the variant so a
                     # GUI target derived from history re-runs WITH its glue.
                     "glue_chains": glue_names,
+                    # {param: {glue: {argument: value}}}: the glue's constant
+                    # extra inputs, by value — call-site identity, like
+                    # `constants`, so two values are two variants.
+                    "glue_extras": site_cfg["glue_extras"],
                     "selectors": selectors,
                     # {argument: declared Parameter name} for constants whose
                     # run recorded one; absent = the argument name. Not in the
@@ -4804,14 +4822,24 @@ def realized_inputless_invocations(
 
     Pure structural read from the graph — no invocation_id recomputation, so no
     predicted-vs-realized drift.
+
+    **Only outputs whose data is still there count** (``deleted_records.has_data_sql``,
+    the same rule ``present_invocation_schema_pairs`` applies). A clear or a
+    delete keeps lineage, so without this a deleted output stayed "expected"
+    but could never be "present" again. Regression (loadXSENSOneFile,
+    2026-12-08): trial "001" saved before ``trial`` was declared numeric,
+    cleared, re-run at "1" → red forever. A deleted output whose file is still
+    on disk is reported by ``state._discovery_gate`` instead.
     """
+    from scidb.store.deleted_records import has_data_sql
+
     # One query. It was two PER INVOCATION — ~0.85 s of every canvas build for
     # a 450-file loader (cleanup-audit F15, measured 2026-09-24). An invocation
     # with a variable input is left to live prediction (the NOT EXISTS).
     hash_clause = "" if fn_hash is None else "AND inv.function_hash = ? "
     params = [fn_name] + ([] if fn_hash is None else [fn_hash])
     rows = duck.fetchall(
-        "SELECT DISTINCT inv.invocation_id, r.schema_id "
+        f"SELECT DISTINCT inv.invocation_id, r.schema_id, {has_data_sql('r')} "
         "FROM _invocation inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record r ON r.record_id = io.output_record_id "
@@ -4824,7 +4852,19 @@ def realized_inputless_invocations(
         ")",
         params + list(NON_VARIABLE_INPUT_TYPES),
     )
-    return {(inv_id, sid) for inv_id, sid in rows}
+    live = {(inv_id, sid) for inv_id, sid, has_data in rows if has_data}
+    gone = {(inv_id, sid) for inv_id, sid, has_data in rows if not has_data} - live
+    if gone:
+        logger.debug(
+            "realized_inputless_invocations(%s): left out %d location(s) whose "
+            "data was deleted or cleared (lineage kept), e.g. schema_ids %s; "
+            "%d with data remain",
+            fn_name,
+            len(gone),
+            sorted({sid for _i, sid in gone})[:3],
+            len(live),
+        )
+    return live
 
 
 def is_inputless_function(duck, fn_name: str) -> bool:

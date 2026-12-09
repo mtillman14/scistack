@@ -481,8 +481,9 @@ class SchemaKeysMixin:
         rule = live_locations_sql(self._duck)
         if rule is not None:
             Log.debug(
-                f"[locations] {what}: database was cleared, so only locations "
-                "saved to since the latest clear count (D16)"
+                f"[locations] {what}: database was cleared or locations were "
+                "removed, so those count only where data is saved (D16; "
+                "_location_removal)"
             )
         return rule
 

@@ -7,7 +7,10 @@
  *   Runs   stored runs, newest first (`list_runs` → scidb `_run_summary`);
  *          double-click a card for its run report (host.openRunReport)
  *   Data   one card per Variable (`list_data_tables` → scidb Inspector),
- *          coloured by the canvas graph's out-of-date counts
+ *          coloured by the graph's `pipeline_members` (submodules included)
+ *
+ * Runs and Data each have "This pipeline only" (on by default): the open
+ * pipeline and every submodule placed in it, or every pipeline's.
  *
  * Host (./sideHost.ts): VS Code's extension/src/sidePanel.ts, or the
  * browser page itself. Either supplies {session, graph}, opens the data view
@@ -29,6 +32,8 @@ import {
   SORT_MODES,
   dataCards,
   isSortMode,
+  pipelineCards,
+  pipelineRuns,
   runTone,
   shortTime,
   sortCards,
@@ -46,6 +51,9 @@ const TABS: { id: Tab; label: string }[] = [
 
 const TAB_KEY = 'scistack.sidePanel.tab'
 const SORT_KEY = 'scistack.sidePanel.sort'
+/** "This pipeline only", one per tab; on unless the viewer turned it off. */
+const RUNS_SCOPE_KEY = 'scistack.sidePanel.runs.thisPipelineOnly'
+const DATA_SCOPE_KEY = 'scistack.sidePanel.data.thisPipelineOnly'
 
 function readStored(key: string): string | null {
   try {
@@ -63,6 +71,16 @@ function writeStored(key: string, value: string): void {
   }
 }
 
+/** A remembered on/off, true until the viewer turns it off. */
+function useStoredFlag(key: string): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => readStored(key) !== 'false')
+  const set = useCallback((next: boolean) => {
+    setOn(next)
+    writeStored(key, String(next))
+    console.info(`[side] ${key} = ${next}`)
+  }, [key])
+  return [on, set]
+}
 
 type Reveal = (nodeId: string | null, variables: string[], reasonKind?: string) => void
 
@@ -250,12 +268,21 @@ const pickTables = (raw: unknown) => ((raw as { tables?: DataTableRow[] })?.tabl
 
 function RunsTab({ sessionId, graph, host }: { sessionId: string; graph: GraphPayload | null; host: SideHost }) {
   const { value: runs, error, refresh } = useFetched('list_runs', sessionId, graph, pickRuns)
+  const [thisOnly, setThisOnly] = useStoredFlag(RUNS_SCOPE_KEY)
+  const { shown, filtered } = useMemo(() => pipelineRuns(runs ?? [], graph, thisOnly), [runs, graph, thisOnly])
+  useScopeLog('runs', runs?.length, shown.length, filtered)
   return (
     <div>
-      <Toolbar onRefresh={refresh} />
+      <Toolbar onRefresh={refresh}>
+        <ScopeToggle on={thisOnly} onChange={setThisOnly} what="runs" />
+      </Toolbar>
+      <ScopeNote thisOnly={thisOnly} filtered={filtered} />
       {error && <p style={styles.error}>{error}</p>}
       {runs && runs.length === 0 && <p style={styles.muted}>No runs recorded yet.</p>}
-      {runs?.map(r => {
+      {runs && runs.length > 0 && shown.length === 0 && (
+        <p style={styles.muted}>No runs of this pipeline's functions. Untick “This pipeline only” to see all {runs.length}.</p>
+      )}
+      {runs && shown.map(r => {
         const tone = runTone(r.verdict)
         return (
           <div
@@ -290,10 +317,16 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
     const stored = readStored(SORT_KEY)
     return isSortMode(stored) ? stored : DEFAULT_SORT
   })
-  const cards = useMemo(() => sortCards(dataCards(tables ?? [], graph), sort), [tables, graph, sort])
+  const [thisOnly, setThisOnly] = useStoredFlag(DATA_SCOPE_KEY)
+  const { shown: cards, filtered } = useMemo(
+    () => pipelineCards(sortCards(dataCards(tables ?? [], graph), sort), graph, thisOnly),
+    [tables, graph, sort, thisOnly],
+  )
+  useScopeLog('data', tables?.length, cards.length, filtered)
   return (
     <div>
       <Toolbar onRefresh={refresh}>
+        <ScopeToggle on={thisOnly} onChange={setThisOnly} what="variables" />
         <select
           style={styles.select}
           value={sort}
@@ -308,8 +341,12 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
           ))}
         </select>
       </Toolbar>
+      <ScopeNote thisOnly={thisOnly} filtered={filtered} />
       {error && <p style={styles.error}>{error}</p>}
-      {tables && cards.length === 0 && <p style={styles.muted}>No variables in this database yet.</p>}
+      {tables && tables.length === 0 && <p style={styles.muted}>No variables in this database yet.</p>}
+      {tables && tables.length > 0 && cards.length === 0 && (
+        <p style={styles.muted}>No variables in this pipeline. Untick “This pipeline only” to see all {tables.length}.</p>
+      )}
       {cards.map(c => (
         <div
           key={c.name}
@@ -320,7 +357,7 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
           }}
           title={
             c.freshness === 'unknown'
-              ? 'Not on the canvas, so not judged up to date or out of date'
+              ? 'Not in this pipeline or any submodule in it, so not judged up to date or out of date'
               : c.freshness === 'outdated'
                 ? `${c.outdated_variants} outdated variant(s)`
                 : 'Up to date'
@@ -340,6 +377,34 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
       ))}
     </div>
   )
+}
+
+/** "This pipeline only": the open pipeline and every submodule in it
+ *  (the graph's pipeline_members), or everything in the database. */
+function ScopeToggle({ on, onChange, what }: { on: boolean; onChange: (on: boolean) => void; what: string }) {
+  return (
+    <label
+      style={styles.toggle}
+      title={`On: only the ${what} of this pipeline and the submodules in it. Off: every pipeline's.`}
+    >
+      <input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} data-testid="side-this-pipeline-only" />
+      This pipeline only
+    </label>
+  )
+}
+
+/** Said when the box is ticked but the graph cannot tell what is in it. */
+function ScopeNote({ thisOnly, filtered }: { thisOnly: boolean; filtered: boolean }) {
+  if (!thisOnly || filtered) return null
+  return <p style={styles.muted}>Showing every pipeline: open the canvas to filter to this one.</p>
+}
+
+/** One console line whenever what a tab shows changes. */
+function useScopeLog(tab: string, total: number | undefined, shown: number, filtered: boolean) {
+  useEffect(() => {
+    if (total === undefined) return
+    console.info(`[side] ${tab}: showing ${shown} of ${total} (${filtered ? 'this pipeline only' : 'all pipelines'})`)
+  }, [tab, total, shown, filtered])
 }
 
 function Toolbar({ onRefresh, children }: { onRefresh: () => void; children?: React.ReactNode }) {
@@ -410,6 +475,7 @@ const styles: Record<string, React.CSSProperties> = {
   tabActive: { opacity: 1, borderBottomColor: 'var(--vscode-focusBorder, #007fd4)' },
   body: { flex: 1, overflowY: 'auto', padding: '6px 8px' },
   toolbar: { display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'flex-end', marginBottom: 6 },
+  toggle: { display: 'flex', alignItems: 'center', gap: 4, marginRight: 'auto', whiteSpace: 'nowrap', cursor: 'pointer' },
   select: {
     flex: 1,
     background: 'var(--vscode-dropdown-background)',

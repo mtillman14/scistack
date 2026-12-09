@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, cellFor, inheritedFrom, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -43,6 +43,23 @@ test('filtering keeps the bad leaves and their parents', () => {
   assert.deepEqual(kept.map(r => r.value), ['1'])
   assert.deepEqual(kept[0].children.map(r => r.value), ['2'])
   assert.equal(filterRows(rows, [c], []).length, 2)
+})
+
+test('the view opens with every state ticked but excluded, so excluded rows are hidden', () => {
+  const all = ['present', 'warning', 'outdated', 'failed', 'missing', 'excluded'] as const
+  const ticked = defaultStates([...all])
+  assert.deepEqual(ticked, ['present', 'warning', 'outdated', 'failed', 'missing'])
+  assert.equal(isDefaultFilter([...ticked].reverse(), [...all]), true)
+  assert.equal(isDefaultFilter(['failed'], [...all]), false)
+  assert.equal(isDefaultFilter([...ticked, 'excluded'], [...all]), false)
+
+  const rows = buildRows(['subject=1|trial=1', 'subject=1|trial=2', 'subject=2|trial=1'], KEYS)
+  const c = column('Filt', KEYS, {
+    'subject=1|trial=1': 'present', 'subject=1|trial=2': 'excluded', 'subject=2|trial=1': 'excluded',
+  })
+  const kept = filterRows(rows, [c], ticked)
+  assert.deepEqual(kept.map(r => r.value), ['1'])
+  assert.deepEqual(kept[0].children.map(r => r.value), ['1'])
 })
 
 test('focused on one variable the column says "status"; otherwise its variable', () => {
@@ -111,4 +128,18 @@ test('a subject-level cell on a trial row is inherited; its own and roll-up cell
   assert.equal(inheritedFrom(filt, [['subject', '1'], ['trial', '1']]), null, 'its own row')
   assert.equal(inheritedFrom(filt, [['subject', '1']]), null, 'a roll-up')
   assert.equal(inheritedFrom(mean, [['subject', '2'], ['trial', '1']]), null, 'no cell: nothing to inherit')
+})
+
+test('deletePlanText names what goes, downstream, and removed rows', () => {
+  const plan = { total_records: 2, by_variable: { Raw: 2 }, downstream_by_variable: {}, fingerprint: 'f' }
+  assert.equal(deletePlanText('Raw V2', plan), 'Delete Raw V2: 2 record(s). Ctrl Z undoes it.')
+  const wide = {
+    total_records: 6, by_variable: { Raw: 2, Filt: 4 }, downstream_by_variable: { Filt: 4 },
+    removed_location_count: 3, warnings: ['odd'], fingerprint: 'f',
+  }
+  assert.equal(
+    deletePlanText('subject=01 everywhere', wide),
+    'Delete subject=01 everywhere: 6 record(s) (2 Raw, 4 Filt), including downstream 4 Filt, '
+    + '3 location row(s) leave the Data view. Ctrl Z undoes it.\n⚠ odd',
+  )
 })

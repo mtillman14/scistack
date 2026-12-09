@@ -272,9 +272,15 @@ def _collect_glue_chains(
     if not resolved.glue_chains:
         return {}
 
+    from scistack_gui.domain.glue_extras import (
+        NO_VALUE,
+        extra_call_site_value,
+        piped_param,
+    )
     from scistack_gui.services.glue_service import list_glue_nodes
 
     by_name = {entry["name"]: entry for entry in list_glue_nodes()}
+    all_extras = resolved.glue_extras
 
     out: dict[str, list[dict]] = {}
     for param, names in resolved.glue_chains.items():
@@ -293,13 +299,48 @@ def _collect_glue_chains(
                 )
                 chain = []
                 break
-            chain.append(
-                {
-                    "name": name,
-                    "language": entry.get("language", "python"),
-                    "source_file": str(entry.get("path") or ""),
-                }
-            )
+            element = {
+                "name": name,
+                "language": entry.get("language", "python"),
+                "source_file": str(entry.get("path") or ""),
+            }
+            extras_bindings = (all_extras.get(param) or {}).get(name) or {}
+            if extras_bindings:
+                if element["language"] != "python":
+                    # A MATLAB handle is called with one argument
+                    # (+scidb/for_each.m); its extras would never arrive, and
+                    # MATLAB would fail mid-run with "Not enough input
+                    # arguments". scidb refuses the same thing
+                    # (glue.check_glue_executable).
+                    raise MatlabBindingError(
+                        f"Glue '{name}' on parameter '{param}' of "
+                        f"'{function_name}' is MATLAB and has extra inputs "
+                        f"{sorted(extras_bindings)}. Extra inputs are "
+                        f"supported for Python glue only; rewrite '{name}' in "
+                        f"Python, or remove its extra inputs."
+                    )
+                extras = {}
+                for arg, binding in extras_bindings.items():
+                    value = extra_call_site_value(binding)
+                    if value is NO_VALUE:
+                        # Not a single value (a multi-valued Parameter, a
+                        # variable...). Left out, scidb refuses the glue as
+                        # unbound before the run starts, naming the argument.
+                        logger.warning(
+                            "generate_matlab_command: %s: glue '%s' extra "
+                            "input '%s' (%s %r) is not a single constant "
+                            "value; scidb will refuse the run",
+                            function_name,
+                            name,
+                            arg,
+                            binding.get("kind"),
+                            binding.get("ref"),
+                        )
+                        continue
+                    extras[arg] = value
+                element["pipe_param"] = piped_param(name) or ""
+                element["extra_inputs"] = extras
+            chain.append(element)
         if chain:
             out[param] = chain
             _warn_on_glue_language(function_name, param, chain)

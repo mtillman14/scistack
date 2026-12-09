@@ -492,7 +492,7 @@ function PipelineFunctionNode({ id, data }: Props) {
   })
 
   return (
-    <div data-testid="node-function" data-label={data.label} style={{
+    <div data-testid="node-function" data-label={data.label} data-run-state={data.run_state ?? 'none'} style={{
       ...styles.container,
       ...(stateStyle ? { border: `2px solid ${stateStyle.border}`, background: stateStyle.background } : {}),
       ...(data.disconnected ? { borderStyle: 'dashed' } : {}),

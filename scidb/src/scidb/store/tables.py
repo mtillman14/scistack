@@ -1022,6 +1022,26 @@ DATA_CLEAR = _core(
     kept="the cleared markers: the one owner of 'cleared' (plan D8)",
 )
 
+# Locations a location delete removed (Data popup "Delete <location>
+# everywhere…", 2026-12-08): one row per `_schema` row the deleted location
+# matched. The one owner of "removed location"; read only by
+# `deleted_records.live_locations_sql`. Write-once: the `_schema` rows stay
+# (lineage), this says they no longer count as locations unless data is saved
+# there again. Bundled with the history whose `_schema` ids it names (they
+# travel verbatim). No `seq`, so nothing to renumber on import.
+LOCATION_REMOVAL = _core(
+    "_location_removal",
+    """
+    CREATE TABLE IF NOT EXISTS _location_removal (
+        tombstone_id VARCHAR NOT NULL,
+        schema_id    INTEGER NOT NULL,
+        removed_at   VARCHAR NOT NULL
+    )
+    """,
+    bundle=BUNDLE_HISTORY,
+    kept="the removed-location markers: the one owner of 'removed location'",
+)
+
 # Schema key types are dataset INTENT (user decision 2026-11-01): the type
 # defines stored identity ("1" vs "001"), so an imported project needs them
 # live even when the history is only kept as files. They ride in the history

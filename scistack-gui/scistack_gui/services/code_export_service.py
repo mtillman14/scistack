@@ -343,10 +343,27 @@ def _py_glue_literal(glue: "dict | None") -> str:
     if not glue:
         return ""
     parts = [
-        f"{param!r}: [" + ", ".join(getattr(s, "name", str(s)) for s in chain) + "]"
+        f"{param!r}: [" + ", ".join(_py_glue_element(s) for s in chain) + "]"
         for param, chain in sorted(glue.items())
     ]
     return "{" + ", ".join(parts) + "}"
+
+
+def _py_glue_element(spec) -> str:
+    """One chain element: the bare function name, or, for a glue with extra
+    inputs (constants), ``GlueSpec(name=..., fn=..., pipe_param=...,
+    extra_inputs={...})`` so the exported call computes the same identity
+    (the extras are part of the glue's hash and of the call site)."""
+    name = getattr(spec, "name", str(spec))
+    extras = dict(getattr(spec, "extra_inputs", None) or {})
+    if not extras:
+        return name
+    pipe = getattr(spec, "pipe_param", None)
+    pipe_src = f", pipe_param={pipe!r}" if pipe else ""
+    return (
+        f"GlueSpec(name={name!r}, fn={name}{pipe_src}, "
+        f"extra_inputs={_py_dict_literal(extras)})"
+    )
 
 
 def _py_header(db) -> str:
@@ -367,6 +384,7 @@ def _py_header(db) -> str:
         "    ColumnSelection,",
         "    EachOf,",
         "    Fixed,",
+        "    GlueSpec,",
         "    Merge,",
         "    Parameter,",
         "    PathInput,",
@@ -562,6 +580,17 @@ def _matlab_glue_struct(glue: "dict | None") -> str:
         return ""
     parts = []
     for param, chain in sorted(glue.items()):
+        with_extras = [s.name for s in chain if getattr(s, "extra_inputs", None)]
+        if with_extras:
+            # A handle is called with one argument by +scidb/for_each.m, so a
+            # glue's extra inputs cannot be written into a MATLAB export.
+            # Refused here, by name, rather than exported as a script that
+            # fails with "Not enough input arguments".
+            raise ValueError(
+                f"Cannot export '{param}' to MATLAB: glue {with_extras} has "
+                f"extra inputs, which a MATLAB export cannot pass. Export to "
+                f"Python, or run it from the GUI."
+            )
         handles = ", ".join(f"@{getattr(s, 'name', str(s))}" for s in chain)
         parts.append(f"'{param}', {{{{{handles}}}}}")
     return "struct(" + ", ".join(parts) + ")"
