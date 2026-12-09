@@ -191,18 +191,25 @@ its source. Plan: `.claude/plot-studio-combine-section.md`.
 
 ## The plot level (layers plan, 2026-12-08)
 
-`PlotSpec.figure_level` ("one figure per …": a schema key, or
-`"__whole__"`, or None) is the coarse switch above the per-key roles.
-`roles.figure_level_roles` derives every key's role from it:
+`PlotSpec.figure_level` ("one figure per …": a schema key,
+`WHOLE_DATASET` (`"*"`), or None) is the coarse switch above the per-key
+roles. `roles.figure_level_roles` derives every key's role from it:
 
-* Keys above the level are drawn as separate figures.
-* For a 1-D plot, keys below the level become the lines. In Summary
-  (`PlotSpec.summary`), they are collapsed into a band instead.
-* For a categorical plot, the deepest key below the level is the sample, and
-  the others go on x.
+* Keys at or above the level are drawn as separate figures (ITERATE).
+* For a 1-D or x–y plot:
+  * `spec.color`, if the user chose one, is a coloured GROUP layer.
+  * The deepest key is the sample: one line each, or a band in Summary
+    (`PlotSpec.summary`, COLLAPSE).
+  * Every other key inside the figure is a panel (FACET).
+* For a categorical plot:
+  * Explicit GROUP keys stay on x. If there are none, the outermost key
+    inside the figure goes on x.
+  * The rest are averaged over (COLLAPSE). The outermost of those is the
+    sample.
 
 An explicit `roles` entry always wins. Setting a level in the GUI clears
-`roles`/`groups`, so the level decides first.
+`roles`/`groups`, so the level decides first. The whole path (layers, panels,
+axis lines) is in [plot-layers-and-levels.md](plot-layers-and-levels.md).
 
 **Shade.** With a level set, overlaid lines are never dashed.
 `PlotSpec.shade = "gradient"` gives a light → dark ramp over the deepest

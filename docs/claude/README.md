@@ -48,6 +48,7 @@ Rules:
 - [Per-panel overrides](per-panel-overrides.md) — `per-panel-overrides.md`
 - [Plot Studio controls: where each one lives and what it writes](plot-studio-controls.md) — `plot-studio-controls.md`
 - [Plot Studio's rail compared with ggplot2's layers](plot-studio-vs-ggplot2.md) — `plot-studio-vs-ggplot2.md`
+- [Plot levels, layers, panels and axis lines: how they fit together](plot-layers-and-levels.md) — `plot-layers-and-levels.md`
 - [Plot colours: pinned mark colours per level](plot-colors.md) — `plot-colors.md`
 - [Plot panel spacing: margins, cell gaps and bracket rows](plot-panel-spacing.md) — `plot-panel-spacing.md`
 - [Plot presets](plot-presets.md) — `plot-presets.md`
