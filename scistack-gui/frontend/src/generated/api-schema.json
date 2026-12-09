@@ -1567,6 +1567,17 @@
           ],
           "default": null
         },
+        "empty": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": false
+        },
         "refresh": {
           "anyOf": [
             {
@@ -4459,6 +4470,16 @@
           },
           "type": "array"
         },
+        "figure_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "filters": {
           "items": {
             "$ref": "#/$defs/FilterWire"
@@ -4538,6 +4559,12 @@
           },
           "type": "array"
         },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/ReferenceLineWire"
+          },
+          "type": "array"
+        },
         "regression": {
           "anyOf": [
             {
@@ -4567,6 +4594,13 @@
         "sample_in_legend": {
           "type": "boolean"
         },
+        "shade": {
+          "enum": [
+            "gradient",
+            "mono"
+          ],
+          "type": "string"
+        },
         "show_missing_levels": {
           "type": "boolean"
         },
@@ -4588,6 +4622,9 @@
               "type": "null"
             }
           ]
+        },
+        "summary": {
+          "type": "boolean"
         },
         "time_zone": {
           "type": "string"
@@ -4993,6 +5030,27 @@
         }
       },
       "title": "RecentQuery",
+      "type": "object"
+    },
+    "ReferenceLineWire": {
+      "additionalProperties": false,
+      "description": "``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines.",
+      "properties": {
+        "axis": {
+          "enum": [
+            "x",
+            "y"
+          ],
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "variable"
+      ],
+      "title": "ReferenceLine",
       "type": "object"
     },
     "RegressionOptionsWire": {
@@ -6521,6 +6579,16 @@
             }
           ]
         },
+        "panel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "selection": {
           "additionalProperties": true,
           "type": "object"
@@ -6575,6 +6643,17 @@
                       }
                     ],
                     "title": "Name"
+                  },
+                  "panel": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Panel"
                   },
                   "selection": {
                     "additionalProperties": true,

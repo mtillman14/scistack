@@ -139,6 +139,7 @@ export type Caption2 = string | null
 export type PanelNotes2 = PanelNote[]
 export type FollowLatest = boolean
 export type Name = string | null
+export type Panel = string | null
 export type Selection = object
 export type Variable = string | null
 export type Column = string | null
@@ -1072,6 +1073,7 @@ export interface PlotSpec {
   difference_bars?: DifferenceBar[]
   facet?: FacetOptions
   factor_variables?: FactorVariable[]
+  figure_level?: string | null
   filters?: Filter[]
   groups?: string[]
   histogram?: HistogramOptions | null
@@ -1084,16 +1086,19 @@ export interface PlotSpec {
   location_filter?: LocationFilter
   measures: string[]
   panel_overrides?: PanelOverride[]
+  references?: ReferenceLine[]
   regression?: RegressionOptions | null
   roles?: {
     [k: string]: Role
   }
   sample_color?: string | null
   sample_in_legend?: boolean
+  shade?: 'gradient' | 'mono'
   show_missing_levels?: boolean
   show_sample?: string[]
   stat_marks?: StatMarks
   style?: StyleOptions | null
+  summary?: boolean
   time_zone?: string
   variant_sets?: VariantSet[]
   where_check?: WhereCheck | null
@@ -1307,6 +1312,16 @@ export interface PanelOverride {
   y_minimum?: number | null
 }
 /**
+ * ``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "ReferenceLineWire".
+ */
+export interface ReferenceLine {
+  axis?: 'x' | 'y'
+  variable: string
+}
+/**
  * ``scistackplot.RegressionOptions``.
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1400,6 +1415,7 @@ export interface VariantSet {
     [k: string]: string[]
   }
   name?: string | null
+  panel?: string | null
   selection?: {
     [k: string]: unknown
   }
@@ -1470,6 +1486,7 @@ export interface Derived2 {
  */
 export interface DescribeRequest {
   csv_path?: string | null
+  empty?: boolean | null
   refresh?: boolean | null
   variable?: string | null
   where_check?: object | null
@@ -1737,6 +1754,7 @@ export interface VariantSet1 {
   follow_latest?: FollowLatest
   frozen?: Frozen
   name?: Name
+  panel?: Panel
   selection?: Selection
   variable?: Variable
 }

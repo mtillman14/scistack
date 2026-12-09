@@ -137,6 +137,12 @@ CONTINUOUS_X_KINDS = (PlotKind.HISTOGRAM, PlotKind.KDE, PlotKind.REGRESSION)
 #: key is drawn inside the one figure. A sentinel, not a key name.
 WHOLE_DATASET = "*"
 
+#: ``PlotSpec.shade``: how a plot level's individually drawn records are told apart.
+SHADES: tuple[str, ...] = ("gradient", "mono")
+
+#: ``ReferenceLine.axis``: the axis an axis line crosses at its value.
+REFERENCE_AXES: tuple[str, ...] = ("x", "y")
+
 #: Kinds that draw the DISTRIBUTION of their one measure along x — binned
 #: (histogram) or smoothed (KDE) — with y saying how much of it lies there.
 #: The one statement of "univariate": each draws the sample, refuses an x
@@ -1209,7 +1215,7 @@ class ReferenceLine:
     @classmethod
     def from_dict(cls, raw: dict) -> "ReferenceLine":
         axis = str(raw.get("axis") or "x")
-        return cls(variable=str(raw["variable"]), axis=axis if axis in ("x", "y") else "x")
+        return cls(variable=str(raw["variable"]), axis=axis if axis in REFERENCE_AXES else "x")
 
 
 @dataclass
@@ -1952,7 +1958,7 @@ class PlotSpec:
             where_check=WhereCheck.from_dict(raw.get("where_check")),
             figure_level=raw.get("figure_level"),
             summary=bool(raw.get("summary", False)),
-            shade=str(raw.get("shade") or "mono"),
+            shade=str(raw.get("shade")) if raw.get("shade") in SHADES else "mono",
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

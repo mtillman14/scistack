@@ -52,6 +52,7 @@ from scistackplot import (
 )
 from scistackplot.reduce.diffbars import STAT_LABELS, STAT_PAIRS
 from scistackplot.reduce.panels import Y_TITLES
+from scistackplot.model.spec import REFERENCE_AXES, SHADES
 from scistackstats.spec import (
     CELLS,
     DIFFERENCE_SPREADS,
@@ -274,6 +275,15 @@ class VariantSetWire(_Wire):
     variable: str | None = _absent()
     frozen: dict[str, list[str]] = _absent()
     follow_latest: bool = _absent()
+    panel: str | None = _absent()
+
+
+class ReferenceLineWire(_Wire):
+    """``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines."""
+
+    model_config = ConfigDict(title="ReferenceLine")
+    variable: str
+    axis: str = _one_of(REFERENCE_AXES)
 
 
 class CustomPlotWire(_Wire):
@@ -447,6 +457,10 @@ class PlotSpecWire(_Wire):
     level_groups: list[LevelGroupWire] = _absent()
     where_check: WhereCheckWire | None = _absent()
     variant_sets: list[VariantSetWire] = _absent()
+    references: list[ReferenceLineWire] = _absent()
+    figure_level: str | None = _absent()
+    summary: bool = _absent()
+    shade: str = _one_of(SHADES)
 
 
 # --- StatsSpec parts (scistackstats.spec) ------------------------------------

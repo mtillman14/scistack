@@ -57,3 +57,19 @@ test('comparison undefined is stored as null (raw values)', () => {
   const next = plotSpecReducer(BASE, { type: 'setComparison', comparison: undefined })
   assert.equal(next?.comparison, null)
 })
+
+test('Figure actions edit the plot level, mode, shade, panels and axis lines (layers.ts)', () => {
+  let spec = plotSpecReducer(BASE, { type: 'setFigureLevel', level: 'subject' })!
+  assert.equal(spec.figure_level, 'subject')
+  spec = plotSpecReducer(spec, { type: 'setSummary', summary: true })!
+  assert.equal(spec.summary, true)
+  spec = plotSpecReducer(spec, { type: 'setShade', shade: 'gradient' })!
+  assert.equal(spec.shade, 'gradient')
+  spec = plotSpecReducer(spec, { type: 'addReference', variable: 'PeakTime' })!
+  spec = plotSpecReducer(spec, { type: 'setReferenceAxis', index: 0, axis: 'y' })!
+  assert.deepEqual(spec.references, [{ variable: 'PeakTime', axis: 'y' }])
+  spec = plotSpecReducer(spec, { type: 'removeReference', index: 0 })!
+  assert.deepEqual(spec.references, [])
+  spec = plotSpecReducer({ ...spec, variant_sets: [{ name: 'A' }, { name: 'B' }] }, { type: 'setLayerPanel', index: 1, anchor: 'A' })!
+  assert.equal(spec.variant_sets?.[1].panel, 'A')
+})

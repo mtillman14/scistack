@@ -402,6 +402,28 @@ export interface Capabilities {
   factors?: FactorInfo[]
   grouping?: GroupingInfo
   variants?: VariantSummary
+  /** Set on an empty spec (no variable plotted): the blank studio. */
+  empty?: boolean
+  /** How each layer draws under a plot level (`capability.mark_plan`); `text`
+   *  is shown verbatim. Empty without a plot level. */
+  marks?: MarkPlan[]
+  /** Each row's panel and, for a refused share, why (`panel_report`). */
+  panels?: { labels: Record<string, string>; conflicts: Record<string, string> }
+  /** Axis lines, each with why it is not drawn, or null. */
+  references?: { variable: string; axis: string; problem: string | null }[]
+}
+
+/** `scistackplot.model.capability.MarkPlan.to_dict()`. */
+export interface MarkPlan {
+  variable: string
+  kind: string
+  color: string | null
+  shade: string | null
+  panels: string[]
+  averaged: string[]
+  summary: boolean
+  reference: boolean
+  text: string
 }
 
 /** The Grouping section's data model: which factors get one mark per level

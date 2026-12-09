@@ -59,6 +59,8 @@
     "src/components/PlotStudio/groups.cases.test.ts",
     "src/components/PlotStudio/combine.ts",
     "src/components/PlotStudio/combine.test.ts",
+    "src/components/PlotStudio/layers.ts",
+    "src/components/PlotStudio/layers.test.ts",
     "src/components/PlotStudio/dataWarnings.ts",
     "src/components/PlotStudio/dataWarnings.test.ts",
     "src/components/StatStudio/statsActions.ts",

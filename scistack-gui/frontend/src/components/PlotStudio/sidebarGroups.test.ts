@@ -8,6 +8,7 @@ import { test } from 'node:test'
 
 import {
   DEFAULT_OPEN,
+  GROUP_ORDER,
   appearanceSummary,
   chartSummary,
   dataSummary,
@@ -160,4 +161,10 @@ test('appearance summary says when the text is auto, and for where', () => {
     appearanceSummary({ width: 13.33, height: 7.5, font: null, fontTarget: 'slide', yMin: null, yMax: null }),
     '13.33×7.5 in · auto text (slide) · y auto'
   )
+})
+
+test('the Figure group follows Data and starts open (layers plan, Stage 9)', () => {
+  assert.deepEqual(GROUP_ORDER.slice(0, 3), ['data', 'figure', 'chart'])
+  assert.equal(DEFAULT_OPEN.figure, true)
+  assert.equal(parseOpenGroups('{"figure": false}').figure, false)
 })

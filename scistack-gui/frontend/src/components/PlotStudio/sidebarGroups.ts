@@ -1,6 +1,6 @@
 /**
  * The Plot Studio controls rail, grouped in the order a figure is built:
- * DATA → CHART → STRUCTURE → STATISTICS → APPEARANCE
+ * DATA → FIGURE → CHART → STRUCTURE → STATISTICS → APPEARANCE
  * (docs/claude/plot-studio-controls.md).
  *
  * React-free, so `npm test` can run it. Three things live here:
@@ -12,13 +12,14 @@
  *   the spec; they never decide anything the backend decides.
  */
 
-export type GroupId = 'data' | 'chart' | 'structure' | 'statistics' | 'appearance'
+export type GroupId = 'data' | 'figure' | 'chart' | 'structure' | 'statistics' | 'appearance'
 
-export const GROUP_ORDER: GroupId[] = ['data', 'chart', 'structure', 'statistics', 'appearance']
+export const GROUP_ORDER: GroupId[] = ['data', 'figure', 'chart', 'structure', 'statistics', 'appearance']
 
 /** Appearance is long and visited last, so it starts closed. */
 export const DEFAULT_OPEN: Record<GroupId, boolean> = {
   data: true,
+  figure: true,
   chart: true,
   structure: true,
   statistics: true,

@@ -235,6 +235,7 @@ import { BucketAdder, CombineEditor, FigureNavigator, FigureSizeInput, GridSizeI
 import { styles } from './plotStudioStyles'
 import { usePlotStudio } from './usePlotStudio'
 import { DataGroup, ChartGroup, StructureGroup, StatisticsGroup, AppearanceGroup } from './PlotStudioRail'
+import { FigureGroup, RoleCaption, type CaptionItem } from './FigureGroup'
 
 // A difference bar or panel that arrives without one of its dicts goes to
 // scistack.log (2026-10-17: one crashed the tab and the log could not say which).
@@ -724,12 +725,13 @@ export default function PlotStudio(props: Props) {
           }}
         >
           {viewSwitch}
-          {/* Five groups, in the order a figure is built
+          {/* Six groups, in the order a figure is built
               (docs/claude/plot-studio-controls.md). A collapsed group says
               what it holds in one line, so the whole rail fits on a screen.
               Hidden with display:none, not unmounted: an input mid-edit
               keeps its text across a collapse. */}
           <DataGroup s={s} />
+          {!designMode && <FigureGroup s={s} />}
 
           {/* Plot type is the first real decision: it decides what Grouping,
               Statistics and the mark weights offer, so it heads the rail's
@@ -1158,8 +1160,15 @@ export default function PlotStudio(props: Props) {
           </div>
         )}
       </div>
+      {/* What each key is doing (role_labels.role_caption, layout.meta.caption),
+          verbatim. OUTSIDE canvasRef: it must never change what the canvas
+          measures, or the preview would be sized around a caption. */}
+      <RoleCaption caption={(figures[0]?.figure?.layout?.meta as { caption?: CaptionItem[] } | undefined)?.caption} />
       <div style={styles.canvas} ref={canvasRef}>
         {specError && <div style={styles.specError}>{specError}</div>}
+        {capabilities?.empty && (
+          <div style={styles.layoutNote}>No data in this figure. Add a variable to plot.</div>
+        )}
         {/* Say what the fan-out did that the spec did not literally ask for —
             iterating a nested key iterates its ancestors, so the figure count
             is larger than "one per trial" would suggest. */}

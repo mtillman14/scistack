@@ -6,7 +6,7 @@
  * `setSpec(prev => ...)` updater, spread through a 7,000-line component. The
  * edits that are plain field changes live here instead, as typed actions
  * grouped by the rail group whose controls send them
- * (`sidebarGroups.ts`): Data, Chart, Structure, Statistics, Appearance.
+ * (`sidebarGroups.ts`): Data, Figure, Chart, Structure, Statistics, Appearance.
  * `PlotStudio` dispatches them through `setSpec(prev => plotSpecReducer(prev,
  * action))`, so every action is still one undo step.
  *
@@ -24,6 +24,15 @@ import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } fr
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
 import { editCheckFilter } from './whereCheck.js'
+import {
+  addReference,
+  removeReference,
+  setFigureLevel,
+  setLayerPanel,
+  setReferenceAxis,
+  setShade,
+  setSummary,
+} from './layers.js'
 
 import type {
   Aggregation,
@@ -61,6 +70,14 @@ export type PlotSpecAction =
   | { type: 'setXMeasure'; name: string | null }
   | { type: 'setTimeZone'; mode: string }
   | { type: 'editWhereCheck'; index: number; patch: Partial<Pick<WhereCheckFilter, 'op' | 'value' | 'enabled'>> }
+  // Figure (layers.ts)
+  | { type: 'setFigureLevel'; level: string | null }
+  | { type: 'setSummary'; summary: boolean }
+  | { type: 'setShade'; shade: 'gradient' | 'mono' }
+  | { type: 'setLayerPanel'; index: number; anchor: string | null }
+  | { type: 'addReference'; variable: string; axis?: 'x' | 'y' }
+  | { type: 'removeReference'; index: number }
+  | { type: 'setReferenceAxis'; index: number; axis: 'x' | 'y' }
   // Chart
   | { type: 'setCategorical'; patch: CategoricalOptions }
   | { type: 'setBarStack'; stack: boolean }
@@ -102,6 +119,20 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return { ...spec, time_zone: action.mode }
     case 'editWhereCheck':
       return editCheckFilter(spec, action.index, action.patch)
+    case 'setFigureLevel':
+      return setFigureLevel(spec, action.level)
+    case 'setSummary':
+      return setSummary(spec, action.summary)
+    case 'setShade':
+      return setShade(spec, action.shade)
+    case 'setLayerPanel':
+      return setLayerPanel(spec, action.index, action.anchor)
+    case 'addReference':
+      return addReference(spec, action.variable, action.axis)
+    case 'removeReference':
+      return removeReference(spec, action.index)
+    case 'setReferenceAxis':
+      return setReferenceAxis(spec, action.index, action.axis)
     case 'setCategorical':
       return { ...spec, categorical: { ...(spec.categorical ?? {}), ...action.patch } }
     case 'setBarStack':

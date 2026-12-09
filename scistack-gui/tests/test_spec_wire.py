@@ -31,6 +31,7 @@ from scistack_gui.api import spec_wire as w
 from scistack_gui.api.wire_schema import api_json_schema
 from scistackplot.model.where_check import WhereCheck, WhereCheckFilter
 from scistackplot import (
+    ReferenceLine,
     Aggregation,
     Alias,
     BarOptions,
@@ -250,8 +251,13 @@ def _maximal_plot_spec() -> PlotSpec:
                 variable="Force",
                 frozen={"Code:f": ["v1"]},
                 follow_latest=True,
+                panel="v0",
             )
         ],
+        references=[ReferenceLine("PeakTime", axis="y")],
+        figure_level="subject",
+        summary=True,
+        shade="gradient",
     )
 
 
