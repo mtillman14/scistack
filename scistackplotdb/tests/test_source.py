@@ -72,6 +72,17 @@ def test_shallow_variable_broadcasts_across_deeper_rows(seeded):
     # One subject-level Mass value reused across that subject's 4 trial rows.
     assert len(table.frame) == 12
     assert table.frame.groupby("subject")["Mass"].nunique().max() == 1
+    # Broadcast across trial rows, Mass is still a SUBJECT-level variable
+    # (layers plan, Stage 2: LongTable.measure_level).
+    assert table.measure_level("StepLength") == table.schema_levels[-1]
+    assert table.measure_level("Mass") == "subject"
+
+
+def test_a_single_variable_reports_its_own_level(seeded):
+    source = ScidbSource(seeded)
+    assert source.get_table(["Mass"]).measure_level("Mass") == "subject"
+    steps = source.get_table(["StepLength"])
+    assert steps.measure_level("StepLength") == steps.schema_levels[-1] != "subject"
 
 
 def test_join_keeps_both_measures_when_data_columns_share_a_name(seeded):

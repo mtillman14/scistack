@@ -164,3 +164,14 @@ def test_a_two_branch_join_is_refused_naming_both_sides(seeded):
     message = str(excinfo.value)
     assert "location" in message and "person" in message
     assert "link" in message
+
+
+def test_a_cross_branch_measure_reports_its_own_keys_and_level(seeded):
+    """A variable's keys are the SET its records name, branch and all (layers
+    plan, Stage 2): ItemPrice lives at item, PersonAge at person."""
+    source = ScidbSource(seeded)
+    price = source.get_table(["ItemPrice"])
+    assert price.measure("ItemPrice").keys == price.schema_levels
+    assert price.measure_level("ItemPrice") == "item"
+    age = source.get_table(["PersonAge"])
+    assert age.measure_level("PersonAge") == "person"

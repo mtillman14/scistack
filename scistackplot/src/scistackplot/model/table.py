@@ -199,6 +199,16 @@ class MeasureInfo:
     #: a raw text measure and on every numeric one. Typed loosely to keep
     #: `table` below `spec` in the import graph.
     categorical: Any = None
+    #: The schema keys this variable's records name, outermost first
+    #: (``["subject", "session", "trial"]``): where the variable LIVES. Its
+    #: level is the deepest of them (``LongTable.measure_level``). Empty for a
+    #: source with no hierarchy (a CSV), which is the honest answer. Not
+    #: ``levels``: that is a text measure's categories.
+    keys: list[str] = field(default_factory=list)
+    #: The variable's declared unit (the project's ``[units]`` table), or None
+    #: when undeclared. Compared when two layers share a panel axis
+    #: (``capability.panel_conflicts``); None is "unknown", never a mismatch.
+    unit: str | None = None
 
     @property
     def display(self) -> str:
@@ -362,6 +372,21 @@ class LongTable:
     def shape_of(self, measure: str) -> Shape:
         return self.measure(measure).shape
 
+    def measure_level(self, measure: str) -> str | None:
+        """The deepest schema key ``measure``'s records name: its LEVEL.
+
+        A trial-level variable is ``"trial"``, a subject-level one
+        ``"subject"``. None when the table has no hierarchy (a CSV). The one
+        owner of "which level is this variable at" (plan-plot-studio-layers-
+        and-levels, Stage 2): the plot level, the mark rule and axis lines
+        read it here.
+        """
+        keys = self.measure(measure).keys
+        if not keys:
+            return None
+        depths = self.factor_depths
+        return max(keys, key=lambda key: (depths.get(key, 0), keys.index(key)))
+
     @property
     def factor_depths(self) -> dict[str, int | float]:
         """``{factor: depth}`` for every factor that has one — the sort key a
@@ -396,6 +421,8 @@ class LongTable:
         factor_depths: dict[str, int] | None = None,
         schema_levels: Iterable[str] = (),
         measure_labels: dict[str, str] | None = None,
+        measure_keys: dict[str, list[str]] | None = None,
+        measure_units: dict[str, str] | None = None,
     ) -> "LongTable":
         """
         Build a LongTable, inferring column roles when they aren't given.
@@ -520,6 +547,12 @@ class LongTable:
                     # so without the column name lying about what is in it.
                     label=(measure_labels or {}).get(column),
                     temporal=temporal_measure,
+                    # Where the variable lives. A source that knows (scidb)
+                    # says so; otherwise every schema key this table carries,
+                    # which is right for one variable and for a stack (stacking
+                    # requires the same schema level).
+                    keys=list((measure_keys or {}).get(column, present_levels)),
+                    unit=(measure_units or {}).get(column) or None,
                 )
             )
 

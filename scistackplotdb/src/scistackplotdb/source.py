@@ -685,6 +685,7 @@ class ScidbSource(BaseSource):
             variant_columns = list(primary.variant_columns)
             variant_axes = list(primary.variant_axes)
             measure_names = [measures[0]]
+            measure_keys = {measures[0]: list(primary.levels)}
             # Open on the current code version.
             latest_column = primary.latest_column
             default_pin = {latest_column: True} if latest_column else None
@@ -726,6 +727,13 @@ class ScidbSource(BaseSource):
                 }.values()
             )
             measure_names = [measures[0], x_measure]
+            # Each side keeps ITS OWN level: a subject-level Mass broadcast across
+            # trial rows is still a subject-level variable (Stage 2 of the
+            # layers plan; `LongTable.measure_level`).
+            measure_keys = {
+                measures[0]: list(primary.levels),
+                x_measure: list(secondary.levels),
+            }
             # `join_frames` now carries both sides' flags through the merge and
             # ANDs them, so the pin-latest default applies to two-measure plots
             # too. It used to drop the flag, which made a relational scatter the
@@ -782,6 +790,7 @@ class ScidbSource(BaseSource):
             # that decides which keys a fan-out has to iterate together and in
             # which order (roles.fanout_keys).
             schema_levels=levels,
+            measure_keys=measure_keys,
         )
         Log.debug(
             "get_table(%s): %d row(s), factors=%s",
