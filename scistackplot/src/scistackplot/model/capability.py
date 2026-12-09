@@ -407,6 +407,9 @@ def capabilities(
     which kinds are selectable, why the others are not, and what the default
     would be for the current role assignment.
     """
+    if spec.is_empty:
+        return empty_capabilities(spec)
+
     from ..reduce.cell import apply_cell_collapse, cell_collapses
     from ..reduce.categorical import apply_categorical
     from ..export.plot_data import data_export_options
@@ -620,6 +623,49 @@ def capabilities(
                 and derived.measure(spec.x_measure).temporal
             ),
         },
+    }
+
+
+def empty_capabilities(spec: PlotSpec) -> dict:
+    """The capability report of a figure with no data (``PlotSpec.empty``).
+
+    The SAME keys as :func:`capabilities`, so the panel renders one shape
+    either way. Every list is empty and every feature is unavailable with the
+    reason "no data". ``empty`` is the one flag the panel keys its blank state
+    off.
+    """
+    no_data = "Add a variable to plot."
+    Log.info("[empty_spec] capabilities: no variable plotted", layer="scistackplot")
+    return {
+        "empty": True,
+        "shape": "",
+        "raw_shape": "",
+        "cell_collapse": {
+            "applies": False,
+            "active": False,
+            "statistic": str(spec.cell_statistic),
+        },
+        "collapse": {"order": [], "sample": None, "pooled": spec.aggregate.pooled},
+        "has_sample": False,
+        "sample_overlay": None,
+        "difference_bars": {"available": False, "reason": no_data},
+        "comparison": None,
+        "data_export": {"available": False, "reason": no_data},
+        "code_export": {"available": False, "reason": no_data},
+        "default": "",
+        "available": [],
+        "kinds": [],
+        "roles": {},
+        "factors": [],
+        "grouping": None,
+        "variants": None,
+        "time_zone": None,
+        "histogram": None,
+        "regression": None,
+        "kde": None,
+        "categorical": None,
+        "bar": bar_summary(spec),
+        "x_measure": {"current": spec.x_measure, "temporal": False},
     }
 
 

@@ -1628,8 +1628,31 @@ class PlotSpec:
 
     # ---- convenience accessors ------------------------------------------
 
+    @classmethod
+    def empty(cls) -> "PlotSpec":
+        """A figure with no data in it: Plot Studio's blank state.
+
+        Data is one removable setting among many
+        (docs/claude/plot-studio-vs-ggplot2.md, "The studio can be empty").
+        Every other setting a caller puts on an empty spec (colours, aliases,
+        y limits, the plot level) is kept and stays DORMANT until data it
+        names is added back.
+        """
+        return cls(measures=[])
+
+    @property
+    def is_empty(self) -> bool:
+        """No variable is plotted. ``resolve`` draws nothing and
+        ``capabilities`` reports an empty control surface; neither validates."""
+        return not self.measures
+
     @property
     def y_measure(self) -> str:
+        if not self.measures:
+            raise IndexError(
+                "This PlotSpec is empty (no variable plotted), so it has no y "
+                "measure. Check spec.is_empty first."
+            )
         return self.measures[0]
 
     @property

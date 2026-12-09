@@ -169,7 +169,7 @@ def restore_spec(raw: Any, *, fallback_measure: str | None = None) -> Restored:
     _log_notes("restore", notes)
     Log.info(
         "[restore] %s: %d stored setting(s), %d note(s)",
-        spec.y_measure,
+        "(empty)" if spec.is_empty else spec.y_measure,
         len(raw),
         len(notes),
         layer=LAYER,
@@ -196,6 +196,9 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
     from ..reduce.variants import apply_variant_sets, stale_role_names
 
     notes: list[RestoreNote] = []
+    if spec.is_empty:
+        # Nothing to check against the data: every setting is dormant.
+        return Restored(spec=spec, notes=notes)
     if spec.y_measure not in table.measure_names:
         notes.append(
             RestoreNote(
@@ -525,11 +528,11 @@ def _default_of(spec_field) -> Any:
 
 
 def _usable_measures(measures: Any) -> bool:
-    return (
-        isinstance(measures, list)
-        and bool(measures)
-        and all(isinstance(m, str) and m for m in measures)
-    )
+    """A list of measure names. ``[]`` is usable: it is an EMPTY figure, stored
+    on purpose (``PlotSpec.empty``). Only a missing or unreadable value falls
+    back to a measure, which is what the fallback is for: a corrupted stored
+    spec."""
+    return isinstance(measures, list) and all(isinstance(m, str) and m for m in measures)
 
 
 def _join(path: str, key: str) -> str:

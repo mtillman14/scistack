@@ -371,7 +371,13 @@ def resolve(
     for a caller reporting progress to a user. Before, not after: a fan-out of
     two figures that reports only completions is silent for the entire first
     figure, which is the half of the time the user is actually waiting.
+
+    An empty spec (``PlotSpec.is_empty``) resolves to no figures. It is a valid
+    state (Plot Studio with every variable removed), not an error.
     """
+    if spec.is_empty:
+        Log.info("[empty_spec] resolve: no variable plotted, no figures", layer=LAYER)
+        return []
     with Log.timer(
         "resolve", layer=LAYER, extra=str(spec.kind), live=narrate
     ) as timing:

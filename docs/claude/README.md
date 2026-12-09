@@ -47,6 +47,7 @@ Rules:
 - [Named Variant Rows, and the Variant-Selection DAG](plot-variant-rows.md) — `plot-variant-rows.md`
 - [Per-panel overrides](per-panel-overrides.md) — `per-panel-overrides.md`
 - [Plot Studio controls: where each one lives and what it writes](plot-studio-controls.md) — `plot-studio-controls.md`
+- [Plot Studio's rail compared with ggplot2's layers](plot-studio-vs-ggplot2.md) — `plot-studio-vs-ggplot2.md`
 - [Plot colours: pinned mark colours per level](plot-colors.md) — `plot-colors.md`
 - [Plot panel spacing: margins, cell gaps and bracket rows](plot-panel-spacing.md) — `plot-panel-spacing.md`
 - [Plot presets](plot-presets.md) — `plot-presets.md`
