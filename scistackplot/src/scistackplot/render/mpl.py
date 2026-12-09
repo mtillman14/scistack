@@ -686,6 +686,7 @@ def _draw_lines(ax, frame, resolved) -> None:
                 ),
             )
     _dash_legend_handles(ax, resolved)
+    _shade_legend_handle(ax, resolved)
 
 
 def _draw_band(ax, frame, resolved) -> None:
@@ -730,6 +731,13 @@ def _dash_legend_handles(ax, resolved) -> None:
         return
     for sid in ids:
         ax.plot([], [], color="#555555", linewidth=2, linestyle=MPL_DASHES[resolved.dash_styles[sid]], label=resolved.text.dash_id(sid))
+
+
+def _shade_legend_handle(ax, resolved) -> None:
+    """The gradient shade's ONE legend entry (``resolved.shade_label``,
+    "trial 1 → 5"): a grey line, de-duplicated by label like the dashes."""
+    if resolved.shade_label:
+        ax.plot([], [], color="#888888", linewidth=2, label=resolved.shade_label)
 
 
 def _draw_bars(ax, frame, resolved) -> None:

@@ -106,7 +106,7 @@ def test_both_renderers_draw_each_line_in_its_traces_colour(knee):
     figure = resolve(_spec(), table)[0]
     payload = render_plotly(figure)
     trace_colours = {
-        t["hovertext"]: t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines"
+        t["hovertext"]: t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext")
     }
     shapes = [s for s in payload["layout"]["shapes"] if s.get("name", "").startswith("reference:")]
     assert len(shapes) == 6

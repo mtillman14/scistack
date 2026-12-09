@@ -86,7 +86,7 @@ def test_mono_draws_every_trial_in_its_colour(table):
     figure = resolve(_spec(), table)[0]
     assert figure.dash_styles == {} and figure.shade_styles == {}
     payload = render_plotly(figure)
-    colours = {t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines"}
+    colours = {t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext")}
     assert len(colours) == 2, "one per condition"
 
 
@@ -106,12 +106,12 @@ def test_plotly_and_matplotlib_shade_alike(table):
     figure = resolve(_spec(shade="gradient"), table)[0]
     payload = render_plotly(figure)
     plotly_colours = {
-        t["hovertext"]: t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines"
+        t["hovertext"]: t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext")
     }
     first, last = plotly_colours["pre | 1"], plotly_colours["pre | 7"]
     assert first != last
     assert last == shade_mix(last, 1.0)
-    assert all(t["line"]["dash"] == "solid" for t in payload["data"] if t.get("mode") == "lines")
+    assert all(t["line"]["dash"] == "solid" for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext"))
 
     rendered = render_matplotlib(figure)
     fig = rendered if hasattr(rendered, "axes") else rendered.figure
@@ -140,6 +140,29 @@ def test_the_export_shades_as_the_preview(table, frame):
     }
     matplotlib.pyplot.close(exported)
     expected = {
-        t["line"]["color"] for t in render_plotly(preview)["data"] if t.get("mode") == "lines"
+        t["line"]["color"] for t in render_plotly(preview)["data"] if t.get("mode") == "lines" and t.get("hovertext")
     }
     assert expected <= drawn
+
+
+def test_the_shade_is_one_legend_entry_and_the_caption_names_it(table):
+    figure = resolve(_spec(shade="gradient"), table)[0]
+    assert figure.shade_label == "trial 1 → 7"
+    payload = render_plotly(figure)
+    names = [t["name"] for t in payload["data"] if t.get("showlegend") and t.get("name")]
+    assert names.count("trial 1 → 7") == 1
+    assert not any(n in TRIALS for n in names), "no entry per trial"
+    assert payload["layout"]["meta"]["caption"] == [
+        {"key": "Separate figures", "value": "subject"},
+        {"key": "Colour", "value": "condition"},
+        {"key": "Shade", "value": "trial"},
+    ]
+
+    from scistackplot import render_matplotlib
+
+    rendered = render_matplotlib(figure)
+    fig = rendered if hasattr(rendered, "axes") else rendered.figure
+    texts = [t.get_text() for legend in fig.legends for t in legend.get_texts()]
+    texts += [t.get_text() for ax in fig.axes if ax.get_legend() for t in ax.get_legend().get_texts()]
+    matplotlib.pyplot.close(fig)
+    assert "trial 1 → 7" in texts

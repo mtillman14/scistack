@@ -50,3 +50,28 @@ def test_payload_is_keyed_by_role_id():
         "group": "Compare", "facet": "Separate sections", "iterate": "Separate tables", "collapse": "Average over",
     }
     assert set(SURFACES) == set(ROLE_LABELS)
+
+
+# --- the caption under the preview (layers plan, Stage 7) ----------------------
+
+
+def test_role_caption_names_each_idea_in_the_users_words():
+    from scistackplot.model.role_labels import role_caption
+
+    roles = {
+        "subject": Role.ITERATE, "condition": Role.GROUP, "trial": Role.GROUP,
+        "Panel": Role.FACET, "session": Role.COLLAPSE,
+    }
+    assert role_caption(roles, figure_level="subject", color="condition", shade="trial") == [
+        {"key": "Separate figures", "value": "subject"},
+        {"key": "Colour", "value": "condition"},
+        {"key": "Shade", "value": "trial"},
+        {"key": "Separate panels", "value": "Panel"},
+        {"key": "Average over", "value": "session"},
+    ]
+
+
+def test_no_caption_without_a_plot_level():
+    from scistackplot.model.role_labels import role_caption
+
+    assert role_caption({"subject": Role.ITERATE}, figure_level=None) == []

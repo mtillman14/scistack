@@ -379,6 +379,18 @@ def render(
 
         if legend_on and len(dash_levels(resolved)) > 1:
             traces.extend(_dash_legend_traces(resolved))
+        if legend_on and resolved.shade_label:
+            # The gradient shade's one entry ("trial 1 → 5"), after the colours.
+            traces.append(
+                {
+                    "type": "scatter", "mode": "lines", "x": [None], "y": [None],
+                    "name": resolved.shade_label, "legendgroup": "shade",
+                    "showlegend": True, "line": {"color": "#888888", "width": 2},
+                }
+            )
+        # What each key is doing, in the user's words (role_labels.role_caption):
+        # the line under the preview. Preview only; never exported.
+        layout["meta"]["caption"] = list(resolved.caption)
 
         # The font the decisions were measured in (matplotlib's default),
         # so the preview's glyphs are the ones the export was fitted to.

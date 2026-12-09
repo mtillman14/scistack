@@ -314,6 +314,15 @@ class ResolvedPlot:
     #: in the key's natural order, instead of being dashed. Decided once in
     #: ``reduce`` like ``dash_styles``; ``render.base.shaded_color`` applies it.
     shade_styles: dict[str, float] = field(default_factory=dict)
+    #: The key a gradient shade ramps over (the deepest schema key among the
+    #: uncoloured layers), or None. Names the shade's legend entry.
+    shade_key: str | None = None
+    #: The shade's ONE legend entry ("trial 1 → 5"), or None: a ramp is
+    #: named by its ends, never one entry per level.
+    shade_label: str | None = None
+    #: ``role_labels.role_caption``: what each key is doing, in the user's
+    #: words, for the line under the preview. Empty without a plot level.
+    caption: list = field(default_factory=list)
     #: "Show sample" (``PlotSpec.show_sample``): the shown keys, outermost
     #: first â the identity of one overlay point â empty when no overlay is
     #: drawn. ``sample_join`` says whether the points sharing that identity

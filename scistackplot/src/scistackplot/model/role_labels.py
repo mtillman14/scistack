@@ -72,3 +72,37 @@ def role_labels_payload(surface: str) -> dict[str, str]:
     if surface not in ROLE_LABELS:
         raise ValueError(f"unknown role-label surface {surface!r}; expected one of {SURFACES}")
     return {str(role): label for role, label in ROLE_LABELS[surface].items()}
+
+
+def role_caption(
+    roles: dict[str, Role],
+    *,
+    figure_level: str | None,
+    color: str | None = None,
+    shade: str | None = None,
+    surface: str = "figure",
+) -> list[dict[str, str]]:
+    """What each key is doing in this figure, in the user's words:
+    ``[{"key": "Separate figures", "value": "subject"}, …]``, outermost
+    idea first. Shown under the preview so a figure says how it was built
+    (layers plan, Stage 7); never exported. ``[]`` without a plot level —
+    the old per-factor rail already names every role on its own controls.
+    """
+    if figure_level is None:
+        return []
+    by_role: dict[Role, list[str]] = {}
+    for name, role in roles.items():
+        by_role.setdefault(role, []).append(name)
+    caption: list[dict[str, str]] = []
+
+    def add(label: str, names: list[str]) -> None:
+        if names:
+            caption.append({"key": label, "value": ", ".join(names)})
+
+    add(role_label_for(Role.ITERATE, surface), by_role.get(Role.ITERATE, []))
+    add("Colour", [color] if color else [])
+    add("Shade", [shade] if shade else [])
+    add(role_label_for(Role.FACET, surface), by_role.get(Role.FACET, []))
+    add(role_label_for(Role.COLLAPSE, surface), by_role.get(Role.COLLAPSE, []))
+    Log.debug("[caption] %s", caption, layer=LAYER)
+    return caption

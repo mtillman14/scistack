@@ -91,6 +91,7 @@ from ..model.spec import (
     grid_shape_for,
     value_spellings,
 )
+from ..model.role_labels import role_caption
 from ..model.table import LongTable, natural_sort_key
 from ..text.xaxis import LEAF_SEPARATOR, XPlan, plan_x_axis
 from .spaghetti import overlay_offsets, series_offsets
@@ -1709,6 +1710,8 @@ def _build_figure(
             dash_layers = [name for name in series_layers if name != color]
             lines = spec.kind in (PlotKind.LINE, PlotKind.BAND)
             shade_styles: dict[str, float] = {}
+            shade_key: str | None = None
+            shade_label: str | None = None
             shading = lines and spec.figure_level is not None
             dash_styles = _dash_styles(panels) if lines and not shading else {}
             if shading:
@@ -1729,6 +1732,15 @@ def _build_figure(
                     if spec.shade == "gradient"
                     else {}
                 )
+                if shade_styles:
+                    depths = table.factor_depths
+                    keyed = [n for n in dash_layers if depths.get(n) is not None]
+                    shade_key = max(keyed, key=lambda n: depths[n]) if keyed else None
+                if shade_key is not None and shade_key in frame.columns:
+                    present = set(frame[shade_key].astype(str))
+                    ordered = [str(v) for v in table.factor(shade_key).levels if str(v) in present]
+                    if len(ordered) > 1:
+                        shade_label = f"{shade_key} {ordered[0]} \u2192 {ordered[-1]}"
                 Log.debug(
                     "[shade] %s over %s: %d id(s) instead of dashes",
                     spec.shade, dash_layers, len(ids), layer=LAYER,
@@ -1908,6 +1920,11 @@ def _build_figure(
             series_offsets=line_offsets,
             dash_styles=dash_styles,
             shade_styles=shade_styles,
+            shade_key=shade_key,
+            shade_label=shade_label,
+            caption=role_caption(
+                roles, figure_level=spec.figure_level, color=color, shade=shade_key
+            ),
             sample_shown=list(overlay.shown) if overlay_frame is not None else [],
             sample_join=bool(join.join) if join is not None else False,
             sample_join_reason=join.reason if join is not None else "",
