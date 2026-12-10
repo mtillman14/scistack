@@ -280,7 +280,10 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         # 5. Plot Studio on SeasonAvg: a bar per player, saved.
         var_avg.click(position={"x": 4, "y": 4})
         g.open_plot_studio(page, srv, "SeasonAvg")
-        page.get_by_role("button", name="Advanced").click()
+        # g.click: CI (2026-12-09) found the button covered by "<div> from <div>
+        # subtree" for 60 s; on a cover this names its testid/class chain and
+        # text and saves a screenshot.
+        g.click(page, srv, page.get_by_role("button", name="Advanced"), "Advanced view")
         page.locator("label").filter(has_text="Bar + error").filter(has_not_text="Horizontal") \
             .locator("input[type=radio]").check()
         page.wait_for_function(
