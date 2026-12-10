@@ -12,6 +12,7 @@ saved positions, and the frontend assigns dagre positions for new nodes.
 """
 
 import logging
+import threading
 import time
 
 from scidb.store.database import DatabaseManager
@@ -250,7 +251,40 @@ def build_aggregate(db, scidb_agg: dict):
     return gb.split_call_sites_by_claims(agg, node_wiring.claimed_wirings(db))
 
 
+#: Serializes identity resolution: read the association table, decide, write.
+#: Two builds on two threads (a dag_updated refresh racing a run-end refresh)
+#: both read the table before either wrote, both planned a re-key of the same
+#: hand-placed node, and each minted a DIFFERENT random id; the loser left a
+#: claim under its id on `main` — a phantom node (scistack-debug.log
+#: 2026-12-10 15:59:11, docs/claude/node-rekey-and-per-node-glue.md §1).
+#: Re-entrant: held only around `_resolve_node_identity`, never across a
+#: whole build, which takes seconds.
+_IDENTITY_LOCK = threading.RLock()
+
+
 def _resolve_node_identity(
+    db: DatabaseManager,
+    agg,
+    manual_edges,
+    manual_nodes: dict,
+    hidden_edge_ids,
+):
+    """One thread at a time through :func:`_resolve_node_identity_unlocked`."""
+    t0 = time.perf_counter()
+    with _IDENTITY_LOCK:
+        waited = time.perf_counter() - t0
+        if waited > 0.05:
+            logger.info(
+                "[node_identity] waited %.3fs for another build's identity "
+                "resolution to finish",
+                waited,
+            )
+        return _resolve_node_identity_unlocked(
+            db, agg, manual_edges, manual_nodes, hidden_edge_ids
+        )
+
+
+def _resolve_node_identity_unlocked(
     db: DatabaseManager,
     agg,
     manual_edges,
@@ -375,15 +409,36 @@ def _resolve_node_identity(
         from scistack_gui.stores import layout as layout_store
         from scistack_gui.stores import pipeline_store as _ps
 
+        moved_nothing: set[str] = set()
         for old, new in plan.rekeys.items():
             counts = _ps.rebase_node(db, old, new)
             counts["positions"] = layout_store.rebase_node_positions(old, new)
+            if not any(counts.values()):
+                # The old id is already gone — another build (or process)
+                # re-keyed it first. Recording a claim for THIS build's minted
+                # id would leave a second node claiming the same wiring, on
+                # `main` because `scope_of(old)` no longer finds old.
+                moved_nothing.add(new)
+                logger.warning(
+                    "[pipeline] re-key %s -> %s moved nothing: %s no longer "
+                    "exists (already re-keyed elsewhere?) — recording no claim "
+                    "for %s",
+                    old,
+                    new,
+                    old,
+                    new,
+                )
+                continue
             logger.info(
                 "[pipeline] re-keyed function node %s -> %s (id grammar): %s",
                 old,
                 new,
                 counts,
             )
+        if moved_nothing:
+            plan.to_record = [
+                row for row in plan.to_record if row[0] not in moved_nothing
+            ]
     for node_id, wiring, scope in plan.to_record:
         node_wiring.record(db, node_id, wiring, scope=scope)
 

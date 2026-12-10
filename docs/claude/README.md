@@ -96,6 +96,7 @@ Rules:
 - [Multi-session GUI: one tab per database](gui-multi-session.md) — `gui-multi-session.md`
 - [Node click → right-sidebar settings panel](node-click-to-sidebar.md) — `node-click-to-sidebar.md`
 - [Node identity: which ids are computed and which are allocated](node-identity.md) — `node-identity.md` (§13: node redirects, an edge drawn from a folded id)
+- [Node re-keying race and per-node glue resolution](node-rekey-and-per-node-glue.md) — `node-rekey-and-per-node-glue.md` (two builds re-keying one hand-placed node; MATLAB command resolving edges per function, not per node)
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`
 - [Planning keys, ragged keys and "not recorded"](planning-keys.md) — `planning-keys.md`

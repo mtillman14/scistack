@@ -150,7 +150,60 @@ def _fn_node_ids(function_name: str, manual_edges: list[dict], manual_nodes: dic
     return ids
 
 
-def _resolve_matlab_wiring(function_name: str, manual_edges: list[dict], manual_nodes: dict):
+def _matlab_node_ids(
+    function_name: str,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None",
+) -> set[str]:
+    """The node ids whose wiring ONE generated MATLAB call reads.
+
+    A call is one node: ``{node_id}``, as every other caller of
+    ``resolve_function_edges`` passes. ``resolve_function_edges`` merges the
+    ids it is given into one slot per parameter, so handing it every node of
+    the function made two placements of one function share their glue extras,
+    last one winning (scistack-debug.log 2026-12-10 16:01:32: the FilteredEMG
+    node's gait-event glue ran with the XSENS node's ``fs=100.0`` instead of
+    its own ``delsys_sampling_frequency=2000``;
+    docs/claude/node-rekey-and-per-node-glue.md §2).
+
+    Without a node id (an API caller that named only the function) the
+    function-wide set is the only answer there is; WARN when it merges more
+    than one node, because then the call is a blend of several nodes.
+    """
+    if node_id:
+        return {node_id}
+    ids = _fn_node_ids(function_name, manual_edges, manual_nodes)
+    from scistack_gui.ids import fn_nodes_prefix, strip_placement
+
+    nodes = {
+        strip_placement(n) for n in ids if strip_placement(n).startswith(fn_nodes_prefix(function_name))
+    }
+    if len(nodes) > 1:
+        logger.warning(
+            "generate_matlab_command: %s: no node_id given, so %d nodes of it "
+            "are merged into one MATLAB call (%s) — where their wiring differs "
+            "the last one wins",
+            function_name,
+            len(nodes),
+            sorted(nodes),
+        )
+    else:
+        logger.info(
+            "generate_matlab_command: %s: no node_id given; reading the wiring "
+            "of %s",
+            function_name,
+            sorted(nodes) or "no node",
+        )
+    return ids
+
+
+def _resolve_matlab_wiring(
+    function_name: str,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
+):
     """``ResolvedEdges`` for *function_name*'s canvas wiring.
 
     The MATLAB command generators used to hand-roll this edge scan twice
@@ -165,7 +218,7 @@ def _resolve_matlab_wiring(function_name: str, manual_edges: list[dict], manual_
     # Both callers that load edges here pass them through
     # graph_builder.visible_manual_edges first, so nothing is left to hide.
     return resolve_function_edges(
-        fn_node_ids=_fn_node_ids(function_name, manual_edges, manual_nodes),
+        fn_node_ids=_matlab_node_ids(function_name, manual_edges, manual_nodes, node_id),
         manual_edges=manual_edges,
         manual_nodes=manual_nodes,
         existing_node_labels={},
@@ -173,7 +226,11 @@ def _resolve_matlab_wiring(function_name: str, manual_edges: list[dict], manual_
 
 
 def _collect_sweep_params(
-    function_name: str, saved_sweeps: dict, manual_edges: list[dict], manual_nodes: dict
+    function_name: str,
+    saved_sweeps: dict,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, list]:
     """``{param_name: [values]}`` for every Parameter node wired into
     *function_name*.
@@ -189,7 +246,7 @@ def _collect_sweep_params(
     Keyed by parameter name, looked up by declared name — the two differ
     whenever a Parameter feeds a parameter of another name.
     """
-    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes)
+    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     return {
         param_name: saved_sweeps[decl_name]
         for param_name, decl_name in resolved.parameter_params.items()
@@ -198,7 +255,10 @@ def _collect_sweep_params(
 
 
 def _collect_declared_names(
-    function_name: str, manual_edges: list[dict], manual_nodes: dict
+    function_name: str,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, str]:
     """``{param_name: declared name}`` for every Parameter AND PathInput node
     wired into *function_name* — the generated call's ``parameter_names=``,
@@ -207,7 +267,7 @@ def _collect_declared_names(
     the name is a fact about the wiring, the values are
     ``_collect_sweep_params``' business.
     """
-    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes)
+    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     # An EachOf of PathInputs names no single declaration; each arm records
     # its own name (scidb takes a PathInput's declared name from its key).
     names = {
@@ -228,7 +288,10 @@ def _collect_declared_names(
 
 
 def _collect_variable_inputs(
-    function_name: str, manual_edges: list[dict], manual_nodes: dict
+    function_name: str,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, list[str]]:
     """``{param_name: [variable type names]}`` for every Variable node wired
     into *function_name*.
@@ -247,12 +310,15 @@ def _collect_variable_inputs(
     Python run path (``execution_service.build_run_inputs``) has always
     consumed all three from that dict.
     """
-    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes)
+    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     return dict(resolved.input_type_candidates)
 
 
 def _collect_glue_chains(
-    function_name: str, manual_edges: list[dict], manual_nodes: dict
+    function_name: str,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, list[dict]]:
     """``{param_name: [{"name", "language", "source_file"}, ...]}`` for every
     glue chain wired into *function_name*, in application order.
@@ -268,7 +334,7 @@ def _collect_glue_chains(
     Reads the same ``ResolvedEdges`` the PathInput, Parameter and Variable
     collectors read — one scan of the wiring for all four kinds.
     """
-    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes)
+    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     if not resolved.glue_chains:
         return {}
 
@@ -346,9 +412,18 @@ def _collect_glue_chains(
             _warn_on_glue_language(function_name, param, chain)
     if out:
         logger.info(
-            "generate_matlab_command: %s: glue chains %s",
+            "generate_matlab_command: %s (node %s): glue chains %s",
             function_name,
-            {p: [s["name"] + f"({s['language']})" for s in c] for p, c in out.items()},
+            node_id or "<none: function-wide>",
+            {
+                p: [
+                    s["name"]
+                    + f"({s['language']})"
+                    + (f" extras={s['extra_inputs']}" if s.get("extra_inputs") else "")
+                    for s in c
+                ]
+                for p, c in out.items()
+            },
         )
     return out
 
@@ -380,14 +455,18 @@ def _warn_on_glue_language(function_name: str, param: str, chain: list[dict]) ->
 
 
 def _collect_edge_path_inputs(
-    function_name: str, saved_pis: dict, manual_edges: list[dict], manual_nodes: dict
+    function_name: str,
+    saved_pis: dict,
+    manual_edges: list[dict],
+    manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, dict]:
     """``{param_name: {"name", "template", "root_folder"}}`` for every PathInput node
     wired into *function_name*, resolved from the edge that names the
     parameter — never from a name coincidence."""
     from scistack_gui.domain.edge_resolver import path_input_names
 
-    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes)
+    resolved = _resolve_matlab_wiring(function_name, manual_edges, manual_nodes, node_id)
     out: dict[str, dict] = {}
     for param_name, ref in resolved.path_input_params.items():
         declared = [n for n in path_input_names(ref) if n in saved_pis]
@@ -456,6 +535,7 @@ def resolve_path_input_params(
     saved_pis: dict,
     manual_edges: list[dict],
     manual_nodes: dict,
+    node_id: "str | None" = None,
 ) -> dict[str, dict]:
     """``{param_name: PathInput dict}`` the MATLAB command binds for
     *function_name* — shared by the single-node and pipeline routes.
@@ -479,7 +559,9 @@ def resolve_path_input_params(
                 pi = _declared_path_input(name, saved_pis[name])
             params[param_name] = pi
     params.update(
-        _collect_edge_path_inputs(function_name, saved_pis, manual_edges, manual_nodes)
+        _collect_edge_path_inputs(
+            function_name, saved_pis, manual_edges, manual_nodes, node_id
+        )
     )
     for param_name, pi in params.items():
         arms = [
@@ -701,7 +783,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     manual_nodes = view.manual_nodes
     manual_edges = view.wiring_list
     path_input_params = resolve_path_input_params(
-        function_name, fn_variants, saved_pis, manual_edges, manual_nodes
+        function_name, fn_variants, saved_pis, manual_edges, manual_nodes, _node_id
     )
 
     # Collect Parameter mappings (registry + edges only — no DB-history
@@ -711,7 +793,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         for name, sw in registry.get_parameters_registry().items()
     }
     sweep_params = _collect_sweep_params(
-        function_name, saved_sweeps, manual_edges, manual_nodes
+        function_name, saved_sweeps, manual_edges, manual_nodes, _node_id
     )
 
     # Bindings come from the same `_targets` derived above, and are only
@@ -723,13 +805,15 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         # No derivable target (never run, and no output wired yet): the
         # canvas edges are still the only source of what feeds what.
         variable_inputs = _collect_variable_inputs(
-            function_name, manual_edges, manual_nodes
+            function_name, manual_edges, manual_nodes, _node_id
         )
 
     # Collect glue chains. Without this the generated script ran with the glue
     # silently dropped — the MATLAB half of the feature was built, but nothing
     # ever filled in the ``glue`` option (2026-09-10).
-    glue_chains = _collect_glue_chains(function_name, manual_edges, manual_nodes)
+    glue_chains = _collect_glue_chains(
+        function_name, manual_edges, manual_nodes, _node_id
+    )
 
     # Infer output types from manual edges when no DB variants exist.
     # Always prefer edge inference over params-supplied output_types for
@@ -759,7 +843,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         logger.info("generate_matlab_command: no parsed signature for %s", function_name)
     param_to_class = dict(recorded_params(db, [function_name]).get(function_name) or {})
     for p, c in infer_manual_fn_param_to_class(
-        _fn_node_ids(function_name, manual_edges, manual_nodes),
+        _matlab_node_ids(function_name, manual_edges, manual_nodes, _node_id),
         manual_edges,
         manual_nodes,
         existing_node_labels={},
@@ -778,7 +862,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         )
     else:
         inferred = infer_manual_fn_output_types(
-            _fn_node_ids(function_name, manual_edges, manual_nodes),
+            _matlab_node_ids(function_name, manual_edges, manual_nodes, _node_id),
             manual_edges,
             manual_nodes,
             existing_node_labels={},
@@ -883,7 +967,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         path_inputs=path_input_params if path_input_params else None,
         sweeps=sweep_params if sweep_params else None,
         parameter_names=_collect_declared_names(
-            function_name, manual_edges, manual_nodes
+            function_name, manual_edges, manual_nodes, _node_id
         )
         or None,
         # Port defaults, stated so the bridge records their spelling.
@@ -1196,12 +1280,12 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         # (DB-variant input_types, then canvas edges as the live overlay) as
         # generate_matlab_command, applied per-node here.
         path_input_params = resolve_path_input_params(
-            fn_label, unique_targets, saved_pis, manual_edges, manual_nodes
+            fn_label, unique_targets, saved_pis, manual_edges, manual_nodes, node_id
         )
         _drop_project_root_folder(path_input_params, project_root)
 
         sweep_params = _collect_sweep_params(
-            fn_label, saved_sweeps, manual_edges, manual_nodes
+            fn_label, saved_sweeps, manual_edges, manual_nodes, node_id
         )
         # A pipeline step IS one specific node, and its targets already carry
         # the resolved bindings (history's selectors, the node's own
@@ -1209,7 +1293,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         step_variable_inputs = variable_inputs_view(unique_targets, fn_label)
         if not step_variable_inputs:
             step_variable_inputs = _collect_variable_inputs(
-                fn_label, manual_edges, manual_nodes
+                fn_label, manual_edges, manual_nodes, node_id
             )
 
         why_none = None
@@ -1244,7 +1328,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
                 # Glue rides on the step's input bindings exactly as on a
                 # single-node command; the pipeline script used to drop it,
                 # so a glued step ran on unreshaped input (cleanup-audit F17).
-                "glue": _collect_glue_chains(fn_label, manual_edges, manual_nodes)
+                "glue": _collect_glue_chains(fn_label, manual_edges, manual_nodes, node_id)
                 or None,
                 # This node's own location selection (cleanup-audit F36): the
                 # pipeline script used one request-wide schema_filter for
@@ -1258,7 +1342,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
                 )
                 or None,
                 "parameter_names": _collect_declared_names(
-                    fn_label, manual_edges, manual_nodes
+                    fn_label, manual_edges, manual_nodes, node_id
                 )
                 or None,
                 "declared_values": declared_values_of(targets),

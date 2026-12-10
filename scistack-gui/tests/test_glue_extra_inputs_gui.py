@@ -493,3 +493,85 @@ class TestPipedHandleOnTheCanvas:
         assert glue_params("glue_shift") == ["emg", "offset", "scale"]
         assert piped_param("glue_shift") == "emg"
         assert piped_param("glue_unknown") is None
+
+
+class TestOneMatlabCallReadsOneNode:
+    """Two placements of one function, each feeding the same glue a DIFFERENT
+    Parameter. The MATLAB command for one node must carry that node's value.
+
+    Regression for scistack-debug.log 2026-12-10 16:01:32: the FilteredEMG
+    split node's gait-event glue ran with the XSENS split node's ``fs=100.0``
+    instead of its own 2000, because ``_resolve_matlab_wiring`` read every
+    node of the function and the last glue extras won
+    (docs/claude/node-rekey-and-per-node-glue.md §2)."""
+
+    A = "fn__total__aaaaaa"
+    B = "fn__total__bbbbbb"
+
+    def _setup(self, monkeypatch):
+        from scistack_gui.project import registry
+        from scistack_gui.services import glue_service
+
+        mod = types.ModuleType("glue_extras_two_nodes")
+        for name, obj in {
+            "glue_scale": glue_scale,
+            "total": total,
+            "rate_a": Parameter(2000.0),
+            "rate_b": Parameter(100.0),
+        }.items():
+            if callable(obj) and not isinstance(obj, (type, Parameter)):
+                obj.__module__ = mod.__name__
+            setattr(mod, name, obj)
+        registry.register_module(mod)
+        monkeypatch.setattr(
+            glue_service,
+            "list_glue_nodes",
+            lambda: [{"name": "glue_scale", "language": "python", "path": "/p/g"}],
+        )
+        manual_nodes = {"gA": _glue_node("glue_scale"), "gB": _glue_node("glue_scale")}
+        edges = [
+            _edge("a1", "var__RawSignal", "gA", "in__table"),
+            _edge("a2", "param__rate_a", "gA", "in__factor"),
+            _edge("a3", "gA", self.A, "in__signal"),
+            _edge("b1", "var__FilteredSignal", "gB", "in__table"),
+            _edge("b2", "param__rate_b", "gB", "in__factor"),
+            _edge("b3", "gB", self.B, "in__signal"),
+        ]
+        return edges, manual_nodes
+
+    def test_each_node_gets_its_own_glue_extra(self, populated_db, monkeypatch):
+        from scistack_gui.services.matlab_command_service import _collect_glue_chains
+
+        edges, manual_nodes = self._setup(monkeypatch)
+        (a,) = _collect_glue_chains("total", edges, manual_nodes, self.A)["signal"]
+        (b,) = _collect_glue_chains("total", edges, manual_nodes, self.B)["signal"]
+        assert a["extra_inputs"] == {"factor": 2000.0}
+        assert b["extra_inputs"] == {"factor": 100.0}
+
+    def test_each_node_gets_only_its_own_variable_input(
+        self, populated_db, monkeypatch
+    ):
+        from scistack_gui.services.matlab_command_service import (
+            _collect_variable_inputs,
+        )
+
+        edges, manual_nodes = self._setup(monkeypatch)
+        a = _collect_variable_inputs("total", edges, manual_nodes, self.A)
+        b = _collect_variable_inputs("total", edges, manual_nodes, self.B)
+        assert "FilteredSignal" not in str(a) and "RawSignal" in str(a)
+        assert "RawSignal" not in str(b) and "FilteredSignal" in str(b)
+
+    def test_without_a_node_id_merging_two_nodes_warns(
+        self, populated_db, monkeypatch, caplog
+    ):
+        import logging
+
+        from scistack_gui.services.matlab_command_service import _collect_glue_chains
+
+        edges, manual_nodes = self._setup(monkeypatch)
+        with caplog.at_level(logging.WARNING):
+            _collect_glue_chains("total", edges, manual_nodes)
+        assert any(
+            "no node_id given" in r.getMessage() and "2 nodes" in r.getMessage()
+            for r in caplog.records
+        )

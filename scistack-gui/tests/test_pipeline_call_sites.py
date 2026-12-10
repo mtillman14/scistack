@@ -501,3 +501,129 @@ def test_disconnected_duplicate_survives_wired_siblings_graduation(client):
     assert disconnected_node["data"]["run_state"] == "red", (
         "must not inherit its wired sibling's green state"
     )
+
+
+def _place_wired_short_id_node(client):
+    """A hand-placed bandpass_filter whose id is outside the function-node id
+    grammar, wired exactly like the call site `populated_db` recorded — so the
+    next identity resolution re-keys it."""
+    client.put(
+        "/api/layout/mv_in",
+        json={"x": 0, "y": 0, "node_type": "variableNode", "label": "RawSignal"},
+    )
+    client.put(
+        "/api/layout/mf_short",
+        json={"x": 10, "y": 0, "node_type": "functionNode", "label": "bandpass_filter"},
+    )
+    client.put(
+        "/api/layout/mv_out",
+        json={"x": 20, "y": 0, "node_type": "variableNode", "label": "FilteredSignal"},
+    )
+    client.put("/api/edges/e_in", json={
+        "source": "mv_in", "target": "mf_short", "target_handle": "in__signal",
+    })
+    client.put("/api/edges/e_out", json={"source": "mf_short", "target": "mv_out"})
+
+
+def _stale_identity_inputs(db):
+    """What a build reads BEFORE it resolves identity — captured once, so two
+    resolutions can be fed the same pre-re-key picture, as two racing builds
+    were (scistack-debug.log 2026-12-10 15:59:11)."""
+    from scistack_gui.domain.edge_view import effective_edges
+    from scistack_gui.services.graph_service import build_aggregate
+
+    view = effective_edges(db, None, caller="test")
+    return (
+        build_aggregate(db, db.get_aggregated_variants()),
+        view.wiring_list,
+        view.manual_nodes,
+        set(view.hidden_edge_ids),
+    )
+
+
+def _bandpass_claimants(db):
+    from scistack_gui.stores import node_wiring
+
+    return {
+        r["node_id"]
+        for r in node_wiring.associations(db)
+        if r["node_id"].startswith("fn__bandpass_filter__")
+    }
+
+
+def test_a_hand_placed_node_is_re_keyed_once_by_stale_builds(client, populated_db):
+    """Two builds that read the canvas before either re-keyed must not mint
+    two ids: the second must see the first's claim and re-key nothing. The
+    phantom was the second id's claim, recorded on `main`
+    (docs/claude/node-rekey-and-per-node-glue.md §1)."""
+    from scistack_gui.services.graph_service import _resolve_node_identity
+
+    _place_wired_short_id_node(client)
+    db = populated_db
+    stale = _stale_identity_inputs(db)
+    first, _ = _resolve_node_identity(db, *stale)
+    second, _ = _resolve_node_identity(db, *stale)
+
+    assert list(first.rekeys) == ["mf_short"]
+    assert second.rekeys == {}, f"re-keyed twice: {second.rekeys}"
+    assert _bandpass_claimants(db) == {first.rekeys["mf_short"]}
+
+
+def test_concurrent_builds_mint_one_id_for_a_hand_placed_node(client, populated_db):
+    import threading
+
+    from scistack_gui.services.graph_service import _resolve_node_identity
+
+    _place_wired_short_id_node(client)
+    db = populated_db
+    stale = _stale_identity_inputs(db)
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def build():
+        try:
+            barrier.wait()
+            _resolve_node_identity(db, *stale)
+        except Exception as exc:  # surfaced below; a thread swallows it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=build) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not errors, errors
+    claimants = _bandpass_claimants(db)
+    assert len(claimants) == 1, f"two builds minted {sorted(claimants)}"
+
+
+def test_a_re_key_that_moved_nothing_records_no_claim(
+    client, populated_db, caplog, monkeypatch
+):
+    """The backstop for a race the lock cannot see (another process): a
+    re-key whose old id is already gone writes no claim for its new id."""
+    import logging
+
+    from scistack_gui.domain import node_identity
+    from scistack_gui.services.graph_service import _resolve_node_identity
+
+    _place_wired_short_id_node(client)
+    db = populated_db
+    stale = _stale_identity_inputs(db)
+    first, _ = _resolve_node_identity(db, *stale)
+    winner = first.rekeys["mf_short"]
+
+    # Replay the loser's decision: it read the table before the winner wrote,
+    # so it saw no associations and planned the same re-key, minted afresh.
+    real = node_identity.resolve_identities
+    monkeypatch.setattr(
+        node_identity,
+        "resolve_identities",
+        lambda history, **kw: real(history, **{**kw, "associations": []}),
+    )
+    with caplog.at_level(logging.WARNING):
+        second, _ = _resolve_node_identity(db, *stale)
+
+    assert second.rekeys.get("mf_short") not in (None, winner)
+    assert any("moved nothing" in r.getMessage() for r in caplog.records)
+    assert _bandpass_claimants(db) == {winner}
