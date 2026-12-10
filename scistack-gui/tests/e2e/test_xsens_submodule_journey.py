@@ -229,6 +229,28 @@ def run_submodule(page, server, timeout_s: float = 240) -> dict:
     return done
 
 
+def boxes_overlap(a, b) -> bool:
+    """Whether two Playwright bounding boxes overlap."""
+    return (a["x"] < b["x"] + b["width"] and b["x"] < a["x"] + a["width"]
+            and a["y"] < b["y"] + b["height"] and b["y"] < a["y"] + a["height"])
+
+
+def uncover_path_input(page) -> None:
+    """Drag the submodule aside until it no longer covers the PathInput."""
+    sub = page.locator(f'[data-testid="node-submodule"][data-label="{SUBMODULE}"]').first
+    path_input = g.canvas_node(page, "pathInputNode", PATH_INPUT)
+    for attempt in (1, 2, 3):
+        g.move_node(page, sub, 0.55, 0.35)
+        sub_box, pi_box = sub.bounding_box(), path_input.bounding_box()
+        covered = boxes_overlap(sub_box, pi_box)
+        logger.info("[journey] uncover attempt %d: submodule %s, PathInput %s, covered=%s",
+                    attempt, sub_box, pi_box, covered)
+        if not covered:
+            return
+        page.wait_for_timeout(300)
+    raise AssertionError(f"the submodule still covers the PathInput: submodule {sub_box}, PathInput {pi_box}")
+
+
 def declare_trial_numeric(page, server) -> None:
     """Select the PathInput, tick Numeric on ``trial``, confirm the respelling."""
     g.canvas_node(page, "pathInputNode", PATH_INPUT).click(position={"x": 6, "y": 6})
@@ -426,9 +448,10 @@ def test_xsens_submodule_green_after_numeric_clear_rerun(page, tmp_path_factory)
         #    port (extract keeps it outside): tick Numeric for trial, confirm.
         ascend(page)
         # Extract drops the submodule node on top of the PathInput: drag it
-        # aside, as a user would, to reach the PathInput.
-        g.move_node(page, page.locator(f'[data-testid="node-submodule"][data-label="{SUBMODULE}"]').first, 0.55, 0.35)
-        g.move_node(page, g.canvas_node(page, "pathInputNode", PATH_INPUT), 0.1, 0.4)
+        # aside, as a user would, to reach the PathInput. Right after the
+        # ascend the drag sometimes does not register (CI, 2026-12-10), so
+        # drag until the PathInput is uncovered.
+        uncover_path_input(page)
         g.fit_view(page)
         declare_trial_numeric(page, srv)
 

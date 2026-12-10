@@ -1,7 +1,7 @@
 {
- "hash": "3a0b9b8553033bdcdb2f964f8bc30de116bdd75fa243def3917861b7d03489be",
+ "hash": "1cc12def0b07e397c5b560fc1b39ff0382b87b4e9c8f1607561202b1c4ab1148",
  "target": "webview",
- "commit": "db8b6ebe-dirty",
+ "commit": "eb205ed8",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -17,7 +17,7 @@
   "src/components/DAG/Breadcrumb.tsx": "d416c956280be7319e68c0ae4c1d19c48ba148f68656a8b3920fdc322880af30",
   "src/components/DAG/ClearDataDialog.tsx": "5c519e7df50098e866f96e26634249c953128bb1c55ce052fbc7a92255ca9f70",
   "src/components/DAG/FunctionNode.tsx": "65eafda81e093632d5738508943968ecf66a2a55f539ae9ff7ccbb6c371fc8da",
-  "src/components/DAG/GlueNode.tsx": "35542bbd85b4ed8b62fd84924b54978001a12461495fbceb83470788dba50c40",
+  "src/components/DAG/GlueNode.tsx": "413f8f0e4dfbcfd0a2befbd3dcf566df2ca359b9d43a6d83cdd8c44b7fc77c50",
   "src/components/DAG/MergeNode.tsx": "a01bbcde6b327e52e9d36176e2a5241de319f79d99326336745b5bbe6fdc26c7",
   "src/components/DAG/OptionalArgumentPicker.tsx": "070d360a96bee2776f39a99185e7634d8b964f67e9c19fdb4fb0420830531385",
   "src/components/DAG/ParameterNode.tsx": "07262bd2238e19563be15e1a204c6ea5677a8c2027d8778e079429eeef43695b",

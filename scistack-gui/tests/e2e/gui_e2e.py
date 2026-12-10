@@ -414,16 +414,26 @@ def place_from_palette(page, server, tab_id: str, label: str, fx: float, fy: flo
     logger.info("step place %s %s", tab_id, label)
 
 
-def move_node(page, node_loc, fx: float, fy: float) -> None:
+def move_node(page, node_loc, fx: float, fy: float) -> bool:
     """Drag a node by its top-left corner (clear of its buttons) so that
-    corner lands at (fx, fy) of the pane."""
+    corner lands at (fx, fy) of the pane. Returns whether it landed there.
+
+    A drag right after a node was clicked or redrawn sometimes does not
+    register (the node moves ~10 px). Some journeys' layouts rely on that, so
+    this only logs it; a caller that needs the move retries."""
     box = node_loc.bounding_box()
     pane = page.locator(".react-flow__pane").first.bounding_box()
+    tx, ty = pane["x"] + pane["width"] * fx, pane["y"] + pane["height"] * fy
     page.mouse.move(box["x"] + 3, box["y"] + 3)
     page.mouse.down()
-    page.mouse.move(pane["x"] + pane["width"] * fx, pane["y"] + pane["height"] * fy, steps=12)
+    page.mouse.move(tx, ty, steps=12)
     page.mouse.up()
     page.wait_for_timeout(200)
+    after = node_loc.bounding_box()
+    landed = abs(after["x"] + 3 - tx) < 30 and abs(after["y"] + 3 - ty) < 30
+    logger.info("[move_node] (%.0f, %.0f) -> (%.0f, %.0f), target (%.0f, %.0f), landed=%s",
+                box["x"], box["y"], after["x"], after["y"], tx, ty, landed)
+    return landed
 
 
 def fit_view(page) -> None:
