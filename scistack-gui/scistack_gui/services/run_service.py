@@ -284,6 +284,12 @@ class _SingleRun:
     #: A Try run's reports (scidb.run.try_step.describe_try), one per target;
     #: None for a normal run.
     try_results: "list | None" = None
+    #: "Test glue": the consumer is replaced by scidb's GlueProbe, so the glue
+    #: runs here, where the debugger is attached (run_options.glue_test).
+    glue_test: bool = False
+    #: The consumer is a MATLAB function: its glue is applied as a MATLAB run
+    #: applies it (scidb.run.glue.as_in_matlab_run). Read by the glue test only.
+    consumer_is_matlab: bool = False
 
     def is_cancelled(self) -> bool:
         return self.cancel_event.is_set()
@@ -307,6 +313,7 @@ class _PreparedRun:
     try_run: bool = False
     #: Skip combinations already up to date (scidb's default, domain.run_options).
     skip_computed: bool = True
+    glue_test: bool = False
 
 
 @dataclass
@@ -407,11 +414,28 @@ def _run_in_thread(
         emit=_run_emitter(run_id),
         cancel_event=cancel_event,
         run_failures=RunFailures(run_id),
+        glue_test=is_glue_test(run_options),
     )
-    with _run_phase(run_id, "resolve_function"):
-        fn = _resolve_function(run)
-    if fn is None:
-        return
+    if run.glue_test:
+        # The consumer never runs, so it need not be in the Python registry: a
+        # MATLAB consumer is the usual case. Its language decides how the glue
+        # is applied (_build_target_call).
+        from scistack_gui.matlab import registry as matlab_registry
+
+        run.consumer_is_matlab = matlab_registry.is_matlab_function(function_name)
+        fn = None
+        logger.info(
+            "[glue-test] testing the glue feeding '%s' (%s consumer, node=%s, run_id=%s)",
+            function_name,
+            "MATLAB" if run.consumer_is_matlab else "Python",
+            node_id,
+            run_id,
+        )
+    else:
+        with _run_phase(run_id, "resolve_function"):
+            fn = _resolve_function(run)
+        if fn is None:
+            return
     with _run_phase(run_id, "prepare"):
         prep = _prepare_run(run, variants, schema_level, run_options)
     if prep is None:
@@ -451,6 +475,8 @@ class _RunOpts:
     #: "▶ Try on…" (GitHub #28): save off and no run record at all.
     try_run: bool = False
     skip_computed: bool = True
+    #: "Test glue": a Try whose consumer is GlueProbe (run_options.glue_test).
+    glue_test: bool = False
 
 
 def _prepare_run(
@@ -523,6 +549,7 @@ def _prepare_run(
         where_arg=where_arg,
         try_run=opts.try_run,
         skip_computed=opts.skip_computed,
+        glue_test=opts.glue_test,
     )
 
 
@@ -642,8 +669,22 @@ def _resolve_variants(
     # unclaimed, and the next build minted a second node for it (2026-11-04).
     from scistack_gui.services.execution_service import record_dispatch_wirings
 
-    record_dispatch_wirings(db, run.node_id, run.function_name, overridden_targets, run_id)
+    if run.glue_test:
+        # The node itself does not run, so there is no wiring of its to claim.
+        logger.debug("[glue-test] no dispatch wiring recorded (run_id=%s)", run_id)
+    else:
+        record_dispatch_wirings(db, run.node_id, run.function_name, overridden_targets, run_id)
     return overridden_targets, unique_targets, pending_consts
+
+
+def is_glue_test(run_options: "dict | None") -> bool:
+    """Whether a run request is a "Test glue" (``run_options.glue_test``).
+
+    The one reader of the flag: ``start_run`` keeps such a run in Python even
+    for a MATLAB consumer, and the run thread swaps the consumer for scidb's
+    GlueProbe. See docs/claude/free-code-glue-nodes.md, "Testing glue on its own".
+    """
+    return bool((run_options or {}).get("glue_test"))
 
 
 def _resolve_run_options(run_id: str, run_options: dict | None) -> _RunOpts:
@@ -653,7 +694,9 @@ def _resolve_run_options(run_id: str, run_options: dict | None) -> _RunOpts:
     # the same answer the sidebar's non-default badges compare against.
     defaults = run_option_defaults()
     raw = run_options or {}
-    try_run = bool(raw.get("try"))
+    glue_test = is_glue_test(raw)
+    # A glue test is a Try: save off, skip_computed off, nothing recorded.
+    try_run = bool(raw.get("try")) or glue_test
     opts = _RunOpts(
         dry_run=False if try_run else raw.get("dry_run", defaults["dry_run"]),
         save=False if try_run else raw.get("save", defaults["save"]),
@@ -661,6 +704,7 @@ def _resolve_run_options(run_id: str, run_options: dict | None) -> _RunOpts:
         as_table=raw.get("as_table", defaults["as_table"]),
         on_error=on_error_from_config(raw),
         try_run=try_run,
+        glue_test=glue_test,
         # A Try shows the function's output; skipping would leave nothing to show.
         skip_computed=False
         if try_run
@@ -828,6 +872,8 @@ def _build_target_call(
     # the inputs it reshapes — never a step, never a run of its own.
     glue_arg = build_run_glue(v, function_name) or None
     parameter_names_arg = build_run_declared_names(v) or None
+    if prep.glue_test:
+        return _glue_test_call(run, v, idx, inputs, glue_arg, parameter_names_arg)
     # The node's step name (Q6): its runs are named however they are started,
     # so a later script run of the same step name is attributed to this node.
     step_arg = step_name_of(run.db, node_id) if node_id else None
@@ -900,6 +946,56 @@ def _build_target_call(
         step=step_arg,
         output_classes=output_classes,
         declared_ports=declared_ports,
+    )
+
+
+def _record_glue_test(
+    run: _SingleRun, probe, label: str, summary: dict, printed: str, started_at: float
+) -> None:
+    """A glue test's report: what the glued parameters arrived as, per location
+    (scidb owns it: ``GlueProbe.describe``), in the Try popup's shape."""
+    res = probe.describe(
+        f"glue into {label}",
+        failures=summary.get("failures") or [],
+        printed=printed,
+        duration_ms=int((time.time() - started_at) * 1000),
+    )
+    run.try_results = (run.try_results or []) + [res.to_dict()]
+
+
+def _glue_test_call(
+    run: _SingleRun, v: dict, idx: int, inputs: dict, glue, parameter_names
+) -> _TargetCall:
+    """One target's call for "Test glue": the consumer's inputs and glue, and
+    no outputs (GlueProbe returns nothing and nothing is saved).
+
+    For a MATLAB consumer the glue is applied as a MATLAB run applies it
+    (scidb owns that rule: ``as_in_matlab_run``), so the glue receives what it
+    would receive in the real run: the whole loaded table, once.
+    """
+    if glue and run.consumer_is_matlab:
+        from scidb.run.glue import as_in_matlab_run
+
+        glue = as_in_matlab_run(glue)
+    logger.info(
+        "[glue-test] target %d: consumer=%s (%s) chains=%s (run_id=%s)",
+        idx,
+        run.function_name,
+        "matlab" if run.consumer_is_matlab else "python",
+        {
+            p: [f"{s.name} (whole_table={s.whole_table})" for s in chain]
+            for p, chain in (glue or {}).items()
+        },
+        run.run_id,
+    )
+    return _TargetCall(
+        inputs=inputs,
+        glue=glue,
+        parameter_names=parameter_names,
+        declared_values=v.get("declared_values") or None,
+        step=None,
+        output_classes=[],
+        declared_ports=None,
     )
 
 
@@ -995,8 +1091,18 @@ def _run_target(
     target_snapshot = dict(combo_totals)
     target_summary: dict = {"failures": []}
 
+    # "Test glue": scidb's GlueProbe stands in for the consumer.
+    probe = None
+    if prep.glue_test:
+        from scidb.run.try_step import GlueProbe
+
+        probe = GlueProbe(call.glue or {})
+        fn = probe.fn
+
     # Progress callback: relay structured progress to the frontend.
     def _progress_fn(info: dict):
+        if probe is not None:
+            probe.note_progress(info)
         # The end-of-run summary carries this target's final counts.
         if info.get("event") == "summary":
             target_summary["failures"] = info.get("failures") or []
@@ -1093,7 +1199,9 @@ def _run_target(
                 run_id,
             )
             run.emit(output)
-        if prep.try_run:
+        if probe is not None:
+            _record_glue_test(run, probe, label, target_summary, output, started_at)
+        elif prep.try_run:
             _record_try(run, result_tbl, call, target_summary, output, started_at)
         target_ms = int((time.time() - started_at) * 1000)
         target_failed = combo_totals["failed"] - target_snapshot["failed"]
@@ -1539,13 +1647,24 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
     # MATLAB needs the DuckDB file lock for its own run, and holding it here
     # for a run this process will never execute would block the very thing
     # we just dispatched.
-    routed = route_matlab_single_run(
-        req.function_name,
-        req.model_dump(),
-        run_id,
-        db,
-        host_can_dispatch_matlab=(transport == "rpc"),
-    )
+    #
+    # A glue test never runs the consumer, so it stays in this process, where
+    # the debugger is attached, whatever the consumer's language.
+    if is_glue_test(req.run_options):
+        logger.info(
+            "[glue-test] '%s': kept in Python, not routed to MATLAB (run_id=%s)",
+            req.function_name,
+            run_id,
+        )
+        routed = None
+    else:
+        routed = route_matlab_single_run(
+            req.function_name,
+            req.model_dump(),
+            run_id,
+            db,
+            host_can_dispatch_matlab=(transport == "rpc"),
+        )
     if routed is not None:
         return routed
 

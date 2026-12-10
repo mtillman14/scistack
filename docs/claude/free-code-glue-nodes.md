@@ -34,6 +34,14 @@
 >   the per-iteration site (§1, "Which language runs where").
 > - Plan of record: `.claude/plan-glue-per-iteration-default-26-12-10.md`.
 >
+> **Amended 2026-12-10 (column selection first):** an input's column
+> selection is applied before the glue in both modes (§4c).
+>
+> **Amended 2026-12-10 (Test glue):** a glue node's right-click runs the glue
+> on its own, in Python, so a breakpoint in it stops even when it feeds a
+> MATLAB function (§5a). Plan of record:
+> `.claude/plan-debug-python-glue-in-matlab.md`.
+>
 > Entry points: `scidb/run/glue.py` (the contract and the fusion),
 > `scidb.provenance.graph.compute_glue_record_id` (§2's virtual record),
 > `scidb.model.roles.function_role` (§0), `scistack_gui/services/glue_service.py`
@@ -598,6 +606,41 @@ GlueSpec(name="glue_shift", fn=glue_shift, extra_inputs={"offset": Parameter(10)
 
 ---
 
+### 4c. A column selection applies before the glue (since 2026-12-10)
+
+An input with a column selection (`RawEMG[["signal"]]`, the canvas's column
+picker, `excl_columns`, `for_columns`) is selected **first**, and the glue gets
+the result. This is true in both modes:
+
+| Mode | What the glue receives | What the consumer receives |
+|---|---|---|
+| Per iteration (Python run default) | One location's selected value (one column: its array) | The glue's return value |
+| Whole table (always for Python glue in a MATLAB run) | The loaded table with only the schema keys, the selected columns and the hidden `__` columns | Every data column the glue returned, per location |
+
+**Before 2026-12-10** a whole-table glue saw every column, and the selection was
+applied to the glue's *output*. One glue got different input depending on its
+consumer's language, and a glue that renamed the selected column broke the run.
+
+**Where:** `scidb.run.glue._select_before_glue` restricts the frame, using
+scifor's one resolver `scifor.resolve_selected_columns` (explicit list, or all
+data columns, minus `excl_columns`; `for_columns` uses the same one).
+`_deliver_glue_output` then sets the loaded wrapper's `columns=[]` ("all data
+columns"), so the consumer, and in a MATLAB run the MATLAB loop
+(`for_each_describe_loaded_input`), gets what the glue returned.
+
+**Limits:**
+- Column groups (`for_columns` with groups) are kept after the glue, so the glue
+  must keep those column names.
+- In whole-table mode a one-column selection reaches the glue as a table, not as
+  an array. It needs the schema keys to be sliced afterwards.
+- **MATLAB glue is not covered.** `+scidb/for_each.m:apply_one_glue` still
+  unwraps the full table from a `scifor.ColumnSelection`.
+
+Log line: `[glue] '<param>': column selection [...] applied before the
+whole-table glue (N -> M cols)`. Tests: `scidb/tests/test_glue.py`
+`TestColumnSelectionBeforeGlue`, and `scimatlab/tests/test_bridge_glue.py`
+`TestColumnSelectionBeforePythonGlueInAMatlabRun`.
+
 ## 5. A glue node is not a step
 
 Glue has no run button and no run state (D5). It is transient by construction,
@@ -630,6 +673,49 @@ learn otherwise: `execution_service.build_backend_pipeline` /
 `derive_fn_targets`, and `services/run_service.py`'s per-node Run route (which must *refuse*
 a glue node id rather than compiling an empty pipeline and reporting a
 successful run that did nothing).
+
+### 5a. Testing glue on its own ("🧪 Test glue", 2026-12-10)
+
+**Why it exists.** In a MATLAB run, Python glue runs inside MATLAB's embedded
+Python (prepare, or `scimatlab.bridge.apply_path_glue` for a PathInput). The
+GUI's debugpy session is attached to the GUI server only, so a breakpoint in
+the glue never stopped, while MATLAB breakpoints did. Attaching a second
+debugger inside MATLAB was planned and deferred (it needs a MATLAB-side spike).
+
+**What it does.** Right-click a glue node → *Test glue* (one item per consumer
+when it feeds several; a glue chain is followed to its function,
+`frontend/src/components/DAG/glueConsumers.ts`). This sends an ordinary
+`start_run` for the **consumer** with `run_options.glue_test = true`, and:
+
+| Piece | Where |
+|---|---|
+| The flag's one reader | `run_service.is_glue_test` |
+| Stays in Python, even for a MATLAB consumer | `run_service.start_run` skips `route_matlab_single_run` |
+| A Try: save off, skip_computed off, nothing recorded, no dispatch wiring | `_resolve_run_options`, `_resolve_variants` |
+| The consumer is replaced, outputs are `[]` | `scidb.run.try_step.GlueProbe`, `run_service._glue_test_call` |
+| Same input as the real run | MATLAB consumer: `scidb.run.glue.as_in_matlab_run` (whole table, once). Python consumer: the chain as built (per iteration) |
+| The report | `GlueProbe.describe` → `run_done.try_results`, shown by `TryPopup` (no picker: every location) |
+
+Because the run happens in the GUI server, the extension attaches debugpy as for
+any Python run (`TryPopup` sends `language: 'python'` for that reason), so
+breakpoints and stop-on-error work in the glue.
+
+**One owner for the MATLAB rule.** Whether a MATLAB run applies Python glue to
+the whole table is `scidb.run.glue.matlab_run_glue_whole_table()`.
+`+scidb/for_each.m:build_glue_chains` reads it rather than stating `true`
+itself, and the glue test reads it through `as_in_matlab_run`.
+
+**Not covered:** bugs in the MATLAB↔Python conversion itself (the test never
+crosses the bridge), and MATLAB glue (refused in a Python run, as always).
+
+**Log lines:** `[glue-test]` in the server log (`testing the glue feeding …`,
+`target N: consumer=… chains=[name (whole_table=…)]`), per location at DEBUG
+from scidb (`[glue-test] {location}: param=shape`), and the summary
+`[glue-test] glue into …: N location(s)`. Browser console:
+`[glue-test] menu on <id>: N consumer(s)`.
+
+Tests: `scidb/tests/test_glue_probe.py`, `scistack-gui/tests/test_glue_test_run.py`,
+`frontend/src/components/DAG/glueConsumers.test.ts`.
 
 ---
 

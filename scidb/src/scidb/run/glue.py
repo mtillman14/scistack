@@ -709,6 +709,42 @@ def check_per_iteration_glue_reachable(
         )
 
 
+def matlab_run_glue_whole_table() -> bool:
+    """Whether a MATLAB run applies Python glue once, to the whole loaded table.
+
+    The one owner of this rule. ``+scidb/for_each.m:build_glue_chains`` reads
+    it when it builds a Python glue struct, and the GUI's glue test reads it
+    through :func:`as_in_matlab_run` to give the glue the same input a MATLAB
+    run would. True because a MATLAB run loops in ``+scifor/for_each.m``, where
+    no per-iteration Python site exists
+    (:func:`check_per_iteration_glue_reachable`).
+    """
+    return True
+
+
+def as_in_matlab_run(chains: "GlueChains | None") -> GlueChains:
+    """*chains* as a MATLAB run applies them.
+
+    Python glue gets ``whole_table=matlab_run_glue_whole_table()``. MATLAB glue
+    is returned unchanged. Used to run, in Python, exactly what a MATLAB run
+    would hand the glue (the GUI's "Test glue" for a MATLAB consumer).
+    """
+    from dataclasses import replace
+
+    whole = matlab_run_glue_whole_table()
+    out: GlueChains = {}
+    for param, chain in (chains or {}).items():
+        out[param] = [
+            replace(s, whole_table=whole) if s.language == "python" else s
+            for s in chain
+        ]
+    Log.debug(
+        f"[glue] as in a MATLAB run: Python glue whole_table={whole} on "
+        f"{sorted(out)}"
+    )
+    return out
+
+
 def resolve_python_glue(name: str, source_file: str | None) -> Callable | None:
     """Load a Python glue callable from the file that declares it.
 
@@ -1374,6 +1410,8 @@ def fuse_glue(
                 f"recorded here, bodies run on the {chain_language(chain)} side"
             )
         if bulk and apply_bulk:
+            if isinstance(data, _scifor.ColumnSelection) and frame is not None:
+                frame = _select_before_glue(data, frame, param, schema_keys)
             result = apply_glue_chain(
                 frame if frame is not None else data,
                 bulk,
@@ -1381,6 +1419,8 @@ def fuse_glue(
                 schema_keys=schema_keys,
             )
             loaded_inputs[param] = rewrap(result) if frame is not None else result
+            if isinstance(data, _scifor.ColumnSelection) and frame is not None:
+                _deliver_glue_output(data, param)
             if isinstance(result, pd.DataFrame):
                 frame = result
                 Log.info(
@@ -1510,6 +1550,68 @@ def per_path_glue(chains: GlueChains) -> "dict[str, PerPathGlue]":
         for p in sorted(chains)
         if chain_language(chains[p]) == "python"
     }
+
+
+def _select_before_glue(cs: Any, frame: Any, param: str, schema_keys) -> Any:
+    """*frame* restricted to what the ColumnSelection *cs* selects, plus the
+    schema-key and ``__`` bookkeeping columns, so a whole-table glue sees the
+    selection before it runs.
+
+    A per-iteration glue already did: it runs at the call, after scifor
+    sliced and selected. Before 2026-12-10 a whole-table glue saw every column
+    and the selection was applied to its output, so one glue received
+    different input depending on its mode (a MATLAB run always uses
+    whole-table). See docs/claude/free-code-glue-nodes.md §4c.
+
+    The columns are scifor's to resolve (``resolve_selected_columns``, the one
+    resolver: explicit list, or all data columns, minus ``excl_columns``).
+    """
+    import scifor as _scifor
+
+    keys = list(schema_keys or [])
+    selected = _scifor.resolve_selected_columns(cs, keys)
+    missing = [c for c in selected if c not in frame.columns]
+    if missing:
+        # scifor raises the same KeyError per combo; say it here, once, too.
+        Log.warn(
+            f"[glue] '{param}': selected column(s) {missing} are not in the "
+            f"loaded table {list(frame.columns)}"
+        )
+    keep = set(selected) | set(keys)
+    restricted = frame[
+        [c for c in frame.columns if c in keep or str(c).startswith("__")]
+    ]
+    Log.info(
+        f"[glue] '{param}': column selection {selected} applied before the "
+        f"whole-table glue ({len(frame.columns)} -> {len(restricted.columns)} cols)"
+    )
+    return restricted
+
+
+def _deliver_glue_output(cs: Any, param: str) -> None:
+    """After a whole-table glue: the consumer receives every data column the
+    glue returned, as a per-iteration glue's consumer receives its return
+    value. The selection was already applied before the glue
+    (:func:`_select_before_glue`), so applying it again would only fail on a
+    column the glue renamed and hide one it added.
+
+    ``columns=[]`` is scifor's "all data columns". Column groups
+    (``for_columns`` with groups) name their columns per group and are kept:
+    the glue must keep those names.
+    """
+    if cs.groups is not None:
+        Log.debug(
+            f"[glue] '{param}': column groups kept after the glue; the glue "
+            f"must keep their column names"
+        )
+        return
+    Log.debug(
+        f"[glue] '{param}': consumer receives the glue's data columns "
+        f"(selection was {list(cs.columns) or '<all>'}, "
+        f"excl={cs.excl_columns}, iterate={cs.iterate})"
+    )
+    cs.columns = []
+    cs.excl_columns = []
 
 
 def _unwrap_frame(data: Any):

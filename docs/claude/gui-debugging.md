@@ -35,6 +35,14 @@ a run with many failures stops at each one. `on_error` is unaffected.
 The SciStack output channel logs `[debugger] stop on error: ...` or `could not set stop on error`.
 If nothing stops, check that line first, then VS Code's Breakpoints panel.
 
+## Breakpoints in glue that feeds a MATLAB function
+
+A MATLAB run applies Python glue inside MATLAB's embedded Python, where no
+Python debugger is attached, so those breakpoints never stop. Use the glue
+node's right-click *Test glue* instead: it runs the glue in the GUI server with
+the consumer replaced, so the usual attach applies. See
+`free-code-glue-nodes.md` §5a.
+
 ## A node stays red after a successful run (stale shared read, 2026-12-08)
 
 **Symptom:** a step runs fine (the run report says so), but its node stays

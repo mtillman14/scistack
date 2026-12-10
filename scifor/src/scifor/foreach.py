@@ -1171,7 +1171,7 @@ def _plan_for_columns(
         return None
 
     col_sets = {
-        name: _resolve_iterate_columns(data_inputs[name], schema_keys)
+        name: resolve_selected_columns(data_inputs[name], schema_keys)
         for name in iterate_params
     }
     iterate_columns = col_sets[iterate_params[0]]
@@ -2843,8 +2843,13 @@ def _all_data_columns(df: "pd.DataFrame", schema_keys: list[str]) -> list[str]:
     ]
 
 
-def _resolve_iterate_columns(var_spec: Any, schema_keys: list[str]) -> list[str]:
-    """Resolve an iterate-mode ColumnSelection's column list.
+def resolve_selected_columns(var_spec: Any, schema_keys: list[str]) -> list[str]:
+    """The columns a ColumnSelection selects, resolved against its DataFrame.
+
+    The one resolver: for_columns iterates over this list, and scidb's glue
+    fusion restricts a whole-table glue's input to it, so a glue sees the
+    selection before it runs, in both glue modes
+    (docs/claude/free-code-glue-nodes.md §4c).
 
     An explicit list is returned as-is; an empty list (the all-columns
     sentinel) is expanded to every data column of the underlying DataFrame.
@@ -2858,13 +2863,13 @@ def _resolve_iterate_columns(var_spec: Any, schema_keys: list[str]) -> list[str]
     df = cs.data if isinstance(cs, ColumnSelection) else None
     if df is None or not _is_dataframe(df):
         raise ValueError(
-            "for_columns(): cannot resolve all columns — the input is not a "
+            "Column selection: cannot resolve all columns — the input is not a "
             "DataFrame-backed ColumnSelection. Pass an explicit column list."
         )
     resolved = _apply_exclusions(_all_data_columns(df, schema_keys), excl)
     if not resolved:
         raise ValueError(
-            f"for_columns(): no data columns found to iterate over "
+            f"Column selection: no data columns found "
             f"(columns were {list(df.columns)}, schema keys {schema_keys}, "
             f"excluded {excl})."
         )

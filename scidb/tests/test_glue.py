@@ -942,3 +942,133 @@ class TestPerIterationReachability:
         check_per_iteration_glue_reachable({"emg": [m_spec]}, "analyze")
         check_per_iteration_glue_reachable({}, "analyze")
         check_per_iteration_glue_reachable(None, "analyze")
+
+
+# ===========================================================================
+# A column selection applies BEFORE the glue, in both modes (2026-12-10)
+# ===========================================================================
+class TestColumnSelectionBeforeGlue:
+    """Before 2026-12-10 a whole-table glue saw every column and the selection
+    was applied to its output, while a per-iteration glue saw only the
+    selection. A MATLAB run always uses whole-table, so one glue got different
+    input depending on its consumer's language. Now both modes select first,
+    and the consumer receives what the glue returned
+    (docs/claude/free-code-glue-nodes.md §4c)."""
+
+    def _run(self, db, spec, glue_fn, *, whole_table, consumer=None):
+        got = []
+
+        def consume(emg):
+            got.append(emg)
+            return 0.0
+
+        for_each(
+            consumer or consume,
+            inputs={"emg": spec},
+            outputs=[Analyzed],
+            db=db,
+            save=False,
+            skip_computed=False,
+            glue={"emg": _spec(glue_fn, whole_table=whole_table)},
+            subject=[],
+            session=[],
+        )
+        return got
+
+    @pytest.mark.parametrize("whole_table", [False, True])
+    def test_the_glue_never_sees_an_unselected_column(self, db, whole_table):
+        _seed_dataframe_variable(db)
+        seen = []
+
+        def glue_peek(emg):
+            seen.append(list(emg.columns) if hasattr(emg, "columns") else "array")
+            return emg
+
+        got = self._run(db, RawEMG[["signal"]], glue_peek, whole_table=whole_table)
+
+        assert seen and all(s == "array" or "baseline" not in s for s in seen), seen
+        if whole_table:
+            assert seen == [["subject", "session", "signal"]]
+        assert all(np.ndim(v) == 1 for v in got)
+
+    def test_a_whole_table_glue_may_rename_the_selected_column(self, db):
+        _seed_dataframe_variable(db)
+
+        def glue_rename(emg):
+            return emg.rename(columns={"signal": "sig"})
+
+        got = self._run(db, RawEMG[["signal"]], glue_rename, whole_table=True)
+
+        assert len(got) == 2 and all(list(v) == [1.0, 2.0] for v in got)
+
+    def test_a_column_the_whole_table_glue_adds_reaches_the_consumer(self, db):
+        _seed_dataframe_variable(db)
+
+        def glue_add(emg):
+            return emg.assign(doubled=emg["signal"] * 2)
+
+        got = self._run(db, RawEMG[["signal"]], glue_add, whole_table=True)
+
+        assert all(list(v.columns) == ["signal", "doubled"] for v in got), got
+
+    def test_excluded_columns_are_gone_before_the_glue(self, db):
+        _seed_dataframe_variable(db)
+        seen = []
+
+        def glue_peek(emg):
+            seen.append(list(emg.columns))
+            return emg
+
+        self._run(
+            db,
+            _scifor.ColumnSelection(RawEMG, [], excl_columns=["baseline"]),
+            glue_peek,
+            whole_table=True,
+        )
+        assert seen == [["subject", "session", "signal"]]
+
+    def test_for_columns_iterates_over_the_glue_output(self, db):
+        _seed_dataframe_variable(db)
+        seen, called = [], []
+
+        def glue_peek(emg):
+            seen.append(list(emg.columns))
+            return emg
+
+        def per_column(emg):
+            called.append(np.ndim(emg))
+            return 0.0
+
+        self._run(
+            db,
+            _scifor.ColumnSelection(RawEMG, ["signal"], iterate=True),
+            glue_peek,
+            whole_table=True,
+            consumer=per_column,
+        )
+        assert seen == [["subject", "session", "signal"]]
+        assert called == [1, 1]  # one column, two locations
+
+    def test_an_unchanged_rerun_still_skips(self, db):
+        _seed_dataframe_variable(db)
+
+        def glue_keep(emg):
+            return emg
+
+        def total(emg):
+            return float(np.sum(emg))
+
+        kwargs = dict(
+            inputs={"emg": RawEMG[["signal"]]},
+            outputs=[Analyzed],
+            db=db,
+            glue={"emg": _spec(glue_keep, whole_table=True)},
+            subject=[],
+            session=[],
+        )
+        for_each(total, **kwargs)
+        n = db._duck.fetchall("SELECT COUNT(*) FROM _record WHERE type = 'Analyzed'")[0][0]
+        for_each(total, **kwargs)
+        assert db._duck.fetchall(
+            "SELECT COUNT(*) FROM _record WHERE type = 'Analyzed'"
+        )[0][0] == n == 2

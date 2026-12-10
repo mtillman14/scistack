@@ -65,6 +65,7 @@ from .foreach import (
     NoDataError,
     for_each,
     MissingSchemaKeyError,
+    resolve_selected_columns,
     spread_nested_results,
     spread_output_frame,
 )
@@ -170,6 +171,7 @@ __all__ = [
     "function_arguments",
     "ColumnSelection",
     "column_value",
+    "resolve_selected_columns",
     "ColName",
     "EachOf",
     "require_alternatives",

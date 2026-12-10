@@ -43,6 +43,7 @@ import PipelineNode, { type PipelineNodeData } from './PipelineNode'
 import PortNode from './PortNode'
 import RunsDock from '../RunsDock'
 import GlueNode from './GlueNode'
+import { glueConsumers, type GlueConsumer } from './glueConsumers'
 import PlotStudio from '../PlotStudio/PlotStudio'
 import SchemaLocationPicker, { type PathStep } from '../PlotStudio/SchemaLocationPicker'
 import VariantsPopup from '../Variants/VariantsPopup'
@@ -96,7 +97,10 @@ const nodeTypes = {
 interface ContextMenuState {
   x: number
   y: number
-  nodeType: 'functionNode' | 'variableNode' | 'parameterNode'
+  nodeType: 'functionNode' | 'variableNode' | 'parameterNode' | 'glueNode'
+  /** A glue node's name and the function nodes it feeds, for "Test glue". */
+  glueLabel?: string
+  glueConsumers?: GlueConsumer[]
   fnLabel?: string
   /** The function node's own id, for "Open in Plot Studio" on a plot_ node. */
   fnNodeId?: string
@@ -135,7 +139,7 @@ interface GraphWarning {
 export default function PipelineDAG() {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges, onEdgesChangeBase] = useEdgesState<Edge>([])
-  const { screenToFlowPosition, fitView, getNodes } = useReactFlow()
+  const { screenToFlowPosition, fitView, getNodes, getEdges } = useReactFlow()
   const { selectedNode, setSelectedNode } = useSelectedNode()
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
   const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
@@ -592,12 +596,21 @@ export default function PipelineDAG() {
   // Right-click a Parameter node → "Refresh from file" / "Open source",
   // when its declaration location is known (see ParameterNodeData).
   const onNodeContextMenu = useCallback((e: React.MouseEvent, node: Node) => {
-    if (node.type !== 'functionNode' && node.type !== 'variableNode' && node.type !== 'parameterNode') return
+    if (node.type !== 'functionNode' && node.type !== 'variableNode' && node.type !== 'parameterNode' && node.type !== 'glueNode') return
     e.preventDefault()
     // Menu coordinates are relative to the canvas wrapper (position: relative).
     const bounds = wrapperRef.current?.getBoundingClientRect()
     const base = { x: e.clientX - (bounds?.left ?? 0), y: e.clientY - (bounds?.top ?? 0) }
-    if (node.type === 'functionNode') {
+    if (node.type === 'glueNode') {
+      const consumers = glueConsumers(node.id, getNodes(), getEdges())
+      console.info(`[glue-test] menu on ${node.id}: ${consumers.length} consumer(s)`, consumers.map(c => c.functionName))
+      setContextMenu({
+        ...base,
+        nodeType: 'glueNode',
+        glueLabel: String((node.data as { label?: unknown }).label ?? node.id),
+        glueConsumers: consumers,
+      })
+    } else if (node.type === 'functionNode') {
       setContextMenu({
         ...base,
         nodeType: 'functionNode',
@@ -623,7 +636,7 @@ export default function PipelineDAG() {
         varType: (node.data as { label: string }).label,
       })
     }
-  }, [])
+  }, [getNodes, getEdges])
 
   const handleRunUntilHere = useCallback(() => {
     if (!contextMenu?.fnLabel) return
@@ -1359,6 +1372,35 @@ export default function PipelineDAG() {
           onPick={path => { openPlot(locationTarget, path, 'location'); setLocationTarget(null) }}
           onClose={() => setLocationTarget(null)}
         />
+      )}
+      {contextMenu && contextMenu.nodeType === 'glueNode' && (
+        <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }}>
+          {(contextMenu.glueConsumers ?? []).length === 0 && (
+            <div style={styles.contextMenuItem}>This glue feeds no function yet, so there is nothing to test.</div>
+          )}
+          {(contextMenu.glueConsumers ?? []).map(c => (
+            <button
+              key={c.nodeId}
+              style={styles.contextMenuItem}
+              title="Run this glue on every location, in Python, where breakpoints stop. The function it feeds is not run, and nothing is saved."
+              onClick={() => {
+                setTryTarget({
+                  nodeId: c.nodeId,
+                  functionName: c.functionName,
+                  outputs: c.outputs,
+                  schemaLevel: c.schemaLevel ?? null,
+                  runOptions: c.runOptions ?? null,
+                  language: c.language,
+                  glueName: contextMenu.glueLabel,
+                })
+                setContextMenu(null)
+              }}
+              type="button"
+            >
+              🧪 Test glue{(contextMenu.glueConsumers ?? []).length > 1 ? ` into ${c.functionName}` : ''} (saves nothing)
+            </button>
+          ))}
+        </div>
       )}
       {contextMenu && contextMenu.nodeType === 'parameterNode' && contextMenu.paramSourceFile && (
         <div style={{ ...styles.contextMenu, left: contextMenu.x, top: contextMenu.y }}>

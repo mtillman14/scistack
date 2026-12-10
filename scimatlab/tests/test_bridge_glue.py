@@ -384,3 +384,56 @@ class TestPerIterationGlueInAMatlabRun:
             glue=_chain(),
         )
         assert prep["full_combos"], "prepare produced no combos"
+
+
+class TestColumnSelectionBeforePythonGlueInAMatlabRun:
+    """A MATLAB run applies Python glue to the whole table in prepare. Since
+    2026-12-10 the input's column selection is applied first, and MATLAB is
+    told to deliver every column the glue returned (``columns=[]``), so the
+    glue sees what a per-iteration glue sees (docs/claude/free-code-glue-nodes.md §4c)."""
+
+    def test_the_glue_sees_only_the_selection_and_matlab_gets_its_output(
+        self, db, tmp_path
+    ):
+        import pandas as pd
+
+        Raw = register_matlab_variable("RawEmg_G20")
+        register_matlab_variable("Filtered_G20")
+        for subject in (1, 2):
+            db.save_variable(
+                Raw,
+                pd.DataFrame({"signal": [1.0, 2.0], "baseline": [0.5, 0.5]}),
+                subject=subject,
+                trial=1,
+            )
+        path = tmp_path / "glue_cols.py"
+        path.write_text(
+            "SEEN = []\n"
+            "def glue_cols(emg):\n"
+            "    SEEN.append(list(emg.columns))\n"
+            "    return emg.rename(columns={'signal': 'sig'})\n"
+        )
+        chain = {"emg": [{
+            "name": "glue_cols", "language": "python", "source_text": "",
+            "source_file": str(path), "whole_table": True,
+        }]}
+
+        prep = for_each_prepare(
+            "analyze",
+            "hash1",
+            {"emg": {"kind": "column_selection", "type_name": "RawEmg_G20",
+                     "columns": ["signal"], "iterate": False}},
+            ["Filtered_G20"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue=chain,
+        )
+
+        from scimatlab.bridge.entry import for_each_describe_loaded_input
+
+        desc = for_each_describe_loaded_input(prep["loaded_inputs"]["emg"])
+        assert desc["kind"] == "column_selection"
+        assert desc["columns"] == []  # every column the glue returned
+        inner = desc["inner"]["data"]
+        assert "baseline" not in inner.columns and "sig" in inner.columns

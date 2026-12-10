@@ -1763,6 +1763,8 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                 % loop cannot run per-iteration Python glue, so whole_table
                 % is stated here (scidb.run.glue.
                 % check_per_iteration_glue_reachable refuses the rest).
+                % The value is scidb's (matlab_run_glue_whole_table), the
+                % one owner the GUI's "Test glue" also reads.
                 % No handle to collect.
                 if ~isfield(h, 'name') || ~isfield(h, 'source_file')
                     error('scidb:glue:badChain', ...
@@ -1774,7 +1776,7 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                     'language', 'python', ...
                     'source_text', '', ...
                     'source_file', h.source_file, ...
-                    'whole_table', true));
+                    'whole_table', logical(py.scidb.run.glue.matlab_run_glue_whole_table())));
                 % Extra inputs (constants) for a Python glue: the piped
                 % argument and argument -> value, built by the GUI
                 % (matlab_command_format._format_glue_struct). Python's

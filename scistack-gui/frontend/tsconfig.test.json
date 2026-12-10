@@ -24,6 +24,8 @@
   "include": [
     "src/components/DAG/followSelection.ts",
     "src/components/DAG/followSelection.test.ts",
+    "src/components/DAG/glueConsumers.ts",
+    "src/components/DAG/glueConsumers.test.ts",
     "src/components/DAG/glueHandles.ts",
     "src/components/DAG/glueHandles.test.ts",
     "src/components/keyOrderSuggestion.ts",

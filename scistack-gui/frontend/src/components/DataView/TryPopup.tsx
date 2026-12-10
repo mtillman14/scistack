@@ -8,9 +8,17 @@
  * even `_run_summary` is written, and `run_done.try_results` carries what it
  * computed: each output's value preview, the findings it would have stored,
  * failures, printed output and timing. Downstream steps cannot consume it.
+ *
+ * "🧪 Test glue" (a glue node's right-click) reuses it with `glueName` set:
+ * no picker (every location), `run_options.glue_test = true`, and the target
+ * is the glue's CONSUMER. The backend swaps the consumer for scidb's
+ * GlueProbe and runs in Python whatever the consumer's language, so a
+ * breakpoint in the glue stops (docs/claude/free-code-glue-nodes.md,
+ * "Testing glue on its own"). Each row shows what the glued parameters
+ * arrived as.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { callBackend } from '../../api'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { overlay } from '../modalStyles'
@@ -24,6 +32,8 @@ export interface TryTarget {
   schemaLevel?: string[] | null
   runOptions?: Record<string, unknown> | null
   language?: string
+  /** Set for "Test glue": the glue node's name. The target is its consumer. */
+  glueName?: string
 }
 
 interface TryResult {
@@ -39,8 +49,10 @@ interface TryResult {
 }
 
 export default function TryPopup({ target, onClose }: { target: TryTarget; onClose: () => void }) {
+  const glueTest = Boolean(target.glueName)
   const [selection, setSelection] = useState<LocationSelection | null>(null)
-  const [picking, setPicking] = useState(true)
+  // A glue test runs on every location: no picker.
+  const [picking, setPicking] = useState(!glueTest)
   const [runId, setRunId] = useState<string | null>(null)
   const [results, setResults] = useState<TryResult[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -67,8 +79,10 @@ export default function TryPopup({ target, onClose }: { target: TryTarget; onClo
         run_id: id,
         schema_selection: selection,
         schema_level: target.schemaLevel ?? null,
-        run_options: { ...(target.runOptions ?? {}), try: true },
-        language: target.language,
+        run_options: { ...(target.runOptions ?? {}), try: true, ...(glueTest ? { glue_test: true } : {}) },
+        // A glue test runs in the Python server whatever the consumer's
+        // language; the extension attaches the debugger only for Python runs.
+        language: glueTest ? 'python' : target.language,
         output_types: target.outputs,
       })
     } catch (err) {
@@ -77,7 +91,17 @@ export default function TryPopup({ target, onClose }: { target: TryTarget; onClo
     }
   }
 
-  if (target.language === 'matlab') {
+  // A glue test starts as soon as it opens (once, even under StrictMode).
+  const started = useRef(false)
+  useEffect(() => {
+    if (!glueTest || started.current) return
+    started.current = true
+    console.info(`[glue-test] ${target.glueName} into ${target.functionName} (node ${target.nodeId}, ${target.language ?? 'python'})`)
+    void start()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [glueTest])
+
+  if (target.language === 'matlab' && !glueTest) {
     return (
       <div style={overlay} onClick={onClose}>
         <div style={styles.dialog} onClick={e => e.stopPropagation()}>
@@ -110,7 +134,8 @@ export default function TryPopup({ target, onClose }: { target: TryTarget; onClo
     <div style={overlay} onClick={onClose}>
       <div style={styles.dialog} onClick={e => e.stopPropagation()} data-testid="try-popup">
         <div style={styles.head}>
-          <b>Try — {target.functionName}</b> <span style={styles.muted}>nothing was saved</span>
+          <b>{glueTest ? `Test glue — ${target.glueName} into ${target.functionName}` : `Try — ${target.functionName}`}</b>{' '}
+          <span style={styles.muted}>{glueTest ? `${target.functionName} was not run; nothing was saved` : 'nothing was saved'}</span>
           <button type="button" style={styles.close} onClick={onClose}>×</button>
         </div>
         {error && <div style={styles.error}>{error}</div>}

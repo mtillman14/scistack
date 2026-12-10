@@ -135,3 +135,64 @@ def try_step(fn, inputs: dict, outputs: list, *, locations: Any = None, db=None,
         db, tbl, outputs, function_name(fn), failures=failures, printed=buf.getvalue(),
         duration_ms=int((time.perf_counter() - t0) * 1000),
     )
+
+
+class GlueProbe:
+    """Stand-in for a consuming function, to test the glue that feeds it.
+
+    "Test glue" (docs/claude/free-code-glue-nodes.md, "Testing glue on its
+    own") runs the consumer's ``for_each`` with :attr:`fn` in place of the
+    consumer and ``outputs=[]``. scidb loads the inputs and applies the glue
+    exactly as a real run would; the probe only records, per location, what
+    the glued parameters arrived as. It is how a glue that feeds a MATLAB
+    function is debugged in Python: the run happens in the caller's process,
+    so a debugger attached there stops in the glue.
+
+    Feed :meth:`note_progress` every progress event (it reads the location
+    from ``combo_start``), then build the report with :meth:`describe`.
+    """
+
+    def __init__(self, glued_params):
+        self.glued_params = sorted(glued_params)
+        self.rows: list[dict] = []
+        self._location: dict = {}
+
+        def glue_test_probe(**inputs):
+            self._record(inputs)
+
+        self.fn = glue_test_probe
+
+    def note_progress(self, info: dict) -> None:
+        if info.get("event") == "combo_start":
+            self._location = {
+                str(k): str(v)
+                for k, v in (info.get("metadata") or {}).items()
+                if not str(k).startswith("__")
+            }
+
+    def _record(self, inputs: dict) -> None:
+        from scidb.inspect.cells import describe_value
+
+        missing = [p for p in self.glued_params if p not in inputs]
+        if missing:
+            Log.warn(f"[glue-test] glued parameter(s) {missing} not passed to the consumer")
+        out = {p: describe_value(inputs[p]).to_dict() for p in self.glued_params if p in inputs}
+        Log.debug(f"[glue-test] {self._location or '(whole dataset)'}: "
+                  + ", ".join(f"{p}={o.get('shape_text')}" for p, o in out.items()))
+        self.rows.append({"location": dict(self._location), "outputs": out})
+
+    def describe(self, title: str, *, failures: list[dict] | None = None,
+                 printed: str = "", duration_ms: int = 0) -> TryResult:
+        """The report, in the Try popup's shape: one row per location, the
+        glued parameters in place of the outputs."""
+        res = TryResult(function_name=title, failures=list(failures or []),
+                        printed=(printed or "")[:PRINTED_MAX], duration_ms=int(duration_ms))
+        res.total_rows = len(self.rows)
+        res.rows = self.rows[:ROW_LIMIT]
+        if not self.glued_params:
+            res.notes.append("No glue feeds this function, so there was nothing to test.")
+        elif not self.rows:
+            res.notes.append("The glue's consumer was never reached (no location ran, or every one failed).")
+        Log.info(f"[glue-test] {title}: {res.total_rows} location(s), "
+                 f"{len(res.failures)} failure group(s) in {res.duration_ms} ms")
+        return res
