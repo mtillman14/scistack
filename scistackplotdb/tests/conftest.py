@@ -124,6 +124,14 @@ class Gait(BaseVariable):
     schema_version = 1
 
 
+class Events(BaseVariable):
+    """1-D array of event TIMES, trial level: the "vertical line per event
+    across a timeseries" case (plan-plot-per-layer-reduction, workflow 2).
+    Its values are positions on ``Signal``'s index axis, not samples."""
+
+    schema_version = 1
+
+
 class StepLengthFigure(BaseVariable):
     """Endpoint output: the figure's path."""
 
@@ -231,6 +239,29 @@ def with_gait(seeded):
                         "StepWidth": float(rng.normal(0.2, 0.02)),
                         "Side": "L" if trial == "1" else "R",
                     },
+                    subject=subject,
+                    session=session,
+                    trial=trial,
+                )
+    return seeded
+
+
+#: The event times per trial, on ``Signal``'s 8-sample index: a different
+#: count per trial, so a test cannot pass by drawing a fixed number of lines.
+EVENT_TIMES = {"1": [1.0, 4.0, 6.0], "2": [2.0, 5.0]}
+
+
+@pytest.fixture
+def with_events(seeded):
+    """``seeded`` plus ``Events``: :data:`EVENT_TIMES` for every trial.
+
+    Its own fixture rather than part of ``seeded``, so every existing test
+    keeps the variable set it was written against."""
+    for subject in SUBJECTS:
+        for session in SESSIONS:
+            for trial in TRIALS:
+                Events.save(
+                    np.asarray(EVENT_TIMES[trial]),
                     subject=subject,
                     session=session,
                     trial=trial,

@@ -1,0 +1,1088 @@
+[
+ {
+  "bins": null,
+  "color_order": [
+   "post",
+   "pre"
+  ],
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": "__color",
+   "dash": null,
+   "series": "__series",
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "01"
+  },
+  "figure_label": "subject=01",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "line",
+  "labels": {
+   "color": "session",
+   "dash": null,
+   "sample": null,
+   "title": "subject=01",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject"
+  ],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.21257302,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.26960427,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.26941719,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.20476727,
+      "variable": "StepLength"
+     }
+    ],
+    "rows": [
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 0,
+      "__y": -0.132104863
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 0,
+      "__y": -1.18411797
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 0,
+      "__y": -0.758369751
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 0,
+      "__y": 0.916654789
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 1,
+      "__y": 0.64042265
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 1,
+      "__y": -0.661702572
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 1,
+      "__y": 1.42098202
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 1,
+      "__y": 0.370946835
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 2,
+      "__y": 0.104900117
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 2,
+      "__y": -0.436435247
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 2,
+      "__y": 0.726093789
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 2,
+      "__y": 0.613189078
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 3,
+      "__y": -0.535669373
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 3,
+      "__y": -1.16980191
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 3,
+      "__y": 0.843732662
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 3,
+      "__y": -0.152192958
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 4,
+      "__y": 0.361595055
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 4,
+      "__y": 1.73936788
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 4,
+      "__y": 1.16486398
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 4,
+      "__y": -1.47388795
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 5,
+      "__y": 1.30400005
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 5,
+      "__y": -0.495910728
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 5,
+      "__y": 0.787588222
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 5,
+      "__y": 1.02885435
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 6,
+      "__y": 0.947080963
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 6,
+      "__y": 0.328969629
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 6,
+      "__y": 0.844078681
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 6,
+      "__y": -1.93495964
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 7,
+      "__y": -0.703735236
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 7,
+      "__y": -0.258572545
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 7,
+      "__y": 0.0755936107
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 7,
+      "__y": -0.239936671
+     }
+    ],
+    "sample": null,
+    "title": "",
+    "y_limits": [
+     -2.14101666,
+     2.32165159
+    ],
+    "y_title": "Signal"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.14101666,
+   2.32165159
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": [
+   "post",
+   "pre"
+  ],
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": "__color",
+   "dash": null,
+   "series": "__series",
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "02"
+  },
+  "figure_label": "subject=02",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "line",
+  "labels": {
+   "color": "session",
+   "dash": null,
+   "sample": null,
+   "title": "subject=02",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject"
+  ],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.15277841,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.21156618,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.34628423,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.24439914,
+      "variable": "StepLength"
+     }
+    ],
+    "rows": [
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 0,
+      "__y": -1.00480101
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 0,
+      "__y": -1.07054441
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 0,
+      "__y": 0.278126302
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 0,
+      "__y": -0.360440171
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 1,
+      "__y": -0.699966542
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 1,
+      "__y": -1.0026843
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 1,
+      "__y": -0.247908455
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 1,
+      "__y": 0.583534127
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 2,
+      "__y": -1.47314307
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 2,
+      "__y": -0.640262405
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 2,
+      "__y": -1.42509014
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 2,
+      "__y": -1.43852265
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 3,
+      "__y": 1.20439629
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 3,
+      "__y": 0.732301715
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 3,
+      "__y": -0.191276664
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 3,
+      "__y": 2.11880303
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 4,
+      "__y": 1.59070079
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 4,
+      "__y": -1.17053081
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 4,
+      "__y": -0.019877011
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 4,
+      "__y": -1.34204445
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 5,
+      "__y": -1.25613807
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 5,
+      "__y": -1.43428146
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 5,
+      "__y": 1.69056865
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 5,
+      "__y": 0.919807261
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 6,
+      "__y": -1.18168298
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 6,
+      "__y": 0.639852075
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 6,
+      "__y": 0.622125222
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 6,
+      "__y": -1.12112268
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 7,
+      "__y": -1.76851186
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 7,
+      "__y": 0.754368905
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 7,
+      "__y": -1.52909287
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 7,
+      "__y": 1.15088303
+     }
+    ],
+    "sample": null,
+    "title": "",
+    "y_limits": [
+     -2.14101666,
+     2.32165159
+    ],
+    "y_title": "Signal"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.14101666,
+   2.32165159
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": [
+   "post",
+   "pre"
+  ],
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": "__color",
+   "dash": null,
+   "series": "__series",
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "03"
+  },
+  "figure_label": "subject=03",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "line",
+  "labels": {
+   "color": "session",
+   "dash": null,
+   "sample": null,
+   "title": "subject=03",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject"
+  ],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.11082677,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "pre",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.18665484,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "1",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.27710493,
+      "variable": "StepLength"
+     },
+     {
+      "axis": "y",
+      "color_level": "post",
+      "dash_id": "2",
+      "high": null,
+      "low": null,
+      "n": 1,
+      "value": 1.0237799,
+      "variable": "StepLength"
+     }
+    ],
+    "rows": [
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 0,
+      "__y": 1.17245123
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 0,
+      "__y": 1.29787176
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 0,
+      "__y": -0.0579760001
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 0,
+      "__y": -0.319929613
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 1,
+      "__y": -0.084521488
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 1,
+      "__y": -0.967819865
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 1,
+      "__y": 1.07441124
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 1,
+      "__y": 0.608117087
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 2,
+      "__y": 0.786944381
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 2,
+      "__y": 1.92666271
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 2,
+      "__y": -1.00355957
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 2,
+      "__y": -1.42006949
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 3,
+      "__y": -1.29736385
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 3,
+      "__y": 1.87934438
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 3,
+      "__y": -0.779557753
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 3,
+      "__y": 0.0322953839
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 4,
+      "__y": -1.93816811
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 4,
+      "__y": -1.71343944
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 4,
+      "__y": 1.26873157
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 4,
+      "__y": 1.24001812
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 5,
+      "__y": -1.04909123
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 5,
+      "__y": -0.141022665
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 5,
+      "__y": -0.196083973
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 5,
+      "__y": 0.361512474
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 6,
+      "__y": 1.14662697
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 6,
+      "__y": 0.34269157
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 6,
+      "__y": -0.358960647
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 6,
+      "__y": 0.522321701
+     },
+     {
+      "__color": "pre",
+      "__dash": "1",
+      "__series": "pre | 1",
+      "__x": 7,
+      "__y": 1.06807744
+     },
+     {
+      "__color": "pre",
+      "__dash": "2",
+      "__series": "pre | 2",
+      "__x": 7,
+      "__y": -0.760871088
+     },
+     {
+      "__color": "post",
+      "__dash": "1",
+      "__series": "post | 1",
+      "__x": 7,
+      "__y": 0.0775724194
+     },
+     {
+      "__color": "post",
+      "__dash": "2",
+      "__series": "post | 2",
+      "__x": 7,
+      "__y": 0.906740414
+     }
+    ],
+    "sample": null,
+    "title": "",
+    "y_limits": [
+     -2.14101666,
+     2.32165159
+    ],
+    "y_title": "Signal"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.14101666,
+   2.32165159
+  ],
+  "y_scope": []
+ }
+]

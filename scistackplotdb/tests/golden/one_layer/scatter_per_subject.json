@@ -1,0 +1,401 @@
+[
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "01"
+  },
+  "figure_label": "subject=01",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "scatter",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=01",
+   "x": "StepLength",
+   "y": "Scaled"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.26941719,
+      "__y": 2.53883439
+     },
+     {
+      "__x": 1.20476727,
+      "__y": 2.40953455
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.21257302,
+      "__y": 2.42514604
+     },
+     {
+      "__x": 1.26960427,
+      "__y": 2.53920854
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   2.01530937,
+   2.72481889
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "02"
+  },
+  "figure_label": "subject=02",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "scatter",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=02",
+   "x": "StepLength",
+   "y": "Scaled"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.34628423,
+      "__y": 2.69256846
+     },
+     {
+      "__x": 1.24439914,
+      "__y": 2.48879828
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.15277841,
+      "__y": 2.30555681
+     },
+     {
+      "__x": 1.21156618,
+      "__y": 2.42313237
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   2.01530937,
+   2.72481889
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "03"
+  },
+  "figure_label": "subject=03",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "scatter",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=03",
+   "x": "StepLength",
+   "y": "Scaled"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.27710493,
+      "__y": 2.55420987
+     },
+     {
+      "__x": 1.0237799,
+      "__y": 2.0475598
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 1.11082677,
+      "__y": 2.22165353
+     },
+     {
+      "__x": 1.18665484,
+      "__y": 2.37330969
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     2.01530937,
+     2.72481889
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   2.01530937,
+   2.72481889
+  ],
+  "y_scope": []
+ }
+]

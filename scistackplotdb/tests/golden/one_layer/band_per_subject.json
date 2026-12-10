@@ -1,0 +1,641 @@
+[
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": "__y_high",
+   "y_low": "__y_low",
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "01"
+  },
+  "figure_label": "subject=01",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "band",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=01",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": 0.079142519,
+      "__y_high": 1.26356373,
+      "__y_low": -1.10527869
+     },
+     {
+      "__x": 1,
+      "__y": 0.895964429,
+      "__y_high": 1.63845143,
+      "__y_low": 0.153477427
+     },
+     {
+      "__x": 2,
+      "__y": 0.669641433,
+      "__y_high": 0.74947712,
+      "__y_low": 0.589805747
+     },
+     {
+      "__x": 3,
+      "__y": 0.345769852,
+      "__y_high": 1.04999561,
+      "__y_low": -0.358455908
+     },
+     {
+      "__x": 4,
+      "__y": -0.154511983,
+      "__y_high": 1.7113674,
+      "__y_low": -2.02039137
+     },
+     {
+      "__x": 5,
+      "__y": 0.908221285,
+      "__y_high": 1.0788222,
+      "__y_low": 0.737620371
+     },
+     {
+      "__x": 6,
+      "__y": -0.545440478,
+      "__y_high": 1.41963636,
+      "__y_low": -2.51051732
+     },
+     {
+      "__x": 7,
+      "__y": -0.0821715303,
+      "__y_high": 0.140942072,
+      "__y_low": -0.305285132
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": -0.658111415,
+      "__y_high": 0.0857741843,
+      "__y_low": -1.40199701
+     },
+     {
+      "__x": 1,
+      "__y": -0.0106399608,
+      "__y_high": 0.910101614,
+      "__y_low": -0.931381536
+     },
+     {
+      "__x": 2,
+      "__y": -0.165767565,
+      "__y_high": 0.217014342,
+      "__y_low": -0.548549472
+     },
+     {
+      "__x": 3,
+      "__y": -0.85273564,
+      "__y_high": -0.404336225,
+      "__y_low": -1.30113506
+     },
+     {
+      "__x": 4,
+      "__y": 1.05048147,
+      "__y_high": 2.02471397,
+      "__y_low": 0.0762489605
+     },
+     {
+      "__x": 5,
+      "__y": 0.404044658,
+      "__y_high": 1.67677377,
+      "__y_low": -0.868684455
+     },
+     {
+      "__x": 6,
+      "__y": 0.638025296,
+      "__y_high": 1.07509601,
+      "__y_low": 0.200954581
+     },
+     {
+      "__x": 7,
+      "__y": -0.481153891,
+      "__y_high": -0.166376334,
+      "__y_low": -0.795931448
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.76590499,
+   2.85262388
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": "__y_high",
+   "y_low": "__y_low",
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "02"
+  },
+  "figure_label": "subject=02",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "band",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=02",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": -0.0411569346,
+      "__y_high": 0.410377749,
+      "__y_low": -0.492691618
+     },
+     {
+      "__x": 1,
+      "__y": 0.167812836,
+      "__y_high": 0.755731524,
+      "__y_low": -0.420105852
+     },
+     {
+      "__x": 2,
+      "__y": -1.4318064,
+      "__y_high": -1.42230818,
+      "__y_low": -1.44130461
+     },
+     {
+      "__x": 3,
+      "__y": 0.963763183,
+      "__y_high": 2.5972362,
+      "__y_low": -0.669709834
+     },
+     {
+      "__x": 4,
+      "__y": -0.680960732,
+      "__y_high": 0.253952832,
+      "__y_low": -1.6158743
+     },
+     {
+      "__x": 5,
+      "__y": 1.30518795,
+      "__y_high": 1.85019855,
+      "__y_low": 0.760177351
+     },
+     {
+      "__x": 6,
+      "__y": -0.249498729,
+      "__y_high": 0.983163683,
+      "__y_low": -1.48216114
+     },
+     {
+      "__x": 7,
+      "__y": -0.189104922,
+      "__y_high": 1.70592421,
+      "__y_low": -2.08413406
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": -1.03767271,
+      "__y_high": -0.991185103,
+      "__y_low": -1.08416031
+     },
+     {
+      "__x": 1,
+      "__y": -0.851325421,
+      "__y_high": -0.637271642,
+      "__y_low": -1.0653792
+     },
+     {
+      "__x": 2,
+      "__y": -1.05670274,
+      "__y_high": -0.467767171,
+      "__y_low": -1.64563831
+     },
+     {
+      "__x": 3,
+      "__y": 0.968349003,
+      "__y_high": 1.30217028,
+      "__y_low": 0.634527726
+     },
+     {
+      "__x": 4,
+      "__y": 0.210084989,
+      "__y_high": 2.16257057,
+      "__y_low": -1.7424006
+     },
+     {
+      "__x": 5,
+      "__y": -1.34520976,
+      "__y_high": -1.21924337,
+      "__y_low": -1.47117616
+     },
+     {
+      "__x": 6,
+      "__y": -0.27091545,
+      "__y_high": 1.01710434,
+      "__y_low": -1.55893524
+     },
+     {
+      "__x": 7,
+      "__y": -0.507071476,
+      "__y_high": 1.27687462,
+      "__y_low": -2.29101757
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.76590499,
+   2.85262388
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": "__y_high",
+   "y_low": "__y_low",
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "subject": "03"
+  },
+  "figure_label": "subject=03",
+  "grid": {
+   "col_labels": [],
+   "cols": 2,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "band",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=03",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 4,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 4,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session"
+  ],
+  "panels": [
+   {
+    "display_title": "post",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {
+     "session": "post"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": -0.188952807,
+      "__y_high": -0.00372363048,
+      "__y_low": -0.374181983
+     },
+     {
+      "__x": 1,
+      "__y": 0.841264162,
+      "__y_high": 1.17098392,
+      "__y_low": 0.511544406
+     },
+     {
+      "__x": 2,
+      "__y": -1.21181453,
+      "__y_high": -0.917297544,
+      "__y_low": -1.50633152
+     },
+     {
+      "__x": 3,
+      "__y": -0.373631185,
+      "__y_high": 0.200435674,
+      "__y_low": -0.947698043
+     },
+     {
+      "__x": 4,
+      "__y": 1.25437484,
+      "__y_high": 1.27467832,
+      "__y_low": 1.23407136
+     },
+     {
+      "__x": 5,
+      "__y": 0.0827142507,
+      "__y_high": 0.476994479,
+      "__y_low": -0.311565978
+     },
+     {
+      "__x": 6,
+      "__y": 0.081680527,
+      "__y_high": 0.704841251,
+      "__y_low": -0.541480197
+     },
+     {
+      "__x": 7,
+      "__y": 0.492156417,
+      "__y_high": 1.07846673,
+      "__y_low": -0.094153895
+     }
+    ],
+    "sample": null,
+    "title": "post",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "post"
+   },
+   {
+    "display_title": "pre",
+    "fits": [],
+    "grid_col": 1,
+    "grid_row": 0,
+    "key": {
+     "session": "pre"
+    },
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": 0,
+      "__y": 1.23516149,
+      "__y_high": 1.3238472,
+      "__y_low": 1.14647578
+     },
+     {
+      "__x": 1,
+      "__y": -0.526170676,
+      "__y_high": 0.0984155956,
+      "__y_low": -1.15075695
+     },
+     {
+      "__x": 2,
+      "__y": 1.35680355,
+      "__y_high": 2.1627061,
+      "__y_low": 0.550900987
+     },
+     {
+      "__x": 3,
+      "__y": 0.290990266,
+      "__y_high": 2.53726219,
+      "__y_low": -1.95528166
+     },
+     {
+      "__x": 4,
+      "__y": -1.82580377,
+      "__y_high": -1.66689661,
+      "__y_low": -1.98471094
+     },
+     {
+      "__x": 5,
+      "__y": -0.595056948,
+      "__y_high": 0.0470444927,
+      "__y_low": -1.23715839
+     },
+     {
+      "__x": 6,
+      "__y": 0.744659269,
+      "__y_high": 1.31312744,
+      "__y_low": 0.176191097
+     },
+     {
+      "__x": 7,
+      "__y": 0.153603176,
+      "__y_high": 1.44686508,
+      "__y_low": -1.13965873
+     }
+    ],
+    "sample": null,
+    "title": "pre",
+    "y_limits": [
+     -2.76590499,
+     2.85262388
+    ],
+    "y_title": "pre"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.76590499,
+   2.85262388
+  ],
+  "y_scope": []
+ }
+]

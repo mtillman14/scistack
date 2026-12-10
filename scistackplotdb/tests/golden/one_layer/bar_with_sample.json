@@ -1,0 +1,162 @@
+[
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": null,
+   "x": "__x",
+   "y": "__y",
+   "y_high": "__y_high",
+   "y_low": "__y_low",
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {},
+  "figure_label": "",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "bar",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": null,
+   "x": "subject",
+   "y": "StepLength"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 6,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 6,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__x": "01",
+      "__y": 1.23909044,
+      "__y_high": 1.24191633,
+      "__y_low": 1.23626455
+     },
+     {
+      "__x": "02",
+      "__y": 1.23875699,
+      "__y_high": 1.31877983,
+      "__y_low": 1.15873415
+     },
+     {
+      "__x": "03",
+      "__y": 1.14959161,
+      "__y_high": 1.15079483,
+      "__y_low": 1.14838839
+     }
+    ],
+    "sample": [
+     {
+      "__run": "",
+      "__series": "pre",
+      "__x": "01",
+      "__y": 1.24108865,
+      "session": "pre"
+     },
+     {
+      "__run": "",
+      "__series": "post",
+      "__x": "01",
+      "__y": 1.23709223,
+      "session": "post"
+     },
+     {
+      "__run": "",
+      "__series": "pre",
+      "__x": "02",
+      "__y": 1.18217229,
+      "session": "pre"
+     },
+     {
+      "__run": "",
+      "__series": "post",
+      "__x": "02",
+      "__y": 1.29534168,
+      "session": "post"
+     },
+     {
+      "__run": "",
+      "__series": "pre",
+      "__x": "03",
+      "__y": 1.14874081,
+      "session": "pre"
+     },
+     {
+      "__run": "",
+      "__series": "post",
+      "__x": "03",
+      "__y": 1.15044242,
+      "session": "post"
+     }
+    ],
+    "title": "",
+    "y_limits": [
+     -0.0659389916,
+     1.38471882
+    ],
+    "y_title": "StepLength"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "Not repeated measures: A session belongs to one subject, so nothing joins it across subject.",
+   "offsets": {
+    "post": -0.2,
+    "pre": 0.2
+   },
+   "shown": [
+    "session"
+   ]
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": [
+   "01",
+   "02",
+   "03"
+  ],
+  "y_categories": null,
+  "y_limits": [
+   -0.0659389916,
+   1.38471882
+  ],
+  "y_scope": []
+ }
+]
