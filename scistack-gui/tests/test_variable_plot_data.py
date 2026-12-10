@@ -40,6 +40,41 @@ class TestScalarVariable:
         assert by_subject_session[("2", "pre")] == 9.25
 
 
+    def test_a_nan_record_never_decides_eligibility(self, client):
+        """A record with no value (NULL: what the Best Player journey's NaN
+        season average came back as) and rows in no fixed order; the kind was
+        judged from the first row, so a NULL there made the variable
+        "not eligible" on some runs (Best Player e2e C3, 2026-12-09). Every
+        row order must give the same answer."""
+        import itertools
+        from unittest import mock
+
+        from scidb import BaseVariable
+
+        class SeasonMean(BaseVariable):
+            pass
+
+        SeasonMean.save(0.75, subject=1, session="pre")
+        SeasonMean.save(0.5, subject=2, session="pre")
+        SeasonMean.save(0.25, subject=2, session="post")
+
+        db = get_db()
+        real = db._duck.fetchall
+        rows = [tuple(r) for r in real(
+            'SELECT t.record_id, t."value", s."subject", s."session" FROM "SeasonMean_data" t '
+            "JOIN _record r ON t.record_id = r.record_id LEFT JOIN _schema s ON r.schema_id = s.schema_id"
+        )]
+        rows[0] = (rows[0][0], None, *rows[0][2:])  # one record with no value
+        for order in itertools.permutations(rows):
+            def fetchall(query, *args, _order=list(order)):
+                return _order if '"SeasonMean_data" t' in query else real(query, *args)
+            with mock.patch.object(db._duck, "fetchall", side_effect=fetchall):
+                result = get_variable_plot_data("SeasonMean", db)
+            assert result["eligible"] is True, (order, result["reason"])
+            assert result["kind"] == "scalar"
+            assert len(result["points"]) == 3
+
+
 class TestOneDVariable:
     def test_1d_points_and_kind(self, client):
         # RawSignal is seeded by conftest's populated_db as np.random.randn(10)

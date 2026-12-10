@@ -106,6 +106,11 @@ def games_missed_per_player(rows: list[tuple[str, str, str]], n_games: int) -> t
 def plot_points(server, variable: str) -> dict:
     """``/api/variables/<v>/plot-data``: {(player, game) or player: value}."""
     body = g.api_get(server, f"variables/{variable}/plot-data")
+    if not body.get("points"):
+        # Say why in the checkpoint's log, not just "missing" per key
+        # (an intermittent C3 failure, 2026-12-09, returned no points).
+        logger.warning("[journey] plot-data %s: no points: eligible=%s reason=%r",
+                       variable, body.get("eligible"), body.get("reason"))
     out = {}
     for p in body["points"]:
         key = (p["player"], p["game"]) if p.get("game") is not None else p["player"]
@@ -274,7 +279,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
 
         # 5. Plot Studio on SeasonAvg: a bar per player, saved.
         var_avg.click(position={"x": 4, "y": 4})
-        page.get_by_role("button", name="Open Plot Studio →").click()
+        g.open_plot_studio(page, srv, "SeasonAvg")
         page.get_by_role("button", name="Advanced").click()
         page.locator("label").filter(has_text="Bar + error").filter(has_not_text="Horizontal") \
             .locator("input[type=radio]").check()

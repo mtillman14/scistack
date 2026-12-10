@@ -13,6 +13,7 @@
  *   - Background / Controls / Panel: built-in UI chrome from React Flow
  */
 
+import { followSelection } from './followSelection'
 import { showMessage, askConfirm, askText } from '../dialogs'
 import { useEffect, useLayoutEffect, useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -458,10 +459,15 @@ export default function PipelineDAG() {
     }
   }, [nodes, setNodes, currentScope])
 
-  // Keep selectedNode data fresh after DAG refreshes.
+  // Keep selectedNode data fresh after DAG refreshes, following a node the
+  // server re-keyed (`followSelection`): dropping it closed the sidebar, and
+  // the Plot Studio open inside it, under the user's cursor.
   useEffect(() => {
     if (!selectedNode) return
-    const updated = nodes.find(n => n.id === selectedNode.id)
+    const updated = followSelection(selectedNode, nodes)
+    if (updated && updated.id !== selectedNode.id) {
+      console.info('[sidebar] selection follows re-keyed node', selectedNode.id, '->', updated.id)
+    }
     if (updated && updated !== selectedNode) setSelectedNode(updated)
     else if (!updated) setSelectedNode(null)
   }, [nodes])  // eslint-disable-line react-hooks/exhaustive-deps

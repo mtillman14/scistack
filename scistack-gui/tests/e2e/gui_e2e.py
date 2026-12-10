@@ -237,6 +237,48 @@ def click(page, server, locator, what: str, **kwargs) -> None:
         ) from exc
 
 
+def server_log_lines(server, pattern: str = r"ERROR|Traceback|Exception|\[plot\]|\[layers\]", last: int = 40) -> str:
+    """The last *last* lines of the server log matching *pattern*: what a
+    failure message carries so CI's own output says why, without the artifact."""
+    import re
+
+    try:
+        lines = Path(server["log"]).read_text(errors="replace").splitlines()
+    except OSError as exc:
+        return f"(could not read {server['log']}: {exc})"
+    matched = [line for line in lines if re.search(pattern, line)]
+    return "\n".join(matched[-last:]) or "(no matching lines)"
+
+
+def open_plot_studio(page, server, variable: str) -> None:
+    """Click "Open Plot Studio →" for the selected variable and wait until the
+    panel has LOADED (its Step by step / Advanced switch is drawn only then).
+
+    On a timeout, fail with what the panel shows instead ("Loading…", "Could
+    not open the plot panel: …", or why the variable cannot be plotted), the
+    server's plot / error log lines and a screenshot. A CI run on 2026-12-09
+    timed out on a bare `get_by_role("button", name="Advanced")` with nothing
+    to say which of those it was."""
+    t0 = time.monotonic()
+    page.get_by_role("button", name="Open Plot Studio →").click()
+    switch = page.get_by_role("group", name="View")
+    try:
+        switch.wait_for(timeout=60_000)
+    except Exception as exc:
+        shot = screenshot(page, server, f"plot-studio-not-loaded-{variable}")
+        try:
+            shown = page.evaluate("document.body.innerText").strip()[-1500:]
+        except Exception as inner:
+            shown = f"(could not read the page: {inner})"
+        raise AssertionError(
+            f"Plot Studio on {variable} never loaded in {time.monotonic() - t0:.0f}s: "
+            f"{type(exc).__name__}\n--- page text (end) ---\n{shown}\n"
+            f"--- server log (errors, [plot], [layers]) ---\n{server_log_lines(server)}\n"
+            f"screenshot: {shot}\nserver log: {server['log']}"
+        ) from exc
+    logger.info("step open Plot Studio on %s: loaded in %.1fs", variable, time.monotonic() - t0)
+
+
 def require_playwright() -> None:
     """Skip the calling test module without Playwright; FAIL instead when
     ``SCISTACK_E2E_REQUIRED`` is set (the CI gui-e2e job), so a broken install

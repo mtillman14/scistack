@@ -500,6 +500,10 @@ def get_variable_plot_data(variable_name: str, db: DatabaseManager) -> dict:
         [data_table],
     )
     if len(cols) != 1:
+        logger.info(
+            "get_variable_plot_data(%s): not eligible, %d data column(s) in %s: %s",
+            variable_name, len(cols), data_table, [c[0] for c in cols],
+        )
         return {**empty, "reason": "not a scalar/1D variable (multi-column data)"}
     value_col = cols[0][0]
 
@@ -520,11 +524,24 @@ def get_variable_plot_data(variable_name: str, db: DatabaseManager) -> dict:
         raise HTTPException(status_code=404, detail=str(exc))
 
     if not rows:
+        logger.info("get_variable_plot_data(%s): no records yet (0 non-excluded rows)", variable_name)
         return {**empty, "reason": "no records yet"}
 
-    kind = _numeric_plot_kind(rows[0][1])
+    # Judged from the first record that HAS a value: a NaN is stored as NULL,
+    # and DuckDB returns rows in no fixed order, so judging rows[0] made a
+    # variable with one NaN record intermittently "not eligible" with every
+    # point missing (the Best Player e2e journey's C3, 2026-12-09: Jordan's
+    # NaN season average came first on some runs).
+    sample = next((row[1] for row in rows if row[1] is not None), None)
+    kind = _numeric_plot_kind(sample)
     if kind is None:
-        return {**empty, "reason": f"not scalar/1D numeric (got {type(rows[0][1]).__name__})"}
+        logger.info(
+            "get_variable_plot_data(%s): not eligible, first non-null value is %s "
+            "(%d row(s), %d null)",
+            variable_name, type(sample).__name__, len(rows),
+            sum(1 for row in rows if row[1] is None),
+        )
+        return {**empty, "reason": f"not scalar/1D numeric (got {type(sample).__name__})"}
 
     points = []
     for row in rows:
