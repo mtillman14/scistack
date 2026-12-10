@@ -32,9 +32,10 @@ def _styled(db) -> dict:
     spec = _spec(db)
     return {
         **spec,
-        "kind": "band",
+        # Kind and alpha are the lead layer's (the template carries them).
+        "layers": [{**spec["layers"][0], "kind": "band", "alpha": 0.4}],
         "roles": {**spec.get("roles", {}), "subject": "collapse"},
-        "style": {**spec.get("style", {}), "width": 5.5, "title": "Raw", "alpha": 0.4},
+        "style": {**spec.get("style", {}), "width": 5.5, "title": "Raw"},
     }
 
 
@@ -50,9 +51,13 @@ def test_save_list_and_apply_to_another_variable(populated_db):
     target = _spec(populated_db, "FilteredSignal")
     applied = plot_preset_service.apply(populated_db, preset["preset_id"], target)
     spec = applied["preset"]["spec"]
-    assert spec["measures"] == ["FilteredSignal"]
-    assert spec["variant_sets"] == target.get("variant_sets", [])
-    assert spec["style"]["width"] == 5.5 and spec["style"]["alpha"] == 0.4
+    # The target's data (its variable and variant) stays; the preset's look
+    # lands on its layer.
+    [layer] = spec["layers"]
+    assert layer["slots"] == target["layers"][0]["slots"]
+    assert layer["slots"]["value"]["variable"] == "FilteredSignal"
+    assert layer["kind"] == "band" and layer["alpha"] == 0.4
+    assert spec["style"]["width"] == 5.5
     assert "title" not in spec["style"]  # variable text stays with the variable
     assert applied["capabilities"] is not None
     json.dumps(applied)  # crosses the webview boundary
@@ -77,20 +82,11 @@ def test_saving_onto_another_presets_name_is_a_question(populated_db):
 def test_rename_hide_and_history(populated_db):
     spec = _styled(populated_db)
     preset_id = plot_preset_service.save(populated_db, "A", spec)["preset"]["preset_id"]
-    plot_preset_service.save(populated_db, "A", {**spec, "kind": "line"})
+    plot_preset_service.save(populated_db, "A", {**spec, "layers": [{**spec["layers"][0], "kind": "line"}]})
     assert [v["version"] for v in plot_preset_service.history(populated_db, preset_id)["versions"]] == [2, 1]
     assert [p["name"] for p in plot_preset_service.rename(populated_db, preset_id, "B")["presets"]] == ["B"]
     assert plot_preset_service.hide(populated_db, preset_id)["presets"] == []
     assert plot_preset_service.hide(populated_db, preset_id, hidden=False)["presets"][0]["name"] == "B"
-
-
-def test_applying_writes_no_variant_pins(populated_db):
-    from scistack_gui.stores import intent_store
-
-    preset_id = plot_preset_service.save(populated_db, "A", _styled(populated_db))["preset"]["preset_id"]
-    before = intent_store.variant_selections(populated_db, "FilteredSignal")
-    plot_preset_service.apply(populated_db, preset_id, _spec(populated_db, "FilteredSignal"))
-    assert intent_store.variant_selections(populated_db, "FilteredSignal") == before
 
 
 # --- transports ---------------------------------------------------------------

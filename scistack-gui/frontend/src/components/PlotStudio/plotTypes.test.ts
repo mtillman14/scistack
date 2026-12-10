@@ -15,6 +15,7 @@ import {
   type OptionControl,
   type PlotTypeSummary,
 } from './plotTypes.js'
+import type { Layer, PlotSpec } from '../../generated/api-types.js'
 
 const summary = (fn: string, section: string | null): PlotTypeSummary => ({
   function: fn, label: fn, description: '', level: 'panel', slots: ['y'], options: [],
@@ -38,17 +39,24 @@ test('user types are grouped after the built-ins: project, then each library', (
   assert.deepEqual(sections[1].entries.map(e => e.function), ['plot_a'])
 })
 
+// A plot type is drawn by the lead layer: its options on `custom`, its data
+// parameters as the layer's slots.
+const typed = (custom: Layer['custom'], slots: Layer['slots'] = { y: { variable: 'Force' } }): Pick<PlotSpec, 'layers'> => ({
+  layers: [{ name: 'plot_a', kind: 'custom', custom, slots }],
+})
+
 test('an option is set and reset to the default', () => {
-  const spec = { custom: { function: 'plot_a', options: { size: 3 } } }
-  assert.deepEqual(withOption(spec, 'side', 'left').custom?.options, { size: 3, side: 'left' })
-  assert.deepEqual(withOption(spec, 'size', undefined).custom?.options, {})
-  assert.equal(withOption({ custom: null }, 'size', 1).custom, null)
+  const spec = typed({ function: 'plot_a', options: { size: 3 } })
+  assert.deepEqual(withOption(spec, 'side', 'left').layers?.[0].custom?.options, { size: 3, side: 'left' })
+  assert.deepEqual(withOption(spec, 'size', undefined).layers?.[0].custom?.options, {})
+  const builtIn: Pick<PlotSpec, 'layers'> = { layers: [{ name: 'A', kind: 'bar' }] }
+  assert.equal(withOption(builtIn, 'size', 1), builtIn)
 })
 
 test('a slot is filled and cleared', () => {
-  const spec: { custom: { function: string; inputs?: Record<string, string> } } = { custom: { function: 'plot_pairs' } }
-  assert.deepEqual(withSlot(spec, 'x', 'Mass').custom?.inputs, { x: 'Mass' })
-  assert.deepEqual(withSlot(withSlot(spec, 'x', 'Mass'), 'x', null).custom?.inputs, {})
+  const spec = typed({ function: 'plot_pairs' })
+  assert.deepEqual(withSlot(spec, 'x', 'Mass').layers?.[0].slots, { y: { variable: 'Force' }, x: { variable: 'Mass' } })
+  assert.deepEqual(withSlot(withSlot(spec, 'x', 'Mass'), 'x', null).layers?.[0].slots, { y: { variable: 'Force' } })
 })
 
 const number: OptionControl = { name: 'size', default: 1.5, control: 'number', choices: [], nullable: false }

@@ -92,10 +92,15 @@ def test_opening_a_plot_types_node_seeds_a_variable_figure(plot_node):
     json.dumps(result)
     spec = result["spec"]
     assert result["variable"] == "RawSignal"
-    assert spec["kind"] == "custom"
-    assert spec["custom"]["function"] == "plot_signals"
-    assert spec["custom"]["inputs"] == {"filtered": "FilteredSignal"}
-    assert not spec["custom"].get("node")
+    # One CUSTOM layer whose slots are the function's data parameters.
+    [layer] = spec["layers"]
+    assert layer["kind"] == "custom"
+    assert layer["custom"]["function"] == "plot_signals"
+    assert {p: slot["variable"] for p, slot in layer["slots"].items()} == {
+        "signal": "RawSignal",
+        "filtered": "FilteredSignal",
+    }
+    assert not layer["custom"].get("node")
     assert "plot_node" not in result
     caps = result["capabilities"]
     # A plot type keeps the whole grid: the built-ins and the function.

@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scistackplot import Y_MEASURE, layer_table
 from scistackplot import LEVEL_FACTOR, CategoricalOptions, CategoricalStat, LongTable, PlotKind
 from scistackplot import PlotSpec, Role, resolve
 from scistackplot.export.codegen import generate_plot_function
@@ -49,13 +50,7 @@ def _spec(kind: PlotKind, stat: CategoricalStat, level: str | None = None, **ext
     roles = {"subject": Role.COLLAPSE, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}
     if kind is not PlotKind.STRIP and level is None:
         roles[LEVEL_FACTOR] = Role.GROUP
-    return PlotSpec(
-        measures=["Outcome"],
-        kind=kind,
-        roles=roles,
-        categorical=CategoricalOptions(stat=stat, level=level),
-        **extra,
-    )
+    return PlotSpec.of("Outcome", kind, roles=roles, categorical=CategoricalOptions(stat=stat, level=level), **extra)
 
 
 CASES = {
@@ -82,7 +77,7 @@ def _run(lines: list[str], frame: pd.DataFrame) -> pd.DataFrame:
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_emitted_rewrite_matches_the_step(name):
-    table = _table()
+    table = layer_table(_table(), CASES[name])
     step = categorical_step(CASES[name], table)
     assert step is not None
     expected = step.apply(table.frame)
@@ -92,7 +87,7 @@ def test_emitted_rewrite_matches_the_step(name):
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_apply_categorical_is_the_step(name):
-    table = _table()
+    table = layer_table(_table(), CASES[name])
     step = categorical_step(CASES[name], table)
     assert step is not None
     _spec_after, rewritten = apply_categorical(CASES[name], table)
@@ -106,14 +101,15 @@ def test_undeclared_categories_are_still_positions():
     table = replace(
         table, measures=[replace(m, levels=[]) for m in table.measures]
     )
+    table = layer_table(table, CASES["positions"])
     step = categorical_step(CASES["positions"], table)
     assert isinstance(step, CategoricalRewrite) and step.levels
     got = _run(emit_categorical(step), table.frame)
-    assert bool(got["Outcome"].notna().all())
+    assert bool(got[Y_MEASURE].notna().all())
 
 
 def test_a_numeric_measure_has_no_step(scalar_table):
-    assert categorical_step(PlotSpec(measures=["StepLength"]), scalar_table) is None
+    assert categorical_step(PlotSpec.of("StepLength"), scalar_table) is None
 
 
 def test_the_generated_function_prints_the_step():

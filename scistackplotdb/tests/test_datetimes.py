@@ -62,12 +62,7 @@ def test_load_variable_keeps_each_zone(starts):
 def test_a_datetime_variable_is_a_temporal_measure(starts):
     table = ScidbSource(starts).get_table(["SessionStart"])
     assert table.measure("SessionStart").temporal
-    spec = PlotSpec(
-        measures=["SessionStart"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.STRIP,
-    )
+    spec = PlotSpec.of("SessionStart", PlotKind.STRIP, roles={"session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"])
     (figure,) = resolve(spec, table)
     assert figure.temporal is not None
     assert figure.labels.y.endswith("(local time)")

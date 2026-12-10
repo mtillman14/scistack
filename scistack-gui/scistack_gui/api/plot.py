@@ -19,7 +19,6 @@ frontend's route map (``frontend/src/api.ts``) names the same paths, and
     POST /api/plot/resolve                  plot_resolve
     POST /api/plot/export                   plot_export
     POST /api/plot/add-to-pipeline          plot_add_to_pipeline
-    POST /api/plot/variant-sets             plot_variant_sets_save
     POST /api/plot/save                     plot_save_start
     POST /api/plot/invalidate               plot_invalidate
     POST /api/plot/saved/list               plot_saved_list
@@ -66,7 +65,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from scistack_gui.api.handlers import Handler, install_routes
-from scistack_gui.api.spec_params import DerivedParam, PlotSpecParam, VariantSetParam
+from scistack_gui.api.spec_params import DerivedParam, PlotSpecParam
 from scistack_gui.services import plot_preset_service, plot_service, saved_plot_service
 from scistack_gui.services.client_build import report_client_build
 from scistack_gui.services.client_canvas import (
@@ -90,18 +89,9 @@ class DescribeRequest(BaseModel):
     refresh: bool | None = False
     # Set to plot a CSV instead of the project database (the standalone path).
     csv_path: str | None = None
-    #: Open as a where= check (services/where_check_service.py): the node's
-    #: filters, which one was clicked (`filter_index`) and whether the click
-    #: plots `variable` against the filter's variable (`against`).
-    where_check: dict[str, Any] | None = None
     #: Open the studio EMPTY (no variable; layers are added from the rail),
     #: instead of on the first plottable measure.
     empty: bool | None = False
-
-
-class WhereCheckNodesRequest(BaseModel):
-    #: The plotted variable: which filtered function nodes take it as input.
-    variable: str
 
 
 class DescribeFunctionRequest(BaseModel):
@@ -115,6 +105,10 @@ class SpecRequest(BaseModel):
     max_points: int | None = None
     #: Which figure of an ITERATE fan-out to render; None renders all of them.
     figure_index: int | None = None
+    #: Open ON this location (`{"subject": "3"}`): the figure it names wins
+    #: over `figure_index` (scistackplot `resolve_one(at=)`). Sent once, by a
+    #: panel the Data view opened (`initialFigure`).
+    figure_at: dict[str, str] | None = None
     csv_path: str | None = None
     #: The preview's size for label/legend decisions: {"mode": "export"} or
     #: {"mode": "pane", "width_px", "height_px"} (plot_service._render_preview).
@@ -202,17 +196,42 @@ class SaveRequest(BaseModel):
     derived: DerivedParam | None = None
 
 
-class VariantSetsRequest(BaseModel):
+class SlotCandidatesRequest(BaseModel):
+    """Which variables one slot of one layer may take (plot_service.slot_candidates)."""
+
+    spec: PlotSpecParam | None = None
+    #: The layer's name; None for a layer not added yet.
+    layer: str | None = None
+    #: The slot: `value` / `y` / `x` / a plot type's parameter.
+    slot: str = "y"
+
+
+def _slot_candidates(db, req: SlotCandidatesRequest) -> dict:
+    return plot_service.slot_candidates(db, req.spec, req.layer, req.slot)
+
+
+class LayerLabelRequest(BaseModel):
+    """The words telling a new layer's variant apart from the plot's other
+    layers of the same variable (plot_service.layer_label)."""
+
+    spec: PlotSpecParam | None = None
     variable: str
-    variant_sets: list[VariantSetParam] | None = None
+    #: The new slot's explicit variant, `{column: level}`; empty = default.
+    variant: dict[str, str] = {}
+
+
+def _layer_label(db, req: LayerLabelRequest) -> dict:
+    return plot_service.layer_label(db, req.spec, req.variable, req.variant)
 
 
 class SavedListRequest(BaseModel):
-    variable: str
+    #: Only the plots drawing this variable in any slot; None lists them all
+    #: (saved plots are per project since layers, 2026-12-09).
+    variable: str | None = None
 
 
 class SavedSaveRequest(BaseModel):
-    variable: str
+    #: Unique in the project (`scistackplotdb.unique_plot_name` offers one).
     name: str
     spec: PlotSpecParam
     #: The panel's own view settings (preview mode, aspect choice, figure
@@ -442,15 +461,8 @@ def _describe(db, req: DescribeRequest) -> dict:
         req.variable,
         refresh=bool(req.refresh),
         csv_path=req.csv_path,
-        where_check=req.where_check,
         empty=bool(req.empty),
     )
-
-
-def _where_check_nodes(db, req: WhereCheckNodesRequest) -> list:
-    from scistack_gui.services import where_service
-
-    return where_service.check_targets(db, req.variable)
 
 
 def _describe_function(db, req: DescribeFunctionRequest) -> dict:
@@ -520,6 +532,7 @@ def _resolve(db, req: SpecRequest) -> dict:
         _with_derived(req.spec, req.derived),
         max_points=req.max_points,
         figure_index=req.figure_index,
+        figure_at=req.figure_at,
         csv_path=req.csv_path,
         preview=req.preview,
         reuse_resolved=req.reuse_resolved,
@@ -543,12 +556,6 @@ def _add_to_pipeline(db, req: ExportRequest) -> dict:
         function_name=req.function_name,
         path_template=req.path_template,
     )
-
-
-def _variant_sets_save(db, req: VariantSetsRequest) -> dict:
-    """Persist a plot's named variant pins as statements about the plotted
-    variable — the `variant_selection` aspect of the intent store."""
-    return plot_service.save_variant_sets(db, req.variable, list(req.variant_sets or []))
 
 
 def _save_start(db, req: SaveRequest) -> dict:
@@ -589,13 +596,12 @@ def _invalidate(db) -> dict:
 
 
 def _saved_list(db, req: SavedListRequest) -> dict:
-    return saved_plot_service.list_plots(db, req.variable)
+    return saved_plot_service.list_plots(db, variable=req.variable)
 
 
 def _saved_save(db, req: SavedSaveRequest) -> dict:
     return saved_plot_service.save(
         db,
-        req.variable,
         req.name,
         req.spec,
         req.view,
@@ -741,15 +747,10 @@ def _scope_navigation(req: ScopeNavigationRequest) -> dict:
 # serve these methods at all: the dispatch would otherwise call ``get_db()``
 # and raise before the handler ever saw the request saying it needed none.
 #
-# ``plot_add_to_pipeline``, ``plot_variant_sets_save`` and ``plot_invalidate``
-# are deliberately NOT marked: writing an endpoint into the project, saving
-# variant sets and dropping the cache are all things a CSV has nowhere to put.
+# ``plot_add_to_pipeline`` and ``plot_invalidate`` are deliberately NOT
+# marked: writing an endpoint into the project and dropping the cache are
+# things a CSV has nowhere to put.
 PLOT_HANDLERS: tuple[Handler, ...] = (
-    # "Check a where= filter…" in an ordinary figure: the nodes it can open on.
-    Handler(
-        "where_check_nodes", "/plot/where-check-nodes", WhereCheckNodesRequest,
-        _where_check_nodes, http_errors=_NOT_INSTALLED, undoable=False,
-    ),
     Handler(
         "plot_describe", "/plot/describe", DescribeRequest, _describe,
         holds_db_lock=False, http_errors=_NOT_INSTALLED, db_optional=True, undoable=False,
@@ -810,10 +811,6 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
         _duplicate_instance, http_errors=_BAD_REQUEST, undoable=True,
         undo_label="duplicate plot instance",
     ),
-    Handler(
-        "plot_variant_sets_save", "/plot/variant-sets", VariantSetsRequest,
-        _variant_sets_save, undoable=False,
-    ),
     # Spawns a thread and returns; the HANDLER touches nothing. Its worker
     # takes the connection through `save_figure` -> `_load` on its own
     # schedule, which is the point — a save must not hold the DuckDB file
@@ -824,6 +821,16 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
         db_optional=True, undoable=False,
     ),
     Handler("plot_invalidate", "/plot/invalidate", None, _invalidate, undoable=False),
+    # The rail's slot pickers (layers plan, S4). Takes the connection itself.
+    Handler(
+        "plot_slot_candidates", "/plot/slot-candidates", SlotCandidatesRequest, _slot_candidates,
+        holds_db_lock=False, http_errors=_BAD_REQUEST, undoable=False,
+    ),
+    # A duplicate layer's default name suffix. Takes the connection itself.
+    Handler(
+        "plot_layer_label", "/plot/layer-label", LayerLabelRequest, _layer_label,
+        holds_db_lock=False, http_errors=_BAD_REQUEST, undoable=False,
+    ),
     # Saved plots (.claude/plan-saved-plots.md). Not db_optional: a CSV has
     # nowhere to keep them. The quick reads/writes keep the blanket hold;
     # `plot_saved_open` loads the plot's data frames too, so it takes the

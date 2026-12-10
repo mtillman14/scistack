@@ -113,12 +113,7 @@ def test_the_key_rule_is_one_rule():
 
 
 def test_the_figure_records_its_comparison(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-        comparison=Comparison(layer="session", level="pre"),
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, comparison=Comparison(layer="session", level="pre"))
     figure = resolve(spec, scalar_table)[0]
     plans = figure.reduction.of_type(ComparisonPlan)
     assert len(plans) == 1 and plans[0].layer == "session"

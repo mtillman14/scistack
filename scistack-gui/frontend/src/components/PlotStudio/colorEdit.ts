@@ -1,6 +1,6 @@
 /**
  * The Colours section's edits to a plot's own mark colours
- * (`PlotSpec.colors` and `StyleOptions.mark_color`).
+ * (`PlotSpec.colors` and the lead layer's `colour`).
  *
  * React-free so `npm test` runs it (tsconfig.test.json). WHICH colour a mark
  * is drawn in is Python's (`render.base.palette_for`, with the pins merged by
@@ -47,6 +47,7 @@ export interface Colorable {
 
 /** `PlotSpec.colors`: `{thing: {level: colour text}}` (generated). */
 import type { PlotSpec, StyleOptions } from '../../generated/api-types.js'
+import { leadLayer } from './layers.js'
 
 export type SpecColors = NonNullable<PlotSpec['colors']>
 
@@ -72,9 +73,10 @@ export function withPlotColor(
   return next
 }
 
-/** The plot's own single mark colour (`style.mark_color`), or null. */
-export function plotMarkColor(style: Pick<StyleOptions, 'mark_color'> | null | undefined): string | null {
-  const value = style?.mark_color
+/** The plot's own single mark colour: the lead layer's `colour`
+ *  (`CompiledStyle.mark_color` is compiled from it), or null. */
+export function plotMarkColor(spec: Pick<PlotSpec, 'layers'> | null | undefined): string | null {
+  const value = leadLayer(spec)?.colour
   return typeof value === 'string' && value !== '' ? value : null
 }
 

@@ -76,37 +76,21 @@ def gait_table() -> LongTable:
 
 
 def _graph1(width=6.0, height=4.5, **style) -> PlotSpec:
-    return PlotSpec(
-        measures=["Distance"],
-        roles={
+    return PlotSpec.of("Distance", PlotKind.BAR, roles={
             "session": Role.GROUP,
             "InterventionGroup": Role.GROUP,
             "subject": Role.COLLAPSE,
             "speed": Role.COLLAPSE,
-        },
-        groups=["session", "InterventionGroup"],
-        color="session",
-        kind=PlotKind.BAR,
-        show_sample=["subject"],
-        style=StyleOptions(text=FIXED_14, width=width, height=height, **style),
-    )
+        }, groups=["session", "InterventionGroup"], color="session", show_sample=["subject"], style=StyleOptions(text=FIXED_14, width=width, height=height, **style))
 
 
 def _graph2(width=8.0, height=5.0, **style) -> PlotSpec:
-    return PlotSpec(
-        measures=["Distance"],
-        roles={
+    return PlotSpec.of("Distance", PlotKind.BAR, roles={
             "session": Role.GROUP,
             "InterventionGroup": Role.GROUP,
             "subject": Role.COLLAPSE,
             "speed": Role.FACET,
-        },
-        groups=["session", "InterventionGroup"],
-        color="InterventionGroup",
-        kind=PlotKind.BAR,
-        show_sample=["subject"],
-        style=StyleOptions(text=FIXED_14, width=width, height=height, **style),
-    )
+        }, groups=["session", "InterventionGroup"], color="InterventionGroup", show_sample=["subject"], style=StyleOptions(text=FIXED_14, width=width, height=height, **style))
 
 
 def _draw(spec, table):
@@ -300,13 +284,7 @@ def _single_axis_table(levels) -> LongTable:
 
 
 def _single_axis_spec(width) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        roles={"level": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["level"],
-        kind=PlotKind.BAR,
-        style=StyleOptions(text=FIXED_14, width=width, height=3.0),
-    )
+    return PlotSpec.of("M", PlotKind.BAR, roles={"level": Role.GROUP, "trial": Role.COLLAPSE}, groups=["level"], style=StyleOptions(text=FIXED_14, width=width, height=3.0))
 
 
 def test_many_numbered_ids_are_stripped_and_thinned():

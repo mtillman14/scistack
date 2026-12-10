@@ -17,11 +17,13 @@ from scistackplot import (
     CustomCall,
     CustomFunctionError,
     CustomPlot,
+    Layer,
     LongTable,
     PlotKind,
     PlotSpec,
     Role,
     RoleError,
+    Slot,
     StyleOptions,
     YAxis,
     custom_preview,
@@ -89,15 +91,16 @@ def _named(fn, name: str):
 
 
 def _spec(function="plot_steps", **changes) -> PlotSpec:
-    base = dict(
-        measures=["StepLength"],
+    """A plot type's layer: its slot is the function's data parameter
+    (`steps`); the rest of *changes* are the plot's settings."""
+    custom = changes.pop("custom", CustomPlot(function=function))
+    settings = dict(
         roles={"session": Role.GROUP, "trial": Role.COLLAPSE, "subject": Role.COLLAPSE},
         groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function=function),
     )
-    base.update(changes)
-    return PlotSpec(**base)
+    settings.update(changes)
+    layer = Layer("StepLength", PlotKind.CUSTOM, {"steps": Slot("StepLength")}, custom=custom)
+    return PlotSpec(layers=[layer], **settings)
 
 
 def _make(recorder_method, scalar_table, mass_table, name="plot_steps") -> CustomCall:
@@ -130,7 +133,7 @@ def test_a_function_without_ax_is_figure_level():
 
 @pytest.mark.parametrize(
     "shape, kind",
-    [(Shape.SCALAR, PlotKind.SCATTER), (Shape.SERIES_1D, PlotKind.LINE), (Shape.MATRIX_2D, PlotKind.HEATMAP)],
+    [(Shape.SCALAR, PlotKind.POINT), (Shape.SERIES_1D, PlotKind.LINE), (Shape.MATRIX_2D, PlotKind.HEATMAP)],
 )
 def test_layout_kind_never_cell_collapses(shape, kind):
     assert layout_kind(shape) is kind
@@ -209,12 +212,7 @@ def test_one_d_cells_average_sample_by_sample(series_table):
         pass
 
     call = CustomCall(fn=plot_signal, inputs={"signal": series_table}, variables={"signal": "Signal"})
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.COLLAPSE, "session": Role.ITERATE, "trial": Role.COLLAPSE},
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_signal"),
-    )
+    spec = PlotSpec(layers=[Layer("Signal", PlotKind.CUSTOM, {"signal": Slot("Signal")}, custom=CustomPlot(function="plot_signal"))], roles={"subject": Role.COLLAPSE, "session": Role.ITERATE, "trial": Role.COLLAPSE})
     figure = resolve_custom(spec, call)[0]
     signal = figure.custom.arguments({})["signal"]
     assert len(signal) == len(SUBJECTS)
@@ -270,12 +268,7 @@ def test_collapsing_non_numeric_data_is_refused(mass_table):
         pass
 
     call = CustomCall(fn=plot_labels, inputs={"labels": labels}, variables={"labels": "Label"})
-    spec = PlotSpec(
-        measures=["Label"],
-        roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_labels"),
-    )
+    spec = PlotSpec(layers=[Layer("Label", PlotKind.CUSTOM, {"labels": Slot("Label")}, custom=CustomPlot(function="plot_labels"))], roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
     with pytest.raises(RoleError):
         resolve_custom(spec, call)
 

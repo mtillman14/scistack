@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 from csvstats.regression import linear_fit
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     FitBy,
     LongTable,
@@ -31,7 +32,7 @@ from scistackplot.model.capability import available_plots, why_unavailable
 from scistackplot.export.codegen import function_params
 from scistackplot.reduce.fits import STATS_TEXT_SOURCE, annotation_text
 from scistackplot.reduce.resolve import clear_plan_cache
-from scistackplot.model.roles import CONTINUOUS_LOG_REASON, REGRESSION_NEEDS_X, RoleError
+from scistackplot.model.roles import CONTINUOUS_LOG_REASON, XY_NEEDS_X, RoleError
 from scistackplot.model.shape import Shape
 
 
@@ -75,18 +76,20 @@ def reg(**kwargs) -> PlotSpec:
         kind=PlotKind.REGRESSION,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
-def test_offered_only_with_an_x_measure():
+def test_offered_with_or_without_an_x_slot():
+    """A layer may switch to a regression: the x slot then needs a variable
+    (`layer_summary` marks it `needs_x`), and resolve refuses it until then."""
     assert PlotKind.REGRESSION in available_plots(Shape.SCALAR, {}, has_x_measure=True)
-    assert PlotKind.REGRESSION not in available_plots(Shape.SCALAR, {})
-    assert why_unavailable(PlotKind.REGRESSION, Shape.SCALAR, {}) == REGRESSION_NEEDS_X
+    assert available_plots(Shape.SCALAR, {})[-1] in (PlotKind.SCATTER, PlotKind.CONNECTED, PlotKind.REGRESSION)
+    assert PlotKind.REGRESSION in available_plots(Shape.SCALAR, {})
 
 
-def test_refused_without_an_x_measure(xy_table):
-    with pytest.raises(RoleError, match="X variable"):
-        resolve(reg(x_measure=None, roles={"subject": Role.COLLAPSE}, groups=[], color=None), xy_table)
+def test_refused_without_an_x_measure():
+    with pytest.raises(ValueError, match="pass x="):
+        reg(x_measure=None, roles={"subject": Role.COLLAPSE}, groups=[], color=None)
 
 
 def test_one_fit_per_colour_level_is_csvstats_fit(xy_table):
@@ -196,12 +199,7 @@ def dated_table() -> LongTable:
 
 
 def test_datetime_x_fits_on_a_date_axis(dated_table):
-    spec = PlotSpec(
-        measures=["Score"],
-        x_measure="When",
-        roles={"session": Role.COLLAPSE},
-        kind=PlotKind.REGRESSION,
-    )
+    spec = PlotSpec.of("Score", PlotKind.REGRESSION, x="When", roles={"session": Role.COLLAPSE})
     (figure,) = resolve(spec, dated_table)
     assert figure.temporal_x is not None
     (fit,) = figure.panels[0].fits
@@ -214,7 +212,8 @@ def test_datetime_x_fits_on_a_date_axis(dated_table):
 
 
 def test_the_function_takes_the_x_input():
-    assert function_params(reg()) == ["df", "df_x", "filename"]
+    """One input per slot, named after its variable."""
+    assert function_params(reg()) == ["mass", "speed", "filename"]
 
 
 def test_generated_code_fits_the_previewed_lines(xy_table):

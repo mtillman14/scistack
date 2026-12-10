@@ -30,14 +30,25 @@ def _spec(db) -> dict:
     return plot_service.describe(db, "RawSignal")["spec"]
 
 
+def _slot(spec: dict, layer: int = 0) -> dict:
+    """A layer's one-variable slot (``value``): where its variant, frozen
+    code and follow-latest live (layers, 2026-12-09)."""
+    return spec["layers"][layer]["slots"]["value"]
+
+
 def test_save_list_and_open_round_trip(populated_db):
     spec = _spec(populated_db)
-    saved = saved_plot_service.save(populated_db, "RawSignal", "Fig 1", spec, VIEW)
+    saved = saved_plot_service.save(populated_db, "Fig 1", spec, VIEW)
     assert saved["plot"]["name"] == "Fig 1"
     assert [p["name"] for p in saved["plots"]] == ["Fig 1"]
 
-    listed = saved_plot_service.list_plots(populated_db, "RawSignal")
+    # Per project: listed with no variable, and filtered by any variable a
+    # slot draws.
+    listed = saved_plot_service.list_plots(populated_db)
     assert listed["plots"] == saved["plots"]
+    assert saved["plots"][0]["variables"] == ["RawSignal"]
+    assert saved_plot_service.list_plots(populated_db, "RawSignal")["plots"] == saved["plots"]
+    assert saved_plot_service.list_plots(populated_db, "FilteredSignal")["plots"] == []
 
     opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
     assert opened["plot"]["spec"] == spec
@@ -48,50 +59,66 @@ def test_save_list_and_open_round_trip(populated_db):
 
 
 def test_open_reconciles_with_todays_data(populated_db):
-    spec = {**_spec(populated_db), "show_sample": ["trial"]}  # no trial key here
-    saved = saved_plot_service.save(populated_db, "RawSignal", "Fig 1", spec, None)
+    spec = _spec(populated_db)
+    spec["layers"][0]["show_sample"] = ["trial"]  # no trial key here
+    saved = saved_plot_service.save(populated_db, "Fig 1", spec, None)
 
     opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
-    assert opened["plot"]["spec"].get("show_sample", []) == []
-    assert [(n["path"], n["kind"]) for n in opened["plot"]["notes"]] == [
-        ("show_sample", "not_in_data")
-    ]
+    assert opened["plot"]["spec"]["layers"][0].get("show_sample", []) == []
+    notes = [(n["path"], n["kind"]) for n in opened["plot"]["notes"]]
+    assert len(notes) == 1 and notes[0][0].endswith("show_sample") and notes[0][1] == "not_in_data", notes
 
 
 def test_a_drifted_row_opens_with_notes(populated_db):
     from scistackplotdb.saved import STORE
 
+    from scistackplotdb.saved import PROJECT_SCOPE
+
     spec = _spec(populated_db)
-    spec["kind"] = "pie"
+    spec["layers"][0]["wobble"] = 3
     spec["x_layers"] = ["session"]
     # The store is append-only (plan WP A5): a raw row goes in the way a
     # bundle's rows do.
     STORE.load_rows(populated_db, [{
-        "plot_id": "old00001", "variable": "RawSignal", "name": "Old", "version": 1,
+        "plot_id": "old00001", "variable": PROJECT_SCOPE, "name": "Old", "version": 1,
         "saved_at": "2026-01-01T00:00:00+00:00", "hidden": False,
         "envelope_json": json.dumps({"format": 0, "spec": spec, "view": VIEW}),
     }])
     opened = saved_plot_service.open_plot(populated_db, "old00001")
-    assert sorted(n["path"] for n in opened["plot"]["notes"]) == ["kind", "x_layers"]
+    assert sorted(n["path"] for n in opened["plot"]["notes"]) == ["layers[0].wobble", "x_layers"]
     assert opened["plot"]["view"] == VIEW
+
+
+def test_a_pre_layers_row_is_refused_with_a_message(populated_db):
+    """A plot saved before layers is refused, never translated
+    (`spec.refuse_old_shape`): a ValueError, so a 400 with the reason."""
+    from scistackplotdb.saved import PROJECT_SCOPE, STORE
+
+    old = {"measures": ["RawSignal"], "kind": "line", "roles": {}}
+    STORE.load_rows(populated_db, [{
+        "plot_id": "old00002", "variable": PROJECT_SCOPE, "name": "Older", "version": 1,
+        "saved_at": "2026-01-01T00:00:00+00:00", "hidden": False,
+        "envelope_json": json.dumps({"format": 0, "spec": old, "view": VIEW}),
+    }])
+    with pytest.raises(ValueError, match="before plots were made of layers"):
+        saved_plot_service.open_plot(populated_db, "old00002")
 
 
 def test_older_versions_open_by_number(populated_db):
     spec = _spec(populated_db)
-    first = saved_plot_service.save(populated_db, "RawSignal", "Fig 1", spec, None)
-    saved_plot_service.save(
-        populated_db, "RawSignal", "Fig 1", {**spec, "kind": "line"}, None
+    first = saved_plot_service.save(populated_db, "Fig 1", spec, None)
+    saved_plot_service.save(populated_db, "Fig 1", {**spec, "layers": [{**spec["layers"][0], "kind": "band"}]}, None
     )
     plot_id = first["plot"]["plot_id"]
     versions = saved_plot_service.history(populated_db, plot_id)["versions"]
     assert [v["version"] for v in versions] == [2, 1]
     old = saved_plot_service.open_plot(populated_db, plot_id, version=1)
-    assert old["plot"]["spec"]["kind"] == spec["kind"]
+    assert old["plot"]["spec"]["layers"][0]["kind"] == spec["layers"][0]["kind"]
 
 
 def test_rename_and_hide_return_the_refreshed_list(populated_db):
     spec = _spec(populated_db)
-    plot_id = saved_plot_service.save(populated_db, "RawSignal", "A", spec, None)["plot"]["plot_id"]
+    plot_id = saved_plot_service.save(populated_db, "A", spec, None)["plot"]["plot_id"]
 
     renamed = saved_plot_service.rename(populated_db, plot_id, "B")
     assert [p["name"] for p in renamed["plots"]] == ["B"]
@@ -103,40 +130,37 @@ def test_rename_and_hide_return_the_refreshed_list(populated_db):
 
 def test_saving_onto_another_plots_name_is_a_question(populated_db):
     spec = _spec(populated_db)
-    a = saved_plot_service.save(populated_db, "RawSignal", "A", spec, None)["plot"]
-    b = saved_plot_service.save(populated_db, "RawSignal", "B", spec, None)["plot"]
+    a = saved_plot_service.save(populated_db, "A", spec, None)["plot"]
+    b = saved_plot_service.save(populated_db, "B", spec, None)["plot"]
 
-    asked = saved_plot_service.save(
-        populated_db, "RawSignal", "B", spec, None,
+    asked = saved_plot_service.save(populated_db, "B", spec, None,
         overwrite=False, current_plot_id=a["plot_id"],
     )
     assert asked["ok"] is False
     assert asked["exists"]["plot_id"] == b["plot_id"]
 
-    confirmed = saved_plot_service.save(
-        populated_db, "RawSignal", "B", spec, None,
+    confirmed = saved_plot_service.save(populated_db, "B", spec, None,
         overwrite=True, current_plot_id=a["plot_id"],
     )
     assert confirmed["ok"] is True
     assert (confirmed["plot"]["plot_id"], confirmed["plot"]["version"]) == (b["plot_id"], 2)
 
-    own = saved_plot_service.save(
-        populated_db, "RawSignal", "A", spec, None,
+    own = saved_plot_service.save(populated_db, "A", spec, None,
         overwrite=False, current_plot_id=a["plot_id"],
     )
     assert own["ok"] is True and own["plot"]["version"] == 2
 
 
-def test_opening_writes_no_variant_pins(populated_db):
-    """The panel persists pins when its spec's variant_sets change; a second
-    writer here would give that concept two owners."""
-    from scistack_gui.stores import intent_store
+def test_opening_writes_nothing(populated_db):
+    """Opening reads the stored row; it never rewrites it (a later build may
+    salvage more of it) nor appends a version."""
+    from scistackplotdb.saved import STORE
 
     spec = _spec(populated_db)
-    plot_id = saved_plot_service.save(populated_db, "RawSignal", "A", spec, None)["plot"]["plot_id"]
-    before = intent_store.variant_selections(populated_db, "RawSignal")
+    plot_id = saved_plot_service.save(populated_db, "A", spec, None)["plot"]["plot_id"]
+    before = STORE.dump_rows(populated_db)
     saved_plot_service.open_plot(populated_db, plot_id)
-    assert intent_store.variant_selections(populated_db, "RawSignal") == before
+    assert STORE.dump_rows(populated_db) == before
 
 
 # --- transports ---------------------------------------------------------------
@@ -148,12 +172,12 @@ def test_http_and_rpc_reach_the_same_service(client, populated_db):
     spec = _spec(populated_db)
     response = client.post(
         "/api/plot/saved/save",
-        json={"variable": "RawSignal", "name": "Fig 1", "spec": spec, "view": VIEW},
+        json={"name": "Fig 1", "spec": spec, "view": VIEW},
     )
     assert response.status_code == 200
 
-    http_list = client.post("/api/plot/saved/list", json={"variable": "RawSignal"}).json()
-    rpc_list = METHODS["plot_saved_list"]({"variable": "RawSignal"})
+    http_list = client.post("/api/plot/saved/list", json={}).json()
+    rpc_list = METHODS["plot_saved_list"]({})
     assert http_list == rpc_list
 
     plot_id = rpc_list["plots"][0]["plot_id"]
@@ -166,14 +190,14 @@ def test_refusals_are_400s_over_http(client, populated_db):
     spec = _spec(populated_db)
     blank = client.post(
         "/api/plot/saved/save",
-        json={"variable": "RawSignal", "name": "   ", "spec": spec},
+        json={"name": "   ", "spec": spec},
     )
     assert blank.status_code == 400
     assert "name" in blank.text
 
     legacy = client.post(
         "/api/plot/saved/save",
-        json={"variable": "RawSignal", "name": "x", "spec": {**spec, "x_layers": []}},
+        json={"name": "x", "spec": {**spec, "x_layers": []}},
     )
     # Refused at the boundary by the spec's wire model (scistack_gui.api.
     # spec_params), naming the key, before any service reads it.
@@ -201,7 +225,7 @@ def test_only_open_takes_its_own_connection():
         assert method not in server.SELF_MANAGED_DB_METHODS
 
 
-# --- frozen code versions (docs/claude/variant-row-selection.md) --------------
+# --- frozen code versions, per slot (docs/claude/saved-plots.md) -------------
 
 
 def _rerun_bandpass_with_an_edited_body():
@@ -226,7 +250,7 @@ def _rerun_bandpass_with_an_edited_body():
 
 def test_a_saved_plot_reopens_on_its_version_and_reports_newer(populated_db):
     spec = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-    plot_id = saved_plot_service.save(populated_db, "FilteredSignal", "F", spec, None)[
+    plot_id = saved_plot_service.save(populated_db, "F", spec, None)[
         "plot"
     ]["plot_id"]
     assert saved_plot_service.open_plot(populated_db, plot_id)["plot"]["newer"] == []
@@ -238,15 +262,14 @@ def test_a_saved_plot_reopens_on_its_version_and_reports_newer(populated_db):
     assert [(n["function"], n["frozen"], n["newest"]) for n in newer] == [
         ("bandpass_filter", ["v1"], "v2")
     ]
-    assert opened["plot"]["spec"]["variant_sets"][0]["frozen"] == {
-        "Code:bandpass_filter": ["v1"]
-    }
+    assert [(n["layer"], n["slot"]) for n in newer] == [("FilteredSignal", "value")]
+    assert _slot(opened["plot"]["spec"])["frozen"] == {"Code:bandpass_filter": "v1"}
     json.dumps(opened)
 
 
 def test_switching_to_latest_appends_a_version_and_stops_asking(populated_db):
     spec = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-    plot_id = saved_plot_service.save(populated_db, "FilteredSignal", "F", spec, None)[
+    plot_id = saved_plot_service.save(populated_db, "F", spec, None)[
         "plot"
     ]["plot_id"]
     _rerun_bandpass_with_an_edited_body()
@@ -255,7 +278,7 @@ def test_switching_to_latest_appends_a_version_and_stops_asking(populated_db):
 
     assert switched["plot"]["version"] == 2
     assert switched["plot"]["newer"] == []
-    assert switched["plot"]["spec"]["variant_sets"][0]["follow_latest"] is True
+    assert _slot(switched["plot"]["spec"])["follow_latest"] is True
     assert [p["version"] for p in switched["plots"]] == [2]
     reopened = saved_plot_service.open_plot(populated_db, plot_id)
     assert reopened["plot"]["newer"] == []
@@ -265,7 +288,7 @@ def test_follow_latest_over_both_transports(client, populated_db):
     from scistack_gui.server import METHODS
 
     spec = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-    plot_id = saved_plot_service.save(populated_db, "FilteredSignal", "F", spec, None)[
+    plot_id = saved_plot_service.save(populated_db, "F", spec, None)[
         "plot"
     ]["plot_id"]
     _rerun_bandpass_with_an_edited_body()
@@ -277,27 +300,11 @@ def test_follow_latest_over_both_transports(client, populated_db):
     assert rpc["plot"]["version"] == 3
 
 
-def test_stored_variant_pins_never_carry_a_freeze(populated_db):
-    """Pins are every NEW plot's default; a saved plot's frozen version must
-    not leak into them."""
-    from scistack_gui.stores import intent_store
-
-    intent_store.set_variant_selections(
-        populated_db,
-        "FilteredSignal",
-        [{"name": None, "selection": {}, "frozen": {"Code:f": ["v1"]}, "follow_latest": True}],
-    )
-
-    stored = intent_store.variant_selections(populated_db, "FilteredSignal")
-    assert stored == [{"name": None, "selection": {}}]
-
-
 def test_an_empty_figure_is_not_saved(populated_db):
-    """Layers plan, Stage 8: a saved plot is filed under its variable, so an
-    empty studio says why it cannot be saved instead of storing nothing."""
-    reply = saved_plot_service.save(populated_db, "RawSignal", "Empty", {"measures": []}, None)
-    assert reply["ok"] is False and "Add a variable" in reply["message"]
-    assert saved_plot_service.list_plots(populated_db, "RawSignal")["plots"] == []
+    """An empty studio says why it cannot be saved instead of storing nothing."""
+    reply = saved_plot_service.save(populated_db, "Empty", {}, None)
+    assert reply["ok"] is False and "Add a layer" in reply["message"]
+    assert saved_plot_service.list_plots(populated_db)["plots"] == []
 
 
 def test_a_saved_plot_keeps_its_plot_level_and_layers(populated_db):
@@ -305,13 +312,15 @@ def test_a_saved_plot_keeps_its_plot_level_and_layers(populated_db):
 
     spec = plot_service.describe(populated_db, "RawSignal")["spec"]
     spec.update(figure_level="subject", summary=True, shade="gradient")
-    spec["variant_sets"] = [
-        {"name": "Raw", "selection": {}, "variable": "RawSignal"},
-        {"name": "Filtered", "selection": {}, "variable": "FilteredSignal", "panel": "Raw"},
+    spec["layers"] = [
+        {"name": "Raw", "kind": "line", "slots": {"value": {"variable": "RawSignal"}}},
+        {"name": "Filtered", "kind": "line", "slots": {"value": {"variable": "FilteredSignal"}}, "panel": "Raw"},
     ]
-    saved = saved_plot_service.save(populated_db, "RawSignal", "Layers", spec, None)
+    saved = saved_plot_service.save(populated_db, "Layers", spec, None)
     opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
     reopened = opened["plot"]["spec"]
     assert reopened["figure_level"] == "subject" and reopened["summary"] is True
     assert reopened["shade"] == "gradient"
-    assert reopened["variant_sets"][1]["panel"] == "Raw"
+    assert [lay["name"] for lay in reopened["layers"]] == ["Raw", "Filtered"]
+    assert reopened["layers"][1]["panel"] == "Raw"
+    assert saved["plots"][0]["variables"] == ["RawSignal", "FilteredSignal"]

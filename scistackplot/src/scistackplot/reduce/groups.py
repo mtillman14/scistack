@@ -13,13 +13,14 @@ combine's dropdown (user decision 2026-09-26,
 coarser label is "Group by…" on a recorded variable, not a combine.
 
 This is a **derived table**, the same shape as
-:func:`~scistackplot.reduce.variants.apply_variant_sets`: the spec decides it, so it is
+``reduce.layers`` (each slot narrowed to its variant): the spec decides it, so it is
 recomputed wherever the spec is read, and everything downstream sees one
 ordinary factor. See ``docs/claude/synthetic-factors.md`` for why that matters
 and for the call sites this has to be wired into.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 from dataclasses import replace
 
@@ -37,6 +38,7 @@ LAYER = "scistackplot"
 COMBINED_DEPTH_OFFSET = 0.5
 
 
+@takes_compiled
 def active_level_groups(spec: PlotSpec) -> list[LevelGroup]:
     """The combines that apply: named, sourced, active — and only the FIRST
     active one per source.
@@ -66,6 +68,7 @@ def active_level_groups(spec: PlotSpec) -> list[LevelGroup]:
     return chosen
 
 
+@takes_compiled
 def combine_steps(spec: PlotSpec) -> ReductionPlan:
     """The combines in effect as reduction steps, in spec order: what
     :func:`apply_level_groups` applies and ``codegen`` prints
@@ -73,6 +76,7 @@ def combine_steps(spec: PlotSpec) -> ReductionPlan:
     return ReductionPlan(tuple(CombineLevels.of(group) for group in active_level_groups(spec)))
 
 
+@takes_compiled
 def combine_alternatives(spec: PlotSpec) -> dict[str, list[str]]:
     """``{source: [source, combine, ...]}`` for every source with a combine,
     active or not, in declaration order — what that slot's dropdown offers."""
@@ -86,6 +90,7 @@ def combine_alternatives(spec: PlotSpec) -> dict[str, list[str]]:
     return slots
 
 
+@takes_compiled
 def apply_level_groups(spec: PlotSpec, table: LongTable) -> LongTable:
     """Add one factor per active combine in ``spec``, replacing its source.
 

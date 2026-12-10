@@ -16,7 +16,7 @@ const STEPS = ['measure', 'unit', 'factors', 'within_between', 'data_check'].map
 
 const base = (guide?: StatsSpec['guide']): StatsSpec => ({
   format: 1,
-  design: { measures: ['Dist_m'], roles: { group: 'group', session: 'group', subject: 'collapse' }, groups: ['group', 'session'] },
+  design: { layers: [{ name: 'Dist_m', kind: 'bar', slots: { value: { variable: 'Dist_m' } } }], roles: { group: 'group', session: 'group', subject: 'collapse' }, groups: ['group', 'session'] },
   dvs: [],
   descriptives: { cell: 'mean_sd', statistics: ['n'] },
   comparisons: [{ id: 'a1', family: 'auto' }],

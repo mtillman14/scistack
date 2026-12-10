@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     BinMode,
     HistMultiple,
@@ -62,7 +63,7 @@ def hist(**kwargs) -> PlotSpec:
         kind=PlotKind.HISTOGRAM,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def bars(figure, panel=0) -> pd.DataFrame:
@@ -290,9 +291,7 @@ def test_picking_it_on_the_opening_state_collapses_the_grouped_level(scalar_tabl
     from scistackplot.model.roles import default_assignment
 
     opening = default_assignment(scalar_table, "StepLength")
-    spec = PlotSpec(
-        measures=["StepLength"], roles=opening.roles, groups=opening.groups, color=opening.color
-    )
+    spec = PlotSpec.of("StepLength", roles=opening.roles, groups=opening.groups, color=opening.color)
     suggested = roles_for_kind(spec, scalar_table, PlotKind.HISTOGRAM)
     assert suggested is not None
     assert suggested.roles["trial"] is Role.COLLAPSE
@@ -405,12 +404,7 @@ def times_table() -> LongTable:
 
 
 def test_datetime_bins_along_a_date_x_axis(times_table):
-    spec = PlotSpec(
-        measures=["When"],
-        roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.HISTOGRAM,
-        histogram=HistogramOptions(bins=BinMode.WIDTH, bin_width="1h"),
-    )
+    spec = PlotSpec.of("When", PlotKind.HISTOGRAM, roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, histogram=HistogramOptions(bins=BinMode.WIDTH, bin_width="1h"))
     (figure,) = resolve(spec, times_table)
     assert figure.temporal is None
     assert figure.temporal_x is not None

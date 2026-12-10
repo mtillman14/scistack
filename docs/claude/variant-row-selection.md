@@ -1,5 +1,12 @@
 # What a variant row selects
 
+> **SUPERSEDED 2026-12-09 by the layers redesign.** Variant rows
+> (`VariantSet`, `PlotSpec.variant_sets`, the `Variant` factor, "any of
+> these" selections) no longer exist: a plot is a list of `Layer`s whose
+> slots each draw exactly ONE variant. Read
+> [plot-layers-and-levels.md](plot-layers-and-levels.md) and
+> `.claude/plan-plot-studio-data-pane-cleanup.md`. Kept for history.
+
 *Written 2026-10-15, before building `.claude/plan-saved-plot-version-pins.md`.
 Read alongside `plot-variant-rows.md` (what a row is) and `saved-plots.md`
 (what a saved plot stores).*

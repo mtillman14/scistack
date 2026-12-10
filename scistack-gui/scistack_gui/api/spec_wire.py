@@ -153,27 +153,6 @@ class LevelGroupWire(_Wire):
     active: bool = _absent()
 
 
-class WhereCheckFilterWire(_Wire):
-    """``scistackplot.WhereCheckFilter``: one filter of a where= check."""
-
-    model_config = ConfigDict(title="WhereCheckFilter")
-    variable: str
-    column: str | None = _absent()
-    op: str = _absent()
-    value: str = _absent()
-    enabled: bool = _absent()
-
-
-class WhereCheckWire(_Wire):
-    """``scistackplot.WhereCheck``: the filters a figure is checking, and the
-    function node they belong to."""
-
-    model_config = ConfigDict(title="WhereCheck")
-    node_id: str | None = _absent()
-    function_name: str | None = _absent()
-    filters: list[WhereCheckFilterWire] = _absent()
-
-
 class FactorVariableWire(_Wire):
     """``scistackplot.FactorVariable``: a variable (or one column) joined in
     as a factor. ``variant`` is the selection as an object."""
@@ -266,36 +245,68 @@ class YAxisWire(_Wire):
     maximum: float | str | None = _absent()
 
 
-class VariantSetWire(_Wire):
-    """``scistackplot.VariantSet``: one row of the Variants section."""
+class ComparisonWire(_Wire):
+    """``scistackplot.Comparison``: compare to a reference level."""
 
-    model_config = ConfigDict(title="VariantSet")
-    name: str | None = _absent()
-    selection: dict[str, Any] = _absent()
-    variable: str | None = _absent()
-    frozen: dict[str, list[str]] = _absent()
-    follow_latest: bool = _absent()
-    panel: str | None = _absent()
-
-
-class ReferenceLineWire(_Wire):
-    """``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines."""
-
-    model_config = ConfigDict(title="ReferenceLine")
-    variable: str
-    axis: str = _one_of(REFERENCE_AXES)
+    model_config = ConfigDict(title="Comparison")
+    layer: str
+    level: str
+    mode: CompareMode = _absent()
+    active: bool = _absent()
 
 
 class CustomPlotWire(_Wire):
-    """``scistackplot.CustomPlot``: the ``plot_`` function drawing a custom figure."""
+    """``scistackplot.CustomPlot``: the ``plot_`` function a custom layer
+    draws with. Its data parameters are the layer's slots."""
 
     model_config = ConfigDict(title="CustomPlot")
     function: str = _absent()
     node: str = _absent()
     as_table: bool | list[str] = _absent()
-    inputs: dict[str, str] = _absent()
     #: The plot type's options the user set (`custom.option_values` reads them).
     options: dict[str, bool | int | float | str | None] = _absent()
+
+
+class SlotWire(_Wire):
+    """``scistackplot.Slot``: one input of a layer, a variable and exactly
+    one variant of it (one level per variant axis)."""
+
+    model_config = ConfigDict(title="Slot")
+    variable: str
+    variant: dict[str, str] = _absent()
+    frozen: dict[str, str] = _absent()
+    follow_latest: bool = _absent()
+
+
+class LayerWire(_Wire):
+    """``scistackplot.Layer``: a plot type drawing its slots, with its own
+    colour, weights, statistics and the kind's options."""
+
+    model_config = ConfigDict(title="Layer")
+    name: str
+    kind: PlotKind
+    slots: dict[str, SlotWire] = _absent()
+    custom: CustomPlotWire | None = _absent()
+    panel: str | None = _absent()
+    axis: str = _one_of(REFERENCE_AXES)
+    colour: str | None = _absent()
+    line_weight: float = _absent()
+    sample_weight: float = _absent()
+    marker_size: float = _absent()
+    alpha: float = _absent()
+    cell_statistic: Statistic = _absent()
+    index_column: str | None = _absent()
+    aggregate: AggregationWire = _absent()
+    show_sample: list[str] = _absent()
+    join_sample: bool | None = _absent()
+    sample_color: str | None = _absent()
+    sample_in_legend: bool = _absent()
+    comparison: ComparisonWire | None = _absent()
+    histogram: HistogramOptionsWire | None = _absent()
+    regression: RegressionOptionsWire | None = _absent()
+    kde: KdeOptionsWire | None = _absent()
+    categorical: CategoricalOptionsWire | None = _absent()
+    bar: BarOptionsWire | None = _absent()
 
 
 class AliasWire(_Wire):
@@ -339,11 +350,6 @@ class StyleOptionsWire(_Wire):
     title: str | None = _absent()
     x_label: str | None = _absent()
     y_label: str | None = _absent()
-    marker_size: float = _absent()
-    sample_weight: float = _absent()
-    line_weight: float = _absent()
-    alpha: float = _absent()
-    mark_color: str | None = _absent()
     hide_legend_ticks: bool = _absent()
     tick_rotation: int | None = _absent()
     tick_every: int | None = _absent()
@@ -405,42 +411,18 @@ class StatMarksWire(_Wire):
     caption: bool = _absent()
 
 
-class ComparisonWire(_Wire):
-    """``scistackplot.Comparison``: compare to a reference level."""
-
-    model_config = ConfigDict(title="Comparison")
-    layer: str
-    level: str
-    mode: CompareMode = _absent()
-    active: bool = _absent()
-
-
 class PlotSpecWire(_Wire):
     """``scistackplot.PlotSpec.to_dict()``: a complete plot description."""
 
     model_config = ConfigDict(title="PlotSpec")
-    measures: list[str]
-    x_measure: str | None = _absent()
+    name: str | None = _absent()
+    layers: list[LayerWire] = _absent()
     roles: dict[str, Role] = _absent()
     groups: list[str] = _absent()
     color: str | None = _absent()
-    kind: PlotKind = _absent()
-    custom: CustomPlotWire | None = _absent()
-    aggregate: AggregationWire = _absent()
-    cell_statistic: Statistic = _absent()
-    index_column: str | None = _absent()
-    show_sample: list[str] = _absent()
-    join_sample: bool | None = _absent()
-    sample_color: str | None = _absent()
-    sample_in_legend: bool = _absent()
     hooks: bool = _absent()
     show_missing_levels: bool = _absent()
     time_zone: str = _absent()
-    histogram: HistogramOptionsWire | None = _absent()
-    regression: RegressionOptionsWire | None = _absent()
-    kde: KdeOptionsWire | None = _absent()
-    categorical: CategoricalOptionsWire | None = _absent()
-    bar: BarOptionsWire | None = _absent()
     facet: FacetOptionsWire = _absent()
     y_axis: YAxisWire = _absent()
     style: StyleOptionsWire | None = _absent()
@@ -450,14 +432,10 @@ class PlotSpecWire(_Wire):
     difference_bars: list[DifferenceBarWire] = _absent()
     stat_marks: StatMarksWire = _absent()
     derived: DerivedWire = _absent()
-    comparison: ComparisonWire | None = _absent()
     filters: list[FilterWire] = _absent()
     location_filter: LocationFilterWire = _absent()
     factor_variables: list[FactorVariableWire] = _absent()
     level_groups: list[LevelGroupWire] = _absent()
-    where_check: WhereCheckWire | None = _absent()
-    variant_sets: list[VariantSetWire] = _absent()
-    references: list[ReferenceLineWire] = _absent()
     figure_level: str | None = _absent()
     summary: bool = _absent()
     shade: str = _one_of(SHADES)

@@ -27,7 +27,8 @@ from dataclasses import dataclass, field
 
 from scistacklog import Log
 
-from scistackplot import PlotKind, PlotSpec
+from scistackplot import PlotKind, PlotSpec, compile_spec
+from scistackplot.model.compiled import lead_variable
 from scistackplot.model.spec import ErrorBand, Statistic
 
 from .spec import DV, Analysis, DescriptiveSpec, GuideState, StatsSpec
@@ -47,7 +48,14 @@ class Seeded:
 
 
 def seed_from_plot(plot: PlotSpec) -> Seeded:
-    """A StatsSpec set up from ``plot`` (module docstring)."""
+    """A StatsSpec set up from ``plot`` (module docstring). The rules read the
+    LEAD layer's kind and error bars (``compile_spec``: the table follows the
+    lead); the default DV is the lead layer's variable."""
+    design = plot
+    plot = compile_spec(design)
+    variable = lead_variable(design)
+    if not variable:
+        raise SeedError("this figure has no layer to analyse; add one in Plot Studio first.")
     if plot.comparison is not None and plot.comparison.active:
         raise SeedError(
             "this figure compares to a reference level; statistics on compared values are not "
@@ -74,8 +82,8 @@ def seed_from_plot(plot: PlotSpec) -> Seeded:
     if plot.kind is PlotKind.SPAGHETTI:
         notes.append("spaghetti plot: its lines join one unit across levels, so those comparisons are paired")
     spec = StatsSpec(
-        design=plot,
-        dvs=(DV(plot.y_measure),),
+        design=design,
+        dvs=(DV(variable),),
         descriptives=DescriptiveSpec(cell=cell, statistics=("n",)),
         comparisons=(Analysis(id="a1", family=family),),
         # A new table opens in the step-by-step wizard (user decision
@@ -83,5 +91,5 @@ def seed_from_plot(plot: PlotSpec) -> Seeded:
         guide=GuideState(mode="guided"),
     )
     for note in notes:
-        Log.info("[seed] %s: %s", plot.y_measure, note, layer=LAYER)
+        Log.info("[seed] %s: %s", variable, note, layer=LAYER)
     return Seeded(spec=spec, notes=notes)

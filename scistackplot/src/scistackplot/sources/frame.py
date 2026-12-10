@@ -21,7 +21,7 @@ class DataFrameSource(BaseSource):
 
     def __init__(
         self,
-        frame: pd.DataFrame,
+        frame: "pd.DataFrame | LongTable",
         *,
         factors: Iterable[str] | None = None,
         measures: Iterable[str] | None = None,
@@ -31,6 +31,11 @@ class DataFrameSource(BaseSource):
         name: str = "dataframe",
     ) -> None:
         self.name = name
+        if isinstance(frame, LongTable):
+            # A table already built (``scistackplot.layer_table`` on a
+            # LongTable): wrapped as it is, so its declared roles survive.
+            self._long = frame
+            return
         self._long = LongTable.from_frame(
             frame,
             factors=factors,

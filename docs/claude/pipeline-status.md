@@ -197,6 +197,11 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
   - One preview: the cell pane's Preview… opens `DataPreviewPopup` at that
     location (`DataPreviewTarget.location`), mounted inside the data view so
     it stacks on top; the variable menu's "Preview data…" is gone.
+  - Plot… (the cell pane, or right-click a cell): Plot Studio with one
+    figure per the level the variable is selected at, opened on that
+    location's figure, unfiltered; see
+    [plot-layers-and-levels.md](plot-layers-and-levels.md), "Opening at a
+    location".
   - Function menu: ▶ Run until here and 🧪 Try on… (saves nothing)
     together, a divider, then the read-only entries.
   - Header: 🔄 Refresh Code, Report, ▦ Data, Schema keys, ⋯ (Restart

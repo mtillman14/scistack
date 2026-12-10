@@ -40,11 +40,7 @@ AXIS_KEY = re.compile(r"^[xy]axis\d*$")
 @pytest.fixture
 def faceted_bar_spec():
     """Two panels, bars with error bars: every piece of paper at once."""
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE})
 
 
 def _same_colour(a, b) -> bool:
@@ -109,7 +105,7 @@ def test_error_bar_ink_is_matplotlibs_default():
 
 
 def test_rc_params_are_accepted_by_matplotlib():
-    params = figure_rc_params(resolve_sizes(PlotSpec(measures=["y"]).style))
+    params = figure_rc_params(resolve_sizes(PlotSpec.of("y").style))
     with matplotlib.rc_context(params):
         pass
     # The text sizes are still there, unchanged by the paper.

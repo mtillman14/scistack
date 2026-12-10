@@ -19,6 +19,7 @@ Two orders are derived here and nowhere else (docs/claude/grouping-and-collapse.
 """
 
 from __future__ import annotations
+from .boundary import takes_compiled
 
 import math
 from dataclasses import dataclass, field, replace
@@ -49,7 +50,7 @@ from .spec import (
 from .table import LongTable
 from ..reduce.temporal import BAR_REASON, normalize_mode
 from ..reduce.panel_assignment import PANEL_FACTOR
-from ..reduce.variants import VARIABLE_COLUMN, VARIANT_FACTOR
+from .compiled import LAYER_FACTOR
 from ..reduce.weights import weight_problem
 
 LAYER = "scistackplot"
@@ -78,18 +79,25 @@ class Assignment:
     #: Innermost first; only ``GROUP`` holders, every one of them.
     groups: list[str] = field(default_factory=list)
     color: str | None = None
+    #: A suggestion under a plot level moves the LEVEL instead of writing
+    #: roles (:func:`roles_for_kind`); None = leave the spec's level alone.
+    figure_level: str | None = None
 
     def apply(self, spec: PlotSpec) -> PlotSpec:
+        moved = {} if self.figure_level is None else {"figure_level": self.figure_level}
         return replace(
-            spec, roles=dict(self.roles), groups=list(self.groups), color=self.color
+            spec, roles=dict(self.roles), groups=list(self.groups), color=self.color, **moved
         )
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "roles": {name: str(role) for name, role in self.roles.items()},
             "groups": list(self.groups),
             "color": self.color,
         }
+        if self.figure_level is not None:
+            out["figure_level"] = self.figure_level
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +278,7 @@ def categorical_assignment(
     return Assignment(roles=roles, groups=groups, color=color)
 
 
+@takes_compiled
 def categorical_roles_for(
     spec: PlotSpec, table: LongTable, kind: PlotKind, stat: CategoricalStat | None = None
 ) -> Assignment | None:
@@ -299,6 +308,7 @@ def default_roles(
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     """
     Every factor in ``table`` mapped to a role, the grouping order reconciled,
@@ -360,12 +370,11 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     for factor in table.factors:
         if factor.name in roles:
             continue
-        if factor.name == VARIANT_FACTOR and len(factor.levels) > 1:
+        if factor.name == LAYER_FACTOR and len(factor.levels) > 1:
+            # Two or more layers: one series each, coloured (unless a Colour
+            # by key is set: then the key paints every layer).
             roles[factor.name] = Role.GROUP
             defaulted_variant = factor.name
-            continue
-        if factor.name == VARIABLE_COLUMN:
-            roles[factor.name] = Role.FACET
             continue
         roles[factor.name] = Role.ITERATE
 
@@ -381,6 +390,47 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     return Assignment(roles=roles, groups=groups, color=color)
 
 
+def default_figure_level(
+    table: LongTable, measure: str, *, shape: Shape | None = None, kind: "PlotKind | None" = None
+) -> str | None:
+    """The plot level a variable opens on (layers plan, Stage 5): the one
+    owner of "how many figures does a fresh plot make".
+
+    * **1-D / 2-D** → the deepest key: one figure per record, the cheap
+      opening decided 2026-09-13 (one record resolves in 0.4 s where the
+      whole variable took minutes).
+    * **Scalar** → the key above the deepest: one figure per (subject, …),
+      the variable's own records side by side inside it; a variable with
+      one key (or none) opens on the whole dataset.
+    * **Categorical (text)** → None: it opens on its count bar
+      (:func:`categorical_assignment`), which picks its own roles.
+
+    A ``kind`` that needs a sample (box, violin, band, histogram, KDE) on a
+    scalar figure goes one key further up, so one key inside the figure is x
+    and the next is averaged into each mark (``figure_level_roles``). ``shape``
+    overrides the table's (a 1-D measure drawn by a scalar kind is collapsed
+    per record first: it opens like a scalar).
+
+    Opening from ▦ Data overrides this (``layers.ts openedAtFigure``).
+    """
+    shape = shape or table.shape_of(measure)
+    if shape is Shape.CATEGORICAL:
+        return None
+    keys = hierarchy_keys(table)
+    if not keys:
+        return WHOLE_DATASET
+    depths = table.factor_depths
+    if shape in (Shape.SERIES_1D, Shape.MATRIX_2D):
+        return keys[-1]
+    # How many schema depths must sit inside the figure: x, plus a sample.
+    inside = 2 if kind in SAMPLE_NEEDING_KINDS else 1
+    levels = sorted({depths[k] for k in keys})
+    if len(levels) <= inside:
+        return WHOLE_DATASET
+    cut = levels[-(inside + 1)]
+    return [k for k in keys if depths[k] == cut][-1]
+
+
 def hierarchy_keys(table: LongTable) -> list[str]:
     """The keys a plot level can sort: plain factors with a schema depth
     (schema keys and joined factor variables), outermost first. Variant
@@ -394,16 +444,25 @@ def hierarchy_keys(table: LongTable) -> list[str]:
     return sorted(keys, key=lambda name: (depths[name], keys.index(name)))
 
 
+@takes_compiled
 def is_numeric_plot(spec: PlotSpec, table: LongTable) -> bool:
     """A NUMERIC plot draws marks along a number line (a 1-D measure's index,
     or an x measure); a CATEGORICAL one puts schema keys on x. The plot level
-    sorts the keys inside a figure differently for the two (decisions 5, 11)."""
+    sorts the keys inside a figure differently for the two (decisions 5, 11).
+
+    The DRAWN shape decides (``cell.effective_shape``): a 1-D measure drawn
+    by a scalar kind (violin, box, point) is collapsed to one value per record
+    first, so its figure is categorical — sorted as numeric, its sessions
+    became panels and its trials shaded lines instead of x and the sample."""
+    from ..reduce.cell import effective_shape
+
     if spec.x_measure is not None:
         return True
     measure = spec.y_measure
-    return measure in table.measure_names and table.shape_of(measure) is Shape.SERIES_1D
+    return measure in table.measure_names and effective_shape(spec, table) is Shape.SERIES_1D
 
 
+@takes_compiled
 def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     """The roles ``spec.figure_level`` implies for every hierarchy key.
 
@@ -442,6 +501,8 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     inside = [k for k in keys if depths[k] > cut]
     derived: dict[str, Role] = {k: Role.ITERATE for k in above}
 
+    from ..reduce.cell import effective_shape
+
     numeric = is_numeric_plot(spec, table)
     colour = spec.color if spec.color in inside else None
     shade: list[str] = []
@@ -462,7 +523,7 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
         panels = [k for k in inside if derived[k] is Role.FACET]
     elif inside:
         x_keys = [k for k in inside if spec.roles.get(k) is Role.GROUP]
-        if not x_keys and table.shape_of(spec.y_measure) in (Shape.SCALAR, Shape.CATEGORICAL):
+        if not x_keys and effective_shape(spec, table) in (Shape.SCALAR, Shape.CATEGORICAL):
             x_keys = [inside[0]]
         for key in inside:
             derived[key] = Role.GROUP if key in x_keys else Role.COLLAPSE
@@ -483,6 +544,16 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
         sorted(k for k in spec.roles if k in keys) or "none",
         layer=LAYER,
     )
+    # A dict/struct variable's fields (ColName) are parallel quantities, one
+    # panel each, exactly as `default_assignment` places them. Under a level
+    # they are drawn INSIDE the figure: setting a level clears the spec's
+    # roles, and the completion default (ITERATE) would otherwise turn
+    # "one figure per subject" into one figure per subject AND dict key.
+    fields = [f.name for f in table.factors if f.is_field]
+    for name in fields:
+        derived[name] = Role.FACET
+    if fields:
+        Log.debug("[figure_level] fields=%s -> panels", fields, layer=LAYER)
     if table.has_factor(PANEL_FACTOR):
         # Each layer's panel (reduce.panel_assignment): rows sharing one are
         # told apart by Variant, which keeps its own default (GROUP, coloured
@@ -491,11 +562,13 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     return derived
 
 
+@takes_compiled
 def complete_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     """The roles half of :func:`complete_assignment`."""
     return complete_assignment(spec, table).roles
 
 
+@takes_compiled
 def fanout_keys(spec: PlotSpec, table: LongTable) -> list[str]:
     """
     The factors this spec fans out over, **in the order the figures run**.
@@ -642,6 +715,7 @@ def line_recurrence(
     return False, f"A {deepest} belongs to one {span}, so nothing joins it across {span}."
 
 
+@takes_compiled
 def spaghetti_sample_repeats(
     spec: PlotSpec, roles: dict[str, Role], table: LongTable, sample: list[str]
 ) -> tuple[bool, str]:
@@ -721,6 +795,7 @@ class CollapseSteps:
         return self.sample[0] if len(self.sample) == 1 else None
 
 
+@takes_compiled
 def collapse_steps(
     spec: PlotSpec, roles: dict[str, Role], table: LongTable
 ) -> CollapseSteps:
@@ -768,6 +843,7 @@ def has_sample(roles: dict[str, Role]) -> bool:
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def overlay_unavailable(
     spec: PlotSpec,
     roles: dict[str, Role],
@@ -801,11 +877,11 @@ def overlay_unavailable(
     if spec.kind not in OVERLAY_KINDS and spec.kind not in UNIVARIATE_KINDS:
         return (
             f"A {spec.kind} plot has no mark to place sample points beside; the "
-            f"overlay is for bar, box, violin, scatter, strip, spaghetti, "
+            f"overlay is for bar, box, violin, point, strip, spaghetti, "
             f"histogram and density curve."
         )
-    if spec.x_measure is not None:
-        return "An x-y plot has no categorical slot to place sample points in."
+    # (An x–y layer is a scatter / connected / regression: none is an
+    # overlay kind, so the kind check above already answers it.)
     if shape is not Shape.SCALAR:
         return f"The drawn shape is {shape}; the overlay needs one value per row."
     if not has_sample(roles):
@@ -845,6 +921,7 @@ def chain_cut(order: list[str], key: str) -> tuple[list[str], list[str]]:
     return list(order[:cut]), list(order[cut:])
 
 
+@takes_compiled
 def overlay_steps(
     spec: PlotSpec, roles: dict[str, Role], table: LongTable
 ) -> OverlaySteps | None:
@@ -880,6 +957,7 @@ def overlay_steps(
     return steps
 
 
+@takes_compiled
 def overlay_is_rug(spec: PlotSpec) -> bool:
     """Whether "Show sample" draws a RUG rather than points (user, 2026-11-01):
     on a univariate kind (histogram, KDE) the sample values go along x, one
@@ -889,6 +967,7 @@ def overlay_is_rug(spec: PlotSpec) -> bool:
     return spec.kind in UNIVARIATE_KINDS
 
 
+@takes_compiled
 def overlay_color(spec: PlotSpec, steps: OverlaySteps | None) -> str | None:
     """The shown key colouring the overlay (``PlotSpec.sample_color``), or
     None when the points take their mark's colour.
@@ -928,6 +1007,7 @@ class OverlayJoin:
     reason: str
 
 
+@takes_compiled
 def overlay_in_legend(spec: PlotSpec, color: str | None) -> bool:
     """Whether the overlay's own colour levels are listed in the legend.
 
@@ -943,6 +1023,7 @@ def overlay_in_legend(spec: PlotSpec, color: str | None) -> bool:
     return bool(color) and spec.sample_in_legend
 
 
+@takes_compiled
 def overlay_join(
     spec: PlotSpec,
     roles: dict[str, Role],
@@ -1084,6 +1165,7 @@ class GroupingLayers:
         return list(self.ticks)
 
 
+@takes_compiled
 def grouping_layers(
     spec: PlotSpec,
     table: LongTable,
@@ -1162,6 +1244,7 @@ def grouping_layers(
     return GroupingLayers(ticks=list(reversed(groups)), series=[], color=color, units=units)
 
 
+@takes_compiled
 def grid_layers(
     spec: PlotSpec, table: LongTable, roles: dict[str, Role] | None = None
 ) -> tuple[str | None, str | None]:
@@ -1177,6 +1260,7 @@ def grid_layers(
     return outer, inner
 
 
+@takes_compiled
 def tick_layers(
     spec: PlotSpec, table: LongTable, roles: dict[str, Role] | None = None
 ) -> list[str]:
@@ -1184,6 +1268,7 @@ def tick_layers(
     return grouping_layers(spec, table, roles).ticks
 
 
+@takes_compiled
 def series_layers(
     spec: PlotSpec, table: LongTable, roles: dict[str, Role] | None = None
 ) -> list[str]:
@@ -1196,6 +1281,7 @@ def series_layers(
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def layer_cap_reason(
     spec: PlotSpec,
     table: LongTable,
@@ -1296,6 +1382,7 @@ def _validate_combines(spec: PlotSpec, table: LongTable) -> None:
             )
 
 
+@takes_compiled
 def custom_kind_problem(spec: PlotSpec) -> str | None:
     """Why ``spec.kind`` and ``spec.custom`` disagree, or None.
 
@@ -1320,17 +1407,9 @@ def custom_kind_problem(spec: PlotSpec) -> str | None:
     return None
 
 
-#: Why a regression has nothing to draw without an x measure.
-REGRESSION_NEEDS_X = (
-    "A regression plots one measure against another: choose an X variable."
-)
-#: Why a histogram or a KDE refuses an x measure.
-HISTOGRAM_NO_X = (
-    "A histogram bins its one measure along x; clear the X variable to draw it."
-)
-KDE_NO_X = (
-    "A density curve draws its one measure along x; clear the X variable to draw it."
-)
+#: Why an x–y type (scatter, connected scatter, regression) has nothing to
+#: draw yet: its x slot names no variable.
+XY_NEEDS_X = "Plots one variable against another: choose a variable for x."
 
 
 #: Why a log axis is ignored on a histogram, a KDE or a regression (user,
@@ -1343,6 +1422,7 @@ CONTINUOUS_LOG_REASON = (
 )
 
 
+@takes_compiled
 def continuous_log_inert(spec: PlotSpec) -> bool:
     """Whether this spec asks for a log axis its kind ignores. One rule for
     ``reduce`` (which drops it with :data:`CONTINUOUS_LOG_REASON`) and
@@ -1350,18 +1430,19 @@ def continuous_log_inert(spec: PlotSpec) -> bool:
     return spec.kind in CONTINUOUS_X_KINDS and (spec.style.log_x or spec.style.log_y)
 
 
+@takes_compiled
 def continuous_kind_problem(spec: PlotSpec, table: LongTable) -> str | None:
-    """Why a histogram or regression cannot be drawn as specified, or None.
-
-    The x measure each needs (a regression) or refuses (a histogram), and a
-    histogram's bin settings (``bins.histogram_problem``). Shared by
-    ``validate`` and the capability report.
+    """Why a histogram, a density curve or an x–y type cannot be drawn as
+    specified, or None: an x–y type's x (``XY_NEEDS_X``), a histogram's bin
+    settings (``bins.histogram_problem``), a density curve's. Shared by
+    ``validate`` and the capability report. (A histogram never has an x: its
+    one slot is ``value``, ``slots.slots_of``.)
     """
-    if spec.kind is PlotKind.REGRESSION and spec.x_measure is None:
-        return REGRESSION_NEEDS_X
+    from .slots import XY_KINDS
+
+    if spec.kind in XY_KINDS and spec.x_measure is None:
+        return XY_NEEDS_X
     if spec.kind is PlotKind.HISTOGRAM:
-        if spec.x_measure is not None:
-            return HISTOGRAM_NO_X
         from ..reduce.bins import histogram_problem
 
         temporal = spec.y_measure in table.measure_names and table.measure(spec.y_measure).temporal
@@ -1369,8 +1450,6 @@ def continuous_kind_problem(spec: PlotSpec, table: LongTable) -> str | None:
         if problem is not None:
             return f"Histogram bins: {problem}"
     if spec.kind is PlotKind.KDE:
-        if spec.x_measure is not None:
-            return KDE_NO_X
         from ..reduce.kde import kde_problem
 
         problem = kde_problem(spec.kde.bandwidth_adjust, spec.kde.cut)
@@ -1379,21 +1458,66 @@ def continuous_kind_problem(spec: PlotSpec, table: LongTable) -> str | None:
     return None
 
 
+def unknown_role_names(spec: PlotSpec, table: LongTable) -> list[str]:
+    """The spec's role names that name no factor of ``table`` (the derived
+    table a figure is drawn from), the ONE statement of the rule: dropped at
+    every resolve (:func:`drop_unknown_roles`) and reported when a saved plot
+    is reopened (``restore.reconcile``).
+
+    Ordinary ways in: a ``Code:<fn>`` role from before a slot chose one
+    variant (one variant is no longer a factor); a ``Layer`` role after the
+    plot dropped to one layer; a spec saved against a deeper variable.
+    Refusing them was an unfixable state in the panel (the factor is not
+    listed, so its role cannot be removed). Not a factor the text-measure
+    rewrite makes later (``categorical``'s ``Level``): it is in no table YET.
+    """
+    from ..reduce.categorical import synthetic_factor_names
+
+    pending = synthetic_factor_names(spec, table)
+    return [name for name in spec.roles if not table.has_factor(name) and name not in pending]
+
+
+@takes_compiled
+def drop_unknown_roles(spec: PlotSpec, table: LongTable) -> PlotSpec:
+    """``spec`` without roles naming no factor of ``table``
+    (:func:`unknown_role_names`), WARNed; the grouping order and the colour go
+    with the role, or a stale ``color`` would fail ``validate``."""
+    stale = unknown_role_names(spec, table)
+    if not stale:
+        return spec
+    Log.warn(
+        "role(s) for %s ignored -- not factors of this table (%s)",
+        stale,
+        table.factor_names,
+        layer=LAYER,
+    )
+    return replace(
+        spec,
+        roles={k: v for k, v in spec.roles.items() if k not in stale},
+        groups=[g for g in spec.groups if g not in stale],
+        color=None if spec.color in stale else spec.color,
+    )
+
+
+@takes_compiled
 def validate(spec: PlotSpec, table: LongTable) -> None:
     """Raise :class:`RoleError` if the spec cannot be resolved against the table."""
     # --- measures exist -------------------------------------------------
     if not spec.measures:
-        raise RoleError("PlotSpec.measures is empty — name at least a y measure.")
-    if len(spec.measures) > 1:
-        raise RoleError(
-            f"PlotSpec.measures names one y measure; got {spec.measures}. "
-            f"To plot several variables together, add a variant row per "
-            f"variable (VariantSet(variable=...)) — they stack into the "
-            f"'Variant' factor and can take a grouping layer or a facet. For "
-            f"an x-y plot, set x_measure."
-        )
+        raise RoleError("This plot has no layers yet. Add one with +.")
     for measure in [*spec.measures, spec.x_measure]:
         if measure is not None and measure not in table.measure_names:
+            from .compiled import X_MEASURE, Y_MEASURE
+
+            if measure in (Y_MEASURE, X_MEASURE):
+                # The stack's column: say which variables, and the loader's
+                # reasons (`LongTable.layer_notes`), never "y".
+                why = "; ".join(n for notes in table.layer_notes.values() for n in notes)
+                raise RoleError(
+                    f"{spec.value_text if measure == Y_MEASURE else measure} could not be "
+                    f"loaded from this data: "
+                    + (why or f"available measures are {table.measure_names}.")
+                )
             raise RoleError(
                 f"Measure {measure!r} is not in the table. "
                 f"Available measures: {table.measure_names}"
@@ -1405,10 +1529,12 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
         raise RoleError(problem)
 
     # --- mark weights are positive multipliers ---------------------------
-    for name in ("sample_weight", "line_weight"):
-        problem = weight_problem(getattr(spec.style, name))
-        if problem is not None:
-            raise RoleError(f"style.{name} {problem}.")
+    # Every layer's own (a layer setting since 2026-12-09), named by layer.
+    for layer in spec.layers:
+        for name in ("sample_weight", "line_weight"):
+            problem = weight_problem(getattr(layer, name))
+            if problem is not None:
+                raise RoleError(f"Layer {layer.name!r}: {name} {problem}.")
     problem = y_titles_problem(spec.style.y_titles)
     if problem is not None:
         raise RoleError(f"style.y_titles {problem}.")
@@ -1421,7 +1547,7 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
     if table.measure(spec.y_measure).temporal:
         # A log axis is inert, not refused (reduce turns it off with a note).
         if spec.kind in BAR_KINDS:
-            raise RoleError(f"{spec.y_measure!r} is a datetime. {BAR_REASON}")
+            raise RoleError(f"{spec.value_text!r} is a datetime. {BAR_REASON}")
     # A datetime x measure is drawn on a time axis (temporal.apply_temporal
     # converts it with the y measure; reduce._attach_temporal places it).
 
@@ -1471,7 +1597,7 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
     # --- grouping per shape ----------------------------------------------
     if shape is Shape.MATRIX_2D and assignment.groups:
         raise RoleError(
-            f"Measure {spec.y_measure!r} is 2-D (heatmap); its axes come from "
+            f"Measure {spec.value_text!r} is 2-D (heatmap); its axes come from "
             f"the matrix itself, so {assignment.groups} cannot group it. Use "
             f"'facet' (separate panels) or 'iterate' (separate figures)."
         )
@@ -1526,36 +1652,9 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
         if reason is not None:
             Log.info("comparison inert: %s", reason, layer=LAYER)
 
-    # --- variants are never replicates -----------------------------------
-    #
-    # Two pipelines' results averaged into one number is not a figure anyone
-    # asked for; a variant factor takes a grouping layer, a facet or a figure.
-    # (Defaults never collapse a variant — `complete_assignment` — so this can
-    # only be reached by an explicit role.)
-    pooled = [
-        f.name
-        for f in table.variant_factors
-        if len(f.levels) > 1 and roles.get(f.name) is Role.COLLAPSE
-    ]
-    if pooled:
-        raise RoleError(
-            f"Variant factor(s) {pooled} cannot be collapsed: their levels are "
-            f"different pipeline variants, not replicates, so averaging them "
-            f"mixes results. Give them a grouping layer, 'facet' or 'iterate', "
-            f"or select the variant you want with PlotSpec.variant_sets."
-        )
-
-    # --- variables must never be pooled at all ----------------------------
-    #
-    # `Variable` is a factor only when the figure draws more than one (see
-    # `variants._answered`), and then it must SEPARATE them. Averaging EMG with
-    # force is not a figure anyone wants.
-    if table.has_factor(VARIABLE_COLUMN) and roles.get(VARIABLE_COLUMN) is Role.COLLAPSE:
-        raise RoleError(
-            f"{VARIABLE_COLUMN!r} cannot be collapsed: its levels are different "
-            f"variables, so averaging them combines unrelated quantities. Give "
-            f"it a grouping layer, 'facet' or 'iterate' to keep them apart."
-        )
+    # (Variants are never replicates: each slot draws ONE variant and
+    # `variants.narrow_slot` drops the variant columns, so the stacked table
+    # has no variant factor to collapse — the old rule here is gone.)
 
     # --- 1-D needs an index ---------------------------------------------
     if shape is Shape.SERIES_1D and spec.index_column:
@@ -1574,6 +1673,7 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def roles_for_kind(
     spec: PlotSpec, table: LongTable, kind: "PlotKind"
 ) -> Assignment | None:
@@ -1606,6 +1706,8 @@ def roles_for_kind(
     current = effective_shape(spec, table)
     proposed = effective_shape(replace(spec, kind=kind), table)
     measure = spec.y_measure
+    if spec.figure_level is not None:
+        return _level_for_kind(spec, table, kind, current, proposed)
     if current is proposed:
         # A histogram on a scalar measure's untouched opening state: one mark
         # per trial, nothing collapsed — so nothing to count. Picking it
@@ -1628,6 +1730,34 @@ def roles_for_kind(
     return with_requirements_for(
         default_assignment(table, measure, shape=proposed), table, kind
     )
+
+
+def _level_for_kind(
+    spec: PlotSpec, table: LongTable, kind: "PlotKind", current: Shape, proposed: Shape
+) -> Assignment | None:
+    """:func:`roles_for_kind` under a plot level: the same "only while still
+    the untouched default" rule, but what moves is the LEVEL.
+
+    Untouched = no role set by hand (keys moved on the shelves are explicit
+    roles) and the level is the default for the figure's current shape and
+    kind. Then the level becomes the default for the new kind: a fresh 1-D
+    plot (one figure per trial) picking Violin opens one figure per subject,
+    sessions on x, trials averaged into each violin.
+    """
+    if spec.roles:
+        return None
+    measure = spec.y_measure
+    was = default_figure_level(table, measure, shape=current, kind=spec.kind)
+    if spec.figure_level != was:
+        return None
+    target = default_figure_level(table, measure, shape=proposed, kind=kind)
+    if target is None or target == spec.figure_level:
+        return None
+    Log.debug(
+        "[figure_level] %s -> %s: untouched default level %s moves to %s",
+        spec.kind, kind, spec.figure_level, target, layer=LAYER,
+    )
+    return Assignment(roles={}, groups=[], color=None, figure_level=target)
 
 
 def with_requirements_for(
@@ -1681,6 +1811,7 @@ def with_requirements_for(
     return Assignment(roles=roles, groups=groups, color=assignment.color)
 
 
+@takes_compiled
 def role_for_new_grouping(
     spec: PlotSpec, table: LongTable, factor: str | None = None
 ) -> Role:
@@ -1713,63 +1844,46 @@ def role_for_new_grouping(
 
 def default_spec(table: LongTable, measure: str | None = None) -> PlotSpec:
     """
-    The spec a table opens on: default roles, the matching default kind, and a
-    facet grid wide enough for however many fields the measure has.
+    The plot a variable opens on: ONE layer named after it, drawing its
+    default variant (latest code, first parameter values: ``variants.
+    slot_selection``) with the default kind for its shape, plus default roles
+    and a facet grid wide enough for its fields.
 
-    Lives here rather than in the GUI so the panel and a library caller open on
-    the same figure (CLAUDE.md NOTE 3).
+    ``table`` is the VARIABLE's own table (``source.get_table([variable])``);
+    the layer's rows are narrowed exactly as ``source.layer_table`` will
+    narrow them (``reduce.layers``, the one owner), so the roles describe the
+    figure that is drawn. Opening on a variable is "empty plot + add a layer"
+    (plan rev 4); this is the backend half of that, shared by the GUI and a
+    library caller (CLAUDE.md NOTE 3).
     """
     from .capability import default_plot
-    from .spec import Filter, FacetOptions, PlotKind, VariantSet, YAxis, grid_shape_for
+    from .compiled import Y_MEASURE
+    from .spec import Filter, FacetOptions, Layer, PlotKind, Slot, YAxis, grid_shape_for
 
-    from ..reduce.variants import apply_variant_sets, default_selection
+    from ..reduce.layers import build_layer_table
 
     measure = measure or (table.measure_names[0] if table.measures else None)
     if measure is None:
         raise RoleError("This table has no measures to plot.")
 
-    # Open on ONE variant, as a single row — ALWAYS, even when there is nothing
-    # to pin.
-    #
-    # Every variant axis is pinned, not just the code ones: latest body, first
-    # parameter value (`variants.default_selection` owns the rule and states it
-    # in full). Pinning only "current code" left a swept parameter unanswered,
-    # so `default_assignment` found a multi-level variant factor with no role
-    # and grouped it — a variable produced at 5 cutoffs opened as 5 overlaid
-    # series before the user had said anything at all. Comparing is what a
-    # second row is for.
-    #
-    # The row is seeded unconditionally because it is what the Variants section
-    # SHOWS: a project with no variant axes at all used to open with an empty
-    # list, so the section said nothing about the variable being plotted and
-    # the user's first row appeared only once they added a second (the GUI was
-    # seeding row 0 lazily, in TypeScript — a NOTE 3 violation this removes).
-    #
-    # It carries no `variable`: None means "the primary measure", which keeps
-    # the row INERT while its selection is empty (`defined_sets`). Naming the
-    # measure explicitly would make every table grow a one-level `Variant`
-    # factor that says nothing.
-    #
-    # The name is left to `set_name`, which builds it from the variable and the
-    # selection — "FilteredEMG", or "FilteredEMG · current" once there are code
-    # versions to be current among. The old hardcoded "current" named the pin
-    # after the least interesting thing about it.
-    variant_sets = [VariantSet(selection=default_selection(table))]
-
-    # Roles describe the table AS RESOLVED, so they are derived after the
-    # variants are chosen — never before. Defaulting against the undecided table
-    # put a role on a `Code:<fn>` factor that the opening variant then answered,
-    # and `validate` calls a role on a missing factor an unknown factor and
-    # refuses to draw anything. (`strip_answered_roles` catches the same thing
-    # arriving from a saved spec; this stops it being created here at all.)
-    resolved = apply_variant_sets(
-        PlotSpec(measures=[measure], variant_sets=variant_sets), table
-    )
-    assignment = default_assignment(resolved, measure)
-    roles = assignment.roles
-    kind = default_plot(
-        resolved.shape_of(measure), roles, n_groups=len(assignment.groups)
-    ) or PlotKind.SCATTER
+    layer = Layer(name=measure, kind=PlotKind.POINT, slots={"value": Slot(measure)})
+    resolved = build_layer_table(PlotSpec(layers=[layer]), lambda _variable, _groups: table)
+    # A plot level, not explicit roles (Stage 5): the level is shown in the
+    # Figure group and `figure_level_roles` derives every key's role, so a
+    # fresh plot and one the user set a level on are the same kind of spec.
+    level = default_figure_level(resolved, Y_MEASURE)
+    if level is None:
+        assignment = default_assignment(resolved, Y_MEASURE)
+        roles, n_groups = assignment.roles, len(assignment.groups)
+    else:
+        # The spec stores no roles: the level derives them on every resolve.
+        # `roles` here is only what that derivation gives, to pick the kind,
+        # the facet width and the y-limit scope.
+        assignment = Assignment(roles={}, groups=[], color=None)
+        roles = figure_level_roles(PlotSpec(layers=[layer], figure_level=level), resolved)
+        n_groups = sum(1 for role in roles.values() if role is Role.GROUP)
+    kind = default_plot(resolved.shape_of(Y_MEASURE), roles, n_groups=n_groups) or PlotKind.POINT
+    layer = replace(layer, kind=kind)
 
     # A WIDE table opens on its first field only. 80 fields faceted at once was
     # 80 panels × 1,195 figures — ~35 s before anything appeared, for a figure
@@ -1816,13 +1930,17 @@ def default_spec(table: LongTable, measure: str | None = None) -> PlotSpec:
         f.name for f in resolved.factors if roles.get(f.name) in (Role.ITERATE, Role.FACET)
     ]
 
-    return assignment.apply(
+    spec = assignment.apply(
         PlotSpec(
-            measures=[measure],
-            kind=kind,
+            layers=[layer],
+            figure_level=level,
             facet=FacetOptions(n_cols=n_cols),
-            variant_sets=variant_sets,
             y_axis=YAxis(scope=y_scope),
             filters=filters,
         )
     )
+    Log.info(
+        "[layers] default plot for %s: one layer, kind=%s, figure level=%s, roles=%s",
+        measure, kind, level, {k: str(v) for k, v in roles.items()}, layer=LAYER,
+    )
+    return spec

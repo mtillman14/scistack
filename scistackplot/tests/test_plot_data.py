@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -88,7 +89,7 @@ def _spec(kind=PlotKind.BAR, **kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _expected_sample(table: LongTable) -> pd.DataFrame:
@@ -133,7 +134,7 @@ def test_bar_marks_recompute_from_the_csv(gait):
             assert drawn.loc[session, Y] - drawn.loc[session, Y_LOW] == pytest.approx(sd)
 
 
-@pytest.mark.parametrize("kind", [PlotKind.BOX, PlotKind.VIOLIN, PlotKind.SCATTER, PlotKind.STRIP])
+@pytest.mark.parametrize("kind", [PlotKind.BOX, PlotKind.VIOLIN, PlotKind.POINT, PlotKind.STRIP])
 def test_every_non_summary_kind_draws_exactly_the_csv_rows(gait, kind):
     data = plot_data(_spec(kind=kind), gait)
     for figure in resolve(_spec(kind=kind), gait):
@@ -148,7 +149,7 @@ def test_the_csv_does_not_depend_on_the_kind(gait):
     """Every kind draws the same sample (schema-level parity), so the file is
     the same whichever kind is on screen."""
     bar = plot_data(_spec(kind=PlotKind.BAR), gait)
-    for kind in (PlotKind.BOX, PlotKind.SCATTER, PlotKind.STRIP, PlotKind.VIOLIN):
+    for kind in (PlotKind.BOX, PlotKind.POINT, PlotKind.STRIP, PlotKind.VIOLIN):
         pd.testing.assert_frame_equal(plot_data(_spec(kind=kind), gait), bar)
 
 
@@ -178,13 +179,7 @@ def unbalanced() -> LongTable:
 
 
 def _worked(pooled: bool) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.SD, pooled=pooled),
-    )
+    return PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"], aggregate=Aggregation(error=ErrorBand.SD, pooled=pooled))
 
 
 def test_nested_exports_one_row_per_subject(unbalanced):
@@ -222,7 +217,7 @@ def test_the_depth_picker_offers_the_sample_then_each_deeper_key(gait):
     assert options.depths[0].averaged == ["cycle", "trial"]
     assert options.depths[1].averaged == ["cycle"]
     assert options.depths[2].averaged == []
-    assert options.depths[1].columns == ["subject", "session", "speed", "trial", "M"]
+    assert options.depths[1].header == ["subject", "session", "speed", "trial", "M"]
     assert "raw" in options.depths[2].label
 
 
@@ -264,12 +259,7 @@ def test_an_unknown_depth_names_the_choices(gait):
 
 
 def test_with_nothing_collapsed_the_rows_are_the_marks(unbalanced):
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session"])
     options = data_export_options(spec, complete_roles(spec, unbalanced), unbalanced)
     assert [d.key for d in options.depths] == [None]
     data = plot_data(spec, unbalanced)
@@ -339,12 +329,7 @@ def series() -> LongTable:
 
 
 def test_a_raw_1d_plot_is_refused_with_the_reason(series):
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("S", PlotKind.BAND, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"])
     with pytest.raises(ValueError, match="scalar"):
         plot_data(spec, series)
     report = capabilities(spec, series)["data_export"]
@@ -357,12 +342,7 @@ def test_an_unavailable_export_logs_why(series, caplog):
     save attempt otherwise cannot say whether the button was even enabled."""
     import logging
 
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("S", PlotKind.BAND, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"])
     with caplog.at_level(logging.INFO, logger="scistackplot"):
         capabilities(spec, series)
     lines = [r.getMessage() for r in caplog.records if "[data-export]" in r.getMessage()]
@@ -372,12 +352,7 @@ def test_an_unavailable_export_logs_why(series, caplog):
 def test_a_1d_measure_drawn_as_a_scalar_kind_is_exported(series):
     """The cell collapse made it scalar: each record's cell statistic is what
     the box draws, and what is written."""
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("S", PlotKind.BOX, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"])
     data = plot_data(spec, series)
     assert list(data.columns) == ["subject", "trial", "S"]
     assert len(data) == 4
@@ -389,7 +364,7 @@ def test_the_capability_report_carries_the_depths(gait):
     assert report["available"] is True
     assert report["default"] == "subject"
     assert [d["key"] for d in report["depths"]] == ["subject", "trial", "cycle"]
-    assert report["depths"][0]["columns"] == ["subject", "session", "speed", "M"]
+    assert report["depths"][0]["header"] == ["subject", "session", "speed", "M"]
 
 
 def test_the_export_logs_what_it_wrote(gait, caplog):
@@ -460,7 +435,7 @@ def _struct_spec(**kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _trial_means(table: LongTable) -> pd.DataFrame:
@@ -511,7 +486,7 @@ def test_the_options_report_the_wide_header(struct_scalar):
     spec = _struct_spec()
     options = data_export_options(spec, complete_roles(spec, struct_scalar), struct_scalar)
     assert options.field_factor == "ColName"
-    assert options.depths[0].columns == ["subject", "session", "ColName", "Peak"]
+    assert options.depths[0].header == ["subject", "session", "ColName", "Peak"]
     assert options.depths[0].wide_columns == ["subject", "session", *FIELDS]
     trial = options.depth("trial")
     assert trial.wide_columns == ["subject", "session", "trial", *FIELDS]

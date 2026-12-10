@@ -178,13 +178,7 @@ def test_series_keys_are_built_per_combination_not_per_row():
         name="Signal",
         schema_levels=["subject", "trial"],
     )
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject"],
-        color="subject",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject"], color="subject")
 
     # Precondition: if pandas ever converts these away, the budget stops
     # measuring anything and has to say so rather than pass.

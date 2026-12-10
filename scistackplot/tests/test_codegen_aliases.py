@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     Alias,
@@ -61,7 +62,7 @@ def _bar(**kwargs) -> PlotSpec:
         kind=PlotKind.BAR,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _export(spec: PlotSpec, table: LongTable, frame: pd.DataFrame):

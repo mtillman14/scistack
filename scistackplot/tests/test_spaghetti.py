@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     LongTable,
     PlotKind,
@@ -97,7 +98,7 @@ def _study_spec(**kwargs) -> PlotSpec:
         kind=PlotKind.SPAGHETTI,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 # --- availability -----------------------------------------------------------
@@ -196,12 +197,7 @@ def test_the_same_subject_keeps_its_offset_in_every_facet(scalar_table):
     leaves the panel-constant factors out: subject 01 in the "pre" facet and
     in the "post" facet is ONE series, at one offset. Keyed as "pre | 01" and
     "post | 01" it would have been two, at two offsets."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.FACET, "trial": Role.GROUP, "subject": Role.GROUP},
-        groups=["subject", "trial"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"session": Role.FACET, "trial": Role.GROUP, "subject": Role.GROUP}, groups=["subject", "trial"])
     figure = resolve(spec, scalar_table)[0]
 
     assert len(figure.panels) == 2
@@ -312,12 +308,7 @@ def test_plotly_group_brackets_are_still_drawn(study_table):
 
 
 def test_plotly_flat_axis_is_positional_too(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     figure = resolve(spec, scalar_table)[0]
     axis = render_plotly(figure)["layout"]["xaxis"]
 
@@ -336,13 +327,7 @@ def test_other_kinds_keep_their_category_axis(study_table):
 
 
 def test_plotly_legend_entry_once_per_colour_not_per_subject(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["subject", "trial", "session"],
-        color="trial",
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["subject", "trial", "session"], color="trial")
     payload = render_plotly(resolve(spec, scalar_table)[0])
     shown = [t["name"] for t in payload["data"] if t.get("showlegend")]
     assert sorted(shown) == ["1", "2", "3", "4"]
@@ -437,18 +422,14 @@ def test_generated_offsets_match_the_library_rule(study_table, study_frame):
     """The generated preamble restates ``series_offsets`` in plain pandas (an
     exported endpoint cannot import this package). Run that preamble and
     compare — a drift in either spelling of the rule fails here."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     source = generate_plot_function(spec, study_table)
     # Everything up to the plot call, dedented back to module level.
     body = source.split('    with plt.rc_context')[1].split("\n", 1)[1]
     preamble = body.split("        g = sns.relplot(")[0]
     preamble = "\n".join(line[8:] for line in preamble.splitlines())
-    namespace: dict = {"pd": pd, "re": __import__("re"), "df": study_frame.copy()}
+    # The slot's input (the preamble stacks it into `df` first).
+    namespace: dict = {"pd": pd, "re": __import__("re"), "steplength": study_frame.copy()}
     exec(preamble, namespace)  # noqa: S102
 
     expected = series_offsets(namespace["df"]["_series"].astype(str).unique())
@@ -499,7 +480,7 @@ def _group_lines_spec(**kwargs) -> PlotSpec:
         kind=PlotKind.SPAGHETTI,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_a_collapsed_subject_is_its_own_line_inside_its_group(study_table, study_frame):
@@ -557,7 +538,7 @@ def test_a_sample_that_cannot_be_joined_is_averaged_into_its_line(study_table, c
 def test_no_other_kind_averages_the_sample(study_table):
     from scistackplot.model.roles import collapse_steps, complete_roles
 
-    for kind in (PlotKind.SCATTER, PlotKind.STRIP, PlotKind.BOX, PlotKind.BAR):
+    for kind in (PlotKind.POINT, PlotKind.STRIP, PlotKind.BOX, PlotKind.BAR):
         spec = _study_spec(kind=kind)
         steps = collapse_steps(spec, complete_roles(spec, study_table), study_table)
         assert steps.final == [], kind
@@ -583,13 +564,7 @@ def _crossed_table():
         level_order={"session": SESSIONS, "speed": ["slow", "fast"]},
         schema_levels=["subject", "session", "speed"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.GROUP},
-        # subject = the lines, session = the span, speed = the bracket.
-        groups=["subject", "session", "speed"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.GROUP}, groups=["subject", "session", "speed"])
     return table, frame, spec
 
 
@@ -610,12 +585,7 @@ def test_the_marks_carry_their_run():
     assert frame.groupby([SERIES, RUN]).ngroups == 4, "2 subjects x 2 brackets"
     # A flat axis has no run column: one polyline per series, as before.
     flat = resolve(
-        PlotSpec(
-            measures=["StepLength"],
-            roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.ITERATE},
-            groups=["subject", "session"],
-            kind=PlotKind.SPAGHETTI,
-        ),
+        PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.ITERATE}, groups=["subject", "session"]),
         table,
     )[0].panels[0].frame
     assert RUN not in flat.columns
@@ -653,12 +623,7 @@ def test_generated_code_joins_by_the_run_on_a_nested_axis():
     assert len(lines) == 4 and all(xs.max() - xs.min() < len(SESSIONS) for xs in lines)
     # A flat axis still joins by the series alone.
     flat = generate_plot_function(
-        PlotSpec(
-            measures=["StepLength"],
-            roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.ITERATE},
-            groups=["subject", "session"],
-            kind=PlotKind.SPAGHETTI,
-        ),
+        PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"subject": Role.GROUP, "session": Role.GROUP, "speed": Role.ITERATE}, groups=["subject", "session"]),
         table,
     )
     assert "units='_series'" in flat and "_run" not in flat

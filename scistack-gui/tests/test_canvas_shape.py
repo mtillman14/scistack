@@ -7,7 +7,12 @@ change across those stages, what a person sees must not.
 """
 
 from scistack_gui.canvas_shape_cli import capture_shapes, compare_shapes
-from scistack_gui.domain.canvas_shape import canvas_shape, canvas_sources, diff_shapes
+from scistack_gui.domain.canvas_shape import (
+    canvas_shape,
+    canvas_sources,
+    diff_shapes,
+    variables_not_drawn,
+)
 
 
 def _graph(prefix: str, low_values=("20",), with_param_edge=True) -> dict:
@@ -99,3 +104,40 @@ class TestScriptRunProject:
     def test_capture_then_compare_is_clean(self, client, populated_db):
         first = capture_shapes(populated_db)
         assert compare_shapes(first, capture_shapes(populated_db)) == []
+
+
+class TestVariablesNotDrawn:
+    """Which registered variables the canvas leaves out, and why: the
+    measurement behind Plot Studio's off-canvas variable picker
+    (.claude/plan-plot-picker-off-canvas-variables.md)."""
+
+    def test_each_variable_lands_in_exactly_one_bucket(self):
+        gap = variables_not_drawn(
+            _graph("a"),
+            registered=["Raw", "Filtered", "Hid", "Scripted", "Empty", "Nested"],
+            hidden_node_ids={"var__Hid"},
+            aggregated={
+                "Raw": {"record_count": 3},
+                "Filtered": {"record_count": 3},
+                "Hid": {"record_count": 2},
+                "Empty": {"record_count": 0},
+                "Nested": {"record_count": 5},
+            },
+        )
+        assert gap["registered"] == 6
+        assert gap["drawn"] == 2
+        assert gap["not_drawn"] == 4
+        assert gap["hidden"] == ["Hid"]
+        assert gap["no_run_history"] == ["Scripted"]
+        assert gap["no_records"] == ["Empty"]
+        assert gap["other"] == ["Nested"]
+
+    def test_a_placed_hidden_id_still_counts_as_hidden(self):
+        gap = variables_not_drawn(
+            {"nodes": []}, ["Hid"], {"var__Hid::main"}, {"Hid": {"record_count": 1}}
+        )
+        assert gap["hidden"] == ["Hid"]
+
+    def test_a_drawn_variable_is_never_reported(self):
+        gap = variables_not_drawn(_graph("a"), ["Raw"], {"var__Raw"}, {})
+        assert gap["not_drawn"] == 0

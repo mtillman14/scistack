@@ -38,7 +38,7 @@ from typing import Any
 
 from scistacklog import Log
 
-from .spec import PlotSpec
+from .spec import PlotSpec, layer_path
 from .table import LongTable
 
 LAYER = "scistackplot"
@@ -110,10 +110,10 @@ _INVALID = object()
 def restore_spec(raw: Any, *, fallback_measure: str | None = None) -> Restored:
     """Read a stored spec dict, keeping every setting that still parses.
 
-    ``fallback_measure`` is the measure to plot when the stored one is missing
-    or unreadable. The saved-plot store knows which variable a plot was saved
-    under, so it always supplies one. Without it, an unusable measure raises
-    :class:`RestoreError`, because a plot of nothing is not a restore.
+    ``fallback_measure`` is the variable to plot when the stored layers are
+    not a list at all (a statistics table supplies its DV). Without it, a
+    stored spec that is not a table raises :class:`RestoreError`. One
+    unreadable layer is dropped with its own note, whatever the fallback.
 
     Never raises for anything else: every other problem becomes a
     :class:`RestoreNote` and a default.
@@ -137,25 +137,40 @@ def restore_spec(raw: Any, *, fallback_measure: str | None = None) -> Restored:
         raw = {}
 
     raw = dict(raw)
-    measures = raw.get("measures")
-    if not _usable_measures(measures):
-        if fallback_measure is None:
-            raise RestoreError(
-                f"The stored plot spec names no usable measure ({measures!r})."
+    # A pre-layers spec is re-created, never translated (the rule
+    # `PlotSpec.from_dict` also reads). The old role vocabulary is still
+    # salvaged below, as every other drift is.
+    from .spec import refuse_old_shape
+
+    refuse_old_shape(raw)
+    layers = raw.get("layers")
+    if not isinstance(layers, list):
+        if layers is not None:
+            notes.append(
+                RestoreNote(
+                    "layers",
+                    NoteKind.INVALID_VALUE,
+                    f"the stored layers are not a list ({type(layers).__name__})",
+                    _jsonable(layers),
+                )
             )
-        notes.append(
-            RestoreNote(
-                "measures",
-                NoteKind.MEASURE_REPLACED,
-                f"the stored measure {measures!r} could not be read; plotting "
-                f"{fallback_measure!r}",
-                _jsonable(measures),
+        if fallback_measure is not None:
+            # The caller knows a variable to plot (a statistics table's DV).
+            notes.append(
+                RestoreNote(
+                    "layers",
+                    NoteKind.MEASURE_REPLACED,
+                    f"the stored layers could not be read; plotting {fallback_measure!r}",
+                    _jsonable(layers),
+                )
             )
-        )
-        raw["measures"] = [fallback_measure]
+            raw["layers"] = [PlotSpec.of(fallback_measure).layers[0].to_dict()]
+        else:
+            # An empty plot is a plot (`PlotSpec.empty`): nothing to draw yet.
+            raw["layers"] = []
 
     spec, reason = _read_dataclass(PlotSpec, raw, "", notes)
-    if spec is _INVALID:  # pragma: no cover - measures were made usable above
+    if spec is _INVALID:  # pragma: no cover - the layers were made a list above
         raise RestoreError(f"The stored plot spec could not be read: {reason}")
 
     absent = [
@@ -169,7 +184,7 @@ def restore_spec(raw: Any, *, fallback_measure: str | None = None) -> Restored:
     _log_notes("restore", notes)
     Log.info(
         "[restore] %s: %d stored setting(s), %d note(s)",
-        "(empty)" if spec.is_empty else spec.y_measure,
+        "(empty)" if spec.is_empty else spec.display_name(),
         len(raw),
         len(notes),
         layer=LAYER,
@@ -180,41 +195,59 @@ def restore_spec(raw: Any, *, fallback_measure: str | None = None) -> Restored:
 def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
     """Check a restored spec against today's data.
 
+    ``table`` is the plot's stacked table (``source.layer_table(spec)``).
     Reports what the spec names that the data no longer has, and removes it
     only where nothing downstream would tolerate it:
 
-    * **roles** are reported and left in place. ``strip_answered_roles`` drops
-      them at every resolve (it owns that rule, through
-      :func:`~scistackplot.reduce.variants.stale_role_names`), and keeping them means
-      the role comes back if the factor does;
-    * **show_sample** keys and **sample_color** are removed, because
+    * a **layer** today's data cannot draw (``LongTable.layer_notes``: its
+      variable or variant is gone, or it no longer stacks) is reported with
+      the loader's reason, and kept: it draws again when the data returns;
+    * **roles** are reported and left in place. ``roles.drop_unknown_roles``
+      drops them at every resolve (it owns that rule, through
+      :func:`~scistackplot.model.roles.unknown_role_names`), and keeping them
+      means the role comes back if the factor does;
+    * a layer's **show_sample** keys and **sample_color** are removed, because
       ``roles.validate`` refuses a name that is no factor and the figure would
-      not draw at all;
-    * a missing **measure** is reported. There is nothing to substitute.
+      not draw at all.
     """
     from ..reduce.groups import apply_level_groups
-    from ..reduce.variants import apply_variant_sets, stale_role_names
+    from ..reduce.panel_assignment import with_panels
+    from .compiled import LAYER_FACTOR
+    from .roles import unknown_role_names
+    from .slots import drawn_layers
 
     notes: list[RestoreNote] = []
     if spec.is_empty:
         # Nothing to check against the data: every setting is dormant.
         return Restored(spec=spec, notes=notes)
-    if spec.y_measure not in table.measure_names:
-        notes.append(
-            RestoreNote(
-                "measures",
-                NoteKind.NOT_IN_DATA,
-                f"the measure {spec.y_measure!r} is not in today's data",
-                spec.y_measure,
+    # A variable's own table (a preset applied with `table=`) is stacked for
+    # the spec's layers first, as at the pipeline's boundary.
+    from ..reduce.layers import ensure_layer_table
+    from .compiled import compile_spec
+
+    table = ensure_layer_table(compile_spec(spec), table)
+
+    drawn_names = (
+        set(table.frame[LAYER_FACTOR].astype(str)) if LAYER_FACTOR in table.frame.columns else set()
+    )
+    for layer in drawn_layers(spec.layers):
+        if layer.name not in drawn_names:
+            why = " ".join(table.layer_notes.get(layer.name, [])) or "it has no rows"
+            notes.append(
+                RestoreNote(
+                    layer_path(layer.name),
+                    NoteKind.NOT_IN_DATA,
+                    f"the layer {layer.name!r} cannot be drawn from today's data: {why}",
+                    layer.name,
+                )
             )
-        )
 
     try:
-        derived = apply_level_groups(spec, apply_variant_sets(spec, table))
+        derived = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
     except Exception as exc:  # the figure will report this itself; don't mask it
         Log.warn(
-            "[reconcile] could not derive the variant/level-group table (%s); "
-            "checking against the raw table",
+            "[reconcile] could not derive the level-group table (%s); "
+            "checking against the stacked table",
             exc,
             layer=LAYER,
         )
@@ -223,8 +256,7 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
     def is_factor(name: str) -> bool:
         return table.has_factor(name) or derived.has_factor(name)
 
-    _answered, missing = stale_role_names(spec, table, derived)
-    for name in missing:
+    for name in unknown_role_names(spec, derived):
         notes.append(
             RestoreNote(
                 f"roles.{name}",
@@ -235,49 +267,54 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
             )
         )
 
-    shown = [name for name in spec.show_sample if is_factor(name)]
-    for name in spec.show_sample:
-        if name not in shown:
+    layers = []
+    for layer in spec.layers:
+        where = layer_path(layer.name)
+        shown = [name for name in layer.show_sample if is_factor(name)]
+        for name in layer.show_sample:
+            if name not in shown:
+                notes.append(
+                    RestoreNote(
+                        f"{where}.show_sample",
+                        NoteKind.NOT_IN_DATA,
+                        f"no factor named {name!r} in today's data; {layer.name!r} "
+                        f"no longer shows it as a sample",
+                        name,
+                    )
+                )
+        sample_color = layer.sample_color
+        if sample_color is not None and not is_factor(sample_color):
             notes.append(
                 RestoreNote(
-                    "show_sample",
+                    f"{where}.sample_color",
                     NoteKind.NOT_IN_DATA,
-                    f"no factor named {name!r} in today's data; it is no "
-                    f"longer shown as a sample",
-                    name,
+                    f"no factor named {sample_color!r} in today's data; "
+                    f"{layer.name!r}'s sample points take their mark's colour",
+                    sample_color,
                 )
             )
-    sample_color = spec.sample_color
-    if sample_color is not None and not is_factor(sample_color):
-        notes.append(
-            RestoreNote(
-                "sample_color",
-                NoteKind.NOT_IN_DATA,
-                f"no factor named {sample_color!r} in today's data; sample "
-                f"points take their mark's colour",
-                sample_color,
+            sample_color = None
+        # A comparison naming a factor today's data lacks is reported and
+        # kept: it is inert (`compare.unavailable`), and comes back if the
+        # factor does.
+        comparison = layer.comparison
+        if comparison is not None and not is_factor(comparison.layer):
+            notes.append(
+                RestoreNote(
+                    f"{where}.comparison.layer",
+                    NoteKind.NOT_IN_DATA,
+                    f"no factor named {comparison.layer!r} in today's data; "
+                    f"{layer.name!r}'s comparison does not apply",
+                    comparison.layer,
+                )
             )
-        )
-        sample_color = None
-
-    # A comparison naming a factor today's data lacks is reported and kept:
-    # it is inert (`compare.unavailable`), and comes back if the factor does.
-    comparison = spec.comparison
-    if comparison is not None and not is_factor(comparison.layer):
-        notes.append(
-            RestoreNote(
-                "comparison.layer",
-                NoteKind.NOT_IN_DATA,
-                f"no factor named {comparison.layer!r} in today's data; the "
-                f"comparison does not apply",
-                comparison.layer,
-            )
-        )
+        if shown != layer.show_sample or sample_color != layer.sample_color:
+            layer = replace(layer, show_sample=shown, sample_color=sample_color)
+        layers.append(layer)
 
     notes.extend(_stale_aliases(spec, table, derived))
-
-    if shown != spec.show_sample or sample_color != spec.sample_color:
-        spec = replace(spec, show_sample=shown, sample_color=sample_color)
+    if layers != list(spec.layers):
+        spec = replace(spec, layers=layers)
     _log_notes("reconcile", notes)
     return Restored(spec=spec, notes=notes)
 
@@ -287,7 +324,15 @@ def _stale_aliases(spec: PlotSpec, table: LongTable, derived: LongTable) -> list
     never removed: an alias is inert when its level is absent, and the level
     may come back when a filter or the data changes."""
     columns = {group.label: group.factor_name for group in spec.factor_variables}
-    measures = set(table.measure_names)
+    # A plotted variable is a measure here even though its column is the
+    # stack's `y` / `x` (its alias names the axis, `display_text`).
+    from .compiled import stacked_variables
+
+    measures = {
+        *table.measure_names,
+        *stacked_variables(spec, "y"),
+        *stacked_variables(spec, "x"),
+    }
     notes: list[RestoreNote] = []
     for thing, alias in spec.aliases.items():
         factor = columns.get(thing, thing)
@@ -525,14 +570,6 @@ def _default_of(spec_field) -> Any:
     else:
         return None
     return str(value) if isinstance(value, Enum) else value
-
-
-def _usable_measures(measures: Any) -> bool:
-    """A list of measure names. ``[]`` is usable: it is an EMPTY figure, stored
-    on purpose (``PlotSpec.empty``). Only a missing or unreadable value falls
-    back to a measure, which is what the fallback is for: a corrupted stored
-    spec."""
-    return isinstance(measures, list) and all(isinstance(m, str) and m for m in measures)
 
 
 def _join(path: str, key: str) -> str:

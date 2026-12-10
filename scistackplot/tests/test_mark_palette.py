@@ -23,6 +23,7 @@ sns = pytest.importorskip("seaborn")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import to_hex  # noqa: E402
 
+from scistackplot.model.compiled import CompiledStyle, compile_spec  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     ErrorBand,
@@ -66,15 +67,7 @@ def table(frame) -> LongTable:
 
 
 def _spec(palette=None, color="session", kind=PlotKind.BAR) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP},
-        groups=["session"],
-        color=color,
-        kind=kind,
-        aggregate=Aggregation(error=ErrorBand.SD),
-        style=StyleOptions(palette=palette),
-    )
+    return PlotSpec.of("M", kind, roles={"subject": Role.COLLAPSE, "session": Role.GROUP}, groups=["session"], color=color, aggregate=Aggregation(error=ErrorBand.SD), style=StyleOptions(palette=palette))
 
 
 def _figure(spec, table):
@@ -158,7 +151,7 @@ def test_the_export_hands_seaborn_one_colour_per_level(table, frame, palette, ki
     over ``_hue_order`` — and the colours are still the preview's."""
     import warnings
 
-    spec = replace(_spec(palette), kind=kind)
+    spec = _spec(palette).with_settings(kind=kind)
     source = generate_plot_function(spec, table)
     assert "palette=_hue_palette" in source
     with warnings.catch_warnings(record=True) as caught:
@@ -194,7 +187,7 @@ def test_an_uncoloured_export_states_the_previews_one_colour(table, frame):
 
 def test_strip_is_not_desaturated_by_the_export(table):
     """`saturation` is a fill argument: only the kinds seaborn fades get it."""
-    source = generate_plot_function(replace(_spec(), kind=PlotKind.STRIP), table)
+    source = generate_plot_function(_spec().with_settings(kind=PlotKind.STRIP), table)
     assert "saturation=" not in source
 
 
@@ -220,7 +213,7 @@ def _fill_alphas(figure, kind) -> set[float]:
 
 
 def test_fill_alpha_is_the_style_for_bars_and_fixed_for_distributions():
-    style = StyleOptions(alpha=0.4)
+    style = CompiledStyle(alpha=0.4)
     assert base.fill_alpha(PlotKind.BAR, style) == 0.4
     assert base.fill_alpha(PlotKind.BOX, style) == base.BOX_FILL_ALPHA
     assert base.fill_alpha(PlotKind.VIOLIN, style) == base.VIOLIN_FILL_ALPHA
@@ -231,7 +224,7 @@ def test_fill_alpha_is_the_style_for_bars_and_fixed_for_distributions():
 def test_the_preview_draws_the_owners_opacity(table, kind):
     spec = _spec(kind=kind)
     drawn = render_matplotlib(_figure(spec, table))
-    assert _fill_alphas(drawn, kind) == {base.fill_alpha(kind, spec.style)}
+    assert _fill_alphas(drawn, kind) == {base.fill_alpha(kind, compile_spec(spec).style)}
     plt.close(drawn)
 
 
@@ -239,7 +232,7 @@ def test_plotly_draws_the_owners_opacity(table):
     """plotly used to draw opaque bars and its own half-transparent box fill."""
     payload = render_plotly(_figure(_spec(kind=PlotKind.BAR), table))
     bars = [t for t in payload["data"] if t["type"] == "bar"]
-    assert bars and {t["marker"]["opacity"] for t in bars} == {StyleOptions().alpha}
+    assert bars and {t["marker"]["opacity"] for t in bars} == {CompiledStyle().alpha}
     for kind in (PlotKind.BOX, PlotKind.VIOLIN):
         payload = render_plotly(_figure(_spec(kind=kind), table))
         traces = [t for t in payload["data"] if t["type"] in ("box", "violin")]

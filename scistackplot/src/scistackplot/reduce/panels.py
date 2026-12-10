@@ -22,6 +22,7 @@ Pure, no pandas or matplotlib import.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import math
 from dataclasses import dataclass, field
@@ -141,6 +142,7 @@ class PanelOverride:
         return cls(match={str(n): panel_key_text(v) for n, v in key.items()}, **fields)
 
 
+@takes_compiled
 def override_for(spec: "PlotSpec", key: dict[str, Any]) -> PanelOverride | None:
     """The override that applies to the panel with facet values *key*, or None.
 
@@ -164,6 +166,7 @@ def override_for(spec: "PlotSpec", key: dict[str, Any]) -> PanelOverride | None:
     return found[-1]
 
 
+@takes_compiled
 def overrides_by_key(
     spec: "PlotSpec", factors: list[str]
 ) -> dict[tuple[str, ...], PanelOverride]:
@@ -179,6 +182,7 @@ def overrides_by_key(
     return found
 
 
+@takes_compiled
 def unmatched(spec: "PlotSpec", keys: Iterable[dict[str, Any]]) -> list[PanelOverride]:
     """The non-empty overrides that match none of *keys* (the panels drawn):
     kept in the spec, inert. For the log line and the GUI's "not in this

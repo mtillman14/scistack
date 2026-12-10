@@ -206,14 +206,7 @@ def five_muscles() -> LongTable:
 
 def _grid_spec(width: float, height: float) -> PlotSpec:
     """Five panels in a 2x3 grid (one slot empty)."""
-    return PlotSpec(
-        measures=["Peak"],
-        roles={"muscle": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BAR,
-        facet=FacetOptions(n_cols=3),
-        style=StyleOptions(width=width, height=height),
-    )
+    return PlotSpec.of("Peak", PlotKind.BAR, roles={"muscle": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], facet=FacetOptions(n_cols=3), style=StyleOptions(width=width, height=height))
 
 
 @pytest.mark.parametrize("size", [(8.0, 6.0), (13.06, 8.89)], ids=["8x6", "13.06x8.89"])

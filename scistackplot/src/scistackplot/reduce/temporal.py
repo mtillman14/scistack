@@ -33,6 +33,7 @@ in it share a wall clock. UTC as the target has no such hour.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import datetime
 from dataclasses import dataclass, field
@@ -536,6 +537,7 @@ def temporal_measures(table) -> list[str]:
     return [m.name for m in table.measures if getattr(m, "temporal", False)]
 
 
+@takes_compiled
 def apply_temporal(spec, table):
     """The fourth derived table: a temporal y measure rewritten to axis ms in
     ``spec.time_zone``. Returns ``(table, TemporalAxis | None)``; the table
@@ -549,6 +551,7 @@ def apply_temporal(spec, table):
     return _convert(spec, table, spec.y_measure)
 
 
+@takes_compiled
 def apply_temporal_x(spec, table):
     """:func:`apply_temporal` for the X measure of an x-y plot: a datetime
     ``x_measure`` rewritten to axis ms in the same mode, with its own
@@ -591,6 +594,7 @@ def _convert(spec, table, measure):
     return replace(table, frame=frame), axis
 
 
+@takes_compiled
 def time_zone_summary(spec, table) -> dict:
     """What the Plot Studio's Time zone control needs: whether a datetime
     is in play (the plotted measure, or any factor), the current mode, and

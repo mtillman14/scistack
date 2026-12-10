@@ -43,7 +43,7 @@ export interface ProjectColorEdit {
 interface Props {
   colorable: Colorable[]
   colors: SpecColors | undefined
-  /** The plot's own single mark colour (`style.mark_color`), or null. */
+  /** The plot's own single mark colour (the lead layer's `colour`), or null. */
   markColor: string | null
   onColors: (next: SpecColors) => void
   onMarkColor: (value: string | null) => void

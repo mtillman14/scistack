@@ -35,6 +35,25 @@ export function openDataView(req: DataViewRequest = {}): void {
   window.dispatchEvent(new CustomEvent(OPEN_DATA_VIEW_EVENT, { detail: req }))
 }
 
+/**
+ * "Plot…" on a data view cell: Plot Studio at the level the variable is
+ * selected at, opened ON that location (dataView.ts `plotAtCell`). The data
+ * view is mounted by App, the plot funnel lives in PipelineDAG (`openPlot`),
+ * so it crosses as a window event, like a where= check.
+ */
+export interface PlotAtRequest {
+  variable: string
+  /** The location, outermost first; [] = the whole dataset. */
+  figureAt: [string, string][]
+}
+
+export const OPEN_PLOT_AT_EVENT = 'scistack:open-plot-at'
+
+export function openPlotAt(req: PlotAtRequest): void {
+  console.info('[DataView] plot at', req)
+  window.dispatchEvent(new CustomEvent(OPEN_PLOT_AT_EVENT, { detail: req }))
+}
+
 export interface TryRequest {
   nodeId: string
   functionName: string

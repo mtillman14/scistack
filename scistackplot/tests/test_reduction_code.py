@@ -63,18 +63,14 @@ def _run(lines: list[str], frame: pd.DataFrame) -> pd.DataFrame:
 
 @pytest.mark.parametrize("name", list(FILTERS))
 def test_emitted_value_filter_keeps_what_reduce_keeps(name):
-    spec = PlotSpec(measures=["StepLength"], filters=[FILTERS[name]])
+    spec = PlotSpec.of("StepLength", filters=[FILTERS[name]])
     expected = apply_filters(_frame(), spec)
     got = _run(emit_plan(filter_steps(spec)), _frame())
     assert list(got.index) == list(expected.index)
 
 
 def test_several_filters_and_a_location_mask_compose_like_reduce():
-    spec = PlotSpec(
-        measures=["StepLength"],
-        filters=[Filter("trial", minimum=2), Filter("speed", exclude=["fast"])],
-        location_filter=LocationFilter(include=[[["subject", "02"]], [["subject", "03"]]]),
-    )
+    spec = PlotSpec.of("StepLength", filters=[Filter("trial", minimum=2), Filter("speed", exclude=["fast"])], location_filter=LocationFilter(include=[[["subject", "02"]], [["subject", "03"]]]))
     expected = apply_filters(_frame(), spec)
     got = _run(emit_plan(filter_steps(spec)), _frame())
     assert list(got.index) == list(expected.index) == [1]
@@ -82,25 +78,22 @@ def test_several_filters_and_a_location_mask_compose_like_reduce():
 
 def test_the_step_mask_is_the_rule_apply_filters_uses():
     flt = Filter("trial", include=["1", "4"])
-    spec = PlotSpec(measures=["StepLength"], filters=[flt])
+    spec = PlotSpec.of("StepLength", filters=[flt])
     mask = ValueFilter.of(flt).mask(_frame())
     assert list(_frame()[mask].index) == list(apply_filters(_frame(), spec).index)
 
 
 def test_filter_steps_order_and_skip():
-    spec = PlotSpec(
-        measures=["StepLength"],
-        filters=[Filter("StepLength", minimum=0.6), Filter("trial", include=[1])],
-        location_filter=LocationFilter(include=[[["subject", "01"]]]),
-    )
+    spec = PlotSpec.of("StepLength", filters=[Filter("StepLength", minimum=0.6), Filter("trial", include=[1])], location_filter=LocationFilter(include=[[["subject", "01"]]]))
     plan = filter_steps(spec)
     assert [type(s) for s in plan.steps] == [LocationMask, ValueFilter, ValueFilter]
-    skipped = filter_steps(spec, frozenset({"StepLength"}))
+    # The filter on the plotted variable reads the stack's value column.
+    skipped = filter_steps(spec, frozenset({"y"}))
     assert [s.column for s in skipped.of_type(ValueFilter)] == ["trial"]
 
 
 def test_an_inert_location_filter_is_no_step():
-    spec = PlotSpec(measures=["StepLength"], location_filter=LocationFilter())
+    spec = PlotSpec.of("StepLength", location_filter=LocationFilter())
     assert filter_steps(spec) == ReductionPlan()
 
 
@@ -114,23 +107,13 @@ def test_level_texts_are_sorted_for_stable_code():
 
 
 def test_generated_function_prints_the_filter_step(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE}, filters=[Filter(column="session", include=["pre"])])
     source = generate_plot_function(spec, scalar_table)
     for line in emit_step(ValueFilter.of(spec.filters[0])):
         assert line in source
 
 
 def test_resolved_figure_records_its_filter_steps(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE}, filters=[Filter(column="session", include=["pre"])])
     figure = resolve(spec, scalar_table)[0]
     assert figure.reduction.of_type(ValueFilter) == [ValueFilter.of(spec.filters[0])]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from conftest import bar_spec
+from scistackplot.model.compiled import lead_variable
 from scistackstats import DV, Analysis, DescriptiveSpec, StatsSpec
 from scistackstats.restore import STATS_SETTINGS, restore_stats_spec, stats_settings, with_stats_settings
 from scistackstats.spec import FormatSpec
@@ -46,15 +47,16 @@ def test_bad_settings_become_notes_and_defaults():
 
 def test_a_broken_design_is_salvaged_by_the_plot_layer():
     raw = _spec().to_dict()
-    raw["design"]["kind"] = "hologram"
+    raw["design"]["layers"][0]["kind"] = "hologram"
     restored = restore_stats_spec(raw)
-    assert any(n.path.startswith("design.") for n in restored.notes)
-    assert restored.spec.design.y_measure == "Ratings"
+    assert any(n.path.startswith("design.layers") for n in restored.notes), "the dropped layer is named"
+    assert restored.spec.design.layers == [], "an unreadable layer is dropped, never guessed"
+    assert restored.spec.dvs == (DV("Ratings"),), "the table still analyses its DV"
 
 
 def test_not_a_table_opens_on_defaults():
     restored = restore_stats_spec("garbage", fallback_measure="Ratings")
-    assert restored.spec.design.y_measure == "Ratings"
+    assert lead_variable(restored.spec.design) == "Ratings"
     assert restored.notes
 
 

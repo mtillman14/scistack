@@ -152,13 +152,7 @@ def wide_x_table() -> LongTable:
 
 
 def _scatter(width: float, height: float, text: TextSizes | None = None) -> PlotSpec:
-    return PlotSpec(
-        measures=["Peak"],
-        x_measure="Work",
-        roles={"subject": Role.GROUP, "trial": Role.GROUP},
-        kind=PlotKind.SCATTER,
-        style=StyleOptions(width=width, height=height, text=text or TextSizes()),
-    )
+    return PlotSpec.of("Peak", PlotKind.SCATTER, x="Work", roles={"subject": Role.GROUP, "trial": Role.GROUP}, style=StyleOptions(width=width, height=height, text=text or TextSizes()))
 
 
 def test_layout_report_carries_the_new_rules(wide_x_table):

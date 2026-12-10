@@ -74,14 +74,7 @@ def _table(frame: pd.DataFrame | None = None) -> LongTable:
 def _spec(stat=CategoricalStat.COUNT, kind=PlotKind.BAR, **roles) -> PlotSpec:
     base = {LEVEL_FACTOR: Role.GROUP, "subject": Role.COLLAPSE, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}
     base.update(roles)
-    return PlotSpec(
-        measures=["Outcome"],
-        roles=base,
-        groups=[LEVEL_FACTOR] if base.get(LEVEL_FACTOR) is Role.GROUP else [],
-        color=LEVEL_FACTOR if base.get(LEVEL_FACTOR) is Role.GROUP else None,
-        kind=kind,
-        categorical=CategoricalOptions(stat=stat),
-    )
+    return PlotSpec.of("Outcome", kind, roles=base, groups=[LEVEL_FACTOR] if base.get(LEVEL_FACTOR) is Role.GROUP else [], color=LEVEL_FACTOR if base.get(LEVEL_FACTOR) is Role.GROUP else None, categorical=CategoricalOptions(stat=stat))
 
 
 def _bars(spec: PlotSpec, table: LongTable | None = None) -> dict[str, float]:
@@ -119,8 +112,8 @@ def test_the_kind_decides_the_mode():
 
 def test_a_text_measure_opens_on_a_count_bar_per_category():
     spec = default_spec(_table(), "Outcome")
-    assert spec.kind is PlotKind.BAR
-    assert spec.categorical.stat is CategoricalStat.COUNT
+    assert spec.layers[0].kind is PlotKind.BAR
+    assert spec.layers[0].categorical.stat is CategoricalStat.COUNT
     assert spec.roles[LEVEL_FACTOR] is Role.GROUP
     assert all(spec.roles[key] is Role.COLLAPSE for key in KEYS)
     assert _bars(spec) == {"fall": 5.0, "ok": 8.0}
@@ -150,7 +143,7 @@ def test_collapsing_the_categories_counts_every_record():
 
 
 def test_one_category_only():
-    spec = replace(_spec(), categorical=CategoricalOptions(level="fall"))
+    spec = _spec().with_settings(categorical=CategoricalOptions(level="fall"))
     [figure] = resolve(spec, _table())
     assert float(figure.panels[0].frame[Y].sum()) == 5.0
     assert "fall" in figure.labels.y
@@ -164,7 +157,7 @@ def test_a_missing_value_is_counted_as_its_own_category():
 
 
 def test_a_count_has_no_sample_to_show():
-    spec = replace(_spec(), show_sample=["subject"])
+    spec = _spec().with_settings(show_sample=["subject"])
     report = capabilities(spec, _table())
     assert report["sample_overlay"]["available"] is False
     assert "count" in report["sample_overlay"]["reason"].lower()
@@ -189,7 +182,7 @@ def test_proportions_sum_to_100_and_carry_an_error_band():
 
 
 def test_show_sample_draws_each_units_percent():
-    spec = replace(_spec(CategoricalStat.PROPORTION), show_sample=["subject"])
+    spec = _spec(CategoricalStat.PROPORTION).with_settings(show_sample=["subject"])
     [figure] = resolve(spec, _table())
     sample = figure.panels[0].sample
     falls = sorted(sample[sample[X] == "fall"][Y].tolist())
@@ -237,12 +230,7 @@ def test_a_strip_draws_every_record_at_its_categorys_position():
 
 
 def test_a_spaghetti_of_categories_refuses_a_collapsed_key():
-    spec = PlotSpec(
-        measures=["Outcome"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("Outcome", PlotKind.SPAGHETTI, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     with pytest.raises(RoleError, match="cannot be averaged"):
         resolve(spec, _table())
 
@@ -265,12 +253,7 @@ def test_each_field_is_one_hot_over_its_own_categories():
         field_factors=["ColName"],
         schema_levels=["subject"],
     )
-    spec = PlotSpec(
-        measures=["Gait (text)"],
-        roles={LEVEL_FACTOR: Role.GROUP, "ColName": Role.FACET, "subject": Role.COLLAPSE},
-        groups=[LEVEL_FACTOR],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("Gait (text)", PlotKind.BAR, roles={LEVEL_FACTOR: Role.GROUP, "ColName": Role.FACET, "subject": Role.COLLAPSE}, groups=[LEVEL_FACTOR])
     _spec_out, rewritten = apply_categorical(spec, table)
     pairs = set(zip(rewritten.frame["ColName"], rewritten.frame[LEVEL_FACTOR]))
     assert pairs == {("Outcome", "fall"), ("Outcome", "ok"), ("Side", "L"), ("Side", "R")}
@@ -322,11 +305,7 @@ def test_stack_bases_pile_in_colour_order():
 
 
 def test_a_100_percent_stacked_bar_reaches_100_per_tick():
-    spec = replace(
-        _spec(CategoricalStat.PROPORTION, session=Role.GROUP),
-        groups=[LEVEL_FACTOR, "session"],
-        bar=BarOptions(stack=True),
-    )
+    spec = _spec(CategoricalStat.PROPORTION, session=Role.GROUP).with_settings(groups=[LEVEL_FACTOR, "session"], bar=BarOptions(stack=True))
     [figure] = resolve(spec, _table())
     frame = figure.panels[0].frame
     tops = frame.groupby(X)[Y].sum()
@@ -340,9 +319,7 @@ def test_a_100_percent_stacked_bar_reaches_100_per_tick():
 
 
 def test_a_count_heatmap_is_categories_by_session():
-    spec = replace(
-        _spec(session=Role.GROUP), kind=PlotKind.HEATMAP, groups=[LEVEL_FACTOR, "session"], color=None
-    )
+    spec = _spec(session=Role.GROUP).with_settings(kind=PlotKind.HEATMAP, groups=[LEVEL_FACTOR, "session"], color=None)
     [figure] = resolve(spec, _table())
     frame = figure.panels[0].frame
     assert frame[GRID_COLUMNS].iloc[0] == ["1", "2"]
@@ -357,12 +334,7 @@ def test_a_numeric_heatmap_needs_two_grouping_layers():
     two = available_plots(Shape.SCALAR, {"subject": Role.GROUP, "session": Role.GROUP}, n_groups=2)
     one = available_plots(Shape.SCALAR, {"subject": Role.GROUP}, n_groups=1)
     assert PlotKind.HEATMAP in two and PlotKind.HEATMAP not in one
-    spec = PlotSpec(
-        measures=["Speed"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        kind=PlotKind.HEATMAP,
-    )
+    spec = PlotSpec.of("Speed", PlotKind.HEATMAP, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"])
     [figure] = resolve(spec, table)
     matrix = figure.panels[0].frame[Z].iloc[0]
     assert matrix.shape == (2, 2)

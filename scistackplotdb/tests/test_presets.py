@@ -19,7 +19,6 @@ from scistackplot import (
     PlotSpec,
     Role,
     StyleOptions,
-    VariantSet,
     capabilities,
 )
 from scistackplotdb import (
@@ -50,7 +49,8 @@ def _box(**changes) -> PlotSpec:
         style=StyleOptions(width=7.2, height=4.5, title="Step length", y_label="m"),
     )
     base.update(changes)
-    return PlotSpec(**base)
+    (variable,) = base.pop("measures")
+    return PlotSpec.of(variable, base.pop("kind"), **base)
 
 
 def _stored(db, preset_id: str, version: int) -> dict:
@@ -113,8 +113,8 @@ def test_resaving_a_name_appends_a_version(db):
     second = save_preset(db, "Session box", _box(kind=PlotKind.VIOLIN))
     assert second.preset_id == first.preset_id and second.version == 2
     assert [v.version for v in preset_history(db, first.preset_id)] == [2, 1]
-    assert load_preset(db, first.preset_id).template["kind"] == "violin"
-    assert load_preset(db, first.preset_id, version=1).template["kind"] == "box"
+    assert load_preset(db, first.preset_id).template["layers"][0]["kind"] == "violin"
+    assert load_preset(db, first.preset_id, version=1).template["layers"][0]["kind"] == "box"
 
 
 def test_overwrite_false_refuses_only_another_presets_name(db):
@@ -161,9 +161,9 @@ def test_bad_names_are_refused(bad):
 
 def test_presets_and_saved_plots_do_not_share_a_table(db):
     save_preset(db, "Fig", _box())
-    save_plot(db, "StepLength", "Fig", _box())
+    save_plot(db, "Fig", _box())
     assert len(list_presets(db)) == 1
-    assert len(list_saved_plots(db, "StepLength")) == 1
+    assert len(list_saved_plots(db)) == 1
 
 
 def test_a_damaged_row_still_lists_and_applies_on_defaults(db):
@@ -177,7 +177,7 @@ def test_a_damaged_row_still_lists_and_applies_on_defaults(db):
     (info,) = list_presets(db)
     assert info.made_on is None
     applied = apply_preset_to(db, "bad1", "StepLength")
-    assert applied.spec.measures == ["StepLength"]
+    assert applied.spec.plotted_variables() == ["StepLength"]
     assert _paths(applied.notes, NoteKind.INVALID_VALUE) == [""]
 
 
@@ -187,26 +187,17 @@ def test_a_damaged_row_still_lists_and_applies_on_defaults(db):
 
 
 def _loader(db):
-    source = ScidbSource(db)
-    # The GUI's loader (plot_service._table_for): groupings travel too.
-    return lambda spec: source.get_table(
-        spec.variant_variables(),
-        x_measure=spec.x_measure,
-        factor_variables=list(spec.factor_variables),
-    )
+    # The GUI's loader: the stacked table of every layer, groupings included.
+    return ScidbSource(db).layer_table
 
 
 def test_apply_to_another_variable_keeps_its_data_and_never_writes(seeded):
     db = seeded
     info = save_preset(db, "Session box", _box(show_sample=["trial"]), made_on_shape="scalar")
     before = _stored(db, info.preset_id, 1)
-    target = PlotSpec(
-        measures=["Signal"],
-        variant_sets=[VariantSet()],
-        style=StyleOptions(title="Signal title"),
-    )
+    target = PlotSpec.of("Signal", style=StyleOptions(title="Signal title"))
     applied = apply_preset_to(db, info.preset_id, target, table_for=_loader(db))
-    assert applied.spec.measures == ["Signal"]
+    assert applied.spec.plotted_variables() == ["Signal"]
     assert applied.spec.style.title == "Signal title"
     assert applied.spec.style.width == 7.2
     assert applied.spec.roles == _box().roles
@@ -220,28 +211,24 @@ def test_apply_to_a_coarser_variable_reports_what_it_lacks(seeded):
     applied = apply_preset_to(db, info.preset_id, "Mass", table_for=_loader(db))
     assert set(_paths(applied.notes, NoteKind.NOT_IN_DATA)) >= {"roles.session", "roles.trial"}
     table = _loader(db)(applied.spec)
-    assert str(applied.spec.kind) in capabilities(applied.spec, table)["available"]
+    assert str(applied.spec.layers[0].kind) in capabilities(applied.spec, table)["available"]
 
 
 def test_apply_with_a_table_and_a_variable_name_starts_from_a_fresh_panel(seeded):
     db = seeded
     info = save_preset(db, "Session box", _box())
-    table = ScidbSource(db).get_table(["StepLength"])
-    applied = apply_preset_to(db, info.preset_id, "StepLength", table=table)
+    source = ScidbSource(db)
+    applied = apply_preset_to(
+        db, info.preset_id, "StepLength", table=source.get_table(["StepLength"]), table_for=source.layer_table
+    )
     assert applied.notes == []
-    assert applied.spec.kind is PlotKind.BOX
-    assert len(applied.spec.variant_sets) == 1  # default_spec's opening pin
+    assert [layer.kind for layer in applied.spec.layers] == [PlotKind.BOX]
+    assert applied.spec.plotted_variables() == ["StepLength"]
 
 
 def test_an_own_column_grouping_the_target_lacks_is_dropped(with_gait):
     db = with_gait
-    gait = PlotSpec(
-        measures=["Gait"],
-        roles={"Side": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["Side"],
-        kind=PlotKind.BOX,
-        factor_variables=[FactorVariable("Gait", "Side")],
-    )
+    gait = PlotSpec.of("Gait", PlotKind.BOX, roles={"Side": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["Side"], factor_variables=[FactorVariable("Gait", "Side")])
     info = save_preset(db, "By side", gait)
     applied = apply_preset_to(db, info.preset_id, "StepLength", table_for=_loader(db))
     assert "factor_variables[0]" in _paths(applied.notes, NoteKind.NOT_IN_DATA)

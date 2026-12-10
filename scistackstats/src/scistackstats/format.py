@@ -26,7 +26,8 @@ from typing import Any, Iterable
 
 from scistackplot import LongTable
 from scistackplot.text.aliases import DisplayText, display_text
-from scistackplot.reduce.variants import set_name
+from scistackplot.model.compiled import slot_for
+from scistackplot.reduce.variants import short_label
 
 from .catalog import TESTS
 from .describe import CELL_LAYOUTS, STATISTICS, DescriptivesTable, DVBlock
@@ -231,11 +232,12 @@ def _variants_sentence(stats_spec: StatsSpec) -> str:
     if stats_spec.variant_mode == "sweep":
         return ("Variants: swept; every variant of every variant axis is analysed separately "
                 "(see the specification curve).")
-    sets = stats_spec.design.variant_sets
-    if not sets:
-        return "Variants: no selection (every variant in the data)."
-    names = [set_name(v, i, primary=stats_spec.design.y_measure) for i, v in enumerate(sets)]
-    return f"Variants: {', '.join(names)}."
+    # Each DV at the variant the figure draws it with (tables.dv_table).
+    names = []
+    for dv in stats_spec.targets:
+        pinned = short_label(slot_for(stats_spec.design, dv.variable).variant)
+        names.append(f"{dv.variable} at {pinned}" if pinned else f"{dv.variable} at its latest code version")
+    return f"Variants: {', '.join(dict.fromkeys(names))}."
 
 
 def _join_words(words: list[str]) -> str:

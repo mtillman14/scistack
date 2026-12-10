@@ -12,6 +12,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from scistackplot import Y_MEASURE, compile_spec, layer_table
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, capabilities, resolve
 from scistackplot.reduce.resolve import apply_filters
 from scistackplot.model.spec import Filter
@@ -25,7 +26,7 @@ def _rows(figure) -> int:
 
 
 def test_include_keeps_only_named_levels(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], filters=[Filter("subject", include=["01"])])
+    spec = PlotSpec.of("StepLength", filters=[Filter("subject", include=["01"])])
 
     kept = apply_filters(scalar_table.frame, spec)
 
@@ -34,7 +35,7 @@ def test_include_keeps_only_named_levels(scalar_table):
 
 
 def test_exclude_drops_named_levels(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], filters=[Filter("session", exclude=["pre"])])
+    spec = PlotSpec.of("StepLength", filters=[Filter("session", exclude=["pre"])])
 
     kept = apply_filters(scalar_table.frame, spec)
 
@@ -44,22 +45,19 @@ def test_exclude_drops_named_levels(scalar_table):
 def test_range_bounds_a_measure(scalar_table):
     frame = scalar_table.frame
     median = float(frame["StepLength"].median())
-    spec = PlotSpec(measures=["StepLength"], filters=[Filter("StepLength", minimum=median)])
+    spec = PlotSpec.of("StepLength", filters=[Filter("StepLength", minimum=median)])
 
-    kept = apply_filters(frame, spec)
+    kept = apply_filters(layer_table(scalar_table, spec).frame, compile_spec(spec))
 
-    assert kept["StepLength"].min() >= median
+    assert kept[Y_MEASURE].min() >= median
     assert len(kept) < len(frame)
 
 
 def test_filters_combine(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        filters=[
+    spec = PlotSpec.of("StepLength", filters=[
             Filter("subject", include=["01", "02"]),
             Filter("session", include=["post"]),
-        ],
-    )
+        ])
 
     kept = apply_filters(scalar_table.frame, spec)
 
@@ -80,7 +78,7 @@ def test_levels_match_as_text(scalar_frame):
         measures=["StepLength"],
         schema_levels=["subject", "session", "trial"],
     )
-    spec = PlotSpec(measures=["StepLength"], filters=[Filter("trial", include=["1"])])
+    spec = PlotSpec.of("StepLength", filters=[Filter("trial", include=["1"])])
 
     assert len(apply_filters(table.frame, spec)) == 6  # 3 subjects x 2 sessions
 
@@ -90,19 +88,14 @@ def test_levels_match_as_text(scalar_frame):
 
 def test_a_filter_on_an_unknown_column_is_ignored(scalar_table):
     """A spec outlives the table it was written against."""
-    spec = PlotSpec(measures=["StepLength"], filters=[Filter("gone", include=["x"])])
+    spec = PlotSpec.of("StepLength", filters=[Filter("gone", include=["x"])])
 
     assert len(apply_filters(scalar_table.frame, spec)) == len(scalar_table.frame)
 
 
 def test_a_filter_that_keeps_nothing_yields_an_empty_figure(scalar_table):
     """Deselecting everything is a legitimate state to be in while clicking."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter("subject", include=[])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, filters=[Filter("subject", include=[])])
 
     figures = resolve(spec, scalar_table)
 
@@ -114,11 +107,7 @@ def test_a_filter_that_keeps_nothing_yields_an_empty_figure(scalar_table):
 
 
 def test_capabilities_report_which_levels_survive(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP},
-        filters=[Filter("subject", include=["01", "03"])],
-    )
+    spec = PlotSpec.of("StepLength", roles={"session": Role.GROUP}, filters=[Filter("subject", include=["01", "03"])])
 
     factors = {f["name"]: f for f in capabilities(spec, scalar_table)["factors"]}
 
@@ -130,12 +119,7 @@ def test_capabilities_report_which_levels_survive(scalar_table):
 
 def test_the_readout_matches_the_figure(scalar_table):
     """The panel's count and the rendered figure come from one function."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter("subject", include=["02"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, filters=[Filter("subject", include=["02"])])
 
     reported = {
         f["name"]: f["selected"] for f in capabilities(spec, scalar_table)["factors"]
@@ -148,7 +132,7 @@ def test_the_readout_matches_the_figure(scalar_table):
 
 
 def test_with_no_filters_everything_reads_as_selected(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], roles={"session": Role.GROUP})
+    spec = PlotSpec.of("StepLength", roles={"session": Role.GROUP})
 
     for factor in capabilities(spec, scalar_table)["factors"]:
         assert factor["selected"] == factor["levels"]
@@ -188,12 +172,7 @@ def test_a_filter_that_keeps_nothing_under_a_fanout_still_yields_one_empty_figur
     non-iterating case, so the panel can say "nothing selected" itself."""
     from scistackplot import resolve_one
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.ITERATE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter("trial", include=[])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.ITERATE, "trial": Role.COLLAPSE}, filters=[Filter("trial", include=[])])
 
     figures = resolve(spec, scalar_table)
     assert len(figures) == 1

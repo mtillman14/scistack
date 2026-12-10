@@ -21,6 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import PathCollection  # noqa: E402
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     LongTable,
     PlotKind,
@@ -86,7 +87,7 @@ def _lines_are_subjects(show=("trial",), **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _lines_are_collapsed_subjects(show=("trial",), **kwargs) -> PlotSpec:
@@ -106,7 +107,7 @@ def _lines_are_collapsed_subjects(show=("trial",), **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _one(spec, table):

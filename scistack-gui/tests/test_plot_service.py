@@ -42,9 +42,24 @@ def _pooled_spec(db, variable: str = "RawSignal") -> dict:
     (`TestTheOpeningDefault`)."""
     spec = plot_service.describe(db, variable)["spec"]
     spec = _with_roles(spec, color="subject", subject="group", session="collapse")
-    spec["kind"] = "band"
+    _lead(spec)["kind"] = "band"
     spec["y_axis"] = {**(spec.get("y_axis") or {}), "scope": []}
     return spec
+
+
+def _lead(spec: dict) -> dict:
+    """The spec's lead (first) layer, edited in place: where a plot's kind and
+    its per-layer settings live (layers, 2026-12-09)."""
+    return spec["layers"][0]
+
+
+def _with_lead(spec: dict, **fields) -> dict:
+    """A copy of ``spec`` with the lead layer's ``fields`` replaced."""
+    return {**spec, "layers": [{**spec["layers"][0], **fields}, *spec["layers"][1:]]}
+
+
+def _layer(name: str, variable: str, kind: str = "line", **fields) -> dict:
+    return {"name": name, "kind": kind, "slots": {"value": {"variable": variable}}, **fields}
 
 
 def _with_roles(spec: dict, color: str | None = "keep", **roles: str) -> dict:
@@ -73,9 +88,11 @@ class TestTheOpeningDefault:
     """What the panel shows first, and why it is cheap: one record."""
 
     def test_every_schema_key_separates_figures(self, populated_db):
+        """A 1-D variable opens on its deepest key as the PLOT LEVEL (Stage 5):
+        no roles are stored, the level iterates every key."""
         spec = plot_service.describe(populated_db, "RawSignal")["spec"]
-        assert spec["roles"]["subject"] == "iterate"
-        assert spec["roles"]["session"] == "iterate"
+        assert spec["figure_level"] == "session"
+        assert spec.get("roles", {}) == {}
 
     def test_the_first_figure_is_one_record(self, populated_db):
         spec = plot_service.describe(populated_db, "RawSignal")["spec"]
@@ -112,11 +129,11 @@ def test_describe_opens_a_variable_with_a_usable_default_spec(populated_db):
     result = plot_service.describe(populated_db, "RawSignal")
 
     assert result["eligible"] is True
-    assert result["spec"]["measures"] == ["RawSignal"]
+    assert [lay["slots"]["value"]["variable"] for lay in result["spec"]["layers"]] == ["RawSignal"]
     # 1-D data opens on one record, so there are no replicates to summarise
     # yet and the kind is a plain line (see TestTheOpeningDefault).
     assert result["capabilities"]["shape"] == "1d"
-    assert result["spec"]["kind"] in result["capabilities"]["available"]
+    assert _lead(result["spec"])["kind"] in result["capabilities"]["available"]
 
 
 def test_describe_opens_a_text_variable_on_a_count_bar(populated_db):
@@ -133,8 +150,8 @@ def test_describe_opens_a_text_variable_on_a_count_bar(populated_db):
     result = plot_service.describe(populated_db, "Mood")
 
     assert result["eligible"] is True
-    assert result["spec"]["kind"] == "bar"
-    assert result["spec"]["categorical"]["stat"] == "count"
+    assert _lead(result["spec"])["kind"] == "bar"
+    assert _lead(result["spec"])["categorical"]["stat"] == "count"
     tiles = {k.get("id"): k for k in result["capabilities"]["kinds"] if k.get("id")}
     assert tiles["bar:count"]["selected"] is True
     assert "bar:proportion" in tiles
@@ -314,7 +331,7 @@ def test_variant_graph_carries_the_default_selection_for_a_new_row(populated_db)
     silently add all of them to the figure — the thing the opening pin exists
     to prevent, reintroduced one button later.
 
-    It comes from ``scistackplot.default_selection``, the same rule the panel
+    It comes from ``variants.slot_selection`` of an unset slot, the same rule the panel
     opens on, so a row added later and the row that was already there cannot
     disagree about what "one variant" means.
 
@@ -325,22 +342,22 @@ def test_variant_graph_carries_the_default_selection_for_a_new_row(populated_db)
     stop doing so, the cheap path would silently open figures on a different
     variant than the expensive one.
     """
-    from scistackplot import default_selection
+    from scistackplot import Slot
+    from scistackplot.reduce.variants import slot_selection
 
     graph = plot_service.variant_graph(populated_db, "FilteredSignal")
     source = plot_service.get_source(populated_db)
 
     assert "default_selection" in graph
-    assert graph["default_selection"] == default_selection(
-        source.get_table(["FilteredSignal"])
+    assert graph["default_selection"] == slot_selection(
+        source.get_table(["FilteredSignal"]), Slot("FilteredSignal")
     )
 
 
 def test_variant_graph_does_not_load_the_variable(populated_db):
     """Opening a picker must not read the data it is picking over.
 
-    `default_selection` reads `default_pin`, `latest_column` and the variant
-    factors' levels and never touches a measure column, which is exactly what
+    `slot_selection` reads the variant factors' levels and never touches a measure column, which is exactly what
     `variant_table` answers from a query selecting no data columns. Through
     `get_table` it meant loading the whole variable — 174 M samples on the case
     that produced `.claude/plot-at-scale-plan.md` §7, where the schema-location
@@ -366,13 +383,10 @@ def test_two_series_over_two_variables_resolve_together(populated_db):
     """Raw vs Filtered: the whole point of todo #1, end to end through the
     service the panel actually calls."""
     spec = _pooled_spec(populated_db)
-    spec["variant_sets"] = [
-        {"name": "Raw", "selection": {}, "variable": "RawSignal"},
-        {"name": "Filtered", "selection": {}, "variable": "FilteredSignal"},
-    ]
-    # The comparison is what this figure is about, so the variant takes the
+    spec["layers"] = [_layer("Raw", "RawSignal", "band"), _layer("Filtered", "FilteredSignal", "band")]
+    # The comparison is what this figure is about, so the layer takes the
     # colour and the subjects become the sample.
-    spec = _with_roles(spec, color="Variant", subject="collapse", Variant="group")
+    spec = _with_roles(spec, color="Layer", subject="collapse", Layer="group")
 
     result = plot_service.resolve_figures(populated_db, spec)
 
@@ -381,13 +395,13 @@ def test_two_series_over_two_variables_resolve_together(populated_db):
     assert {"Raw", "Filtered"} <= names
 
     reported = plot_service.capabilities_for(populated_db, spec)
-    assert [s["variable"] for s in reported["variants"]["sets"]] == [
+    assert [lay["slots"]["value"]["variable"] for lay in reported["layers"]] == [
         "RawSignal",
         "FilteredSignal",
     ]
-    # Both rows contributed; a row matching nothing is the failure that looks
-    # like success.
-    assert all(s["row_count"] > 0 for s in reported["variants"]["sets"])
+    # Both layers contributed; a layer matching nothing is the failure that
+    # looks like success.
+    assert all(lay["rows"] > 0 for lay in reported["layers"])
 
 
 def test_resolve_describes_the_whole_fanout_it_did_not_send(populated_db):
@@ -442,7 +456,7 @@ def test_iterating_a_nested_key_does_not_drag_its_ancestors_along(populated_db):
     and nothing is promoted."""
     spec = _pooled_spec(populated_db)
     spec = _with_roles(spec, session="iterate", subject="group")
-    spec["kind"] = "line"  # a band needs a sample; nothing is collapsed here
+    _lead(spec)["kind"] = "line"  # a band needs a sample; nothing is collapsed here
     result = plot_service.resolve_figures(populated_db, spec)
 
     assert result["ok"] is True, result["error"]
@@ -460,7 +474,7 @@ def test_an_ancestor_on_a_channel_is_not_promoted(populated_db):
     spec = _pooled_spec(populated_db)
     assert spec["color"] == "subject"
     spec = _with_roles(spec, session="iterate")
-    spec["kind"] = "line"  # a band needs a sample; with session iterated there is none
+    _lead(spec)["kind"] = "line"  # a band needs a sample; with session iterated there is none
     result = plot_service.resolve_figures(populated_db, spec)
 
     assert result["ok"] is True, result["error"]
@@ -472,7 +486,7 @@ def test_the_fanout_rolls_over_at_a_subject_boundary(populated_db):
     """Subject-major order: after subject 1's last session comes subject 2's first."""
     spec = _pooled_spec(populated_db)
     spec = _with_roles(spec, session="iterate", subject="iterate")
-    spec["kind"] = "line"
+    _lead(spec)["kind"] = "line"
     labels = plot_service.resolve_figures(populated_db, spec)["figure_labels"]
 
     assert [label.split(",")[0] for label in labels] == [
@@ -496,7 +510,7 @@ def test_a_failed_resolve_still_answers_the_navigator(populated_db):
 
 def test_max_points_downsamples_for_transport(populated_db):
     spec = _pooled_spec(populated_db)
-    spec["kind"] = "line"
+    _lead(spec)["kind"] = "line"
     result = plot_service.resolve_figures(populated_db, spec, max_points=5)
 
     assert result["figures"][0]["downsampled_from"] is not None
@@ -692,7 +706,7 @@ def test_the_manifest_says_what_each_number_holds(populated_db, tmp_path):
     # The label the filename no longer carries has to be somewhere.
     assert all(e["figure"] for e in entries), entries
     assert len({e["figure"] for e in entries}) == 2
-    assert all(e["settings"]["kind"] == "band" for e in entries)
+    assert all(e["settings"]["layers"][0]["kind"] == "band" for e in entries)
 
 
 def test_re_saving_the_same_figure_reuses_its_number(populated_db, tmp_path):
@@ -715,7 +729,7 @@ def test_changed_settings_take_a_new_number(populated_db, tmp_path):
     spec = _with_roles(spec, subject="iterate")
     plot_service.save_figure(populated_db, spec, str(tmp_path / "emg.png"))
 
-    restyled = {**spec, "kind": "line"}
+    restyled = _with_lead(spec, kind="line")
     plot_service.save_figure(populated_db, restyled, str(tmp_path / "emg.png"))
 
     assert {p.name for p in tmp_path.glob("emg_*.png")} == {
@@ -724,7 +738,7 @@ def test_changed_settings_take_a_new_number(populated_db, tmp_path):
         "emg_subject=2.png",
         "emg_subject=2_v2.png",
     }
-    kinds = {e["settings"]["kind"] for e in _manifest(tmp_path)["entries"]}
+    kinds = {e["settings"]["layers"][0]["kind"] for e in _manifest(tmp_path)["entries"]}
     assert kinds == {"band", "line"}
 
 
@@ -738,7 +752,7 @@ def test_a_lost_manifest_never_overwrites_the_files_beside_it(
     plot_service.save_figure(populated_db, spec, str(tmp_path / "emg.png"))
     (tmp_path / "emg.figures.json").unlink()
 
-    restyled = {**spec, "kind": "line"}
+    restyled = _with_lead(spec, kind="line")
     plot_service.save_figure(populated_db, restyled, str(tmp_path / "emg.png"))
 
     names = {p.name for p in tmp_path.glob("emg_*.png")}
@@ -2113,11 +2127,12 @@ def test_location_tree_reports_every_location(populated_db):
 def test_location_tree_defaults_to_the_variant_a_panel_opens_on(populated_db):
     """No spec is open on the canvas path, so the default must be the SAME rule
     the panel opens on — or the two entry points show different variants."""
-    from scistackplot import default_selection
+    from scistackplot import Slot
+    from scistackplot.reduce.variants import slot_selection
 
     tree = plot_service.location_tree(populated_db, "FilteredSignal")
     source = plot_service.get_source(populated_db)
-    expected = default_selection(source.get_table(["FilteredSignal"]))
+    expected = slot_selection(source.get_table(["FilteredSignal"]), Slot("FilteredSignal"))
 
     assert tree["selection"] == expected
 
@@ -2414,7 +2429,7 @@ def test_capabilities_offer_the_scalar_kinds_for_a_1d_variable(populated_db):
 
 def test_selecting_a_scalar_kind_reports_a_scalar_figure(populated_db):
     spec = _pooled_spec(populated_db)
-    spec["kind"] = "violin"
+    _lead(spec)["kind"] = "violin"
 
     report = plot_service.capabilities_for(populated_db, spec)
 
@@ -2427,8 +2442,8 @@ def test_selecting_a_scalar_kind_reports_a_scalar_figure(populated_db):
 
 def test_a_collapsed_1d_variable_resolves_to_one_point_per_record(populated_db):
     spec = _pooled_spec(populated_db)
-    spec["kind"] = "violin"
-    spec["cell_statistic"] = "median"
+    _lead(spec)["kind"] = "violin"
+    _lead(spec)["cell_statistic"] = "median"
 
     result = plot_service.resolve_figures(populated_db, spec)
 
@@ -2442,14 +2457,15 @@ def test_a_collapsed_1d_variable_resolves_to_one_point_per_record(populated_db):
 
 
 def test_the_kind_list_carries_the_roles_a_scalar_kind_would_open_with(populated_db):
-    """The opening spec iterates every schema key, which leaves no sample.
-    The panel applies these synchronously when the user picks a violin, so the
-    first click draws a distribution instead of doing nothing visible.
+    """The opening spec is one figure per session, which leaves no sample.
+    The panel applies the suggestion synchronously when the user picks a
+    violin, so the first click draws a distribution instead of doing nothing
+    visible.
 
-    This fixture has exactly TWO factors: the scalar default groups `session`
-    (the deepest key) and iterates `subject` — one point per figure, nothing
-    to distribute — so a distribution kind also collapses the key just
-    outside the grouped one.
+    Under a plot level the suggestion moves the LEVEL (Stage 5,
+    `roles._level_for_kind`). This fixture has exactly TWO keys, so a violin
+    needs both inside one figure: the whole dataset, subjects on x and each
+    subject's sessions the sample.
     """
     spec = plot_service.describe(populated_db, "RawSignal")["spec"]
 
@@ -2458,11 +2474,13 @@ def test_the_kind_list_carries_the_roles_a_scalar_kind_would_open_with(populated
 
     assert kinds["violin"]["collapses"] is True
     assignment = kinds["violin"]["assignment"]
-    assert assignment, "a shape change, so a suggestion"
-    assert assignment["roles"]["session"] == "group"
-    assert assignment["roles"]["subject"] == "collapse"
-    assert assignment["groups"] == ["session"]
+    assert assignment == {"roles": {}, "groups": [], "color": None, "figure_level": "*"}
     assert kinds["band"]["assignment"] is None, "no shape change, no suggestion"
+
+    moved = {**spec, "figure_level": "*", "layers": [{**spec["layers"][0], "kind": "violin"}]}
+    result = plot_service.resolve_figures(populated_db, moved)
+    assert result["ok"] is True, result["error"]
+    assert result["figure_count"] == 1
 
 
 def test_a_violin_is_clickable_from_the_opening_state(populated_db):
@@ -2481,7 +2499,7 @@ def test_a_violin_is_clickable_from_the_opening_state(populated_db):
 def test_the_export_of_a_collapsed_1d_variable_runs(populated_db):
     pytest.importorskip("seaborn")
     spec = _pooled_spec(populated_db)
-    spec["kind"] = "violin"
+    _lead(spec)["kind"] = "violin"
 
     result = plot_service.export_code(populated_db, spec)
 
@@ -2700,7 +2718,7 @@ def _scalar_box_spec(db) -> dict:
     collapse, so the drawn measure is scalar and its data can be saved.
     subject grouped (coloured), session collapsed — the sample."""
     spec = _pooled_spec(db)
-    spec["kind"] = "box"
+    _lead(spec)["kind"] = "box"
     return spec
 
 
@@ -2821,41 +2839,6 @@ def test_fields_as_columns_reaches_plot_data(populated_db, tmp_path, monkeypatch
         populated_db, spec, str(tmp_path / "b.csv"), fields_as_columns=False
     )
     assert seen == [True, False], "default on, as the panel's checkbox"
-
-
-class TestVariantPinsAreStatements:
-    """A plot's named pins are `variant_selection` statements about the
-    plotted variable (Stage 7 of `.claude/plan-intent-and-fact.md`): they
-    outlive the panel, and the opening spec carries them back."""
-
-    def test_stored_pins_replace_the_default_on_open(self, populated_db):
-        default = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-        pins = [
-            {"name": "twenty", "selection": {"bandpass_filter.low_hz": "20"}, "variable": None},
-        ]
-        plot_service.save_variant_sets(populated_db, "FilteredSignal", pins)
-
-        reopened = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-        assert [s["name"] for s in reopened["variant_sets"]] == ["twenty"]
-        assert reopened["variant_sets"][0]["selection"] == {"bandpass_filter.low_hz": "20"}
-        assert reopened["variant_sets"] != default["variant_sets"] or len(pins) == len(
-            default["variant_sets"]
-        )
-
-    def test_pins_are_per_variable(self, populated_db):
-        plot_service.save_variant_sets(
-            populated_db, "FilteredSignal", [{"name": "only-here", "selection": {}}]
-        )
-        other = plot_service.describe(populated_db, "RawSignal")["spec"]
-        assert all(s.get("name") != "only-here" for s in other["variant_sets"])
-
-    def test_saving_an_empty_list_clears_the_pins(self, populated_db):
-        plot_service.save_variant_sets(
-            populated_db, "FilteredSignal", [{"name": "gone", "selection": {}}]
-        )
-        plot_service.save_variant_sets(populated_db, "FilteredSignal", [])
-        reopened = plot_service.describe(populated_db, "FilteredSignal")["spec"]
-        assert all(s.get("name") != "gone" for s in reopened["variant_sets"])
 
 
 # --- the preview decides at a size (label-legibility plan, stage 4) ----------
@@ -3033,7 +3016,7 @@ def test_describe_can_open_the_studio_empty(populated_db, caplog):
     with caplog.at_level(logging.INFO):
         result = plot_service.describe(populated_db, empty=True)
     assert result["variable"] is None
-    assert result["spec"]["measures"] == []
+    assert result["spec"].get("layers", []) == []
     assert result["capabilities"]["empty"] is True
     assert result["capabilities"]["marks"] == [] and result["capabilities"]["references"] == []
     assert {m["name"] for m in result["catalog"]["measures"]} >= {"RawSignal"}
@@ -3046,9 +3029,9 @@ def test_an_empty_spec_resolves_to_no_figures_and_takes_no_load(populated_db, mo
         raise AssertionError("an empty spec must not load a table")
 
     monkeypatch.setattr(plot_service, "_table_for", refuse)
-    result = plot_service.resolve_figures(populated_db, {"measures": []})
+    result = plot_service.resolve_figures(populated_db, {})
     assert result["ok"] is True and result["empty"] is True and result["figures"] == []
-    report = plot_service.capabilities_for(populated_db, {"measures": []})
+    report = plot_service.capabilities_for(populated_db, {})
     assert report["empty"] is True and report["available"] == []
 
 
@@ -3058,7 +3041,7 @@ def test_one_figure_per_subject_through_the_service(populated_db):
     spec["roles"] = {}
     spec["figure_level"] = "subject"
     spec["color"] = None
-    spec["kind"] = "line"
+    _lead(spec)["kind"] = "line"
 
     result = plot_service.resolve_figures(populated_db, spec)
     assert result["ok"] is True, result["error"]
@@ -3074,12 +3057,166 @@ def test_one_figure_per_subject_through_the_service(populated_db):
 
 def test_two_variables_as_layers_share_a_panel_on_request(populated_db):
     spec = plot_service.describe(populated_db, "RawSignal")["spec"]
-    spec.update(roles={}, color=None, kind="line", figure_level="subject")
-    spec["variant_sets"] = [
-        {"name": "Raw", "selection": {}, "variable": "RawSignal"},
-        {"name": "Filtered", "selection": {}, "variable": "FilteredSignal", "panel": "Raw"},
-    ]
+    spec.update(roles={}, color=None, figure_level="subject")
+    spec["layers"] = [_layer("Raw", "RawSignal"), _layer("Filtered", "FilteredSignal", panel="Raw")]
     report = plot_service.capabilities_for(populated_db, spec)
     assert report["panels"] == {"labels": {"Raw": "Raw", "Filtered": "Raw"}, "conflicts": {}}
     result = plot_service.resolve_figures(populated_db, spec)
     assert result["ok"] is True, result["error"]
+
+
+# ---------------------------------------------------------------------------
+# Opening ON a location (Data view "Plot…", .claude/plan-data-view-plot-at-level.md)
+# ---------------------------------------------------------------------------
+
+
+def _per_subject(db) -> dict:
+    """The opening spec as the panel seeds it: a plot level, roles cleared
+    (`layers.ts setFigureLevel`)."""
+    spec = plot_service.describe(db, "RawSignal")["spec"]
+    return {**spec, "figure_level": "subject", "roles": {}, "groups": [], "color": None}
+
+
+def test_figure_at_opens_on_that_location(populated_db):
+    spec = _per_subject(populated_db)
+    second = plot_service.resolve_figures(populated_db, spec, figure_index=1)
+    assert second["figure_count"] == 2
+    key = second["figures"][0]["key"]
+    at = {name: str(value) for name, value in key.items()}
+
+    opened = plot_service.resolve_figures(populated_db, spec, figure_index=0, figure_at=at)
+    assert opened["ok"], opened
+    assert opened["figure_index"] == 1
+    assert opened["figures"][0]["key"] == key
+
+
+def test_figure_at_that_matches_nothing_keeps_the_index(populated_db):
+    spec = _per_subject(populated_db)
+    opened = plot_service.resolve_figures(
+        populated_db, spec, figure_index=0, figure_at={"subject": "no-such-subject"}
+    )
+    assert opened["ok"], opened
+    assert opened["figure_index"] == 0
+
+
+def test_a_resize_after_opening_on_a_location_re_renders(populated_db, monkeypatch):
+    """The panel adopts the seeked index and sends IT with the resize, so the
+    kept resolve must be filed under the index drawn, not the one asked."""
+    spec = _per_subject(populated_db)
+    key = plot_service.resolve_figures(populated_db, spec, figure_index=1)["figures"][0]["key"]
+    plot_service.invalidate(populated_db)
+    calls = _count_resolves(monkeypatch)
+    at = {name: str(value) for name, value in key.items()}
+    plot_service.resolve_figures(
+        populated_db, spec, figure_index=0, figure_at=at, preview={"mode": "export"}
+    )
+    again = plot_service.resolve_figures(
+        populated_db,
+        spec,
+        figure_index=1,
+        preview={"mode": "pane", "width_px": 600, "height_px": 400},
+        reuse_resolved=True,
+    )
+    assert again["ok"], again
+    assert len(calls) == 1, "the resize after a seek resolved again"
+
+
+# --- slot_candidates: the rail's slot pickers (layers plan, S4) -------------
+
+
+def _layers_spec(*layers) -> dict:
+    """A spec of ``(name, kind, {slot: variable})`` layers, as the panel sends."""
+    return {
+        "layers": [
+            {"name": name, "kind": kind, "slots": {s: {"variable": v} for s, v in slots.items()}}
+            for name, kind, slots in layers
+        ]
+    }
+
+
+def test_a_new_plots_first_layer_may_take_any_plottable_variable(populated_db):
+    offered = plot_service.slot_candidates(populated_db, None, None, "value")["offered"]
+    catalog = plot_service.describe(populated_db, "RawSignal")["catalog"]
+    assert set(offered) == {m["name"] for m in catalog["measures"] if m["plottable"]}
+
+
+def test_a_second_layer_is_offered_what_stacks_with_the_lead(populated_db):
+    """The same answer the stacking picker has always given
+    (``describe``'s ``stackable_with``), plus the lead's own variable at
+    another variant."""
+    spec = _layers_spec(("RawSignal", "line", {"value": "RawSignal"}),
+                        ("Second", "line", {"value": "RawSignal"}))
+    result = plot_service.slot_candidates(populated_db, spec, "Second", "value")
+    stackable = plot_service.describe(populated_db, "RawSignal")["stackable_with"]
+    assert set(result["offered"]) == {"RawSignal", *stackable}
+    assert all(reason for reason in result["rejected"].values()), "every refusal says why"
+
+
+def test_an_x_slot_is_offered_what_joins_with_its_layers_y(populated_db):
+    spec = _layers_spec(("RawSignal", "line", {"value": "RawSignal"}))
+    result = plot_service.slot_candidates(populated_db, spec, "RawSignal", "x")
+    assert result["offered"] == plot_service.describe(populated_db, "RawSignal")["joinable_with"]
+
+
+def test_slot_candidates_are_logged_with_the_rule_used(populated_db, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        plot_service.slot_candidates(populated_db, None, None, "value")
+    assert any("[layers] slot candidates for (new layer).value" in r.message for r in caplog.records)
+
+
+# --- a duplicate layer's default name ----------------------------------------
+
+
+def test_another_layer_of_a_variable_is_labelled_by_what_differs(populated_db):
+    """`plot_layer_label` → `variants.distinguishing_label`: the panel names a
+    second FilteredSignal layer at low_hz=50 "FilteredSignal · low_hz=50",
+    not "FilteredSignal (2)" (user, 2026-12-09)."""
+    from scidb import for_each
+
+    from conftest import FilteredSignal, RawSignal, bandpass_filter
+
+    for_each(
+        bandpass_filter,
+        inputs={"signal": RawSignal, "low_hz": 50},
+        outputs=[FilteredSignal],
+        subject=[1, 2],
+        session=["pre", "post"],
+    )
+    spec = {"layers": [_layer("FilteredSignal", "FilteredSignal")]}
+    axis = next(
+        a["column"] for a in plot_service.variant_graph(populated_db, "FilteredSignal")["axes"]
+        if a["kind"] == "param"
+    )
+
+    other = plot_service.layer_label(populated_db, spec, "FilteredSignal", {axis: "50"})
+    same = plot_service.layer_label(populated_db, spec, "FilteredSignal", {})
+    first = plot_service.layer_label(populated_db, {"layers": []}, "FilteredSignal", {axis: "50"})
+
+    assert other == {"label": "low_hz=50"}
+    assert same == {"label": ""}, "the default variant again: no words, the name gets (2)"
+    assert first == {"label": ""}, "no layer draws it yet"
+
+
+def test_the_variant_graph_lists_the_combinations_that_have_records(populated_db):
+    """The ⋔ picker greys a level with no records under the slot's other
+    choices (user, 2026-12-09); it reads them from here."""
+    from scidb import for_each
+
+    from conftest import FilteredSignal, RawSignal, bandpass_filter
+
+    one = plot_service.variant_graph(populated_db, "FilteredSignal")
+    assert one["combinations"] == [], "one variant: no axes, nothing to grey"
+
+    for_each(
+        bandpass_filter,
+        inputs={"signal": RawSignal, "low_hz": 50},
+        outputs=[FilteredSignal],
+        subject=[1],
+        session=["pre"],
+    )
+    graph = plot_service.variant_graph(populated_db, "FilteredSignal")
+    axis = next(a["column"] for a in graph["axes"] if a["kind"] == "param")
+    assert sorted(c[axis] for c in graph["combinations"]) == ["20", "50"]
+    assert graph["default_selection"] in graph["combinations"]

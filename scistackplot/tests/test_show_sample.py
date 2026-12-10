@@ -15,6 +15,7 @@ from dataclasses import replace
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     OVERLAY_KINDS,
     LongTable,
@@ -67,7 +68,7 @@ def _spec(show, kind=PlotKind.BAR, join=None, **kwargs) -> PlotSpec:
         join_sample=join,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _steps(table, spec):
@@ -80,30 +81,32 @@ def _steps(table, spec):
 def test_show_sample_round_trips_through_dict_and_json():
     spec = _spec(["trial"], join=False)
     for back in (PlotSpec.from_dict(spec.to_dict()), PlotSpec.from_json(spec.to_json())):
-        assert back.show_sample == ["trial"]
-        assert back.join_sample is False
+        assert back.layers[0].show_sample == ["trial"]
+        assert back.layers[0].join_sample is False
 
 
 def test_automatic_join_survives_a_round_trip_as_none():
     """The automatic setting is ABSENT in a saved spec (TOML has no null) and
     must come back as None, not False — False would silently override the rule."""
     spec = _spec(["subject"])
-    assert "join_sample" not in spec.to_dict()
-    assert PlotSpec.from_dict(spec.to_dict()).join_sample is None
-    assert PlotSpec.from_dict({"measures": ["M"], "join_sample": True}).join_sample is True
+    assert "join_sample" not in spec.to_dict()["layers"][0]
+    assert PlotSpec.from_dict(spec.to_dict()).layers[0].join_sample is None
+    raw = spec.to_dict()
+    raw["layers"][0]["join_sample"] = True
+    assert PlotSpec.from_dict(raw).layers[0].join_sample is True
 
 
 def test_show_sample_round_trips_through_toml():
     pytest.importorskip("tomli_w")
     spec = _spec(["trial"], join=False)
     back = PlotSpec.from_toml(spec.to_toml())
-    assert back.show_sample == ["trial"] and back.join_sample is False
-    assert PlotSpec.from_toml(_spec(["subject"]).to_toml()).join_sample is None
+    assert back.layers[0].show_sample == ["trial"] and back.layers[0].join_sample is False
+    assert PlotSpec.from_toml(_spec(["subject"]).to_toml()).layers[0].join_sample is None
 
 
 def test_a_saved_spec_without_the_fields_opens_with_no_overlay():
-    spec = PlotSpec.from_dict({"measures": ["M"]})
-    assert spec.show_sample == [] and spec.join_sample is None
+    spec = PlotSpec.from_dict({"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}]})
+    assert spec.layers[0].show_sample == [] and spec.layers[0].join_sample is None
 
 
 # --- the cut ----------------------------------------------------------------
@@ -158,17 +161,11 @@ def test_a_checked_key_that_is_not_collapsed_is_inert(gait):
 def test_a_field_factor_is_deepest_of_all(struct_table):
     """ColName sits inside a record, so checking ``trial`` averages the
     muscles within each trial, and checking ``ColName`` shows the raw rows."""
-    spec = PlotSpec(
-        measures=["RawEMG"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "ColName": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BOX,
-        show_sample=["trial"],
-    )
+    spec = PlotSpec.of("RawEMG", PlotKind.BOX, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "ColName": Role.COLLAPSE}, groups=["subject"], show_sample=["trial"])
     steps = overlay_steps(spec, complete_roles(spec, struct_table), struct_table)
     assert steps.averaged == ["ColName"] and steps.shown == ["trial"]
     raw = overlay_steps(
-        replace(spec, show_sample=["ColName"]), complete_roles(spec, struct_table), struct_table
+        spec.with_settings(show_sample=["ColName"]), complete_roles(spec, struct_table), struct_table
     )
     assert raw.averaged == [] and raw.shown == ["trial", "ColName"]
 
@@ -239,10 +236,7 @@ def test_a_shown_key_with_no_depth_declines_to_join():
         frame, factors=["subject", "bucket"], measures=["M"], name="M",
         schema_levels=["subject"],
     )
-    spec = PlotSpec(
-        measures=["M"], roles={"subject": Role.GROUP, "bucket": Role.COLLAPSE},
-        groups=["subject"], kind=PlotKind.BAR, show_sample=["bucket"],
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.GROUP, "bucket": Role.COLLAPSE}, groups=["subject"], show_sample=["bucket"])
     join = overlay_join(spec, complete_roles(spec, table), table)
     assert join.join is False and join.automatic is True
     assert "no place in the schema hierarchy" in join.reason
@@ -288,7 +282,7 @@ def _struct_spec(groups, show, **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_the_span_is_the_innermost_tick_and_the_rest_are_brackets():
@@ -358,11 +352,7 @@ def test_a_depth_less_plain_span_cannot_be_told(gait):
         frame, factors=["subject", "session", "bucket"], measures=["M"], name="M",
         schema_levels=["subject", "session"],
     )
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "bucket": Role.GROUP},
-        groups=["bucket", "session"], kind=PlotKind.BAR, show_sample=["subject"],
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "bucket": Role.GROUP}, groups=["bucket", "session"], show_sample=["subject"])
     join = overlay_join(spec, complete_roles(spec, table), table)
     assert join.join is False and join.automatic is True
     assert "bucket has no place in the schema hierarchy" in join.reason
@@ -416,7 +406,7 @@ def test_overlay_kinds_are_the_categorical_kinds():
     spaghetti included since 2026-09-21 (`test_show_sample_spaghetti.py`),
     the horizontal bar since 2026-10-26 (`test_horizontal_bar.py`)."""
     assert set(OVERLAY_KINDS) == {
-        PlotKind.BAR, PlotKind.HBAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.SCATTER,
+        PlotKind.BAR, PlotKind.HBAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.POINT,
         PlotKind.STRIP, PlotKind.SPAGHETTI,
     }
 
@@ -429,7 +419,7 @@ def test_why_an_overlay_is_unavailable(gait):
     assert "no mark to place sample points beside" in reason
     assert "histogram and density curve" in reason
     assert overlay_unavailable(_spec([], kind=PlotKind.SPAGHETTI), roles, Shape.SCALAR) is None
-    assert "x-y" in overlay_unavailable(_spec([], kind=PlotKind.SCATTER, x_measure="M"), roles, Shape.SCALAR)
+    assert "A scatter plot has no mark" in overlay_unavailable(_spec([], kind=PlotKind.SCATTER, x_measure="M"), roles, Shape.SCALAR)
     assert "one value per row" in overlay_unavailable(_spec([]), roles, Shape.SERIES_1D)
     no_sample = {name: Role.ITERATE for name in SCHEMA}
     assert "Nothing is collapsed" in overlay_unavailable(_spec([]), no_sample, Shape.SCALAR)

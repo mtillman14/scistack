@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -61,7 +62,7 @@ def _spec(show, kind=PlotKind.BAR, **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _figure(spec, table):
@@ -120,7 +121,7 @@ def test_pooled_overlay_pools_the_cut_keys(unbalanced):
 
 
 def test_every_overlay_kind_carries_the_sample(unbalanced):
-    for kind in (PlotKind.BAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.SCATTER, PlotKind.STRIP):
+    for kind in (PlotKind.BAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.POINT, PlotKind.STRIP):
         figure = _figure(_spec(["trial"], kind=kind), unbalanced)
         assert figure.panels[0].sample is not None, kind
         assert len(figure.panels[0].sample) == 7, kind
@@ -227,11 +228,11 @@ def test_limits_include_the_overlay_points():
         schema_levels=["subject", "trial"],
     )
     roles = {"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}
-    box = PlotSpec(measures=["M"], roles=roles, groups=[], kind=PlotKind.BOX)
+    box = PlotSpec.of("M", PlotKind.BOX, roles=roles, groups=[])
     low, high = _figure(box, table).panels[0].y_limits
     assert low <= 2.0 < 4.0 < high <= 20.0, "the sample-level axis: means only"
 
-    with_points = PlotSpec(measures=["M"], roles=roles, groups=[], kind=PlotKind.BOX, show_sample=["trial"])
+    with_points = PlotSpec.of("M", PlotKind.BOX, roles=roles, groups=[], show_sample=["trial"])
     low2, high2 = _figure(with_points, table).panels[0].y_limits
     assert high2 >= 20.0 > high
     assert low2 <= 1.0 and low2 < low

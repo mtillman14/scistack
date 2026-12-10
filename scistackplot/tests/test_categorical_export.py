@@ -67,18 +67,14 @@ def test_the_exported_proportion_bar_has_the_previewed_heights():
 
 
 def test_the_exported_one_category_bar():
-    spec = replace(_spec(), categorical=CategoricalOptions(level="fall"))
+    spec = _spec().with_settings(categorical=CategoricalOptions(level="fall"))
     _source, figure = _run(spec, _table())
     assert _heights(figure) == [5.0]
     matplotlib.pyplot.close(figure)
 
 
 def test_the_exported_stacked_bar_piles_to_100():
-    spec = replace(
-        _spec(CategoricalStat.PROPORTION, session=Role.GROUP),
-        groups=[LEVEL_FACTOR, "session"],
-        bar=BarOptions(stack=True),
-    )
+    spec = _spec(CategoricalStat.PROPORTION, session=Role.GROUP).with_settings(groups=[LEVEL_FACTOR, "session"], bar=BarOptions(stack=True))
     source, figure = _run(spec, _table())
     assert "stacked" in source
     tops = sorted(
@@ -103,9 +99,7 @@ def test_the_exported_strip_labels_the_categories():
 
 
 def test_the_exported_heatmap_is_the_previewed_matrix():
-    spec = replace(
-        _spec(session=Role.GROUP), kind=PlotKind.HEATMAP, groups=[LEVEL_FACTOR, "session"], color=None
-    )
+    spec = _spec(session=Role.GROUP).with_settings(kind=PlotKind.HEATMAP, groups=[LEVEL_FACTOR, "session"], color=None)
     _source, figure = _run(spec, _table())
     image = figure.axes[0].images[0]
     [preview] = resolve(spec, _table())

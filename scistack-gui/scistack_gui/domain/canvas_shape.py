@@ -151,3 +151,60 @@ def canvas_sources(graph: dict, manual_node_ids: "set[str]") -> dict:
         "edges_drawn": drawn,
         "edges_derived": len(graph.get("edges", [])) - drawn,
     }
+
+
+def variables_not_drawn(
+    graph: dict,
+    registered: "list[str]",
+    hidden_node_ids: "set[str]",
+    aggregated: dict,
+) -> dict:
+    """Which registered variables this canvas does NOT draw as a node, and why.
+
+    A diagnostic for Plot Studio's "Which variable?" picker
+    (``.claude/plan-plot-picker-off-canvas-variables.md``). The picker could
+    only pick variables drawn as canvas nodes, so it was measured before deciding
+    how to offer the rest. Every variable not drawn lands in exactly one bucket,
+    checked in this order:
+
+    - ``hidden``: its variable node is hidden on this canvas.
+    - ``no_run_history``: scidb's aggregate (``get_aggregated_variants``) does
+      not list it, so the build never had it to draw. It was registered
+      but never saved, or saved outside any recorded run.
+    - ``no_records``: the aggregate lists it with zero records.
+    - ``other``: listed, with records, not hidden, and still not drawn. This is
+      usually another scope (a nested pipeline's own canvas).
+
+    Pure: the caller passes the built graph, ``record_store.variable_names()``,
+    this canvas's hidden node ids and ``scidb_agg["variables"]``.
+    """
+    drawn = {
+        (n.get("data") or {}).get("label")
+        for n in graph.get("nodes", [])
+        if n.get("type") == "variableNode"
+    }
+    hidden = {
+        ids.strip_placement(nid)[len(ids.VAR_ID_PREFIX):]
+        for nid in hidden_node_ids
+        if ids.strip_placement(nid).startswith(ids.VAR_ID_PREFIX)
+    }
+    buckets: dict[str, list[str]] = {
+        "hidden": [], "no_run_history": [], "no_records": [], "other": [],
+    }
+    for name in sorted(registered):
+        if name in drawn:
+            continue
+        if name in hidden:
+            buckets["hidden"].append(name)
+        elif name not in aggregated:
+            buckets["no_run_history"].append(name)
+        elif not (aggregated[name] or {}).get("record_count"):
+            buckets["no_records"].append(name)
+        else:
+            buckets["other"].append(name)
+    return {
+        "registered": len(registered),
+        "drawn": len(drawn & set(registered)),
+        "not_drawn": sum(len(v) for v in buckets.values()),
+        **buckets,
+    }

@@ -23,16 +23,15 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from scistack_gui.api.plot import SpecRequest, VariantSetsRequest
+from scistack_gui.api.plot import SpecRequest
 from scistack_gui.api.spec_params import (
     DerivedParam,
     DifferenceBarParam,
     FactorVariableParam,
     PlotSpecParam,
     StatsSpecParam,
-    VariantSetParam,
 )
-from scistack_gui.api.stats import ComputeRequest, PlotGuideRequest
+from scistack_gui.api.stats import ComputeRequest, FormulaRequest, PlotGuideRequest
 from scistack_gui.api.tables import ALL_HANDLERS
 from scistack_gui.api.wire_schema import api_json_schema
 from scistackplot import PlotKind, PlotSpec
@@ -40,28 +39,29 @@ from scistackstats import StatsSpec
 
 #: Request fields that carry a spec or a spec part, by name.
 SPEC_FIELDS = {
-    "spec", "plot_spec", "stats_spec", "seed", "derived", "variant_sets", "covariates",
+    "spec", "plot_spec", "stats_spec", "seed", "derived", "covariates",
 }
 
 
 def test_a_real_spec_passes_through_unchanged():
-    raw = PlotSpec(measures=["Force"], kind=PlotKind.BAR).to_dict()
+    raw = PlotSpec.of("Force", PlotKind.BAR).to_dict()
     assert SpecRequest.model_validate({"spec": raw}).spec == raw
-    stats = StatsSpec(design=PlotSpec(measures=["Force"])).to_dict()
+    stats = StatsSpec(design=PlotSpec.of("Force")).to_dict()
     assert ComputeRequest.model_validate({"spec": stats}).spec == stats
 
 
 def test_a_malformed_spec_is_refused_with_its_path(caplog):
-    raw = {**PlotSpec(measures=["Force"]).to_dict(), "histogram": {"bin_count": "many"}}
+    raw = PlotSpec.of("Force", PlotKind.HISTOGRAM).to_dict()
+    raw["layers"][0]["histogram"] = {"bin_count": "many"}
     with caplog.at_level(logging.WARNING), pytest.raises(ValidationError) as info:
         SpecRequest.model_validate({"spec": raw})
-    assert "histogram.bin_count" in str(info.value)
-    assert "[spec_params] PlotSpecWire refused: histogram.bin_count" in caplog.text
+    assert "layers.0.histogram.bin_count" in str(info.value)
+    assert "[spec_params] PlotSpecWire refused: layers.0.histogram.bin_count" in caplog.text
 
 
 def test_the_plot_guide_takes_a_plot_spec_not_a_table():
     """stats_plot_guide used to share ComputeRequest (a table's spec)."""
-    raw = PlotSpec(measures=["Force"]).to_dict()
+    raw = PlotSpec.of("Force").to_dict()
     assert PlotGuideRequest.model_validate({"spec": raw}).spec == raw
     with pytest.raises(ValidationError):
         ComputeRequest.model_validate({"spec": raw})
@@ -71,7 +71,7 @@ def test_the_plot_guide_takes_a_plot_spec_not_a_table():
 MARKERS = {
     id(typing.get_args(p)[1])
     for p in (
-        PlotSpecParam, StatsSpecParam, DifferenceBarParam, DerivedParam, VariantSetParam, FactorVariableParam,
+        PlotSpecParam, StatsSpecParam, DifferenceBarParam, DerivedParam, FactorVariableParam,
     )
 }
 
@@ -125,15 +125,13 @@ def test_the_wire_models_load_on_first_use_not_at_startup():
 
 
 def test_a_spec_part_is_checked_on_its_own():
-    """Derived bars, Variants rows and covariates cross without their spec."""
-    good = VariantSetsRequest.model_validate(
-        {"variable": "Force", "variant_sets": [{"selection": {"Code:f": "latest"}}]}
-    )
-    assert good.variant_sets == [{"selection": {"Code:f": "latest"}}]
+    """Derived bars and covariates cross without their spec."""
+    stats = StatsSpec(design=PlotSpec.of("Force")).to_dict()
+    covariate = {"variable": "Demo", "column": "Age"}
+    good = FormulaRequest.model_validate({"spec": stats, "covariates": [covariate]})
+    assert good.covariates == [covariate]
     with pytest.raises(ValidationError) as info:
-        VariantSetsRequest.model_validate(
-            {"variable": "Force", "variant_sets": [{"selection": {}, "colour": "red"}]}
-        )
+        FormulaRequest.model_validate({"spec": stats, "covariates": [{**covariate, "colour": "red"}]})
     assert "colour" in str(info.value)
 
 
@@ -145,5 +143,5 @@ def test_free_form_and_untyped_fields_have_usable_ts_types():
     preview = defs["SpecRequest"]["properties"]["preview"]
     assert any(member.get("tsType") == "object" for member in preview["anyOf"])
     assert defs["ParameterValue"]["properties"]["value"]["tsType"] == "unknown"
-    selection = defs["VariantSetWire"]["properties"]["selection"]
-    assert "tsType" not in selection
+    variant = defs["SlotWire"]["properties"]["variant"]
+    assert "tsType" not in variant

@@ -22,6 +22,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from scistackplot import layer_table
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, resolve
 from scistackplot.export.codegen import generate_plot_function
 from scistackplot.export.reduction_code import emit_combine, emit_plan
@@ -62,8 +63,9 @@ def _run(lines: list[str], frame: pd.DataFrame) -> pd.DataFrame:
 
 @pytest.mark.parametrize("name", list(GROUPS))
 def test_emitted_combine_matches_the_preview(name):
-    spec = PlotSpec(measures=["Force"], level_groups=[GROUPS[name]])
-    table = _table()
+    spec = PlotSpec.of("Force", level_groups=[GROUPS[name]])
+    # The rows the pipeline groups: the layer's stacked table.
+    table = layer_table(_table(), spec)
     expected = apply_level_groups(spec, table).frame
     got = _run(emit_plan(combine_steps(spec)), table.frame)
     pd.testing.assert_frame_equal(got, expected)
@@ -86,32 +88,23 @@ def test_the_effective_mapping_keeps_spec_order_and_drops_empty_labels():
 
 
 def test_only_combines_in_effect_become_steps():
-    spec = PlotSpec(
-        measures=["Force"],
-        level_groups=[
+    spec = PlotSpec.of("Force", level_groups=[
             LevelGroup("Arm", "condition", {"stim1": "S"}, active=False),
             LevelGroup("Arm2", "condition", {"stim1": "S"}),
             LevelGroup("Arm3", "condition", {"stim1": "T"}),  # second of one source
-        ],
-    )
+        ])
     assert [step.name for step in combine_steps(spec).of_type(CombineLevels)] == ["Arm2"]
 
 
 def _filtered_on_the_combine() -> PlotSpec:
-    return PlotSpec(
-        measures=["Force"],
-        roles={
+    return PlotSpec.of("Force", PlotKind.BOX, roles={
             "Arm": Role.GROUP,
             "subject": Role.COLLAPSE,
             "condition": Role.COLLAPSE,
             "dose": Role.COLLAPSE,
-        },
-        kind=PlotKind.BOX,
-        level_groups=[
+        }, level_groups=[
             LevelGroup("Arm", "condition", {"stim1": "STIM", "stim2": "STIM", "sham": "SHAM"})
-        ],
-        filters=[Filter("Arm", include=["STIM"])],
-    )
+        ], filters=[Filter("Arm", include=["STIM"])])
 
 
 def test_the_export_combines_before_it_filters():

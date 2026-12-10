@@ -84,6 +84,12 @@ export interface VariantSelectionValue {
   isLevelSelected: (column: string, level: string) => boolean
   /** The version chosen for a function, defaulting to 'latest'. */
   versionFor: (column: string) => string
+  /** False when choosing `level` on `column`, with the other axes as chosen,
+   *  matches no recorded combination: the node greys it (still clickable —
+   *  the user may change another axis next). Optional: a picker that cannot
+   *  judge (several choices per axis) leaves every level plain. 'latest' as
+   *  a level means the default version. */
+  levelHasRecords?: (column: string, level: string) => boolean
 }
 
 const VariantSelectionContext = createContext<VariantSelectionValue | null>(null)

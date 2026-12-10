@@ -5,8 +5,8 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { dataSummary, chartSummary, structureSummary, statisticsSummary, appearanceSummary, textSizeColumns } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
-import { VariantRows, VariantReadout, LevelPicker, RangeFilter, CombineEditor, BucketAdder, groupingPlacement, GroupingList, SlotName, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
-import { XMeasureSection, HistogramSection, KdeSection, RegressionSection } from './ContinuousSections'
+import { LayerRows, LevelPicker, RangeFilter, CombineEditor, BucketAdder, groupingPlacement, GroupingList, SlotName, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
+import { HistogramSection, KdeSection, RegressionSection } from './ContinuousSections'
 import TimeZoneSection from './TimeZoneSection'
 import { KIND_LABELS, Role, fallbackRoles } from './plotStudioTypes'
 import { tileKey, isTileSelected } from './kindTiles'
@@ -31,7 +31,7 @@ import FigureHooksSection from './FigureHooksSection'
 import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { gridSections, withOption, withSlot } from './plotTypes'
 import { type Colorable, plotMarkColor } from './colorEdit'
-import WhereCheckSection, { WhereCheckEntry } from './WhereCheckSection'
+import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection } from './FigureGroup'
 
 /** The rail's Data group, moved verbatim out of PlotStudio's render. */
@@ -50,40 +50,30 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
     toggleGroup,
     title,
     setTimeZone,
-    setXMeasure,
     setLevelFilter,
     setRangeFilter,
-    removeVariantSet,
-    editVariantSet,
+    removeLayerRow,
+    editLayerRow,
+    setLayerRowKind,
     schemaKeys,
     otherFilterable,
     locationSummary,
-    variantRows,
-    stackable,
-    hasVariants,
+    layerRows,
     temporalMeta,
     dispatchSpec,
-    onClose,
-    setNotice,
   } = s
+  const lead = leadVariable(spec)
   return (
     <Group
       title="Data"
       open={openGroups.data}
       onToggle={() => toggleGroup('data')}
       summary={dataSummary({
-        variantCount: variantRows.length,
+        variantCount: layerRows.length,
         locations: schemaKeys.length > 0 ? locationSummary : null,
         filterCount: (spec?.filters ?? []).length,
       })}
     >
-      <WhereCheckSection
-        spec={spec}
-        dispatchSpec={dispatchSpec}
-        onClose={onClose}
-        onNotice={setNotice}
-      />
-      <WhereCheckEntry spec={spec} variable={describe?.variable ?? variable} csvPath={csvPath} />
       {(() => {
         // A wide variable with text AND other fields is two measures
         // (the catalog's `text_of`): one link to the other half, so no
@@ -112,24 +102,26 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
           </div>
         )
       })()}
-      {hasVariants && (
+      {spec && (
         <Section
-          title="Variants"
-          hint="Each row is one variant: a variable, narrowed to one version of the pipeline that produced it. Two or more become a factor you can colour or facet by."
+          title="Layers"
+          hint="Each layer plots one variable, narrowed to one variant (latest code unless you choose). Layers stack on one figure; one after the first is drawn the same way as the first."
         >
-          <VariantRows
-            rows={variantRows}
-            primary={spec?.measures?.[0] ?? title}
-            stackable={stackable}
-            onRename={(index, name) => editVariantSet(index, { name })}
-            onSetVariable={(index, variable) =>
-              editVariantSet(index, { variable })
-            }
+          <LayerRows
+            rows={layerRows}
+            onRename={(index, name) => editLayerRow(index, { name })}
+            onSetVariable={(index, variable) => editLayerRow(index, { variable })}
+            onSetKind={setLayerRowKind}
+            onSetX={(index, x) => {
+              const row = layerRows[index]
+              if (!row) return
+              console.info('[Plot Studio] layer x', row.name, '->', x)
+              dispatchSpec({ type: 'setXMeasure', name: x, layer: row.name })
+            }}
             onEdit={index => setVariantEditor(index)}
-            onRemove={removeVariantSet}
+            onRemove={removeLayerRow}
             onAdd={() => setAddingVariant(true)}
           />
-          <VariantReadout summary={capabilities?.variants} />
         </Section>
       )}
 
@@ -164,33 +156,16 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
         ))}
         {/* A range on a datetime measure would be typed as numbers of
             ms; not offered (plan-plot-datetimes). */}
-        {spec && capabilities?.shape === 'scalar' && !capabilities?.time_zone?.measure && (
+        {spec && lead && capabilities?.shape === 'scalar' && !capabilities?.time_zone?.measure && (
           <RangeFilter
-            measure={spec.measures[0]}
-            filter={(spec.filters ?? []).find(f => f.column === spec.measures[0])}
+            measure={lead}
+            filter={(spec.filters ?? []).find(f => f.column === lead)}
             onChange={(minimum, maximum) =>
-              setRangeFilter(spec.measures[0], minimum, maximum)
+              setRangeFilter(lead, minimum, maximum)
             }
           />
         )}
       </Section>
-
-      {/* An x-y plot: the variable on x (joined, one value per row).
-          Offered only from what the source can line up
-          (`DataSource.joinable_with`). */}
-      {spec && !capabilities?.custom && (
-        <Section
-          title="X variable"
-          hint="Plot this variable against another one, record for record: scatter, line or a regression with its line of best fit. Numbers and datetimes both work."
-        >
-          <XMeasureSection
-            current={spec.x_measure}
-            options={describe?.joinable_with ?? []}
-            temporal={Boolean(capabilities?.x_measure?.temporal)}
-            onChange={setXMeasure}
-          />
-        </Section>
-      )}
 
       {/* Only when a datetime is in play: where values holding several
           zones sit (`PlotSpec.time_zone`, scistackplot.temporal). */}
@@ -245,8 +220,8 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
       open={openGroups.chart}
       onToggle={() => toggleGroup('chart')}
       summary={chartSummary({
-        kindLabel: spec?.kind ? KIND_LABELS[spec.kind] ?? spec.kind : null,
-        perRecord: capabilities?.cell_collapse?.active ? spec?.cell_statistic ?? 'mean' : null,
+        kindLabel: (k => (k ? KIND_LABELS[k] ?? k : null))(leadKind(spec)),
+        perRecord: capabilities?.cell_collapse?.active ? leadLayer(spec)?.cell_statistic ?? 'mean' : null,
       })}
     >
       <Section title="Plot type">
@@ -280,7 +255,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
         {custom?.type && custom.level === 'panel' && (
           <PlotTypePanel
             type={custom.type}
-            optionValues={spec?.custom?.options ?? undefined}
+            optionValues={leadLayer(spec)?.custom?.options ?? undefined}
             optionNotes={custom.option_notes}
             slots={custom.slots}
             reason={custom.reason}
@@ -327,7 +302,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
             <label style={styles.factorRow}>
               <span style={styles.factorName}>Per-record value</span>
               <select
-                value={spec?.cell_statistic ?? 'mean'}
+                value={leadLayer(spec)?.cell_statistic ?? 'mean'}
                 onChange={e => setCellStatistic(e.target.value as Statistic)}
                 style={styles.select}
               >
@@ -338,7 +313,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
             <div style={styles.hint}>
               {capabilities.cell_collapse.active
                 ? `Each vector is reduced to its ${
-                    spec?.cell_statistic ?? 'mean'
+                    leadLayer(spec)?.cell_statistic ?? 'mean'
                   } — one value per record — and plotted like any scalar.`
                 : 'Applies to scatter, strip, spaghetti, box, violin, bar, horizontal bar and histogram: each vector becomes one value per record.'}
             </div>
@@ -357,7 +332,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
             <label style={styles.factorRow}>
               <span style={styles.factorName}>Show</span>
               <select
-                value={spec?.categorical?.level ?? ''}
+                value={leadLayer(spec)?.categorical?.level ?? ''}
                 onChange={e => setCategorical({ level: e.target.value || null })}
                 style={styles.select}
               >
@@ -375,7 +350,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
           <label style={styles.factorRow}>
             <input
               type="checkbox"
-              checked={!!spec?.bar?.stack}
+              checked={!!leadLayer(spec)?.bar?.stack}
               onChange={e => setBarStack(e.target.checked)}
               style={{ marginRight: 6 }}
             />
@@ -384,34 +359,34 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
           {capabilities.bar.note && <div style={styles.hint}>{capabilities.bar.note}</div>}
         </Section>
       )}
-      {spec?.kind === 'histogram' && (
+      {leadLayer(spec)?.kind === 'histogram' && (
         <Section
           title="Histogram"
           hint="The measure's values binned along x. Bins are shared by every panel of the figure. Percent and density are within each colour, so groups of different sizes compare by shape."
         >
           <HistogramSection
-            options={spec.histogram ?? undefined}
+            options={leadLayer(spec)?.histogram ?? undefined}
             capability={capabilities?.histogram}
             meta={binsMeta}
             onChange={setHistogram}
           />
         </Section>
       )}
-      {spec?.kind === 'kde' && (
+      {leadLayer(spec)?.kind === 'kde' && (
         <Section
           title="Density curve"
           hint="A smoothed histogram: a Gaussian kernel density estimate of the measure, one curve per colour, each with area 1 so groups of different sizes compare by shape. Finer than bins, but it smooths over gaps and spikes (a pile of zeros reads as a bump)."
         >
-          <KdeSection options={spec.kde ?? undefined} capability={capabilities?.kde} onChange={setKde} />
+          <KdeSection options={leadLayer(spec)?.kde ?? undefined} capability={capabilities?.kde} onChange={setKde} />
         </Section>
       )}
-      {spec?.kind === 'regression' && (
+      {leadLayer(spec)?.kind === 'regression' && (
         <Section
           title="Regression"
           hint="A least-squares line through each colour's points (or all of a panel's), with R², p (slope ≠ 0) and n on the plot."
         >
           <RegressionSection
-            options={spec.regression ?? undefined}
+            options={leadLayer(spec)?.regression ?? undefined}
             capability={capabilities?.regression}
             fits={fitsMeta}
             onChange={setRegression}
@@ -468,7 +443,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         grouped: groupLayers,
         color: spec?.color ?? null,
         roles: (spec?.roles ?? {}) as Record<string, string>,
-        compare: compareSummary(spec?.comparison),
+        compare: compareSummary(leadLayer(spec)?.comparison),
       })}
     >
       {/* Grouping: what groups EXIST, then which of them group the x axis.
@@ -594,7 +569,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
           hint="Show each level of a grouping layer relative to a reference level: the difference, or the % change. The reference sits at 0. Paired when each unit (a subject) has its own reference value, the rule Show sample uses to join points; otherwise each value is compared with the reference's centre. Every other control still applies."
         >
           <CompareSection
-            comparison={spec?.comparison}
+            comparison={leadLayer(spec)?.comparison}
             capability={capabilities.comparison}
             meta={compareMeta}
             onChange={setComparison}
@@ -602,7 +577,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         </Section>
       )}
 
-      {spec?.figure_level && (capabilities?.raw_shape ?? capabilities?.shape) !== '1d' && !spec?.x_measure ? (
+      {spec?.figure_level && (capabilities?.raw_shape ?? capabilities?.shape) !== '1d' && !leadLayer(spec)?.slots?.x?.variable ? (
         <ShelvesSection s={s} />
       ) : (
       <Section
@@ -733,9 +708,9 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
         onToggle={() => toggleGroup('statistics')}
         summary={statisticsSummary({
           summarizing,
-          centre: spec?.aggregate?.statistic ?? 'mean',
-          spread: spec?.aggregate?.error ?? 'sd',
-          pooled: spec?.aggregate?.pooled ?? false,
+          centre: leadLayer(spec)?.aggregate?.statistic ?? 'mean',
+          spread: leadLayer(spec)?.aggregate?.error ?? 'sd',
+          pooled: leadLayer(spec)?.aggregate?.pooled ?? false,
           shown: capabilities?.sample_overlay?.shown ?? [],
           differenceBars: barCount(spec?.difference_bars),
         })}
@@ -745,7 +720,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
             <label style={styles.factorRow}>
               <span style={styles.factorName}>Centre</span>
               <select
-                value={spec?.aggregate?.statistic ?? 'mean'}
+                value={leadLayer(spec)?.aggregate?.statistic ?? 'mean'}
                 onChange={e => setAggregate({ statistic: e.target.value as Statistic })}
                 style={styles.select}
               >
@@ -756,7 +731,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
             <label style={styles.factorRow}>
               <span style={styles.factorName}>Spread</span>
               <select
-                value={spec?.aggregate?.error ?? 'sd'}
+                value={leadLayer(spec)?.aggregate?.error ?? 'sd'}
                 onChange={e => setAggregate({ error: e.target.value as ErrorBand })}
                 style={styles.select}
               >
@@ -774,7 +749,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
               <span style={styles.factorName}>Weight by N</span>
               <input
                 type="checkbox"
-                checked={spec?.aggregate?.pooled ?? false}
+                checked={leadLayer(spec)?.aggregate?.pooled ?? false}
                 onChange={e => setAggregate({ pooled: e.target.checked })}
               />
             </label>
@@ -829,7 +804,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
                     >
                       <span style={styles.factorName}>Join points</span>
                       <select
-                        value={joinChoice(spec?.join_sample)}
+                        value={joinChoice(leadLayer(spec)?.join_sample)}
                         onChange={e => setJoinSample(e.target.value as JoinChoice)}
                         style={styles.select}
                       >
@@ -853,7 +828,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
                     >
                       <span style={styles.factorName}>Colour points by</span>
                       <select
-                        value={sampleColorChoice(spec?.sample_color)}
+                        value={sampleColorChoice(leadLayer(spec)?.sample_color)}
                         onChange={e => setSampleColor(e.target.value)}
                         style={styles.select}
                       >
@@ -861,10 +836,12 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
                         {capabilities.sample_overlay.color.options.map(name => (
                           <option key={name} value={name}>{name}</option>
                         ))}
-                        {spec?.sample_color &&
-                          !capabilities.sample_overlay.color.options.includes(spec.sample_color) && (
-                            <option value={spec.sample_color}>{spec.sample_color} (not shown)</option>
-                          )}
+                        {(() => {
+                          const own = leadLayer(spec)?.sample_color
+                          return own && !capabilities.sample_overlay.color.options.includes(own)
+                            ? <option value={own}>{own} (not shown)</option>
+                            : null
+                        })()}
                       </select>
                     </label>
                     {/* Listing the overlay's levels can take half the
@@ -882,7 +859,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
                       <span style={styles.factorName}>Show in legend</span>
                       <input
                         type="checkbox"
-                        checked={spec?.sample_in_legend !== false}
+                        checked={leadLayer(spec)?.sample_in_legend !== false}
                         disabled={!capabilities.sample_overlay.color.active}
                         onChange={e => setSampleInLegend(e.target.checked)}
                       />
@@ -1187,7 +1164,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
               ?.colorable ?? []
           }
           colors={spec?.colors}
-          markColor={plotMarkColor(spec?.style)}
+          markColor={plotMarkColor(spec)}
           onColors={setColors}
           onMarkColor={setMarkColor}
           onProject={writeProjectColor}
@@ -1340,8 +1317,8 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
       </Section>
 
       {/* Both mark weights in one place: a spaghetti's own points + lines
-          (StyleOptions.line_weight) and the sample overlay's
-          (StyleOptions.sample_weight). Python says when each applies
+          (Layer.line_weight) and the sample overlay's
+          (Layer.sample_weight), on the lead layer. Python says when each applies
           (layout.meta.mark_weights, capabilities.sample_overlay). */}
       {(markWeights?.lines?.applies ||
         (capabilities?.sample_overlay?.available &&
@@ -1351,7 +1328,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
           {markWeights?.lines?.applies && (
             <WeightInput
               label="Line weight"
-              value={typeof spec?.style?.line_weight === 'number' ? spec.style.line_weight : null}
+              value={leadLayer(spec)?.line_weight ?? null}
               title={weightTitle(markWeights.lines, 'lines')}
               onChange={value => setWeight('line_weight', value)}
             />
@@ -1361,7 +1338,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
             capabilities.sample_overlay.shown.length > 0 && (
               <WeightInput
                 label="Sample weight"
-                value={typeof spec?.style?.sample_weight === 'number' ? spec.style.sample_weight : null}
+                value={leadLayer(spec)?.sample_weight ?? null}
                 title={weightTitle(markWeights?.sample, 'sample points')}
                 onChange={value => setWeight('sample_weight', value)}
               />

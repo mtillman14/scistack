@@ -338,14 +338,7 @@ def gait_table() -> LongTable:
 
 
 def _gait(*bars: DifferenceBar, kind: PlotKind = PlotKind.BAR, **extra) -> PlotSpec:
-    return PlotSpec(
-        measures=["Step"],
-        kind=kind,
-        roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        difference_bars=list(bars),
-        **extra,
-    )
+    return PlotSpec.of("Step", kind, roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], difference_bars=list(bars), **extra)
 
 
 def _side_bar(side: str, a: str, b: str) -> DifferenceBar:
@@ -402,13 +395,7 @@ def test_place_figure_honours_a_typed_max(gait_table, caplog):
 
 
 def test_place_figure_on_a_spaghetti_has_no_violations(gait_table):
-    spec = PlotSpec(
-        measures=["Step"],
-        kind=PlotKind.SPAGHETTI,
-        roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.GROUP},
-        groups=["subject", "session"],
-        difference_bars=[_side_bar("R", "pre", "post"), _side_bar("R", "pre", "follow")],
-    )
+    spec = PlotSpec.of("Step", PlotKind.SPAGHETTI, roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.GROUP}, groups=["subject", "session"], difference_bars=[_side_bar("R", "pre", "post"), _side_bar("R", "pre", "follow")])
     figure = resolve(spec, gait_table)[0]
     frames = _frames(figure)
     placement = place_figure(figure, frames, SIZES)

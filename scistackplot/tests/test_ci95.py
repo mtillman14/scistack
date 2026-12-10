@@ -101,13 +101,7 @@ def _bar_table(n_per_level: int):
 
 
 def _bar_spec(statistic=Statistic.MEAN) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "brand": Role.GROUP},
-        groups=["brand"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(statistic=statistic, error=ErrorBand.CI95),
-    )
+    return PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "brand": Role.GROUP}, groups=["brand"], aggregate=Aggregation(statistic=statistic, error=ErrorBand.CI95))
 
 
 @pytest.mark.parametrize("n", sorted(T_975))

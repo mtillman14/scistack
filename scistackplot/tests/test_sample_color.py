@@ -17,6 +17,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import PathCollection  # noqa: E402
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -95,7 +96,7 @@ def _spec(color: str, sample_color=None, show=("subject",), **kwargs) -> PlotSpe
         sample_color=sample_color,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _figure(spec, table):
@@ -121,10 +122,10 @@ def _overlay_traces(payload):
 
 def test_sample_color_round_trips_and_defaults_to_none():
     spec = _spec("session", "subject")
-    assert PlotSpec.from_dict(spec.to_dict()).sample_color == "subject"
+    assert PlotSpec.from_dict(spec.to_dict()).layers[0].sample_color == "subject"
     plain = _spec("session")
-    assert "sample_color" not in plain.to_dict(), "TOML has no null"
-    assert PlotSpec.from_dict(plain.to_dict()).sample_color is None
+    assert "sample_color" not in plain.to_dict()["layers"][0], "TOML has no null"
+    assert PlotSpec.from_dict(plain.to_dict()).layers[0].sample_color is None
 
 
 def test_the_setting_is_active_only_for_a_shown_key(table):
@@ -527,12 +528,12 @@ def test_sample_in_legend_defaults_on_and_round_trips():
     from scistackplot import PlotSpec as Spec
 
     on = _spec("session", "subject")
-    assert on.sample_in_legend is True
+    assert on.layers[0].sample_in_legend is True
     off = _spec("session", "subject", sample_in_legend=False)
-    assert Spec.from_dict(off.to_dict()).sample_in_legend is False
+    assert Spec.from_dict(off.to_dict()).layers[0].sample_in_legend is False
     raw = on.to_dict()
-    raw.pop("sample_in_legend", None)
-    assert Spec.from_dict(raw).sample_in_legend is True, "absent means on"
+    raw["layers"][0].pop("sample_in_legend", None)
+    assert Spec.from_dict(raw).layers[0].sample_in_legend is True, "absent means on"
 
 
 def test_the_rule_lists_only_an_own_coloured_overlay():

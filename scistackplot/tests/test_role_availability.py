@@ -82,33 +82,19 @@ def _assert_round_trip(spec: PlotSpec, table) -> None:
 
 
 def test_round_trip_on_a_scalar_measure(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     assert _error(spec, scalar_table) is None
     _assert_round_trip(spec, scalar_table)
 
 
 def test_round_trip_on_a_1d_measure(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE})
     assert _error(spec, series_table) is None
     _assert_round_trip(spec, series_table)
 
 
 def test_round_trip_on_a_struct_measure(struct_table):
-    spec = PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.FACET},
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("RawEMG", PlotKind.LINE, roles={"ColName": Role.FACET})
     _assert_round_trip(spec, struct_table)
 
 
@@ -116,27 +102,16 @@ def test_round_trip_with_a_variant_factor(variant_table):
     """The variant factor is where availability and validation are most likely
     to drift: `validate` refuses to collapse a variant, and that refusal is
     conditional on things no hardcoded menu could see."""
-    spec = PlotSpec(measures=["Peak"], roles={}, kind=PlotKind.SCATTER)
+    spec = PlotSpec.of("Peak", PlotKind.POINT, roles={})
     _assert_round_trip(spec, variant_table)
 
 
-def test_a_variant_factor_cannot_be_collapsed_from_the_menu(variant_table):
-    spec = PlotSpec(measures=["Peak"], roles={}, kind=PlotKind.SCATTER)
-    options = _by_role(spec, variant_table, "bandpass.low_hz")
-    assert options["collapse"]["available"] is False
-    assert "variant" in options["collapse"]["reason"].lower()
-    assert options["facet"]["available"] is True
-    assert options["iterate"]["available"] is True
 
 
 def test_the_last_collapsed_factor_cannot_leave_a_box_plot(scalar_table):
     """A box needs a sample. Moving its only collapsed factor to Separate
     figures is refused — with the reason, so the user knows what to do."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE})
     assert _error(spec, scalar_table) is None
     options = _by_role(spec, scalar_table, "trial")
     assert options["iterate"]["available"] is False
@@ -147,13 +122,7 @@ def test_the_last_collapsed_factor_cannot_leave_a_box_plot(scalar_table):
 def test_the_coloured_layer_can_leave_the_grouping(scalar_table):
     """Collapsing the coloured factor drops the colour with it; the option is
     judged on the role, not on a colour that no longer names a layer."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="subject",
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="subject")
     options = _by_role(spec, scalar_table, "subject")
     assert options["collapse"]["available"] is True
     assert options["iterate"]["available"] is True
@@ -201,7 +170,7 @@ def test_grouping_hint_follows_the_kind():
 
 def test_roles_are_reported_in_a_deliberate_order(series_table):
     """Figures, panels, then the one option that removes levels."""
-    spec = PlotSpec(measures=["Signal"], roles={}, kind=PlotKind.LINE)
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={})
 
     listed = [o["role"] for o in role_options(spec, series_table, "subject")]
 
@@ -215,12 +184,7 @@ def test_an_already_invalid_spec_does_not_forbid_every_role(scalar_table):
     """A spec broken for an UNRELATED reason (a colour naming no layer) is shown
     by the panel as its own error. It must not also make every role in every
     dropdown look forbidden — the user could no longer click their way out."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP},
-        color="trial",
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP}, color="trial")
     assert _error(spec, scalar_table) is not None
 
     options = _by_role(spec, scalar_table, "session")
@@ -231,7 +195,7 @@ def test_an_already_invalid_spec_does_not_forbid_every_role(scalar_table):
 
 
 def test_group_is_not_in_the_factors_dropdown(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], roles={}, kind=PlotKind.SCATTER)
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={})
     assert {o["role"] for o in factors_menu(spec, scalar_table, "session")} == {
         "iterate", "facet", "collapse",
     }
@@ -239,7 +203,7 @@ def test_group_is_not_in_the_factors_dropdown(scalar_table):
 
 def test_a_grouped_factor_still_shows_group_greyed(scalar_table):
     """A <select> whose value is not among its options renders blank."""
-    spec = PlotSpec(measures=["StepLength"], roles={"trial": Role.GROUP}, kind=PlotKind.BAR)
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"trial": Role.GROUP})
     options = {o["role"]: o for o in factors_menu(spec, scalar_table, "trial")}
     assert "group" in options
     assert options["group"]["available"] is False
@@ -247,7 +211,7 @@ def test_a_grouped_factor_still_shows_group_greyed(scalar_table):
 
 
 def test_factors_report_whether_they_can_join_the_grouping(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], roles={}, kind=PlotKind.SCATTER)
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={})
     for entry in factor_summary(spec, scalar_table):
         assert entry["group_available"] is True
         assert entry["group_reason"] is None
@@ -258,7 +222,7 @@ def test_factors_report_whether_they_can_join_the_grouping(scalar_table):
 
 def test_grouping_is_offered_for_a_scalar_measure(scalar_table):
     report = grouping_summary(
-        PlotSpec(measures=["StepLength"], roles={}, kind=PlotKind.SCATTER),
+        PlotSpec.of("StepLength", PlotKind.POINT, roles={}),
         scalar_table,
     )
     assert report["available"] is True
@@ -269,9 +233,7 @@ def test_grouping_is_offered_for_a_scalar_measure(scalar_table):
 def test_grouping_is_offered_for_a_1d_measure_as_series(series_table):
     """Its x axis is the within-observation index, so the layers are series,
     not ticks — and the hint says so."""
-    spec = PlotSpec(
-        measures=["Signal"], roles={"subject": Role.GROUP}, kind=PlotKind.LINE
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP})
     report = grouping_summary(spec, series_table)
     assert report["available"] is True
     assert report["ticks"] == []
@@ -281,7 +243,7 @@ def test_grouping_is_offered_for_a_1d_measure_as_series(series_table):
 
 def test_grouping_is_refused_for_a_2d_measure(matrix_table):
     report = grouping_summary(
-        PlotSpec(measures=["Coherence"], roles={}, kind=PlotKind.HEATMAP), matrix_table
+        PlotSpec.of("Coherence", PlotKind.HEATMAP, roles={}), matrix_table
     )
     assert report["available"] is False
     assert "2-D" in report["reason"]
@@ -289,15 +251,7 @@ def test_grouping_is_refused_for_a_2d_measure(matrix_table):
 
 def test_grouping_reports_the_layers_innermost_first(scalar_table):
     """Membership and order reconciled the same way the figure does it."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP},
-        # Deliberately naming a factor that no longer holds GROUP, which
-        # `ordered_groups` has to absorb.
-        groups=["session", "trial", "subject"],
-        color="session",
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.GROUP}, groups=["session", "trial", "subject"], color="session")
     report = grouping_summary(spec, scalar_table)
     assert report["layers"] == ["session", "subject"]
     assert report["ticks"] == ["subject", "session"], "colour is paint: the coloured layer is a tick too"
@@ -309,7 +263,7 @@ def test_grouping_appears_in_the_capability_report(scalar_table):
     from scistackplot import capabilities
 
     report = capabilities(
-        PlotSpec(measures=["StepLength"], roles={}, kind=PlotKind.SCATTER),
+        PlotSpec.of("StepLength", PlotKind.POINT, roles={}),
         scalar_table,
     )
     assert report["grouping"]["available"] is True
@@ -320,11 +274,7 @@ def test_grouping_appears_in_the_capability_report(scalar_table):
 def test_the_capability_report_names_the_sample(scalar_table):
     from scistackplot import capabilities
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE})
     report = capabilities(spec, scalar_table)
     assert report["collapse"]["order"] == ["trial", "subject"]
     assert report["collapse"]["sample"] == "subject"
@@ -338,7 +288,12 @@ def test_a_kind_suggestion_carries_the_whole_assignment(series_table):
     report = capabilities(default_spec(series_table), series_table)
     kinds = {k["kind"]: k for k in report["kinds"]}
     assert kinds["violin"]["assignment"] is not None
-    assert set(kinds["violin"]["assignment"]) == {"roles", "groups", "color"}
+    # The opening is a plot level, so the suggestion moves the level
+    # (Stage 5) and clears the roles: one figure per subject, sessions on x,
+    # trials averaged into each violin.
+    assert kinds["violin"]["assignment"] == {
+        "roles": {}, "groups": [], "color": None, "figure_level": "subject",
+    }
     assert kinds["line"]["assignment"] is None, "no shape change, no suggestion"
 
 
@@ -357,12 +312,7 @@ def test_the_report_never_offers_a_kind_the_validator_refuses_for_layers(scalar_
         frame, factors=["subject", "session", "trial", "limb"], measures=["StepLength"],
         name="StepLength", schema_levels=["subject", "session", "trial"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP, "limb": Role.GROUP},
-        groups=["limb", "trial", "session", "subject"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP, "limb": Role.GROUP}, groups=["limb", "trial", "session", "subject"])
     with pytest.raises(RoleError, match="labelled tick layers"):
         validate(spec, table)
     report = capabilities(spec, table)

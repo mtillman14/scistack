@@ -10,24 +10,39 @@ import { test } from 'node:test'
 import type { PlotSpec } from '../../generated/api-types.js'
 import {
   WHOLE_DATASET,
-  addReference,
+  addAxisLine,
+  addLayer,
+  axisLines,
+  figureAtRequest,
   figureLevelOptions,
+  levelOf,
+  openedAtFigure,
   figureSummary,
   layerNames,
-  removeReference,
+  leadKind,
+  leadVariable,
+  plottedVariables,
+  removeLayer,
+  renameLayer,
+  setAxisLineAxis,
   setFigureLevel,
+  setLayerKind,
   setLayerPanel,
-  setReferenceAxis,
+  setLayerSetting,
   setShade,
+  setSlotVariable,
+  setSlotVariant,
   setSummary,
+  uniqueLayerName,
 } from './layers.js'
 
 const base: PlotSpec = {
-  measures: ['Knee'],
-  kind: 'line',
+  layers: [{ name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } }],
   roles: { subject: 'iterate', trial: 'group' },
   groups: ['trial'],
 }
+
+const two: PlotSpec = addLayer(base, { name: 'Hip', kind: 'line', slots: { value: { variable: 'Hip' } } })
 
 test('the level dropdown offers not-set, the whole dataset, then each key', () => {
   assert.deepEqual(
@@ -46,40 +61,98 @@ test('choosing a level hands the roles to the backend; clearing keeps them', () 
   assert.deepEqual(cleared.roles, { subject: 'facet' })
 })
 
-test('summary swaps a vector line for a band and back', () => {
-  assert.equal(setSummary(base, true).kind, 'band')
-  assert.equal(setSummary({ ...base, kind: 'band' }, false).kind, 'line')
-  assert.equal(setSummary({ ...base, kind: 'bar' }, true).kind, 'bar')
+test('summary swaps each vector line for a band and back', () => {
+  assert.equal(leadKind(setSummary(base, true)), 'band')
+  assert.equal(leadKind(setSummary(setSummary(base, true), false)), 'line')
+  const bar = setLayerKind(base, 'Knee', 'bar', ['value'])
+  assert.equal(leadKind(setSummary(bar, true)), 'bar')
+  assert.deepEqual(setSummary(two, true).layers?.map(l => l.kind), ['band', 'band'])
 })
 
 test('shade is written as chosen', () => {
   assert.equal(setShade(base, 'gradient').shade, 'gradient')
 })
 
-test('layers are the variant rows, or the variable alone', () => {
-  assert.deepEqual(layerNames(base), ['Knee'])
-  const two = { ...base, variant_sets: [{ name: 'Knee', variable: 'Knee' }, { name: null, variable: 'Hip' }] }
+test('layers are named; axis lines are not layers of marks', () => {
   assert.deepEqual(layerNames(two), ['Knee', 'Hip'])
+  assert.deepEqual(layerNames(addAxisLine(two, 'PeakTime')), ['Knee', 'Hip'])
+  assert.equal(leadVariable(two), 'Knee')
+  assert.deepEqual(plottedVariables(addAxisLine(two, 'PeakTime')), ['Knee', 'Hip', 'PeakTime'])
 })
 
-test('a layer shares another panel, and back to its own', () => {
-  const two: PlotSpec = { ...base, variant_sets: [{ name: 'Knee' }, { name: 'Hip' }] }
-  const shared = setLayerPanel(two, 1, 'Knee')
-  assert.equal(shared.variant_sets?.[1].panel, 'Knee')
-  assert.equal('panel' in (setLayerPanel(shared, 1, null).variant_sets?.[1] ?? {}), false)
+test('a new layer takes the first free name, in the plot-name style', () => {
+  assert.equal(uniqueLayerName(base, 'Hip'), 'Hip')
+  assert.equal(uniqueLayerName(base, 'Knee'), 'Knee (2)')
+  const again = addLayer(base, { name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } })
+  assert.deepEqual(layerNames(again), ['Knee', 'Knee (2)'], 'the same variable twice: two layers')
+  assert.equal(uniqueLayerName(again, 'Knee (2)'), 'Knee (3)')
 })
 
-test('axis lines are added once, re-pointed, and removed', () => {
-  const one = addReference(base, 'PeakTime')
-  assert.deepEqual(one.references, [{ variable: 'PeakTime', axis: 'x' }])
-  assert.equal(addReference(one, 'PeakTime'), one, 'no duplicate')
-  assert.equal(setReferenceAxis(one, 0, 'y').references?.[0].axis, 'y')
-  assert.deepEqual(removeReference(one, 0).references, [])
+test('another layer of a variable is named by what differs in its variant', () => {
+  // The words come from the backend (`plot_layer_label`); the name is composed here.
+  assert.equal(uniqueLayerName(base, 'Knee', 'low_hz=50'), 'Knee · low_hz=50')
+  assert.equal(uniqueLayerName(base, 'Knee', ''), 'Knee (2)', 'the same variant: no words, so (2)')
+  assert.equal(uniqueLayerName(base, 'Hip', 'low_hz=50'), 'Hip', 'a free name needs no label')
+  const labelled = addLayer(base, { name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } }, 'low_hz=50')
+  assert.deepEqual(layerNames(labelled), ['Knee', 'Knee · low_hz=50'])
+  assert.equal(uniqueLayerName(labelled, 'Knee', 'low_hz=50'), 'Knee (2)', 'that label taken too: (2)')
+})
+
+test('removing the last layer leaves an empty plot; a shared panel is freed', () => {
+  const shared = setLayerPanel(two, 'Hip', 'Knee')
+  assert.equal(shared.layers?.[1].panel, 'Knee')
+  const removed = removeLayer(shared, 'Knee')
+  assert.deepEqual(layerNames(removed), ['Hip'])
+  assert.equal('panel' in (removed.layers?.[0] ?? {}), false, 'its anchor is gone')
+  assert.deepEqual(removeLayer(base, 'Knee').layers, [])
+})
+
+test('renaming a layer follows its panel references and colour; a taken name is refused', () => {
+  const coloured = { ...setLayerPanel(two, 'Hip', 'Knee'), colors: { Layer: { Knee: '#ff0000' } } }
+  const renamed = renameLayer(coloured, 'Knee', 'Left knee')
+  assert.deepEqual(layerNames(renamed), ['Left knee', 'Hip'])
+  assert.equal(renamed.layers?.[1].panel, 'Left knee')
+  assert.deepEqual(renamed.colors?.Layer, { 'Left knee': '#ff0000' })
+  assert.equal(renameLayer(two, 'Knee', 'Hip'), two)
+  assert.equal(renameLayer(two, 'Knee', '  '), two)
+})
+
+test('a new kind re-keys the slots onto the ones the backend named', () => {
+  const xy = setLayerKind(base, 'Knee', 'scatter', ['x', 'y'])
+  assert.deepEqual(xy.layers?.[0].slots, { y: { variable: 'Knee' } }, 'x is left for the user to fill')
+  const withX = setSlotVariable(xy, 'Knee', 'x', 'Time')
+  const back = setLayerKind(withX, 'Knee', 'point', ['value'])
+  assert.deepEqual(back.layers?.[0].slots, { value: { variable: 'Knee' } }, 'x dropped, y kept')
+  const typed = setLayerKind(base, 'Knee', 'custom', ['steps', 'force'], { function: 'plot_gait' })
+  assert.deepEqual(typed.layers?.[0].slots, { steps: { variable: 'Knee' } })
+  assert.equal(typed.layers?.[0].custom?.function, 'plot_gait')
+  assert.equal('custom' in (setLayerKind(typed, 'Knee', 'line', ['value']).layers?.[0] ?? {}), false)
+})
+
+test('a slot starts at its default variant; a pin is kept per slot', () => {
+  const pinned = setSlotVariant(base, 'Knee', 'value', { 'Code:filter': 'v2' })
+  assert.deepEqual(pinned.layers?.[0].slots?.value, { variable: 'Knee', variant: { 'Code:filter': 'v2' } })
+  assert.deepEqual(setSlotVariable(pinned, 'Knee', 'value', 'Hip').layers?.[0].slots?.value, { variable: 'Hip' })
+})
+
+test('a layer setting is written on that layer only, and cleared with undefined', () => {
+  const coloured = setLayerSetting(two, 'Hip', 'colour', '#00ff00')
+  assert.equal(coloured.layers?.[1].colour, '#00ff00')
+  assert.equal(coloured.layers?.[0].colour, undefined)
+  assert.equal('colour' in (setLayerSetting(coloured, 'Hip', 'colour', undefined).layers?.[1] ?? {}), false)
+})
+
+test('axis lines are layers: added once, re-pointed, and removed', () => {
+  const one = addAxisLine(base, 'PeakTime')
+  assert.deepEqual(axisLines(one), [{ name: 'PeakTime', kind: 'axis_line', axis: 'x', slots: { value: { variable: 'PeakTime' } } }])
+  assert.equal(addAxisLine(one, 'PeakTime'), one, 'no duplicate')
+  assert.equal(axisLines(setAxisLineAxis(one, 'PeakTime', 'y'))[0].axis, 'y')
+  assert.deepEqual(axisLines(removeLayer(one, 'PeakTime')), [])
 })
 
 test('the collapsed summary restates the spec', () => {
   assert.equal(figureSummary(base), 'Per-key roles')
-  const spec = addReference(setSummary(setFigureLevel(base, 'subject'), true), 'PeakTime')
+  const spec = addAxisLine(setSummary(setFigureLevel(base, 'subject'), true), 'PeakTime')
   assert.equal(figureSummary(spec), 'one figure per subject · summary · 1 axis line')
   assert.equal(figureSummary(setFigureLevel(base, WHOLE_DATASET)), 'one figure · individual')
 })
@@ -105,4 +178,31 @@ test('Colour by names the colour the backend paints with when none is chosen', a
   assert.equal(layerColourNote(null, 2), null)
   assert.equal(layerColourNote('condition', 1), null)
   assert.match(layerColourNote('condition', 2) ?? '', /replaces each layer's own colour/)
+})
+
+// --- opening ON a location (Data view "Plot…") -------------------------------
+
+test('the level is the selected location’s deepest key', () => {
+  assert.equal(levelOf([['subject', '3']]), 'subject')
+  assert.equal(levelOf([['subject', '3'], ['trial', '2']]), 'trial')
+  assert.equal(levelOf([]), WHOLE_DATASET)
+})
+
+test('opening at a location sets the level and hands the roles to it, with no filter', () => {
+  const spec: PlotSpec = {
+    layers: [{ name: 'Angles', kind: 'line', slots: { value: { variable: 'Angles' } } }],
+    roles: { subject: 'iterate', trial: 'collapse' },
+    groups: ['trial'],
+  }
+  const opened = openedAtFigure(spec, [['subject', '3']])
+  assert.equal(opened.figure_level, 'subject')
+  assert.deepEqual(opened.roles, {})
+  assert.deepEqual(opened.groups, [])
+  assert.equal(opened.location_filter, undefined)
+})
+
+test('figure_at is the location as a dict, or null when there is none', () => {
+  assert.deepEqual(figureAtRequest([['subject', '3'], ['trial', '2']]), { subject: '3', trial: '2' })
+  assert.equal(figureAtRequest([]), null)
+  assert.equal(figureAtRequest(undefined), null)
 })

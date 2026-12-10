@@ -645,10 +645,8 @@ function PipelineFunctionNode({ id, data }: Props) {
 
       <WhereChips
         nodeId={id}
-        functionName={data.label}
         chips={data.whereChips ?? []}
         filters={data.whereFilters ?? []}
-        inputVariables={[...new Set(Object.values(data.input_params ?? {}).filter(Boolean))]}
       />
 
       {(() => {
@@ -898,12 +896,17 @@ function VariantFunctionNode({
           }
         >
           <option value="latest">latest</option>
-          {versions.map(v => (
-            <option key={v.version} value={v.version}>
-              {v.version}
-              {v.first_saved ? ` — ${v.first_saved.slice(0, 10)}` : ''}
-            </option>
-          ))}
+          {versions.map(v => {
+            // Greyed, not disabled: the user may change another axis next.
+            const empty = !!axis && selection.levelHasRecords?.(axis.column, v.version) === false
+            return (
+              <option key={v.version} value={v.version} style={empty ? { color: '#888' } : undefined}>
+                {v.version}
+                {v.first_saved ? ` — ${v.first_saved.slice(0, 10)}` : ''}
+                {empty ? ' (no records with your other choices)' : ''}
+              </option>
+            )
+          })}
         </select>
       )}
       {!inert && runAxis && (

@@ -47,7 +47,7 @@ from .figure_endpoint import (
     AgnosticExportError,
     generate_figure_endpoint,
 )
-from .hierarchy import join_frames, join_kind, joinable, joined_levels
+from .hierarchy import join_kind, joinable
 from .load import (
     LATEST_COLUMN,
     MISSING_VERSION_LEVEL,
@@ -75,6 +75,7 @@ from .saved import (
     rename_saved_plot,
     save_plot,
     saved_plot_history,
+    unique_plot_name,
 )
 from .presets import (
     AppliedPreset,
@@ -98,7 +99,7 @@ from .variants import (
     branch_params_for,
     selection_for,
     variant_graph,
-    variant_set,
+    variant_slot,
 )
 
 __all__ = [
@@ -116,6 +117,7 @@ __all__ = [
     "hide_saved_plot",
     "saved_plot_history",
     "follow_latest_saved_plot",
+    "unique_plot_name",
     "check_name",
     "SavedPlot",
     "SavedPlotInfo",
@@ -136,7 +138,7 @@ __all__ = [
     "AppliedPreset",
     "PresetError",
     "PresetExists",
-    "variant_set",
+    "variant_slot",
     "variant_graph",
     "selection_for",
     "branch_params_for",
@@ -154,8 +156,6 @@ __all__ = [
     "sample_value",
     "join_kind",
     "joinable",
-    "join_frames",
-    "joined_levels",
     "generate_endpoint",
     "generate_plot_type_endpoint",
     "PlotTypeExportError",

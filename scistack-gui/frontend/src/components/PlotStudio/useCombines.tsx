@@ -1,7 +1,23 @@
-// PlotStudio state, part 3 of 8: Structure > Combine (the edits themselves live in combine.ts).
-import { useState, useCallback, useMemo } from 'react'
+// PlotStudio state, part 3 of 8: Data > Layers and Structure > Combine (the
+// edits themselves live in layers.ts and combine.ts).
+import { useState, useCallback, useEffect, useMemo } from 'react'
+import { callBackend } from '../../api'
 import { addCombine, type LevelGroup, renameCombine, switchSlot, removeCombine } from './combine'
-import { VariantSet } from './plotStudioTypes'
+import type { LayerKindInfo, Spec } from './plotStudioTypes'
+import type { Layer } from '../../generated/api-types'
+import {
+  X_SLOT,
+  addLayer,
+  isAxisLine,
+  layersOf,
+  leadLayer,
+  removeLayer,
+  renameLayer,
+  setLayerKind,
+  setSlotVariable,
+  setSlotVariant,
+  valueSlotName,
+} from './layers'
 import { describeSelection, asSelection } from './locationSelection'
 import { orderGroups, placeGroupLayer } from './groups'
 import type { StudioCoreState } from './useStudioCore'
@@ -22,6 +38,8 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     setAddingVariant,
     capsSpecRef,
     specKey,
+    csvPath,
+    sourceParams,
   } = s
 
   // --- combines (Structure > Combine; the edits live in `combine.ts`) ------
@@ -70,94 +88,143 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     setSpec(prev => (prev ? removeCombine(prev, index) : prev))
   }, [])
 
-  /** Commit the row the "+ Add variant" picker built.
-   *
-   *  The row is created HERE, on apply — not by the "+" click. Clicking "+"
-   *  used to append an empty row immediately, which meant the list grew before
-   *  the user had said anything and a cancelled thought left "(not set)"
-   *  behind. Now "+" asks two questions (which variable, which variant) and
-   *  nothing enters the spec until both are answered.
-   *
-   *  The row arrives already pinned, because the picker seeded its selection
-   *  from `variants.default_selection` — so a new row is ONE variant, the same
-   *  way the panel opened on one. An empty selection would mean "every variant
-   *  of this variable", which is never what clicking "+" meant. */
-  const addVariantFromPicker = useCallback(
-    (next: {
-      selection: Record<string, unknown>
-      name: string
-      variable?: string
-    }) => {
-      setSpec(prev => {
-        if (!prev) return prev
-        // Row 0 already exists: `roles.default_spec` seeds it for every table,
-        // variants or not. This used to seed it HERE, lazily, on the way to
-        // adding the second — which meant the panel opened with an empty
-        // Variants list saying nothing about the variable on screen, and put a
-        // rule about what a figure opens on in TypeScript (CLAUDE.md NOTE 3).
-        return {
-          ...prev,
-          variant_sets: [
-            ...(prev.variant_sets ?? []),
-            {
-              name: next.name || null,
-              selection: next.selection,
-              variable: next.variable ?? null,
-            },
-          ],
-        }
-      })
+  // --- layers (Data > Layers; the edits live in `layers.ts`) ----------------
+  //
+  // A row is a drawn layer, in spec order (axis lines are the Figure group's).
+  // The ROW INDEX is only the list position; every edit goes by layer NAME,
+  // which is unique in the spec (`uniqueLayerName`).
+  const drawn = useMemo(() => layersOf(spec).filter(l => !isAxisLine(l)), [spec?.layers])
+
+  /** Commit what "+ Add layer" picked: a variable and, optionally, its
+   *  variant. A layer joins the lead's stack group, so it takes the lead's
+   *  kind (an x–y lead also lends its x: another y against the same x). On
+   *  an empty plot the first layer is the variable's DEFAULT figure, from
+   *  the backend (`plot_describe` → `roles.default_spec`, the one owner of
+   *  what a variable opens on). */
+  const addLayerFromPicker = useCallback(
+    (next: { selection: Record<string, unknown>; name: string; variable?: string }) => {
       setAddingVariant(false)
+      const variable = next.variable
+      if (!variable) return
+      const variant = next.selection as Record<string, string>
+      const lead = leadLayer(spec)
+      if (!lead) {
+        console.info('[layers] first layer:', variable, 'from its default figure')
+        callBackend('plot_describe', { variable, ...sourceParams })
+          .then(raw => {
+            const opened = (raw as { spec?: Spec }).spec
+            const first = opened?.layers?.[0]
+            if (!opened || !first) return
+            const slot = valueSlotName(first)
+            const layer: Layer = slot && Object.keys(variant).length
+              ? { ...first, slots: { ...first.slots, [slot]: { variable, variant } } }
+              : first
+            // The variable's default figure (roles, groups, colour) with the
+            // empty plot's own name and look kept.
+            setSpec(prev => ({
+              ...opened,
+              ...(prev?.name ? { name: prev.name } : {}),
+              ...(prev?.style ? { style: prev.style } : {}),
+              layers: [{ ...layer, name: next.name || layer.name }],
+            }))
+          })
+          .catch(err => console.error('[layers] could not open', variable, err))
+        return
+      }
+      const kind = lead.kind === 'custom' ? 'point' : lead.kind
+      const x = lead.slots?.[X_SLOT]
+      const slots: Layer['slots'] = x
+        ? { y: { variable, variant }, x }
+        : { [valueSlotName(lead) ?? 'value']: { variable, variant } }
+      console.info('[layers] add', variable, 'as', kind, Object.keys(variant).length ? variant : '(default variant)')
+      const layer: Layer = { name: next.name || variable, kind, slots }
+      const drawsIt = layersOf(spec).some(l => Object.values(l.slots ?? {}).some(s => s.variable === variable))
+      if (next.name || !drawsIt) {
+        setSpec(prev => (prev ? addLayer(prev, layer) : prev))
+        return
+      }
+      // Another layer of the same variable: name it by what differs
+      // ("FilteredEMG · low_hz=50"), the words from the backend.
+      callBackend('plot_layer_label', { spec, variable, variant })
+        .then(raw => (raw as { label?: string }).label ?? '')
+        .catch(err => {
+          console.warn('[layers] no label for', variable, err)
+          return ''
+        })
+        .then(label => {
+          console.info('[layers] another', variable, 'labelled', JSON.stringify(label))
+          setSpec(prev => (prev ? addLayer(prev, layer, label) : prev))
+        })
     },
-    []
+    [spec, sourceParams]
   )
 
-  const removeVariantSet = useCallback((index: number) => {
-    setSpec(prev =>
-      prev
-        ? { ...prev, variant_sets: (prev.variant_sets ?? []).filter((_, i) => i !== index) }
-        : prev
-    )
-  }, [])
+  const removeLayerRow = useCallback((index: number) => {
+    const name = drawn[index]?.name
+    if (name === undefined) return
+    setSpec(prev => (prev ? removeLayer(prev, name) : prev))
+  }, [drawn])
 
-  /** Adopt a combination the data actually holds, from the empty-state panel.
-   *
-   *  Replaces the selection outright rather than merging into it. The pin that
-   *  produced the empty figure is exactly what has to go, and merging would
-   *  keep the latest flag beside an explicit version — rows that are
-   *  simultaneously the newest and an old version, which is nothing at all.
-   *  Same rule as the popup's `withoutLatestFlag`: an explicit choice
-   *  supersedes the shortcut. */
-  const adoptCombination = useCallback(
-    (index: number, combination: Record<string, string>) => {
+  /** Rename a row, change its variable (a new variable starts at its default
+   *  variant), or set its variant (a reopened plot's frozen version goes:
+   *  choosing is an explicit statement of what to draw). */
+  const editLayerRow = useCallback(
+    (index: number, patch: { name?: string; variable?: string; variant?: Record<string, string> }) => {
+      const layer = drawn[index]
+      if (!layer) return
+      const slot = valueSlotName(layer)
       setSpec(prev => {
         if (!prev) return prev
-        const sets = [...(prev.variant_sets ?? [])]
-        if (!sets[index]) return prev
-        // An explicit choice also replaces a reopened plot's frozen version.
-        sets[index] = { ...sets[index], selection: { ...combination }, frozen: undefined }
-        return { ...prev, variant_sets: sets }
+        let next = prev
+        if (slot && patch.variable !== undefined) next = setSlotVariable(next, layer.name, slot, patch.variable)
+        if (slot && patch.variant !== undefined) next = setSlotVariant(next, layer.name, slot, patch.variant)
+        if (patch.name !== undefined) next = renameLayer(next, layer.name, patch.name)
+        return next
       })
     },
-    []
+    [drawn]
   )
 
-  const editVariantSet = useCallback((index: number, patch: Partial<VariantSet>) => {
-    setSpec(prev => {
-      if (!prev) return prev
-      const sets = [...(prev.variant_sets ?? [])]
-      if (!sets[index]) return prev
-      sets[index] = {
-        ...sets[index],
-        ...patch,
-        // Editing the SELECTION is an explicit choice of what to draw, so a
-        // reopened plot's frozen version (which would override it,
-        // variants.effective_selection) goes. Renaming the row keeps it.
-        ...('selection' in patch ? { frozen: undefined } : {}),
-      }
-      return { ...prev, variant_sets: sets }
-    })
-  }, [])
+  /** A row's plot type: re-keyed onto the slots the backend names for it. */
+  const setLayerRowKind = useCallback((index: number, entry: LayerKindInfo) => {
+    const layer = drawn[index]
+    if (!layer) return
+    const custom = entry.function ? { function: entry.function } : undefined
+    console.info('[layers] kind', layer.name, layer.kind, '->', entry.kind, entry.slots)
+    setSpec(prev => (prev ? setLayerKind(prev, layer.name, entry.kind as Layer['kind'], entry.slots ?? ['value'], custom) : prev))
+  }, [drawn])
+
+  // Which variables each row's slots may take (`plot_slot_candidates`, the
+  // one owner), refetched when a layer's name, variable or kind changes.
+  const candidateKey = JSON.stringify(drawn.map(l => [l.name, l.kind, Object.entries(l.slots ?? {}).map(([k, v]) => [k, v.variable])]))
+  const [candidates, setCandidates] = useState<Record<string, Record<string, string[]>>>({})
+  useEffect(() => {
+    if (csvPath || !spec) return
+    let cancelled = false
+    const asks: [string, string | null, string][] = [['', null, 'value']]
+    for (const layer of drawn) {
+      const slot = valueSlotName(layer)
+      if (slot) asks.push([layer.name, layer.name, slot])
+      if (layer.slots && X_SLOT in layer.slots) asks.push([layer.name, layer.name, X_SLOT])
+    }
+    Promise.all(asks.map(([, layer, slot]) =>
+      callBackend('plot_slot_candidates', { spec, layer, slot }).then(r => (r as { offered: string[] }).offered ?? [])
+    ))
+      .then(lists => {
+        if (cancelled) return
+        const out: Record<string, Record<string, string[]>> = {}
+        asks.forEach(([key, , slot], i) => { out[key] = { ...(out[key] ?? {}), [slot]: lists[i] } })
+        setCandidates(out)
+      })
+      .catch(err => console.warn('[layers] slot candidates failed', err))
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidateKey, csvPath])
+  /** What "+ Add layer" may pick: what stacks with the lead (any plottable
+   *  variable on an empty plot). A CSV has one table: its measures. */
+  const addable = csvPath
+    ? (describe?.catalog?.measures ?? []).filter(m => m.plottable).map(m => m.name)
+    : candidates['']?.value ?? []
 
   // Schema keys get their own section: "plot subject 01, trial 2" is a
   // different question from "narrow this factor", asked far more often, and the
@@ -180,14 +247,14 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     [spec?.location_filter]
   )
 
-  // Which variant the picker is describing. One row is a pin (the panel opens
-  // on exactly one), so its selection IS the variant in view; with several rows
-  // the figure is a comparison and no single variant is "the" one, so the
-  // picker falls back to the source's default the same way the canvas does.
+  // Which variant the location picker describes: with one layer, its slot's
+  // variant; with several no single variant is "the" one, so the picker
+  // falls back to the source's default the same way the canvas does.
   const pickerSelection = useMemo(() => {
-    const sets = spec?.variant_sets ?? []
-    return sets.length === 1 ? (sets[0].selection ?? null) : null
-  }, [spec?.variant_sets])
+    if (drawn.length !== 1) return null
+    const slot = valueSlotName(drawn[0])
+    return slot ? (drawn[0].slots?.[slot]?.variant ?? null) : null
+  }, [drawn])
   // Membership from roles, order from `groups` — the same reconciliation the
   // backend does, so the control shows what the figure will draw.
   //
@@ -274,31 +341,36 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
 
   // Rows come from the SPEC, annotations from the backend. The spec is the
   // source of truth and updates on the keystroke; `capabilities` is a debounced
-  // echo, so rendering rows from it would make "+ Add variant" appear to do
-  // nothing for a moment — and, worse, would let a row index mean different
-  // things in the list and in the popup during that window.
-  const variantRows = useMemo(
+  // echo, so rendering rows from it would make "+ Add layer" appear to do
+  // nothing for a moment. Annotations match by layer NAME.
+  const layerRows = useMemo(
     () =>
-      (spec?.variant_sets ?? []).map((set, index) => {
-        const info = capabilities?.variants?.sets?.[index]
+      drawn.map((layer, index) => {
+        const info = capabilities?.layers?.find(e => e.name === layer.name)
+        const slot = valueSlotName(layer)
+        const value = slot ? layer.slots?.[slot] : undefined
         return {
-          explicitName: set.name ?? null,
-          autoLabel: info?.auto_label ?? '(not set)',
-          // Naming a variable is saying something, so such a row is defined
-          // even with nothing selected: "also plot FilteredEMG, all of it".
-          // A frozen version is a statement too (variants.says_something).
-          defined:
-            Object.keys(set.selection ?? {}).length > 0 ||
-            Boolean(set.variable) ||
-            Object.keys(set.frozen ?? {}).length > 0,
-          rowCount: info?.row_count,
-          spans: info?.spans ?? {},
-          variable: set.variable ?? null,
-          frozen: set.follow_latest ? {} : set.frozen ?? {},
-          followLatest: Boolean(set.follow_latest),
+          name: layer.name,
+          kind: layer.kind,
+          slot,
+          variable: value?.variable ?? '',
+          variant: value?.variant ?? {},
+          /** What the slot resolved to, in words ("latest" as the version). */
+          label: (slot && info?.slots?.[slot]?.label) || '',
+          x: layer.slots?.[X_SLOT]?.variable ?? null,
+          hasX: Boolean(layer.slots && X_SLOT in layer.slots),
+          lead: index === 0,
+          rows: info?.rows,
+          drawn: info?.drawn,
+          notes: info?.notes ?? [],
+          follows: info?.follows ?? null,
+          kinds: info?.kinds ?? [],
+          frozen: value?.follow_latest ? {} : value?.frozen ?? {},
+          followLatest: Boolean(value?.follow_latest),
+          candidates: candidates[layer.name] ?? {},
         }
       }),
-    [spec?.variant_sets, capabilities]
+    [drawn, capabilities, candidates]
   )
 
   return {
@@ -309,10 +381,11 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     renameLevelGroup,
     switchCombineSlot,
     removeLevelGroup,
-    addVariantFromPicker,
-    removeVariantSet,
-    adoptCombination,
-    editVariantSet,
+    addLayerFromPicker,
+    removeLayerRow,
+    editLayerRow,
+    setLayerRowKind,
+    addable,
     schemaKeys,
     otherFilterable,
     schemaKeyNames,
@@ -327,8 +400,10 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     bucketable,
     listedFactors,
     sourceLevels,
-    variantRows,
+    layerRows,
   }
 }
+
+export type LayerRow = ReturnType<typeof useCombines>['layerRows'][number]
 
 export type CombinesState = ReturnType<typeof useCombines>

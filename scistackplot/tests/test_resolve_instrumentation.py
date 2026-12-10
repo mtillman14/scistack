@@ -27,7 +27,6 @@ LAYER = "scistackplot"
 #: step that deliberately spans figures `resolve_one` never builds, so it is the
 #: prime suspect whenever a fan-out is slower than the figure on screen.
 PLAN_PHASES = [
-    "variant_sets",
     "level_groups",
     "collapse_1d",
     "roles",
@@ -43,13 +42,7 @@ def _lines(caplog) -> list[str]:
 
 @pytest.fixture
 def fanout_spec() -> PlotSpec:
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    return PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session"], color="session")
 
 
 def test_plan_phases_reported_without_narration(series_table, fanout_spec, caplog):
@@ -100,26 +93,13 @@ def test_filtering_to_one_location_shows_in_the_extent(series_table, caplog):
     Otherwise it cannot answer the question it exists for: "is this slow because
     the filter did not narrow anything?"
     """
-    everything = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-        kind=PlotKind.LINE,
-    )
+    everything = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject")
     with caplog.at_level(logging.INFO, logger=LAYER):
         resolve(everything, series_table)
     wide = next(l for l in _lines(caplog) if l.startswith("resolve: measure="))
     caplog.clear()
 
-    one = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-        kind=PlotKind.LINE,
-        filters=[Filter("subject", include=["01"])],
-    )
+    one = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject", filters=[Filter("subject", include=["01"])])
     with caplog.at_level(logging.INFO, logger=LAYER):
         resolve(one, series_table)
     narrow = next(l for l in _lines(caplog) if l.startswith("resolve: measure="))

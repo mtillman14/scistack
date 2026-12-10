@@ -1938,6 +1938,33 @@ def build_graph(
         pipeline_id,
         canvas_sources(result, set(manual_nodes)),
     )
+    # Plot Studio's "Which variable?" picker can pick only what this canvas
+    # draws. Which registered variables it does not draw, and why
+    # (.claude/plan-plot-picker-off-canvas-variables.md). One cheap SELECT;
+    # a diagnostic never fails a build.
+    try:
+        from scistack_gui.domain.canvas_shape import variables_not_drawn
+
+        gap = variables_not_drawn(
+            result,
+            db.record_store.variable_names(),
+            hidden_ids,
+            scidb_agg["variables"],
+        )
+        logger.info(
+            "[pipeline] variables_not_drawn scope=%s: registered %d, drawn %d, "
+            "not drawn %d; hidden %s; no_run_history %s; no_records %s; other %s",
+            pipeline_id,
+            gap["registered"],
+            gap["drawn"],
+            gap["not_drawn"],
+            gap["hidden"],
+            gap["no_run_history"],
+            gap["no_records"],
+            gap["other"],
+        )
+    except Exception:
+        logger.warning("[pipeline] variables_not_drawn failed", exc_info=True)
     if identity_warnings:
         # §7b: a popup, not just a log line. Two nodes stating identical
         # wiring compute identical things, so the state is almost certainly

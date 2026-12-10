@@ -22,6 +22,7 @@ import type { PlotViewConfig } from '../../PlotRoot'
 import type { PlotSpec } from '../../generated/api-types'
 import { testSettings } from '../PlotStudio/statMarks'
 import { sameDesign } from './sharedDesign'
+import { leadVariable } from '../PlotStudio/layers'
 
 export type StudioView = 'figure' | 'statistics'
 type Dict = Record<string, unknown>
@@ -83,7 +84,7 @@ export default function Studio({ initial }: { initial: PlotViewConfig | StatView
   const opened = useRef<{ plotVariable?: string; stat?: StatViewConfig }>({})
   const openingConfigs = () => {
     if (opened.current.plotVariable === undefined) {
-      const seedMeasure = (latest.current.stat?.measures as string[] | undefined)?.[0]
+      const seedMeasure = latest.current.stat ? leadVariable(latest.current.stat as unknown as PlotSpec) || undefined : undefined
       opened.current.plotVariable = initial.variable ?? seedMeasure ?? ''
     }
     if (opened.current.stat === undefined) {
@@ -133,8 +134,8 @@ export default function Studio({ initial }: { initial: PlotViewConfig | StatView
               variable={plotVariable}
               csvPath={csvPath}
               initialLocation={initial.view === 'plot' ? initial.location ?? undefined : undefined}
+              initialFigure={initial.view === 'plot' ? initial.figureAt ?? undefined : undefined}
               plotNode={plotNode ?? undefined}
-              whereCheck={initial.view === 'plot' ? initial.whereCheck ?? undefined : undefined}
               openedFrom={initial.from ?? undefined}
               embedded
               onClose={() => undefined}

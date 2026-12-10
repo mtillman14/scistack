@@ -41,47 +41,55 @@ def scalar() -> LongTable:
 
 
 def test_no_level_no_plan(vector):
-    assert mark_plan(PlotSpec(measures=["y"], kind=PlotKind.LINE), vector) == []
-    assert capabilities(PlotSpec(measures=["y"], kind=PlotKind.LINE), vector)["marks"] == []
+    assert mark_plan(PlotSpec.of("y", PlotKind.LINE), vector) == []
+    assert capabilities(PlotSpec.of("y", PlotKind.LINE), vector)["marks"] == []
 
 
 def test_individual_vector_draws_one_line_per_trial(vector):
-    spec = PlotSpec(
-        measures=["y"], kind=PlotKind.LINE, figure_level="subject", color="condition",
-        shade="gradient",
-    )
+    spec = PlotSpec.of("y", PlotKind.LINE, figure_level="subject", color="condition", shade="gradient")
     (plan,) = mark_plan(spec, vector)
     assert plan.kind == "line" and plan.shade == "trial" and plan.color == "condition"
     assert plan.text == "one line per trial; coloured by condition; shaded by trial"
 
 
 def test_summary_vector_is_a_band_over_the_deepest_key(vector):
-    spec = PlotSpec(
-        measures=["y"], kind=PlotKind.BAND, figure_level="subject", color="condition",
-        summary=True,
-    )
+    spec = PlotSpec.of("y", PlotKind.BAND, figure_level="subject", color="condition", summary=True)
     (plan,) = mark_plan(spec, vector)
     assert plan.summary and plan.shade is None and plan.averaged == ("trial",)
     assert plan.text.startswith("mean ± sd over trial")
 
 
 def test_overflow_keys_are_named_as_panels(vector):
-    spec = PlotSpec(measures=["y"], kind=PlotKind.LINE, figure_level=WHOLE_DATASET, color="condition")
+    spec = PlotSpec.of("y", PlotKind.LINE, figure_level=WHOLE_DATASET, color="condition")
     (plan,) = mark_plan(spec, vector)
     assert plan.panels == ("subject",)
     assert "panels by subject" in plan.text
 
 
 def test_categorical_scalar_averages_its_leftovers(scalar):
-    spec = PlotSpec(
-        measures=["y"], kind=PlotKind.BAR, figure_level=WHOLE_DATASET,
-        roles={"condition": Role.GROUP},
-    )
+    spec = PlotSpec.of("y", PlotKind.BAR, figure_level=WHOLE_DATASET, roles={"condition": Role.GROUP})
     (plan,) = mark_plan(spec, scalar)
     assert plan.text == "bar, averaged over subject, trial"
 
 
 def test_capabilities_carry_the_plan(vector):
-    spec = PlotSpec(measures=["y"], kind=PlotKind.LINE, figure_level="subject", color="condition")
+    spec = PlotSpec.of("y", PlotKind.LINE, figure_level="subject", color="condition")
     marks = capabilities(spec, vector)["marks"]
     assert [m["text"] for m in marks] == ["one line per trial; coloured by condition"]
+
+
+def test_a_dict_s_fields_are_named_as_panels():
+    rows = [
+        {"subject": s, "condition": c, "trial": t, "ColName": f, "y": list(np.linspace(0, 1, 5))}
+        for s in ["01", "02"]
+        for c in ["pre", "post"]
+        for t in ["1", "2", "3"]
+        for f in ["hip", "knee"]
+    ]
+    table = LongTable.from_frame(
+        pd.DataFrame(rows), factors=[*LEVELS, "ColName"], measures=["y"], name="y",
+        field_factors=["ColName"], schema_levels=LEVELS,
+    )
+    (plan,) = mark_plan(PlotSpec.of("y", PlotKind.LINE, figure_level="subject"), table)
+    assert plan.panels == ("condition", "ColName")
+    assert plan.text == "one line per trial; panels by condition, ColName"

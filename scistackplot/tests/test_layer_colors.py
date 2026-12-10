@@ -1,12 +1,12 @@
 """Each layer is coloured on its own, with the user's hex codes (2026-12-09).
 
-Under a plot level every variable row is a layer. With no colour chosen
-(``spec.color`` None) the backend paints by ``Variant``: one colour per layer.
-A pin in ``PlotSpec.colors["Variant"]`` (written by Appearance › Colours from
-``layout.meta.colorable``) sets each layer's hex, the same lookup any other
-factor uses (docs/claude/plot-colors.md). This pins that the hex reaches the
-preview (plotly), the matplotlib render, the exported code and the colorable
-report, whether the layers have their own panels or share one.
+A plot of several layers paints by the ``Layer`` factor: one colour per
+layer. A layer's own ``colour`` (or a pin in ``PlotSpec.colors["Layer"]``,
+written by Appearance › Colours from ``layout.meta.colorable``) sets its hex,
+the same lookup any other factor uses (docs/claude/plot-colors.md;
+``compile_spec`` folds ``Layer.colour`` into it). This pins that the hex
+reaches the preview (plotly), the matplotlib render, the exported code and
+the colorable report, whether the layers have their own panels or share one.
 """
 
 from __future__ import annotations
@@ -20,9 +20,8 @@ import pandas as pd
 import pytest
 from matplotlib.colors import to_hex
 
-from scistackplot import LongTable, PlotKind, PlotSpec, VariantSet, generate_plot_function, resolve
+from scistackplot import LAYER_FACTOR, Layer, LongTable, PlotKind, PlotSpec, Slot, generate_plot_function, resolve
 from scistackplot.render import render_matplotlib, render_plotly
-from scistackplot.reduce.variants import VARIABLE_COLUMN, VARIANT_FACTOR
 
 LEVELS = ["subject", "condition", "trial"]
 PINS = {"Knee": "#ff0000", "Hip": "#00aa00"}
@@ -31,25 +30,26 @@ PINS = {"Knee": "#ff0000", "Hip": "#00aa00"}
 @pytest.fixture
 def table() -> LongTable:
     rows = [
-        {"subject": s, "condition": "pre", "trial": t, VARIABLE_COLUMN: v, "Knee": list(np.linspace(0, 1, 5))}
-        for v in ["Knee", "Hip"]
+        {"subject": s, "condition": "pre", "trial": t,
+         "Knee": list(np.linspace(0, 1, 5)), "Hip": list(np.linspace(1, 2, 5))}
         for s in ["01", "02"]
         for t in ["1", "2"]
     ]
     return LongTable.from_frame(
-        pd.DataFrame(rows), factors=[*LEVELS, VARIABLE_COLUMN], measures=["Knee"],
+        pd.DataFrame(rows), factors=LEVELS, measures=["Knee", "Hip"],
         name="Knee", schema_levels=LEVELS,
     )
 
 
-def _spec(hip_panel, colors=None, color=None) -> PlotSpec:
+def _spec(hip_panel, colours=None, color=None) -> PlotSpec:
+    colours = dict(PINS) if colours is None else colours
     return PlotSpec(
-        measures=["Knee"], kind=PlotKind.LINE, figure_level="subject", color=color,
-        colors={VARIANT_FACTOR: dict(PINS)} if colors is None else colors,
-        variant_sets=[
-            VariantSet(name="Knee", variable="Knee"),
-            VariantSet(name="Hip", variable="Hip", panel=hip_panel),
+        layers=[
+            Layer("Knee", PlotKind.LINE, {"value": Slot("Knee")}, colour=colours.get("Knee")),
+            Layer("Hip", PlotKind.LINE, {"value": Slot("Hip")}, panel=hip_panel, colour=colours.get("Hip")),
         ],
+        figure_level="subject",
+        color=color,
     )
 
 
@@ -74,7 +74,7 @@ def test_each_layer_takes_its_pinned_hex(table, hip_panel):
         assert _mpl_colours(figure) == set(PINS.values())
     colorable = render_plotly(figures[0])["layout"]["meta"]["colorable"]
     (entry,) = [e for e in colorable if e["role"] == "colour"]
-    assert entry["key"] == VARIANT_FACTOR
+    assert entry["key"] == LAYER_FACTOR
     assert {lvl["raw"]: (lvl["hex"].lower(), lvl["origin"]) for lvl in entry["levels"]} == {
         name: (hex_, "plot") for name, hex_ in PINS.items()
     }
@@ -83,8 +83,8 @@ def test_each_layer_takes_its_pinned_hex(table, hip_panel):
 
 
 def test_one_pinned_layer_never_moves_the_other(table):
-    spec = _spec(None, colors={VARIANT_FACTOR: {"Hip": "#00aa00"}})
-    unpinned = _plotly_colours(resolve(_spec(None, colors={}), table)[0])
+    spec = _spec(None, colours={"Hip": "#00aa00"})
+    unpinned = _plotly_colours(resolve(_spec(None, colours={}), table)[0])
     pinned = _plotly_colours(resolve(spec, table)[0])
     assert "#00aa00" in pinned
     assert len(pinned & unpinned) == 1, "Knee keeps its palette colour"

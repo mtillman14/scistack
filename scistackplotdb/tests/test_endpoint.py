@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from scistackplot import PlotKind, PlotSpec, Role
+from scistackplot import Layer, PlotKind, PlotSpec, Role, Slot
 
 from scistackplotdb import ScidbSource, default_path_template, generate_endpoint
 
@@ -12,20 +12,16 @@ pytest.importorskip("seaborn")
 
 @pytest.fixture
 def table(seeded):
-    return ScidbSource(seeded).get_table(["StepLength"])
+    return ScidbSource(seeded).layer_table(PlotSpec.of("StepLength"))
 
 
 @pytest.fixture
 def iterating_spec():
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE})
 
 
 def test_iterate_roles_become_foreach_keywords(table, iterating_spec):
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
 
     assert code.iterate_keys == ["subject"]
     assert "subject=[]," in code.foreach_source
@@ -43,8 +39,8 @@ def test_a_nested_iterated_key_carries_its_ancestors_into_for_each(table):
     pooling every subject into one figure — a different figure set from the one
     the panel previewed.
     """
-    spec = PlotSpec(measures=["StepLength"], roles={"trial": Role.ITERATE})
-    code = generate_endpoint(spec, table, input_variable="StepLength")
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.ITERATE})
+    code = generate_endpoint(spec, table)
 
     assert code.iterate_keys == ["subject", "session", "trial"]
     for key in ("subject", "session", "trial"):
@@ -55,11 +51,8 @@ def test_a_nested_iterated_key_carries_its_ancestors_into_for_each(table):
 
 def test_for_each_keys_run_in_schema_order_not_role_order(table):
     """Dict order is click order; the PathOutput template must not inherit it."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"trial": Role.ITERATE, "subject": Role.ITERATE, "session": Role.GROUP},
-    )
-    code = generate_endpoint(spec, table, input_variable="StepLength")
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.ITERATE, "subject": Role.ITERATE, "session": Role.GROUP})
+    code = generate_endpoint(spec, table)
 
     assert code.iterate_keys == ["subject", "trial"]
     assert code.path_template.index("{subject}") < code.path_template.index("{trial}")
@@ -67,12 +60,12 @@ def test_for_each_keys_run_in_schema_order_not_role_order(table):
 
 def test_plot_input_is_passed_as_a_table(table, iterating_spec):
     """plot_ does not default as_table on (only stat_ does), so say it."""
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
-    assert "as_table=['df']" in code.foreach_source
+    code = generate_endpoint(iterating_spec, table)
+    assert "as_table=['steplength']" in code.foreach_source
 
 
 def test_generated_call_has_no_finalized_argument(table, iterating_spec):
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
     assert "finalized" not in code.foreach_source
 
 
@@ -85,185 +78,130 @@ def test_path_template_names_every_iterate_key():
 
 def test_a_plot_step_declares_no_output_variable(table, iterating_spec):
     """D6/D11: the figure is recorded under its PathOutput's name."""
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
     assert code.output_variable == ""
     assert "outputs=" not in code.foreach_source
     assert 'name="steplength"' in code.foreach_source
 
 
 def test_generated_source_compiles(table, iterating_spec):
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
     compile(code.source, "<generated>", "exec")
 
 
-def test_second_measure_is_passed_as_a_second_input(seeded):
-    source = ScidbSource(seeded)
-    table = source.get_table(["StepLength"], x_measure="Mass")
-    spec = PlotSpec(
-        measures=["StepLength"],
-        x_measure="Mass",
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-        kind=PlotKind.SCATTER,
-    )
+def test_the_x_variable_is_its_own_input(seeded):
+    """Each slot is an input named for its variable (2026-12-09: no more
+    `df` / `df_x`); the function joins x onto the layer's rows."""
+    spec = PlotSpec.of("StepLength", PlotKind.SCATTER, x="Mass", roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject")
+    table = ScidbSource(seeded).layer_table(spec)
 
-    code = generate_endpoint(
-        spec, table, input_variable="StepLength", x_variable="Mass"
-    )
-    assert '"df_x": Mass,' in code.foreach_source
-    assert "as_table=['df', 'df_x']" in code.foreach_source
-    # The function TAKES the input it is passed, and joins it (until
+    code = generate_endpoint(spec, table)
+    assert '"mass": Mass,' in code.foreach_source
+    assert "as_table=['mass', 'steplength']" in code.foreach_source
+    # The function TAKES the inputs it is passed, and joins them (until
     # 2026-10-22 the signature was `(df, filename)` and for_each failed).
-    assert "(df, df_x, filename)" in code.source
-    assert "df_x[[*_on, 'Mass']]" in code.source
+    assert "(mass, steplength, filename)" in code.source
+    assert "_layer.merge(_x[[*_on, 'x']]" in code.source
     compile(code.source, "<generated>", "exec")
 
 
 def test_regression_endpoint_fits_with_csvstats(seeded):
-    source = ScidbSource(seeded)
-    table = source.get_table(["StepLength"], x_measure="Mass")
-    spec = PlotSpec(
-        measures=["StepLength"],
-        x_measure="Mass",
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-        kind=PlotKind.REGRESSION,
-    )
-    code = generate_endpoint(spec, table, input_variable="StepLength", x_variable="Mass")
+    spec = PlotSpec.of("StepLength", PlotKind.REGRESSION, x="Mass", roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject")
+    code = generate_endpoint(spec, ScidbSource(seeded).layer_table(spec))
     assert "from csvstats.regression import linear_fit" in code.source
-    assert "(df, df_x, filename)" in code.source
+    assert "(mass, steplength, filename)" in code.source
     compile(code.source, "<generated>", "exec")
 
 
 # --- variants ---------------------------------------------------------------
 #
 # Everything the GUI can do has to be writable by hand, so a variant figure has
-# to survive export. The two shapes below are the whole contract:
-#   one variant  -> one `df` input, pinned by a Variant(...) wrapper
-#   two or more  -> one input each, concatenated and labelled in the function
+# to survive export. Each slot draws ONE variant, so each slot is one input
+# with its own Variant(...) wrapper; two layers of one variable at two
+# variants are two inputs, stacked and labelled by layer in the function.
 # It cannot be one input carrying a variant column: `as_table` hands a function
 # schema keys and data columns only, never the branch-param/code columns that
 # tell variants apart (scifor's `_extract_data`).
 
+ROLES = {"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}
+
 
 @pytest.fixture
 def comparison_spec():
-    from scistackplot.model.spec import VariantSet
-
     return PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        variant_sets=[
-            VariantSet("baseline", {"Code:bandpass": "v1"}),
-            VariantSet("new filter", {"bandpass.low_hz": ["20", "50"]}),
+        layers=[
+            Layer("baseline", PlotKind.BOX, {"value": Slot("StepLength", variant={"Code:bandpass": "v1"})}),
+            Layer("new filter", PlotKind.BOX, {"value": Slot("StepLength", variant={"bandpass.low_hz": "50"})}),
         ],
+        roles=ROLES,
     )
 
 
-def test_one_variant_pins_the_single_input(table):
-    from scistackplot.model.spec import VariantSet
+def test_a_pinned_slot_pins_its_input(table):
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles=ROLES, variant={"Code:bandpass": "latest"})
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        variant_sets=[VariantSet("current", {"CodeIsLatest": True})],
-    )
+    code = generate_endpoint(spec, table)
 
-    code = generate_endpoint(spec, table, input_variable="StepLength")
-
-    assert '"df": Variant(StepLength, code_version=\'latest\')' in code.foreach_source
-    assert "def plot_steplength(df, filename)" in code.function_source
+    assert '"steplength": Variant(StepLength, fn=\'bandpass\', code_version=\'latest\')' in code.foreach_source
+    assert "def plot_steplength(steplength, filename)" in code.function_source
 
 
 def test_each_variant_becomes_its_own_input(table, comparison_spec):
-    code = generate_endpoint(comparison_spec, table, input_variable="StepLength")
+    code = generate_endpoint(comparison_spec, table)
 
-    assert '"baseline": Variant(StepLength, fn=\'bandpass\', code_version=\'v1\')' in (
-        code.foreach_source
-    )
-    # `new_filter` names no code version. This table (StepLength, saved
-    # directly, one generation) has no default pin, so — exactly like the
-    # preview (variants.effective_selection) — the row exports as written.
-    # A table WITH a default adds code_version='latest' (see
-    # test_a_row_naming_no_code_exports_current_code_when_the_table_has_a_default).
-    assert '"new_filter": Variant(StepLength, fn=\'bandpass\', low_hz=[\'20\', \'50\'])' in (
-        code.foreach_source
-    )
-    assert "as_table=['baseline', 'new_filter']" in code.foreach_source
+    assert '"steplength": Variant(StepLength, fn=\'bandpass\', code_version=\'v1\')' in code.foreach_source
+    assert '"steplength_2": Variant(StepLength, fn=\'bandpass\', low_hz=\'50\')' in code.foreach_source
+    assert "as_table=['steplength', 'steplength_2']" in code.foreach_source
 
 
-def test_a_row_naming_no_code_exports_current_code_when_the_table_has_a_default(
-    table, comparison_spec
-):
-    """Where the preview adds the source default (a variable holding several
-    generations), the export adds it too: `new_filter` names no code, so it
-    loads current code, never every version at once (2026-10-15)."""
-    from dataclasses import replace
+def test_an_unpinned_code_axis_exports_the_version_drawn_not_every_version(seeded):
+    """The preview draws an unpinned code axis at its latest version; the
+    export must not load the bare variable (every version). Regression
+    2026-12-09: the layers rewrite dropped the table's default pin, and an
+    unpinned slot exported bare. Read from the stacked table's resolved
+    selections (`layer_selections`)."""
+    import numpy as np
+    from scidb import for_each
 
-    versioned = replace(
-        table, default_pin={"CodeIsLatest": True}, latest_column="CodeIsLatest"
-    )
+    from conftest import Scaled, Signal
 
-    code = generate_endpoint(comparison_spec, versioned, input_variable="StepLength")
+    def scale_signal(signal):
+        return float(np.mean(signal))
 
-    assert (
-        '"new_filter": Variant(Variant(StepLength, fn=\'bandpass\', '
-        "low_hz=['20', '50']), code_version='latest')"
-    ) in code.foreach_source
-    # An explicit version is used as written — no flag beside it.
-    assert '"baseline": Variant(StepLength, fn=\'bandpass\', code_version=\'v1\')' in (
-        code.foreach_source
-    )
+    for body in (scale_signal, lambda signal: float(np.mean(signal) + 1)):
+        body.__name__ = "scale_signal"
+        for_each(body, inputs={"signal": Signal}, outputs=[Scaled], subject=[], session=[], trial=[])
+    spec = PlotSpec.of("Scaled", PlotKind.BOX, roles=ROLES)
+    table = ScidbSource(seeded).layer_table(spec)
+    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": "v2"}
+
+    code = generate_endpoint(spec, table)
+
+    # The version the preview drew, not scidb's per-location "latest"
+    # (user, 2026-12-09: the two differ after a partial re-run).
+    assert '"scaled": Variant(Scaled, fn=\'scale_signal\', code_version=\'v2\')' in code.foreach_source
+    # One version only: nothing to choose between, so it loads bare (wireable).
+    one = ScidbSource(seeded).layer_table(PlotSpec.of("StepLength", PlotKind.BOX, roles=ROLES))
+    plain = generate_endpoint(PlotSpec.of("StepLength", PlotKind.BOX, roles=ROLES), one)
+    assert '"steplength": StepLength,' in plain.foreach_source
 
 
-def test_the_generated_function_labels_and_stacks_them(table, comparison_spec):
-    code = generate_endpoint(comparison_spec, table, input_variable="StepLength")
+def test_the_generated_function_labels_and_stacks_them(seeded, comparison_spec):
+    code = generate_endpoint(comparison_spec, ScidbSource(seeded).layer_table(comparison_spec))
 
-    assert "def plot_steplength(baseline, new_filter, filename)" in code.function_source
-    assert "baseline.assign(**{'Variant': 'baseline'})" in code.function_source
-    assert "new_filter.assign(**{'Variant': 'new filter'})" in code.function_source
-
-
-def test_variant_input_names_are_identifiers(table):
-    """A variant is named for a reader ("20 Hz + latest"); a parameter cannot be."""
-    from scistackplot.model.spec import VariantSet
-
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        variant_sets=[
-            VariantSet("20 Hz + latest", {"bandpass.low_hz": "20"}),
-            VariantSet("50 Hz + latest", {"bandpass.low_hz": "50"}),
-        ],
-    )
-
-    code = generate_endpoint(spec, table, input_variable="StepLength")
-
-    assert "def plot_steplength(v_20_hz_latest, v_50_hz_latest, filename)" in (
-        code.function_source
-    )
+    assert "def plot_baseline_new_filter(steplength, steplength_2, filename)" in code.function_source
+    assert "_layer.assign(**{'Layer': 'baseline'})" in code.function_source
+    assert "_layer.assign(**{'Layer': 'new filter'})" in code.function_source
 
 
 def test_a_multi_function_selection_nests_variants(table):
     """Two producing functions cannot share one Variant(fn=...), and dotted-string
     kwargs would leak a reserved namespace into code the user is meant to edit."""
-    from scistackplot.model.spec import VariantSet
-
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        variant_sets=[
-            VariantSet("old load, 20 Hz", {"Code:loadEMG": "v1", "bandpass.low_hz": "20"})
-        ],
+    spec = PlotSpec.of(
+        "StepLength", PlotKind.BOX, roles=ROLES, variant={"Code:loadEMG": "v1", "bandpass.low_hz": "20"}
     )
 
-    code = generate_endpoint(spec, table, input_variable="StepLength")
+    code = generate_endpoint(spec, table)
 
     assert (
         "Variant(Variant(StepLength, fn='bandpass', low_hz='20'), "
@@ -272,7 +210,7 @@ def test_a_multi_function_selection_nests_variants(table):
 
 
 def test_generated_variant_source_compiles(table, comparison_spec):
-    code = generate_endpoint(comparison_spec, table, input_variable="StepLength")
+    code = generate_endpoint(comparison_spec, table)
 
     compile(code.function_source, "<generated>", "exec")
 
@@ -283,20 +221,20 @@ def test_generated_variant_source_compiles(table, comparison_spec):
 def test_a_plain_plot_is_fed_by_a_bare_variable_and_an_output_path(table, iterating_spec):
     from scistackplotdb import why_not_wireable
 
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
 
-    assert list(code.inputs) == ["df", "filename"]
-    assert code.inputs["df"].variable == "StepLength"
-    assert code.inputs["df"].column is None
+    assert list(code.inputs) == ["steplength", "filename"]
+    assert code.inputs["steplength"].variable == "StepLength"
+    assert code.inputs["steplength"].column is None
     assert code.inputs["filename"].template == code.path_template
-    assert code.as_table == ["df"]
+    assert code.as_table == ["steplength"]
     assert why_not_wireable(code.inputs) is None
 
 
 def test_the_snippet_is_rendered_from_the_inputs_map(table, iterating_spec):
     """Every input line of the for_each call is an `inputs` entry, in order —
     the canvas wiring reads the same map, so the two cannot drift."""
-    code = generate_endpoint(iterating_spec, table, input_variable="StepLength")
+    code = generate_endpoint(iterating_spec, table)
 
     rendered = [f'        "{p}": {i.expression},' for p, i in code.inputs.items()]
     lines = code.foreach_source.splitlines()
@@ -309,13 +247,58 @@ def test_the_snippet_is_rendered_from_the_inputs_map(table, iterating_spec):
 def test_a_variant_pin_is_not_wireable_and_says_which_input(table, comparison_spec):
     from scistackplotdb import why_not_wireable
 
-    code = generate_endpoint(comparison_spec, table, input_variable="StepLength")
+    code = generate_endpoint(comparison_spec, table)
 
-    assert code.inputs["baseline"].variable is None
-    assert not code.inputs["baseline"].wireable
+    assert code.inputs["steplength"].variable is None
+    assert not code.inputs["steplength"].wireable
     reason = why_not_wireable(code.inputs)
     assert reason is not None
-    assert "baseline = Variant(StepLength" in reason
-    assert "new_filter = Variant(StepLength" in reason
+    assert "steplength = Variant(StepLength" in reason
+    assert "steplength_2 = Variant(StepLength" in reason
     # The output path is always wireable.
     assert code.inputs["filename"].wireable
+
+
+def test_after_a_partial_rerun_the_export_loads_what_the_preview_drew(seeded):
+    """v2 run on ONE subject only. The preview's latest is v2 project-wide, so
+    it draws that subject and lists the rest as not plotted; scidb's
+    `code_version="latest"` would have loaded every subject (each at its own
+    newest). The export pins v2, and loading it gives the preview's rows."""
+    import numpy as np
+    from scidb import Variant, for_each
+
+    from conftest import Scaled, Signal
+
+    def scale_signal(signal):
+        return float(np.mean(signal))
+
+    for_each(scale_signal, inputs={"signal": Signal}, outputs=[Scaled], subject=[], session=[], trial=[])
+    first = ScidbSource(seeded).get_table(["Signal"]).frame["subject"].dropna().unique()[0]
+
+    def scale_signal(signal):  # noqa: F811 (a new code version)
+        return float(np.mean(signal) + 1)
+
+    for_each(scale_signal, inputs={"signal": Signal}, outputs=[Scaled], subject=[first], session=[], trial=[])
+
+    spec = PlotSpec.of("Scaled", PlotKind.BOX, roles=ROLES)
+    table = ScidbSource(seeded).layer_table(spec)
+    previewed = sorted(set(table.frame["subject"]))
+    assert previewed == [first], "the preview draws only the location run at v2"
+
+    code = generate_endpoint(spec, table)
+    assert "code_version='v2'" in code.foreach_source
+    assert "code_version='latest'" not in code.foreach_source
+
+    seen: list = []
+
+    def collect(scaled):
+        seen.extend(scaled["subject"].unique().tolist())
+
+    for_each(
+        collect,
+        inputs={"scaled": Variant(Scaled, fn="scale_signal", code_version="v2")},
+        outputs=[],
+        as_table=["scaled"],
+        subject=[],
+    )
+    assert sorted(set(seen)) == previewed

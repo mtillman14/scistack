@@ -95,9 +95,10 @@ ASPECT_SCHEMA_LOCATION = "schema_location"
 ASPECT_WIRING = "wiring"
 ASPECT_HIDDEN = "hidden"
 ASPECT_CONSTANTS = "constants"
-#: A plot's pin over variant space — a named ``VariantSet`` — is intent about
-#: which rows a figure reads, keyed by the set's name. It has no FACT side (a
-#: pin is not something a run records), so it resolves with history absent.
+#: A plot's pin over variant space, keyed by name. NOT WRITTEN since
+#: 2026-12-09 (Plot Studio's layers: a new slot starts at the default
+#: variant, nothing is remembered per variable); kept so statement rows in
+#: older databases still load.
 ASPECT_VARIANT_SELECTION = "variant_selection"
 #: A call-site parameter that receives the name of the column a
 #: ``for_columns`` iteration is on (deferred ``ColName()``), keyed by the

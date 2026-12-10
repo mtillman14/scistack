@@ -1,15 +1,16 @@
 """
-Saved plots: named, per-variable Plot Studio figures kept in the project
-database.
+Saved plots: named Plot Studio figures kept in the project database, ONE
+namespace per project (a plot has no main variable; user, 2026-12-09).
 
 A saved plot is **display intent**. It changes nothing a run computes, so it is
 not an aspect of the GUI's intent store (docs/claude/intent-and-fact.md §1).
 It lives here, in the layer that knows both the database and the spec, so a
 script can reopen a figure the GUI saved::
 
-    from scistackplotdb import list_saved_plots, load_saved_plot
-    saved = load_saved_plot(db, list_saved_plots(db, "StepLength")[0].plot_id)
-    render(ScidbSource(db).get_table(saved.spec.variant_variables()), saved.spec)
+    from scistackplotdb import ScidbSource, list_saved_plots, load_saved_plot
+    source = ScidbSource(db)
+    saved = load_saved_plot(db, list_saved_plots(db, variable="StepLength")[0].plot_id, source=source)
+    render(source, saved.spec)
 
 **One table, append-only.** ``_saved_plot`` holds one row per *version*.
 Saving under a name that is already showing appends a version to that plot;
@@ -31,7 +32,7 @@ open; only an explicit save writes. See ``.claude/plan-saved-plots.md``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from scistacklog import Log
 
@@ -42,8 +43,14 @@ LAYER = "scistackplotdb"
 TABLE = "_saved_plot"
 
 #: The envelope's layout version. Written on every save and logged on every
-#: load; nothing branches on it (salvage, never migrate).
-ENVELOPE_FORMAT = 1
+#: load; nothing branches on it (salvage, never migrate). 2: plots of layers.
+ENVELOPE_FORMAT = 2
+
+#: The store's scope for every saved plot: names are unique per PROJECT. The
+#: table's scope column is still called ``variable`` (its schema predates
+#: layers); plots saved per variable before 2026-12-09 sit under their
+#: variable and are not listed (no migration: their specs are refused).
+PROJECT_SCOPE = "(project)"
 
 
 class SavedPlotError(ValueError):
@@ -60,7 +67,7 @@ class SavedPlotExists(SavedPlotError):
 
     def __init__(self, existing: "SavedPlotInfo"):
         super().__init__(
-            f"{existing.variable} already has a saved plot named "
+            f"This project already has a saved plot named "
             f"{existing.name!r} (version {existing.version})."
         )
         self.existing = existing
@@ -71,16 +78,18 @@ class SavedPlotInfo:
     """One version of a saved plot, without its contents: a list row."""
 
     plot_id: str
-    variable: str
     name: str
     version: int
     saved_at: str
     hidden: bool = False
+    #: Every variable a slot of the plot uses (``PlotSpec.plotted_variables``),
+    #: for the rail's filter. Empty when the list was read without envelopes.
+    variables: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
             "plot_id": self.plot_id,
-            "variable": self.variable,
+            "variables": list(self.variables),
             "name": self.name,
             "version": self.version,
             "saved_at": self.saved_at,
@@ -109,7 +118,8 @@ class SavedPlot:
     #: The envelope format this version was written in.
     stored_format: Any = None
     #: Code versions in today's data NEWER than the ones this plot was saved
-    #: with: ``[{row, column, function, frozen, newer, newest, locations}]``
+    #: with: ``[{layer, slot, column, function, frozen, newer, newest,
+    #: locations}]``
     #: (:func:`thaw_code`). Non-empty is the GUI's cue to ask "switch to
     #: latest?". Empty for a plot that follows latest or recorded no version.
     newer: list = field(default_factory=list)
@@ -161,36 +171,35 @@ def _table_exists(db) -> bool:
 
 def save_plot(
     db,
-    variable: str,
     name: str,
     spec,
     view: dict | None = None,
     *,
     overwrite: bool = True,
     current_plot_id: str | None = None,
-    table=None,
-    table_for: Callable[[Any], Any] | None = None,
+    source=None,
     stats: dict | None = None,
     plot_type_hash: str | None = None,
 ) -> SavedPlotInfo:
-    """Save *spec* under *name* for *variable*, returning the new version.
+    """Save *spec* under *name* (unique in the project), returning the new
+    version.
 
     *plot_type_hash* is the code hash of the plot type drawing *spec*
     (``scicanonicalhash.compute_function_hash``), recorded so that opening the
     plot after the type's code changed can say so (:func:`load_saved_plot`).
     A plot type's code is not frozen: only today's code can run.
 
-    **Freezes the code it drew.** Given the table the plot draws from
-    (*table*, or *table_for* to load it from the spec), every variant row not
-    following latest records the function hashes of its rows
+    **Freezes the code it drew.** Given the data *source* (anything with
+    ``variant_table(variable)``, e.g. ``ScidbSource``), every slot not
+    following latest records the function hashes of the records it draws
     (:func:`freeze_code`), so the plot reopens on that version after the code
-    changes. Without a table nothing is frozen and the plot reopens on current
-    code; that is logged.
+    changes. Without a source nothing is frozen and the plot reopens on
+    current code; that is logged.
 
     A visible plot of that name gets a new version, so the previous one is
     kept as history. Otherwise a new plot is started, even when a removed
     (hidden) plot had that name, because a new plot does not inherit an old
-    plot's history.
+    plot's history. :func:`unique_plot_name` offers a free name.
 
     With ``overwrite=False``, adding a version to an existing plot is allowed
     only when that plot is *current_plot_id* (the one the user has open).
@@ -206,7 +215,6 @@ def save_plot(
     """
     from scistackplot import PlotSpec, __version__ as plot_version
 
-    variable = _check_text(variable, "variable")
     name = check_name(name)
     if isinstance(spec, dict):
         try:
@@ -220,26 +228,22 @@ def save_plot(
     if stats is not None and not isinstance(stats, dict):
         raise SavedPlotError(f"stats must be a table of settings, got {type(stats).__name__}")
 
-    if table is None and table_for is not None:
+    frozen_code: dict = {}
+    if source is not None:
         try:
-            table = table_for(spec)
+            frozen_code = freeze_code(db, spec, source)
         except Exception as exc:
             Log.warn(
-                "[saved_plot] %s / %r: the data could not be loaded to freeze its "
-                "code version (%s); saving unfrozen",
-                variable,
+                "[saved_plot] %r: the data could not be loaded to freeze its code "
+                "version (%s); saving unfrozen",
                 name,
                 exc,
                 layer=LAYER,
             )
-    if table is not None:
-        frozen_code = freeze_code(db, spec, table)
     else:
-        frozen_code = {}
         Log.info(
-            "[saved_plot] %s / %r: no table given, so no code version is frozen "
+            "[saved_plot] %r: no source given, so no code version is frozen "
             "(the plot reopens on current code)",
-            variable,
             name,
             layer=LAYER,
         )
@@ -252,28 +256,56 @@ def save_plot(
         "saved_with": {"scistackplot": plot_version},
         FROZEN_KEY: frozen_code,
     }
-    if getattr(spec, "custom", None) is not None:
-        envelope[PLOT_TYPE_KEY] = {"function": spec.custom.function, "hash": plot_type_hash}
+    custom = _custom_of(spec)
+    if custom is not None:
+        envelope[PLOT_TYPE_KEY] = {"function": custom.function, "hash": plot_type_hash}
         Log.info(
-            "[saved_plot] %s / %r: drawn by plot type %s (code %s)",
-            variable, name, spec.custom.function, plot_type_hash or "not recorded",
+            "[saved_plot] %r: drawn by plot type %s (code %s)",
+            name, custom.function, plot_type_hash or "not recorded",
             layer=LAYER,
         )
     row, _new = STORE.save(
         db,
-        variable,
+        PROJECT_SCOPE,
         name,
         envelope,
         overwrite=overwrite,
         current_id=current_plot_id,
         on_clash=lambda clash: SavedPlotExists(_info(clash)),
     )
-    return _info(row)
+    info = _info(row, variables=spec.plotted_variables())
+    Log.info(
+        "[saved_plot] saved %r version %d: %d layer(s) over %s",
+        info.name, info.version, len(spec.layers), list(info.variables) or "no variables",
+        layer=LAYER,
+    )
+    return info
+
+
+def unique_plot_name(db, base: str) -> str:
+    """*base*, or ``base (2)``, ``base (3)``… — the first name no VISIBLE plot
+    of the project has. The one owner of naming a new plot (the panel asks it
+    rather than guessing; a removed plot's name is free again)."""
+    base = check_name(base)
+    taken = {info.name for info in list_saved_plots(db)}
+    if base not in taken:
+        return base
+    stem = base
+    import re
+
+    match = re.fullmatch(r"(.*) \((\d+)\)", base)
+    if match:
+        stem = match.group(1)
+    n = 2
+    while f"{stem} ({n})" in taken:
+        n += 1
+    Log.info("[saved_plot] %r is taken: offering %r", base, f"{stem} ({n})", layer=LAYER)
+    return f"{stem} ({n})"
 
 
 def rename_saved_plot(db, plot_id: str, new_name: str) -> SavedPlotInfo:
     """Rename a plot (every version). Refused when another visible plot of
-    the same variable already has that name."""
+    the project already has that name."""
     return _info(STORE.rename(db, plot_id, new_name))
 
 
@@ -288,9 +320,39 @@ def hide_saved_plot(db, plot_id: str, hidden: bool = True) -> SavedPlotInfo:
 # ---------------------------------------------------------------------------
 
 
-def list_saved_plots(db, variable: str, *, include_hidden: bool = False) -> list[SavedPlotInfo]:
-    """The newest version of each saved plot of *variable*, newest first."""
-    return [_info(row) for row in STORE.list_rows(db, variable, include_hidden=include_hidden)]
+def list_saved_plots(
+    db, *, variable: str | None = None, include_hidden: bool = False
+) -> list[SavedPlotInfo]:
+    """The newest version of each saved plot of the project, newest first;
+    with *variable*, only the plots a slot of which uses it. One query: the
+    envelopes come with the rows (``list_rows(with_envelope=True)``)."""
+    out = []
+    for row in STORE.list_rows(db, PROJECT_SCOPE, include_hidden=include_hidden, with_envelope=True):
+        info = _info(row[:6], variables=_variables_in(row[6]))
+        if variable is None or variable in info.variables:
+            out.append(info)
+    Log.debug(
+        "[saved_plot] list%s: %d plot(s)", f" using {variable!r}" if variable else "", len(out),
+        layer=LAYER,
+    )
+    return out
+
+
+def _variables_in(envelope_json) -> tuple[str, ...]:
+    """The plotted variables of a stored envelope, read leniently (a list row
+    never fails over one bad envelope)."""
+    import json
+
+    try:
+        layers = (json.loads(envelope_json).get("spec") or {}).get("layers") or []
+        names = [
+            slot.get("variable")
+            for layer in layers if isinstance(layer, dict)
+            for slot in (layer.get("slots") or {}).values() if isinstance(slot, dict)
+        ]
+    except Exception:
+        return ()
+    return tuple(dict.fromkeys(n for n in names if isinstance(n, str) and n))
 
 
 def saved_plot_history(db, plot_id: str) -> list[SavedPlotInfo]:
@@ -303,8 +365,7 @@ def load_saved_plot(
     plot_id: str,
     *,
     version: int | None = None,
-    table=None,
-    table_for: Callable[[Any], Any] | None = None,
+    source=None,
     plot_type_hashes: "dict[str, str | None] | None" = None,
 ) -> SavedPlot:
     """Open a saved plot (its newest version unless *version* is given).
@@ -315,17 +376,14 @@ def load_saved_plot(
     spec renamed, a missing one and a changed code hash each add a note.
     Without it the plot type is not checked.
 
-    The spec is read with :func:`scistackplot.restore_spec`, so a plot saved
-    by an older version of the plotting layer still opens. Settings that no
-    longer exist or no longer parse come back as notes.
+    The spec is read with :func:`scistackplot.restore_spec`. A plot saved
+    before plots were made of layers is refused there (no migration).
 
-    To also reconcile the spec with today's data, pass either *table* (the
-    ``LongTable`` the plot will draw from) or *table_for*, a callable that
-    loads that table from the RESTORED spec. The table depends on the spec
-    (its variant rows and factor variables decide what gets loaded), so a
-    caller that cannot know the spec in advance hands over the loader. The
-    GUI does this with its cached source. A loader that raises does not fail
-    the open: the plot opens unreconciled, with a note saying why.
+    Given the data *source* (``ScidbSource``: ``variant_table`` and
+    ``layer_table``), the stored code versions are applied to each slot
+    (:func:`thaw_code`) and the spec is reconciled with today's data. Data
+    that cannot be loaded does not fail the open: the plot opens
+    unreconciled, with a note saying why.
 
     Never rewrites the stored copy: a later build may salvage more of it.
     """
@@ -333,27 +391,51 @@ def load_saved_plot(
 
     row, text = STORE.load(db, plot_id, version)
     info = _info(row)
-    envelope = STORE.parse_envelope(
-        text, f"{info.variable} / {info.name!r} version {info.version}"
-    )
+    label = f"{info.name!r} version {info.version}"
+    envelope = STORE.parse_envelope(text, label)
 
-    restored = restore_spec(envelope.get("spec"), fallback_measure=info.variable)
-    spec, notes = restored.spec, list(restored.notes)
-    if plot_type_hashes is not None and spec.custom is not None:
+    from scistackplot import PlotSpec, RestoreError
+
+    try:
+        restored = restore_spec(envelope.get("spec"))
+        spec, notes = restored.spec, list(restored.notes)
+    except RestoreError as exc:
+        # A damaged row (not a table, no spec): opens as an empty plot the
+        # user can fill in, never as an error. A pre-layers row is a
+        # LegacySpecError, not a RestoreError, and is still refused.
+        Log.warn("[saved_plot] %s: stored spec unreadable (%s); opening empty", label, exc, layer=LAYER)
+        spec = PlotSpec()
+        notes = [RestoreNote("spec", NoteKind.INVALID_VALUE, f"the stored plot could not be read: {exc}")]
+    info = _info(row, variables=spec.plotted_variables())
+    if plot_type_hashes is not None and _custom_of(spec) is not None:
         spec, type_notes = _check_plot_type(
-            spec, envelope.get(PLOT_TYPE_KEY), plot_type_hashes,
-            label=f"{info.variable} / {info.name!r}",
+            spec, envelope.get(PLOT_TYPE_KEY), plot_type_hashes, label=label,
         )
         notes.extend(type_notes)
-    if table is None and table_for is not None:
+    newer: list = []
+    frozen_code = envelope.get(FROZEN_KEY)
+    if source is not None and isinstance(frozen_code, dict) and frozen_code:
+        # Before reconcile, so it checks the roles against the FROZEN data.
         try:
-            table = table_for(spec)
+            spec, newer, thaw_notes = thaw_code(db, spec, source, frozen_code, label=label)
+            notes.extend(thaw_notes)
+        except Exception as exc:
+            Log.warn("[saved_plot] %s: frozen versions not applied (%s)", label, exc, layer=LAYER)
+    elif not frozen_code:
+        # Saved with no source: opens on current code with no prompt.
+        Log.info(
+            "[saved_plot] %s: no frozen code version stored; opening on current code",
+            label,
+            layer=LAYER,
+        )
+    if source is not None and spec.layers:
+        try:
+            table = source.layer_table(spec)
         except Exception as exc:
             Log.warn(
-                "[saved_plot] %s / %r: today's data could not be loaded for "
-                "reconciling (%s); opening unreconciled",
-                info.variable,
-                info.name,
+                "[saved_plot] %s: today's data could not be loaded for reconciling "
+                "(%s); opening unreconciled",
+                label,
                 exc,
                 layer=LAYER,
             )
@@ -365,36 +447,16 @@ def load_saved_plot(
                     f"not checked against it: {exc}",
                 )
             )
-    newer: list = []
-    frozen_code = envelope.get(FROZEN_KEY)
-    if table is not None and isinstance(frozen_code, dict) and frozen_code:
-        # Before reconcile, so it checks the roles against the table the
-        # FROZEN rows derive (docs/claude/variant-row-selection.md).
-        spec, newer, thaw_notes = thaw_code(
-            db, spec, table, frozen_code, label=f"{info.variable} / {info.name!r}"
-        )
-        notes.extend(thaw_notes)
-    elif not frozen_code:
-        # Saved before freezing existed, or with no table: opens on current
-        # code with no prompt. Nothing is back-filled (no migrations).
-        Log.info(
-            "[saved_plot] %s / %r: no frozen code version stored; opening on "
-            "current code",
-            info.variable,
-            info.name,
-            layer=LAYER,
-        )
-    if table is not None:
-        reconciled = reconcile(spec, table)
-        spec, notes = reconciled.spec, notes + list(reconciled.notes)
+        else:
+            reconciled = reconcile(spec, table)
+            spec, notes = reconciled.spec, notes + list(reconciled.notes)
 
     view = envelope.get("view")
     if not isinstance(view, dict):
         Log.warn(
-            "[saved_plot] %s / %r: stored view settings are not a table (%r); "
+            "[saved_plot] %s: stored view settings are not a table (%r); "
             "opening with the panel's defaults",
-            info.variable,
-            info.name,
+            label,
             view,
             layer=LAYER,
         )
@@ -402,17 +464,14 @@ def load_saved_plot(
 
     stats = envelope.get("stats")
     if stats is not None and not isinstance(stats, dict):
-        Log.warn("[saved_plot] %s / %r: stored stats settings are not a table (%r); ignored",
-                 info.variable, info.name, stats, layer=LAYER)
+        Log.warn("[saved_plot] %s: stored stats settings are not a table (%r); ignored",
+                 label, stats, layer=LAYER)
         stats = None
 
     stored_format = envelope.get("format")
     Log.info(
-        "[saved_plot] opened %s / %r version %d (envelope format %r, saved with %s): "
-        "%d note(s)",
-        info.variable,
-        info.name,
-        info.version,
+        "[saved_plot] opened %s (envelope format %r, saved with %s): %d note(s)",
+        label,
         stored_format,
         envelope.get("saved_with"),
         len(notes),
@@ -443,119 +502,102 @@ def check_name(name: Any) -> str:
     return STORE.check_name(name)
 
 
-def _check_text(value: Any, what: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise SavedPlotError(f"A saved plot needs a {what}.")
-    return value.strip()
+def _custom_of(spec):
+    """The plot type drawing *spec*, or None: its lead layer's
+    (``CompiledSpec.custom``, the owner every renderer reads)."""
+    from scistackplot import compile_spec
+
+    return compile_spec(spec).custom
 
 
-def _info(row) -> SavedPlotInfo:
-    plot_id, variable, name, version, saved_at, hidden = row
+def _info(row, variables=()) -> SavedPlotInfo:
+    plot_id, _scope, name, version, saved_at, hidden = row
     return SavedPlotInfo(
         plot_id=str(plot_id),
-        variable=str(variable),
         name=str(name),
         version=int(version),
         saved_at=str(saved_at),
         hidden=bool(hidden),
+        variables=tuple(variables),
     )
 
 
 # ---------------------------------------------------------------------------
-# Frozen code versions (docs/claude/variant-row-selection.md)
+# Frozen code versions (docs/claude/plot-layers-and-slots.md)
 # ---------------------------------------------------------------------------
 #
-# A saved plot remembers WHICH CODE drew it. At save time every variant row
-# that does not follow latest records the function hashes of the rows it drew
+# A saved plot remembers WHICH CODE drew it. At save time every slot that does
+# not follow latest records the function hashes of the records it draws
 # (``frozen_code`` in the envelope). On open, those hashes become today's
-# ordinals in ``VariantSet.frozen`` — so the figure reopens on the version it
-# was saved with — and anything newer is reported as ``SavedPlot.newer`` for
-# the GUI's "switch to latest?" prompt. Hashes, not ordinals, are stored
-# because ordinals renumber after a real Variants-popup delete.
+# ordinals in ``Slot.frozen`` — so the figure reopens on the version it was
+# saved with — and anything newer is reported as ``SavedPlot.newer`` for the
+# GUI's "switch to latest?" prompt. Hashes, not ordinals, are stored because
+# ordinals renumber after a real Variants-popup delete.
 
-#: Envelope key: ``{str(row_index): {function_name: [function_hash, ...]}}``.
+#: Envelope key: ``{layer: {slot: {function_name: [function_hash, ...]}}}``.
 FROZEN_KEY = "frozen_code"
 #: The plot type that drew a saved plot and its code hash at save time:
 #: ``{"function": name, "hash": hash | None}`` (`save_plot(plot_type_hash=)`).
 PLOT_TYPE_KEY = "plot_type"
 
 
-def _row_masks(spec, table) -> list[tuple[int, Any]]:
-    """``[(row_index, mask)]`` — the rows each variant row DRAWS, by the same
-    owner and first-match-wins order the figure uses
-    (``scistackplot.reduce.variants.row_mask`` / ``apply_variant_sets``).
-
-    With no row concrete, the figure draws an empty row's effective selection;
-    that is frozen as row 0 (synthesised on open if the spec has none).
-    """
-    import pandas as pd
-    from scistackplot.model.spec import VariantSet
-    from scistackplot.reduce.variants import defined_sets, is_stated, row_mask
-
-    frame = table.frame
-    if not defined_sets(spec.variant_sets):
-        first = spec.variant_sets[0] if spec.variant_sets else VariantSet()
-        return [(0, row_mask(table, spec, first))]
-    claimed = pd.Series(False, index=frame.index)
-    out = []
-    for index, variant in enumerate(spec.variant_sets):
-        if not is_stated(variant, index):
-            continue
-        fresh = row_mask(table, spec, variant) & ~claimed
-        claimed |= fresh
-        out.append((index, fresh))
-    return out
+def _slots(spec):
+    """``[(layer, slot_name, slot)]`` for every slot of every layer (axis
+    lines included: they draw data of a version too)."""
+    return [(layer, name, slot) for layer in spec.layers for name, slot in layer.slots.items() if slot.variable]
 
 
-def freeze_code(db, spec, table) -> dict[str, dict[str, list[str]]]:
-    """The envelope's ``frozen_code``: per variant row not following latest,
-    every function in the drawn records' chains and the hash(es) it ran.
+def freeze_code(db, spec, source) -> dict:
+    """The envelope's ``frozen_code``: per slot not following latest, every
+    function in the chains of the records it draws and the hash(es) it ran.
 
-    Works with ONE version too (the usual state at save time): there is no
-    ``Code:`` column then, but the chain still names the hash, and that is
-    what lets the plot reopen on it after a second version appears.
+    Each slot's records are its variable's narrowed to its ONE variant
+    (``variants.narrow_slot`` over ``source.variant_table``, the rule the
+    figure uses). Works with ONE version too (the usual state at save time):
+    there is no ``Code:`` column then, but the chain still names the hash,
+    and that is what lets the plot reopen on it after a second version
+    appears.
     """
     from scidb.provenance.query import code_versions_batch
+    from scistackplot.reduce.variants import narrow_slot
 
-    frame = table.frame
-    if "record_id" not in frame.columns:
-        Log.warn(
-            "[saved_plot] %r: the table has no record_id column, so no code "
-            "version can be frozen — the plot will reopen on current code",
-            getattr(table, "name", None),
-            layer=LAYER,
-        )
-        return {}
-    rows = _row_masks(spec, table)
-    follow = {
-        index for index, variant in enumerate(spec.variant_sets) if variant.follow_latest
-    }
-    wanted = {index: mask for index, mask in rows if index not in follow}
-    record_ids = sorted(
-        {
-            str(rid)
-            for mask in wanted.values()
-            for rid in frame.loc[mask, "record_id"].dropna().unique()
-        }
-    )
+    wanted: dict[tuple[str, str], list[str]] = {}
+    following = []
+    for layer, name, slot in _slots(spec):
+        if slot.follow_latest:
+            following.append(f"{layer.name}/{name}")
+            continue
+        table = source.variant_table(slot.variable)
+        rows = narrow_slot(table, slot).frame
+        if "record_id" not in rows.columns:
+            Log.warn(
+                "[saved_plot] %s/%s: %s has no record_id column, so its code "
+                "version cannot be frozen — it will reopen on current code",
+                layer.name, name, slot.variable, layer=LAYER,
+            )
+            continue
+        wanted[(layer.name, name)] = [str(r) for r in rows["record_id"].dropna().unique()]
+    record_ids = sorted({rid for ids in wanted.values() for rid in ids})
     chains = code_versions_batch(db._duck, record_ids) if record_ids else {}
-    frozen: dict[str, dict[str, list[str]]] = {}
-    for index, mask in wanted.items():
+    frozen: dict[str, dict[str, dict[str, list[str]]]] = {}
+    for (layer_name, slot_name), ids in wanted.items():
         by_fn: dict[str, set] = {}
-        for rid in frame.loc[mask, "record_id"].dropna().unique():
-            for fn_name, fn_hash in (chains.get(str(rid)) or {}).items():
+        for rid in ids:
+            for fn_name, fn_hash in (chains.get(rid) or {}).items():
                 by_fn.setdefault(fn_name, set()).add(fn_hash)
         if by_fn:
-            frozen[str(index)] = {fn: sorted(hashes) for fn, hashes in sorted(by_fn.items())}
+            frozen.setdefault(layer_name, {})[slot_name] = {
+                fn: sorted(hashes) for fn, hashes in sorted(by_fn.items())
+            }
     Log.info(
-        "[saved_plot] froze code for %d row(s) over %d record(s): %s%s",
-        len(frozen),
+        "[saved_plot] froze code for %d slot(s) over %d record(s): %s%s",
+        sum(len(v) for v in frozen.values()),
         len(record_ids),
         {
-            index: {fn: [h[:12] for h in hashes] for fn, hashes in fns.items()}
-            for index, fns in frozen.items()
+            f"{layer}/{slot}": {fn: [h[:12] for h in hashes] for fn, hashes in fns.items()}
+            for layer, slots in frozen.items() for slot, fns in slots.items()
         },
-        f" (rows following latest: {sorted(follow)})" if follow else "",
+        f" (slots following latest: {following})" if following else "",
         layer=LAYER,
     )
     return frozen
@@ -568,7 +610,10 @@ def _strip_frozen(spec):
 
     return replace(
         spec,
-        variant_sets=[replace(v, frozen={}) for v in spec.variant_sets],
+        layers=[
+            replace(layer, slots={n: replace(s, frozen={}) for n, s in layer.slots.items()})
+            for layer in spec.layers
+        ],
     )
 
 
@@ -582,153 +627,154 @@ def _code_columns(table) -> dict[str, str]:
     return out
 
 
-def thaw_code(db, spec, table, frozen_code: dict, *, label: str = ""):
+def thaw_code(db, spec, source, frozen_code: dict, *, label: str = ""):
     """``(spec, newer, notes)`` — apply a stored freeze to today's data.
 
-    For each frozen row and function that is CURRENTLY an axis (two or more
-    versions, so a ``Code:`` column), the stored hashes become today's
-    ordinals in ``VariantSet.frozen``. A single-version function needs
-    nothing. ``newer`` lists, per row and function, the versions present in
-    the data that are newer than every frozen one — what the GUI asks about.
+    For each frozen slot and function that is CURRENTLY an axis of the
+    slot's variable (two or more versions, so a ``Code:`` column), the stored
+    hash becomes today's ordinal in ``Slot.frozen`` (the newest, should the
+    slot's records have run more than one). A single-version function needs
+    nothing. ``newer`` lists, per slot and function, the versions present in
+    the data that are newer than the frozen one — what the GUI asks about.
 
     A frozen hash that no longer exists (its version was deleted) is NOT
-    silently replaced: it gets a note, and the row falls back to the
-    remaining frozen versions or, with none left, to current code — which the
-    note says, and ``newer`` offers to make permanent.
+    silently replaced: it gets a note, and the slot falls back to current
+    code — which the note says, and ``newer`` offers to make permanent.
     """
     from dataclasses import replace
 
     from scidb.provenance.query import function_versions
     from scistackplot import NoteKind, RestoreNote
-    from scistackplot.model.spec import VariantSet
-    from scistackplot.reduce.variants import _ordinal_rank
+    from scistackplot.model.spec import layer_path
+    from scistackplot.reduce.variants import ordinal_rank
 
     if not frozen_code:
         return spec, [], []
-    columns = _code_columns(table)
-    fn_names = sorted({fn for fns in frozen_code.values() for fn in fns})
+    fn_names = sorted({
+        fn for slots in frozen_code.values() if isinstance(slots, dict)
+        for fns in slots.values() if isinstance(fns, dict) for fn in fns
+    })
     versions = function_versions(db._duck, fn_names)
-    sets = list(spec.variant_sets)
     newer: list[dict] = []
     notes: list = []
-    frame = table.frame
-    levels = [key for key in table.schema_levels if key in frame.columns]
-
-    for raw_index, fns in sorted(frozen_code.items(), key=lambda kv: int(kv[0])):
-        index = int(raw_index)
-        if index >= len(sets):
-            if index == 0 and not sets:
-                sets.append(VariantSet())
-            else:
+    layers = []
+    for layer in spec.layers:
+        stored = frozen_code.get(layer.name) if isinstance(frozen_code.get(layer.name), dict) else {}
+        slots = dict(layer.slots)
+        for slot_name, slot in layer.slots.items():
+            fns = stored.get(slot_name)
+            if not isinstance(fns, dict) or slot.follow_latest:
                 continue
-        variant = sets[index]
-        if variant.follow_latest:
-            continue
-        frozen: dict[str, list[str]] = {}
-        for fn_name, hashes in fns.items():
-            by_hash = {v["function_hash"]: v["version"] for v in versions.get(fn_name, [])}
-            ordinals = [by_hash[h] for h in hashes if h in by_hash]
-            missing = [h for h in hashes if h not in by_hash]
-            if missing:
-                notes.append(
-                    RestoreNote(
-                        f"variant_sets[{index}]",
-                        NoteKind.NOT_IN_DATA,
-                        f"the {fn_name} version(s) this plot was saved with "
-                        f"({', '.join(h[:12] for h in missing)}) no longer exist"
-                        + ("" if ordinals else "; showing the current version instead"),
+            table = source.variant_table(slot.variable)
+            columns = _code_columns(table)
+            frame = table.frame
+            keys = [key for key in table.schema_levels if key in frame.columns]
+            frozen: dict[str, str] = {}
+            for fn_name, hashes in fns.items():
+                by_hash = {v["function_hash"]: v["version"] for v in versions.get(fn_name, [])}
+                ordinals = [by_hash[h] for h in hashes if h in by_hash]
+                missing = [h for h in hashes if h not in by_hash]
+                if missing:
+                    notes.append(
+                        RestoreNote(
+                            layer_path(layer.name, "slots", slot_name),
+                            NoteKind.NOT_IN_DATA,
+                            f"the {fn_name} version(s) {layer.name} was saved with "
+                            f"({', '.join(h[:12] for h in missing)}) no longer exist"
+                            + ("" if ordinals else "; showing the current version instead"),
+                        )
                     )
+                column = columns.get(fn_name)
+                if column is None:
+                    continue  # one version today: nothing to choose between
+                if ordinals:
+                    frozen[column] = max(ordinals, key=ordinal_rank)
+                top = max((ordinal_rank(o) for o in ordinals), default=0)
+                present = frame[column].dropna().astype(str)
+                later = sorted(
+                    {level for level in present.unique() if ordinal_rank(level) > top},
+                    key=ordinal_rank,
                 )
-            column = columns.get(fn_name)
-            if column is None:
-                continue  # one version today: nothing to choose between
-            if ordinals:
-                frozen[column] = sorted(set(ordinals), key=_ordinal_rank)
-            present = frame[column].dropna().astype(str)
-            top = max((_ordinal_rank(o) for o in ordinals), default=0)
-            later = sorted(
-                {level for level in present.unique() if _ordinal_rank(level) > top},
-                key=_ordinal_rank,
-            )
-            if later:
-                at = frame[frame[column].astype(str).isin(later)]
-                newer.append(
-                    {
-                        "row": index,
-                        "column": column,
-                        "function": fn_name,
-                        "frozen": list(frozen.get(column, [])),
-                        "newer": later,
-                        "newest": later[-1],
-                        "locations": int(len(at[levels].drop_duplicates())) if levels else int(len(at)),
-                    }
-                )
-        if frozen:
-            sets[index] = replace(variant, frozen=frozen)
-
+                if later:
+                    at = frame[frame[column].astype(str).isin(later)]
+                    newer.append(
+                        {
+                            "layer": layer.name,
+                            "slot": slot_name,
+                            "column": column,
+                            "function": fn_name,
+                            "frozen": [frozen[column]] if column in frozen else [],
+                            "newer": later,
+                            "newest": later[-1],
+                            "locations": int(len(at[keys].drop_duplicates())) if keys else int(len(at)),
+                        }
+                    )
+            if frozen:
+                slots[slot_name] = replace(slot, frozen=frozen)
+        layers.append(replace(layer, slots=slots))
+    spec = replace(spec, layers=layers)
     Log.info(
         "[saved_plot] %s: frozen code -> %s; newer: %s",
         label,
-        {i: v.frozen for i, v in enumerate(sets) if v.frozen} or "nothing to pin",
-        [f"row {n['row']} {n['function']} {n['frozen']} < {n['newer']}" for n in newer]
+        {f"{layer.name}/{name}": slot.frozen for layer, name, slot in _slots(spec) if slot.frozen}
+        or "nothing to pin",
+        [f"{n['layer']}/{n['slot']} {n['function']} {n['frozen']} < {n['newer']}" for n in newer]
         or "none",
         layer=LAYER,
     )
-    return replace(spec, variant_sets=sets), newer, notes
+    return spec, newer, notes
 
 
-def follow_latest_saved_plot(db, plot_id: str, *, table=None) -> SavedPlotInfo:
-    """Answer "switch to latest" for a saved plot: append a version whose rows
-    follow latest code from now on (never frozen again, never asked again).
+def follow_latest_saved_plot(db, plot_id: str, *, source=None) -> SavedPlotInfo:
+    """Answer "switch to latest" for a saved plot: append a version whose
+    slots follow latest code from now on (never frozen again, never asked
+    again).
 
-    Each row drops its frozen pins AND its own code choices (``Code:``/``Run:``
-    keys and the latest flag) — a row still saying ``Code:f = v1`` would keep
-    drawing v1. What remains (branch params, the variable) is kept, and the
-    row then draws current code by the effective-selection rule. Appends, as
-    any re-save does; older versions stay.
+    Each slot drops its frozen pins AND its own code choices (``Code:`` /
+    ``Run:`` keys) — a slot still saying ``Code:f = v1`` would keep drawing
+    v1. Its parameter choices are kept. Appends, as any re-save does; older
+    versions stay.
     """
     from dataclasses import replace
 
     from scistackplot import restore_spec
-    from scistackplot.model.spec import VariantSet
     from scistackplot.reduce.variants import is_function_axis
-
-    from .load import LATEST_COLUMN
 
     row, text = STORE.load(db, plot_id, None)
     info = _info(row)
-    envelope = STORE.parse_envelope(text, f"{info.variable} / {info.name!r}")
-    spec = restore_spec(envelope.get("spec"), fallback_measure=info.variable).spec
-    sets = list(spec.variant_sets) or [VariantSet()]
-    sets = [
-        replace(
-            variant,
-            frozen={},
-            follow_latest=True,
-            selection={
-                key: value
-                for key, value in variant.selection.items()
-                if not is_function_axis(key) and key != LATEST_COLUMN
-            },
-        )
-        for variant in sets
-    ]
-    spec = replace(spec, variant_sets=sets)
+    envelope = STORE.parse_envelope(text, repr(info.name))
+    spec = restore_spec(envelope.get("spec")).spec
+    spec = replace(
+        spec,
+        layers=[
+            replace(
+                layer,
+                slots={
+                    name: replace(
+                        slot,
+                        frozen={},
+                        follow_latest=True,
+                        variant={k: v for k, v in slot.variant.items() if not is_function_axis(k)},
+                    )
+                    for name, slot in layer.slots.items()
+                },
+            )
+            for layer in spec.layers
+        ],
+    )
     view = envelope.get("view") if isinstance(envelope.get("view"), dict) else {}
     new_info = save_plot(
         db,
-        info.variable,
         info.name,
         spec,
         view,
         overwrite=True,
         current_plot_id=plot_id,
-        table=table,
+        source=source,
         stats=envelope.get("stats") if isinstance(envelope.get("stats"), dict) else None,
     )
     Log.info(
-        "[saved_plot] %s / %r now follows latest code (version %d -> %d)",
-        info.variable,
+        "[saved_plot] %r now follows latest code (version %d -> %d)",
         info.name,
         info.version,
         new_info.version,
@@ -747,23 +793,31 @@ def _check_plot_type(spec, stored, hashes: dict, *, label: str):
 
     from scistackplot import NoteKind, RestoreNote
     from scistackplot.export.custom import find_plot_type
+    from scistackplot.model.spec import layer_path
+
+    from scistackplot import PlotKind
 
     notes = []
-    name = spec.custom.function
-    found, note = find_plot_type(name, hashes)
-    if note:
-        notes.append(RestoreNote("custom.function", NoteKind.KIND_UNAVAILABLE, note, name))
-    if found is None:
-        return spec, notes
-    if found != name:
-        spec = replace(spec, custom=replace(spec.custom, function=found))
-    then = stored.get("hash") if isinstance(stored, dict) else None
-    now = hashes.get(found)
-    if then and now and then != now:
-        message = (
-            f"{found}'s code changed since this plot was saved; it is drawn with "
-            f"today's code."
-        )
-        notes.append(RestoreNote("custom.function", NoteKind.CODE_CHANGED, message, then))
-        Log.info("[saved_plot] %s: %s (%s -> %s)", label, message, then, now, layer=LAYER)
-    return spec, notes
+    layers = []
+    for layer in spec.layers:
+        if layer.kind is not PlotKind.CUSTOM or layer.custom is None:
+            layers.append(layer)
+            continue
+        path = layer_path(layer.name, "custom", "function")
+        name = layer.custom.function
+        found, note = find_plot_type(name, hashes)
+        if note:
+            notes.append(RestoreNote(path, NoteKind.KIND_UNAVAILABLE, note, name))
+        if found is not None and found != name:
+            layer = replace(layer, custom=replace(layer.custom, function=found))
+        layers.append(layer)
+        then = stored.get("hash") if isinstance(stored, dict) else None
+        now = hashes.get(found) if found is not None else None
+        if then and now and then != now:
+            message = (
+                f"{found}'s code changed since this plot was saved; it is drawn with "
+                f"today's code."
+            )
+            notes.append(RestoreNote(path, NoteKind.CODE_CHANGED, message, then))
+            Log.info("[saved_plot] %s: %s (%s -> %s)", label, message, then, now, layer=LAYER)
+    return replace(spec, layers=layers), notes

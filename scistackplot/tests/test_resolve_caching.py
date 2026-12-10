@@ -4,7 +4,7 @@ Stage 1: the resolve path must not redo work it has already done.
 Three independent changes, tested here together because they share one
 property — the figures must come out identical no matter how much was reused:
 
-* ``BaseSource.get_table`` memoizes built tables;
+* ``BaseSource.get_table`` / ``layer_table`` memoize built tables;
 * ``reduce._plan`` memoizes everything decided before per-figure work;
 * the 1-D explode happens per FIGURE rather than once over the whole fan-out.
 
@@ -20,6 +20,7 @@ import logging
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import DataFrameSource, PlotSpec, Role, resolve, resolve_one
 import scistackplot.reduce.resolve as reduce_mod
 from scistackplot.model.spec import FacetOptions, PlotKind
@@ -73,51 +74,52 @@ def _count_builds(monkeypatch) -> list:
     return builds
 
 
+def _two_layers(*order: str) -> PlotSpec:
+    from scistackplot import Layer, Slot
+
+    names = order or ("Signal", "Other")
+    return PlotSpec(layers=[Layer(n, PlotKind.LINE, {"value": Slot(n)}) for n in names])
+
+
 def test_the_same_request_builds_one_table(two_measure_source, monkeypatch):
-    """A stacked request, deliberately: a single-measure one on a flat source
-    returns the source's own stored table either way, so it would pass with the
-    memo removed and prove nothing."""
+    """A two-layer request, deliberately: a one-variable request on a flat
+    source slices the source's own table either way, so it would prove
+    less."""
     source = two_measure_source
     builds = _count_builds(monkeypatch)
 
-    first = source.get_table(["Signal", "Other"])
-    second = source.get_table(["Signal", "Other"])
+    first = source.layer_table(_two_layers())
+    second = source.layer_table(_two_layers())
 
     assert first is second
-    assert len(builds) == 1
+    # One build per variable, once.
+    assert sorted(builds) == [("Other",), ("Signal",)]
 
 
 def test_a_different_request_builds_its_own_table(two_measure_source):
     source = two_measure_source
 
-    one = source.get_table(["Signal"])
-    stacked = source.get_table(["Signal", "Other"])
+    one = source.layer_table(_two_layers("Signal"))
+    stacked = source.layer_table(_two_layers())
 
     assert one is not stacked
-    # Measure ORDER decides which is primary, so it is part of the identity.
-    assert source.get_table(["Other", "Signal"]) is not stacked
+    # Layer ORDER decides which layer leads, so it is part of the identity.
+    assert source.layer_table(_two_layers("Other", "Signal")) is not stacked
 
 
-def test_stacking_two_measures_produces_one_value_column(two_measure_source):
-    """Regression: `_stacked` passed the primary measure's name as pandas'
-    `value_name` while that same column was being melted, which
-    `DataFrame.melt` refuses — so this raised ValueError for EVERY input and
-    stacking on a CSV or DataFrame source had never once worked. The scidb path
-    has its own `_stacked_table`, which is why only the standalone sources were
-    affected and nothing noticed. Found 2026-09-11."""
-    from scistackplot.reduce.variants import VARIABLE_COLUMN
+def test_stacking_two_variables_produces_one_value_column(two_measure_source):
+    """Regression (2026-09-11, then a melt; layers since 2026-12-09): stacking
+    on a CSV or DataFrame source must work as the scidb one does."""
+    from scistackplot import LAYER_FACTOR, Y_MEASURE
 
-    stacked = two_measure_source.get_table(["Signal", "Other"])
+    stacked = two_measure_source.layer_table(_two_layers())
     frame = stacked.frame
 
-    # One value column, named for the primary measure, with a Variable column
-    # saying which measure each row came from.
-    assert stacked.measure_names == ["Signal"]
-    assert VARIABLE_COLUMN in frame.columns
-    assert set(frame[VARIABLE_COLUMN]) == {"Signal", "Other"}
-    # Both measures' rows survive, stacked rather than joined.
+    # One value column with a Layer column saying which layer each row is.
+    assert stacked.measure_names == [Y_MEASURE]
+    assert set(frame[LAYER_FACTOR]) == {"Signal", "Other"}
+    # Both variables' rows survive, stacked rather than joined.
     assert len(frame) == 2 * len(two_measure_source._table().frame)
-    # The placeholder used during the melt must not leak into the result.
     assert not [c for c in frame.columns if c.startswith("__")]
 
 
@@ -126,16 +128,17 @@ def test_the_table_memo_is_bounded(series_frame):
     from scistackplot.sources.base import TABLE_CACHE_ENTRIES
 
     frame = series_frame.copy()
-    for extra in range(6):
+    extras = TABLE_CACHE_ENTRIES + 2
+    for extra in range(extras):
         frame[f"M{extra}"] = frame["Signal"]
     source = DataFrameSource(
         frame,
         factors=["subject", "session", "trial"],
-        measures=["Signal", *[f"M{i}" for i in range(6)]],
+        measures=["Signal", *[f"M{i}" for i in range(extras)]],
         name="Signal",
     )
 
-    for extra in range(6):
+    for extra in range(extras):
         source.get_table([f"M{extra}"])
 
     assert len(source._table_cache()) == TABLE_CACHE_ENTRIES
@@ -154,12 +157,7 @@ def test_a_cached_table_is_not_mutated_by_use(series_frame):
     table = source.get_table(["Signal"])
     before = table.frame.copy(deep=True)
 
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP, "session": Role.COLLAPSE}, color="subject")
     resolve(spec, table)
 
     pd.testing.assert_frame_equal(table.frame, before)
@@ -178,14 +176,14 @@ def test_invalidate_drops_built_tables(two_measure_source, monkeypatch):
     source = two_measure_source
     builds = _count_builds(monkeypatch)
 
-    source.get_table(["Signal", "Other"])
-    source.get_table(["Signal", "Other"])
-    assert len(builds) == 1, "the second request should have hit the memo"
+    source.layer_table(_two_layers())
+    source.layer_table(_two_layers())
+    assert len(builds) == 2, "the second request should have hit the memo"
 
     source.invalidate_tables()
-    source.get_table(["Signal", "Other"])
+    source.layer_table(_two_layers())
 
-    assert len(builds) == 2
+    assert len(builds) == 4
 
 
 # --- the plan memo (1b) -----------------------------------------------------
@@ -215,7 +213,7 @@ def _spec(**overrides) -> PlotSpec:
     base.update(overrides)
     grouped = base["roles"].get("subject") is Role.GROUP
     base.setdefault("color", "subject" if grouped else None)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 #: One figure per subject, one line per (session, trial) inside it.
@@ -253,21 +251,16 @@ def test_a_cached_plan_still_renders_the_NEW_kind(series_table):
     and the kind is deliberately not in the key. Without `_with_presentation`
     the second call would silently redraw the first kind."""
     lines = resolve_one(_spec(kind=PlotKind.LINE), series_table, 0)[0]
-    scatter = resolve_one(_spec(kind=PlotKind.SCATTER), series_table, 0)[0]
+    scatter = resolve_one(_spec(kind=PlotKind.POINT), series_table, 0)[0]
 
     assert lines.kind is PlotKind.LINE
-    assert scatter.kind is PlotKind.SCATTER
+    assert scatter.kind is PlotKind.POINT
 
 
 def test_a_cached_plan_still_uses_the_NEW_facet_grid(struct_table):
     def grid(n_cols):
         return resolve_one(
-            PlotSpec(
-                measures=["RawEMG"],
-                roles={"ColName": Role.FACET},
-                kind=PlotKind.LINE,
-                facet=FacetOptions(n_cols=n_cols),
-            ),
+            PlotSpec.of("RawEMG", PlotKind.LINE, roles={"ColName": Role.FACET}, facet=FacetOptions(n_cols=n_cols)),
             struct_table,
             0,
         )[0]
@@ -432,12 +425,7 @@ def test_a_scalar_measure_is_never_exploded(scalar_table, monkeypatch):
     monkeypatch.setattr(reduce_mod, "_explode_1d", refuse)
 
     resolve_one(
-        PlotSpec(
-            measures=["StepLength"],
-            roles={"subject": Role.GROUP, "session": Role.GROUP},
-            color="session",
-            kind=PlotKind.SCATTER,
-        ),
+        PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP, "session": Role.GROUP}, color="session"),
         scalar_table,
         0,
     )

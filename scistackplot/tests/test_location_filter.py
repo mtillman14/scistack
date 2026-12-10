@@ -44,7 +44,7 @@ def _loc(*prefixes: tuple[str, ...]) -> LocationFilter:
 
 
 def _spec(loc: LocationFilter, **kwargs) -> PlotSpec:
-    return PlotSpec(measures=["StepLength"], location_filter=loc, **kwargs)
+    return PlotSpec.of("StepLength", location_filter=loc, **kwargs)
 
 
 def _locations(frame: pd.DataFrame) -> set[tuple[str, str, str]]:
@@ -72,13 +72,10 @@ def test_a_ragged_selection_is_not_a_cartesian_product(scalar_table):
         for trial in ("1", "2", "3", "4")
     }
 
-    cartesian = PlotSpec(
-        measures=["StepLength"],
-        filters=[
+    cartesian = PlotSpec.of("StepLength", filters=[
             Filter("subject", include=["01", "02"]),
             Filter("trial", include=["3"]),
-        ],
-    )
+        ])
     assert len(apply_filters(scalar_table.frame, cartesian)) == 4
     assert _locations(apply_filters(scalar_table.frame, cartesian)) != _locations(kept)
 
@@ -186,7 +183,7 @@ class TestNonContiguousLocations:
         )
 
         kept = apply_filters(
-            crosscutting_table.frame, PlotSpec(measures=["D"], location_filter=loc)
+            crosscutting_table.frame, PlotSpec.of("D", location_filter=loc)
         )
 
         assert len(kept) == 1
@@ -197,7 +194,7 @@ class TestNonContiguousLocations:
             keys=["subject", "timepoint", "speed"],
             include=[[["subject", "01"], ["speed", "SSV"]]],
         )
-        spec = PlotSpec(measures=["D"], location_filter=loc)
+        spec = PlotSpec.of("D", location_filter=loc)
         namespace: dict = {"df": crosscutting_table.frame.copy(), "pd": pd}
 
         exec("\n".join(_location_lines(spec)), namespace)  # noqa: S102
@@ -286,7 +283,7 @@ class TestRoundTrip:
         assert recovered.location_filter == spec.location_filter
 
     def test_an_empty_filter_round_trips_to_empty(self):
-        restored = PlotSpec.from_json(PlotSpec(measures=["X"]).to_json())
+        restored = PlotSpec.from_json(PlotSpec.of("X").to_json())
 
         assert restored.location_filter.is_empty()
 
@@ -378,7 +375,7 @@ class TestLevelsAfterLocation:
             keys=["subject", "timepoint", "speed"],
             include=[[["subject", "01"], ["speed", "SSV"]]],
         )
-        spec = PlotSpec(measures=["D"], location_filter=loc)
+        spec = PlotSpec.of("D", location_filter=loc)
 
         assert _levels_after_location(spec, "timepoint", ["T1", "T2"]) == ["T1", "T2"]
         assert _levels_after_location(spec, "speed", ["SSV", "FST"]) == ["SSV"]

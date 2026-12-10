@@ -332,6 +332,14 @@ class LongTable:
             return None
 
     colors_source: Any = None
+    #: ``{layer name: [reason, …]}`` from ``reduce.layers.build_layer_table``:
+    #: a layer left out of the stack, or locations it could not draw ("bandpass
+    #: v3: 2 location(s) were never run at it"). Empty for one variable's table.
+    layer_notes: dict[str, list[str]] = field(default_factory=dict)
+    #: ``{layer name: {slot name: {variant column: level}}}``: the variant each
+    #: slot RESOLVED to when loaded (``variants.slot_selection``: "latest" as
+    #: the ordinal it was). Empty for one variable's table.
+    layer_selections: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
 
     def project_colors(self) -> tuple[str | None, dict[str, dict[str, str]]]:
         """The project layer of mark colours, read now: ``(default, {thing:

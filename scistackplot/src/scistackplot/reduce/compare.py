@@ -29,6 +29,7 @@ reference rows keep their own spread around a centre of 0 (user decision D4,
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 from dataclasses import dataclass, field
 from enum import Enum
@@ -108,6 +109,7 @@ class Comparison:
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def unavailable(
     spec: "PlotSpec", table: "LongTable", roles: dict[str, "Role"], groups: list[str]
 ) -> str | None:
@@ -143,6 +145,7 @@ def unavailable(
 
 
 
+@takes_compiled
 def figure_unavailable(spec: "PlotSpec", table: "LongTable", groups: list[str]) -> str | None:
     """Why this FIGURE cannot carry any comparison, whatever its layer and
     level, or None: the part of :func:`unavailable` the capability report
@@ -191,6 +194,7 @@ def _duration_scale(spec: "PlotSpec", table: "LongTable") -> dict:
     return {"unit": "h", "scale": _MS_TO_HOURS}
 
 
+@takes_compiled
 def comparison_summary(
     spec: "PlotSpec", roles: dict[str, "Role"], table: "LongTable", groups: list[str], shape: Any
 ) -> dict:
@@ -309,6 +313,7 @@ class ComparisonPlan:
         return f"{what} {self.layer} {self.level}, {how}"
 
 
+@takes_compiled
 def plan_comparison(
     spec: "PlotSpec", roles: dict[str, "Role"], table: "LongTable"
 ) -> ComparisonPlan | None:

@@ -86,10 +86,7 @@ BARS = (
 
 
 def _spec(*bars: DifferenceBar, **extra) -> PlotSpec:
-    return PlotSpec(
-        measures=["Step"],
-        kind=extra.pop("kind", PlotKind.BAR),
-        roles=extra.pop(
+    return PlotSpec.of("Step", extra.pop("kind", PlotKind.BAR), roles=extra.pop(
             "roles",
             {
                 "group": Role.ITERATE,
@@ -97,12 +94,7 @@ def _spec(*bars: DifferenceBar, **extra) -> PlotSpec:
                 "session": Role.GROUP,
                 "subject": Role.COLLAPSE,
             },
-        ),
-        groups=extra.pop("groups", ["session"]),
-        difference_bars=list(bars),
-        style=StyleOptions(width=6.0, height=4.0),
-        **extra,
-    )
+        ), groups=extra.pop("groups", ["session"]), difference_bars=list(bars), style=StyleOptions(width=6.0, height=4.0), **extra)
 
 
 def _run(source: str, rows: pd.DataFrame, spec: PlotSpec):

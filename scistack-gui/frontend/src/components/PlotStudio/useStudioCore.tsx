@@ -14,7 +14,7 @@ import { usePlotTheme } from './usePlotTheme'
 import { type NotPlottedTotal } from './notPlotted'
 import { FigureStepTimer } from './figureStepTiming'
 import { type PreviewMode, previewRequest, previewKey } from './preview'
-import { DEFAULT_VIEW, type SavedPlotInfo, type RestoreNote, variantSetsKey, iterateSignature as iterateSignatureOf } from './savedPlots'
+import { DEFAULT_VIEW, type SavedPlotInfo, type RestoreNote, iterateSignature as iterateSignatureOf } from './savedPlots'
 import { type GroupId, parseOpenGroups, OPEN_GROUPS_STORAGE_KEY, serializeOpenGroups, type RailWidth, railWidthClass } from './sidebarGroups'
 import { type StudioView, PLOT_VIEW_STORAGE_KEY, initialView, NEW_GUIDE } from '../Studio/plotGuide'
 import { type GuideState } from '../StatStudio/statsSpec'
@@ -24,6 +24,7 @@ import { injectedDbName } from '../../session'
 import { unseenWarnings } from './dataWarnings'
 import { adoptedFigureIndex } from './figureCursor'
 import { placeGroupLayer } from './groups'
+import { figureAtRequest, openedAtFigure } from './layers'
 
 /** PlotStudio: the spec, its loading and resolving, figure navigation and the plain spec edits. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
@@ -32,8 +33,8 @@ export function useStudioCore({
   csvPath,
   embedded = false,
   initialLocation,
+  initialFigure,
   plotNode,
-  whereCheck,
   design,
   openedFrom,
   onClose,
@@ -317,7 +318,6 @@ export function useStudioCore({
       ? callBackend('plot_describe_function', { node_id: plotNode })
       : callBackend('plot_describe', {
           variable: variable || undefined,
-          ...(whereCheck ? { where_check: whereCheck } : {}),
           ...sourceParams,
         }))
       .then(raw => {
@@ -342,10 +342,20 @@ export function useStudioCore({
           const keys = (response.table?.factors ?? [])
             .filter(f => f.is_schema_key)
             .map(f => f.name)
+          // "Plot…" from the Data view: one figure per the selected level,
+          // unfiltered; the first resolve opens ON its figure (`figureAtRef`).
+          const opened = initialFigure
+            ? openedAtFigure(response.spec, initialFigure)
+            : response.spec
+          if (initialFigure) {
+            console.info('[Plot Studio] open_at_figure', {
+              level: opened.figure_level, at: figureAtRequest(initialFigure),
+            })
+          }
           replaceSpec(
             initialLocation?.length
-              ? applyPickedLocation(response.spec, initialLocation, keys)
-              : response.spec
+              ? applyPickedLocation(opened, initialLocation, keys)
+              : opened
           )
           captureBaseline.current = true
         }
@@ -360,31 +370,6 @@ export function useStudioCore({
     // new webview rather than as a new prop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variable, plotNode, sourceParams])
-
-  // A plot's named pins over variant space are STATEMENTS about the plotted
-  // variable (`variant_selection` in the intent store), so they outlive the
-  // panel. Persisted on every change after the opening spec has landed —
-  // the opening spec already carries whatever was stored, so re-saving it
-  // is a no-op, and a CSV source has no database to state anything in.
-  const variantSetsJson = variantSetsKey(spec?.variant_sets)
-  const openedVariantSets = useRef<string | null>(null)
-  // Kept keyed on `variable` for the browser build, where this component
-  // is a modal that really can be reopened on another variable in place. In
-  // the extension each plot is its own tab, so this fires once.
-  useEffect(() => { openedVariantSets.current = null }, [variable])
-  useEffect(() => {
-    if (!spec || !variable || csvPath) return
-    if (openedVariantSets.current === null) {
-      openedVariantSets.current = variantSetsJson
-      return
-    }
-    if (variantSetsJson === openedVariantSets.current) return
-    openedVariantSets.current = variantSetsJson
-    callBackend('plot_variant_sets_save', {
-      variable,
-      variant_sets: spec.variant_sets ?? [],
-    }).catch(err => console.warn('[PlotStudio] variant pins not saved:', err))
-  }, [variantSetsJson, spec, variable, csvPath])
 
   // Which factors fan the figure set out. Changing THAT is what invalidates a
   // cursor into the fan-out; changing a colour or a plot kind does not, and
@@ -465,6 +450,9 @@ export function useStudioCore({
   const sentPreview = useRef<string | null>(null)
   const inFlight = useRef(false)
   const queued = useRef<{ spec: Spec; figureIndex: number; specKey: string } | null>(null)
+  // The location the panel opened ON (`initialFigure`), sent with the FIRST
+  // resolve only and then dropped: after that the cursor is the user's.
+  const figureAtRef = useRef(figureAtRequest(initialFigure))
 
   // Explicitly typed because it calls itself (to drain `queued`), and an
   // inferred self-referential const is a TS error rather than a cycle.
@@ -476,10 +464,13 @@ export function useStudioCore({
       setBusy(true)
       const needCapabilities = capsSpecRef.current !== nextKey
       stepTimer.current.sent(nextIndex, performance.now())
+      const figureAt = figureAtRef.current
+      figureAtRef.current = null
       Promise.all([
         callBackend('plot_resolve', {
           spec: nextSpec,
           figure_index: nextIndex,
+          ...(figureAt ? { figure_at: figureAt } : {}),
           preview: previewRef.current,
           ...resolveParams,
         }),
@@ -800,8 +791,6 @@ export function useStudioCore({
     title,
     sourceName,
     canvasRef,
-    variantSetsJson,
-    openedVariantSets,
     iterateSignature,
     restoredSignature,
     timer,

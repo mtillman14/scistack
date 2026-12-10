@@ -14,7 +14,7 @@ trial are a detail of how it was recorded. So a scalar-only kind selected on a
 IS a scalar and nothing downstream needs to know otherwise.
 
 That last clause is the design. This is a **derived table** — the third of the
-family, after ``variants.apply_variant_sets`` and ``groups.apply_level_groups``
+family, after ``panel_assignment.with_panels`` and ``groups.apply_level_groups``
 (``docs/claude/synthetic-factors.md``) — and the only one that rewrites the
 MEASURE rather than adding a factor. The rejected alternative was to leave the
 data alone and thread an "effective shape" through the fifteen-odd call sites
@@ -40,6 +40,7 @@ See ``docs/claude/measure-shape-and-collapse.md``.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import time
 from dataclasses import replace
@@ -58,6 +59,7 @@ from ..model.table import LongTable
 LAYER = "scistackplot"
 
 
+@takes_compiled
 def cell_collapses(spec: PlotSpec, table: LongTable) -> bool:
     """Whether ``spec`` asks for this table's y measure to be collapsed.
 
@@ -75,6 +77,7 @@ def cell_collapses(spec: PlotSpec, table: LongTable) -> bool:
     return table.shape_of(spec.y_measure) is Shape.SERIES_1D
 
 
+@takes_compiled
 def effective_shape(spec: PlotSpec, table: LongTable) -> Shape:
     """The shape the FIGURE is drawn from — ``SCALAR`` when collapsing.
 
@@ -88,6 +91,7 @@ def effective_shape(spec: PlotSpec, table: LongTable) -> Shape:
     return table.shape_of(spec.y_measure) if spec.measures else Shape.UNKNOWN
 
 
+@takes_compiled
 def collapse_step(spec: PlotSpec, table: LongTable) -> CollapseCells | None:
     """The cell collapse ``spec`` asks of this table, or None
     (:func:`cell_collapses`): what :func:`apply_cell_collapse` applies and
@@ -100,9 +104,11 @@ def collapse_step(spec: PlotSpec, table: LongTable) -> CollapseCells | None:
         statistic=spec.cell_statistic,
         exploded=bool(info.exploded),
         index_column=table.index_column if info.exploded else None,
+        label=spec.value_text,
     )
 
 
+@takes_compiled
 def apply_cell_collapse(spec: PlotSpec, table: LongTable) -> LongTable:
     """Reduce the y measure's 1-D cells to one value each, or return ``table``.
 
@@ -226,7 +232,7 @@ def _cell_is_nan(value) -> bool:
         return False
 
 
-def all_nan_warning(frame: pd.DataFrame, measure: str) -> str | None:
+def all_nan_warning(frame: pd.DataFrame, measure: str, name: str | None = None) -> str | None:
     """The message when every value of ``measure`` in ``frame`` is NaN, or None.
 
     The one owner of "this plot has nothing to draw because the data is all
@@ -234,7 +240,8 @@ def all_nan_warning(frame: pd.DataFrame, measure: str) -> str | None:
     ``frame`` is the POST-filter frame, so the answer is about what the user
     is plotting, not columns they filtered away. A frame with no rows is a
     different case (filtered to nothing) and returns None. Scalar cells and
-    1-D cells (arrays, empty arrays) are both handled.
+    1-D cells (arrays, empty arrays) are both handled. ``name`` is what the
+    message calls the column (its variables, ``CompiledSpec.value_text``).
     """
     if measure not in frame.columns or frame.empty:
         return None
@@ -246,13 +253,14 @@ def all_nan_warning(frame: pd.DataFrame, measure: str) -> str | None:
     if not all_nan:
         return None
     message = (
-        f"Every value of {measure!r} is NaN in the {len(frame)} row(s) being "
+        f"Every value of {name or measure!r} is NaN in the {len(frame)} row(s) being "
         f"plotted — there is nothing to draw. Check the function that saved it."
     )
     Log.warn("all-NaN measure: %s", message, layer=LAYER)
     return message
 
 
+@takes_compiled
 def cell_collapse_note(spec: PlotSpec, table: LongTable) -> str | None:
     """One line naming the collapse, for a figure's notes, or None.
 
@@ -263,6 +271,6 @@ def cell_collapse_note(spec: PlotSpec, table: LongTable) -> str | None:
     if not cell_collapses(spec, table):
         return None
     return (
-        f"Each {spec.y_measure} vector collapsed to its "
+        f"Each {spec.value_text} vector collapsed to its "
         f"{spec.cell_statistic} before plotting."
     )

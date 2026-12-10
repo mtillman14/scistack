@@ -71,16 +71,16 @@ export interface PanelFitsMeta {
 }
 
 /** The kinds an X variable allows (capability.available_plots). */
-export const X_MEASURE_KINDS: readonly PlotKind[] = ['scatter', 'line', 'regression']
+/** `scistackplot.model.slots.XY_KINDS` (its owner): the kinds with an x slot. */
+export const X_MEASURE_KINDS: readonly PlotKind[] = ['scatter', 'connected', 'regression']
 
-/** What picking (or clearing) the X variable does to the kind. With an X
- *  variable only scatter, line and regression draw, so any other kind becomes
- *  a regression (the reason to pick one). Cleared, the x-only kinds become a
- *  scatter. The backend then validates the result as usual. An absent kind
- *  is PlotSpec's default, a scatter. */
-export function kindForXMeasure(kind: PlotKind = 'scatter', xMeasure: string | null): PlotKind {
+/** What picking (or clearing) a layer's x variable does to its kind. With an
+ *  x only the x–y kinds draw, so any other kind becomes a regression (the
+ *  reason to pick one). Cleared, an x–y kind becomes a point (one value per
+ *  cell). The backend then validates the result as usual. */
+export function kindForXMeasure(kind: PlotKind = 'point', xMeasure: string | null): PlotKind {
   if (xMeasure) return X_MEASURE_KINDS.includes(kind) ? kind : 'regression'
-  return kind === 'regression' || kind === 'line' ? 'scatter' : kind
+  return X_MEASURE_KINDS.includes(kind) ? 'point' : kind
 }
 
 /** A bin count as typed: a positive whole number, or null to use the default. */

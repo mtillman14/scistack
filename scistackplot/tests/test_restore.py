@@ -19,6 +19,7 @@ from dataclasses import fields, is_dataclass, MISSING
 
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Derived,
     PanelNote,
@@ -58,42 +59,44 @@ from scistackplot import (
     Statistic,
     StyleOptions,
     TextSizes,
-    VariantSet,
-    ReferenceLine,
+    Layer,
+    Slot,
     YAxis,
     reconcile,
     restore_spec,
 )
-from scistackplot.model.where_check import WhereCheck, WhereCheckFilter
-from scistackplot.reduce.variants import stale_role_names, strip_answered_roles
+from scistackplot.model.roles import drop_unknown_roles, unknown_role_names
 
 
-def full_spec() -> PlotSpec:
-    """Every field of every nested dataclass at a NON-default value."""
-    return PlotSpec(
-        measures=["StepLength"],
-        x_measure="Cadence",
-        roles={
-            "session": Role.GROUP,
-            "limb": Role.GROUP,
-            "subject": Role.COLLAPSE,
-            "trial": Role.FACET,
-        },
-        groups=["limb", "session"],
-        color="limb",
+def full_layer() -> Layer:
+    """A layer with every field at a NON-default value (``custom`` aside: a
+    built-in kind has none, :func:`full_custom_spec` covers it)."""
+    return Layer(
+        name="Step",
         kind=PlotKind.BOX,
-        aggregate=Aggregation(
-            statistic=Statistic.MEDIAN, error=ErrorBand.SEM, pooled=True
-        ),
+        slots={
+            "value": Slot(
+                "StepLength",
+                variant={"Code:bandpass": "v1", "bandpass.low_hz": "20"},
+                frozen={"Code:load": "v2"},
+                follow_latest=True,
+            )
+        },
+        panel="Hip",
+        axis="y",
+        colour="#123456",
+        line_weight=0.5,
+        sample_weight=2.5,
+        marker_size=12.0,
+        alpha=0.5,
         cell_statistic=Statistic.MEDIAN,
         index_column="time",
+        aggregate=Aggregation(statistic=Statistic.MEDIAN, error=ErrorBand.SEM, pooled=True),
         show_sample=["trial"],
         join_sample=True,
         sample_color="subject",
         sample_in_legend=False,
-        hooks=False,
-        show_missing_levels=False,
-        time_zone="UTC",
+        comparison=Comparison(layer="session", level="pre", mode=CompareMode.PERCENT, active=False),
         histogram=HistogramOptions(
             bins=BinMode.WIDTH,
             bin_count=12,
@@ -105,7 +108,6 @@ def full_spec() -> PlotSpec:
             exact_values=(0.0,),
             show_nan=False,
         ),
-        kde=KdeOptions(bandwidth_adjust=1.5, cut=1.0, fill=True),
         regression=RegressionOptions(
             fit_line=False,
             show_stats=False,
@@ -113,8 +115,31 @@ def full_spec() -> PlotSpec:
             fit_by=FitBy.POOLED,
             stats_corner=StatsCorner.LOWER_RIGHT,
         ),
+        kde=KdeOptions(bandwidth_adjust=1.5, cut=1.0, fill=True),
         categorical=CategoricalOptions(stat=CategoricalStat.PROPORTION, level="fall"),
         bar=BarOptions(stack=True),
+    )
+
+
+def full_spec() -> PlotSpec:
+    """Every field of every nested dataclass at a NON-default value."""
+    return PlotSpec(
+        name="Step length by visit",
+        layers=[
+            full_layer(),
+            Layer("Peak time", PlotKind.AXIS_LINE, {"value": Slot("PeakTime")}, axis="y"),
+        ],
+        roles={
+            "session": Role.GROUP,
+            "limb": Role.GROUP,
+            "subject": Role.COLLAPSE,
+            "trial": Role.FACET,
+        },
+        groups=["limb", "session"],
+        color="limb",
+        hooks=False,
+        show_missing_levels=False,
+        time_zone="UTC",
         facet=FacetOptions(
             n_rows=2,
             n_cols=3,
@@ -148,11 +173,6 @@ def full_spec() -> PlotSpec:
             title="Step length",
             x_label="Session",
             y_label="m",
-            marker_size=12.0,
-            sample_weight=2.5,
-            line_weight=0.5,
-            alpha=0.5,
-            mark_color="#123456",
             hide_legend_ticks=True,
             tick_rotation=45,
             tick_every=2,
@@ -187,12 +207,6 @@ def full_spec() -> PlotSpec:
             panel_notes=(PanelNote(match={"trial": "01"}, text="F", origin="test"),),
             caption="cap",
         ),
-        comparison=Comparison(
-            layer="session",
-            level="pre",
-            mode=CompareMode.PERCENT,
-            active=False,
-        ),
         filters=[
             Filter(
                 column="subject",
@@ -215,48 +229,30 @@ def full_spec() -> PlotSpec:
                 "Phase", "session", {"pre": "base", "post": "after"}, "other", active=False
             )
         ],
-        where_check=WhereCheck(
-            node_id="n1",
-            function_name="fn",
-            filters=(WhereCheckFilter("Filtered", "col", ">", "3", enabled=False),),
-        ),
-        variant_sets=[
-            VariantSet(
-                name="baseline",
-                selection={"Code:bandpass": "v1", "bandpass.low_hz": ["20", "50"]},
-                variable="Filtered",
-                frozen={"Code:load": ["v1", "v2"]},
-                follow_latest=True,
-                panel="Hip",
-            )
-        ],
         figure_level="subject",
         summary=True,
         shade="gradient",
-        references=[ReferenceLine("PeakTime", axis="y")],
     )
 
 
 def full_custom_spec() -> PlotSpec:
-    """:func:`full_spec` drawn by a ``plot_`` function: covers ``custom``.
+    """:func:`full_spec` whose first layer is drawn by a ``plot_`` function:
+    covers ``Layer.custom``. Its slots are the function's data parameters.
 
-    ``full_spec`` cannot carry it — a built-in kind with a function is refused
-    (``roles.custom_kind_problem``) and presets settle the kind from it — so
-    the CUSTOM pairing gets its own fixture, every field non-default.
+    ``full_spec`` cannot carry it: a built-in kind with a function is refused
+    (``roles.custom_kind_problem``), so the CUSTOM pairing gets its own
+    fixture, every field non-default.
     """
     from dataclasses import replace
 
-    return replace(
-        full_spec(),
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(
+    spec = full_spec()
+    custom_layer = replace(spec.layers[0], kind=PlotKind.CUSTOM, slots={"speed": Slot("StepLength"), "mass": Slot("Mass")}, custom=CustomPlot(
             function="plot_speed_vs_mass",
-            as_table=["StepLength"],
-            inputs={"StepLength": "StepLength", "Mass": "Mass"},
+            as_table=["speed"],
             node="fn__plot_speed_vs_mass__a1b2c3::main",
             options={"marker_size": 12.0, "style": "lines", "show_mean": False},
-        ),
-    )
+        ))
+    return replace(spec, layers=[custom_layer, *spec.layers[1:]])
 
 
 def _defaults_left(obj, path: str = "") -> list[str]:
@@ -295,7 +291,7 @@ def test_fixture_sets_every_field_to_a_non_default_value():
     # A new PlotSpec field fails HERE first: give it a non-default value in
     # full_spec(), and the round trip below then proves to_dict/restore carry it.
     # `custom` is None on every built-in kind, so full_custom_spec() covers it.
-    assert _defaults_left(full_spec()) == ["custom"]
+    assert _defaults_left(full_spec()) == ["layers[0].custom"]
     assert _defaults_left(full_custom_spec()) == []
 
 
@@ -372,10 +368,10 @@ def test_a_setting_moved_out_of_a_block_is_reported_by_its_old_path():
 
 def test_invalid_enum_value_falls_back_to_the_default():
     raw = _through_json(full_spec())
-    raw["kind"] = "pie"
+    raw["layers"][0]["aggregate"]["error"] = "pie"
     restored = restore_spec(raw)
-    assert _paths(restored.notes, NoteKind.INVALID_VALUE) == ["kind"]
-    assert restored.spec.kind is PlotKind.SCATTER
+    assert _paths(restored.notes, NoteKind.INVALID_VALUE) == ["layers[0].aggregate.error"]
+    assert restored.spec.layers[0].aggregate.error is Aggregation().error
     assert "'pie'" in restored.notes[0].message
 
 
@@ -393,15 +389,15 @@ def test_wrong_scalar_types():
     raw = _through_json(full_spec())
     raw["style"]["width"] = "wide"
     raw["style"]["tick_rotation"] = 45.0  # integral float: not a problem
-    raw["sample_in_legend"] = "no"
+    raw["layers"][0]["sample_in_legend"] = "no"
     restored = restore_spec(raw)
     assert sorted(_paths(restored.notes, NoteKind.INVALID_VALUE)) == [
-        "sample_in_legend",
+        "layers[0].sample_in_legend",
         "style.width",
     ]
     assert restored.spec.style.width == 8.0
     assert restored.spec.style.tick_rotation == 45
-    assert restored.spec.sample_in_legend is True
+    assert restored.spec.layers[0].sample_in_legend is True
 
 
 def test_old_role_vocabulary_is_salvaged_not_refused():
@@ -445,21 +441,31 @@ def test_a_dropped_entry_reports_once_not_per_field():
     assert _paths(restored.notes) == ["level_groups[0]"]
 
 
-def test_missing_measure_uses_the_fallback():
+def test_missing_layers_open_empty_or_on_the_fallback():
+    """An empty plot is a plot (`PlotSpec.empty`); the saved-plot store,
+    which knows the variable a plot was saved under, supplies a fallback."""
     raw = _through_json(full_spec())
-    del raw["measures"]
-    with pytest.raises(RestoreError):
-        restore_spec(raw)
+    del raw["layers"]
+    assert restore_spec(raw).spec.is_empty
     restored = restore_spec(raw, fallback_measure="StepLength")
-    assert restored.spec.measures == ["StepLength"]
-    assert _paths(restored.notes, NoteKind.MEASURE_REPLACED) == ["measures"]
+    assert [s.variable for s in restored.spec.layers[0].slots.values()] == ["StepLength"]
+    assert _paths(restored.notes, NoteKind.MEASURE_REPLACED) == ["layers"]
+
+
+def test_a_pre_layers_spec_is_refused_not_translated():
+    """2026-12-09: re-created (`OLD_SHAPE_ADVICE`), the one rule
+    `PlotSpec.from_dict` also reads."""
+    raw = _through_json(full_spec())
+    raw["measures"] = ["StepLength"]
+    with pytest.raises(LegacySpecError):
+        restore_spec(raw)
 
 
 def test_non_table_spec_opens_on_defaults_with_a_fallback():
     with pytest.raises(RestoreError):
         restore_spec(["not", "a", "spec"])
     restored = restore_spec(["not", "a", "spec"], fallback_measure="StepLength")
-    assert restored.spec == PlotSpec(measures=["StepLength"])
+    assert restored.spec == PlotSpec.of("StepLength")
     assert restored.notes
 
 
@@ -488,7 +494,7 @@ def test_one_resave_writes_only_the_current_shape():
     raw["facet"]["share_y"] = True
     raw["x_layers"] = ["session"]
     raw["style"]["widht"] = 3
-    raw["kind"] = "pie"
+    raw["layers"][0]["kind"] = "pie"
     first = restore_spec(raw)
     assert first.notes
 
@@ -515,7 +521,7 @@ def _scalar_spec(**changes) -> PlotSpec:
         kind=PlotKind.BOX,
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_reconcile_clean_spec_has_no_notes(scalar_table):
@@ -537,14 +543,28 @@ def test_reconcile_reports_a_missing_factors_role_but_keeps_it(scalar_table):
 def test_reconcile_drops_shown_sample_keys_and_colour_the_data_lacks(scalar_table):
     spec = _scalar_spec(show_sample=["trial", "cycle"], sample_color="cycle")
     result = reconcile(spec, scalar_table)
-    assert result.spec.show_sample == ["trial"]
-    assert result.spec.sample_color is None
-    assert sorted(_paths(result.notes)) == ["sample_color", "show_sample"]
+    assert result.spec.layers[0].show_sample == ["trial"]
+    assert result.spec.layers[0].sample_color is None
+    assert sorted(_paths(result.notes)) == [
+        "layers[StepLength].sample_color",
+        "layers[StepLength].show_sample",
+    ]
 
 
-def test_reconcile_reports_a_missing_measure(scalar_table):
-    result = reconcile(_scalar_spec(measures=["Cadence"]), scalar_table)
-    assert _paths(result.notes, NoteKind.NOT_IN_DATA) == ["measures"]
+def test_reconcile_reports_a_layer_it_cannot_draw(scalar_table):
+    from scistackplot import DataFrameSource
+
+    spec = PlotSpec(
+        layers=[
+            Layer("StepLength", PlotKind.BOX, {"value": Slot("StepLength")}),
+            Layer("Cadence", PlotKind.BOX, {"value": Slot("Cadence")}),
+        ]
+    )
+    stacked = DataFrameSource(scalar_table).layer_table(spec)
+    result = reconcile(spec, stacked)
+    assert _paths(result.notes, NoteKind.NOT_IN_DATA) == ["layers[Cadence]"]
+    # Kept: it draws again when the variable returns.
+    assert [layer.name for layer in result.spec.layers] == ["StepLength", "Cadence"]
 
 
 def test_reconcile_counts_derived_factors_as_present(scalar_table):
@@ -555,12 +575,11 @@ def test_reconcile_counts_derived_factors_as_present(scalar_table):
     assert reconcile(spec, scalar_table).notes == []
 
 
-def test_stale_role_names_is_what_strip_answered_roles_drops(scalar_table):
+def test_unknown_role_names_is_what_drop_unknown_roles_drops(scalar_table):
     spec = _scalar_spec(roles={"session": Role.GROUP, "limb": Role.FACET})
-    answered, missing = stale_role_names(spec, scalar_table, scalar_table)
-    stripped = strip_answered_roles(spec, scalar_table, scalar_table)
-    assert set(spec.roles) - set(stripped.roles) == set(answered) | set(missing)
-    assert missing == ["limb"]
+    stale = unknown_role_names(spec, scalar_table)
+    dropped = drop_unknown_roles(spec, scalar_table)
+    assert set(spec.roles) - set(dropped.roles) == set(stale) == {"limb"}
 
 
 def test_an_unknown_ratio_element_defaults_the_text_block_with_a_note():

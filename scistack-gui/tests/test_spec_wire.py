@@ -29,9 +29,7 @@ from pydantic import BaseModel, ValidationError
 
 from scistack_gui.api import spec_wire as w
 from scistack_gui.api.wire_schema import api_json_schema
-from scistackplot.model.where_check import WhereCheck, WhereCheckFilter
 from scistackplot import (
-    ReferenceLine,
     Aggregation,
     Alias,
     BarOptions,
@@ -67,7 +65,8 @@ from scistackplot import (
     StatsCorner,
     StyleOptions,
     TextSizes,
-    VariantSet,
+    Layer,
+    Slot,
     YAxis,
 )
 from scistackstats import DV, Analysis, DescriptiveSpec, FormatSpec, GuideState, StatsSpec
@@ -87,7 +86,8 @@ PAIRS: list[tuple[type, type[BaseModel]]] = [
     (KdeOptions, w.KdeOptionsWire),
     (FacetOptions, w.FacetOptionsWire),
     (YAxis, w.YAxisWire),
-    (VariantSet, w.VariantSetWire),
+    (Slot, w.SlotWire),
+    (Layer, w.LayerWire),
     (CustomPlot, w.CustomPlotWire),
     (Alias, w.AliasWire),
     (TextSizes, w.TextSizesWire),
@@ -111,21 +111,27 @@ PAIRS: list[tuple[type, type[BaseModel]]] = [
 WIRE_ONLY = {StatsSpec: {"format"}}
 
 
-def _maximal_plot_spec() -> PlotSpec:
-    """Every field off its default, so every wire key is written."""
-    return PlotSpec(
-        measures=["Force"],
-        x_measure="Time",
-        roles={
-            "session": Role.GROUP,
-            "subject": Role.COLLAPSE,
-            "side": Role.FACET,
-            "cond": Role.ITERATE,
-        },
-        groups=["session"],
-        color="session",
+def _maximal_layer() -> Layer:
+    """Every Layer field off its default."""
+    return Layer(
+        name="Force",
         kind=PlotKind.BAR,
-        custom=CustomPlot(function="plot_x", as_table=["a"], inputs={"a": "Force"}, node="n1"),
+        slots={
+            "value": Slot(
+                variable="Force",
+                variant={"Code:f": "v2"},
+                frozen={"Code:f": "v1"},
+                follow_latest=True,
+            )
+        },
+        custom=CustomPlot(function="plot_x", as_table=["a"], node="n1", options={"size": 2}),
+        panel="Other",
+        axis="y",
+        colour="#ff0000",
+        line_weight=0.5,
+        sample_weight=2.0,
+        marker_size=20.0,
+        alpha=0.5,
         aggregate=Aggregation(statistic=Statistic.MEDIAN, error=ErrorBand.SEM, pooled=True),
         cell_statistic=Statistic.MEDIAN,
         index_column="t",
@@ -133,8 +139,6 @@ def _maximal_plot_spec() -> PlotSpec:
         join_sample=False,
         sample_color="subject",
         sample_in_legend=False,
-        show_missing_levels=False,
-        time_zone="UTC",
         histogram=HistogramOptions(
             bins=BinMode.WIDTH,
             bin_count=5,
@@ -156,6 +160,26 @@ def _maximal_plot_spec() -> PlotSpec:
         kde=KdeOptions(bandwidth_adjust=2.0, cut=1.0, fill=True),
         categorical=CategoricalOptions(stat=CategoricalStat.PROPORTION, level="fall"),
         bar=BarOptions(stack=True),
+        comparison=Comparison(layer="session", level="1", mode=CompareMode.PERCENT, active=False),
+    )
+
+
+def _maximal_plot_spec() -> PlotSpec:
+    """Every field off its default, so every wire key is written."""
+    return PlotSpec(
+        name="Force plot",
+        layers=[_maximal_layer()],
+        roles={
+            "session": Role.GROUP,
+            "subject": Role.COLLAPSE,
+            "side": Role.FACET,
+            "cond": Role.ITERATE,
+        },
+        groups=["session"],
+        color="session",
+        hooks=False,
+        show_missing_levels=False,
+        time_zone="UTC",
         facet=FacetOptions(
             n_rows=2,
             n_cols=3,
@@ -189,11 +213,6 @@ def _maximal_plot_spec() -> PlotSpec:
             title="T",
             x_label="X",
             y_label="Y",
-            marker_size=20.0,
-            sample_weight=2.0,
-            line_weight=0.5,
-            alpha=0.5,
-            mark_color="#ff0000",
             hide_legend_ticks=True,
             tick_rotation=45,
             tick_every=2,
@@ -222,7 +241,6 @@ def _maximal_plot_spec() -> PlotSpec:
             panel_notes=(PanelNote(match={"side": "L"}, text="F", origin="test"),),
             caption="cap",
         ),
-        comparison=Comparison(layer="session", level="1", mode=CompareMode.PERCENT, active=False),
         filters=[Filter(column="session", include=["1"], exclude=["3"], minimum=0.0, maximum=1.0)],
         location_filter=LocationFilter(
             keys=["subject", "trial"],
@@ -239,22 +257,6 @@ def _maximal_plot_spec() -> PlotSpec:
                 name="Phase", source="session", mapping={"1": "A"}, unmatched="B", active=False
             )
         ],
-        where_check=WhereCheck(
-            node_id="n1",
-            function_name="fn",
-            filters=(WhereCheckFilter("Force", "col", ">", "3", enabled=False),),
-        ),
-        variant_sets=[
-            VariantSet(
-                name="v1",
-                selection={"Code:f": "latest"},
-                variable="Force",
-                frozen={"Code:f": ["v1"]},
-                follow_latest=True,
-                panel="v0",
-            )
-        ],
-        references=[ReferenceLine("PeakTime", axis="y")],
         figure_level="subject",
         summary=True,
         shade="gradient",
@@ -319,9 +321,9 @@ def test_wire_model_names_the_dataclass_fields(dataclass_type, model):
     "spec, model",
     [
         (_maximal_plot_spec(), w.PlotSpecWire),
-        (PlotSpec(measures=["Force"]), w.PlotSpecWire),
+        (PlotSpec.of("Force"), w.PlotSpecWire),
         (_maximal_stats_spec(), w.StatsSpecWire),
-        (StatsSpec(design=PlotSpec(measures=["Force"])), w.StatsSpecWire),
+        (StatsSpec(design=PlotSpec.of("Force")), w.StatsSpecWire),
     ],
     ids=["plot-maximal", "plot-default", "stats-maximal", "stats-default"],
 )
@@ -388,16 +390,17 @@ def test_maximal_spec_writes_every_wire_field(spec, model):
 
 
 def test_unknown_key_is_refused_like_from_dict():
-    raw = PlotSpec(measures=["Force"]).to_dict()
+    raw = PlotSpec.of("Force").to_dict()
     with pytest.raises(ValidationError):
         w.PlotSpecWire.model_validate({**raw, "x_layers": ["session"]})
 
 
 def test_histogram_accepts_the_typed_exact_values_text():
     """The GUI sends the box's text; from_dict parses it."""
-    raw = {"measures": ["Force"], "histogram": {"exact_values": "0, -1"}}
+    raw = {"layers": [{"name": "Force", "kind": "histogram", "slots": {"value": {"variable": "Force"}},
+                       "histogram": {"exact_values": "0, -1"}}]}
     w.PlotSpecWire.model_validate(raw)
-    assert PlotSpec.from_dict(raw).histogram.exact_values == (-1.0, 0.0)
+    assert PlotSpec.from_dict(raw).layers[0].histogram.exact_values == (-1.0, 0.0)
 
 
 def test_spec_types_are_in_the_generated_schema():

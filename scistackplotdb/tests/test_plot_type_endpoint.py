@@ -13,7 +13,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from scistackplot import CustomCall, CustomPlot, PlotKind, PlotSpec, Role, resolve_custom
+from scistackplot import CustomCall, CustomPlot, Layer, PlotKind, PlotSpec, Role, Slot, resolve_custom
 from scistackplotdb import (
     PlotTypeExportError,
     ScidbSource,
@@ -37,13 +37,7 @@ def plot_endpoint_pairs(y, mass, ax):
 
 
 def _spec(function="plot_endpoint_dots", **custom) -> PlotSpec:
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function=function, **custom),
-    )
+    return PlotSpec(layers=[Layer("StepLength", PlotKind.CUSTOM, {"y": Slot("StepLength")}, custom=CustomPlot(function=function, **custom))], roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"])
 
 
 def _rows(frame: pd.DataFrame, columns: list[str]) -> list[tuple]:
@@ -104,7 +98,11 @@ def test_a_second_slot_is_its_own_input(seeded, tmp_path):
 
     source = ScidbSource(seeded)
     tables = {"StepLength": source.get_table(["StepLength"]), "Mass": source.get_table(["Mass"])}
-    spec = _spec(function="plot_endpoint_pairs", inputs={"mass": "Mass"})
+    spec = PlotSpec(
+        layers=[Layer("pairs", PlotKind.CUSTOM, {"y": Slot("StepLength"), "mass": Slot("Mass")}, custom=CustomPlot(function="plot_endpoint_pairs"))],
+        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
+        groups=["session"],
+    )
     code = generate_plot_type_endpoint(spec, tables, import_from=__name__)
     assert set(code.inputs) == {"y", "mass", "filename"}
     assert code.as_table == ["y", "mass"]

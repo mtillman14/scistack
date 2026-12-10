@@ -65,10 +65,8 @@ def why_not_exportable(stats_spec: StatsSpec, tables: dict[str, LongTable]) -> s
     if any(a.covariates for a in stats_spec.comparisons):
         # Joined like grouping variables, and refused for the same reason.
         return "covariates (joined variables) are not exported as code yet"
-    if design.x_measure:
-        return "an x variable is not exported as code yet"
-    if design.variant_sets:
-        return "variant rows are not exported as code yet"
+    if any(slot.variant for layer in design.layers for slot in layer.slots.values()):
+        return "a slot pinned to a variant is not exported as code yet"
     for dv in stats_spec.targets:
         table = tables.get(dv.variable)
         if table is None:

@@ -1,0 +1,509 @@
+"""A layered ``PlotSpec``'s data: ONE long table, every drawn layer stacked.
+
+:func:`build_layer_table` is the single owner of "which rows each layer
+draws" for every source (scidb, CSV, a DataFrame). A source supplies one
+variable's table (``DataSource.get_table([variable])``); this module does the
+rest, the same way for all of them:
+
+1. **each slot narrowed to its one variant** (``variants.narrow_slot``): the
+   variant columns leave (one variant is not a factor), and the locations not
+   run at it are listed for "Not plotted";
+2. **a layer's slots matched on schema keys only** (user, 2026-12-09: the
+   slots are fully independent): the coarser slot is broadcast onto the finer
+   rows, e.g. a subject-level x onto every trial's y;
+3. **the layers stacked**: each layer's ``value``/``y`` values in ONE column,
+   ``compiled.Y_MEASURE``, its ``x`` values in ``compiled.X_MEASURE``, and a
+   ``Layer`` factor (``compiled.LAYER_FACTOR``) naming the layer of each row.
+
+Stacking needs every layer to be the same kind of observation: the same
+stack group (``slots.group_problem``), the same value shape and the same
+schema keys. A layer that differs is LEFT OUT with its reason in
+``LongTable.layer_notes`` rather than failing the whole figure, so adding a
+layer can never break the layers already drawn.
+
+Axis-line layers are not rows: each axis line's variable is narrowed to its
+slot's variant like any slot and joined onto the stacked rows on the schema
+keys it is recorded at, as a scalar measure named after the variable
+(:func:`_attach_axis_lines`, via ``reference.join_reference``); ``reduce.
+reference`` then draws its lines (``CompiledSpec.references``). Loaded here,
+for every source, so a CSV's axis line is read the way a scidb one is.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Callable, Literal
+
+import pandas as pd
+
+from scistacklog import Log
+
+from ..model import slots as slot_rules
+from ..model.compiled import LAYER_FACTOR, X_MEASURE, Y_MEASURE, slot_of, variable_text
+from ..model.spec import FactorVariable, Layer, PlotSpec
+from ..model.table import FactorInfo, LongTable, MeasureInfo
+from .variants import narrow_slot
+
+LAYER = "scistackplot"
+
+#: ``LongTable.absent``'s reason column: why a location of a layer is missing.
+ABSENT_REASON = "__reason"
+#: The variable has no record at the location.
+ABSENT_NO_RECORD = "no_record"
+#: The variable has a record there, but not at the slot's variant.
+ABSENT_NOT_RUN = "not_run"
+
+JoinKind = Literal["identical", "broadcast", "incompatible"]
+
+
+def join_kind(levels_a: list[str], levels_b: list[str]) -> JoinKind:
+    """Whether two variables' rows can be paired: the same key SET, one a
+    subset of the other (the smaller is broadcast onto the larger: a
+    subject-level Mass onto trial-level Speed; a person-level age onto a
+    cross-branch Purchase), or neither (no record names both, refused).
+    Sets, not prefixes: docs/claude/branched-schema-keys.md."""
+    keys_a, keys_b = set(levels_a), set(levels_b)
+    if keys_a == keys_b:
+        return "identical"
+    if keys_a < keys_b or keys_b < keys_a:
+        return "broadcast"
+    return "incompatible"
+
+
+def joinable(levels_a: list[str], levels_b: list[str]) -> bool:
+    return join_kind(levels_a, levels_b) != "incompatible"
+
+
+#: ``table_for(variable, factor_variables)``: one variable's long table.
+TableFor = Callable[[str, list[FactorVariable]], LongTable]
+
+
+def build_layer_table(spec: PlotSpec, table_for: TableFor) -> LongTable:
+    """The stacked table of ``spec``'s drawn layers (module docstring).
+
+    ``spec.factor_variables`` (groupings) are joined onto every ``value`` /
+    ``y`` slot's table by the source; an ``x`` slot carries only its value.
+    Raises ``ValueError`` when no drawn layer can be loaded at all, naming
+    each layer's reason.
+    """
+    drawn = slot_rules.drawn_layers(spec.layers)
+    if not drawn:
+        raise ValueError("This plot has no layer to draw yet. Add one with +.")
+    notes: dict[str, list[str]] = {}
+    for name, reason in slot_rules.group_problem(spec.layers).items():
+        notes.setdefault(name, []).append(reason)
+
+    groupings = list(spec.factor_variables)
+    built: list[_BuiltLayer] = []
+    for layer in drawn:
+        if layer.name in notes:
+            continue
+        try:
+            one = _build_layer(layer, table_for, groupings)
+        except ValueError as exc:
+            notes.setdefault(layer.name, []).append(str(exc))
+            Log.warn("[layers] %s left out: %s", layer.name, exc, layer=LAYER)
+            continue
+        if built:
+            problem = _stack_problem(built[0], one)
+            if problem:
+                notes.setdefault(layer.name, []).append(problem)
+                Log.warn("[layers] %s left out: %s", layer.name, problem, layer=LAYER)
+                continue
+        if one.notes:
+            notes.setdefault(layer.name, []).extend(one.notes)
+        built.append(one)
+
+    if not built:
+        raise ValueError(
+            "No layer could be loaded: "
+            + "; ".join(f"{name}: {' '.join(why)}" for name, why in notes.items())
+        )
+    table = _stack(spec, built)
+    table = _attach_axis_lines(spec, table, table_for, notes)
+    table.layer_notes = notes
+    table.layer_selections = {one.layer.name: one.selections for one in built}
+    Log.info(
+        "[layers] load %s: %d row(s), keys=%s%s",
+        [one.layer.name for one in built],
+        len(table.frame),
+        table.schema_levels,
+        f", left out/notes {notes}" if notes else "",
+        layer=LAYER,
+    )
+    return table
+
+
+class _BuiltLayer:
+    """One layer's rows plus what the stack needs to know about them."""
+
+    def __init__(
+        self,
+        layer: Layer,
+        frame: pd.DataFrame,
+        y_table: LongTable,
+        x_table: LongTable | None,
+        keys: list[str],
+        absent: pd.DataFrame | None,
+        notes: list[str],
+        selections: dict[str, dict[str, str]] | None = None,
+    ) -> None:
+        self.layer = layer
+        self.frame = frame
+        self.y_table = y_table
+        self.x_table = x_table
+        self.keys = keys
+        self.absent = absent
+        self.notes = notes
+        self.selections = selections or {}
+
+    @property
+    def y_info(self) -> MeasureInfo:
+        return self.y_table.measures[0]
+
+
+def plotted_variables(spec) -> set[str]:
+    """Every variable a drawn layer's slot names."""
+    return {
+        slot.variable
+        for layer in slot_rules.drawn_layers(spec.layers)
+        for slot in layer.slots.values()
+        if slot.variable
+    }
+
+
+def _build_layer(
+    layer: Layer, table_for: TableFor, groupings: list[FactorVariable]
+) -> _BuiltLayer:
+    y_slot = slot_of(layer, "y")
+    if y_slot is None:
+        raise ValueError(f"{layer.name!r} has no variable on its value slot yet.")
+    y_table = table_for(y_slot.variable, groupings)
+    y = narrow_slot(y_table, y_slot)
+    y_value = y_table.measure_names[0]
+    _refuse_reserved(y.frame, y_value, y_slot.variable)
+    frame = y.frame.rename(columns={y_value: Y_MEASURE})
+    keys = [key for key in y_table.schema_levels if key in frame.columns]
+    notes = list(y.notes)
+    y_name = "y" if slot_of(layer, "x") is not None else slot_rules.VALUE_SLOT
+    selections = {y_name: y.selection}
+    absent_parts = [
+        _labelled(y_table.absent, layer.name, ABSENT_NO_RECORD),
+        _labelled(y.not_run, layer.name, ABSENT_NOT_RUN),
+    ]
+
+    x_table = None
+    x_slot = slot_of(layer, "x")
+    if layer.kind in slot_rules.XY_KINDS:
+        if x_slot is None:
+            raise ValueError(f"{layer.name!r} has no variable on x yet.")
+        x_table = table_for(x_slot.variable, [])
+        for side, table in (("y", y_table), ("x", x_table)):
+            if table.field_factors:
+                raise ValueError(
+                    f"{table.name!r} ({side}) stores one value per field "
+                    f"({table.field_factors[0].name}), so it has no single value "
+                    f"to pair. Plot it on its own, or save the field you want as "
+                    f"its own variable."
+                )
+        x = narrow_slot(x_table, x_slot)
+        notes.extend(x.notes)
+        selections[slot_rules.X_SLOT] = x.selection
+        x_keys = [key for key in x_table.schema_levels if key in x.frame.columns]
+        coarse, fine = sorted((keys, x_keys), key=len)
+        if not joinable(keys, x_keys):
+            raise ValueError(
+                f"{y_slot.variable} (keys {keys}) and {x_slot.variable} (keys "
+                f"{x_keys}) share no location to pair their values on."
+            )
+        x_value = x_table.measure_names[0]
+        _refuse_reserved(x.frame, x_value, x_slot.variable)
+        x_frame = x.frame[[*x_keys, x_value]].rename(columns={x_value: X_MEASURE})
+        if not coarse:
+            # No schema keys (a flat CSV / DataFrame): both slots are columns
+            # of the SAME rows, so they pair row by row.
+            if not y.frame.index.equals(x.frame.index):
+                raise ValueError(
+                    f"{y_slot.variable} and {x_slot.variable} have no schema keys "
+                    f"to pair their values on, and are not columns of the same rows."
+                )
+            frame = frame.join(x_frame[[X_MEASURE]], how="inner")
+            Log.debug("[layers] %s: paired row by row (no schema keys)", layer.name, layer=LAYER)
+        elif coarse == x_keys:
+            # x is coarser (or equal): one x per y row, broadcast down.
+            frame = frame.merge(_one_per(x_frame, coarse, x_slot.variable), on=coarse, how="inner")
+        else:
+            # y is coarser: every x row takes its location's y.
+            y_cols = [c for c in frame.columns if c not in x_frame.columns or c in coarse]
+            frame = x_frame.merge(frame[y_cols], on=coarse, how="inner")
+            keys = x_keys
+        Log.debug(
+            "[layers] %s: %s(%s) x %s(%s) on %s -> %d row(s)",
+            layer.name, y_slot.variable, keys, x_slot.variable, x_keys, coarse,
+            len(frame), layer=LAYER,
+        )
+        absent_parts += [
+            _labelled(x_table.absent, layer.name, ABSENT_NO_RECORD),
+            _labelled(x.not_run, layer.name, ABSENT_NOT_RUN),
+        ]
+
+    frame = frame.copy()
+    frame[LAYER_FACTOR] = layer.name
+    parts = [part for part in absent_parts if part is not None and len(part)]
+    absent = pd.concat(parts, ignore_index=True, sort=False) if parts else None
+    return _BuiltLayer(layer, frame, y_table, x_table, keys, absent, notes, selections)
+
+
+def is_layer_table(table: LongTable) -> bool:
+    """Whether ``table`` is already a stack of layers (built here): it has
+    the stack's value column or its ``Layer`` column."""
+    return Y_MEASURE in table.measure_names or LAYER_FACTOR in table.frame.columns
+
+
+def ensure_layer_table(spec, table: LongTable) -> LongTable:
+    """``table`` itself when it is already stacked (:func:`is_layer_table`),
+    the spec draws nothing, or the spec's value column is one of the table's
+    own (it was compiled for this table); else the stack of ``spec``'s layers built from it,
+    its measure columns being the variables the slots name (one implicit
+    variant per column, like a CSV; variant factors still narrow). What lets
+    a library caller pass a variable's own table to ``resolve``."""
+    if is_layer_table(table) or not slot_rules.drawn_layers(spec.layers):
+        return table
+    if spec.y_measure is not None and spec.y_measure in table.measure_names:
+        # The spec already reads this table's own column (a custom type's
+        # per-input spec, ``export.custom._input_spec``): nothing to stack.
+        return table
+    import weakref
+
+    from ..sources.frame import DataFrameSource
+
+    # One source per passed table, so the same table and spec stack to the
+    # SAME object (resolve's plan cache keys on table identity: a fresh stack
+    # per call re-planned every time). Held for the table's lifetime only.
+    entry = _SOURCES.get(id(table))
+    if entry is None or entry[0]() is not table:
+        source = DataFrameSource(table)
+        # The dict is bound into the callback: at interpreter exit the module
+        # global may already be None when the last tables are collected.
+        _SOURCES[id(table)] = (
+            weakref.ref(table, lambda _, key=id(table), memo=_SOURCES: memo.pop(key, None)),
+            source,
+        )
+    else:
+        source = entry[1]
+    Log.debug(
+        "[layers] stacking %r for %s (a variable's own table was passed)",
+        table.name, [layer.name for layer in spec.layers], layer=LAYER,
+    )
+    # Stacked from the user's spec (a compiled one has dropped the filters on
+    # plotted variables, which apply as the slots load).
+    try:
+        return source.layer_table(getattr(spec, "source", None) or spec)
+    except ValueError as exc:
+        # A spec outlives the table it was written against: no layer loads
+        # from this one. Handed back as is; `roles.validate` refuses it with
+        # the variables' names, a predicate (`cell_collapses`) answers no.
+        Log.warn("[layers] %r cannot be stacked for this spec: %s", table.name, exc, layer=LAYER)
+        from dataclasses import replace as _replace
+
+        # The reason travels with the table: `roles.validate` quotes it.
+        return _replace(table, layer_notes={**table.layer_notes, "": [str(exc)]})
+
+
+#: ``id(table) -> (weakref to it, its DataFrameSource)``: :func:`ensure_layer_table`'s memo.
+_SOURCES: dict[int, tuple] = {}
+
+
+def _attach_axis_lines(
+    spec: PlotSpec, table: LongTable, table_for: TableFor, notes: dict[str, list[str]]
+) -> LongTable:
+    """``table`` with every axis-line layer's variable joined on (module
+    docstring). A layer that cannot be loaded is noted, never fatal."""
+
+    from ..model.shape import Shape
+    from .reference import join_reference
+
+    for layer in spec.layers:
+        if not slot_rules.is_axis_line(layer) or layer.name in notes:
+            continue
+        slot = layer.slots.get(slot_rules.VALUE_SLOT)
+        if slot is None:
+            notes.setdefault(layer.name, []).append(f"{layer.name!r} has no variable yet.")
+            continue
+        try:
+            own = table_for(slot.variable, [])
+            narrowed = narrow_slot(own, slot)
+        except ValueError as exc:
+            notes.setdefault(layer.name, []).append(str(exc))
+            Log.warn("[layers] axis line %s not loaded: %s", layer.name, exc, layer=LAYER)
+            continue
+        if narrowed.notes:
+            notes.setdefault(layer.name, []).extend(narrowed.notes)
+        if own.measures and own.measures[0].shape is not Shape.SCALAR:
+            notes.setdefault(layer.name, []).append(
+                f"{slot.variable} is not one number per record, so it has no single line to draw."
+            )
+            continue
+        value = own.measure_names[0]
+        keys = [key for key in own.schema_levels if key in narrowed.frame.columns]
+        if not keys:
+            # A flat table (CSV / DataFrame) declares no schema keys: its own
+            # factor columns that the stacked rows also carry place the lines.
+            keys = [
+                name for name in own.factor_names
+                if name in narrowed.frame.columns and name in table.frame.columns
+            ]
+        if not keys:
+            notes.setdefault(layer.name, []).append(
+                f"{slot.variable} shares no key with the other layers to place its lines by."
+            )
+            continue
+        values = narrowed.frame[[*keys, value]].rename(columns={value: slot.variable})
+        table = join_reference(table, slot.variable, keys, values)
+        Log.info("[layers] axis line %s: %s joined", layer.name, slot.variable, layer=LAYER)
+    return table
+
+
+def _refuse_reserved(frame: pd.DataFrame, value: str, variable: str) -> None:
+    """Refuse a variable whose rows already carry a column named like the
+    stack's own (``y``, ``x``, ``Layer``) other than its value: renaming
+    onto it would silently overwrite a key or a grouping."""
+    clash = [c for c in (Y_MEASURE, X_MEASURE, LAYER_FACTOR) if c in frame.columns and c != value]
+    if clash:
+        raise ValueError(
+            f"{variable} has its own column(s) {clash}, which a layered plot uses "
+            f"for every layer's values. Rename that key or column to plot it."
+        )
+
+
+def _one_per(frame: pd.DataFrame, keys: list[str], variable: str) -> pd.DataFrame:
+    """``frame`` with one row per location: a narrowed slot has one record
+    per location, so a duplicate is a data problem, logged and the first kept
+    rather than silently multiplying every y row."""
+    duplicated = frame.duplicated(subset=keys, keep="first") if keys else frame.index.duplicated()
+    if duplicated.any():
+        Log.warn(
+            "[layers] %s has %d location(s) with more than one record after "
+            "narrowing to one variant — pairing the first",
+            variable, int(duplicated.sum()), layer=LAYER,
+        )
+        return frame[~duplicated]
+    return frame
+
+
+def _labelled(locations: pd.DataFrame | None, layer: str, reason: str) -> pd.DataFrame | None:
+    if locations is None or not len(locations):
+        return None
+    out = locations.copy()
+    out[LAYER_FACTOR] = layer
+    out[ABSENT_REASON] = reason
+    return out
+
+
+def _stack_problem(lead: _BuiltLayer, other: _BuiltLayer) -> str | None:
+    """Why ``other`` cannot stack under ``lead``'s rows, or None."""
+    if other.y_info.shape != lead.y_info.shape:
+        return (
+            f"{other.layer.name!r} holds {other.y_info.shape} values and "
+            f"{lead.layer.name!r} {lead.y_info.shape}; one figure's rows must be "
+            f"the same kind of value."
+        )
+    if other.keys != lead.keys:
+        return (
+            f"{other.layer.name!r} is recorded per {other.keys or 'dataset'} and "
+            f"{lead.layer.name!r} per {lead.keys or 'dataset'}; stacking them "
+            f"would count one observation as several. Plot them separately."
+        )
+    return None
+
+
+def _stack(spec: PlotSpec, built: list[_BuiltLayer]) -> LongTable:
+    lead = built[0]
+    frame = pd.concat([one.frame for one in built], ignore_index=True, sort=False)
+
+    infos: dict[str, FactorInfo] = {}
+    for one in built:
+        for table in (one.y_table, one.x_table):
+            if table is None:
+                continue
+            for info in table.factors:
+                if info.is_variant or info.name not in frame.columns:
+                    continue
+                if info.name in infos:
+                    known = infos[info.name]
+                    extra = [lv for lv in info.levels if lv not in known.levels]
+                    if extra:
+                        infos[info.name] = replace(known, levels=[*known.levels, *extra])
+                else:
+                    infos[info.name] = info
+    names = [one.layer.name for one in built]
+    if len(names) > 1:
+        # A variant factor: never averaged (`roles.validate`), coloured by
+        # default (`roles.complete_assignment`). Declared only for two or more
+        # layers: one layer's table looks exactly like its variable's, so no
+        # one-level `Layer` takes a role or names a figure. The column is
+        # kept either way (Save data, `absent`).
+        infos[LAYER_FACTOR] = FactorInfo(name=LAYER_FACTOR, levels=names, is_variant=True)
+
+    measures = [
+        replace(
+            lead.y_info,
+            name=Y_MEASURE,
+            label=variable_text(spec, "y"),
+            unit=_shared([one.y_info.unit for one in built]),
+            levels=_merged([one.y_info.levels for one in built]),
+        )
+    ]
+    if lead.x_table is not None:
+        x_infos = [one.x_table.measures[0] for one in built if one.x_table is not None]
+        measures.append(
+            replace(
+                x_infos[0],
+                name=X_MEASURE,
+                label=variable_text(spec, "x"),
+                unit=_shared([info.unit for info in x_infos]),
+                # x keeps ITS OWN level: a subject-level Mass broadcast onto
+                # trial rows is still a subject-level variable
+                # (`LongTable.measure_level`).
+            )
+        )
+    absent_parts = [one.absent for one in built if one.absent is not None]
+    lead_table = lead.y_table
+    return LongTable(
+        frame=frame,
+        factors=list(infos.values()),
+        measures=measures,
+        index_column=lead_table.index_column,
+        name=spec.display_name(),
+        schema_levels=list(lead.keys),
+        absent=pd.concat(absent_parts, ignore_index=True, sort=False) if absent_parts else None,
+        cell_nans=lead_table.cell_nans,
+        reducer=lead_table.reducer,
+        aliases_source=lead_table.aliases_source,
+        units_source=lead_table.units_source,
+        colors_source=lead_table.colors_source,
+    )
+
+
+def _shared(values: list) -> object:
+    """The one value every layer agrees on, else None (an axis unit shown
+    for two variables only when it is true of both)."""
+    distinct = {value for value in values}
+    return values[0] if len(distinct) == 1 else None
+
+
+def _merged(level_lists: list[list]) -> list:
+    out: list = []
+    for levels in level_lists:
+        out.extend(level for level in levels if level not in out)
+    return out
+
+
+__all__ = [
+    "ABSENT_NOT_RUN",
+    "ABSENT_NO_RECORD",
+    "ABSENT_REASON",
+    "build_layer_table",
+    "join_kind",
+    "joinable",
+]

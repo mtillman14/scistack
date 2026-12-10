@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from conftest import popcorn_table
+from conftest import bar_spec, popcorn_table
 from scistackplot import LongTable, PlotKind, PlotSpec, Role
 from scistackstats import Analysis, FakeEngine, StatsSpec, run, use_engine
 from scistackstats.format import apa_sentence, comparisons_grid
@@ -30,7 +30,7 @@ def _curve_table() -> LongTable:
 
 
 def _spec() -> StatsSpec:
-    design = PlotSpec(measures=["Gait"], roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
+    design = bar_spec(measures=["Gait"], roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
                       groups=["session"], kind=PlotKind.BAND)
     return StatsSpec(design=design, comparisons=(Analysis(family="spm", omnibus=False),))
 
@@ -51,8 +51,7 @@ def test_spm_runs_on_curves_and_reports_clusters():
 
 
 def test_spm_on_a_scalar_measure_is_refused():
-    spec = StatsSpec(design=PlotSpec(measures=["Ratings"], roles={"brand": Role.GROUP, "subject": Role.COLLAPSE,
-                                                                  "trial": Role.COLLAPSE}, groups=["brand"]),
+    spec = StatsSpec(design=bar_spec(),
                      comparisons=(Analysis(family="spm"),))
     with use_engine(FakeEngine()):
         report = run(spec, {"Ratings": popcorn_table()})

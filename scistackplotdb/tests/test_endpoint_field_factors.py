@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from scistackplot import CustomPlot, Filter, PlotKind, PlotSpec, Role
+from scistackplot import CustomPlot, Filter, Layer, PlotKind, PlotSpec, Role, Slot
 
 from scistackplotdb import (
     EndpointExportError,
@@ -36,12 +36,17 @@ def plot_field_marks(y, ax, context=None):
 
 
 def _spec(columns, **kw) -> PlotSpec:
+    return PlotSpec.of("Emg", roles=ROLES, groups=["session"], filters=[Filter("ColName", include=columns)], **kw)
+
+
+ROLES = {"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE}
+
+
+def _custom_spec(columns) -> PlotSpec:
+    """The plot type's slot is its data parameter, `y`."""
     return PlotSpec(
-        measures=["Emg"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        filters=[Filter("ColName", include=columns)],
-        **kw,
+        layers=[Layer("Emg", PlotKind.CUSTOM, {"y": Slot("Emg")}, custom=CustomPlot("plot_field_marks"))],
+        roles=ROLES, groups=["session"], filters=[Filter("ColName", include=columns)],
     )
 
 
@@ -80,10 +85,11 @@ def test_a_built_in_figure_of_one_column_runs_in_the_pipeline(seeded, tmp_path):
     pytest.importorskip("seaborn")
     from conftest import Emg
 
-    table = ScidbSource(seeded).get_table(["Emg"])
-    code = generate_endpoint(_spec(["RTA"], kind=PlotKind.LINE), table, input_variable="Emg")
+    spec = _spec(["RTA"], kind=PlotKind.LINE)
+    code = generate_endpoint(spec, ScidbSource(seeded).layer_table(spec))
     assert "ColName=[]" not in code.foreach_source
-    _run(code, {"df": Emg}, tmp_path)
+    assert code.as_table == ["emg"]
+    _run(code, {"emg": Emg}, tmp_path)
     assert (tmp_path / "01.png").exists()
 
 
@@ -91,7 +97,7 @@ def test_a_plot_type_figure_of_one_column_runs_in_the_pipeline(seeded, tmp_path)
     from conftest import Emg
 
     table = ScidbSource(seeded).get_table(["Emg"])
-    spec = _spec(["RTA"], kind=PlotKind.CUSTOM, custom=CustomPlot("plot_field_marks"))
+    spec = _custom_spec(["RTA"])
     code = generate_plot_type_endpoint(spec, {"Emg": table}, import_from=__name__)
     assert code.iterate_keys == ["subject"]
     CALLS.clear()
@@ -103,7 +109,7 @@ def test_a_plot_type_figure_of_one_column_runs_in_the_pipeline(seeded, tmp_path)
 
 def test_a_plot_type_refusal_is_still_a_plot_type_export_error(seeded):
     table = ScidbSource(seeded).get_table(["Emg"])
-    spec = _spec(["RTA", "LMG"], kind=PlotKind.CUSTOM, custom=CustomPlot("plot_field_marks"))
+    spec = _custom_spec(["RTA", "LMG"])
     with pytest.raises(EndpointExportError):
         generate_plot_type_endpoint(spec, {"Emg": table}, import_from=__name__)
     assert issubclass(PlotTypeExportError, EndpointExportError)

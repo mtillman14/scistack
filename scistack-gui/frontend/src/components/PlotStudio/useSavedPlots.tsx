@@ -1,7 +1,7 @@
 // PlotStudio state, part 7 of 8: saved plots.
 import { useEffect, useMemo, useCallback, useState } from 'react'
 import { callBackend } from '../../api'
-import { type SavedPlotInfo, modifiedKey, viewState, isModified, type RestoreNote, type NewerVersion, readView, iterateSignature as iterateSignatureOf, variantSetsKey, newerVersionsText, pipelineNoteText, type PipelinePlacement } from './savedPlots'
+import { type SavedPlotInfo, modifiedKey, viewState, isModified, type RestoreNote, type NewerVersion, readView, iterateSignature as iterateSignatureOf, newerVersionsText, pipelineNoteText, type PipelinePlacement } from './savedPlots'
 import { type SaveResult } from './SavedPlotsRail'
 import { Spec, Capabilities } from './plotStudioTypes'
 import type { StudioCoreState } from './useStudioCore'
@@ -39,7 +39,6 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
     baseline,
     setBaseline,
     captureBaseline,
-    openedVariantSets,
     restoredSignature,
     capsSpecRef,
     statsSettings,
@@ -47,33 +46,30 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
   } = s
 
   // --- saved plots ----------------------------------------------------------
-  // Keyed by the variable `describe` resolved (the prop may be empty, meaning
-  // "the first plottable measure"). Plots are saved against that variable.
-  // A plot_ node's figures are saved under its FUNCTION, apart from any
-  // variable's (custom plot kinds): the key is a label, not a variable.
-  const savedVariable = csvPath
-    ? null
-    : describe?.plot_node?.function ?? describe?.variable ?? null
+  // Per project, unique by name (layers, 2026-12-09): the rail lists them all.
+  // A CSV has nowhere to keep them. `savedScope` only says whether there is
+  // a project to list (and re-lists when the studio is opened elsewhere).
+  const savedScope = csvPath || !describe ? null : 'project'
 
   useEffect(() => {
     setSavedPlots([])
-    if (!savedVariable) return
+    if (!savedScope) return
     let cancelled = false
-    callBackend('plot_saved_list', { variable: savedVariable })
+    callBackend('plot_saved_list', {})
       .then(raw => {
         if (!cancelled) setSavedPlots((raw as { plots: SavedPlotInfo[] }).plots ?? [])
       })
       .catch(err => !cancelled && setSavedError(`Could not list saved plots: ${(err as Error).message}`))
     return () => { cancelled = true }
-  }, [savedVariable])
+  }, [savedScope])
 
   // "Add to pipeline" on save (issue #19): on by default — reproducibility is
   // the point of saving. Not offered for a plot_ node's own figure (custom
   // kinds: its function is already the pipeline's).
-  const canAddToPipeline = Boolean(savedVariable) && !describe?.plot_node
+  const canAddToPipeline = Boolean(savedScope) && !describe?.plot_node
   const [addToPipeline, setAddToPipeline] = useState(true)
   const [pipelineNote, setPipelineNote] = useState('')
-  useEffect(() => { setPipelineNote('') }, [savedVariable])
+  useEffect(() => { setPipelineNote('') }, [savedScope])
 
   const currentKey = useMemo(
     () => modifiedKey(spec, viewState(previewMode, figureIndex)),
@@ -91,12 +87,11 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
 
   const saveCurrent = useCallback(
     async (name: string, overwrite: boolean): Promise<SaveResult> => {
-      if (!spec || !savedVariable) return { ok: false }
+      if (!spec || !savedScope) return { ok: false }
       setSavedBusy(true)
       setSavedError('')
       try {
         const result = (await callBackend('plot_saved_save', {
-          variable: savedVariable,
           name,
           spec,
           view: viewState(previewMode, figureIndex),
@@ -125,7 +120,7 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
         setSavedBusy(false)
       }
     },
-    [spec, savedVariable, previewMode, figureIndex, loadedPlot, statsSettings, canAddToPipeline, addToPipeline, describe]
+    [spec, savedScope, previewMode, figureIndex, loadedPlot, statsSettings, canAddToPipeline, addToPipeline, describe]
   )
 
   /** Put an opened saved plot on screen — shared by Open and by answering
@@ -152,10 +147,6 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
         // Keep the restored figure index through the fan-out reset its roles
         // would otherwise trigger (see `restoredSignature`).
         restoredSignature.current = iterateSignatureOf(restored.roles)
-        // Opening is not an edit of the Variants section: re-baseline the pin
-        // effect so these rows (which may carry a FROZEN code version) are
-        // not written as this variable's default pins.
-        openedVariantSets.current = variantSetsKey(restored.variant_sets)
         setSpec(restored)
         // The saved table settings go to the Statistics view (the tab owns them).
         onSavedStats?.(stats)
@@ -251,7 +242,7 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesSta
   }, [loadedPlot])
 
   return {
-    savedVariable,
+    savedScope,
     canAddToPipeline,
     addToPipeline,
     setAddToPipeline,

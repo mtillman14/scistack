@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from conftest import bar_spec, popcorn_frame, popcorn_table
-from scistackplot.model.spec import FactorVariable, VariantSet
+from scistackplot.model.spec import FactorVariable, Slot
 from scistackstats import DV, Analysis, StatsSpec, describe_table, run
 from scistackstats.codegen import NotExportable, generate_stats_function, why_not_exportable
 
@@ -39,7 +40,11 @@ def test_the_spec_is_embedded_and_round_trips():
 
 def test_unexportable_specs_say_why():
     tables = {"Ratings": popcorn_table()}
-    assert "variant rows" in why_not_exportable(_spec(variant_sets=[VariantSet(name="v1")]), tables)
+    pinned = _spec()
+    layer = pinned.design.layers[0]
+    pinned = replace(pinned, design=replace(pinned.design, layers=[replace(
+        layer, slots={name: Slot(s.variable, variant={"low_hz": "10"}) for name, s in layer.slots.items()})]))
+    assert "pinned to a variant" in why_not_exportable(pinned, tables)
     joined = _spec(factor_variables=[FactorVariable(variable="Demographics", column="Group")])
     assert "joined grouping" in why_not_exportable(joined, tables)
     cols = StatsSpec(design=bar_spec(), dvs=(DV("Ratings", columns=("x",)),))

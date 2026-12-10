@@ -289,68 +289,17 @@ def set_project_color(
 # ---------------------------------------------------------------------------
 
 
-def _with_stored_variant_sets(db, variable: str, spec):
-    """*spec* with the pins stored for *variable* in place of its default
-    ``variant_sets`` — or unchanged when none are stored, or when the store
-    is unavailable (a CSV source has no database)."""
-    if db is None or not variable:
-        return spec
-    try:
-        from scistackplot.model.spec import VariantSet
-
-        from scistack_gui.stores import intent_store
-
-        stored = intent_store.variant_selections(db, variable)
-    except Exception:
-        logger.debug("[plot] stored variant pins unavailable for %s", variable, exc_info=True)
-        return spec
-    if not stored:
-        return spec
-    try:
-        sets = [VariantSet.from_dict(s) for s in stored]
-    except Exception:
-        logger.warning(
-            "[plot] %s: %d stored variant pin(s) could not be parsed — using the "
-            "default pin instead",
-            variable,
-            len(stored),
-            exc_info=True,
-        )
-        return spec
-    logger.info(
-        "[plot] %s: %d stored variant pin(s) replace the default: %s",
-        variable,
-        len(sets),
-        [s.name for s in sets],
-    )
-    return replace(spec, variant_sets=sets)
-
-
 def opening_spec(db, table, variable: str):
     """The design a fresh figure OR a fresh stats table opens on, for
     *variable*: the one owner (docs/claude/studio-unification.md), so Plot
     Studio and StatStudio opened on the same variable start from the same
-    design.
-
-    ``default_spec`` owns roles + kind + facet wrap together (a 13-field
-    struct opens as a wrapped grid of subplots, not one overplotted axis).
-    A plot's named pins over variant space are statements about the plotted
-    variable (``variant_selection`` aspect of the intent store), so they
-    survive the panel closing. Stored pins replace the default's: the
-    user's most recent statement wins over a computed default.
-    """
+    design. ``default_spec`` owns roles + kind + facet wrap together, and the
+    layer's slot starts at the variable's default variant (nothing is
+    remembered per variable since 2026-12-09). *db* is unused, kept for the
+    callers' signature."""
     from scistackplot import default_spec
 
-    return _with_stored_variant_sets(db, variable, default_spec(table, variable))
-
-
-def save_variant_sets(db, variable: str, variant_sets: list) -> dict:
-    """Persist a plot's pins as `variant_selection` statements about
-    *variable* (the RPC behind every edit of the Variants section)."""
-    from scistack_gui.stores import intent_store
-
-    n = intent_store.set_variant_selections(db, variable, variant_sets)
-    return {"ok": True, "variable": variable, "stored": n}
+    return default_spec(table, variable)
 
 
 def describe(
@@ -359,7 +308,6 @@ def describe(
     *,
     refresh: bool = False,
     csv_path: str | None = None,
-    where_check: dict | None = None,
     empty: bool = False,
 ) -> dict:
     """
@@ -409,13 +357,12 @@ def describe(
                 refresh=refresh,
                 csv_path=csv_path,
                 timing=timing,
-                where_check=where_check,
                 empty=empty,
             )
 
 
 def _describe(
-    db, variable, *, refresh, csv_path, timing=None, where_check=None, empty=False
+    db, variable, *, refresh, csv_path, timing=None, empty=False
 ) -> dict:
     """:func:`describe`'s body, run with the database connection held.
 
@@ -469,15 +416,6 @@ def _describe(
 
     with phase("opening_spec"):
         spec = opening_spec(db, table, variable)
-    if where_check:
-        # A where= check opens on its own spec and the table it is drawn from
-        # (the Yes/No factors are columns of that table).
-        from scistack_gui.services.where_check_service import opening_check_spec
-
-        with phase("where_check"):
-            spec, table = opening_check_spec(
-                source, variable, spec, where_check, table_for=_table_for
-            )
 
     # Offers AND refusals: the variant picker draws every variable node on the
     # canvas, so one it cannot offer has to say why in place.
@@ -633,6 +571,30 @@ def variant_graph(
         return _variant_graph(db, variable, functions=functions, csv_path=csv_path)
 
 
+def default_variant(source, variable: str) -> dict:
+    """``{variant column: level}`` a NEW slot of *variable* draws: the one
+    rule, ``scistackplot.reduce.variants.slot_selection`` of a slot naming no
+    variant (latest code, first parameter values), so the canvas popup, the
+    location picker and a panel's new layer cannot disagree.
+
+    Over ``variant_table``, never ``get_table``: the answer reads variant
+    levels only, and loading the payload for it once meant 174 M samples
+    (2026-09-13, ``.claude/plot-at-scale-plan.md`` §7). In-memory sources
+    without it fall back to their (already loaded) table."""
+    from scistackplot import Slot
+    from scistackplot.reduce.variants import slot_selection
+
+    return slot_selection(_variant_levels(source, variable), Slot(variable))
+
+
+def _variant_levels(source, variable: str):
+    """*variable*'s variant structure without its payload (``variant_table``),
+    or the loaded table for a source without one."""
+    if hasattr(source, "variant_table"):
+        return source.variant_table(variable)
+    return source.get_table([variable])
+
+
 def _variant_graph(db, variable, *, functions, csv_path) -> dict:
     """:func:`variant_graph`'s body, run with the database connection held."""
     source = get_source(db, csv_path=csv_path)
@@ -645,6 +607,7 @@ def _variant_graph(db, variable, *, functions, csv_path) -> dict:
             # Present-but-empty, not absent: the picker reads this key on every
             # reply, and a CSV having no variants is an answer, not a gap.
             "default_selection": {},
+            "combinations": [],
         }
     graph = source.variant_graph(variable, functions or [])
 
@@ -656,33 +619,23 @@ def _variant_graph(db, variable, *, functions, csv_path) -> dict:
     # Read from scistackplot rather than recomputed here (CLAUDE.md NOTE 3) —
     # the panel's opening pin and a row added later must be the same rule, or
     # the two disagree about what "one variant" means.
-    #
-    # Over `variant_table`, NOT `get_table`. `default_selection` reads
-    # `default_pin`, `latest_column` and the variant factors' levels and never
-    # touches a measure column, and `variant_table` answers exactly that from a
-    # query selecting no data columns — which is the whole reason it exists
-    # (`.claude/plot-at-scale-plan.md` §7: reading a handful of variant levels
-    # through `get_table` meant loading 174 M samples, and the schema-location
-    # picker timed out on a 419-location variable).
-    #
-    # It was survivable while the popup only ever opened over the variable the
-    # panel had already loaded and cached. It stops being survivable now that
-    # the grouping picker asks this for a variable nobody has plotted.
-    from scistackplot import default_selection
+    # Over `variant_table` (`default_variant`), never a payload load.
+    graph["default_selection"] = default_variant(source, variable)
+    # Which combinations have records, so the ⋔ picker can grey a level that
+    # would draw nothing with the slot's other choices
+    # (`variants.recorded_combinations`, the one owner). Same payload-free table.
+    from scistackplot.reduce.variants import recorded_combinations
 
-    graph["default_selection"] = default_selection(
-        source.variant_table(variable)
-        if hasattr(source, "variant_table")
-        else source.get_table([variable])
-    )
+    graph["combinations"] = recorded_combinations(_variant_levels(source, variable))
 
     logger.info(
         "[plot] variant_graph(%s): %d axes, %d function(s) with versions, "
-        "default selection %s",
+        "default selection %s, %d recorded combination(s)",
         variable,
         len(graph["axes"]),
         len(graph["versions"]),
         graph["default_selection"] or "none",
+        len(graph["combinations"]),
     )
     graph["node_bindings"] = axis_node_bindings(db, graph["axes"])
     return graph
@@ -765,9 +718,8 @@ def grouping_default_variant(
 
     Separate from the graph so it is asked once per variable the user picks,
     not once per variable drawn — and answered by
-    ``ScidbSource.default_variant_for``, which is
-    ``scistackplot.default_selection`` over that variable's cheap variant table.
-    One rule for "latest", shared with the Variants section (CLAUDE.md NOTE 3).
+    ``ScidbSource.default_variant_for``: what a new slot of that variable
+    draws (:func:`default_variant`). One rule for "latest" (CLAUDE.md NOTE 3).
     """
     from scistack_gui.runtime.db import db_connection
 
@@ -797,15 +749,15 @@ def location_tree(
     """Per-location status for one variable under one variant — the picker's data.
 
     ``selection`` is the plotting layer's **column-keyed** variant selection
-    (``{"Code:bandpass": "v1"}``), exactly as a ``VariantSet`` holds it, because
-    that is what both callers already have: Plot Studio has the open row, and
-    the canvas popup has ``default_selection``. It is translated to scidb's
+    (``{"Code:bandpass": "v1"}``), exactly as a ``Slot.variant`` holds it,
+    because that is what both callers already have: Plot Studio has the open
+    slot, and the canvas popup has ``default_selection``. It is translated to scidb's
     ``branch_params_filter`` by ``scistackplotdb.branch_params_for`` — the layer
     that knows both vocabularies — so the dots and a ``Variant(...).load()``
     cannot disagree about which records a selection names.
 
     ``selection=None`` on the **canvas** path means "no spec is open": the
-    default is the same ``default_selection`` a panel opens on, so the two entry
+    default is :func:`default_variant`, what a new slot draws, so the two entry
     points cannot show different variants of the same variable.
 
     A CSV has no provenance, so it has no locations to verify: the empty tree is
@@ -850,22 +802,7 @@ def _location_tree(db, variable, *, selection, problems_only, csv_path) -> dict:
 
     source = get_source(db)
     if selection is None:
-        from scistackplot import default_selection
-
-        # The default selection is a question about VARIANTS — `default_selection`
-        # reads `default_pin`, `latest_column` and the variant factors' levels and
-        # never touches a measure column. Asking `get_table` for it loaded the
-        # whole variable: 174 million samples / ~5.2 GB on 2026-09-13, which is
-        # why this view timed out while `location_states` itself took 9.5s
-        # (.claude/plot-at-scale-plan.md §7). `variant_table` answers it from a
-        # query that selects no data columns.
-        #
-        # Falls back for a source that has no such method — the DataFrame and CSV
-        # sources are in-memory anyway, so there is nothing to save there.
-        if hasattr(source, "variant_table"):
-            selection = default_selection(source.variant_table(variable))
-        else:
-            selection = default_selection(source.get_table([variable]))
+        selection = default_variant(source, variable)
 
     tree = location_states(
         variable, variant=branch_params_for(selection) or None, db=db
@@ -998,6 +935,7 @@ def resolve_figures(
     *,
     max_points: int | None = None,
     figure_index: int | None = None,
+    figure_at: dict | None = None,
     csv_path: str | None = None,
     preview: dict | None = None,
     reuse_resolved: bool = False,
@@ -1024,6 +962,11 @@ def resolve_figures(
     ``reuse_resolved`` re-renders the last figure resolved for this exact
     request instead of resolving again: the panel sends it ONLY when the pane
     was resized or the preview mode toggled, so nothing but the size changed.
+
+    ``figure_at`` opens the fan-out ON a location (the Data view's "Plot…"):
+    the figure it names wins over ``figure_index`` (``resolve_one(at=)``).
+    The re-render cache is keyed by the index actually rendered, so the
+    panel's next resize (sent with the adopted index) still finds it.
     """
     from scistackplot import (
         MAX_TRANSPORT_POINTS,
@@ -1065,8 +1008,11 @@ def resolve_figures(
         try:
             if figure_index is not None:
                 figure, labels, index = resolve_one(
-                    spec, table, figure_index, max_points=budget
+                    spec, table, figure_index, max_points=budget, at=figure_at
                 )
+                if index != figure_index:
+                    # Seeked (figure_at) or clamped: cache under what was drawn.
+                    _, request_key = _resolved_keys(db, spec_payload, index, budget, csv_path)
                 _last_resolved[source_key] = (request_key, spec, figure, labels, index)
             else:
                 resolved = resolve(spec, table, max_points=budget)
@@ -1098,7 +1044,7 @@ def resolve_figures(
         ]
         logger.info(
             "[plot] resolved %s: figure %d of %d rendered, %d row(s)",
-            spec.kind,
+            _kinds(spec),
             index,
             len(labels),
             figure.row_count,
@@ -1134,7 +1080,7 @@ def resolve_figures(
     ]
     logger.info(
         "[plot] resolved %s: %d of %d figure(s) rendered (index=%s), %d row(s)",
-        spec.kind,
+        _kinds(spec),
         len(figures),
         len(resolved),
         index,
@@ -1159,6 +1105,18 @@ def resolve_figures(
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
+
+
+def _kinds(spec) -> list[str]:
+    """Every layer's plot type, for logs and the save manifest."""
+    return [str(layer.kind) for layer in spec.layers]
+
+
+def _lead_variable(spec) -> str:
+    """``scistackplot.model.compiled.lead_variable`` (its owner)."""
+    from scistackplot.model.compiled import lead_variable
+
+    return lead_variable(spec)
 
 
 def generate_code(
@@ -1187,14 +1145,7 @@ def generate_code(
 
     _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_export")
 
-    return generate_endpoint(
-        spec,
-        table,
-        input_variable=spec.measures[0],
-        x_variable=spec.x_measure,
-        function_name=function_name,
-        path_template=path_template,
-    )
+    return generate_endpoint(spec, table, function_name=function_name, path_template=path_template)
 
 
 def generate_pipeline_code(
@@ -1224,8 +1175,7 @@ def generate_pipeline_code(
             return generate_figure_endpoint(
                 spec,
                 table,
-                input_variable=spec.measures[0],
-                x_variable=spec.x_measure,
+                input_variable=_lead_variable(spec),
                 function_name=function_name,
                 path_template=path_template,
             )
@@ -1398,13 +1348,13 @@ def save_figure(
 
         # The stem is the only part that needed the spec, which is why it is
         # here and the format check is at the top.
-        stem = named or _slug(spec.custom.function if spec.custom else spec.y_measure) or "figure"
+        stem = named or _slug(spec.display_name()) or "figure"
         directory.mkdir(parents=True, exist_ok=True)
 
         logger.info(
             "[plot] saving %d figure(s) of %s into %s as %s (dpi=%d)",
             len(resolved),
-            spec.kind,
+            _kinds(spec),
             directory,
             suffix.lstrip("."),
             dpi,
@@ -1433,8 +1383,8 @@ def save_figure(
                         key,
                         _figure_name(item.figure_key),
                         {
-                            "variable": spec.y_measure,
-                            "kind": str(spec.kind),
+                            "variables": spec.plotted_variables(),
+                            "kinds": _kinds(spec),
                             "figure": item.figure_label or "",
                             "settings": spec.to_dict(),
                         },
@@ -1581,7 +1531,7 @@ def save_plot_data(
                 logger.info("[plot] data save refused: %s", exc)
                 return {"ok": False, "error": str(exc), "files": []}
         if out is None:
-            out = directory / f"{_slug(spec.y_measure) or 'plot'}_data.csv"
+            out = directory / f"{_slug(spec.display_name()) or 'plot'}_data.csv"
         with timing.phase("write"):
             directory.mkdir(parents=True, exist_ok=True)
             frame.to_csv(out, index=False)
@@ -1589,7 +1539,7 @@ def save_plot_data(
     logger.info(
         "[plot] saved data of %s to %s: %d row(s) x %d column(s) %s, depth=%s, "
         "fields_as_columns=%s, %.3fs",
-        spec.y_measure,
+        spec.display_name(),
         out,
         len(frame),
         len(frame.columns),
@@ -2164,24 +2114,10 @@ def add_to_pipeline(
 
 
 def _table_for(source, spec):
-    """Load every variable this spec plots, in one table.
-
-    ``spec.variant_variables()`` is the union — the primary measure plus any
-    variable a variant row names — so adding a row for another variable is all
-    it takes to get that variable loaded and stacked. ``x_measure`` is passed
-    separately because it joins rather than stacks.
-    """
-    from scistackplot.reduce.reference import attach_references
-
-    table = source.get_table(
-        spec.variant_variables(),
-        x_measure=spec.x_measure,
-        factor_variables=list(spec.factor_variables),
-        where_check=spec.where_check,
-    )
-    # Axis lines (`spec.references`) are read like covariates and joined on
-    # their own keys, never stacked (scistackplot.reduce.reference).
-    return attach_references(source, table, spec) if spec.references else table
+    """The table *spec* draws: every layer's slots narrowed to their one
+    variant and stacked, its groupings joined and its axis lines attached
+    (``source.layer_table``, the one owner, ``scistackplot.reduce.layers``)."""
+    return source.layer_table(spec)
 
 
 def _load(db, spec_payload: dict, *, csv_path: str | None, label: str):
@@ -2227,13 +2163,101 @@ def _spec_from_payload(payload: dict):
     from scistackplot import PlotSpec
 
     _require_scistackplot()
-    if not payload or not payload.get("measures"):
-        # An empty studio (every variable removed, or opened blank) is a valid
-        # figure with nothing in it: `PlotSpec.empty`, never an error.
-        logger.info("[empty_spec] plot request with no variable: an empty figure")
-        return PlotSpec.empty() if not payload else PlotSpec.from_dict({**payload, "measures": []})
-    return PlotSpec.from_dict(payload)
+    if not payload:
+        logger.info("[empty_spec] plot request with no spec: an empty figure")
+        return PlotSpec.empty()
+    spec = PlotSpec.from_dict(payload)
+    if not spec.layers:
+        # An empty studio (every layer removed, or opened blank) is a valid
+        # figure with nothing in it, never an error.
+        logger.info("[empty_spec] plot request with no layer: an empty figure")
+    return spec
 
+
+def slot_candidates(db, spec_payload: dict | None, layer: str | None, slot: str) -> dict:
+    """``{"offered": [variable], "rejected": {variable: reason}}``: the
+    variables slot *slot* of layer *layer* may take (``None``: a new layer).
+
+    The one owner of the rail's slot pickers (layers plan, S4); the source
+    answers each question (CLAUDE.md NOTE 3):
+
+    * the LEAD layer's value / y slot (or a new layer on an empty plot):
+      every plottable variable;
+    * another layer's value / y slot: what stacks with the lead's variable
+      (``stackable_report``: same shape and schema level);
+    * an ``x`` slot: what can supply an x axis for that layer's y
+      (``joinable_with``);
+    * an axis line's value: every scalar variable (it broadcasts onto the
+      panels, ``reduce.layers._attach_axis_lines`` checks the levels).
+    """
+    from scistackplot.model.compiled import lead_layer, slot_of
+    from scistackplot.model.slots import is_axis_line
+
+    from scistack_gui.runtime.db import db_connection
+
+    spec = _spec_from_payload(spec_payload or {})
+    with db_connection("plot_slot_candidates"):
+        source = get_source(db)
+        catalog = source.describe()
+        plottable = [m["name"] for m in catalog.get("measures", []) if m.get("plottable")]
+        lead = lead_layer(spec)
+        target = next((l for l in spec.layers if l.name == layer), None)
+        rejected: dict[str, str] = {}
+        if target is not None and is_axis_line(target):
+            offered = [m["name"] for m in catalog.get("measures", []) if m.get("shape") == "scalar"]
+            why = "axis line: scalar variables"
+        elif slot == "x":
+            y = slot_of(target, "y") if target is not None else None
+            offered = list(source.joinable_with(y.variable)) if y is not None else []
+            why = f"x for {y.variable if y else '(no y yet)'}: joinable_with"
+        elif lead is None or (target is not None and target.name == lead.name):
+            offered = plottable
+            why = "lead layer: every plottable variable"
+        else:
+            lead_y = slot_of(lead, "y")
+            report = (
+                source.stackable_report(lead_y.variable)
+                if lead_y is not None and hasattr(source, "stackable_report")
+                else {"offered": source.stackable_with(lead_y.variable) if lead_y else plottable, "rejected": {}}
+            )
+            offered = [v if isinstance(v, str) else v.get("name") for v in report["offered"]]
+            if lead_y is not None and lead_y.variable not in offered:
+                offered.insert(0, lead_y.variable)  # the same variable at another variant
+            rejected = dict(report.get("rejected") or {})
+            why = f"stacked with {lead_y.variable if lead_y else '?'}: stackable_report"
+    logger.info(
+        "[layers] slot candidates for %s.%s (%s): %d offered, %d rejected",
+        layer or "(new layer)", slot, why, len(offered), len(rejected),
+    )
+    return {"offered": offered, "rejected": rejected}
+
+
+def layer_label(db, spec_payload: dict | None, variable: str, variant: dict | None) -> dict:
+    """``{"label": str}``: the words telling a new layer drawing *variable* at
+    *variant* apart from the plot's layers already drawing that variable
+    (``variants.distinguishing_label``, its one owner). Empty when no layer
+    draws it yet or the variants resolve the same. The panel composes it into
+    the default name, ``"<variable> · <label>"`` (``layers.ts
+    uniqueLayerName``), once, at creation."""
+    from scistackplot.model.spec import Slot
+    from scistackplot.reduce.variants import distinguishing_label
+
+    from scistack_gui.runtime.db import db_connection
+
+    spec = _spec_from_payload(spec_payload or {})
+    others = [
+        slot for layer in spec.layers for slot in layer.slots.values() if slot.variable == variable
+    ]
+    if not others:
+        return {"label": ""}
+    with db_connection("plot_layer_label"):
+        table = get_source(db).get_table([variable])
+        label = distinguishing_label(table, Slot(variable, variant=dict(variant or {})), others)
+    logger.info(
+        "[layers] label for another %s at %s: %r (%d layer(s) already draw it)",
+        variable, variant or "(default)", label, len(others),
+    )
+    return {"label": label}
 
 
 def _not_plotted_total(resolved: list) -> dict:

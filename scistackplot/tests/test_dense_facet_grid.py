@@ -58,12 +58,7 @@ def _faceted(panels: int, kind: PlotKind, *, text: TextSizes, width=8.0, height=
         frame, factors=["cycle", "trial"], measures=["Sym"], name="Sym",
         schema_levels=["cycle", "trial"],
     )
-    spec = PlotSpec(
-        measures=["Sym"],
-        roles={"cycle": Role.FACET, "trial": Role.COLLAPSE},
-        kind=kind,
-        style=StyleOptions(width=width, height=height, text=text),
-    )
+    spec = PlotSpec.of("Sym", kind, roles={"cycle": Role.FACET, "trial": Role.COLLAPSE}, style=StyleOptions(width=width, height=height, text=text))
     (resolved,) = resolve(spec, table)
     assert len(resolved.panels) == panels
     return resolved

@@ -2653,22 +2653,30 @@ ${probe.raw ?? ""}`);
 }
 
 // src/ownWrites.ts
-var OWN_WRITE_WINDOW_MS = 1e3;
-var KEEP_MS = 6e4;
-var OwnWrites = class {
-  constructor() {
-    this.emits = [];
+var ForeignWrites = class {
+  /** The newest foreign revision the canvas has drawn, for logs and tests. */
+  get lastDrawn() {
+    return this.drawn;
   }
-  /** The server pushed `dag_updated` or `db_written`: it just wrote the database. */
-  noteEmit(now) {
-    this.emits = this.emits.filter((t) => now - t <= KEEP_MS);
-    this.emits.push(now);
+  /**
+   * The canvas now shows everything up to `rev` (it was just loaded or
+   * refreshed): later changes are compared against it.
+   */
+  noteDrawn(rev) {
+    this.drawn = rev.foreign_revision ?? 0;
   }
-  /** Whether every change time in a burst sits next to one of the server's pushes. */
-  explains(changeTimes) {
-    if (changeTimes.length === 0)
-      return false;
-    return changeTimes.every((c) => this.emits.some((e) => Math.abs(c - e) <= OWN_WRITE_WINDOW_MS));
+  /** Whether a file change needs a canvas refresh, given the commit log now. */
+  decide(rev) {
+    const seen = rev.foreign_revision;
+    const text2 = `revision=${rev.revision ?? "none"} (writer ${rev.writer ?? "?"}), foreign revision seen=${seen ?? "none"} (writer ${rev.foreign_writer ?? "?"}, pid ${rev.foreign_pid ?? "?"}), last drawn=${this.drawn ?? "none"}`;
+    if (seen === null) {
+      return { refresh: false, reason: `no write by another process in the commit log \u2014 ${text2}` };
+    }
+    if (this.drawn !== void 0 && seen <= this.drawn) {
+      return { refresh: false, reason: `no new write by another process (own write) \u2014 ${text2}` };
+    }
+    this.drawn = seen;
+    return { refresh: true, reason: `another process wrote \u2014 ${text2}` };
   }
 };
 
@@ -2694,8 +2702,10 @@ var Session = class _Session {
      * up — a registry with nothing to scope it to.
      */
     this.plots = new PanelRegistry();
-    /** The server's own dag_updated pushes, so the watcher can skip their writes (#23). */
-    this.ownWrites = new OwnWrites();
+    /** The newest revision another process wrote that the canvas has drawn,
+     *  from the database's commit log, so the watcher skips this server's own
+     *  writes (#23, G2). */
+    this.foreignWrites = new ForeignWrites();
     this.disposed = false;
   }
   get isPlotOnly() {
@@ -2743,8 +2753,6 @@ var Session = class _Session {
         `[notify] ${method} (job=${params.job_id}) \u2192 ${plotPanels} plot panel(s)`
       );
     }
-    if (method === "dag_updated" || method === "db_written")
-      this.ownWrites.noteEmit(Date.now());
     if (!this.dagPanel)
       return;
     this.dagPanel.postMessage({ method, params });
@@ -2790,15 +2798,14 @@ var Session = class _Session {
     const onChange = (uri) => this.onDbFileChanged(uri);
     this.watcher.onDidChange(onChange);
     this.watcher.onDidCreate(onChange);
+    void this.noteDrawnRevision("session start");
   }
   onDbFileChanged(uri) {
     if (this.watchDebounce)
       clearTimeout(this.watchDebounce);
     if (!this.watchBurst)
-      this.watchBurst = { count: 0, files: /* @__PURE__ */ new Set(), firstAt: Date.now(), times: [] };
+      this.watchBurst = { count: 0, files: /* @__PURE__ */ new Set(), firstAt: Date.now() };
     this.watchBurst.count += 1;
-    if (this.watchBurst.times.length < 200)
-      this.watchBurst.times.push(Date.now());
     if (uri)
       this.watchBurst.files.add(path6.basename(uri.fsPath));
     this.watchDebounce = setTimeout(() => {
@@ -2808,12 +2815,6 @@ var Session = class _Session {
       const burstText = burst ? ` [${burst.count} change event(s) to ${[...burst.files].join(", ") || "?"} over ${Date.now() - burst.firstAt} ms incl. ${DB_WATCH_DEBOUNCE_MS} ms debounce]` : "";
       if (!this.dagPanel)
         return;
-      if (burst && this.ownWrites.explains(burst.times)) {
-        this.log.appendLine(
-          "DuckDB file changed next to the server's own dag_updated \u2014 own write, skipping the watcher refresh" + burstText
-        );
-        return;
-      }
       if (!this.dagPanel.matlabRuns.noteDbChange()) {
         if (!this.dagPanel.matlabRuns.isActive) {
           this.log.appendLine(
@@ -2826,11 +2827,47 @@ var Session = class _Session {
         );
         return;
       }
-      this.log.appendLine(
-        "DuckDB file changed with no dag_updated from the server next to it (an external write, or a server write that pushed nothing) \u2014 refreshing DAG" + burstText
-      );
-      this.dagPanel.postMessage({ method: "dag_updated", params: { source: "db_watcher" } });
+      void this.refreshIfForeignWrite(burstText);
     }, DB_WATCH_DEBOUNCE_MS);
+  }
+  /** Read the commit log; undefined (logged) when the server cannot. */
+  async readDbRevision(why) {
+    try {
+      return await this.python.request("get_db_revision", {});
+    } catch (err) {
+      this.log.appendLine(`commit log unreadable (${why}): ${err instanceof Error ? err.message : err}`);
+      return void 0;
+    }
+  }
+  /** Refresh the canvas only when another process committed since the last draw (G2). */
+  async refreshIfForeignWrite(burstText) {
+    const rev = await this.readDbRevision("db watcher");
+    if (this.disposed || !this.dagPanel)
+      return;
+    if (rev === void 0) {
+      this.log.appendLine("DuckDB file changed, writer unknown \u2014 refreshing DAG" + burstText);
+      this.dagPanel.postMessage({ method: "dag_updated", params: { source: "db_watcher" } });
+      return;
+    }
+    const decision = this.foreignWrites.decide(rev);
+    if (!decision.refresh) {
+      this.log.appendLine(
+        `DuckDB file changed: ${decision.reason} \u2014 skipping the watcher refresh` + burstText
+      );
+      return;
+    }
+    this.log.appendLine(`DuckDB file changed: ${decision.reason} \u2014 refreshing DAG` + burstText);
+    this.dagPanel.postMessage({ method: "dag_updated", params: { source: "db_watcher" } });
+  }
+  /** The canvas now shows the database as it is: record the foreign revision it drew. */
+  async noteDrawnRevision(why) {
+    const rev = await this.readDbRevision(why);
+    if (rev === void 0 || this.disposed)
+      return;
+    this.foreignWrites.noteDrawn(rev);
+    this.log.appendLine(
+      `commit log baseline (${why}): foreign revision drawn=${this.foreignWrites.lastDrawn}, latest revision=${rev.revision ?? "none"}`
+    );
   }
   /** Emit the DAG refresh withheld while MATLAB owned the database. */
   flushDeferredDagRefresh() {
@@ -2840,6 +2877,7 @@ var Session = class _Session {
       return;
     this.log.appendLine("MATLAB run finished \u2014 applying the deferred DAG refresh");
     this.dagPanel.postMessage({ method: "dag_updated", params: { source: "matlab_run_end" } });
+    void this.noteDrawnRevision("MATLAB run end");
   }
   stopDbWatcher() {
     this.watcher?.dispose();
@@ -3388,7 +3426,7 @@ async function importProjectBundle(log, openProject) {
     canSelectFiles: true,
     canSelectMany: false,
     filters: { "SciStack project": [PROJECT_BUNDLE_EXTENSION.slice(1)] },
-    title: "Import a SciStack project bundle"
+    title: "New project from a SciStack bundle"
   });
   if (!picked || picked.length === 0)
     return;
@@ -3751,10 +3789,6 @@ var PlotPanel = class _PlotPanel {
     }
     if (this.target.csvPath)
       return `Plot \u2014 ${path8.basename(this.target.csvPath)}`;
-    if (this.target.whereCheck && this.target.variable) {
-      const what = `where= check \u2014 ${this.target.variable}`;
-      return this.session.isPlotOnly ? what : `${what} \xB7 ${this.session.label}`;
-    }
     const variable = this.target.plotFunction ? `Plot \u2014 ${this.target.plotFunction}` : this.target.variable ? `Plot \u2014 ${this.target.variable}` : "Plot";
     return this.session.isPlotOnly ? variable : `${variable} \xB7 ${this.session.label}`;
   }
@@ -3782,8 +3816,8 @@ var PlotPanel = class _PlotPanel {
       variable: this.target.variable ?? null,
       csvPath: this.target.csvPath ?? null,
       location: this.target.location ?? null,
+      figureAt: this.target.figureAt ?? null,
       plotNode: this.target.plotNode ?? null,
-      whereCheck: this.target.whereCheck ?? null,
       from: this.target.from ?? null,
       statNode: this.target.statNode ?? null
     });

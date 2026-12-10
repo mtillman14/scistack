@@ -54,11 +54,7 @@ CASES: "list[tuple[str, dict[str, str], list[str], dict | None]]" = [
 
 
 def _expected(roles: dict, declared: list, depths: "dict | None") -> list[str]:
-    spec = PlotSpec(
-        measures=["Measure"],
-        roles={name: Role(value) for name, value in roles.items()},
-        groups=list(declared),
-    )
+    spec = PlotSpec.of("Measure", roles={name: Role(value) for name, value in roles.items()}, groups=list(declared))
     return spec.ordered_groups(depths=depths)
 
 

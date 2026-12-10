@@ -47,6 +47,12 @@ export interface PlotTarget {
    */
   location?: [string, string][];
   /**
+   * One location to open ON without filtering to it — the Data view's
+   * "Plot…": one figure per its deepest key, the cursor on its figure.
+   * Opaque here, like `location`.
+   */
+  figureAt?: [string, string][];
+  /**
    * The `plot_` node to open on (placement-qualified id): the user's own
    * function draws the figure, and its edges bind the inputs
    * (custom plot kinds, docs/claude/custom-plot-kinds.md). `plotFunction`
@@ -54,12 +60,6 @@ export interface PlotTarget {
    */
   plotNode?: string;
   plotFunction?: string;
-  /**
-   * Open as a where= check (issue #13): the node's filters and which one was
-   * clicked. Opaque here, like `location`: the webview hands it to
-   * `plot_describe`, which builds the opening figure.
-   */
-  whereCheck?: Record<string, unknown>;
   /**
    * Which database to plot from, as a session id. The canvas stamps its own
    * (see `dagPanel.ts`), so a plot opened from one pipeline reads that
@@ -323,10 +323,6 @@ export class PlotPanel {
       return this.session.isPlotOnly ? what : `${what} · ${this.session.label}`;
     }
     if (this.target.csvPath) return `Plot — ${path.basename(this.target.csvPath)}`;
-    if (this.target.whereCheck && this.target.variable) {
-      const what = `where= check — ${this.target.variable}`;
-      return this.session.isPlotOnly ? what : `${what} · ${this.session.label}`;
-    }
     const variable = this.target.plotFunction
       ? `Plot — ${this.target.plotFunction}`
       : this.target.variable ? `Plot — ${this.target.variable}` : 'Plot';
@@ -359,8 +355,8 @@ export class PlotPanel {
       variable: this.target.variable ?? null,
       csvPath: this.target.csvPath ?? null,
       location: this.target.location ?? null,
+      figureAt: this.target.figureAt ?? null,
       plotNode: this.target.plotNode ?? null,
-      whereCheck: this.target.whereCheck ?? null,
       from: this.target.from ?? null,
       statNode: this.target.statNode ?? null,
     });

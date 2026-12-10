@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     Alias,
@@ -92,7 +93,7 @@ def _spec(mode=CompareMode.DIFFERENCE, kind=PlotKind.BAR, level="s1", **kwargs) 
         comparison=Comparison(layer="session", level=level, mode=mode),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _bars(spec, table) -> dict[str, tuple[float, float, float]]:
@@ -110,8 +111,8 @@ def _bars(spec, table) -> dict[str, tuple[float, float, float]]:
 def test_comparison_round_trips_through_json():
     spec = _spec(CompareMode.PERCENT)
     back = PlotSpec.from_json(spec.to_json())
-    assert back.comparison == spec.comparison
-    assert json.loads(spec.to_json())["comparison"] == {
+    assert back.layers[0].comparison == spec.layers[0].comparison
+    assert json.loads(spec.to_json())["layers"][0]["comparison"] == {
         "layer": "session",
         "level": "s1",
         "mode": "percent",
@@ -121,8 +122,8 @@ def test_comparison_round_trips_through_json():
 
 def test_no_comparison_round_trips_as_absent():
     spec = _spec(comparison=None)
-    assert "comparison" not in spec.to_dict()
-    assert PlotSpec.from_json(spec.to_json()).comparison is None
+    assert "comparison" not in spec.to_dict()["layers"][0]
+    assert PlotSpec.from_json(spec.to_json()).layers[0].comparison is None
 
 
 # --- paired -----------------------------------------------------------------------
@@ -245,7 +246,7 @@ def test_a_log_axis_leaves_the_comparison_inert(table):
 def test_switched_off_keeps_the_settings_and_draws_raw(table):
     spec = _spec(comparison=Comparison(layer="session", level="s1", active=False))
     assert _bars(spec, table)["s1"][0] == pytest.approx(16 / 3)
-    assert PlotSpec.from_json(spec.to_json()).comparison.active is False
+    assert PlotSpec.from_json(spec.to_json()).layers[0].comparison.active is False
 
 
 # --- words ------------------------------------------------------------------------
@@ -312,7 +313,8 @@ def test_the_saved_value_column_is_named_after_what_it_holds(table):
     # The picker shows the header the file writes; the frame's own names stay.
     (depth, *_rest) = capabilities(spec, table)["data_export"]["depths"]
     assert depth["header"] == list(data.columns)
-    assert depth["columns"] == ["subject", "session", "M"]
+    # The frame's own value column is the stack's `y` (`compiled.export_names`).
+    assert depth["columns"] == ["subject", "session", "y"]
 
 
 def test_a_raw_export_keeps_the_measure_name(table):
@@ -364,14 +366,7 @@ def _series_table(lengths: dict[tuple[str, str], int] | None = None) -> LongTabl
 
 
 def _series_spec(kind=PlotKind.LINE) -> PlotSpec:
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP},
-        groups=["session"],
-        color="session",
-        kind=kind,
-        comparison=Comparison(layer="session", level="s2"),
-    )
+    return PlotSpec.of("Signal", kind, roles={"subject": Role.COLLAPSE, "session": Role.GROUP}, groups=["session"], color="session", comparison=Comparison(layer="session", level="s2"))
 
 
 @pytest.mark.parametrize("kind", [PlotKind.LINE, PlotKind.BAND])

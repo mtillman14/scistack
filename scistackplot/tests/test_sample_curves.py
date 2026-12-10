@@ -11,13 +11,7 @@ from scistackplot.reduce.resolved import COLOR, Y
 
 
 def _band() -> PlotSpec:
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=PlotKind.BAND,
-    )
+    return PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["session"], color="session")
 
 
 def test_one_curve_per_subject_per_session(series_table, series_frame):
@@ -44,4 +38,4 @@ def test_a_scalar_kind_has_no_curves(series_table):
     from dataclasses import replace
 
     with pytest.raises(ValueError, match="1-D"):
-        sample_curves(replace(_band(), kind=PlotKind.BAR), series_table)
+        sample_curves(_band().with_settings(kind=PlotKind.BAR), series_table)

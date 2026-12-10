@@ -14,6 +14,7 @@ Three readers, one rule each:
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 from typing import Any, Sequence
 
@@ -23,6 +24,7 @@ import pandas as pd
 from ..model.spec import BAR_KINDS, PlotKind, PlotSpec
 
 
+@takes_compiled
 def stacks(spec: PlotSpec, kind: PlotKind | None = None) -> bool:
     """Whether this spec's bars stack: a bar kind with ``bar.stack`` on.
     Without a coloured layer there is nothing to stack, which the callers

@@ -495,7 +495,8 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     // Plot Studio (docs/claude/plotting-library-design.md). All POST + body:
     // a spec is a nested object, not something to squeeze into a query string.
     plot_describe:          { path: '/api/plot/describe', method: 'POST', body: true },
-    where_check_nodes:      { path: '/api/plot/where-check-nodes', method: 'POST', body: true },
+    plot_slot_candidates:   { path: '/api/plot/slot-candidates', method: 'POST', body: true },
+    plot_layer_label:       { path: '/api/plot/layer-label', method: 'POST', body: true },
     plot_describe_function: { path: '/api/plot/describe-function', method: 'POST', body: true },
     plot_capabilities:      { path: '/api/plot/capabilities', method: 'POST', body: true },
     plot_resolve:           { path: '/api/plot/resolve', method: 'POST', body: true },
@@ -508,7 +509,6 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     plot_add_to_pipeline:   { path: '/api/plot/add-to-pipeline', method: 'POST', body: true },
     plot_duplicate_instance: { path: '/api/plot/duplicate-instance', method: 'POST', body: true },
     // Named variant pins, saved as statements about the plotted variable.
-    plot_variant_sets_save: { path: '/api/plot/variant-sets', method: 'POST', body: true },
     // Returns a job id immediately; progress arrives as notifications. One
     // figure or the whole fan-out — `figure_index` is the only difference, and
     // neither fits a request/response budget: one full-resolution figure is

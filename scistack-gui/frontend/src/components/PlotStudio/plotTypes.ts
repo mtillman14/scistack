@@ -10,6 +10,7 @@
  */
 
 import type { PlotSpec } from '../../generated/api-types.js'
+import { leadLayer, setLayerSetting } from './layers.js'
 
 /** One option control (`scistackplot.OptionInfo.to_dict`). */
 export interface OptionControl {
@@ -75,25 +76,34 @@ export function gridSections<T extends GridEntry>(entries: T[]): GridSection<T>[
   return sections
 }
 
-type CustomSpec = Pick<PlotSpec, 'custom'>
+type CustomSpec = Pick<PlotSpec, 'layers'>
+
+/** The layer a plot type draws: the lead, when it names a function. */
+function customLayer(spec: CustomSpec) {
+  const lead = leadLayer(spec)
+  return lead?.custom ? lead : null
+}
 
 /** ``spec`` with one plot-type option set, or reset to the function's
  *  default (``value === undefined`` removes it from ``custom.options``). */
 export function withOption<S extends CustomSpec>(spec: S, name: string, value: unknown): S {
-  if (!spec.custom) return spec
-  const options = { ...(spec.custom.options ?? {}) }
+  const layer = customLayer(spec)
+  if (!layer?.custom) return spec
+  const options = { ...(layer.custom.options ?? {}) }
   if (value === undefined) delete options[name]
   else options[name] = value as string | number | boolean | null
-  return { ...spec, custom: { ...spec.custom, options } }
+  return setLayerSetting(spec, layer.name, 'custom', { ...layer.custom, options })
 }
 
-/** ``spec`` with one data slot after the first filled (or cleared). */
+/** ``spec`` with one data slot of the plot type filled (or cleared): its
+ *  data parameters are the layer's slots. */
 export function withSlot<S extends CustomSpec>(spec: S, param: string, variable: string | null): S {
-  if (!spec.custom) return spec
-  const inputs = { ...(spec.custom.inputs ?? {}) }
-  if (variable) inputs[param] = variable
-  else delete inputs[param]
-  return { ...spec, custom: { ...spec.custom, inputs } }
+  const layer = customLayer(spec)
+  if (!layer) return spec
+  const slots = { ...(layer.slots ?? {}) }
+  if (variable) slots[param] = { variable }
+  else delete slots[param]
+  return setLayerSetting(spec, layer.name, 'slots', slots)
 }
 
 /** What an option's control shows: the value set, else the default. */

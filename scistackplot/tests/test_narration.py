@@ -49,13 +49,7 @@ def _lines(caplog) -> list[str]:
 @pytest.fixture
 def fanout_spec() -> PlotSpec:
     """A fan-out of a 1-D measure — the shape that gets slow."""
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    return PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session"], color="session")
 
 
 def test_narrated_resolve_names_every_phase_of_every_figure(
@@ -75,12 +69,7 @@ def test_a_collapsed_line_narrates_the_collapse(series_table, caplog):
     `explode` — that phase must announce itself the same way. Two collapsed
     keys: with only one, it is the sample and the line draws it unaveraged
     (one line per trial), which is the explode path."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, color="session")
     with caplog.at_level(logging.INFO, logger=LAYER):
         resolve(spec, series_table, narrate=True)
 
@@ -113,13 +102,7 @@ def test_narration_counts_panels_within_the_slow_phase(
 ):
     """A figure that stops has stopped in a specific panel; the log has to say
     which. `panel_frames` is where a full-resolution figure spends its time."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.FACET, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject"],
-        color="subject",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.FACET, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject"], color="subject")
     with caplog.at_level(logging.INFO, logger=LAYER):
         resolve(spec, series_table, narrate=True)
 

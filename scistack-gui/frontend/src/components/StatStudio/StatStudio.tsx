@@ -44,6 +44,7 @@ import {
   type Analysis, type DescriptiveCell, type FactorKind, type Grid, type StatsSpec,
 } from './statsSpec'
 import type { PlotSpec } from '../../generated/api-types'
+import { leadVariable } from '../PlotStudio/layers'
 
 export interface StatViewConfig {
   view: 'stat'
@@ -123,7 +124,7 @@ const FORMATS = ['html', 'md', 'csv', 'latex', 'txt', 'json']
 
 /** The saved-work rail is Plot Studio's; it lists items in its own shape. */
 const asRailItem = (s: SavedStatsInfo): SavedPlotInfo => ({
-  plot_id: s.stats_id, variable: '', name: s.name, version: s.version, saved_at: s.saved_at, hidden: s.hidden,
+  plot_id: s.stats_id, variables: [], name: s.name, version: s.version, saved_at: s.saved_at, hidden: s.hidden,
 })
 const asPresetItem = (p: StatsPresetInfo): PresetInfo => ({ ...p, made_on: null, made_on_shape: null })
 
@@ -224,7 +225,7 @@ export default function StatStudio({ initial, active = true, onDesignChange, inc
   }, [initial.statsId, initial.seed, initial.variable, initial.statNode, sourceParams])
 
   const firstVariable = spec ? targets(spec)[0]?.variable : undefined
-  const designVariable = (spec?.design.measures?.[0] as string | undefined) ?? firstVariable
+  const designVariable = (spec ? leadVariable(spec.design) : '') || firstVariable
   const mode = spec ? guideState(spec).mode : 'advanced'
   // The Advanced rail's design controls hand the catalog up (onDescribe). The
   // step-by-step view mounts none, so it asks once itself.

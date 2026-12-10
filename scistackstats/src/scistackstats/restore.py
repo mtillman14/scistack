@@ -53,7 +53,9 @@ def with_stats_settings(spec: StatsSpec, settings: dict[str, Any]) -> tuple[Stat
     notes: list[RestoreNote] = []
     raw = spec.to_dict()
     raw.update({k: v for k, v in settings.items() if k in STATS_SETTINGS})
-    restored = restore_stats_spec(raw, fallback_measure=spec.design.y_measure)
+    from scistackplot.model.compiled import lead_variable
+
+    restored = restore_stats_spec(raw, fallback_measure=lead_variable(spec.design))
     notes.extend(restored.notes)
     result = replace(restored.spec, design=spec.design, dvs=spec.dvs)
     return result, notes

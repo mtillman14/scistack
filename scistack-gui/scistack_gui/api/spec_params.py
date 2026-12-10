@@ -71,10 +71,8 @@ PlotSpecParam = Annotated[dict[str, Any], _CheckedSpec("PlotSpecWire")]
 #: A ``StatsSpec.to_dict()``-shaped request field.
 StatsSpecParam = Annotated[dict[str, Any], _CheckedSpec("StatsSpecWire")]
 #: A spec part sent on its own: one ``DifferenceBar.to_dict()`` (derived
-#: bars), one ``VariantSet.to_dict()`` (a Variants row), one
-#: ``FactorVariable.to_dict()`` (a covariate).
+#: bars), one ``FactorVariable.to_dict()`` (a covariate).
 DifferenceBarParam = Annotated[dict[str, Any], _CheckedSpec("DifferenceBarWire")]
 #: One ``Derived.to_dict()``: the facts a layer above hands a figure.
 DerivedParam = Annotated[dict[str, Any], _CheckedSpec("DerivedWire")]
-VariantSetParam = Annotated[dict[str, Any], _CheckedSpec("VariantSetWire")]
 FactorVariableParam = Annotated[dict[str, Any], _CheckedSpec("FactorVariableWire")]

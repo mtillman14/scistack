@@ -9,15 +9,14 @@ exploration can be frozen into a lineage-tracked pipeline step.
 Typical standalone use::
 
     import pandas as pd
-    from scistackplot import DataFrameSource, PlotSpec, Role, PlotKind, render
+    from scistackplot import DataFrameSource, Layer, PlotSpec, PlotKind, Role, Slot, render
 
     source = DataFrameSource(pd.read_csv("gait.csv"))
     spec = PlotSpec(
-        measures=["StepLength"],
+        layers=[Layer("StepLength", PlotKind.BOX, {"value": Slot("StepLength")})],
         roles={"session": Role.GROUP, "limb": Role.GROUP, "subject": Role.COLLAPSE},
         groups=["limb", "session"],
         color="limb",
-        kind=PlotKind.BOX,
     )
     figure = render(source, spec)
 
@@ -44,7 +43,7 @@ from .model.capability import (
     role_hint,
     role_label,
     role_options,
-    variant_summary,
+    layer_summary,
     why_unavailable,
 )
 from .reduce.categorical import (
@@ -179,12 +178,13 @@ from .model.spec import (
     TEXT_ELEMENTS,
     TEXT_TARGETS,
     TextSizes,
-    VariantSet,
-    ReferenceLine,
+    Layer,
+    Slot,
     YAxis,
     grid_shape_for,
     is_horizontal,
 )
+from .model.slots import is_axis_line, slots_of, stack_group
 from .reduce.bins import BinEdges, BinError, bin_edges
 from .reduce.fits import PanelFit, annotation_text
 from .text.textsize import (
@@ -231,17 +231,15 @@ from .model.table import (
 )
 from .reduce.variants import (
     LATEST,
-    VARIANT_FACTOR,
-    apply_variant_sets,
-    auto_label,
-    SPAN_LOCATION_LIMIT,
-    default_selection,
-    defined_sets,
-    describe_span,
-    spanned_code_axes,
-    strip_answered_roles,
-    variant_set_mask,
+    narrow_slot,
+    narrowed_table,
+    pin_latest,
+    selection_mask,
+    short_label,
+    slot_selection,
 )
+from .reduce.layers import build_layer_table
+from .model.compiled import LAYER_FACTOR, X_MEASURE, Y_MEASURE, CompiledSpec, compile_spec
 
 __all__ = [
     # "Save data": the long table behind a plot
@@ -374,8 +372,11 @@ __all__ = [
     "FactorVariable",
     "LevelGroup",
     "LocationFilter",
-    "VariantSet",
-    "ReferenceLine",
+    "Layer",
+    "Slot",
+    "slots_of",
+    "stack_group",
+    "is_axis_line",
     "SCALAR_KINDS",
     "OVERLAY_KINDS",
     "BAR_KINDS",
@@ -404,21 +405,24 @@ __all__ = [
     "DataFrameSource",
     # policy
     "available_plots",
-    "variant_summary",
+    "layer_summary",
     "CODE_FACTOR_PREFIX",
     "RUN_FACTOR_PREFIX",
-    # named variants
-    "VARIANT_FACTOR",
+    # layers: each slot one variant, the layers stacked
     "LATEST",
-    "apply_variant_sets",
-    "default_selection",
-    "variant_set_mask",
-    "auto_label",
-    "defined_sets",
-    "spanned_code_axes",
-    "describe_span",
-    "SPAN_LOCATION_LIMIT",
-    "strip_answered_roles",
+    "LAYER_FACTOR",
+    "X_MEASURE",
+    "Y_MEASURE",
+    "CompiledSpec",
+    "build_layer_table",
+    "compile_spec",
+    "layer_table",
+    "narrow_slot",
+    "narrowed_table",
+    "pin_latest",
+    "selection_mask",
+    "short_label",
+    "slot_selection",
     "default_plot",
     "why_unavailable",
     "role_options",
@@ -519,6 +523,19 @@ def as_table(data: Any) -> LongTable:
     return LongTable.from_frame(data)
 
 
+def layer_table(data: Any, spec: PlotSpec) -> LongTable:
+    """The ONE stacked table ``spec``'s layers draw from
+    (``reduce.layers.build_layer_table``).
+
+    ``data`` is a DataSource (each slot's variable loaded and narrowed to its
+    variant), or a LongTable / DataFrame whose measure columns are the
+    variables the slots name (one implicit variant, like a CSV).
+    """
+    if hasattr(data, "layer_table"):
+        return data.layer_table(spec)
+    return DataFrameSource(data if isinstance(data, LongTable) else LongTable.from_frame(data)).layer_table(spec)
+
+
 def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib", plot_types=()):
     """
     Resolve and render a single figure.
@@ -528,18 +545,21 @@ def render(data: Any, spec: PlotSpec, *, backend: str = "matplotlib", plot_types
     and silently returning only the first figure would hide the mistake.
     Use :func:`render_all` when you deliberately want the whole set.
 
-    ``plot_types`` are your own plot type functions: a spec with
-    ``kind=PlotKind.CUSTOM`` draws the one ``spec.custom.function`` names::
+    ``plot_types`` are your own plot type functions: a layer of
+    ``kind=PlotKind.CUSTOM`` draws with the one its ``custom.function`` names,
+    each data parameter a slot::
 
-        spec = PlotSpec(measures=["StepLength"], kind=PlotKind.CUSTOM,
-                        custom=CustomPlot("plot_raincloud", options={"bandwidth": 0.2}), ...)
+        spec = PlotSpec(layers=[Layer(
+            "StepLength", PlotKind.CUSTOM, {"y": Slot("StepLength")},
+            custom=CustomPlot("plot_raincloud", options={"bandwidth": 0.2}),
+        )], ...)
         render(source, spec, plot_types=[plot_raincloud])
     """
     figures = render_all(data, spec, backend=backend, plot_types=plot_types)
     if len(figures) > 1:
         raise ValueError(
             f"This spec produces {len(figures)} figures (iterating over "
-            f"{', '.join(spec.iterate_factors)}). Inside a pipeline, pass those "
+            f"{', '.join(compile_spec(spec).iterate_factors)}). Inside a pipeline, pass those "
             f"as for_each iteration keys instead of Role.ITERATE; outside one, "
             f"call render_all()."
         )
@@ -550,7 +570,7 @@ def render_all(
     data: Any, spec: PlotSpec, *, backend: str = "matplotlib", plot_types=()
 ) -> list:
     """Resolve and render every figure in the fan-out."""
-    if spec.kind is PlotKind.CUSTOM:
+    if compile_spec(spec).kind is PlotKind.CUSTOM:
         from .export.custom import draw, plot_type_call
 
         if backend != "matplotlib":
@@ -559,7 +579,6 @@ def render_all(
             )
         call = plot_type_call(data, spec, plot_types)
         return [draw(item) for item in resolve_custom(spec, call)]
-    table = as_table(data)
-    resolved = resolve(spec, table)
+    resolved = resolve(spec, layer_table(data, spec))
     renderer = render_plotly if backend == "plotly" else render_matplotlib
     return [renderer(item) for item in resolved]

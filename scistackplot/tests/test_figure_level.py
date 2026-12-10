@@ -61,7 +61,7 @@ def _roles(spec, table):
 
 
 def _numeric(**kw) -> PlotSpec:
-    return PlotSpec(measures=["y"], kind=PlotKind.LINE, **kw)
+    return PlotSpec.of("y", PlotKind.LINE, **kw)
 
 
 def test_no_level_leaves_todays_behaviour(vector):
@@ -108,18 +108,13 @@ def test_numeric_colour_on_the_deepest_key_has_no_shade(vector):
 
 
 def test_categorical_defaults_the_outermost_inside_key_to_x_and_averages_the_rest(scalar):
-    spec = PlotSpec(measures=["y"], kind=PlotKind.BAR, figure_level=WHOLE_DATASET)
+    spec = PlotSpec.of("y", PlotKind.BAR, figure_level=WHOLE_DATASET)
     roles = _roles(spec, scalar)
     assert roles == {"subject": Role.GROUP, "condition": Role.COLLAPSE, "trial": Role.COLLAPSE}
 
 
 def test_categorical_x_chosen_by_the_user_and_leftovers_averaged(scalar):
-    spec = PlotSpec(
-        measures=["y"],
-        kind=PlotKind.BAR,
-        figure_level=WHOLE_DATASET,
-        roles={"condition": Role.GROUP},
-    )
+    spec = PlotSpec.of("y", PlotKind.BAR, figure_level=WHOLE_DATASET, roles={"condition": Role.GROUP})
     roles = _roles(spec, scalar)
     assert roles == {"subject": Role.COLLAPSE, "condition": Role.GROUP, "trial": Role.COLLAPSE}
     # Trials average within each subject; the subject means are the sample.
@@ -127,9 +122,7 @@ def test_categorical_x_chosen_by_the_user_and_leftovers_averaged(scalar):
 
 
 def test_categorical_per_subject_figure(scalar):
-    spec = PlotSpec(
-        measures=["y"], kind=PlotKind.BAR, figure_level="subject", roles={"condition": Role.GROUP}
-    )
+    spec = PlotSpec.of("y", PlotKind.BAR, figure_level="subject", roles={"condition": Role.GROUP})
     roles = _roles(spec, scalar)
     assert roles == {"subject": Role.ITERATE, "condition": Role.GROUP, "trial": Role.COLLAPSE}
 
@@ -144,7 +137,7 @@ def test_a_level_the_table_does_not_have_iterates_everything(scalar):
     shallow = LongTable.from_frame(
         frame, factors=["subject", "condition"], measures=["y"], schema_levels=LEVELS
     )
-    spec = PlotSpec(measures=["y"], kind=PlotKind.SCATTER, figure_level="trial")
+    spec = PlotSpec.of("y", PlotKind.POINT, figure_level="trial")
     assert _roles(spec, shallow) == {"subject": Role.ITERATE, "condition": Role.ITERATE}
 
 
@@ -155,10 +148,83 @@ def test_one_figure_per_subject_resolves_one_figure_per_subject(vector):
 
 
 def test_round_trip_writes_the_level_and_summary_only_when_set():
-    plain = PlotSpec(measures=["y"])
+    plain = PlotSpec.of("y")
     assert "figure_level" not in plain.to_dict()
     assert "summary" not in plain.to_dict()
     spec = replace(plain, figure_level="subject", summary=True)
     raw = spec.to_dict()
     assert raw["figure_level"] == "subject" and raw["summary"] is True
     assert PlotSpec.from_dict(raw) == spec
+
+
+# --- a dict variable's fields under a level (Data view "Plot…", 2026-12-09) --
+#
+# Setting a level clears the spec's roles (layers.ts setFigureLevel), and the
+# completion default for a factor nobody named is ITERATE: a dict of vectors
+# at "one figure per subject" became one figure per subject AND dict key.
+# Under a level the fields are panels, as `default_assignment` places them.
+
+FIELDS = ["hip", "knee"]
+
+
+@pytest.fixture
+def dict_of_vectors() -> LongTable:
+    rows = [
+        {**row, "ColName": name}
+        for row in _rows(lambda i, j, k: np.linspace(0, 1, 5) + i + j + k)
+        for name in FIELDS
+    ]
+    return LongTable.from_frame(
+        pd.DataFrame(rows),
+        factors=[*LEVELS, "ColName"],
+        measures=["y"],
+        field_factors=["ColName"],
+        schema_levels=LEVELS,
+    )
+
+
+@pytest.fixture
+def dict_of_scalars() -> LongTable:
+    rows = [
+        {**row, "ColName": name}
+        for row in _rows(lambda i, j, k: 1.0 + i + j + k)
+        for name in FIELDS
+    ]
+    return LongTable.from_frame(
+        pd.DataFrame(rows),
+        factors=[*LEVELS, "ColName"],
+        measures=["y"],
+        field_factors=["ColName"],
+        schema_levels=LEVELS,
+    )
+
+
+def test_dict_fields_are_panels_under_a_subject_level(dict_of_vectors, caplog):
+    with caplog.at_level(logging.DEBUG):
+        roles = _roles(_numeric(figure_level="subject"), dict_of_vectors)
+    assert roles == {
+        "subject": Role.ITERATE,
+        "condition": Role.FACET,
+        "trial": Role.GROUP,
+        "ColName": Role.FACET,
+    }
+    assert "fields=['ColName'] -> panels" in caplog.text
+
+
+def test_dict_at_its_own_level_is_one_figure_per_trial_one_panel_per_key(dict_of_vectors):
+    spec = _numeric(figure_level="trial")
+    figures = resolve(spec, dict_of_vectors)
+    assert len(figures) == len(SUBJECTS) * len(CONDITIONS) * len(TRIALS)
+    assert len(figures[0].panels) == len(FIELDS)
+
+
+def test_dict_of_scalars_categorical_keeps_one_panel_per_key(dict_of_scalars):
+    spec = PlotSpec.of("y", PlotKind.BAR, figure_level="subject")
+    roles = _roles(spec, dict_of_scalars)
+    assert roles["ColName"] is Role.FACET
+    assert roles["subject"] is Role.ITERATE
+
+
+def test_an_explicit_field_role_wins(dict_of_vectors):
+    spec = _numeric(figure_level="subject", roles={"ColName": Role.ITERATE})
+    assert _roles(spec, dict_of_vectors)["ColName"] is Role.ITERATE

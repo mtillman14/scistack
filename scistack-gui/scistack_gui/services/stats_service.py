@@ -145,7 +145,7 @@ def open_stats(
         except SeedError as exc:
             return {"ok": False, "error": str(exc)}
         spec = seeded.spec
-        logger.info("[stats] seeded from a figure of %s: %s", spec.design.y_measure, "; ".join(seeded.notes))
+        logger.info("[stats] seeded from a figure of %s: %s", spec.design.display_name(), "; ".join(seeded.notes))
         return _opened(spec, seed_notes=seeded.notes)
     if stat_function:
         payload = _stat_function_spec(stat_function)

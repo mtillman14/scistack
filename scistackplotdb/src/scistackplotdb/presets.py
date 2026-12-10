@@ -168,7 +168,8 @@ def save_preset(
     envelope = {
         "format": ENVELOPE_FORMAT,
         "template": make_template(spec),
-        "made_on": {"variable": spec.y_measure, "shape": made_on_shape},
+        # The lead layer's variable: what the list says it was made on.
+        "made_on": {"variable": _made_on_variable(spec), "shape": made_on_shape},
         "saved_with": {"scistackplot": plot_version},
     }
     row, _new = STORE.save(
@@ -245,22 +246,23 @@ def apply_preset_to(
 
     *target* is the panel's current ``PlotSpec`` for that variable (its data,
     variant pins, title, y label and y limits are kept; every other setting
-    is the preset's), or a variable name. A name with a *table* starts from
+    is the preset's), or a variable name. A name with a *table* — the
+    VARIABLE's own (``source.get_table([name])``) — starts from
     ``scistackplot.default_spec(table, name)``, as a fresh panel would; a
-    name alone starts from a bare spec with no variant pins.
+    name alone starts from a one-layer plot of it.
 
-    *table* / *table_for* check the result against the target's data, as in
-    :func:`scistackplot.apply_preset`. Never rewrites the stored preset.
+    *table_for* (``source.layer_table``) checks the result against the
+    target's data, as in :func:`scistackplot.apply_preset`. Never rewrites
+    the stored preset.
     """
     from scistackplot import PlotSpec, apply_preset, default_spec
 
     if isinstance(target, str):
-        target = default_spec(table, target) if table is not None else PlotSpec(measures=[target])
+        target = default_spec(table, target) if table is not None else PlotSpec.of(target)
     preset = load_preset(db, preset_id, version=version)
     result = apply_preset(
         preset.template,
         target,
-        table=table,
         table_for=table_for,
         name=preset.info.name,
         plot_types=plot_types,
@@ -272,11 +274,19 @@ def apply_preset_to(
         preset.info.version,
         preset.stored_format,
         preset.info.made_on,
-        result.spec.y_measure,
+        result.spec.display_name(),
         len(result.notes),
         layer=LAYER,
     )
     return AppliedPreset(info=preset.info, spec=result.spec, notes=list(result.notes))
+
+
+def _made_on_variable(spec) -> str | None:
+    from scistackplot.model.compiled import lead_layer, slot_of
+
+    lead = lead_layer(spec)
+    slot = slot_of(lead, "y") if lead is not None else None
+    return slot.variable if slot is not None else None
 
 
 def find_preset(db, name: str) -> PresetInfo | None:

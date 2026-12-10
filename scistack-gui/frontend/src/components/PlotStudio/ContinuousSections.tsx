@@ -1,8 +1,8 @@
 /**
- * Data > X variable, Chart > Histogram and Chart > Regression.
+ * Chart > Histogram, KDE and Regression.
  *
- * The settings are `PlotSpec.x_measure`, `PlotSpec.histogram` and
- * `PlotSpec.regression`; whether they are valid and what was drawn come from
+ * The settings are the lead layer's `histogram`, `kde` and `regression`
+ * (a layer's x is its `x` slot, picked on its Layers row); whether they are valid and what was drawn come from
  * Python (`capabilities.histogram` / `.regression`, `layout.meta.bins` /
  * `.fits`). Pure logic: continuousKinds.ts.
  */
@@ -59,46 +59,6 @@ function CommitInput({
       onBlur={commit}
       style={styles.input}
     />
-  )
-}
-
-export function XMeasureSection({
-  current,
-  options,
-  temporal,
-  onChange,
-}: {
-  current: string | null | undefined
-  options: string[]
-  temporal: boolean
-  onChange: (name: string | null) => void
-}) {
-  const choices = current && !options.includes(current) ? [current, ...options] : options
-  return (
-    <>
-      <div style={styles.row}>
-        <span style={styles.label}>X variable</span>
-        <select
-          value={current ?? ''}
-          onChange={e => onChange(e.target.value || null)}
-          style={styles.input}
-        >
-          <option value="">None — x from the grouping</option>
-          {choices.map(name => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div style={styles.note}>
-        {current
-          ? `Each point sits at its ${current} value${temporal ? ' (a date axis)' : ''}. Kinds: scatter, line, regression.`
-          : options.length > 0
-            ? 'Pick a variable to plot this one against it (scatter, line or regression).'
-            : 'No other variable can be lined up with this one record for record.'}
-      </div>
-    </>
   )
 }
 

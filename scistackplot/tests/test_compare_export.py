@@ -18,6 +18,7 @@ from matplotlib.patches import Rectangle  # noqa: E402
 
 pytest.importorskip("seaborn")
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     CompareMode,
@@ -75,7 +76,7 @@ def _spec(mode=CompareMode.DIFFERENCE, **kwargs) -> PlotSpec:
         comparison=Comparison(layer="session", level="s1", mode=mode),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _run(source: str, frame):

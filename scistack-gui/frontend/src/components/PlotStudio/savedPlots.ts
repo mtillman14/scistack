@@ -20,7 +20,9 @@ import type { PreviewMode } from './preview.js'
 /** One saved plot as the list shows it (`SavedPlotInfo.to_dict`). */
 export interface SavedPlotInfo {
   plot_id: string
-  variable: string
+  /** Every variable a slot draws: saved plots are per project, unique by
+   *  name (layers, 2026-12-09); the rail filters by these. */
+  variables: string[]
   name: string
   version: number
   saved_at: string
@@ -139,7 +141,9 @@ export function savedAtLabel(savedAt: string): string {
 /** One code version newer than a saved plot's frozen one
  *  (`scistackplotdb.saved.thaw_code` -> `SavedPlot.newer`). */
 export interface NewerVersion {
-  row: number
+  /** The layer and slot whose frozen code has a newer version. */
+  layer: string
+  slot: string
   column: string
   function: string
   /** The ordinals the plot was saved with (may be empty if they were deleted). */
@@ -166,18 +170,6 @@ export function newerVersionsText(newer: readonly NewerVersion[]): string {
     lines.push(`${entry.function}: this plot shows ${was}; ${entry.newest} exists (${where}).`)
   }
   return lines.join(' ')
-}
-
-/**
- * The variant rows as the pin effect compares them. Opening a saved plot sets
- * the effect's baseline to THIS, so the opened rows are not mistaken for an
- * edit and written to the variable's stored pins (2026-10-15): a reopened
- * plot can carry a frozen code version that must not become every new plot's
- * default. One function, so the baseline and the effect cannot serialise the
- * rows two ways.
- */
-export function variantSetsKey(variantSets: unknown): string {
-  return JSON.stringify(variantSets ?? null)
 }
 
 /** One endpoint the save put on the canvas, as the backend reports it

@@ -1,6 +1,7 @@
 """A metadata-only table: same variant structure, none of the payload.
 
-`ScidbSource.variant_table` exists because `scistackplot.default_selection` reads
+`ScidbSource.variant_table` exists because `variants.slot_selection` (a slot's
+variant, resolved) reads
 `default_pin`, `latest_column` and the variant factors' levels — and nothing else.
 Answering that through `get_table` loaded every record's every field's every
 sample: measured 2026-09-13 as 174 million samples / ~5.2 GB for one variable,
@@ -15,7 +16,13 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from scistackplot import default_selection
+from scistackplot import Slot
+from scistackplot.reduce.variants import slot_selection
+
+
+def default_selection(table, variable):
+    """The variant a fresh slot of *variable* draws."""
+    return slot_selection(table, Slot(variable))
 
 from scistackplotdb import ScidbSource
 
@@ -73,13 +80,13 @@ class TestVariantTableCarriesNoPayload:
 class TestAnswersMatchTheExpensivePath:
     def test_default_selection_agrees_with_the_full_table(self, source):
         """The reason this is safe to substitute."""
-        cheap = default_selection(source.variant_table("Emg"))
-        expensive = default_selection(source.get_table(["Emg"]))
+        cheap = default_selection(source.variant_table("Emg"), "Emg")
+        expensive = default_selection(source.get_table(["Emg"]), "Emg")
         assert cheap == expensive
 
     def test_agrees_for_a_scalar_variable_too(self, source):
-        cheap = default_selection(source.variant_table("StepLength"))
-        expensive = default_selection(source.get_table(["StepLength"]))
+        cheap = default_selection(source.variant_table("StepLength"), "StepLength")
+        expensive = default_selection(source.get_table(["StepLength"]), "StepLength")
         assert cheap == expensive
 
     def test_variant_columns_and_levels_match(self, source):

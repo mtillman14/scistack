@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     CompareMode,
     Comparison,
@@ -119,7 +120,7 @@ def spec(**kwargs) -> PlotSpec:
         kind=PlotKind.STRIP,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _value(data: pd.DataFrame, column: str, subject: str, session: str):
@@ -285,13 +286,7 @@ class TestResolve:
         f = frame.assign(X=frame["When"], Y=1.0)
         t = LongTable.from_frame(f, factors=["subject", "session"], measures=["Y", "X", "When"])
         (figure,) = resolve(
-            PlotSpec(
-                measures=["Y"],
-                x_measure="X",
-                kind=PlotKind.SCATTER,
-                roles={"subject": Role.GROUP, "session": Role.GROUP},
-                groups=["subject", "session"],
-            ),
+            PlotSpec.of("Y", PlotKind.SCATTER, x="X", roles={"subject": Role.GROUP, "session": Role.GROUP}, groups=["subject", "session"]),
             t,
         )
         assert figure.temporal is None  # y is a number
@@ -428,36 +423,24 @@ class TestFactor:
         assert visit_table.describe()["factors"][1]["temporal"] is True
 
     def test_converted_mode_relabels_display_only(self, visit_table):
-        text = display_text(PlotSpec(measures=["Score"], time_zone="UTC"), visit_table)
+        text = display_text(PlotSpec.of("Score", time_zone="UTC"), visit_table)
         berlin = text.level("Visit", "2026-07-01 14:00 CEST")
         new_york = text.level("Visit", "2026-07-01 08:00 EDT")
         # Same instant: one text, told apart by the original zone.
         assert berlin == "2026-07-01 12:00 UTC (from Europe/Berlin)"
         assert new_york == "2026-07-01 12:00 UTC (from America/New_York)"
         assert text.level("Visit", "2026-06-30 09:00") == "2026-06-30 09:00"  # naive
-        local = display_text(PlotSpec(measures=["Score"]), visit_table)
+        local = display_text(PlotSpec.of("Score"), visit_table)
         assert local.level("Visit", "2026-07-01 14:00 CEST") == "2026-07-01 14:00 CEST"
 
     def test_filter_keys_on_identity_in_any_mode(self, visit_table):
         for mode in (LOCAL, "UTC"):
-            s = PlotSpec(
-                measures=["Score"],
-                roles={"Visit": Role.GROUP, "subject": Role.COLLAPSE},
-                groups=["Visit"],
-                kind=PlotKind.STRIP,
-                time_zone=mode,
-                filters=[Filter(column="Visit", include=["2026-07-01 14:00 CEST"])],
-            )
+            s = PlotSpec.of("Score", PlotKind.STRIP, roles={"Visit": Role.GROUP, "subject": Role.COLLAPSE}, groups=["Visit"], time_zone=mode, filters=[Filter(column="Visit", include=["2026-07-01 14:00 CEST"])])
             data = plot_data(s, visit_table)
             assert list(data["subject"]) == ["01"], mode
 
     def test_group_by_a_datetime(self, visit_table):
-        s = PlotSpec(
-            measures=["Score"],
-            roles={"Visit": Role.GROUP, "subject": Role.COLLAPSE},
-            groups=["Visit"],
-            kind=PlotKind.STRIP,
-        )
+        s = PlotSpec.of("Score", PlotKind.STRIP, roles={"Visit": Role.GROUP, "subject": Role.COLLAPSE}, groups=["Visit"])
         (figure,) = resolve(s, visit_table)
         assert [str(v) for v in figure.x_order] == visit_table.factor("Visit").levels
         assert capabilities(s, visit_table)["time_zone"]["factors"] == ["Visit"]
@@ -505,6 +488,6 @@ class TestFactor:
 
 class TestSpec:
     def test_round_trip(self):
-        s = PlotSpec(measures=["When"], time_zone="UTC")
+        s = PlotSpec.of("When", time_zone="UTC")
         assert PlotSpec.from_dict(s.to_dict()).time_zone == "UTC"
-        assert PlotSpec.from_dict({"measures": ["When"]}).time_zone == LOCAL
+        assert PlotSpec.from_dict({"layers": []}).time_zone == LOCAL

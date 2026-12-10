@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     Alias,
@@ -54,7 +55,7 @@ def _bar(**kwargs) -> PlotSpec:
         kind=PlotKind.BAR,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 # --- merging -------------------------------------------------------------------
@@ -164,7 +165,7 @@ def test_names_and_levels_reach_the_labels(scalar_table):
 def test_style_labels_still_win_over_name_aliases(scalar_table):
     spec = _bar(
         aliases={"session": Alias(name="Visit"), "StepLength": Alias(name="Step")},
-        style=replace(PlotSpec(measures=["m"]).style, x_label="X!", y_label="Y!"),
+        style=replace(PlotSpec.of("m").style, x_label="X!", y_label="Y!"),
     )
     (figure,) = resolve(spec, scalar_table)
     assert (figure.labels.x, figure.labels.y) == ("X!", "Y!")
@@ -412,13 +413,7 @@ def test_labelable_reaches_the_preview_payload(scalar_table):
 def test_a_grouping_column_is_offered_under_its_qualified_key():
     frame = pd.DataFrame({"Sex": ["F", "M", "F"], "StepLength": [1.0, 2.0, 3.0]})
     table = LongTable.from_frame(frame, factors=["Sex"], measures=["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"Sex": Role.GROUP},
-        groups=["Sex"],
-        kind=PlotKind.SCATTER,
-        factor_variables=[FactorVariable("Demographics", "Sex")],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"Sex": Role.GROUP}, groups=["Sex"], factor_variables=[FactorVariable("Demographics", "Sex")])
     (figure,) = resolve(spec, table)
     (sex,) = [entry for entry in figure.labelable if entry["factor"] == "Sex"]
     assert sex["key"] == "Demographics.Sex", "the GUI writes where the lookup reads first"

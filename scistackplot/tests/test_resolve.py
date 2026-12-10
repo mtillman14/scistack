@@ -23,11 +23,7 @@ from scistackplot.text.xaxis import leaf_key
 
 
 def test_iterate_fans_out_one_figure_per_level(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE})
     figures = resolve(spec, scalar_table)
 
     assert len(figures) == 3
@@ -36,13 +32,7 @@ def test_iterate_fans_out_one_figure_per_level(scalar_table):
 
 
 def test_no_iterate_gives_exactly_one_figure(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     figures = resolve(spec, scalar_table)
     assert len(figures) == 1
     assert figures[0].row_count == 24
@@ -52,9 +42,7 @@ def test_no_iterate_gives_exactly_one_figure(scalar_table):
 
 
 def test_x_order_is_numeric_not_lexicographic(wide_subject_table):
-    spec = PlotSpec(
-        measures=["Mass"], roles={"subject": Role.GROUP}, kind=PlotKind.SCATTER
-    )
+    spec = PlotSpec.of("Mass", PlotKind.POINT, roles={"subject": Role.GROUP})
     resolved = resolve(spec, wide_subject_table)[0]
 
     assert resolved.x_order == [f"{n:02d}" for n in range(1, 11)]
@@ -63,7 +51,7 @@ def test_x_order_is_numeric_not_lexicographic(wide_subject_table):
 
 
 def test_iterate_fanout_follows_declared_level_order(wide_subject_table):
-    spec = PlotSpec(measures=["Mass"], roles={"subject": Role.ITERATE})
+    spec = PlotSpec.of("Mass", roles={"subject": Role.ITERATE})
     figures = resolve(spec, wide_subject_table)
     assert [f.figure_key["subject"] for f in figures] == [
         f"{n:02d}" for n in range(1, 11)
@@ -76,12 +64,7 @@ def test_iterate_fanout_follows_declared_level_order(wide_subject_table):
 def test_collapse_role_collapses_its_factor(scalar_table):
     """Two collapsed keys: trial averages away within each subject; subject —
     the last — is the sample, and the scatter draws one point per subject."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"])
     resolved = resolve(spec, scalar_table)[0]
 
     # 3 subjects x 2 sessions; the 4 trials were averaged away.
@@ -92,13 +75,7 @@ def test_a_scatter_draws_every_sample_row(scalar_table):
     """Schema-level parity (2026-09-19): a scatter draws the SAMPLE, as a box
     does — one point per trial here, since trial is the only collapsed key —
     never the sample's mean."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     resolved = resolve(spec, scalar_table)[0]
     frame = resolved.panels[0].frame
 
@@ -119,24 +96,18 @@ def test_scatter_and_box_draw_the_same_rows(scalar_table):
     roles = {"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}
 
     def drawn(kind):
-        spec = PlotSpec(measures=["StepLength"], roles=roles, groups=["session"], kind=kind)
+        spec = PlotSpec.of("StepLength", kind, roles=roles, groups=["session"])
         frame = resolve(spec, scalar_table)[0].panels[0].frame
         return sorted(zip(frame[X], frame[Y].round(12)))
 
-    assert drawn(PlotKind.SCATTER) == drawn(PlotKind.BOX) == drawn(PlotKind.STRIP)
+    assert drawn(PlotKind.POINT) == drawn(PlotKind.BOX) == drawn(PlotKind.STRIP)
 
 
 # --- summarizing into a centre + error band --------------------------------
 
 
 def test_band_summarizes_replicates_at_each_index(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.BAND,
-        aggregate=Aggregation(error=ErrorBand.SD),
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session", aggregate=Aggregation(error=ErrorBand.SD))
     resolved = resolve(spec, series_table)[0]
     frame = resolved.panels[0].frame
 
@@ -150,13 +121,7 @@ def test_band_summarizes_replicates_at_each_index(series_table):
 def test_band_error_is_the_standard_deviation(series_table):
     """Pooled, so the reference is the plain SD over every subject-trial
     trace; the nested default is checked in test_nested_collapse."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.BAND,
-        aggregate=Aggregation(error=ErrorBand.SD, pooled=True),
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session", aggregate=Aggregation(error=ErrorBand.SD, pooled=True))
     frame = resolve(spec, series_table)[0].panels[0].frame
     row = frame[(frame[X] == 0) & (frame[COLOR] == "pre")].iloc[0]
 
@@ -167,13 +132,7 @@ def test_band_error_is_the_standard_deviation(series_table):
 
 def test_sem_is_narrower_than_sd(series_table):
     def spread(error):
-        spec = PlotSpec(
-            measures=["Signal"],
-            roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-            color="session",
-            kind=PlotKind.BAND,
-            aggregate=Aggregation(error=error),
-        )
+        spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session", aggregate=Aggregation(error=error))
         frame = resolve(spec, series_table)[0].panels[0].frame
         return (frame[Y_HIGH] - frame[Y_LOW]).mean()
 
@@ -181,13 +140,7 @@ def test_sem_is_narrower_than_sd(series_table):
 
 
 def test_iqr_band_is_asymmetric_around_the_centre(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.BAND,
-        aggregate=Aggregation(error=ErrorBand.IQR),
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session", aggregate=Aggregation(error=ErrorBand.IQR))
     frame = resolve(spec, series_table)[0].panels[0].frame
     assert (frame[Y_LOW] <= frame[Y]).all()
     assert (frame[Y_HIGH] >= frame[Y]).all()
@@ -197,13 +150,7 @@ def test_iqr_band_is_asymmetric_around_the_centre(series_table):
 
 
 def test_1d_measure_is_exploded_into_samples(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject", "session"], color="session")
     resolved = resolve(spec, series_table)[0]
 
     assert resolved.row_count == 24 * 10
@@ -211,13 +158,7 @@ def test_1d_measure_is_exploded_into_samples(series_table):
 
 
 def test_line_gets_one_series_per_observation(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject", "session"], color="session")
     frame = resolve(spec, series_table)[0].panels[0].frame
     assert frame[SERIES].nunique() == 24
 
@@ -226,15 +167,11 @@ def test_line_gets_one_series_per_observation(series_table):
 
 
 def test_facet_produces_one_panel_per_level(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={
             "subject": Role.GROUP,
             "session": Role.FACET,
             "trial": Role.COLLAPSE,
-        },
-        kind=PlotKind.BOX,
-    )
+        })
     resolved = resolve(spec, scalar_table)[0]
 
     assert len(resolved.panels) == 2
@@ -242,11 +179,7 @@ def test_facet_produces_one_panel_per_level(scalar_table):
 
 
 def test_shared_y_limits_span_every_panel(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE})
     resolved = resolve(spec, scalar_table)[0]
 
     low, high = resolved.y_limits
@@ -258,89 +191,55 @@ def test_shared_y_limits_span_every_panel(scalar_table):
 
 
 def test_include_filter_drops_other_levels(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.GROUP, "session": Role.GROUP},
-        kind=PlotKind.SCATTER,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP, "trial": Role.GROUP, "session": Role.GROUP}, filters=[Filter(column="session", include=["pre"])])
     assert resolve(spec, scalar_table)[0].row_count == 12
 
 
 def test_numeric_range_filter(scalar_table):
     threshold = scalar_table.frame["StepLength"].median()
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.GROUP, "session": Role.GROUP},
-        kind=PlotKind.SCATTER,
-        filters=[Filter(column="StepLength", minimum=float(threshold))],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP, "trial": Role.GROUP, "session": Role.GROUP}, filters=[Filter(column="StepLength", minimum=float(threshold))])
     assert resolve(spec, scalar_table)[0].row_count == 12
 
 
 # --- variants --------------------------------------------------------------
 
 
-def test_variant_on_colour_keeps_both_variants_separate(variant_table):
-    spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP, "bandpass.low_hz": Role.GROUP},
-        color="bandpass.low_hz",
-        kind=PlotKind.SCATTER,
-    )
-    resolved = resolve(spec, variant_table)[0]
-
-    assert resolved.row_count == 6
-    assert resolved.color_order == ["20", "40"]
-
-
-def test_variants_cannot_be_collapsed(variant_table):
+def test_variants_cannot_be_averaged_together(variant_table):
     """Two pipelines' results averaged into one number is not a figure anyone
-    asked for; the old 'aggregate' opt-in is gone with the role."""
-    from scistackplot import RoleError
-
-    spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP, "bandpass.low_hz": Role.COLLAPSE},
-        kind=PlotKind.SCATTER,
-    )
-    with pytest.raises(RoleError, match="cannot be collapsed"):
-        resolve(spec, variant_table)
-
-
-def test_one_named_variant_keeps_only_its_rows(variant_table):
-    from scistackplot.model.spec import VariantSet
-
-    spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP},
-        kind=PlotKind.SCATTER,
-        variant_sets=[VariantSet("20 Hz", {"bandpass.low_hz": "20"})],
+    asked for. A slot draws ONE variant (2026-12-09), so a role on the variant
+    column (a saved plot's) is dropped and the figure draws one cutoff."""
+    spec = PlotSpec.of(
+        "Peak", PlotKind.POINT, roles={"subject": Role.GROUP, "bandpass.low_hz": Role.COLLAPSE}
     )
     resolved = resolve(spec, variant_table)[0]
     assert resolved.row_count == 3
 
 
-def test_two_named_variants_become_one_coloured_factor(variant_table):
-    """The comparison case: both variants in one figure, told apart by name
-    rather than overplotted."""
-    from scistackplot import VARIANT_FACTOR
-    from scistackplot.model.spec import VariantSet
+def test_one_variant_keeps_only_its_rows(variant_table):
+    spec = PlotSpec.of(
+        "Peak", PlotKind.POINT, variant={"bandpass.low_hz": "20"}, roles={"subject": Role.GROUP}
+    )
+    resolved = resolve(spec, variant_table)[0]
+    assert resolved.row_count == 3
+
+
+def test_two_variants_are_two_layers_told_apart_by_colour(variant_table):
+    """The comparison case: both variants in one figure, told apart by layer
+    name rather than overplotted."""
+    from scistackplot import LAYER_FACTOR, Layer, Slot
 
     spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP},
-        kind=PlotKind.SCATTER,
-        variant_sets=[
-            VariantSet("narrow", {"bandpass.low_hz": "20"}),
-            VariantSet("wide", {"bandpass.low_hz": "40"}),
+        layers=[
+            Layer("narrow", PlotKind.POINT, {"value": Slot("Peak", variant={"bandpass.low_hz": "20"})}),
+            Layer("wide", PlotKind.POINT, {"value": Slot("Peak", variant={"bandpass.low_hz": "40"})}),
         ],
+        roles={"subject": Role.GROUP},
     )
     resolved = resolve(spec, variant_table)[0]
 
     assert resolved.row_count == 6
     assert resolved.color_order == ["narrow", "wide"]
-    assert VARIANT_FACTOR not in spec.roles, (
+    assert LAYER_FACTOR not in spec.roles, (
         "the role was defaulted, not assigned — the spec stays the user's"
     )
 
@@ -349,13 +248,7 @@ def test_two_named_variants_become_one_coloured_factor(variant_table):
 
 
 def test_downsampling_records_the_original_size(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject", "session"], color="session")
     resolved = resolve(spec, series_table, max_points=50)[0]
 
     assert resolved.downsampled_from == 240
@@ -363,13 +256,7 @@ def test_downsampling_records_the_original_size(series_table):
 
 
 def test_export_path_never_downsamples(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject", "session"], color="session")
     resolved = resolve(spec, series_table)[0]
     assert resolved.downsampled_from is None
     assert resolved.row_count == 240
@@ -381,13 +268,7 @@ def test_export_path_never_downsamples(series_table):
 def test_resolved_plot_is_json_serializable(scalar_table):
     import json
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     payload = resolve(spec, scalar_table)[0].to_dict()
     json.dumps(payload)  # must not raise on numpy scalars
 
@@ -411,12 +292,7 @@ def test_struct_fields_become_one_panel_each(struct_table):
 
 
 def test_struct_fields_can_be_moved_to_separate_figures(struct_table):
-    spec = PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.ITERATE, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("RawEMG", PlotKind.BAND, roles={"ColName": Role.ITERATE, "subject": Role.GROUP, "trial": Role.COLLAPSE}, color="subject")
     figures = resolve(spec, struct_table)
 
     assert len(figures) == 3

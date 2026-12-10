@@ -21,6 +21,7 @@ export const STUDIO_ENTRY_POINTS = [
   'plot-studio',       // Plot Studio's StatStudio button
   'saved',             // a saved plot or table, opened in its studio
   'where-chip',        // a where= filter chip on a function node (issue #13)
+  'data-view',         // ▦ Data: a cell's Plot… (one figure per its level)
 ] as const
 
 export type StudioEntryPoint = typeof STUDIO_ENTRY_POINTS[number]

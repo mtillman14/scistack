@@ -83,11 +83,7 @@ def test_a_pass_whose_key_is_gone_does_nothing():
 
 
 def test_collapse_levels_applies_the_planned_passes(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
     frame = scalar_table.frame
     expected = frame
     for step in collapse_passes(["trial", "subject"], spec, scalar_table, None):
@@ -97,7 +93,7 @@ def test_collapse_levels_applies_the_planned_passes(scalar_table):
 
 
 def test_nested_or_pooled_passes(scalar_table):
-    spec = PlotSpec(measures=["StepLength"])
+    spec = PlotSpec.of("StepLength")
     nested = collapse_passes(["trial", "session"], spec, scalar_table, None)
     pooled = collapse_passes(["trial", "session"], spec, scalar_table, None, pooled=True)
     assert [step.dropped for step in nested] == [("trial",), ("session",)]
@@ -106,11 +102,7 @@ def test_nested_or_pooled_passes(scalar_table):
 
 
 def _box() -> PlotSpec:
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
 
 
 def test_the_generated_function_prints_the_passes(scalar_table):

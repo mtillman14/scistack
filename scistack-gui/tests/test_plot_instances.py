@@ -25,7 +25,7 @@ from tests.test_plot_service import _pooled_spec
 def _placed(db):
     pytest.importorskip("seaborn")
     reply = saved_plot_service.save(
-        db, "RawSignal", "Raw gait", _pooled_spec(db), {}, add_to_pipeline=True
+        db, "Raw gait", _pooled_spec(db), {}, add_to_pipeline=True
     )
     [placed] = reply["pipeline"]
     assert placed.get("error") is None, placed
@@ -79,7 +79,7 @@ def test_resave_targets_the_node_it_was_opened_from(client_with_variable_file, p
     cfg2 = pipeline_store.get_node_config(populated_db, second)
     before_first = pipeline_store.get_node_config(populated_db, first)
     reply = saved_plot_service.save(
-        populated_db, "RawSignal", "Raw gait", _pooled_spec(populated_db), {},
+        populated_db, "Raw gait", _pooled_spec(populated_db), {},
         add_to_pipeline=True, current_plot_id=plot_id, node_id=second,
     )
     [placed] = reply["pipeline"]
@@ -95,7 +95,7 @@ def test_resave_with_several_instances_and_no_target_rewrites_only_the_block(
     plot_id, first = _placed(populated_db)
     pi.duplicate_instance(populated_db, first, ROOT_SCOPE)
     reply = saved_plot_service.save(
-        populated_db, "RawSignal", "Raw gait", _pooled_spec(populated_db), {},
+        populated_db, "Raw gait", _pooled_spec(populated_db), {},
         add_to_pipeline=True, current_plot_id=plot_id,
     )
     [placed] = reply["pipeline"]

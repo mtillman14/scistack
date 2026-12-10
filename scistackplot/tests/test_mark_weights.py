@@ -1,6 +1,6 @@
 """
-Mark weights (2026-09-24): ``StyleOptions.sample_weight`` scales the "Show
-sample" overlay's points AND lines, ``StyleOptions.line_weight`` a
+Mark weights (2026-09-24; layer settings since 2026-12-09): ``Layer.sample_weight`` scales the "Show
+sample" overlay's points AND lines, ``Layer.line_weight`` a
 spaghetti's own points and lines — multipliers, 1 = the look before the
 knobs existed.
 
@@ -34,6 +34,7 @@ from scistackplot import (  # noqa: E402
     resolve,
 )
 from scistackplot.model.roles import RoleError  # noqa: E402
+from scistackplot.model.compiled import CompiledStyle, compile_spec  # noqa: E402
 from scistackplot.reduce.weights import (  # noqa: E402
     PLOTLY_PX_PER_PT,
     SAMPLE_LINE_WIDTH,
@@ -76,37 +77,22 @@ def table(frame) -> LongTable:
 def _spaghetti(show=("trial",), **style) -> PlotSpec:
     """One line per subject across the sessions, trials shown as points
     (a trial belongs to one session, so they are never joined)."""
-    return PlotSpec(
-        measures=["M"],
-        roles={
+    return PlotSpec.of("M", PlotKind.SPAGHETTI, roles={
             "subject": Role.GROUP,
             "session": Role.GROUP,
             "trial": Role.COLLAPSE,
             "group": Role.ITERATE,
-        },
-        groups=["subject", "session"],
-        kind=PlotKind.SPAGHETTI,
-        show_sample=list(show),
-        style=StyleOptions(**style),
-    )
+        }, groups=["subject", "session"], show_sample=list(show), **style)
 
 
 def _joined_bar(**style) -> PlotSpec:
     """Bars per session with each subject's mean joined across them."""
-    return PlotSpec(
-        measures=["M"],
-        roles={
+    return PlotSpec.of("M", PlotKind.BAR, roles={
             "subject": Role.COLLAPSE,
             "session": Role.GROUP,
             "trial": Role.COLLAPSE,
             "group": Role.ITERATE,
-        },
-        groups=["session"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.SD),
-        show_sample=["subject"],
-        style=StyleOptions(**style),
-    )
+        }, groups=["session"], aggregate=Aggregation(error=ErrorBand.SD), show_sample=["subject"], **style)
 
 
 def _figure_a(spec, table):
@@ -141,7 +127,7 @@ def _run(source: str, frame, function_name: str = "plot_m"):
 
 
 def test_one_x_is_the_look_before_the_knobs():
-    style = StyleOptions()
+    style = CompiledStyle()
     sample = sample_weight(style)
     assert sample.marker_pt == pytest.approx(math.sqrt(36.0 * SAMPLE_MARKER_FRACTION))
     assert sample.line_pt == SAMPLE_LINE_WIDTH == 1.0
@@ -155,8 +141,8 @@ def test_one_x_is_the_look_before_the_knobs():
 
 
 def test_a_weight_scales_diameter_and_width_together():
-    style = StyleOptions(sample_weight=2.0, line_weight=3.0)
-    base = StyleOptions()
+    style = CompiledStyle(sample_weight=2.0, line_weight=3.0)
+    base = CompiledStyle()
     assert sample_weight(style).marker_pt == pytest.approx(2 * sample_weight(base).marker_pt)
     assert sample_weight(style).line_pt == pytest.approx(2 * sample_weight(base).line_pt)
     assert sample_weight(style).marker_area == pytest.approx(4 * sample_weight(base).marker_area)
@@ -165,8 +151,8 @@ def test_a_weight_scales_diameter_and_width_together():
 
 
 def test_the_knobs_are_independent():
-    assert sample_weight(StyleOptions(line_weight=4.0)) == sample_weight(StyleOptions())
-    assert spaghetti_weight(StyleOptions(sample_weight=4.0)) == spaghetti_weight(StyleOptions())
+    assert sample_weight(CompiledStyle(line_weight=4.0)) == sample_weight(CompiledStyle())
+    assert spaghetti_weight(CompiledStyle(sample_weight=4.0)) == spaghetti_weight(CompiledStyle())
 
 
 @pytest.mark.parametrize("bad", [0, 0.0, -1.0, float("nan"), float("inf"), "2", True, None])
@@ -209,7 +195,7 @@ def test_mpl_overlay_points_follow_sample_weight_not_line_weight(table):
             if isinstance(c, PathCollection)
             for s in c.get_sizes()
         }
-        assert sizes == {round(sample_weight(spec.style).marker_area, 6)}
+        assert sizes == {round(sample_weight(compile_spec(spec).style).marker_area, 6)}
         assert {round(line.get_linewidth(), 6) for line in _solid_marked_lines(drawn)} == {0.6}
     finally:
         plt.close(drawn)
@@ -224,7 +210,7 @@ def test_mpl_joined_overlay_lines_follow_sample_weight(table):
         overlay = _solid_marked_lines(drawn)
         assert overlay
         assert {round(line.get_linewidth(), 6) for line in overlay} == {2.0}
-        expected = round(sample_weight(spec.style).marker_pt, 6)
+        expected = round(sample_weight(compile_spec(spec).style).marker_pt, 6)
         assert {round(line.get_markersize(), 6) for line in overlay} == {expected}
     finally:
         plt.close(drawn)
@@ -243,7 +229,7 @@ def test_plotly_spaghetti_and_overlay_follow_their_own_knob(table):
         if t.get("mode") == "lines+markers" and t.get("legendrank") != 2000
     ]
     assert overlay and lines
-    assert {round(t["marker"]["size"], 6) for t in overlay} == {round(sample_weight(spec.style).marker_px, 6)}
+    assert {round(t["marker"]["size"], 6) for t in overlay} == {round(sample_weight(compile_spec(spec).style).marker_px, 6)}
     assert {round(t["line"]["width"], 6) for t in overlay} == {2.0}
     assert {round(t["marker"]["size"], 6) for t in lines} == {12.0}
     assert {round(t["line"]["width"], 6) for t in lines} == {1.8}
@@ -295,7 +281,7 @@ def test_generated_spaghetti_matches_the_preview_weights(table, frame):
         generated_points = {round(l.get_markersize(), 3) for l in _marker_only_lines(generated)}
     finally:
         plt.close(generated)
-    assert generated_lines == preview_lines == {(2.4, 12.0, spec.style.alpha)}
+    assert generated_lines == preview_lines == {(2.4, 12.0, compile_spec(spec).style.alpha)}
     assert generated_points == preview_points
 
 
@@ -322,4 +308,4 @@ def test_generated_joined_overlay_matches_the_preview_weights(table, frame):
     finally:
         plt.close(generated)
     assert exported == preview
-    assert preview == {(3.0, round(sample_weight(spec.style).marker_pt, 3))}
+    assert preview == {(3.0, round(sample_weight(compile_spec(spec).style).marker_pt, 3))}

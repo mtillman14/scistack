@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     KdeOptions,
     LongTable,
@@ -30,7 +31,7 @@ from scistackplot.model.capability import available_plots
 from scistackplot.reduce.kde import GRID_POINTS, KDE_SOURCE, kde_problem
 from scistackplot.reduce.resolve import clear_plan_cache
 from scistackplot.reduce.resolved import COUNT, X, Y
-from scistackplot.model.roles import KDE_NO_X, RoleError
+from scistackplot.model.roles import RoleError
 from scistackplot.model.shape import Shape
 
 
@@ -49,7 +50,7 @@ def kde(**kwargs) -> PlotSpec:
         kind=PlotKind.KDE,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _source():
@@ -96,10 +97,10 @@ def test_it_is_univariate_and_offered_beside_the_histogram(scalar_table):
     assert caps["kde"]["applies"] and caps["kde"]["problem"] is None
 
 
-def test_an_x_measure_is_refused(scalar_table):
-    with pytest.raises(RoleError, match="density curve"):
-        resolve(kde(x_measure="StepLength"), scalar_table)
-    assert "X variable" in KDE_NO_X
+def test_an_x_measure_is_refused():
+    """A density curve's layer has one slot: an x is refused as it is set."""
+    with pytest.raises(ValueError, match="density curve"):
+        kde(x_measure="StepLength")
 
 
 def test_one_curve_per_colour_level_with_area_one(scalar_table):
@@ -130,12 +131,7 @@ def test_a_level_with_one_value_draws_nothing_and_says_why():
         {"group": ["A", "A", "A", "B"], "trial": ["1", "2", "3", "1"], "V": [1.0, 2.0, 4.0, 3.0]}
     )
     table = LongTable.from_frame(frame, factors=["group", "trial"], measures=["V"], schema_levels=["group", "trial"])
-    spec = PlotSpec(
-        measures=["V"],
-        roles={"group": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["group"],
-        kind=PlotKind.KDE,
-    )
+    spec = PlotSpec.of("V", PlotKind.KDE, roles={"group": Role.GROUP, "trial": Role.COLLAPSE}, groups=["group"])
     (figure,) = resolve(spec, table)
     assert set(figure.panels[0].frame["__color"]) == {"A"}
     assert any("B: no density curve" in note for note in figure.layout_notes)

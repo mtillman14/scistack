@@ -23,6 +23,7 @@ pytest.importorskip("seaborn")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import to_hex  # noqa: E402
 
+from spec_helpers import style_settings  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     ErrorBand,
@@ -90,16 +91,7 @@ def _with_project(table: LongTable, project: dict) -> LongTable:
 
 
 def _spec(color="session", kind=PlotKind.BAR, colors=None, **style) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP},
-        groups=["session"],
-        color=color,
-        kind=kind,
-        aggregate=Aggregation(error=ErrorBand.SD),
-        colors=colors or {},
-        style=StyleOptions(**style),
-    )
+    return PlotSpec.of("M", kind, roles={"subject": Role.COLLAPSE, "session": Role.GROUP}, groups=["session"], color=color, aggregate=Aggregation(error=ErrorBand.SD), colors=colors or {}, **style_settings(style))
 
 
 def _figure(spec, table):
@@ -231,14 +223,14 @@ def test_a_grouping_column_is_pinned_under_its_qualified_name():
 
 def test_colours_are_plan_irrelevant():
     assert "colors" in _PLAN_IRRELEVANT_FIELDS
-    assert "style" in _PLAN_IRRELEVANT_FIELDS  # mark_color lives there
+    assert "style" in _PLAN_IRRELEVANT_FIELDS
 
 
 def test_the_spec_round_trips():
     spec = _spec(colors={"session": {"s1": RED}}, mark_color=GREEN)
     again = PlotSpec.from_dict(spec.to_dict())
     assert again.colors == {"session": {"s1": RED}}
-    assert again.style.mark_color == GREEN
+    assert again.layers[0].colour == GREEN
 
 
 # --- the preview paints the pins --------------------------------------------------------
@@ -280,14 +272,7 @@ def test_every_summary_kind_paints_the_pin(table, kind):
 def test_line_plots_paint_the_pinned_line(series_table):
     """A line plot's lines are painted by their colour level: the pin."""
     kind = PlotKind.LINE
-    spec = PlotSpec(
-        measures=["Signal"],
-        kind=kind,
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-        colors={"subject": {"02": RED}},
-    )
+    spec = PlotSpec.of("Signal", kind, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject", colors={"subject": {"02": RED}})
     figure = _figure(spec, series_table)
     drawn = render_matplotlib(figure)
     assert RED in _mpl_colours(drawn), kind
@@ -308,15 +293,7 @@ def test_the_project_default_paints_an_uncoloured_figure(table):
 
 
 def test_an_overlay_coloured_by_a_pinned_key_takes_the_pin(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BAR,
-        show_sample=["subject"],
-        sample_color="subject",
-        colors={"subject": {"02": RED}},
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"], show_sample=["subject"], sample_color="subject", colors={"subject": {"02": RED}})
     figure = _figure(spec, scalar_table)
     assert figure.colors.sample_color == "subject"
     assert sample_palette_for(figure, "02", 1) == RED

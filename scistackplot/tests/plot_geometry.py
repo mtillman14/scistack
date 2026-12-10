@@ -75,7 +75,7 @@ def mpl_marks(figure, resolved: ResolvedPlot) -> list[Mark]:
             marks.extend(_mpl_bars(ax, panel, resolved))
         elif kind in (PlotKind.BOX, PlotKind.VIOLIN):
             marks.extend(_mpl_boxes(ax, panel, resolved, violin=kind is PlotKind.VIOLIN))
-        elif kind in (PlotKind.SCATTER, PlotKind.STRIP):
+        elif kind in (PlotKind.POINT, PlotKind.STRIP):
             marks.extend(_mpl_points(ax, panel, resolved))
         elif kind is PlotKind.SPAGHETTI:
             marks.extend(_mpl_spaghetti(ax, panel, resolved))
@@ -221,7 +221,7 @@ def plotly_marks(payload: dict, resolved: ResolvedPlot) -> list[Mark]:
                 values = sorted(values)
                 q1, median, q3 = np.percentile(values, [25, 50, 75])
                 marks.append(Mark(panel, label, offset, _r(median), _r(q1), _r(q3)))
-        elif kind in (PlotKind.SCATTER, PlotKind.STRIP, PlotKind.SPAGHETTI) and trace["type"] == "scatter":
+        elif kind in (PlotKind.POINT, PlotKind.STRIP, PlotKind.SPAGHETTI) and trace["type"] == "scatter":
             for (label, offset), y in zip(xs, trace["y"], strict=True):
                 marks.append(Mark(panel, label, offset, _r(y)))
     return sorted(marks)

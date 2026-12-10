@@ -22,6 +22,7 @@ pytest.importorskip("seaborn")
 
 from plot_geometry import despaced  # noqa: E402
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     ErrorBand,
@@ -74,7 +75,7 @@ def _spec(show, kind=PlotKind.BAR, **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _run(source: str, frame, function_name: str = "plot_m"):
@@ -121,7 +122,7 @@ def test_show_subject_averages_trials_before_the_marks_chain(table):
     assert "# show sample: one point per subject; trial averaged within it" in source
     assert (
         "_sample = df.groupby(['subject', 'session'], dropna=False, sort=False)"
-        "[['M']].agg('mean').reset_index()"
+        "[['y']].agg('mean').reset_index()"
     ) in source
     # Built BEFORE the marks' own chain consumes df.
     assert source.index("_sample = df.groupby") < source.index("# collapse trial")
@@ -236,14 +237,7 @@ def test_generated_lines_never_leave_their_bracket():
     one line per subject per session, each inside that session's two
     positions — what the preview draws (`render.base.sample_series`)."""
     table, frame = _nested_table()
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "ColName": Role.GROUP},
-        groups=["ColName", "session"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.SD),
-        show_sample=["subject"],
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "ColName": Role.GROUP}, groups=["ColName", "session"], aggregate=Aggregation(error=ErrorBand.SD), show_sample=["subject"])
     source = generate_plot_function(spec, table)
     assert "'session'" in source.split("groupby(['_series'")[1].split(")")[0], (
         "the run groups by the bracket"

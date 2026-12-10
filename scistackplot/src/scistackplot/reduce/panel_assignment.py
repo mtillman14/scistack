@@ -1,100 +1,76 @@
-"""Which panel each variable row draws in — the ONE owner of panel assignment.
+"""Which panel each layer draws in: the ONE owner of panel assignment.
 
-Layers plan, Stage 5 (docs/claude/plot-studio-vs-ggplot2.md, decision 9):
-under a plot level (``PlotSpec.figure_level``) every row is a layer, and the
-user picks its panel — its own (``VariantSet.panel`` None) or another row's.
-Assignment compiles to a derived ``Panel`` factor beside ``Variant``: the
-rows' panel labels, FACETed, while ``Variant`` stays the series that tells the
-rows apart inside a shared panel. It is NOT a combine (``LevelGroup``): a
-combine averages the levels it buckets, and Hip and Knee in one panel are two
-traces, not their mean.
+Under a plot level (``PlotSpec.figure_level``) every layer has its own panel
+unless it shares another's (``Layer.panel`` names it). Assignment compiles to
+a derived ``Panel`` factor beside ``Layer`` (:func:`with_panels`): the layers'
+panel labels, FACETed (``roles.figure_level_roles``), while ``Layer`` stays the
+series that tells layers apart inside a shared panel. It is NOT a combine
+(``LevelGroup``): a combine averages the levels it buckets, and Hip and Knee
+in one panel are two traces, not their mean.
 
-A row that cannot share the panel it asked for is REFUSED there and kept in
+A layer that cannot share the panel it asked for is REFUSED there and kept in
 its own panel, with a reason (:func:`panel_conflicts`): the GUI shows it on the
-row, the log says ``[panel_conflict]``. Checked:
-
-* **units** — both declared (``LongTable.unit_of``: the measure's own, then
-  the project's ``[units]``) and different. An undeclared unit is "unknown"
-  and allowed (decision 2026-12-08).
-* **axis kind** — a scalar cannot be drawn as marks on a vector panel's index
-  axis; it can join one only as axis lines (Stage 6, ``VariantSet.reference``).
-  Stacked rows share one shape today, so this fires once reference rows exist.
+layer, the log says ``[panel_conflict]``. Checked on BOTH axes (y always, x for
+x–y layers): units declared on both sides (``LongTable.unit_of``: the
+measure's own, then the project's ``[units]``) and different. An undeclared
+unit is "unknown" and allowed (decision 2026-12-08).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from scistacklog import Log
 
-from ..model.spec import PlotSpec, VariantSet
-from ..model.table import LongTable
+from ..model import slots as slot_rules
+from ..model.compiled import LAYER_FACTOR, slot_of
+from ..model.spec import Layer
+from ..model.table import FactorInfo, LongTable
 
 LAYER = "scistackplot"
 
-#: The derived factor naming each row's panel (FACET under a plot level).
+#: The derived factor naming each layer's panel (FACET under a plot level).
 PANEL_FACTOR = "Panel"
 
 
-def row_variable(spec: PlotSpec, variant: VariantSet) -> str:
-    """The variable a row draws: its own, else the plot's primary measure."""
-    return variant.variable or spec.y_measure
-
-
-def panel_conflicts(
-    spec: PlotSpec,
-    table: LongTable,
-    names: list[str],
-    sets: list[VariantSet],
-    *,
-    shapes: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """``{row name: why it cannot share the panel it asked for}``.
-
-    ``names`` are the rows' display names (``variants.set_name``), parallel to
-    ``sets``. ``shapes`` optionally gives each VARIABLE's shape (``"scalar"``,
-    ``"1d"``…) when rows of different shapes are drawn (Stage 6); without it
-    every row is taken to share the table's shape.
-    """
-    by_name = dict(zip(names, sets, strict=True))
-    shapes = shapes or {}
+def panel_conflicts(layers: list[Layer], table: LongTable) -> dict[str, str]:
+    """``{layer name: why it cannot share the panel it asked for}``."""
+    drawn = {layer.name: layer for layer in slot_rules.drawn_layers(layers)}
     conflicts: dict[str, str] = {}
-    for name, variant in by_name.items():
-        anchor = variant.panel
+    for name, layer in drawn.items():
+        anchor = layer.panel
         if anchor is None or anchor == name:
             continue
-        if anchor not in by_name:
-            conflicts[name] = f"There is no row called {anchor!r} to share a panel with."
+        if anchor not in drawn:
+            conflicts[name] = f"There is no layer called {anchor!r} to share a panel with."
             continue
-        mine = row_variable(spec, variant)
-        theirs = row_variable(spec, by_name[anchor])
-        my_unit, their_unit = table.unit_of(mine), table.unit_of(theirs)
-        if my_unit and their_unit and my_unit != their_unit:
-            conflicts[name] = (
-                f"{mine} is in {my_unit} and {theirs} in {their_unit}: they cannot "
-                f"share an axis. Kept in its own panel."
-            )
-            continue
-        my_shape, their_shape = shapes.get(mine), shapes.get(theirs)
-        if my_shape and their_shape and my_shape != their_shape:
-            conflicts[name] = (
-                f"{mine} is {my_shape} and {theirs} is {their_shape}: a "
-                f"{my_shape} value cannot be drawn as marks on that panel's axis. "
-                f"Draw it as axis lines instead."
-            )
+        for axis in ("y", "x"):
+            mine, theirs = slot_of(layer, axis), slot_of(drawn[anchor], axis)
+            if mine is None or theirs is None:
+                continue
+            my_unit, their_unit = table.unit_of(mine.variable), table.unit_of(theirs.variable)
+            if my_unit and their_unit and my_unit != their_unit:
+                conflicts[name] = (
+                    f"{mine.variable} is in {my_unit} and {theirs.variable} in "
+                    f"{their_unit}: they cannot share the {axis} axis. Kept in its "
+                    f"own panel."
+                )
+                break
     for name, reason in conflicts.items():
-        Log.warn("[panel_conflict] row %r: %s", name, reason, layer=LAYER)
+        Log.warn("[panel_conflict] layer %r: %s", name, reason, layer=LAYER)
     return conflicts
 
 
-def panel_labels(
-    spec: PlotSpec, table: LongTable, names: list[str], sets: list[VariantSet]
-) -> dict[str, str]:
-    """``{row name: panel label}``: the anchor row's name, or the row's own
-    when it asked for none or was refused. One hop: a row pointing at a row
-    that itself shares another's panel lands in that final panel."""
-    conflicts = panel_conflicts(spec, table, names, sets)
+def panel_labels(layers: list[Layer], table: LongTable) -> dict[str, str]:
+    """``{layer name: panel label}``: the anchor layer's name, or the layer's
+    own when it asked for none or was refused. Followed to the end: a layer
+    pointing at a layer that itself shares another's panel lands in that
+    final panel."""
+    names = [layer.name for layer in slot_rules.drawn_layers(layers)]
+    conflicts = panel_conflicts(layers, table)
     asked = {
-        name: (variant.panel if variant.panel and name not in conflicts else name)
-        for name, variant in zip(names, sets, strict=True)
+        layer.name: (layer.panel if layer.panel and layer.name not in conflicts else layer.name)
+        for layer in slot_rules.drawn_layers(layers)
     }
     labels = {}
     for name in names:
@@ -105,3 +81,26 @@ def panel_labels(
         labels[name] = label
     Log.debug("[panels] %s", labels, layer=LAYER)
     return labels
+
+
+def with_panels(layers: list[Layer], figure_level: str | None, table: LongTable) -> LongTable:
+    """``table`` plus the ``Panel`` factor, when a plot level is set and two
+    or more layers are drawn; ``table`` itself otherwise."""
+    if figure_level is None or not table.has_factor(LAYER_FACTOR):
+        return table
+    present = [name for name in table.factor(LAYER_FACTOR).levels]
+    if len(present) < 2:
+        return table
+    labels = panel_labels(layers, table)
+    frame = table.frame.copy()
+    frame[PANEL_FACTOR] = frame[LAYER_FACTOR].map(labels)
+    factors = list(table.factors)
+    factors.insert(
+        0,
+        FactorInfo(
+            name=PANEL_FACTOR,
+            levels=list(dict.fromkeys(labels[name] for name in present if name in labels)),
+            is_variant=True,
+        ),
+    )
+    return replace(table, frame=frame, factors=factors)

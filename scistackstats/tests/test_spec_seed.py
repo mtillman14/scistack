@@ -65,7 +65,7 @@ def test_dv_key_and_targets():
         (bar_spec(aggregate=Aggregation(statistic=Statistic.MEDIAN)), "median_iqr", "nonparametric"),
         (bar_spec(kind=PlotKind.BOX), "median_iqr", "nonparametric"),
         (bar_spec(kind=PlotKind.VIOLIN), "median_iqr", "nonparametric"),
-        (bar_spec(kind=PlotKind.SCATTER), "mean_sd", "auto"),
+        (bar_spec(kind=PlotKind.POINT), "mean_sd", "auto"),
     ],
 )
 def test_seed_rules(plot, cell, family):
@@ -84,7 +84,7 @@ def test_sem_seed_notes_journals_prefer_sd():
 def test_compared_figure_refuses_to_seed():
     from scistackplot.model.spec import Comparison
 
-    plot = replace(bar_spec(), comparison=Comparison(layer="brand", level="Acme"))
+    plot = bar_spec(comparison=Comparison(layer="brand", level="Acme"))
     with pytest.raises(SeedError, match="reference"):
         seed_from_plot(plot)
 
@@ -92,5 +92,5 @@ def test_compared_figure_refuses_to_seed():
 def test_an_inactive_comparison_does_not_block_seeding():
     from scistackplot.model.spec import Comparison
 
-    plot = replace(bar_spec(), comparison=Comparison(layer="brand", level="Acme", active=False))
+    plot = bar_spec(comparison=Comparison(layer="brand", level="Acme", active=False))
     assert seed_from_plot(plot).spec.design == plot

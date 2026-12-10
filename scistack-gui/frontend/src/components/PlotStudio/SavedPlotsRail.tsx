@@ -2,7 +2,7 @@
  * The "Saved plots" rail: the right-hand column of Plot Studio
  * (.claude/plan-saved-plots.md, Stage 4).
  *
- * Lists the variable's saved plots, saves the current one under a name, and
+ * Lists the project's saved plots, saves the current one under a name, and
  * opens, renames or removes one. Every question is asked INLINE, because a
  * VS Code webview blocks `window.prompt` / `window.confirm`: the name box, "a
  * different plot already has that name", "discard your changes?", and
@@ -74,7 +74,7 @@ export interface SavedWords {
 const PLOT_WORDS: SavedWords = {
   noun: 'plot',
   title: 'Saved plots',
-  empty: 'No saved plots for this variable yet. Save one to reopen it later exactly as it looks now.',
+  empty: 'No saved plots in this project yet. Save one to reopen it later exactly as it looks now.',
 }
 
 type Pending =

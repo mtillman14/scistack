@@ -51,20 +51,23 @@ import pandas as pd
 
 from scistacklog import Log
 
+from ..model.boundary import takes_compiled
 from ..reduce.diffbars import StatMarks
 from ..reduce.groups import apply_level_groups
 from ..model.roles import (
     CollapseSteps,
     RoleError,
     collapse_steps,
+    drop_unknown_roles,
     complete_roles,
     custom_kind_problem,
     validate,
 )
 from ..model.shape import Shape
-from ..model.spec import PlotKind, PlotSpec, Role, VariantSet
+from ..model.compiled import compile_spec, lead_layer
+from ..model.spec import PlotKind, PlotSpec, Role, Slot
 from ..model.table import LongTable
-from ..reduce.variants import apply_variant_sets, strip_answered_roles
+from ..reduce.variants import narrowed_table
 
 LAYER = "scistackplot"
 
@@ -466,7 +469,7 @@ def _depth(table: LongTable) -> int:
 def layout_kind(shape: Shape) -> PlotKind:
     """The built-in kind the layout input is laid out as.
 
-    Scalars get categorical ticks from the GROUP layers (a scatter's layout);
+    Scalars get categorical ticks from the GROUP layers (a point plot's layout);
     1-D data a numeric x and one series per GROUP level (a line's); 2-D a
     heatmap's, which cannot be grouped. Never cell-collapses: the function
     receives the arrays.
@@ -475,7 +478,7 @@ def layout_kind(shape: Shape) -> PlotKind:
         return PlotKind.LINE
     if shape is Shape.MATRIX_2D:
         return PlotKind.HEATMAP
-    return PlotKind.SCATTER
+    return PlotKind.POINT
 
 
 @dataclass
@@ -506,38 +509,36 @@ class Prepared:
         return self.call.signature.level
 
 
-def variant_sets_for(spec: PlotSpec, variable: str, primary_variable: str) -> list[VariantSet]:
-    """The spec's variant rows that select ``variable``'s records. A row with
-    no ``variable`` is the primary's, as for a built-in kind."""
-    return [s for s in spec.variant_sets if (s.variable or primary_variable) == variable]
+from ..model.compiled import slot_for  # noqa: E402  (its owner)
 
 
-def _input_spec(spec: PlotSpec, variable: str, primary_variable: str, kind: PlotKind) -> PlotSpec:
+def _input_spec(spec: PlotSpec, variable: str, kind: PlotKind) -> PlotSpec:
     """``spec`` as it applies to one input: that input is the measure, and
     every setting that only means something for built-in marks is removed."""
     return replace(
-        spec,
+        compile_spec(spec),
         kind=kind,
         custom=None,
         measures=[variable],
         x_measure=None,
-        variant_sets=variant_sets_for(spec, variable, primary_variable),
         show_sample=[],
         join_sample=None,
         sample_color=None,
         comparison=None,
         difference_bars=[],
-    stat_marks=StatMarks(),
-    derived=None,
+        stat_marks=StatMarks(),
+        derived=None,
     )
 
 
+@takes_compiled
 def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
     """Derive every input and the layout, or raise :class:`RoleError` naming
     the fix. The ONE statement of what a custom figure needs; the panel's
     reasons (:func:`custom_requirement`) are this function's refusals."""
     from ..reduce.resolve import apply_filters
 
+    spec = compile_spec(spec)
     problem = custom_kind_problem(spec)
     if problem is not None:
         raise RoleError(problem)
@@ -570,9 +571,11 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
     kind = layout_kind(primary_table.shape_of(primary_variable))
 
     # --- the layout input, exactly as resolve will derive it ------------
-    layout_spec = _input_spec(spec, primary_variable, primary_variable, kind)
-    derived = apply_level_groups(layout_spec, apply_variant_sets(layout_spec, primary_table))
-    layout_spec = strip_answered_roles(layout_spec, primary_table, derived)
+    layout_spec = _input_spec(spec, primary_variable, kind)
+    derived = apply_level_groups(
+        layout_spec, narrowed_table(primary_table, slot_for(spec, primary_variable))
+    )
+    layout_spec = drop_unknown_roles(layout_spec, derived)
     validate(layout_spec, derived)
     roles = complete_roles(layout_spec, derived)
     steps = collapse_steps(layout_spec, roles, derived)
@@ -606,9 +609,9 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
         if param == primary:
             input_table, input_spec = derived, layout_spec
         else:
-            input_spec = _input_spec(spec, variable, primary_variable, kind)
+            input_spec = _input_spec(spec, variable, kind)
             input_table = apply_level_groups(
-                input_spec, apply_variant_sets(input_spec, table)
+                input_spec, narrowed_table(table, slot_for(spec, variable))
             )
         frame = apply_filters(input_table.frame, input_spec)
         columns = [name for name in input_table.factor_names if name in frame.columns]
@@ -704,6 +707,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
     )
 
 
+@takes_compiled
 def custom_requirement(spec: PlotSpec, call: CustomCall) -> str | None:
     """Why this custom figure cannot be drawn, or None when it can."""
     try:
@@ -749,14 +753,15 @@ def find_plot_type(name: str, names) -> tuple[str | None, str | None]:
 def plot_type_call(data: Any, spec: PlotSpec, plot_types) -> CustomCall:
     """The call for a script's plot type: ``spec.custom.function`` found among
     ``plot_types`` (by name; a library's ``lib.plot_x`` matches ``plot_x``),
-    the first slot filled by the plotted measure and the others by
-    ``spec.custom.inputs``.
+    each data parameter filled by the custom layer's slot of that name (no
+    parameter is privileged).
 
     ``data`` is what :func:`scistackplot.render` takes. A DataSource loads
     each slot's variable on its own, as Plot Studio does; a table or
     DataFrame must hold every slot's column."""
     from .. import as_table
 
+    spec = compile_spec(spec)
     problem = custom_kind_problem(spec)
     if problem is not None:
         raise RoleError(problem)
@@ -777,13 +782,13 @@ def plot_type_call(data: Any, spec: PlotSpec, plot_types) -> CustomCall:
             f"{name} is not a plot type: it needs an 'ax' parameter and at least one "
             f"data parameter (one without a default)."
         )
-    variables = {slots[0]: spec.y_measure}
-    variables.update({p: v for p, v in spec.custom.inputs.items() if p in slots[1:]})
+    layer = lead_layer(spec.source)
+    variables = {p: layer.slots[p].variable for p in slots if layer and p in layer.slots}
     unfilled = [p for p in slots if p not in variables]
     if unfilled:
         raise ValueError(
-            f"{name} also needs {', '.join(repr(p) for p in unfilled)}: name the "
-            f"variable(s) in CustomPlot(inputs={{{', '.join(repr(p) + ': ...' for p in unfilled)}}})."
+            f"{name} also needs {', '.join(repr(p) for p in unfilled)}: give the "
+            f"layer a slot for each (Layer(slots={{{', '.join(repr(p) + ': Slot(...)' for p in unfilled)}}}))."
         )
     is_source = hasattr(data, "describe") and hasattr(data, "get_table")
     if isinstance(data, Mapping):
@@ -937,6 +942,7 @@ _NOT_FOR_CUSTOM = {
 }
 
 
+@takes_compiled
 def custom_capabilities(
     spec: PlotSpec,
     call: CustomCall,
@@ -965,7 +971,7 @@ def custom_capabilities(
         if not any(s.function == signature.function for s in listed):
             listed.append(signature)
         caps = capabilities(
-            _input_spec(spec, variable, variable, kind), table, plot_types=listed
+            _input_spec(spec, variable, kind), table, plot_types=listed
         )
         # The selected entry's availability is the whole figure's: `prepare`
         # knows about unfilled slots and value-mode refusals the grid rule
@@ -981,7 +987,7 @@ def custom_capabilities(
         # A figure-level function draws a whole figure from its node's wiring;
         # it is not a plot type, so the grid is the function alone (as before
         # the plot-types plan, decision 4).
-        caps = capabilities(_input_spec(spec, variable, variable, kind), table)
+        caps = capabilities(_input_spec(spec, variable, kind), table)
         caps["kinds"] = [
             {
                 "kind": str(PlotKind.CUSTOM),
@@ -1041,6 +1047,7 @@ def custom_capabilities(
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def resolve_custom(
     spec: PlotSpec,
     call: CustomCall,
@@ -1068,6 +1075,7 @@ def resolve_custom(
     return [_attach(figure, prepared) for figure in figures]
 
 
+@takes_compiled
 def resolve_custom_one(
     spec: PlotSpec,
     call: CustomCall,
@@ -1653,6 +1661,7 @@ def write_plotly(figure, target, *, width_in: float, height_in: float, dpi: floa
         raise
 
 
+@takes_compiled
 def plot_type_data(spec: PlotSpec, call: CustomCall) -> dict[str, pd.DataFrame]:
     """What a plot type's figure was drawn from: ``{slot: table}``, every
     figure's and panel's rows of that slot, exactly as the calls receive them

@@ -26,6 +26,7 @@ import pandas as pd
 import pytest
 from scidb import BaseVariable, configure_database
 from scidb.store.database import _local
+from scistackplot import compile_spec
 from scistackplot import PlotKind, PlotSpec, Role, resolve
 from scistackplot.reduce.reducer import DEFAULT_REDUCER, PandasReducer, Reducer, reducer_for
 from scistackplot.model.spec import Aggregation, ErrorBand, Statistic
@@ -123,13 +124,13 @@ class TestContract:
         that), so the "no reducer" case has to be asked for explicitly —
         `fast=False` is the in-tree way a table ends up with none.
         """
-        table = ScidbSource(parity_db, fast=False).get_table(["Scalar"])
+        table = _table(ScidbSource(parity_db, fast=False), "Scalar")
         assert table.reducer is None
         assert reducer_for(table) is DEFAULT_REDUCER
 
     def test_a_table_carries_the_reducer_its_source_set(self, source):
         """The seam every later stage uses: the source decides."""
-        table = source.get_table(["Scalar"])
+        table = _table(source, "Scalar")
         sentinel = PandasReducer()
         table.reducer = sentinel
         assert reducer_for(table) is sentinel
@@ -144,7 +145,7 @@ class TestContract:
 #: are observation kinds; band/bar summarise.
 KIND_CASES = [
     ("line-1d", PlotKind.LINE, "Series", {"subject": Role.GROUP, "trial": Role.GROUP}, None),
-    ("scatter-scalar", PlotKind.SCATTER, "Scalar", {"subject": Role.GROUP, "trial": Role.GROUP}, None),
+    ("point-scalar", PlotKind.POINT, "Scalar", {"subject": Role.GROUP, "trial": Role.GROUP}, None),
     ("band-1d-sd", PlotKind.BAND, "Series", {"subject": Role.GROUP, "trial": Role.COLLAPSE},
      Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD)),
     ("band-1d-sem", PlotKind.BAND, "Series", {"subject": Role.GROUP, "trial": Role.COLLAPSE},
@@ -178,14 +179,22 @@ def _spec(kind, measure, roles, aggregate) -> PlotSpec:
     """A grouped `subject` is the COLOUR (what `subject=COLOR` used to say)
     unless the roles are :class:`Uncoloured`; a grouped `trial` is the
     innermost layer — one line / point per trial."""
-    kwargs = dict(measures=[measure], roles=dict(roles), kind=kind)
+    kwargs = dict(roles=dict(roles))
     if roles.get("subject") is Role.GROUP:
         kwargs["groups"] = [n for n in ("trial", "subject") if roles.get(n) is Role.GROUP]
         if not isinstance(roles, Uncoloured):
             kwargs["color"] = "subject"
     if aggregate is not None:
         kwargs["aggregate"] = aggregate
-    return PlotSpec(**kwargs)
+    # What the pipeline reads: the compiled spec (`model.compiled`).
+    return compile_spec(PlotSpec.of(measure, kind, **kwargs))
+
+
+def _table(source, measure: str):
+    """The stacked table a one-variable plot of *measure* draws (what
+    `resolve` and the reducers are handed in the pipeline): the variable's
+    rows in ``y``, one ``Layer``. Its reducer is the source's."""
+    return source.layer_table(PlotSpec.of(measure))
 
 
 class _Spy:
@@ -228,7 +237,7 @@ class _Spy:
 @pytest.mark.parametrize("label,kind,measure,roles,aggregate", KIND_CASES, ids=[c[0] for c in KIND_CASES])
 class TestEveryKindRoutesThroughTheReducer:
     def test_resolves_and_calls_y_extents(self, source, label, kind, measure, roles, aggregate):
-        table = source.get_table([measure])
+        table = _table(source, measure)
         spy = _Spy()
         table.reducer = spy
         figures = resolve(_spec(kind, measure, roles, aggregate), table)
@@ -258,7 +267,7 @@ class TestEveryKindRoutesThroughTheReducer:
             pytest.skip("only 1-D measures have per-sample work")
         from scistackplot.reduce.cell import cell_collapses as collapses
 
-        table = source.get_table([measure])
+        table = _table(source, measure)
         spec = _spec(kind, measure, roles, aggregate)
         spy = _Spy()
         table.reducer = spy
@@ -290,7 +299,7 @@ class TestEveryKindRoutesThroughTheReducer:
     def test_2d_kinds_average_through_the_reducer(self, source, label, kind, measure, roles, aggregate):
         if measure != "Matrix":
             pytest.skip("only 2-D measures average matrices")
-        table = source.get_table([measure])
+        table = _table(source, measure)
         spy = _Spy()
         table.reducer = spy
         resolve(_spec(kind, measure, roles, aggregate), table)
@@ -301,7 +310,7 @@ class TestDownsampleRoutesThroughTheReducer:
     def test_transport_budget_strides_inside_the_explode(self, source):
         """A LINE's stride is applied by `explode_series` itself (so only the
         kept rows' labels are ever gathered); the figure reports the total."""
-        table = source.get_table(["Series"])
+        table = _table(source, "Series")
         spy = _Spy()
         table.reducer = spy
         spec = _spec(PlotKind.LINE, "Series", {"subject": Role.GROUP, "trial": Role.GROUP}, None)
@@ -315,7 +324,7 @@ class TestDownsampleRoutesThroughTheReducer:
         the transport stride runs over THAT — after the mean, never before.
         Two collapsed keys, so trial is averaged (a pre-collapse); trial alone
         would be the sample, drawn unaveraged (2026-09-19)."""
-        table = source.get_table(["Series"])
+        table = _table(source, "Series")
         spy = _Spy()
         table.reducer = spy
         spec = _spec(PlotKind.LINE, "Series", {"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, None)
@@ -323,7 +332,7 @@ class TestDownsampleRoutesThroughTheReducer:
         assert spy.calls.index("collapse_series") < spy.calls.index("downsample")
 
     def test_full_resolution_never_downsamples(self, source):
-        table = source.get_table(["Series"])
+        table = _table(source, "Series")
         spy = _Spy()
         table.reducer = spy
         spec = _spec(PlotKind.LINE, "Series", {"subject": Role.GROUP, "trial": Role.GROUP}, None)
@@ -348,7 +357,7 @@ class TestReferenceEqualsTheOriginals:
         from scistackplot.model.roles import complete_roles
         from scistackplot.reduce.ylimits import limits_by_scope
 
-        table = source.get_table(["Series"])
+        table = _table(source, "Series")
         spec = _spec(PlotKind.LINE, "Series", {"subject": Role.FACET, "trial": Role.GROUP}, None)
         roles = complete_roles(spec, table)
         expected = limits_by_scope(table, spec, ["subject"], roles)
@@ -359,7 +368,7 @@ class TestReferenceEqualsTheOriginals:
         from scistackplot.model.roles import complete_roles
         from scistackplot.reduce.ylimits import limits_by_scope
 
-        table = source.get_table(["Series"])
+        table = _table(source, "Series")
         stat = Statistic.MEDIAN if error is ErrorBand.IQR else Statistic.MEAN
         spec = _spec(
             PlotKind.BAND, "Series", {"subject": Role.FACET, "trial": Role.COLLAPSE},
@@ -376,8 +385,8 @@ class TestReferenceEqualsTheOriginals:
         from scistackplot.model.roles import complete_roles
         from scistackplot.reduce.ylimits import limits_by_scope
 
-        table = source.get_table(["Scalar"])
-        spec = _spec(PlotKind.SCATTER, "Scalar", {"subject": Role.FACET, "trial": Role.GROUP}, None)
+        table = _table(source, "Scalar")
+        spec = _spec(PlotKind.POINT, "Scalar", {"subject": Role.FACET, "trial": Role.GROUP}, None)
         roles = complete_roles(spec, table)
         expected = limits_by_scope(table, spec, ["subject"], roles)
         assert PandasReducer().y_extents(table.frame, spec, table, ["subject"], roles) == expected
@@ -515,7 +524,7 @@ def _extents(source, kind, measure, roles, aggregate, scope):
     from scistackplot.model.roles import complete_roles
     from scistackplot.reduce.ylimits import eligible_scope
 
-    table = source.get_table([measure])
+    table = _table(source, measure)
     spec = _spec(kind, measure, roles, aggregate)
     completed = complete_roles(spec, table)
     present = eligible_scope(scope, completed, table)
@@ -571,8 +580,8 @@ EXTENT_CASES = [
     ("raw-1d-global", PlotKind.LINE, "Series", {"subject": Role.GROUP, "trial": Role.GROUP}, None, []),
     ("raw-1d-by-subject", PlotKind.LINE, "Series", {"subject": Role.FACET, "trial": Role.GROUP}, None, ["subject"]),
     # ---- raw, scalar -----------------------------------------------------
-    ("raw-scalar-global", PlotKind.SCATTER, "Scalar", {"subject": Role.GROUP, "trial": Role.GROUP}, None, []),
-    ("raw-scalar-by-subject", PlotKind.SCATTER, "Scalar", {"subject": Role.FACET, "trial": Role.GROUP}, None, ["subject"]),
+    ("raw-scalar-global", PlotKind.POINT, "Scalar", {"subject": Role.GROUP, "trial": Role.GROUP}, None, []),
+    ("raw-scalar-by-subject", PlotKind.POINT, "Scalar", {"subject": Role.FACET, "trial": Role.GROUP}, None, ["subject"]),
     # ---- raw, 2-D --------------------------------------------------------
     ("raw-2d-global", PlotKind.HEATMAP, "Matrix", {"subject": Role.ITERATE, "trial": Role.COLLAPSE}, None, []),
     ("raw-2d-by-subject", PlotKind.HEATMAP, "Matrix", {"subject": Role.ITERATE, "trial": Role.COLLAPSE}, None, ["subject"]),
@@ -684,8 +693,8 @@ class TestNumpyExtentsThroughResolve:
         self, pandas_source, numpy_source, label, kind, measure, roles, aggregate
     ):
         spec = _spec(kind, measure, roles, aggregate)
-        a = resolve(spec, pandas_source.get_table([measure]))
-        b = resolve(spec, numpy_source.get_table([measure]))
+        a = resolve(spec, _table(pandas_source, measure))
+        b = resolve(spec, _table(numpy_source, measure))
         assert len(a) == len(b), label
         for fa, fb in zip(a, b, strict=True):
             for pa, pb in zip(fa.panels, fb.panels, strict=True):
@@ -796,8 +805,8 @@ class TestNumpyCollapseEqualsPandas:
         from scistackplot.model.roles import complete_roles
 
         spec = _spec(PlotKind.LINE, "Series", roles, None)
-        p = pandas_source.get_table(["Series"])
-        n = numpy_source.get_table(["Series"])
+        p = _table(pandas_source, "Series")
+        n = _table(numpy_source, "Series")
         roles = complete_roles(spec, p)
         a, ia = reducer_for(p).collapse_series(p.frame, spec, roles, "index", p)
         b, ib = reducer_for(n).collapse_series(n.frame, spec, roles, "index", n)
@@ -807,8 +816,8 @@ class TestNumpyCollapseEqualsPandas:
         key = [c for c in ("subject", "trial", "index") if c in a.columns]
         assert list(a.columns) == list(b.columns)
         pd.testing.assert_frame_equal(
-            a.sort_values(key).reset_index(drop=True)[[*key, "Series"]],
-            b.sort_values(key).reset_index(drop=True)[[*key, "Series"]],
+            a.sort_values(key).reset_index(drop=True)[[*key, "y"]],
+            b.sort_values(key).reset_index(drop=True)[[*key, "y"]],
             check_dtype=False,
         )
 
@@ -820,12 +829,12 @@ class TestNumpyCollapseEqualsPandas:
         from scistackplot.model.roles import complete_roles
 
         spec = _spec(PlotKind.LINE, "Series", {"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, None)
-        n = numpy_source.get_table(["Series"])
+        n = _table(numpy_source, "Series")
         roles = complete_roles(spec, n)
         b, _ = reducer_for(n).collapse_series(n.frame, spec, roles, "index", n)
-        s1 = b[b["subject"] == "s1"].set_index("index")["Series"]
+        s1 = b[b["subject"] == "s1"].set_index("index")["y"]
         assert s1.index.max() == 14
-        cells = {row.trial: np.asarray(row.Series) for row in n.frame[n.frame["subject"] == "s1"].itertuples()}
+        cells = {row.trial: np.asarray(row.y) for row in n.frame[n.frame["subject"] == "s1"].itertuples()}
         assert s1.loc[13] == pytest.approx(cells["3"][13])
         assert s1.loc[10] == pytest.approx(np.mean([cells["1"][10], cells["3"][10]]))
 
@@ -864,8 +873,8 @@ class TestNumpySummarizeEqualsPandas:
         from scistackplot.model.roles import complete_roles
 
         spec = _spec(kind, "Series", roles, aggregate)
-        p = pandas_source.get_table(["Series"])
-        n = numpy_source.get_table(["Series"])
+        p = _table(pandas_source, "Series")
+        n = _table(numpy_source, "Series")
         completed = complete_roles(spec, p)
         a = reducer_for(p).summarize_series(p.frame, spec, completed, "index", p)
         b = reducer_for(n).summarize_series(n.frame, spec, completed, "index", n)
@@ -878,7 +887,7 @@ class TestNumpySummarizeEqualsPandas:
         from scistackplot.model.roles import complete_roles
 
         spec = _spec(kind, "Series", roles, aggregate)
-        n = numpy_source.get_table(["Series"])
+        n = _table(numpy_source, "Series")
         with caplog.at_level(logging.INFO, logger="scistackplot"):
             reducer_for(n).summarize_series(n.frame, spec, complete_roles(spec, n), "index", n)
         text = "\n".join(r.getMessage() for r in caplog.records)
@@ -894,7 +903,7 @@ class TestNumpySummarizeEdges:
 
         spec = _spec(PlotKind.BAND, "Series", {"subject": Role.GROUP, "trial": Role.COLLAPSE},
                      Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD))
-        n = numpy_source.get_table(["Series"])
+        n = _table(numpy_source, "Series")
         out = reducer_for(n).summarize_series(n.frame, spec, complete_roles(spec, n), "index", n)
         s3 = out[out[COLOR] == "s3"]
         assert len(s3) == 8
@@ -908,12 +917,12 @@ class TestNumpySummarizeEdges:
 
         spec = _spec(PlotKind.BAND, "Series", {"subject": Role.GROUP, "trial": Role.COLLAPSE},
                      Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD))
-        n = numpy_source.get_table(["Series"])
+        n = _table(numpy_source, "Series")
         out = reducer_for(n).summarize_series(n.frame, spec, complete_roles(spec, n), "index", n)
         s2 = out[out[COLOR] == "s2"].set_index(X)[Y]
         frame = n.frame
-        t1 = np.asarray(frame[(frame["subject"] == "s2") & (frame["trial"] == "1")]["Series"].iloc[0])
-        t2 = np.asarray(frame[(frame["subject"] == "s2") & (frame["trial"] == "2")]["Series"].iloc[0])
+        t1 = np.asarray(frame[(frame["subject"] == "s2") & (frame["trial"] == "1")]["y"].iloc[0])
+        t2 = np.asarray(frame[(frame["subject"] == "s2") & (frame["trial"] == "2")]["y"].iloc[0])
         assert s2.loc[0] == pytest.approx((t1[0] + t2[0]) / 2)
         assert len(s2) == 10
 
@@ -999,7 +1008,7 @@ class TestReductionNeedsNoDatabase:
     def test_resolves_with_the_connection_closed(
         self, numpy_source, parity_db, label, kind, measure, roles, aggregate
     ):
-        table = numpy_source.get_table([measure])
+        table = _table(numpy_source, measure)
         parity_db._duck.close()
         try:
             figures = resolve(_spec(kind, measure, roles, aggregate), table, max_points=25)

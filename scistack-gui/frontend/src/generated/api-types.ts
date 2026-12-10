@@ -10,6 +10,13 @@ export type Bars = DifferenceBar[]
 export type Caption = string | null
 export type PanelNotes = PanelNote[]
 /**
+ * How a facet-layout rule tests a panel's label.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "MatchOp".
+ */
+export type MatchOp = 'starts_with' | 'ends_with' | 'contains' | 'not_contains' | 'equals' | 'regex'
+/**
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "ErrorBand".
  */
@@ -38,13 +45,6 @@ export type CategoricalStat = 'count' | 'proportion' | 'value'
  * via the `definition` "CompareMode".
  */
 export type CompareMode = 'difference' | 'percent'
-/**
- * How a facet-layout rule tests a panel's label.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "MatchOp".
- */
-export type MatchOp = 'starts_with' | 'ends_with' | 'contains' | 'not_contains' | 'equals' | 'regex'
 /**
  * How a histogram's bins are chosen (``scistackplot.reduce.bins`` owns the rule).
  *
@@ -75,6 +75,8 @@ export type HistStat = 'count' | 'percent' | 'density'
  */
 export type PlotKind =
   | 'scatter'
+  | 'connected'
+  | 'point'
   | 'strip'
   | 'spaghetti'
   | 'line'
@@ -87,6 +89,7 @@ export type PlotKind =
   | 'histogram'
   | 'kde'
   | 'regression'
+  | 'axis_line'
   | 'custom'
 /**
  * Which points one regression line is fitted through.
@@ -137,13 +140,8 @@ export type PanelNotes1 = PanelNote[]
 export type Bars2 = DifferenceBar[]
 export type Caption2 = string | null
 export type PanelNotes2 = PanelNote[]
-export type FollowLatest = boolean
-export type Name = string | null
-export type Panel = string | null
-export type Selection = object
-export type Variable = string | null
 export type Column = string | null
-export type Variable1 = string
+export type Variable = string
 export type Variant = object | null
 
 /**
@@ -250,6 +248,7 @@ export interface ApiParams {
   plot_grouping_columns: GroupingColumnsRequest
   plot_grouping_default_variant: GroupingDefaultVariantRequest
   plot_grouping_graph: GroupingGraphRequest
+  plot_layer_label: LayerLabelRequest
   plot_location_tree: LocationTreeRequest
   plot_new_file: NewFileRequest
   plot_preset_apply: PresetApplyRequest
@@ -269,8 +268,8 @@ export interface ApiParams {
   plot_saved_open: SavedOpenRequest
   plot_saved_rename: SavedRenameRequest
   plot_saved_save: SavedSaveRequest
+  plot_slot_candidates: SlotCandidatesRequest
   plot_variant_graph: VariantGraphRequest
-  plot_variant_sets_save: VariantSetsRequest
   promote_step_value: StepValuePromote
   put_edge: EdgeCreate
   put_layout: PositionUpdate
@@ -349,7 +348,6 @@ export interface ApiParams {
   variable_variants: VariableRef
   verify_reproduction: VerifyRequest
   watch_matlab_terminal_run: MatlabTerminalRunRequest
-  where_check_nodes: WhereCheckNodesRequest
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1054,21 +1052,15 @@ export interface PanelNote {
  * via the `definition` "PlotSpecWire".
  */
 export interface PlotSpec {
-  aggregate?: Aggregation
   aliases?: {
     [k: string]: Alias
   }
-  bar?: BarOptions | null
-  categorical?: CategoricalOptions | null
-  cell_statistic?: Statistic
   color?: string | null
   colors?: {
     [k: string]: {
       [k: string]: string
     }
   }
-  comparison?: Comparison | null
-  custom?: CustomPlot | null
   derived?: Derived1
   difference_bars?: DifferenceBar[]
   facet?: FacetOptions
@@ -1076,45 +1068,22 @@ export interface PlotSpec {
   figure_level?: string | null
   filters?: Filter[]
   groups?: string[]
-  histogram?: HistogramOptions | null
   hooks?: boolean
-  index_column?: string | null
-  join_sample?: boolean | null
-  kde?: KdeOptions | null
-  kind?: PlotKind
+  layers?: Layer[]
   level_groups?: LevelGroup[]
   location_filter?: LocationFilter
-  measures: string[]
+  name?: string | null
   panel_overrides?: PanelOverride[]
-  references?: ReferenceLine[]
-  regression?: RegressionOptions | null
   roles?: {
     [k: string]: Role
   }
-  sample_color?: string | null
-  sample_in_legend?: boolean
   shade?: 'gradient' | 'mono'
   show_missing_levels?: boolean
-  show_sample?: string[]
   stat_marks?: StatMarks
   style?: StyleOptions | null
   summary?: boolean
   time_zone?: string
-  variant_sets?: VariantSet[]
-  where_check?: WhereCheck | null
-  x_measure?: string | null
   y_axis?: YAxis
-}
-/**
- * ``scistackplot.Aggregation``: centre and spread over the sample.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "AggregationWire".
- */
-export interface Aggregation {
-  error?: ErrorBand
-  pooled?: boolean
-  statistic?: Statistic
 }
 /**
  * ``scistackplot.Alias``: what a thing and its levels read as.
@@ -1127,54 +1096,6 @@ export interface Alias {
     [k: string]: string
   }
   name?: string | null
-}
-/**
- * ``scistackplot.BarOptions``.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "BarOptionsWire".
- */
-export interface BarOptions {
-  stack?: boolean
-}
-/**
- * ``scistackplot.CategoricalOptions``: how a text measure is drawn.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "CategoricalOptionsWire".
- */
-export interface CategoricalOptions {
-  level?: string | null
-  stat?: CategoricalStat
-}
-/**
- * ``scistackplot.Comparison``: compare to a reference level.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "ComparisonWire".
- */
-export interface Comparison {
-  active?: boolean
-  layer: string
-  level: string
-  mode?: CompareMode
-}
-/**
- * ``scistackplot.CustomPlot``: the ``plot_`` function drawing a custom figure.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "CustomPlotWire".
- */
-export interface CustomPlot {
-  as_table?: boolean | string[]
-  function?: string
-  inputs?: {
-    [k: string]: string
-  }
-  node?: string
-  options?: {
-    [k: string]: boolean | number | string | null
-  }
 }
 /**
  * ``scistackplot.Derived.to_dict()``: facts a layer above computed for
@@ -1240,6 +1161,98 @@ export interface Filter {
   minimum?: number | null
 }
 /**
+ * ``scistackplot.Layer``: a plot type drawing its slots, with its own
+ * colour, weights, statistics and the kind's options.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "LayerWire".
+ */
+export interface Layer {
+  aggregate?: Aggregation
+  alpha?: number
+  axis?: 'x' | 'y'
+  bar?: BarOptions | null
+  categorical?: CategoricalOptions | null
+  cell_statistic?: Statistic
+  colour?: string | null
+  comparison?: Comparison | null
+  custom?: CustomPlot | null
+  histogram?: HistogramOptions | null
+  index_column?: string | null
+  join_sample?: boolean | null
+  kde?: KdeOptions | null
+  kind: PlotKind
+  line_weight?: number
+  marker_size?: number
+  name: string
+  panel?: string | null
+  regression?: RegressionOptions | null
+  sample_color?: string | null
+  sample_in_legend?: boolean
+  sample_weight?: number
+  show_sample?: string[]
+  slots?: {
+    [k: string]: Slot
+  }
+}
+/**
+ * ``scistackplot.Aggregation``: centre and spread over the sample.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "AggregationWire".
+ */
+export interface Aggregation {
+  error?: ErrorBand
+  pooled?: boolean
+  statistic?: Statistic
+}
+/**
+ * ``scistackplot.BarOptions``.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "BarOptionsWire".
+ */
+export interface BarOptions {
+  stack?: boolean
+}
+/**
+ * ``scistackplot.CategoricalOptions``: how a text measure is drawn.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "CategoricalOptionsWire".
+ */
+export interface CategoricalOptions {
+  level?: string | null
+  stat?: CategoricalStat
+}
+/**
+ * ``scistackplot.Comparison``: compare to a reference level.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "ComparisonWire".
+ */
+export interface Comparison {
+  active?: boolean
+  layer: string
+  level: string
+  mode?: CompareMode
+}
+/**
+ * ``scistackplot.CustomPlot``: the ``plot_`` function a custom layer
+ * draws with. Its data parameters are the layer's slots.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "CustomPlotWire".
+ */
+export interface CustomPlot {
+  as_table?: boolean | string[]
+  function?: string
+  node?: string
+  options?: {
+    [k: string]: boolean | number | string | null
+  }
+}
+/**
  * ``scistackplot.HistogramOptions``. ``bin_width``: a number, or duration
  * text on a datetime axis; the range ends: a number or ISO date text.
  *
@@ -1267,6 +1280,36 @@ export interface KdeOptions {
   bandwidth_adjust?: number | null
   cut?: number | null
   fill?: boolean
+}
+/**
+ * ``scistackplot.RegressionOptions``.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "RegressionOptionsWire".
+ */
+export interface RegressionOptions {
+  ci_band?: boolean
+  fit_by?: FitBy
+  fit_line?: boolean
+  show_stats?: boolean
+  stats_corner?: StatsCorner
+}
+/**
+ * ``scistackplot.Slot``: one input of a layer, a variable and exactly
+ * one variant of it (one level per variant axis).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "SlotWire".
+ */
+export interface Slot {
+  follow_latest?: boolean
+  frozen?: {
+    [k: string]: string
+  }
+  variable: string
+  variant?: {
+    [k: string]: string
+  }
 }
 /**
  * ``scistackplot.LevelGroup``: a combine.
@@ -1312,29 +1355,6 @@ export interface PanelOverride {
   y_minimum?: number | null
 }
 /**
- * ``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "ReferenceLineWire".
- */
-export interface ReferenceLine {
-  axis?: 'x' | 'y'
-  variable: string
-}
-/**
- * ``scistackplot.RegressionOptions``.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "RegressionOptionsWire".
- */
-export interface RegressionOptions {
-  ci_band?: boolean
-  fit_by?: FitBy
-  fit_line?: boolean
-  show_stats?: boolean
-  stats_corner?: StatsCorner
-}
-/**
  * ``scistackplot.StatMarks``: which statistical results the figure draws.
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1355,17 +1375,12 @@ export interface StatMarks {
  * via the `definition` "StyleOptionsWire".
  */
 export interface StyleOptions {
-  alpha?: number
   height?: number
   hide_legend_ticks?: boolean
-  line_weight?: number
   log_x?: boolean
   log_y?: boolean
-  mark_color?: string | null
-  marker_size?: number
   not_plotted_note?: boolean
   palette?: string | null
-  sample_weight?: number
   text?: TextSizes
   tick_every?: number | null
   tick_rotation?: number | null
@@ -1404,49 +1419,6 @@ export interface TextSizes {
   y_ticks?: number | null
 }
 /**
- * ``scistackplot.VariantSet``: one row of the Variants section.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "VariantSetWire".
- */
-export interface VariantSet {
-  follow_latest?: boolean
-  frozen?: {
-    [k: string]: string[]
-  }
-  name?: string | null
-  panel?: string | null
-  selection?: {
-    [k: string]: unknown
-  }
-  variable?: string | null
-}
-/**
- * ``scistackplot.WhereCheck``: the filters a figure is checking, and the
- * function node they belong to.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "WhereCheckWire".
- */
-export interface WhereCheck {
-  filters?: WhereCheckFilter[]
-  function_name?: string | null
-  node_id?: string | null
-}
-/**
- * ``scistackplot.WhereCheckFilter``: one filter of a where= check.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "WhereCheckFilterWire".
- */
-export interface WhereCheckFilter {
-  column?: string | null
-  enabled?: boolean
-  op?: string
-  value?: string
-  variable: string
-}
-/**
  * ``scistackplot.YAxis``. A limit is a number, or ISO date text on a
  * datetime axis.
  *
@@ -1465,6 +1437,9 @@ export interface YAxis {
 export interface SpecRequest {
   csv_path?: string | null
   derived?: Derived2 | null
+  figure_at?: {
+    [k: string]: string
+  } | null
   figure_index?: number | null
   max_points?: number | null
   preview?: object | null
@@ -1489,7 +1464,6 @@ export interface DescribeRequest {
   empty?: boolean | null
   refresh?: boolean | null
   variable?: string | null
-  where_check?: object | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1545,6 +1519,20 @@ export interface GroupingGraphRequest {
   csv_path?: string | null
   purpose?: string | null
   variable: string
+}
+/**
+ * The words telling a new layer's variant apart from the plot's other
+ * layers of the same variable (plot_service.layer_label).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "LayerLabelRequest".
+ */
+export interface LayerLabelRequest {
+  spec?: PlotSpec | null
+  variable: string
+  variant?: {
+    [k: string]: string
+  }
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1696,7 +1684,7 @@ export interface SavedHistoryRequest {
  * via the `definition` "SavedListRequest".
  */
 export interface SavedListRequest {
-  variable: string
+  variable?: string | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1727,8 +1715,18 @@ export interface SavedSaveRequest {
   pipeline_id?: string | null
   spec: PlotSpec
   stats?: object | null
-  variable: string
   view?: object | null
+}
+/**
+ * Which variables one slot of one layer may take (plot_service.slot_candidates).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "SlotCandidatesRequest".
+ */
+export interface SlotCandidatesRequest {
+  layer?: string | null
+  slot?: string
+  spec?: PlotSpec | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1738,28 +1736,6 @@ export interface VariantGraphRequest {
   csv_path?: string | null
   functions?: string[] | null
   variable: string
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "VariantSetsRequest".
- */
-export interface VariantSetsRequest {
-  variable: string
-  variant_sets?: VariantSet1[] | null
-}
-/**
- * ``scistackplot.VariantSet``: one row of the Variants section.
- */
-export interface VariantSet1 {
-  follow_latest?: FollowLatest
-  frozen?: Frozen
-  name?: Name
-  panel?: Panel
-  selection?: Selection
-  variable?: Variable
-}
-export interface Frozen {
-  [k: string]: string[]
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -2270,7 +2246,7 @@ export interface FormulaRequest {
  */
 export interface FactorVariable1 {
   column?: Column
-  variable: Variable1
+  variable: Variable
   variant?: Variant
 }
 /**
@@ -2457,11 +2433,4 @@ export interface MatlabTerminalRunRequest {
   label?: string | null
   node_id?: string | null
   run_id: string
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "WhereCheckNodesRequest".
- */
-export interface WhereCheckNodesRequest {
-  variable: string
 }

@@ -7,7 +7,7 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
-import { automaticColourLabel, figureLevelOptions, figureSummary, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, isAxisLine, layerColourNote, layerNames, layersOf, plottedVariables, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
@@ -19,17 +19,18 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
   const inside = insideKeys(keyNames, level)
   const vector = (capabilities?.raw_shape ?? capabilities?.shape) === '1d'
   const layers = layerNames(spec)
-  const rows = spec.variant_sets ?? []
+  const rows = layersOf(spec).filter(l => !isAxisLine(l))
   const marks = capabilities?.marks ?? []
   // What paints the marks, as the backend reports it (the Colours section's source).
   const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
   const colourNote = layerColourNote(spec.color, layers.length)
   const panels = capabilities?.panels
-  const references = spec.references ?? []
+  // Axis lines are layers of kind `axis_line` (layers.ts).
+  const references = axisLines(spec)
   const refReports = capabilities?.references ?? []
-  const plotted = new Set([...spec.measures, ...rows.map(r => r.variable).filter(Boolean)])
+  const plotted = new Set(plottedVariables(spec))
   const offered = (describe?.catalog?.measures ?? [])
-    .filter(m => m.shape === 'scalar' && !plotted.has(m.name) && !references.some(r => r.variable === m.name))
+    .filter(m => m.shape === 'scalar' && !plotted.has(m.name))
     .map(m => m.name)
 
   return (
@@ -117,7 +118,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
       {level !== null && rows.length > 1 && (
         <Section title="Panels" hint="Each layer draws in its own panel unless it shares another's. A share that cannot work (different units) is refused, with the reason.">
           {rows.map((row, index) => {
-            const name = layers[index]
+            const name = row.name
             const reason = panels?.conflicts?.[name]
             return (
               <div key={`${name}-${index}`}>
@@ -125,7 +126,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
                   <span style={styles.factorName}>{name}</span>
                   <select
                     value={row.panel ?? ''}
-                    onChange={e => dispatchSpec({ type: 'setLayerPanel', index, anchor: e.target.value || null })}
+                    onChange={e => dispatchSpec({ type: 'setLayerPanel', layer: name, anchor: e.target.value || null })}
                     style={styles.select}
                   >
                     <option value="">Own panel</option>
@@ -149,21 +150,22 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
         title="Axis lines"
         hint="A one-number variable drawn as lines across the axis: a trial's peak time on its own trace, in its colour. Several values in one trace draw a mean and its spread."
       >
-        {references.map((ref, index) => {
-          const problem = refReports.find(r => r.variable === ref.variable)?.problem
+        {references.map(ref => {
+          const variable = ref.slots?.value?.variable ?? ref.name
+          const problem = refReports.find(r => r.variable === variable)?.problem
           return (
-            <div key={ref.variable}>
+            <div key={ref.name}>
               <label style={styles.factorRow}>
-                <span style={styles.factorName}>{ref.variable}</span>
+                <span style={styles.factorName}>{variable}</span>
                 <select
                   value={ref.axis ?? 'x'}
-                  onChange={e => dispatchSpec({ type: 'setReferenceAxis', index, axis: e.target.value as 'x' | 'y' })}
+                  onChange={e => dispatchSpec({ type: 'setAxisLineAxis', layer: ref.name, axis: e.target.value as 'x' | 'y' })}
                   style={styles.select}
                 >
                   <option value="x">Vertical (x = value)</option>
                   <option value="y">Horizontal (y = value)</option>
                 </select>
-                <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'removeReference', index })}>
+                <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'removeLayer', name: ref.name })}>
                   ✕
                 </button>
               </label>
@@ -175,7 +177,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
           <select
             data-testid="add-axis-line"
             value=""
-            onChange={e => e.target.value && dispatchSpec({ type: 'addReference', variable: e.target.value })}
+            onChange={e => e.target.value && dispatchSpec({ type: 'addAxisLine', variable: e.target.value })}
             style={styles.select}
           >
             <option value="">+ Add axis line…</option>

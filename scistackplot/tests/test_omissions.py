@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     HistogramOptions,
     LongTable,
@@ -71,7 +72,7 @@ VALUES = {
 def bar(**kwargs) -> PlotSpec:
     base = dict(measures=["Speed"], roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"], kind=PlotKind.BAR)
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def means(**kwargs) -> PlotSpec:
@@ -79,7 +80,7 @@ def means(**kwargs) -> PlotSpec:
     the sample (subjects) is summarised — where "partly averaged" lives."""
     base = dict(measures=["Speed"], roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, kind=PlotKind.BAR)
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def reasons(report: OmissionReport) -> dict:
@@ -109,7 +110,7 @@ def test_a_bar_of_trials_leaves_its_empty_trials_out_as_no_value():
 
 
 def test_no_value_per_row_when_nothing_is_collapsed():
-    spec = PlotSpec(measures=["Speed"], roles={"subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject"], kind=PlotKind.SCATTER)
+    spec = PlotSpec.of("Speed", PlotKind.POINT, roles={"subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject"])
     report = resolve(spec, _table(VALUES))[0].omissions
     assert reasons(report) == {NO_VALUE: 3}
     assert {tuple(sorted(i.keys.items())) for i in report.items} == {
@@ -132,7 +133,7 @@ def test_no_record_inside_the_figure_and_through_the_filters():
 
 def test_no_record_goes_to_its_own_figure_under_a_fan_out():
     table = _table(VALUES, absent=[("01", "5"), ("03", "9")])
-    spec = PlotSpec(measures=["Speed"], roles={"subject": Role.ITERATE, "trial": Role.GROUP}, groups=["trial"], kind=PlotKind.BAR)
+    spec = PlotSpec.of("Speed", PlotKind.BAR, roles={"subject": Role.ITERATE, "trial": Role.GROUP}, groups=["trial"])
     figures = resolve(spec, table)
     by_subject = {f.figure_key["subject"]: f.omissions for f in figures}
     assert [i.keys["trial"] for i in by_subject["01"].items if i.reason == NO_RECORD] == ["5"]
@@ -142,16 +143,16 @@ def test_no_record_goes_to_its_own_figure_under_a_fan_out():
 
 
 def test_histogram_nan_bar_draws_its_nans_and_a_typed_range_reports_the_rest():
-    hist = PlotSpec(measures=["Speed"], roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, kind=PlotKind.HISTOGRAM)
+    hist = PlotSpec.of("Speed", PlotKind.HISTOGRAM, roles={"subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
     # Both keys collapse: the sample is subject means. 02's is NaN, drawn
     # in the NaN bar (on by default).
     report = resolve(hist, _table(VALUES))[0].omissions
     assert NO_VALUE not in reasons(report)
     clear_plan_cache()
-    off = resolve(replace(hist, histogram=HistogramOptions(show_nan=False)), _table(VALUES))[0].omissions
+    off = resolve(hist.with_settings(histogram=HistogramOptions(show_nan=False)), _table(VALUES))[0].omissions
     assert reasons(off).get(NO_VALUE) == 1
     clear_plan_cache()
-    pinned = replace(hist, histogram=HistogramOptions(range_max=3.0))
+    pinned = hist.with_settings(histogram=HistogramOptions(range_max=3.0))
     # The bins sit on the values' step (docs/claude/histogram-and-regression.md):
     # two distinct means 1.67 apart would be ONE coarse step, and the last bin's
     # edge would be rounded up past 3 to hold the 4. A third mean (04: 3.0) makes
@@ -170,7 +171,7 @@ def test_nan_elements_of_a_1d_measure():
         {"subject": ["01", "02"], "Signal": [[1.0, np.nan, 3.0], [1.0, 2.0, 3.0]]}
     )
     table = LongTable.from_frame(frame, factors=["subject"], measures=["Signal"], schema_levels=["subject"])
-    spec = PlotSpec(measures=["Signal"], roles={"subject": Role.GROUP}, groups=["subject"], kind=PlotKind.LINE)
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP}, groups=["subject"])
     report = resolve(spec, table)[0].omissions
     assert reasons(report) == {NAN_ELEMENTS: 1}
     assert report.items[0].keys == {"subject": "01"} and report.items[0].detail == "1 of 3 elements NaN"
@@ -206,7 +207,7 @@ def collapsed_bar(**kwargs) -> PlotSpec:
         kind=PlotKind.BAR,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_nan_elements_inside_collapsed_vectors_are_listed():
@@ -254,7 +255,7 @@ def test_clean_vectors_carry_no_side_frame():
         pd.DataFrame({"subject": ["01", "02"], "Signal": [np.array([1.0, 2.0]), np.array([np.nan])]}),
         factors=["subject"], measures=["Signal"], schema_levels=["subject"],
     )
-    spec = PlotSpec(measures=["Signal"], roles={"subject": Role.COLLAPSE}, kind=PlotKind.BAR)
+    spec = PlotSpec.of("Signal", PlotKind.BAR, roles={"subject": Role.COLLAPSE})
     assert apply_cell_collapse(spec, clean).cell_nans is None  # an all-NaN cell is not partial
 
 
@@ -266,7 +267,7 @@ def test_the_not_plotted_csv_lists_collapsed_nans():
 def test_a_text_measure_draws_its_missing_values():
     frame = pd.DataFrame({"subject": ["01", "02", "03"], "Side": ["L", None, "R"]})
     table = LongTable.from_frame(frame, factors=["subject"], measures=["Side"], schema_levels=["subject"])
-    spec = PlotSpec(measures=["Side"], roles={"subject": Role.COLLAPSE}, kind=PlotKind.BAR)
+    spec = PlotSpec.of("Side", PlotKind.BAR, roles={"subject": Role.COLLAPSE})
     assert resolve(spec, table)[0].omissions.items == []
 
 

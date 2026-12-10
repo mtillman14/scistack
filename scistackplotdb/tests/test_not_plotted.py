@@ -22,12 +22,7 @@ def test_a_location_another_variable_holds_is_no_record(seeded):
     table = ScidbSource(seeded).get_table(["StepLength"])
     assert table.absent is not None
     assert [tuple(r) for r in table.absent.itertuples(index=False)] == [("01", "pre", "3")]
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["subject"])
     report = resolve(spec, table)[0].omissions
     items = [i for i in report.items if i.reason == NO_RECORD]
     assert [i.keys for i in items] == [{"subject": "01", "session": "pre", "trial": "3"}]
@@ -57,12 +52,7 @@ def test_nans_inside_saved_vectors_are_listed_where_scidb_nans_lists_them(db):
     Signal.save(np.array([2.0, 2.5, 3.0, 3.5]), subject="02", session="pre", trial="2")
 
     table = ScidbSource(db).get_table(["Signal"])
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["subject"])
     report = resolve(spec, table)[0].omissions
     items = sorted(
         (i for i in report.items if i.reason == NAN_ELEMENTS), key=lambda i: i.keys["subject"]

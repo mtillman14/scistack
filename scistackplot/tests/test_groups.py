@@ -15,6 +15,8 @@ from dataclasses import replace
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
+from scistackplot import layer_table
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, capabilities, resolve
 from scistackplot.export.reduction_code import emit_combine
 from scistackplot.model.spec import LevelGroup
@@ -50,7 +52,7 @@ def _group(**kwargs) -> LevelGroup:
 
 
 def test_levels_bucket_into_a_new_factor(phased_table):
-    spec = PlotSpec(measures=["StepLength"], level_groups=[_group()])
+    spec = PlotSpec.of("StepLength", level_groups=[_group()])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -67,7 +69,7 @@ def test_the_source_stays_in_the_table_marked_replaced(phased_table):
     """The source's rows are still needed — they are averaged within each
     combined level — but it is marked, so the panel lists it only through the
     combine's dropdown."""
-    spec = PlotSpec(measures=["StepLength"], level_groups=[_group()])
+    spec = PlotSpec.of("StepLength", level_groups=[_group()])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -77,10 +79,7 @@ def test_the_source_stays_in_the_table_marked_replaced(phased_table):
 
 def test_unmatched_levels_are_dropped_by_default(phased_table):
     """"Just these two groups, ignore the rest" is the common intent."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        level_groups=[_group(mapping={"pre": "baseline"})],
-    )
+    spec = PlotSpec.of("StepLength", level_groups=[_group(mapping={"pre": "baseline"})])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -89,10 +88,7 @@ def test_unmatched_levels_are_dropped_by_default(phased_table):
 
 
 def test_unmatched_levels_can_go_to_a_bucket(phased_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        level_groups=[_group(mapping={"pre": "baseline"}, unmatched="other")],
-    )
+    spec = PlotSpec.of("StepLength", level_groups=[_group(mapping={"pre": "baseline"}, unmatched="other")])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -104,10 +100,7 @@ def test_unmatched_levels_can_go_to_a_bucket(phased_table):
 
 def test_a_group_never_leaves_rows_unlabelled(phased_table):
     """A NaN group would become its own silent series in every legend."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        level_groups=[_group(mapping={"pre": "baseline"}, unmatched="other")],
-    )
+    spec = PlotSpec.of("StepLength", level_groups=[_group(mapping={"pre": "baseline"}, unmatched="other")])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -116,12 +109,9 @@ def test_a_group_never_leaves_rows_unlabelled(phased_table):
 
 def test_level_order_is_declared_not_observed(phased_table):
     """A filter removing a group's last row must not reorder the legend."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        level_groups=[
+    spec = PlotSpec.of("StepLength", level_groups=[
             _group(mapping={"post1": "post", "post2": "post", "pre": "baseline"})
-        ],
-    )
+        ])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -130,9 +120,7 @@ def test_level_order_is_declared_not_observed(phased_table):
 
 def test_a_group_reading_a_missing_column_is_skipped(phased_table):
     """A spec outlives the table it was written against."""
-    spec = PlotSpec(
-        measures=["StepLength"], level_groups=[_group(source="gone")]
-    )
+    spec = PlotSpec.of("StepLength", level_groups=[_group(source="gone")])
 
     derived = apply_level_groups(spec, phased_table)
 
@@ -142,23 +130,17 @@ def test_a_group_reading_a_missing_column_is_skipped(phased_table):
 
 def test_no_groups_returns_the_same_table(phased_table):
     """A project that buckets nothing pays nothing."""
-    spec = PlotSpec(measures=["StepLength"])
+    spec = PlotSpec.of("StepLength")
 
-    assert apply_level_groups(spec, phased_table) is phased_table
+    stacked = layer_table(phased_table, spec)
+    assert apply_level_groups(spec, stacked) is stacked
 
 
 # --- it is an ordinary factor from here on ---------------------------------
 
 
 def test_the_derived_factor_takes_a_role(phased_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"Phase": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["Phase"],
-        color="Phase",
-        kind=PlotKind.BOX,
-        level_groups=[_group()],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"Phase": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["Phase"], color="Phase", level_groups=[_group()])
 
     figures = resolve(spec, phased_table)
 
@@ -168,12 +150,7 @@ def test_the_derived_factor_takes_a_role(phased_table):
 
 
 def test_the_derived_factor_can_iterate(phased_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"Phase": Role.ITERATE, "subject": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        level_groups=[_group()],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"Phase": Role.ITERATE, "subject": Role.COLLAPSE}, level_groups=[_group()])
 
     figures = resolve(spec, phased_table)
 
@@ -183,9 +160,7 @@ def test_the_derived_factor_can_iterate(phased_table):
 def test_capabilities_offer_the_derived_factor(phased_table):
     """The panel builds its role dropdowns from this; a factor missing here
     cannot be assigned at all."""
-    spec = PlotSpec(
-        measures=["StepLength"], roles={"Phase": Role.GROUP}, level_groups=[_group()]
-    )
+    spec = PlotSpec.of("StepLength", roles={"Phase": Role.GROUP}, level_groups=[_group()])
 
     names = [f["name"] for f in capabilities(spec, phased_table)["factors"]]
 
@@ -203,12 +178,7 @@ def test_generated_code_reproduces_the_bucketing(phased_table):
 
     from scistackplot import generate_plot_function
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"Phase": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        level_groups=[_group()],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"Phase": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, level_groups=[_group()])
     source = generate_plot_function(spec, phased_table)
 
     # The combine is printed from the step the preview applies (one rule).
@@ -273,7 +243,7 @@ def _stim_spec(**kwargs) -> PlotSpec:
         level_groups=[_stim()],
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _bars(spec: PlotSpec, table: LongTable) -> dict[str, float]:
@@ -287,7 +257,7 @@ def _bars(spec: PlotSpec, table: LongTable) -> dict[str, float]:
 def test_combined_depth_sits_just_above_the_source(stim_table):
     from scistackplot.reduce.groups import COMBINED_DEPTH_OFFSET
 
-    derived = apply_level_groups(PlotSpec(measures=["M"], level_groups=[_stim()]), stim_table)
+    derived = apply_level_groups(PlotSpec.of("M", level_groups=[_stim()]), stim_table)
 
     source = derived.factor("condition").depth
     assert derived.factor("Stim").depth == source - COMBINED_DEPTH_OFFSET
@@ -347,19 +317,20 @@ def test_an_inactive_combine_changes_nothing(stim_table):
         level_groups=[_stim(active=False)],
     )
 
-    derived = apply_level_groups(spec, stim_table)
+    stacked = layer_table(stim_table, spec)
+    derived = apply_level_groups(spec, stacked)
 
-    assert derived is stim_table
+    assert derived is stacked
     assert set(_bars(spec, stim_table)) == {"stim1", "stim2", "sham"}
 
 
 def test_switching_back_restores_rows_the_combine_dropped(stim_table):
     dropping = _stim(mapping={"stim1": "STIM", "stim2": "STIM"})  # sham in no bucket
     active = apply_level_groups(
-        PlotSpec(measures=["M"], level_groups=[dropping]), stim_table
+        PlotSpec.of("M", level_groups=[dropping]), stim_table
     )
     inactive = apply_level_groups(
-        PlotSpec(measures=["M"], level_groups=[replace(dropping, active=False)]),
+        PlotSpec.of("M", level_groups=[replace(dropping, active=False)]),
         stim_table,
     )
 
@@ -370,10 +341,7 @@ def test_switching_back_restores_rows_the_combine_dropped(stim_table):
 def test_an_empty_label_means_no_bucket(stim_table):
     """The editor shows an empty label as (drop); it must never become a
     bucket literally named ''."""
-    spec = PlotSpec(
-        measures=["M"],
-        level_groups=[_stim(mapping={"stim1": "STIM", "stim2": "STIM", "sham": ""})],
-    )
+    spec = PlotSpec.of("M", level_groups=[_stim(mapping={"stim1": "STIM", "stim2": "STIM", "sham": ""})])
 
     derived = apply_level_groups(spec, stim_table)
 
@@ -382,10 +350,7 @@ def test_an_empty_label_means_no_bucket(stim_table):
 
 
 def test_only_the_first_active_combine_of_a_source_applies(stim_table):
-    spec = PlotSpec(
-        measures=["M"],
-        level_groups=[_stim(), _stim(name="Other", mapping={"sham": "S"})],
-    )
+    spec = PlotSpec.of("M", level_groups=[_stim(), _stim(name="Other", mapping={"sham": "S"})])
 
     derived = apply_level_groups(spec, stim_table)
 
@@ -430,13 +395,7 @@ def test_the_axis_never_shows_the_replaced_source(scalar_table):
     cohort = LevelGroup(
         "Cohort", "subject", {"01": "A", "02": "A", "03": "B"}
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"Cohort": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["Cohort", "session"],
-        kind=PlotKind.BAR,
-        level_groups=[cohort],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"Cohort": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["Cohort", "session"], level_groups=[cohort])
 
     (figure,) = resolve(spec, scalar_table)
 
@@ -452,7 +411,7 @@ def test_a_subject_does_not_recur_across_its_cohort(scalar_table):
 
     cohort = LevelGroup("Cohort", "subject", {"01": "A", "02": "A", "03": "B"})
     derived = apply_level_groups(
-        PlotSpec(measures=["StepLength"], level_groups=[cohort]), scalar_table
+        PlotSpec.of("StepLength", level_groups=[cohort]), scalar_table
     )
 
     recurs, _reason = line_recurrence(derived, ["subject"], "Cohort")

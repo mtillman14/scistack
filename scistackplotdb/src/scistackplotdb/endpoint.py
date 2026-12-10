@@ -25,10 +25,10 @@ from dataclasses import dataclass, field, replace
 from scistacklog import Log
 from scistackplot import LongTable, PlotSpec, default_function_name
 from scistackplot import generate_plot_function
-from scistackplot.export.codegen import group_param, variant_params
+from scistackplot.export.codegen import SlotInput, group_param, slot_inputs
+from scistackplot.model.compiled import compile_spec
 from scistackplot.model.roles import fanout_keys
 from scistackplot.reduce.resolve import apply_filters
-from scistackplot.reduce.variants import defined_sets
 
 from .load import LATEST_COLUMN
 from .text_fields import base_variable
@@ -103,20 +103,15 @@ def generate_endpoint(
     spec: PlotSpec,
     table: LongTable,
     *,
-    input_variable: str,
     function_name: str | None = None,
     path_template: str | None = None,
-    x_variable: str | None = None,
 ) -> EndpointCode:
     """
-    Generate the ``plot_`` function and its ``for_each`` call.
-
-    ``input_variable`` is the scidb variable type supplying the data;
-    ``x_variable`` is the optional second measure for an x–y scatter.
+    Generate the ``plot_`` function and its ``for_each`` call: ONE function
+    per plot, every slot of every layer an input with its own ``Variant(...)``
+    (``codegen.slot_inputs``, the one owner of the parameters). ``table`` is
+    the preview's stacked table (``layer_table``).
     """
-    # A text measure (`Gait (text)`) is its variable's text fields: the
-    # for_each input is the variable, and the plot function melts the fields.
-    input_variable = base_variable(input_variable)
     name = function_name or default_function_name(spec)
     # NOT spec.iterate_factors: the fan-out includes schema keys promoted
     # because a nested key iterates, and runs in schema order. The preview and
@@ -131,11 +126,9 @@ def generate_endpoint(
     function_source = generate_plot_function(spec, table, function_name=name)
     inputs, table_inputs = endpoint_inputs(
         spec=spec,
-        table=table,
-        input_variable=input_variable,
-        x_variable=x_variable,
         path_template=template,
         output_name=output_name_for(name),
+        resolved=table.layer_selections,
     )
     foreach_source = _foreach_call(
         function_name=name,
@@ -145,9 +138,9 @@ def generate_endpoint(
     )
 
     Log.info(
-        "generated endpoint %s: input=%s iterate=%s",
+        "generated endpoint %s: inputs %s, iterate %s",
         name,
-        input_variable,
+        {param: inp.expression for param, inp in inputs.items() if param in table_inputs},
         iterate_keys or "none",
         layer=LAYER,
     )
@@ -194,37 +187,93 @@ def _pin_literal(value) -> str:
     ``scidb._match_branch_param`` accepts either for membership, so this is
     about the generated text rather than about behaviour: a ``FactorVariable``
     stores its selection as tuples (it must stay hashable for ``get_table``'s
-    memo) while a ``VariantSet`` stores lists, and the same pin spelled two ways
+    memo) while other selections store lists, and the same pin spelled two ways
     in exported code is a diff nobody should have to explain.
     """
     return repr(list(value) if isinstance(value, tuple) else value)
 
 
-def row_expression(input_variable: str, variant_set, table=None) -> str:
-    """One variant ROW as a ``Variant(...)`` load — through the row's
-    EFFECTIVE selection (``scistackplot.reduce.variants.export_selection``), so the
-    exported code loads what the preview drew: current code for a row that
-    names none, the frozen version for a reopened saved plot.
+def slot_expression(entry: SlotInput, resolved: "dict[str, dict[str, dict]] | None" = None) -> str:
+    """One slot input as its ``for_each`` load: the bare variable when the
+    slot names no variant, else ``Variant(...)`` with its pins (a saved
+    plot's frozen versions already applied by ``slot_inputs``).
 
-    Grouping variables keep calling :func:`variant_expression` with their raw
-    selection: an empty grouping pin means "nothing filtered", not "current".
-    """
-    from types import SimpleNamespace
+    *resolved* is what each slot actually drew (``{layer: {slot: {axis:
+    level}}}``: the preview table's ``layer_selections``, or
+    :func:`resolved_from_tables`). A code or run-options axis the slot leaves
+    unpinned, or pins to ``"latest"``, exports **the level the preview drew**:
+    for run options ``run_options="distribute=true"`` (scidb has no "latest"
+    run options, so ``"latest"`` there would match nothing); for code, the
+    version
+    (``code_version="v2"``), never ``"latest"`` (user, 2026-12-09): the
+    preview's latest is one version project-wide and leaves out locations
+    not run at it, while scidb's ``code_version="latest"`` keeps each
+    location's own newest, so after a partial re-run the export would draw
+    old-version locations the preview did not. The cost is that the export
+    stays on that version after later re-runs; re-export to move it. Never
+    the bare variable either, which would load every version
+    (docs/claude/plot-layers-and-slots.md "Exports").
 
-    from scistackplot.reduce.variants import export_selection
+    A code or run axis with no known level falls back to
+    ``code_version="latest"``, logged as a warning.
 
-    # The TABLE's default, exactly what the preview applied: a table with
-    # none (nothing superseded) exports its rows as written.
-    selection = export_selection(
-        variant_set,
-        latest_column=(table.latest_column if table is not None else None) or LATEST_COLUMN,
-        default_pin=table.default_pin if table is not None else None,
-    )
-    return variant_expression(input_variable, SimpleNamespace(selection=selection))
+    A text measure (``Gait (text)``) loads its variable: the plot function
+    melts the fields."""
+    from scistackplot import LATEST
+    from scistackplot.reduce.variants import is_function_axis
+
+    selection = dict(entry.variant)
+    drew: dict[str, object] = {}
+    for layer, slot in entry.layers:
+        for axis, level in ((resolved or {}).get(layer, {}).get(slot) or {}).items():
+            if is_function_axis(axis) and level not in (None, LATEST):
+                drew.setdefault(axis, level)
+    unknown: list[str] = []
+    for layer, slot in entry.layers:
+        for axis in ((resolved or {}).get(layer, {}).get(slot) or {}):
+            if not is_function_axis(axis) or selection.get(axis, LATEST) != LATEST:
+                continue
+            if axis in drew:
+                selection[axis] = drew[axis]
+            elif axis not in unknown:
+                selection.pop(axis, None)
+                unknown.append(axis)
+    if drew:
+        Log.debug(
+            "[endpoint] %s (%s): latest code / run options exported as drawn %s",
+            entry.param, entry.variable,
+            {axis: selection[axis] for axis in drew if axis in selection}, layer=LAYER,
+        )
+    if unknown:
+        selection[LATEST_COLUMN] = True
+        Log.warn(
+            "[endpoint] %s (%s): no drawn version known for %s -> code_version='latest' "
+            "(scidb's per-location newest; may differ from the preview after a partial re-run)",
+            entry.param, entry.variable, unknown, layer=LAYER,
+        )
+    return variant_expression(base_variable(entry.variable), selection)
 
 
-def variant_expression(input_variable: str, variant_set) -> str:
-    """A ``Variant(...)`` call selecting one named variant's records.
+def resolved_from_tables(layer_name: str, slots: dict, tables: "dict[str, LongTable]") -> dict:
+    """``slot_expression``'s *resolved* for an endpoint fed per-variable
+    tables (a plot type's, an any-variable figure's): the variant each slot
+    draws from its variable's table, by the one rule
+    (``variants.slot_selection``), so an unpinned code axis exports the
+    version the preview drew."""
+    from scistackplot.reduce.variants import slot_selection
+
+    return {
+        layer_name: {
+            param: slot_selection(tables[slot.variable], slot)
+            for param, slot in slots.items()
+            if slot.variable in tables
+        }
+    }
+
+
+def variant_expression(input_variable: str, selection: "dict[str, object]") -> str:
+    """A ``Variant(...)`` call selecting the records *selection* (``{frame
+    column: level}``, a slot's variant or a grouping's pin) names.
 
     The inverse of :func:`~scistackplotdb.variants.selection_for`, and the thing
     that makes a variant figure reproducible by hand: what the popup's
@@ -244,7 +293,7 @@ def variant_expression(input_variable: str, variant_set) -> str:
     from scistackplot import CODE_FACTOR_PREFIX, LATEST, RUN_FACTOR_PREFIX
 
     by_function: dict[str, dict[str, object]] = {}
-    for column, value in (variant_set.selection or {}).items():
+    for column, value in (selection or {}).items():
         if column.startswith(CODE_FACTOR_PREFIX):
             fn_name = column[len(CODE_FACTOR_PREFIX) :]
             by_function.setdefault(fn_name, {})["code_version"] = value
@@ -272,18 +321,6 @@ def variant_expression(input_variable: str, variant_set) -> str:
         )
         expression = f"Variant({expression}, {', '.join(arguments)})"
     return expression
-
-
-def _single_variant_expression(input_variable: str, spec, table=None) -> str:
-    """The lone variant's pin, or the bare variable when nothing is selected.
-
-    The row may name its own variable, in which case that is what the endpoint
-    loads — ``input_variable`` is only the default.
-    """
-    sets = defined_sets(spec.variant_sets)
-    if len(sets) != 1:
-        return input_variable
-    return row_expression(sets[0].variable or input_variable, sets[0], table)
 
 
 @dataclass(frozen=True)
@@ -320,39 +357,26 @@ def _bare(expression: str) -> str | None:
 def endpoint_inputs(
     *,
     spec: PlotSpec,
-    table: LongTable | None = None,
-    input_variable: str,
-    x_variable: str | None,
     path_template: str,
     output_name: str = "figure",
+    resolved: "dict[str, dict[str, dict]] | None" = None,
 ) -> "tuple[dict[str, EndpointInput], list[str]]":
     """``({param: EndpointInput}, as_table params)`` — THE owner of what the
     generated endpoint is fed. The ``for_each`` snippet (:func:`_foreach_call`)
     and the canvas wiring (the GUI's ``endpoint_node_service``) are both
-    rendered from this one map, so they cannot disagree."""
+    rendered from this one map, so they cannot disagree.
+
+    One input per slot (``codegen.slot_inputs``: two layers drawing the same
+    variable at the same variant share one), each with its own pin — the
+    function cannot tell variants apart afterwards (``as_table`` drops the
+    variant columns)."""
     inputs: dict[str, EndpointInput] = {}
-    variant_inputs = variant_params(spec)
-    if variant_inputs:
-        # One input per named variant, each loaded through its own pin. See
-        # `codegen.variant_params` for why this cannot be a single `df`.
-        # Zipped against `defined_sets`, not `spec.variant_sets`: unfilled rows
-        # produce no input, so indexing the raw list would pair a parameter with
-        # the wrong variant's selection.
-        for generated, variant in zip(
-            variant_inputs, defined_sets(spec.variant_sets), strict=True
-        ):
-            inputs[generated.param] = EndpointInput(
-                row_expression(generated.variable, variant, table)
-            )
-        table_inputs = [generated.param for generated in variant_inputs]
-    else:
-        pinned = _single_variant_expression(input_variable, spec, table)
-        inputs["df"] = EndpointInput(pinned, variable=_bare(pinned))
-        table_inputs = ["df"]
-    if x_variable:
-        inputs["df_x"] = EndpointInput(x_variable, variable=_bare(x_variable))
-        table_inputs.append("df_x")
-    for group in spec.joined_factor_variables:
+    table_inputs: list[str] = []
+    for entry in slot_inputs(spec):
+        expression = slot_expression(entry, resolved)
+        inputs[entry.param] = EndpointInput(expression, variable=_bare(expression))
+        table_inputs.append(entry.param)
+    for group in compile_spec(spec).joined_factor_variables:
         # A grouping variable arrives as its own input and is merged onto the
         # data inside the function: `as_table` hands a function schema keys and
         # data columns only, so a subject-level Condition cannot ride along on
@@ -376,10 +400,10 @@ def endpoint_inputs(
             # so the two wrappers compose in either order and this nests
             # cleanly: Variant(Demographics["InterventionGroup"], ...).
             #
-            # `variant_expression` reads `.selection`, which FactorVariable and
-            # VariantSet both provide — one translation from frame columns to
-            # `Variant(...)` keywords, not two that can disagree.
-            expression = variant_expression(expression, group)
+            # One translation from frame columns to `Variant(...)` keywords
+            # (a slot's goes through `slot_expression`), not two that can
+            # disagree.
+            expression = variant_expression(expression, group.selection)
             wire = {}
         inputs[group_param(group)] = EndpointInput(expression, **wire)
         table_inputs.append(group_param(group))
@@ -393,8 +417,8 @@ def why_not_wireable(inputs: "dict[str, EndpointInput]") -> str | None:
     """Why the canvas cannot place a node fed by *inputs*, or ``None``.
 
     v1 places plain variable loads (optionally one column) and output paths.
-    A ``Variant(...)`` pin — a saved plot frozen to an older code version, two
-    or more variant rows, a pinned grouping variable — has no edge form yet,
+    A ``Variant(...)`` pin — a saved plot frozen to an older code version, a
+    slot naming a variant, a pinned grouping variable — has no edge form yet,
     so the node is not placed and the reason is shown instead.
     """
     blocked = [f"{param} = {inp.expression}" for param, inp in inputs.items() if not inp.wireable]
@@ -457,7 +481,6 @@ def generate_plot_type_endpoint(
     tables: "dict[str, LongTable]",
     *,
     import_from: str | None,
-    first_slot: str = "y",
     function_name: str | None = None,
     path_template: str | None = None,
 ) -> EndpointCode:
@@ -469,7 +492,8 @@ def generate_plot_type_endpoint(
     then draw with one renderer, so they cannot drift. ``tables`` maps each
     slot's VARIABLE to the table the preview drew it from: the endpoint
     rebuilds each slot's table from its ``for_each`` frame with the same
-    factors and schema levels.
+    factors and schema levels. The parameters are the plot type's own data
+    parameters, the custom layer's slots (none privileged).
 
     ``import_from`` is the module the plot type is imported from (``None``:
     it cannot be imported, and the generated source says so). The import is
@@ -480,26 +504,27 @@ def generate_plot_type_endpoint(
     from scistackplot import inspect_function  # noqa: F401  (signature owner, documented)
     from scistackplot.export.custom import type_label
 
-    if spec.custom is None:
+    from scistackplot import PlotKind, Slot
+    from scistackplot.model.slots import drawn_layers
+
+    drawn = drawn_layers(spec.layers)
+    layer = drawn[0] if drawn else None
+    if layer is None or layer.kind is not PlotKind.CUSTOM or layer.custom is None:
         raise PlotTypeExportError("This figure is not drawn by a plot type.")
-    if len(defined_sets(spec.variant_sets)) > 1:
+    if len(drawn) > 1 or len(drawn) != len(spec.layers):
         raise PlotTypeExportError(
-            "A plot type's figure with several variant rows cannot be added to the "
-            "pipeline yet: keep one row, or save the figure from Plot Studio."
+            "A plot type's figure with other layers cannot be added to the "
+            "pipeline yet: keep its one layer, or save the figure from Plot Studio."
         )
-    if spec.joined_factor_variables:
+    if compile_spec(spec).joined_factor_variables:
         raise PlotTypeExportError(
             "A plot type's figure grouped by another variable cannot be added to the "
             "pipeline yet: remove the grouping variable, or save the figure from Plot Studio."
         )
-    type_name = spec.custom.function
+    type_name = layer.custom.function
     bare = type_name.rsplit(".", 1)[-1]
-    first_variable = base_variable(spec.y_measure)
-    # The endpoint's parameters are the plot type's own slot names
-    # (`first_slot` is its first data parameter, `custom.inputs` the rest).
-    slots = {first_slot: first_variable}
-    for param, variable in spec.custom.inputs.items():
-        slots[param] = variable
+    slots = {param: slot.variable for param, slot in layer.slots.items()}
+    first_variable = base_variable(next(iter(slots.values()), ""))
     missing = [v for v in slots.values() if v not in tables]
     if missing:
         raise PlotTypeExportError(f"No table was given for {missing}.")
@@ -508,13 +533,14 @@ def generate_plot_type_endpoint(
     name = function_name or (slug if slug.startswith("plot_") else f"plot_{slug}")
     if name == bare:
         name = f"{name}_figure"
-    iterate_keys = endpoint_iterate_keys(spec, tables[first_variable])
+    iterate_keys = endpoint_iterate_keys(spec, tables[next(iter(slots.values()))])
     output = ""
     template = path_template or default_path_template(name, iterate_keys)
 
     # The data selection is the for_each input's (a Variant pin), so the
-    # embedded spec carries no variant rows of its own.
-    embedded = replace(spec, variant_sets=[]).to_dict()
+    # embedded spec's slots name their variables only.
+    plain = replace(layer, slots={param: Slot(slot.variable) for param, slot in layer.slots.items()})
+    embedded = replace(spec, layers=[plain]).to_dict()
     lines: list[str] = []
     if import_from:
         lines.append(f"from {import_from} import {bare}")
@@ -572,10 +598,10 @@ def generate_plot_type_endpoint(
     function_source = "\n".join(lines)
 
     inputs: dict[str, EndpointInput] = {}
-    for param, variable in slots.items():
-        expression = (
-            _single_variant_expression(variable, spec, tables[variable])
-            if param == first_slot else variable
+    resolved = resolved_from_tables(layer.name, layer.slots, tables)
+    for param, slot in layer.slots.items():
+        expression = slot_expression(
+            SlotInput(param, slot.variable, slot.pinned, ((layer.name, param),)), resolved
         )
         inputs[param] = EndpointInput(expression, variable=_bare(expression))
     inputs["filename"] = EndpointInput(

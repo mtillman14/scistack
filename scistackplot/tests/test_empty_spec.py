@@ -31,10 +31,8 @@ def _designed_empty() -> PlotSpec:
 def test_empty_spec_is_empty():
     spec = PlotSpec.empty()
     assert spec.is_empty
-    assert spec.measures == []
-    assert spec.variant_variables() == []
-    with pytest.raises(IndexError, match="empty"):
-        spec.y_measure
+    assert spec.layers == []
+    assert spec.plotted_variables() == []
 
 
 def test_empty_spec_round_trips_through_dict_json_and_restore():
@@ -48,10 +46,10 @@ def test_empty_spec_round_trips_through_dict_json_and_restore():
 
 def test_restore_still_falls_back_when_measures_are_missing_or_unreadable():
     raw = PlotSpec.empty().to_dict()
-    del raw["measures"]
-    assert restore_spec(raw, fallback_measure="StepLength").spec.measures == ["StepLength"]
-    raw["measures"] = [3]
-    assert restore_spec(raw, fallback_measure="StepLength").spec.measures == ["StepLength"]
+    del raw["layers"]
+    assert restore_spec(raw, fallback_measure="StepLength").spec.plotted_variables() == ["StepLength"]
+    raw["layers"] = 3
+    assert restore_spec(raw, fallback_measure="StepLength").spec.plotted_variables() == ["StepLength"]
 
 
 def test_resolve_of_an_empty_spec_draws_nothing_and_logs_it(scalar_table, caplog):
@@ -61,7 +59,7 @@ def test_resolve_of_an_empty_spec_draws_nothing_and_logs_it(scalar_table, caplog
 
 
 def test_capabilities_of_an_empty_spec_has_the_full_key_set(scalar_table):
-    full = capabilities(PlotSpec(measures=["StepLength"]), scalar_table)
+    full = capabilities(PlotSpec.of("StepLength"), scalar_table)
     empty = capabilities(PlotSpec.empty(), scalar_table)
     assert empty["empty"] is True
     assert empty["kinds"] == [] and empty["available"] == []
@@ -74,10 +72,11 @@ def test_reconcile_reports_nothing_for_an_empty_spec(scalar_table):
 
 
 def test_design_survives_removing_and_re_adding_the_data(scalar_table):
-    designed = replace(_designed_empty(), measures=["StepLength"])
-    removed = replace(designed, measures=[])
+    layers = PlotSpec.of("StepLength").layers
+    designed = replace(_designed_empty(), layers=layers)
+    removed = replace(designed, layers=[])
     assert removed.is_empty
-    re_added = replace(removed, measures=["StepLength"])
+    re_added = replace(removed, layers=layers)
     assert re_added == designed
     # The dormant settings act again once the data is back.
     figures = resolve(re_added, scalar_table)

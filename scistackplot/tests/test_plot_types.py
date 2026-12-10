@@ -15,6 +15,7 @@ from typing import Literal, Optional
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     BUILTIN_KINDS,
     CustomCall,
@@ -73,16 +74,22 @@ def draw_dots(y, ax):
     """Takes ax but is not named plot_: not a plot type."""
 
 
-def _spec(function="plot_dots", **changes) -> PlotSpec:
+def _spec(function="plot_dots", custom: "CustomPlot | None" = None, **changes) -> PlotSpec:
+    """A plot-type layer: its slot is the function's data parameter ``y``."""
+    from scistackplot import Layer, Slot
+
+    layer = Layer(
+        "StepLength",
+        PlotKind.CUSTOM,
+        {"y": Slot("StepLength")},
+        custom=custom or CustomPlot(function=function),
+    )
     base = dict(
-        measures=["StepLength"],
         roles={"session": Role.GROUP, "trial": Role.COLLAPSE, "subject": Role.COLLAPSE},
         groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function=function),
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return PlotSpec(layers=[layer], **base)
 
 
 @pytest.fixture(autouse=True)
@@ -185,15 +192,15 @@ def test_stored_values_the_function_no_longer_takes_are_dropped_with_a_note():
 def test_options_survive_the_spec_round_trip():
     spec = _spec(custom=CustomPlot(function="plot_dots", options={"size": 4.0, "side": "left"}))
     again = PlotSpec.from_dict(spec.to_dict())
-    assert again.custom.options == {"size": 4.0, "side": "left"}
+    assert again.layers[0].custom.options == {"size": 4.0, "side": "left"}
     restored = restore_spec(spec.to_dict())
-    assert restored.spec.custom.options == {"size": 4.0, "side": "left"}
+    assert restored.spec.layers[0].custom.options == {"size": 4.0, "side": "left"}
 
 
 def test_a_stored_option_that_is_not_json_scalar_is_dropped():
     raw = _spec().to_dict()
-    raw["custom"]["options"] = {"size": 4.0, "bad": [1, 2]}
-    assert CustomPlot.from_dict(raw["custom"]).options == {"size": 4.0}
+    raw["layers"][0]["custom"]["options"] = {"size": 4.0, "bad": [1, 2]}
+    assert CustomPlot.from_dict(raw["layers"][0]["custom"]).options == {"size": 4.0}
 
 
 # ---------------------------------------------------------------------------
@@ -242,12 +249,7 @@ def test_a_parameter_named_like_a_schema_key_is_refused(scalar_table):
 
 
 def test_plot_types_join_the_builtin_kinds_in_one_list(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "trial": Role.COLLAPSE, "subject": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.GROUP, "trial": Role.COLLAPSE, "subject": Role.COLLAPSE}, groups=["session"])
     types = [inspect_function(plot_dots), inspect_function(plot_whole)]
     caps = capabilities(spec, scalar_table, plot_types=types)
     builtins = [e for e in caps["kinds"] if "function" not in e]
@@ -264,15 +266,11 @@ def test_accepts_greys_a_type_out_with_the_reason(scalar_table, series_table):
 
     plot_box.accepts = {"shapes": ["scalar"], "needs_sample": True}
     signature = inspect_function(plot_box)
-    no_sample = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "trial": Role.ITERATE, "subject": Role.ITERATE},
-        groups=["session"],
-    )
+    no_sample = PlotSpec.of("StepLength", roles={"session": Role.GROUP, "trial": Role.ITERATE, "subject": Role.ITERATE}, groups=["session"])
     entry = capabilities(no_sample, scalar_table, plot_types=[signature])["kinds"][-1]
     assert not entry["available"] and "Average over" in entry["reason"]
 
-    series = PlotSpec(measures=["Signal"], roles={"subject": Role.COLLAPSE})
+    series = PlotSpec.of("Signal", roles={"subject": Role.COLLAPSE})
     entry = capabilities(series, series_table, plot_types=[signature])["kinds"][-1]
     assert not entry["available"] and "1d" in entry["reason"]
 

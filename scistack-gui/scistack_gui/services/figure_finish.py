@@ -33,18 +33,21 @@ def finisher(spec, *, purpose: str, path: str | None = None) -> Callable | None:
     from scistack_gui.project.registry import get_project_root
 
     if not getattr(spec, "hooks", True):
-        logger.debug("[figure-hooks] %s: turned off for this figure", spec.y_measure)
+        logger.debug("[figure-hooks] %s: turned off for this figure", spec.display_name())
         return None
     hooks = resolved_hooks()
     if not hooks:
         return None
     root = get_project_root()
-    drawn_by = spec.custom.function if spec.custom is not None else str(spec.kind)
+    from scistackplot import compile_spec
+
+    custom = compile_spec(spec).custom
+    drawn_by = custom.function if custom is not None else " + ".join(str(layer.kind) for layer in spec.layers)
 
     def run(fig, resolved):
         info = FigureInfo(
             drawn_by=drawn_by,
-            variables=list(spec.measures),
+            variables=spec.plotted_variables(),
             figure_key=dict(getattr(resolved, "figure_key", {}) or {}),
             path=path,
             purpose=purpose,

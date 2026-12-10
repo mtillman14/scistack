@@ -234,15 +234,12 @@ def test_to_dict_and_describe_for_the_gui_and_the_log():
 def test_text_sizes_round_trip_through_the_spec():
     from scistackplot import PlotSpec
 
-    spec = PlotSpec(
-        measures=["m"],
-        style=StyleOptions(
+    spec = PlotSpec.of("m", style=StyleOptions(
             text=TextSizes(
                 base=11.0, y_ticks=8.0, ratios={"title": 1.6}, floors={"legend": 9.0},
                 ceilings={"x_ticks": 11.0},
             )
-        ),
-    )
+        ))
     again = PlotSpec.from_dict(spec.to_dict())
     assert again.style.text == spec.style.text
 
@@ -251,7 +248,7 @@ def test_empty_tables_are_not_written():
     """Like a null size: a panel that clears its last ratio matches the save."""
     from scistackplot import PlotSpec
 
-    text = PlotSpec(measures=["m"]).to_dict()["style"]["text"]
+    text = PlotSpec.of("m").to_dict()["style"]["text"]
     assert not {"ratios", "floors", "ceilings"} & set(text)
 
 
@@ -259,4 +256,4 @@ def test_the_strict_reader_refuses_the_old_flat_keys():
     from scistackplot import PlotSpec
 
     with pytest.raises(TypeError):
-        PlotSpec.from_dict({"measures": ["m"], "style": {"font_size": 12.0}})
+        PlotSpec.from_dict({"layers": [], "style": {"font_size": 12.0}})

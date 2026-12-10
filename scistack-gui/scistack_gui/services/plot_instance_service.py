@@ -159,9 +159,8 @@ def open_instance(db, node_id: str, function_name: str, variable: str, constants
     saved = open_plot(db, plot_id)
     saved_spec = PlotSpec.from_dict(saved["plot"]["spec"])
     source = plot_service.get_source(db)
-    table = source.get_table([variable])
     fitted = apply_preset(
-        make_template(saved_spec), PlotSpec(measures=[variable]), table=table,
+        make_template(saved_spec), PlotSpec.of(variable), table_for=source.layer_table,
         name=f"{function_name} on {variable}",
     )
     spec = fitted.spec
@@ -185,12 +184,12 @@ def open_instance(db, node_id: str, function_name: str, variable: str, constants
     }
 
 
-def rebase_save(db, node_id: str, variable: str, name: str, spec: dict, plot_id: "str | None"):
+def rebase_save(db, node_id: str, name: str, spec: dict, plot_id: "str | None"):
     """A save from Plot Studio opened on an instance edits the SHARED look of
     the saved plot the instance runs, never a new plot for the node's variable.
 
-    Returns ``(variable, name, spec, plot_id)`` for ``saved_plot_service.save``:
-    the saved plot's own variable and name, and the panel's look rebased onto
+    Returns ``(name, spec, plot_id)`` for ``saved_plot_service.save``: the
+    saved plot's own name, and the panel's look rebased onto
     the saved plot's data (``apply_preset``). Text the canvas sets on this node
     (D9) is not baked into the look: the saved plot keeps its own. Unchanged
     when the node does not run a saved plot's generated function.
@@ -205,7 +204,7 @@ def rebase_save(db, node_id: str, variable: str, name: str, spec: dict, plot_id:
 
     owner = owner_of_function("plot", function_of(node_id))
     if owner is None:
-        return variable, name, spec, plot_id
+        return name, spec, plot_id
     saved = load_saved_plot(db, owner)
     wired = wired_text(node_wiring(db, node_id).constants)
     look = make_template(PlotSpec.from_dict(spec))
@@ -218,8 +217,8 @@ def rebase_save(db, node_id: str, variable: str, name: str, spec: dict, plot_id:
             style=replace(rebased.style, **{f: getattr(saved.spec.style, f) for f in wired}),
         )
     logger.info(
-        "[endpoint-node] re-save from instance %s: look rebased onto saved plot %s (%s / %r); "
+        "[endpoint-node] re-save from instance %s: look rebased onto saved plot %s (%r); "
         "canvas-set fields kept out of the look: %s",
-        node_id, owner, saved.info.variable, saved.info.name, sorted(wired),
+        node_id, owner, saved.info.name, sorted(wired),
     )
-    return saved.info.variable, saved.info.name, rebased.to_dict(), owner
+    return saved.info.name, rebased.to_dict(), owner

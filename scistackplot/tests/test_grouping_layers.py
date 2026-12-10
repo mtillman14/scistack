@@ -40,51 +40,33 @@ from scistackplot.model.spec import MAX_X_LAYERS, LegacySpecError
 
 
 def test_the_list_is_the_users_order(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["session", "subject", "trial"],
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["session", "subject", "trial"])
     assert spec.ordered_groups(depths=scalar_table.factor_depths) == [
         "session", "subject", "trial",
     ]
 
 
 def test_names_that_no_longer_group_are_dropped(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE},
-        groups=["session", "subject"],
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "session": Role.COLLAPSE}, groups=["session", "subject"])
     assert spec.ordered_groups() == ["subject"]
 
 
 def test_unordered_holders_are_placed_deeper_first(scalar_table):
     """Innermost first means the deeper key comes first: trial inside subject,
     which is the figure people ask for without pressing an arrow."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.GROUP},
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "trial": Role.GROUP})
     assert spec.ordered_groups(depths=scalar_table.factor_depths) == ["trial", "subject"]
 
 
 def test_an_explicit_order_beats_depth(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["subject", "trial"],
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "trial": Role.GROUP}, groups=["subject", "trial"])
     assert spec.ordered_groups(depths=scalar_table.factor_depths) == ["subject", "trial"]
 
 
 def test_a_factor_with_no_depth_goes_innermost(variant_table):
     """A variant axis is not in the hierarchy; it sits inside every tick —
     'v1 against v2 inside each subject'."""
-    spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP, "bandpass.low_hz": Role.GROUP},
-    )
+    spec = PlotSpec.of("Peak", roles={"subject": Role.GROUP, "bandpass.low_hz": Role.GROUP})
     assert spec.ordered_groups(depths=variant_table.factor_depths) == [
         "bandpass.low_hz", "subject",
     ]
@@ -94,13 +76,7 @@ def test_a_factor_with_no_depth_goes_innermost(variant_table):
 
 
 def _scalar_spec(kind=PlotKind.BAR, **kwargs) -> PlotSpec:
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=kind,
-        **kwargs,
-    )
+    return PlotSpec.of("StepLength", kind, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], **kwargs)
 
 
 def test_categorical_x_reads_the_list_as_ticks_outermost_first(scalar_table):
@@ -116,12 +92,7 @@ def test_spaghetti_first_entry_is_the_lines(scalar_table):
 
 
 def test_a_1d_measure_reads_the_list_as_series(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     layers = grouping_layers(spec, series_table)
     assert layers.ticks == []
     assert layers.series == ["subject", "session"], "spec order kept"
@@ -133,11 +104,7 @@ def test_an_x_measure_reads_the_list_as_series(scalar_frame):
         frame, factors=["subject", "session", "trial"], measures=["StepLength", "Speed"],
         schema_levels=["subject", "session", "trial"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"], x_measure="Speed",
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SCATTER, x="Speed", roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE})
     layers = grouping_layers(spec, table)
     assert layers.ticks == [] and layers.series == ["subject"]
 
@@ -152,7 +119,7 @@ def test_the_coloured_layer_is_still_a_tick(scalar_table):
     assert coloured.labelled_ticks == plain.labelled_ticks
 
 
-@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.BOX, PlotKind.SCATTER, PlotKind.SPAGHETTI])
+@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.BOX, PlotKind.POINT, PlotKind.SPAGHETTI])
 @pytest.mark.parametrize("color", [None, "subject", "session"])
 def test_colouring_any_layer_leaves_the_partition_alone(scalar_table, kind, color):
     """The partition of the marks — every tick, series and unit layer — is
@@ -181,7 +148,7 @@ def test_a_fourth_labelled_layer_is_refused(scalar_frame):
         schema_levels=["subject", "session", "speed", "trial"],
     )
     roles = {n: Role.GROUP for n in ["subject", "session", "speed", "trial"]}
-    spec = PlotSpec(measures=["StepLength"], roles=roles, kind=PlotKind.BAR)
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles=roles)
     assert MAX_X_LAYERS == 3
     with pytest.raises(RoleError, match="labelled tick layers"):
         validate(spec, table)
@@ -189,29 +156,17 @@ def test_a_fourth_labelled_layer_is_refused(scalar_frame):
     # counts, so colouring one of the four does not make the spec legal.
     with pytest.raises(RoleError, match="labelled tick layers"):
         validate(
-            PlotSpec(measures=["StepLength"], roles=roles, color="trial", kind=PlotKind.BAR),
+            PlotSpec.of("StepLength", PlotKind.BAR, roles=roles, color="trial"),
             table,
         )
 
 
 def test_a_2d_measure_cannot_be_grouped(matrix_table):
-    spec = PlotSpec(
-        measures=[matrix_table.measure_names[0]],
-        roles={"subject": Role.GROUP},
-        kind=PlotKind.HEATMAP,
-    )
+    spec = PlotSpec.of(matrix_table.measure_names[0], PlotKind.HEATMAP, roles={"subject": Role.GROUP})
     with pytest.raises(RoleError, match="2-D"):
         validate(spec, matrix_table)
 
 
-def test_a_variant_factor_cannot_be_collapsed(variant_table):
-    spec = PlotSpec(
-        measures=["Peak"],
-        roles={"subject": Role.GROUP, "bandpass.low_hz": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
-    with pytest.raises(RoleError, match="cannot be collapsed"):
-        validate(spec, variant_table)
 
 
 # --- what each kind needs ----------------------------------------------------
@@ -235,11 +190,7 @@ def test_spaghetti_needs_two_layers():
 
 
 def test_validate_refuses_a_kind_its_roles_cannot_draw(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.GROUP},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.GROUP})
     with pytest.raises(RoleError, match="Needs a sample"):
         validate(spec, scalar_table)
 
@@ -278,7 +229,7 @@ def test_fields_open_as_panels(struct_table):
 
 
 def test_unmentioned_factors_iterate(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], roles={"trial": Role.GROUP})
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.GROUP})
     done = complete_assignment(spec, scalar_table)
     assert done.roles["subject"] is Role.ITERATE
     assert done.roles["session"] is Role.ITERATE
@@ -289,19 +240,14 @@ def test_nothing_is_ever_promoted(scalar_table):
     """The old model promoted FREE ancestors of an iterated key to ITERATE.
     With every role explicit there is nothing silent to defend against: a
     grouped subject beside an iterated trial stays grouped."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.ITERATE},
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.ITERATE})
     done = complete_assignment(spec, scalar_table)
     assert done.roles["subject"] is Role.GROUP
     assert done.roles["session"] is Role.COLLAPSE
 
 
 def test_a_stale_color_is_dropped_by_completion(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"], roles={"trial": Role.GROUP}, color="subject"
-    )
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.GROUP}, color="subject")
     assert complete_assignment(spec, scalar_table).color is None
 
 
@@ -324,17 +270,13 @@ def test_choosing_spaghetti_pulls_a_key_in_as_the_lines(scalar_table):
 
 
 def test_a_hand_assigned_spec_is_never_re_defaulted(series_table):
-    chosen = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE},
-        groups=["subject"],
-    )
+    chosen = PlotSpec.of("Signal", roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE}, groups=["subject"])
     assert roles_for_kind(chosen, series_table, PlotKind.VIOLIN) is None
 
 
 def test_a_1d_default_re_defaults_for_a_scalar_kind(series_table):
     opened = default_assignment(series_table, "Signal").apply(
-        PlotSpec(measures=["Signal"], kind=PlotKind.LINE)
+        PlotSpec.of("Signal", PlotKind.LINE)
     )
     suggested = roles_for_kind(opened, series_table, PlotKind.VIOLIN)
     assert isinstance(suggested, Assignment)
@@ -343,7 +285,7 @@ def test_a_1d_default_re_defaults_for_a_scalar_kind(series_table):
 
 
 def test_a_ticked_grouping_groups(scalar_table):
-    spec = PlotSpec(measures=["StepLength"], roles={"trial": Role.GROUP})
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.GROUP})
     assert role_for_new_grouping(spec, scalar_table) is Role.GROUP
 
 
@@ -353,11 +295,7 @@ def test_a_ticked_grouping_facets_when_the_ticks_are_full(scalar_frame):
         frame, factors=["subject", "session", "speed", "trial"], measures=["StepLength"],
         schema_levels=["subject", "session", "speed", "trial"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={n: Role.GROUP for n in ["subject", "session", "trial"]},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={n: Role.GROUP for n in ["subject", "session", "trial"]})
     assert role_for_new_grouping(spec, table) is Role.FACET
 
 
@@ -365,32 +303,27 @@ def test_a_ticked_grouping_facets_when_the_ticks_are_full(scalar_frame):
 
 
 def test_groups_color_and_pooled_round_trip():
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"a": Role.GROUP, "b": Role.GROUP, "c": Role.COLLAPSE},
-        groups=["b", "a"],
-        color="a",
-        aggregate=Aggregation(pooled=True),
-    )
+    spec = PlotSpec.of("M", roles={"a": Role.GROUP, "b": Role.GROUP, "c": Role.COLLAPSE}, groups=["b", "a"], color="a", aggregate=Aggregation(pooled=True))
     back = PlotSpec.from_dict(spec.to_dict())
     assert back.groups == ["b", "a"]
     assert back.color == "a"
-    assert back.aggregate.pooled is True
+    assert back.layers[0].aggregate.pooled is True
     assert back == spec
 
 
 def test_pooled_defaults_off():
-    assert PlotSpec.from_dict({"measures": ["M"]}).aggregate.pooled is False
+    raw = {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}]}
+    assert PlotSpec.from_dict(raw).layers[0].aggregate.pooled is False
 
 
 @pytest.mark.parametrize(
     "raw",
     [
-        {"measures": ["M"], "roles": {"a": "free"}},
-        {"measures": ["M"], "roles": {"a": "aggregate"}},
-        {"measures": ["M"], "roles": {"a": "x", "b": "color"}},
-        {"measures": ["M"], "x_layers": ["a"]},
-        {"measures": ["M"], "collapse_statistic": "mean"},
+        {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "roles": {"a": "free"}},
+        {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "roles": {"a": "aggregate"}},
+        {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "roles": {"a": "x", "b": "color"}},
+        {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "x_layers": ["a"]},
+        {"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "collapse_statistic": "mean"},
     ],
 )
 def test_the_old_vocabulary_is_refused_by_name(raw):
@@ -403,4 +336,4 @@ def test_the_old_vocabulary_is_refused_by_name(raw):
 
 def test_legacy_error_names_the_offending_role():
     with pytest.raises(LegacySpecError, match="subject='free'"):
-        PlotSpec.from_dict({"measures": ["M"], "roles": {"subject": "free"}})
+        PlotSpec.from_dict({"layers": [{"name": "M", "kind": "bar", "slots": {"value": {"variable": "M"}}}], "roles": {"subject": "free"}})

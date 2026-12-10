@@ -29,6 +29,7 @@ See docs/claude/plot-text-and-labels.md.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
@@ -232,6 +233,7 @@ def _lone_variant(table: LongTable | None, factor: str) -> bool:
     return bool(info.is_variant) and len(info.levels) == 1
 
 
+@takes_compiled
 def display_text(spec: PlotSpec, table: LongTable) -> DisplayText:
     """The plot's aliases over the project's, for ``table``'s factors.
 
@@ -250,7 +252,29 @@ def display_text(spec: PlotSpec, table: LongTable) -> DisplayText:
             mine = levels.setdefault(info.name, {})
             for level, text in shown.items():
                 mine.setdefault(level, (text, TIME_ZONE))
+    _name_stacked_columns(spec, table, names)
     return DisplayText(names=names, levels=levels, keys=lookup_keys(spec))
+
+
+def _name_stacked_columns(spec, table: LongTable, names: dict) -> None:
+    """The stacked value columns (``y``, ``x``) named by their variables'
+    aliases: "Step length (cm)", or "Height (m) / Force" for two layers (a
+    variable without one reads as itself). Only when some alias applies: else
+    the column's own label stands (``MeasureInfo.display``). Never an alias
+    of ``y`` itself: the stack's names are not the user's."""
+    from ..model.compiled import X_MEASURE, Y_MEASURE, stacked_variables
+
+    if not hasattr(spec, "layers"):
+        return
+    for column, role in ((Y_MEASURE, "y"), (X_MEASURE, "x")):
+        if column not in table.measure_names:
+            continue
+        variables = stacked_variables(spec, role)
+        aliased = [names[v] for v in variables if v in names]
+        if not aliased:
+            continue
+        text = " / ".join(names[v][0] if v in names else v for v in variables)
+        names[column] = (text, aliased[0][1])
 
 
 def merge(
@@ -287,6 +311,7 @@ def merge(
     return names, levels
 
 
+@takes_compiled
 def lookup_keys(spec: PlotSpec) -> dict[str, tuple[str, ...]]:
     """A grouping column's entries: its qualified label first, then its bare
     factor name (``Demographics.Sex``, then ``Sex``). ONE owner of
@@ -385,7 +410,7 @@ def labelable(
     text: DisplayText,
     table: LongTable,
     *,
-    measure: str,
+    measures: Iterable[str],
     factors: Iterable[tuple[str | None, str]],
 ) -> list[dict]:
     """What the GUI's Labels section offers for one figure — Python's list,
@@ -396,23 +421,28 @@ def labelable(
     alias is written under (``DisplayText.entry_key``), the thing's name and
     every level of it as ``{raw, text, origin}`` (origin ``plot`` /
     ``project`` / ``raw``), and ``truncated`` past
-    :data:`MAX_LABELABLE_LEVELS`. The measure comes first, name only.
+    :data:`MAX_LABELABLE_LEVELS`. The ``measures`` (each plotted variable)
+    come first, name only.
     """
-    measure_default = table.measure(measure).display if measure in table.measure_names else measure
-    entries = [
-        {
-            "factor": measure,
-            "key": text.entry_key(measure),
-            "role": "measure",
-            "name": {
-                "raw": measure_default,
-                "text": text.name(measure, measure_default),
-                "origin": text.name_origin(measure),
-            },
-            "levels": [],
-            "truncated": False,
-        }
-    ]
+    entries = []
+    for measure in measures:
+        measure_default = (
+            table.measure(measure).display if measure in table.measure_names else measure
+        )
+        entries.append(
+            {
+                "factor": measure,
+                "key": text.entry_key(measure),
+                "role": "measure",
+                "name": {
+                    "raw": measure_default,
+                    "text": text.name(measure, measure_default),
+                    "origin": text.name_origin(measure),
+                },
+                "levels": [],
+                "truncated": False,
+            }
+        )
     seen: set[str] = set()
     for factor, role in factors:
         if not factor or factor in seen or not table.has_factor(factor):
@@ -444,6 +474,7 @@ def labelable(
     return entries
 
 
+@takes_compiled
 def name_text(spec: PlotSpec, table: LongTable, thing: str, default: str) -> str:
     """One name, merged afresh — for a caller outside a built figure
     (``reduce.x_axis_title`` as ``codegen`` calls it)."""

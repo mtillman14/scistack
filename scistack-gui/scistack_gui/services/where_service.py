@@ -27,7 +27,6 @@ CONFIG_KEY = "whereFilters"
 
 __all__ = [
     "CONFIG_KEY",
-    "check_targets",
     "matlab_where_for_node",
     "matlab_where_source",
     "stated_filters",
@@ -163,35 +162,3 @@ def matlab_where_for_node(db, node_id: "str | None", *, route: str) -> str:
     return text
 
 
-def check_targets(db, variable: str) -> list[dict]:
-    """The function nodes (root canvas) that take *variable* as an input and
-    state at least one filter: ``[{node_id, function_name, filters}]``.
-
-    What "Check a where= filter…" in an ordinary Plot Studio figure lists, so
-    Apply always has a node to write to. Read from the built graph's
-    ``input_params`` and stored ``whereFilters``: the same two facts the canvas
-    draws, never a second derivation.
-    """
-    from scistack_gui.services.pipeline_service import get_pipeline_graph
-
-    graph = get_pipeline_graph(db, run_states=False)
-    found = []
-    for node in graph.get("nodes", []):
-        if node.get("type") != "functionNode":
-            continue
-        data = node.get("data") or {}
-        if variable not in (data.get("input_params") or {}).values():
-            continue
-        rows = [r for r in (data.get("whereFilters") or []) if not _blank(r)]
-        if rows:
-            found.append(
-                {"node_id": node["id"], "function_name": data.get("label"), "filters": rows}
-            )
-    logger.info("[where_check] nodes taking %s with filters: %d", variable, len(found))
-    return found
-
-
-def _blank(row) -> bool:
-    from scidb.model.filters import is_blank_filter_dict
-
-    return is_blank_filter_dict(row)

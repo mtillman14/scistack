@@ -9,8 +9,9 @@ the saved one from matplotlib, and the only way to compare them was to open a
 picture.
 
 One rule, asserted through both renderers and against its own definition:
-a variant row is called :func:`variants.set_name`, in the legend and in the name
-box, and the two renderers agree. A figure whose exported legend disagrees with
+a layer is called by its name (``Layer.name``, 2026-12-09; it was a variant
+row's ``set_name``), in the legend and on its rail row, and the two renderers
+agree. A figure whose exported legend disagrees with
 the one on screen is the same figure reading two different ways depending on how
 you look at it — the thing ``ResolvedPlot`` exists to prevent.
 """
@@ -22,25 +23,25 @@ import pytest
 
 from scistackplot import (
     DataFrameSource,
+    Layer,
     PlotKind,
     PlotSpec,
     Role,
-    VariantSet,
+    Slot,
     render_matplotlib,
     render_plotly,
     resolve,
 )
 from scistackplot.render.base import legend_entry_labels, legend_levels
 from scistackplot.model.table import LongTable
-from scistackplot.reduce.variants import VARIANT_FACTOR, set_name
 
 matplotlib = pytest.importorskip("matplotlib")
 
 
 @pytest.fixture
-def stacked_table():
-    """Two variables in one value column — what "stack RawEMG onto FilteredEMG"
-    produces (scistackplotdb: ``stacked [...] into one value column``)."""
+def emg_source():
+    """Two variables at a swept filter cutoff: the user's EMG figure, now two
+    layers (one per variable)."""
     rows = [
         {
             "subject": subject,
@@ -51,30 +52,23 @@ def stacked_table():
         for subject in ("01", "02")
         for low_hz in ("20", "40")
     ]
-    source = DataFrameSource(
+    return DataFrameSource(
         pd.DataFrame(rows),
         factors=["subject", "bandpass.low_hz"],
         measures=["FilteredEMG", "RawEMG"],
         variant_factors=["bandpass.low_hz"],
         name="FilteredEMG",
     )
-    return source.get_table(["FilteredEMG", "RawEMG"])
 
 
-@pytest.fixture
-def two_variable_spec():
-    """One row per variable, coloured by variant — the user's figure."""
+def _two_layer_spec(*names: str) -> PlotSpec:
+    filtered, raw = names or ("FilteredEMG", "RawEMG")
     return PlotSpec(
-        measures=["FilteredEMG"],
-        variant_sets=[VariantSet(), VariantSet(variable="RawEMG")],
-        roles={
-            "subject": Role.GROUP,
-            VARIANT_FACTOR: Role.GROUP,
-            "bandpass.low_hz": Role.GROUP,
-        },
-        groups=["bandpass.low_hz", VARIANT_FACTOR, "subject"],
-        color=VARIANT_FACTOR,
-        kind=PlotKind.SCATTER,
+        layers=[
+            Layer(filtered, PlotKind.POINT, {"value": Slot("FilteredEMG")}),
+            Layer(raw, PlotKind.POINT, {"value": Slot("RawEMG")}),
+        ],
+        roles={"subject": Role.GROUP},
     )
 
 
@@ -90,49 +84,24 @@ def _plotly_legend_labels(payload: dict) -> list[str]:
     return [trace["name"] for trace in payload["data"] if trace.get("showlegend")]
 
 
-def test_both_renderers_use_the_variant_row_names(stacked_table, two_variable_spec):
-    expected = [
-        set_name(
-            variant,
-            index,
-            primary=two_variable_spec.y_measure,
-            latest_column=stacked_table.latest_column,
-        )
-        for index, variant in enumerate(two_variable_spec.variant_sets)
-    ]
-    assert expected == ["FilteredEMG", "RawEMG"], "the names the panel shows"
-
-    resolved = resolve(two_variable_spec, stacked_table)[0]
+def test_both_renderers_use_the_layer_names(emg_source):
+    spec = _two_layer_spec()
+    resolved = resolve(spec, emg_source.layer_table(spec))[0]
 
     figure = render_matplotlib(resolved)
     try:
-        assert _mpl_legend_labels(figure) == expected
+        assert _mpl_legend_labels(figure) == ["FilteredEMG", "RawEMG"]
     finally:
         matplotlib.pyplot.close(figure)
 
-    assert _plotly_legend_labels(render_plotly(resolved)) == expected
+    assert _plotly_legend_labels(render_plotly(resolved)) == ["FilteredEMG", "RawEMG"]
 
 
-def test_a_renamed_variant_reaches_both_legends(stacked_table):
-    """A row the user typed a name into. `set_name` returns it verbatim, and
-    neither renderer may fall back to the column's own level text."""
-    spec = PlotSpec(
-        measures=["FilteredEMG"],
-        variant_sets=[
-            VariantSet(name="Filtered"),
-            VariantSet(name="Raw", variable="RawEMG"),
-        ],
-        roles={
-            "subject": Role.GROUP,
-            VARIANT_FACTOR: Role.GROUP,
-            "bandpass.low_hz": Role.GROUP,
-        },
-        groups=["bandpass.low_hz", VARIANT_FACTOR, "subject"],
-        color=VARIANT_FACTOR,
-        kind=PlotKind.SCATTER,
-    )
-
-    resolved = resolve(spec, stacked_table)[0]
+def test_a_renamed_layer_reaches_both_legends(emg_source):
+    """A layer the user typed a name into: neither renderer may fall back to
+    the variable's own name."""
+    spec = _two_layer_spec("Filtered", "Raw")
+    resolved = resolve(spec, emg_source.layer_table(spec))[0]
 
     figure = render_matplotlib(resolved)
     try:
@@ -143,14 +112,11 @@ def test_a_renamed_variant_reaches_both_legends(stacked_table):
     assert _plotly_legend_labels(render_plotly(resolved)) == ["Filtered", "Raw"]
 
 
-def test_the_legend_is_the_resolved_colour_levels(stacked_table, two_variable_spec):
-    """Both renderers read the same list, so neither can drift on its own.
-
-    `legend_levels` is the shared definition; this pins the renderers to it
-    rather than to each other, which is what makes a third backend (MATLAB) a
-    new leaf instead of a third opinion.
-    """
-    resolved = resolve(two_variable_spec, stacked_table)[0]
+def test_the_legend_is_the_resolved_colour_levels(emg_source):
+    """Both renderers read the same list (`legend_levels`), so neither can
+    drift on its own."""
+    spec = _two_layer_spec()
+    resolved = resolve(spec, emg_source.layer_table(spec))[0]
 
     shared = [str(level) for level in legend_levels(resolved)]
 
@@ -201,15 +167,9 @@ def first_panel_lacks_pre():
     )
 
 
-@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.SCATTER])
+@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.POINT])
 def test_legend_lists_levels_in_declared_order(first_panel_lacks_pre, kind):
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"group": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=kind,
-    )
+    spec = PlotSpec.of("M", kind, roles={"group": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], color="session")
     resolved = resolve(spec, first_panel_lacks_pre)[0]
     # Panel frames name columns by ROLE (`encoding.color` is "__color"), not
     # by factor.

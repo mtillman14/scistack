@@ -21,7 +21,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from scidb import for_each
-from scistackplot import PlotKind, PlotSpec, Role, RoleError, validate
+from scistackplot import PlotKind, PlotSpec, Role
 
 from scistackplotdb import ScidbSource, load_variable
 
@@ -147,30 +147,21 @@ def test_latest_is_chain_wide_not_one_hop(upstream_code_versions):
     assert set(current["Code:scale_signal"]) == {"v2"}
 
 
-def test_downstream_pooling_is_refused(upstream_code_versions):
-    """The guard that exists for exactly this, previously never armed one hop out.
-
-    Mirrors ``test_two_code_versions_are_refused_not_pooled`` in test_source.py
-    — same assertion, one layer downstream. Unassigned, the code column
-    separates figures (nothing pools silently); collapsing it is refused.
-    """
-    from scistackplot.model.roles import complete_roles
-
-    table = ScidbSource(upstream_code_versions).get_table(["Summarized"])
-    spec = PlotSpec(
-        measures=["Summarized"],
-        roles={
+def test_downstream_versions_are_never_pooled(upstream_code_versions):
+    """One hop out, the upstream code axis is still answered by the slot:
+    the plotted table draws ONE version (latest) and has no code column left
+    for a collapse to average over. Mirrors test_source.py's
+    ``test_two_code_versions_are_never_pooled``."""
+    spec = PlotSpec.of("Summarized", PlotKind.BOX, roles={
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-        kind=PlotKind.BOX,
-    )
-    validate(spec, table)
-    assert complete_roles(spec, table)["Code:scale_signal"] is Role.ITERATE
+        })
+    table = ScidbSource(upstream_code_versions).layer_table(spec)
 
-    with pytest.raises(RoleError, match="cannot be collapsed"):
-        validate(spec.with_roles(**{"Code:scale_signal": Role.COLLAPSE}), table)
+    assert table.layer_selections["Summarized"]["value"]["Code:scale_signal"] == "v2"
+    assert "Code:scale_signal" not in table.factor_names
+    assert len(table.frame) == 3 * 2 * 2
 
 
 # --- the picker's data model ----------------------------------------------
@@ -268,19 +259,19 @@ def test_variant_graph_answers_for_functions_outside_the_chain(
 # --- writing the same selection by hand -----------------------------------
 
 
-def test_variant_set_translates_a_scidb_variant(upstream_code_versions):
+def test_variant_slot_translates_a_scidb_variant(upstream_code_versions):
     """The selector a scientist already writes in for_each, meaning the same
     thing in a figure."""
     from scidb import Variant
 
-    from scistackplotdb import variant_set
+    from scistackplotdb import variant_slot
 
     table = ScidbSource(upstream_code_versions).get_table(["Summarized"])
 
-    built = variant_set("baseline", Variant(Summarized, code_version="v1"), table)
+    built = variant_slot(Variant(Summarized, code_version="v1"), table)
 
-    assert built.name == "baseline"
-    assert built.selection == {"Code:scale_signal": "v1"}
+    assert built.variable == "Summarized"
+    assert built.variant == {"Code:scale_signal": "v1"}
 
 
 def test_a_bare_code_version_is_refused_when_it_is_ambiguous(
@@ -303,25 +294,21 @@ def test_a_named_variant_selects_the_same_rows_the_figure_will_show(
     """The point of translating rather than inventing a second dialect: what the
     selector picks and what the figure draws are the same set of records."""
     from scidb import Variant
-    from scistackplot import apply_variant_sets
+    from scistackplot import Layer
 
-    from scistackplotdb import variant_set
+    from scistackplotdb import variant_slot
 
     source = ScidbSource(upstream_code_versions)
-    table = source.get_table(["Summarized"])
+    slot = variant_slot(Variant(Summarized, code_version="v1"), source.get_table(["Summarized"]))
     spec = PlotSpec(
-        measures=["Summarized"],
+        layers=[Layer("old code", PlotKind.BOX, {"value": slot})],
         roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        variant_sets=[
-            variant_set("old code", Variant(Summarized, code_version="v1"), table)
-        ],
     )
 
-    derived = apply_variant_sets(spec, table)
+    table = source.layer_table(spec)
 
-    assert len(derived.frame) == 3 * 2 * 2
-    assert set(derived.frame["Code:scale_signal"]) == {"v1"}
+    assert len(table.frame) == 3 * 2 * 2
+    assert table.layer_selections["old code"]["value"] == {"Code:scale_signal": "v1"}
 
 
 # --- the inverse: asking scidb about a selection the plotting layer holds ----
@@ -388,11 +375,11 @@ class TestBranchParamsFor:
         """
         from scidb import Variant
 
-        from scistackplotdb import branch_params_for, variant_set
+        from scistackplotdb import branch_params_for, variant_slot
 
         table = ScidbSource(upstream_code_versions).get_table(["Summarized"])
         variant = Variant(Summarized, code_version="v1")
-        selection = variant_set("baseline", variant, table).selection
+        selection = variant_slot(variant, table).variant
 
         assert variant.branch_params == {"__code__": "v1"}  # the bare form in
         assert selection == {"Code:scale_signal": "v1"}  # resolved once

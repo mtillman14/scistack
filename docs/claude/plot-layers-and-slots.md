@@ -1,0 +1,290 @@
+# Plot layers and slots: what a plot is, and who owns each part
+
+**Written:** 2026-12-09, after the layers redesign
+(`.claude/plan-plot-studio-data-pane-cleanup.md`). This doc covers the **data
+model**: layers, slots, variants, the lead layer, names, and how one spec
+becomes one table and then an export. How the plot *level*, panels and axis
+lines arrange that table into figures is in
+[plot-layers-and-levels.md](plot-layers-and-levels.md). The rail's controls are
+mapped in [plot-studio-controls.md](plot-studio-controls.md).
+
+Superseded by this doc: [plot-variant-rows.md](plot-variant-rows.md) and
+[variant-row-selection.md](variant-row-selection.md) (kept for history).
+
+## The model in one paragraph
+
+A plot (`PlotSpec`) is a **name** plus a list of named **layers** (`Layer`).
+There is no "main variable". A layer's plot type (`kind`) fixes its **slots**:
+`value` for a one-variable type, `x` and `y` for an x–y type, and one slot per
+data parameter for a user's `plot_` function. Each slot (`Slot`) names **one
+variable** and draws **exactly one variant** of it. To compare two filter
+settings or two code versions, you add two layers. The first drawn layer is the
+**lead**: the shared table is reduced with its settings, and every other layer
+must stack with it. Axis lines are layers too (`kind = axis_line`), drawn across
+another layer's axis and never as marks.
+
+```
+PlotSpec(name="Gait", layers=[
+    Layer("Raw",      LINE, slots={"value": Slot("RawEMG")}),
+    Layer("Filtered", LINE, slots={"value": Slot("FilteredEMG", variant={"bandpass.low_hz": "20"})}),
+    Layer("Peak",     AXIS_LINE, slots={"value": Slot("PeakTime")}, axis="x"),
+])
+```
+
+## Owners
+
+| Concept | Owner | Consumers |
+|---|---|---|
+| The spec shape (`Slot`, `Layer`, `PlotSpec.name/layers`), refusing the pre-layers shape | `scistackplot/model/spec.py` (`refuse_old_shape`, `LegacySpecError`) | everything; the wire model `scistack_gui/api/spec_wire.py` mirrors it field for field (`test_spec_wire.py`) |
+| A kind's slots, its stack group, "is this an axis line" | `scistackplot/model/slots.py` (`slots_of`, `STACK_GROUPS`, `group_problem`, `drawn_layers`) | loading, capabilities, codegen, GUI (via `capabilities.layers[].kinds[].slots`) |
+| Which ONE variant a slot draws | `scistackplot/reduce/variants.py` `slot_selection` (frozen > slot > default) | `narrow_slot`, the canvas popup's default (`plot_service.default_variant`), the location picker |
+| Rows of a slot, and what was not run at it | `variants.narrow_slot` / `narrowed_table` | `reduce/layers.py`, scistackstats `tables.dv_table` |
+| One table from all layers (x join, stacking, `Layer` factor, axis-line values) | `scistackplot/reduce/layers.py` `build_layer_table` (memoised by `BaseSource.layer_table`) | resolve, capabilities, Save data, export |
+| What the pipeline reads (lead settings, layer colours, filters on plotted variables) | `scistackplot/model/compiled.py` `compile_spec` → `CompiledSpec`; `@takes_compiled` at every public spec-first function | reduce, render, codegen, stats |
+| The lead layer and its variable | `compiled.lead_layer` / `lead_variable` (TS mirror for display: `layers.ts leadLayer`) | stats seed, saved-plot fallback, the rail |
+| A layer's notes ("stacked with Raw, so aggregate follows Raw's") | `compiled.lead_notes` + `LongTable.layer_notes` | `capability.layer_summary` → the Layers rows |
+| The per-layer capability report | `scistackplot/model/capability.py` `layer_summary` (`capabilities.layers`) | `useCombines.layerRows` |
+| What a slot may be filled with | `scistack_gui/services/plot_service.py` `slot_candidates` (`/plot/slot-candidates`) | the Layers row's variable and x selects |
+| Editing layers (add, remove, rename, kind, slot, setting) | `frontend/.../PlotStudio/layers.ts` (pure), dispatched through `plotSpecReducer` | the rail, `kindTiles.applyTile`, `plotTypes.withSlot` |
+| A layer's name being unique in its plot | `layers.ts uniqueLayerName` (the backend only refuses a duplicate) | `addLayer`, `renameLayer` |
+| A plot's name being unique in the project | `scistackplotdb/saved.py unique_plot_name` | saved plots, export / Add to pipeline names |
+| The level a fresh plot opens on | `scistackplot/model/roles.py default_figure_level` (Stage 5) | `default_spec`, `roles_for_kind` |
+
+## Slots and kinds
+
+| Kind | Slots | Stack group |
+|---|---|---|
+| line, band | `value` | 1-D over time |
+| scatter, connected, regression | `x`, `y` | x–y |
+| point, strip, spaghetti | `value` | categorical, every record |
+| bar, hbar | `value` | categorical, a mean per tick |
+| box, violin, histogram, kde, heatmap | `value` | each its own |
+| custom (`plot_` function) | its data parameters | its own |
+| axis_line | `value` | drawn across the 1-D or x–y groups only |
+
+Within a stack group each layer picks its own mark: a scatter beside a
+regression, or a line beside a band. A layer of another group is left out of the
+table, and its row says why (`group_problem`). The first drawn layer sets the
+group, so adding a layer never invalidates the ones before it. Changing a kind
+re-keys the slots: the value/y variable moves onto the new type's value/y slot
+(`layers.setLayerKind`).
+
+## Variants: one per slot
+
+`Slot.variant` maps a variable's variant axes (`bandpass.low_hz`,
+`Code:bandpass`, `Run:loader`) to one level each. The rule, per axis, lives in
+`slot_selection`:
+
+1. a reopened saved plot's `frozen` version, unless the slot is
+   `follow_latest`;
+2. the slot's own value (`"latest"` is allowed on a code or run-options axis);
+3. otherwise the default: a **code or run-options axis takes "latest"**, and
+   a parameter axis takes its **first level in declared order**.
+
+**Latest run options** (`Run:<fn>`, decided 2026-12-09) are the options the
+function was most recently run under, project-wide (`variants.current_run_level`).
+The plot does not judge this itself. scidb owns "current"
+(`provenance.query.current_run_options`): a record built under options its
+function has since been re-run away from is never flagged latest, at any
+location. So the latest run options are simply the level the table's
+latest-flagged records carry. Run options have no order of their own
+(`distribute=true` is not "newer" than `distribute=false`), so "first level"
+would open on whichever set sorts first, often the stale run. With no flag to
+read, it falls back to the first level with a warning (`[layers] Run:<fn>: no
+current record says …`). Before 2026-12-09 the ⋔ dropdown's "latest run
+options" sent `'latest'`, which `slot_selection` refused ("is not a code
+version"); it now resolves as above.
+
+**"latest" is one code version project-wide**: the newest version of that
+function that produced the variable anywhere. A location never re-run at it is
+**not drawn** from an older version. It is listed under Not plotted, with the
+log line `[layers] latest <fn> = vN, M location(s) not run at it`. This replaced
+the per-location "is latest" flag, which silently mixed code versions in one
+figure.
+
+> **Not the same as scidb's `code_version="latest"`**, which keeps each
+> location's own newest record (`scidb/model/variant.py LATEST_VERSION`). The
+> two agree whenever every location has been re-run, and differ after a partial
+> re-run. So exports never write `"latest"`: they write the version the
+> preview drew (decided 2026-12-09; see Exports).
+
+A value naming a level the table doesn't have is kept as given. The layer then
+draws nothing and says why, instead of quietly drawing another variant.
+
+## From spec to table, in order
+
+1. **Compile** (`compile_spec`, idempotent). This takes the lead layer's
+   reduction settings (`REDUCTION_FIELDS`: aggregate, cell statistic,
+   comparison…), collects the layer colours into `colors["Layer"]`, and turns a
+   filter on a plotted variable into a `LayerFilter` on the stacked `y`/`x` for
+   just the layers plotting it.
+2. **Load each slot** through the source (`table_for(variable, groups)`), and
+   **narrow** it to its variant (`narrow_slot`). The variant columns are dropped,
+   since one variant is not a factor any more.
+3. **Pair x and y** for an x–y layer on the shared schema keys (`join_kind`). A
+   coarser side broadcasts onto the finer one: a subject-level `Mass` lands on
+   every trial.
+4. **Stack** the layers into `y` / `x` plus the `Layer` factor. A layer that
+   can't stack (another group, another shape, other schema levels) is left out
+   with its reason in `layer_notes`.
+5. **Attach axis-line values** (`_attach_axis_lines`). With a level set, add
+   `Panel` (`panel_assignment`).
+6. From here on it's one table: roles, reduction, resolve and render, as in
+   [plot-layers-and-levels.md](plot-layers-and-levels.md).
+
+## Opening a plot (Stage 5)
+
+Opening on a variable means an empty plot plus one layer. `default_spec(table,
+variable)` gives one layer named after the variable, its default variant, the
+default kind for its shape, and a **plot level** rather than explicit roles:
+
+| The variable holds | `figure_level` | So the figure is |
+|---|---|---|
+| 1-D / 2-D | its deepest key | one record per figure (the cheap opening, 2026-09-13) |
+| one value per record | the key above its deepest | its records side by side on x, one figure per parent |
+| one value, one key (or none) | whole dataset | everything in one figure |
+| text | none (`categorical_assignment`) | its count bar |
+
+`spec.roles` stays empty, because the level derives every key's role
+(`figure_level_roles`). The Figure group therefore shows "One figure per …" from
+the first render, and a fresh plot is the same kind of spec as one where the
+user set a level.
+
+Picking a kind that changes the drawn shape (Violin on a 1-D plot) moves an
+**untouched** level to that kind's default (`roles._level_for_kind`). The
+suggestion travels on the kind tile (`assignment.figure_level`), and
+`kindTiles.applyTile` applies it in the same click. A sample-needing kind goes
+one key further up, so one key is x and the next is averaged into each mark.
+The level counts as untouched when no role has been set by hand and the level is
+still the default for the current shape. A level or role the user chose is never
+moved.
+
+`is_numeric_plot` reads the **drawn** shape (`cell.effective_shape`). A violin
+over a 1-D measure is collapsed to one value per record first, so it is sorted
+as a categorical figure. Fixed 2026-12-09: before, its sessions became panels.
+
+Opening from ▦ Data overrides the level (`layers.ts openedAtFigure`). Adding
+the first layer to an empty plot asks `plot_describe(variable)`, so the default
+has one owner.
+
+## Names
+
+| | Layer name | Plot name |
+|---|---|---|
+| Unique in | its plot | the project |
+| Default | the variable | the layer names joined with " + " |
+| Duplicate | " (2)", " (3)" (`uniqueLayerName`) | " (2)" on save (`unique_plot_name`) |
+| Shown in | legend (2+ layers), Colours rows, Panel "With …", the `Layer` column of Save data, comments in exported code | tab title, Saved plots rail, exported function / node name |
+
+Every rename goes through `renameLayer`, which carries the panel anchors and
+the `colors.Layer` entry with it.
+
+**Another layer of a variable already drawn** is named by what differs in its
+variant: "FilteredEMG · low_hz=50", or "FilteredEMG · bandpass v1". The words
+come from the backend: `plot_layer_label` → `variants.distinguishing_label`,
+which is `short_label` over only the axes where the new slot resolves
+differently from the variable's existing slots. `uniqueLayerName(spec, base,
+label)` composes them into the name. When nothing differs, or that name is
+taken, the name falls back to " (2)". The name is composed once, at creation,
+so changing the variant later never renames the layer. A name the user typed
+in the picker is kept as typed. Log: `[layers] label for another <var> at
+<variant>: '<label>'`.
+
+## The GUI's Layers section
+
+- Rows come from `capabilities.layers` (`layer_summary`) through
+  `useCombines.layerRows`. Each row has its name, its value/y variable, its kind
+  (only `kinds` this layer may use, each with a reason), its x when the type has
+  one, ⋔ to choose the variant (`VariantDagPopup oneChoice`: one level per
+  axis), ✕, and its notes.
+- The candidates for each select come from `plot_slot_candidates` (log
+  `[layers] slot candidates for <layer>.<slot> (<rule>): N offered, M rejected`):
+  - `x` → what joins with the layer's y (`joinable_with`);
+  - the lead layer, or an empty plot → every plottable variable;
+  - another layer → what stacks with the lead's variable (`stackable_report`);
+  - an axis line → scalar variables.
+- "+ Add layer" opens the picker on what the plot may take next (`addable`).
+- **The ⋔ picker greys a level that has no records** with the slot's other
+  choices (a parameter checkbox, an unmapped level, or a version in a
+  function's dropdown, marked "(no records with your other choices)"). It
+  stays clickable, so you can pick it and then change another axis. The
+  combinations come with the graph: `variant_graph.combinations` ←
+  `variants.recorded_combinations` (the one owner, over the payload-free
+  `variant_table`). The question is asked in `variantCombinations.ts`
+  (`effectiveChoice`, `levelHasRecords`). This replaced the old empty-figure
+  "adopt a combination" buttons (decided 2026-12-09), so there is one place
+  to choose a variant. Only in one-choice mode (a slot); unknown combinations
+  (CSV) grey nothing.
+- Settings with no layer selector (Chart, Statistics, Appearance) read and
+  write the **lead** layer (`leadLayer(spec)?.…`, `setLeadSetting`). Since the
+  table follows the lead, that is what the figure uses.
+- An empty figure lists each layer with no records, with its notes
+  (`usePinReport.emptyLayers`).
+
+## Saved plots, presets, stats
+
+- **Saved plots** are per project (`PROJECT_SCOPE`), listed with every variable
+  a slot draws (`SavedPlotInfo.variables`). Code is frozen per slot (`frozen_code
+  = {layer: {slot: {fn: [hash]}}}` → `Slot.frozen`). See
+  [saved-plots.md](saved-plots.md).
+- **Presets**: the template is the whole-plot settings plus the lead layer's.
+  Applied, it lands on every layer whose slots fit; axis lines are left alone.
+- **Stats** analyse each DV on its own table (`scistackstats/tables.py
+  dv_table`). In pinned mode that is the figure's slot variant for that variable
+  (`slot_for`), or the default; a sweep keeps every variant.
+
+## Exports (Stage 7)
+
+- **Export code / Add to pipeline**: one `for_each` input per distinct
+  (variable, variant) slot (`codegen.slot_inputs`). A slot that pins a variant
+  is wrapped in `Variant(...)`. A code or run-options axis left unpinned, or
+  pinned to "latest", is written as **the level the preview drew**. scidb
+  has no "latest" run options, so `run_options='distribute=true'` is written
+  by name. For code that is the version
+  (`Variant(X, fn='bandpass', code_version='v2')`, from
+  `LongTable.layer_selections` or `endpoint.resolved_from_tables`; the one
+  rule is `endpoint.slot_expression`). The export then loads exactly the
+  preview's locations even after a partial re-run. The cost is that it stays
+  on v2 after later re-runs; re-export to move it. Only a code axis with no
+  known version falls back to `code_version='latest'`, with a warning
+  (`[endpoint] … no drawn version known`). The function rebuilds the stack (`_layer_preamble`):
+  each input renamed to `y` / `x`, x merged on the shared keys, `Layer`
+  assigned. The spec rides in the docstring, and `extract_spec` gives it back.
+- **Save data**: one row per drawn record with the `Layer` column. The stacked
+  value column is named after its variable when every layer plots the same one,
+  and stays `y` when they differ (`compiled.export_names`).
+- Parity is checked by **running** the generated function and comparing the
+  points it draws with the preview's (`scistackplotdb/tests/
+  test_layers_export_parity.py`), never by reading the text alone.
+
+## Diagnosing
+
+| Symptom | Look at |
+|---|---|
+| A level is greyed in ⋔ though you ran it | `[plot] variant_graph(…): … N recorded combination(s)`; greyed means "not with your OTHER choices", so change those first |
+| A layer draws nothing | its row's notes; `grep "\[layers\]" scistack.log` (`latest … not run at it`, `load …`); the variant chosen on ⋔ |
+| A layer was left out | `group_problem` / `layer_notes` text on the row: another stack group, shape or schema level than the lead |
+| A variable is missing from a row's select | `[layers] slot candidates …` line: which rule ran, and how many were rejected |
+| A setting on layer 2 is ignored | `lead_notes`: the table follows the lead's reduction settings |
+| A fresh plot opens on the wrong number of figures | `[layers] default plot for <var>: … figure level=…`; `default_figure_level` |
+| Clicking Violin did not move the level | `[figure_level] … untouched default level … moves to …` (debug). A role set by hand or a chosen level blocks it, by design |
+| A saved plot will not open | "before plots were made of layers" = a pre-layers row (refused, re-create it) |
+| Export draws more or fewer locations than the preview | the exported `code_version='vN'` vs the preview's current latest: re-run since export? Re-export. A `code_version='latest'` in the export means no version was known (`[endpoint] … no drawn version known` warning) |
+| A new layer is named " (2)" not "· low_hz=50" | `[layers] label for another …` — an empty label means its variant resolves the same as an existing layer's |
+
+## Tests that pin this
+
+- `scistackplot/tests/`: `test_layers_spec.py`, `test_layer_table.py`,
+  `test_layers_render.py`, `test_slot_variants.py`,
+  `test_default_figure_level.py`, `test_layer_colors.py`.
+- `scistackplotdb/tests/`: `test_layers_multivariable.py`,
+  `test_layers_export_parity.py`, `test_endpoint.py`
+  (`test_after_a_partial_rerun_the_export_loads_what_the_preview_drew`),
+  `test_saved_plots.py`,
+  `test_saved_plot_versions.py`.
+- `scistackstats/tests/test_sweep.py` (a pinned DV is analysed at its slot's
+  variant).
+- `scistack-gui/tests/`: `test_plot_service.py` (`slot_candidates`),
+  `test_plot_saved.py`, `test_spec_wire.py`; frontend `layers.test.ts`,
+  `plotSpecReducer.test.ts`, `kindTiles.test.ts`; e2e
+  `test_plot_layers_journey.py`.

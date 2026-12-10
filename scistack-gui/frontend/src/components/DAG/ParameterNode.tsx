@@ -49,6 +49,7 @@ import { useCallback } from 'react'
 import { Handle, Position, useReactFlow } from '@xyflow/react'
 import { callBackend } from '../../api'
 import { useVariantSelection } from '../../context/VariantSelectionContext'
+import { NO_RECORDS_TITLE } from '../PlotStudio/variantCombinations'
 import type {
   VariantAxis,
   VariantSelectionValue,
@@ -221,8 +222,14 @@ export function VariantParameterNode({
       {inert && <div style={styles.noValue}>not a variant here</div>}
       {!inert && (
         <div style={styles.listbox}>
-          {axis!.levels.map(level => (
-            <label key={level} style={styles.valueRow}>
+          {axis!.levels.map(level => {
+            const empty = selection.levelHasRecords?.(axis!.column, level) === false
+            return (
+            <label
+              key={level}
+              style={{ ...styles.valueRow, ...(empty ? { opacity: 0.4 } : null) }}
+              title={empty ? NO_RECORDS_TITLE : undefined}
+            >
               <input
                 type="checkbox"
                 checked={selection.isLevelSelected(axis!.column, level)}
@@ -232,7 +239,8 @@ export function VariantParameterNode({
               />
               <span style={styles.valueLabel}>{level}</span>
             </label>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

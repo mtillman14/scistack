@@ -43,14 +43,7 @@ def _spec(text: TextSizes, *, width: float = 14.0) -> PlotSpec:
     # Nested x (session ticks inside subject brackets), a colour legend and a
     # title: every element this feature sizes is drawn. Wide enough that the
     # fixed sizes fit, so nothing here is about crowding.
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-        style=StyleOptions(text=text, width=width, height=7.0, title="Step length"),
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session", style=StyleOptions(text=text, width=width, height=7.0, title="Step length"))
 
 
 def _saved(figure):

@@ -1,8 +1,8 @@
 """Axis lines read from scidb (layers plan, Stage 6).
 
-A ``ReferenceLine`` variable is loaded like a covariate
-(``ScidbSource.covariate_values``) and broadcast onto the figure's rows on its
-own schema keys (``reduce.reference.attach_references``): a trial-level scalar
+An ``AXIS_LINE`` layer's variable is loaded on its own and joined onto the
+figure's rows on its own schema keys by ``ScidbSource.layer_table``
+(``reduce.layers`` → ``reference.join_reference``): a trial-level scalar
 lands on its own trial's trace, a subject-level one on every trace of that
 subject. Neither is stacked with the plotted signal (which would need the same
 shape and level).
@@ -10,28 +10,25 @@ shape and level).
 
 from __future__ import annotations
 
-import pytest
+from dataclasses import replace
 
-from scistackplot import PlotKind, PlotSpec, ReferenceLine, resolve
-from scistackplot.reduce.reference import attach_references
+import pytest
+from scistackplot import Layer, PlotKind, PlotSpec, Slot, resolve
+
 from scistackplotdb import ScidbSource
 
 pytest.importorskip("seaborn")
 
 
-def _spec(*refs, **kw) -> PlotSpec:
-    base = dict(
-        measures=["Signal"], kind=PlotKind.LINE, figure_level="subject",
-        color="session", references=list(refs),
-    )
-    base.update(kw)
-    return PlotSpec(**base)
+def _spec(*lines: str, axis: str = "y") -> PlotSpec:
+    spec = PlotSpec.of("Signal", PlotKind.LINE, figure_level="subject", color="session")
+    axis_lines = [Layer(v, PlotKind.AXIS_LINE, {"value": Slot(v)}, axis=axis) for v in lines]
+    return replace(spec, layers=[*spec.layers, *axis_lines])
 
 
 def test_a_trial_level_scalar_draws_one_line_per_trace(seeded):
-    source = ScidbSource(seeded)
-    spec = _spec(ReferenceLine("StepLength", axis="y"))
-    table = attach_references(source, source.get_table(["Signal"]), spec)
+    spec = _spec("StepLength")
+    table = ScidbSource(seeded).layer_table(spec)
     assert table.measure("StepLength").keys == ["subject", "session", "trial"]
 
     figures = resolve(spec, table)
@@ -46,9 +43,8 @@ def test_a_trial_level_scalar_draws_one_line_per_trace(seeded):
 
 
 def test_a_subject_level_scalar_is_one_neutral_line_per_figure(seeded):
-    source = ScidbSource(seeded)
-    spec = _spec(ReferenceLine("Mass", axis="y"))
-    table = attach_references(source, source.get_table(["Signal"]), spec)
+    spec = _spec("Mass")
+    table = ScidbSource(seeded).layer_table(spec)
     assert table.measure("Mass").keys == ["subject"]
     for figure in resolve(spec, table):
         subject = int(figure.figure_key["subject"])
@@ -56,13 +52,9 @@ def test_a_subject_level_scalar_is_one_neutral_line_per_figure(seeded):
         assert {(m.value, m.color_level) for m in marks} == {(70.0 + subject, None)}
 
 
-def test_a_text_variable_is_refused_and_the_figure_still_draws(seeded, caplog):
-    import logging
-
-    source = ScidbSource(seeded)
-    spec = _spec(ReferenceLine("Condition"))
-    with caplog.at_level(logging.WARNING):
-        table = attach_references(source, source.get_table(["Signal"]), spec)
+def test_a_text_variable_is_refused_and_the_figure_still_draws(seeded):
+    spec = _spec("Condition", axis="x")
+    table = ScidbSource(seeded).layer_table(spec)
     assert "Condition" not in table.measure_names
-    assert "[reference] Condition not loaded" in caplog.text
+    assert table.layer_notes.get("Condition"), "the axis line says why it is not drawn"
     assert resolve(spec, table)

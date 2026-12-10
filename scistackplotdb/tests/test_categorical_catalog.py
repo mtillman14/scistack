@@ -9,6 +9,8 @@ docs/claude/categorical-measures.md.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import logging
 
 import pytest
@@ -65,7 +67,7 @@ def test_the_text_measure_loads_only_the_text_fields(with_gait, caplog):
 def test_the_text_measure_opens_on_a_count_per_category(with_gait):
     table = ScidbSource(with_gait).get_table(["Gait (text)"])
     spec = default_spec(table, "Gait (text)")
-    assert spec.kind is PlotKind.BAR
+    assert [layer.kind for layer in spec.layers] == [PlotKind.BAR]
     assert spec.roles[LEVEL_FACTOR] is Role.GROUP
     [figure] = resolve(spec, table)
     counts = dict(zip(figure.panels[0].frame[X], figure.panels[0].frame[Y]))
@@ -119,9 +121,9 @@ def test_free_text_is_refused_in_place(db):
 def test_the_endpoint_reads_the_variable_of_a_text_measure(with_gait):
     table = ScidbSource(with_gait).get_table(["Gait (text)"])
     spec = default_spec(table, "Gait (text)")
-    code = generate_endpoint(spec, table, input_variable="Gait (text)")
+    code = generate_endpoint(spec, table)
     assert "Gait (text)" not in code.foreach_source
-    assert '"df": Gait' in code.foreach_source
+    assert '"gait_text": Gait,' in code.foreach_source
     # The function melts the text fields, as the source did.
     assert "Side" in code.function_source
 
@@ -130,7 +132,7 @@ def test_the_endpoint_reads_the_variable_of_a_text_measure(with_gait):
 def test_the_text_measure_resolves_both_bar_types(with_gait, stat):
     table = ScidbSource(with_gait).get_table(["Gait (text)"])
     spec = default_spec(table, "Gait (text)")
-    spec = PlotSpec.from_dict({**spec.to_dict(), "categorical": CategoricalOptions(stat=stat).to_dict()})
+    spec = replace(spec, layers=[replace(spec.layers[0], categorical=CategoricalOptions(stat=stat))])
     [figure] = resolve(spec, table)
     values = figure.panels[0].frame[Y].tolist()
     assert len(values) == 2

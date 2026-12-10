@@ -26,6 +26,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import PathCollection  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     ErrorBand,
@@ -113,7 +114,7 @@ def _spec(kind=PlotKind.HBAR, **kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _nested(kind=PlotKind.HBAR, **kwargs) -> PlotSpec:
@@ -430,7 +431,7 @@ def test_generated_code_draws_the_previewed_horizontal_bars(flat):
     spec = _spec(roles=FLAT_ROLES)
     source = generate_plot_function(spec, flat, function_name="plot_h")
     assert 'orient="h"' in source
-    assert "x='M'" in source
+    assert "x='y'" in source
     figure = _run(source, flat.frame, "plot_h")
     try:
         (preview,) = resolve(spec, flat)
@@ -466,7 +467,7 @@ def test_generated_horizontal_code_runs(flat, extra):
         ax = figure.axes[0]
         if spec.style.log_y:
             assert ax.get_xscale() == "log"
-        if spec.show_sample:
+        if spec.layers[0].show_sample:
             assert any(line.get_marker() == "o" for line in ax.get_lines()) or any(
                 isinstance(c, PathCollection) for c in ax.collections
             )

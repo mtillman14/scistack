@@ -31,12 +31,12 @@ from test_mpl_label_fit import gait_table  # noqa: E402,F401
 def _graph1(**kwargs):
     """graph1 as reported: the Show-sample points coloured by subject, so the
     legend lists SS01… under "session / subject" (spec/images/graph1.png)."""
-    return replace(_plain_graph1(**kwargs), sample_color="subject")
+    return _plain_graph1(**kwargs).with_settings(sample_color="subject")
 
 
 def _graph2(**kwargs):
     """graph2 as reported: "InterventionGroup / subject" (graph2.png)."""
-    return replace(_plain_graph2(**kwargs), sample_color="subject")
+    return _plain_graph2(**kwargs).with_settings(sample_color="subject")
 
 
 def _draw(spec, table):
@@ -75,16 +75,7 @@ def test_a_long_title_wraps_before_anything_shrinks():
     5in, sends the legend below: its 17 ticks need the width.)"""
     from scistackplot import PlotKind, PlotSpec, Role, StyleOptions
 
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=PlotKind.BAR,
-        show_sample=["subject"],
-        sample_color="subject",
-        style=StyleOptions(text=FIXED_14, width=5.0, height=4.0),
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], color="session", show_sample=["subject"], sample_color="subject", style=StyleOptions(text=FIXED_14, width=5.0, height=4.0))
     figure = _draw(spec, _roomy_x_table())
     try:
         legend = getattr(figure, LEGEND_ATTR)
@@ -156,7 +147,7 @@ def test_a_legend_too_wide_even_narrowed_goes_below(gait_table):
         _graph2(),
         # Moved below because even narrowed it was too wide; three entries
         # (the subjects left out of the legend) fit in a row or two.
-        replace(_graph2(width=4.0), sample_in_legend=False),
+        _graph2(width=4.0).with_settings(sample_in_legend=False),
     ],
     ids=["graph2", "graph2-narrow-unlisted"],
 )

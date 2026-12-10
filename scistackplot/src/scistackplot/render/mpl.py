@@ -37,7 +37,7 @@ from ..model.table import natural_sort_key
 from ..text.paper import PAPER, apply_paper_axes, describe_paper, figure_rc_params
 from ..text.textsize import ResolvedSizes, sizes_for
 from ..reduce.temporal import apply_mpl_date_axis
-from ..reduce.weights import SAMPLE_EDGE_WIDTH, describe_weights, sample_weight, spaghetti_weight
+from ..reduce.weights import SAMPLE_EDGE_WIDTH, describe_weights, line_weight, sample_weight, spaghetti_weight
 from ..text.ticklabels import (
     BRACKET_POLICY,
     STACKED_BRACKET_POLICY,
@@ -50,6 +50,7 @@ from ..text.ticklabels import (
     label_block,
 )
 from .base import (
+    layer_subsets,
     LONE_POINT_MARKER,
     LONE_POINT_MARKER_PT,
     is_lone_point,
@@ -457,15 +458,21 @@ def _draw_panel(ax, frame: pd.DataFrame, resolved: ResolvedPlot) -> None:
         )
         return
 
-    kind = resolved.kind
+    for kind, subset, drawn in layer_subsets(frame, resolved):
+        _draw_kind(ax, subset, drawn, kind)
+
+
+def _draw_kind(ax, frame: pd.DataFrame, resolved: ResolvedPlot, kind: PlotKind) -> None:
+    """``frame``'s rows drawn as ``kind`` (one layer's, when the layers draw
+    different marks: ``render.base.layer_subsets``)."""
     if kind is PlotKind.HEATMAP:
         _draw_heatmap(ax, frame, resolved)
-    elif kind in (PlotKind.SCATTER, PlotKind.STRIP):
+    elif kind in (PlotKind.POINT, PlotKind.SCATTER, PlotKind.STRIP, PlotKind.REGRESSION):
         _draw_points(ax, frame, resolved, jitter=kind is PlotKind.STRIP)
     elif kind is PlotKind.SPAGHETTI:
         _draw_spaghetti(ax, frame, resolved)
-    elif kind is PlotKind.LINE:
-        _draw_lines(ax, frame, resolved)
+    elif kind in (PlotKind.LINE, PlotKind.CONNECTED):
+        _draw_lines(ax, frame, resolved, markers=kind is PlotKind.CONNECTED)
     elif kind is PlotKind.BAND:
         _draw_band(ax, frame, resolved)
     elif kind in BAR_KINDS:
@@ -476,8 +483,6 @@ def _draw_panel(ax, frame: pd.DataFrame, resolved: ResolvedPlot) -> None:
         _draw_histogram(ax, frame, resolved)
     elif kind is PlotKind.KDE:
         _draw_kde(ax, frame, resolved)
-    elif kind is PlotKind.REGRESSION:
-        _draw_points(ax, frame, resolved, jitter=False)
 
 
 def _draw_kde(ax, frame, resolved) -> None:
@@ -656,8 +661,11 @@ def _linestyle(resolved, rows):
     return MPL_DASHES[dash_style(resolved, rows)]
 
 
-def _draw_lines(ax, frame, resolved) -> None:
+def _draw_lines(ax, frame, resolved, *, markers: bool = False) -> None:
+    """One polyline per series; ``markers`` also marks every point (a
+    connected scatter). Widths from ``weights.line_weight``."""
     style = resolved.spec.style
+    weight = line_weight(style)
     for index, (level, subset) in enumerate(color_groups(frame, resolved)):
         color = palette_for(resolved, level, index)
         for position, (_, line_rows) in enumerate(series_groups(subset, resolved)):
@@ -671,9 +679,9 @@ def _draw_lines(ax, frame, resolved) -> None:
                 ys,
                 color=shaded_color(resolved, line_rows, color),
                 alpha=style.alpha,
-                linewidth=1.4,
-                marker=LONE_POINT_MARKER if lone else None,
-                markersize=LONE_POINT_MARKER_PT,
+                linewidth=weight.line_pt,
+                marker="o" if markers else LONE_POINT_MARKER if lone else None,
+                markersize=weight.marker_pt if markers else LONE_POINT_MARKER_PT,
                 # An uncoloured grouping layer is told apart by dash style —
                 # the same style in every panel and colour (`dash_styles`).
                 linestyle=_linestyle(resolved, line_rows),
@@ -1137,6 +1145,7 @@ def _apply_axes_cosmetics(fig, axes, resolved: ResolvedPlot, n_rows, n_cols, at_
                 # The brackets are drawn after layout (`_fit_x_labels`): they
                 # sit a measured distance below the FITTED tick labels.
             elif is_categorical_x(resolved) and resolved.kind in (
+                PlotKind.POINT,
                 PlotKind.SCATTER,
                 PlotKind.STRIP,
                 PlotKind.SPAGHETTI,

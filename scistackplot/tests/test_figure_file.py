@@ -37,7 +37,7 @@ def _pixels(buffer: io.BytesIO) -> tuple[int, int]:
 CASES = [
     pytest.param(_graph1(), id="graph1"),
     # The legend goes below the panels here: the case "tight" grew most.
-    pytest.param(replace(_graph2(), sample_color="subject"), id="graph2-legend-below"),
+    pytest.param(_graph2().with_settings(sample_color="subject"), id="graph2-legend-below"),
     pytest.param(_graph2(width=14.0), id="graph2-wide"),
 ]
 

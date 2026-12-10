@@ -36,6 +36,7 @@ before the one-hot, and consumed: after the rewrite the column holds 0/1.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import time
 from dataclasses import replace
@@ -111,6 +112,7 @@ def is_categorical_measure(table: LongTable, measure: str | None) -> bool:
     return info.categorical is not None or info.shape is Shape.CATEGORICAL
 
 
+@takes_compiled
 def categorical_mode(spec: PlotSpec, table: LongTable) -> CategoricalStat | None:
     """The mode ``spec`` draws its text measure in, or None for a numeric
     measure. Answers the same before and after :func:`apply_categorical`:
@@ -130,6 +132,7 @@ def categorical_mode(spec: PlotSpec, table: LongTable) -> CategoricalStat | None
     return mode_for_kind(spec.kind, spec.categorical.stat)
 
 
+@takes_compiled
 def pooled_reduction(spec: PlotSpec, table: LongTable) -> str | None:
     """How a collapsed key is POOLED for this spec's text measure: ``"sum"``
     (a count), ``"mean"`` (a proportion: the mean of 0/100 indicators), or
@@ -169,6 +172,7 @@ def free_text_reason(table: LongTable, measure: str | None) -> str | None:
     )
 
 
+@takes_compiled
 def measure_filters(spec: PlotSpec) -> tuple[list[Filter], list[Filter]]:
     """``(on the measure, every other)``: the spec's filters split by whether
     they name the plotted text measure. The first are RECORD filters,
@@ -180,6 +184,7 @@ def measure_filters(spec: PlotSpec) -> tuple[list[Filter], list[Filter]]:
     return own, [f for f in spec.filters if f.column != spec.y_measure]
 
 
+@takes_compiled
 def categorical_problem(spec: PlotSpec, table: LongTable) -> str | None:
     """Why ``spec`` cannot draw its text measure, or None. ``roles.validate``
     raises it; the capability report greys the kinds out with it.
@@ -188,8 +193,8 @@ def categorical_problem(spec: PlotSpec, table: LongTable) -> str | None:
     rewritten (``validate`` runs after :func:`apply_categorical`)."""
     if spec.measures and spec.x_measure is not None and is_categorical_measure(table, spec.y_measure):
         return (
-            f"{spec.y_measure} holds text, which has no values to pair with an x "
-            f"measure. Clear the X variable, or group by {spec.y_measure} instead."
+            f"{spec.value_text} holds text, which has no values to pair with an x "
+            f"measure. Clear the X variable, or group by {spec.value_text} instead."
         )
     mode = categorical_mode(spec, table)
     if mode is None:
@@ -199,14 +204,14 @@ def categorical_problem(spec: PlotSpec, table: LongTable) -> str | None:
         return reason
     if spec.kind not in CATEGORICAL_KINDS:
         return (
-            f"{spec.y_measure} holds text: it is drawn as a count or % bar, a "
+            f"{spec.value_text} holds text: it is drawn as a count or % bar, a "
             f"heatmap, a strip of its categories or a spaghetti — not a "
             f"{spec.kind}."
         )
     own, _rest = measure_filters(spec)
     if any(f.minimum is not None or f.maximum is not None for f in own):
         return (
-            f"{spec.y_measure} holds text, so it is filtered by choosing its "
+            f"{spec.value_text} holds text, so it is filtered by choosing its "
             f"categories, not by a numeric range."
         )
     level = _level_name(spec, table)
@@ -225,12 +230,12 @@ def categorical_problem(spec: PlotSpec, table: LongTable) -> str | None:
         )
     if mode is CategoricalStat.PROPORTION and spec.roles.get(level) is Role.COLLAPSE:
         return (
-            f"Collapsing the categories of {spec.y_measure} would make every % "
+            f"Collapsing the categories of {spec.value_text} would make every % "
             f"100. Filter it to the categories you want, or draw a count."
         )
     if mode is CategoricalStat.VALUE and spec.kind is PlotKind.SPAGHETTI and collapsed:
         return (
-            f"A spaghetti of {spec.y_measure}'s categories joins ONE category "
+            f"A spaghetti of {spec.value_text}'s categories joins ONE category "
             f"per line at each x, and collapsing {', '.join(collapsed)} pools "
             f"several there — text cannot be averaged. Group or separate "
             f"{', '.join(collapsed)} instead, or draw the % of one category "
@@ -249,11 +254,12 @@ def _level_name(spec: PlotSpec, table: LongTable) -> str:
     return name
 
 
+@takes_compiled
 def synthetic_factor_names(spec: PlotSpec, table: LongTable) -> list[str]:
     """The factor :func:`apply_categorical` will add to ``table`` for ``spec``
     — ``[LEVEL_FACTOR]`` for a raw text measure, else ``[]``. So a role for
     it is not mistaken for a stale one before the rewrite has run
-    (``variants.stale_role_names``)."""
+    (``roles.unknown_role_names``)."""
     if not spec.measures or spec.y_measure not in table.measure_names:
         return []
     if table.measure(spec.y_measure).shape is not Shape.CATEGORICAL:
@@ -289,6 +295,7 @@ def measure_label(display: str, mode: CategoricalStat, level: str | None) -> str
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def categorical_step(spec: PlotSpec, table: LongTable) -> CategoricalRewrite | None:
     """The rewrite ``spec`` asks of this table's text measure, or None (a
     numeric measure, or a table already rewritten): what
@@ -341,6 +348,7 @@ def categorical_step(spec: PlotSpec, table: LongTable) -> CategoricalRewrite | N
     )
 
 
+@takes_compiled
 def apply_categorical(spec: PlotSpec, table: LongTable) -> tuple[PlotSpec, LongTable]:
     """``(spec, table)`` with the text measure rewritten into numbers, or both
     unchanged for a numeric measure (or a table already rewritten).

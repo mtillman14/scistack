@@ -3,14 +3,15 @@ import assert from 'node:assert/strict'
 import type { PlotSpec } from '../../generated/api-types.js'
 import { derivedFrom, marksKey, setStatMarks, toggleHiddenBracket, wanted, type MarksResult } from './statMarks.js'
 
+const layer = (extra: Record<string, unknown> = {}) => ({ name: 'Ratings', kind: 'bar' as const, slots: { value: { variable: 'Ratings' } }, ...extra })
 const base = (): PlotSpec => ({
-  measures: ['Ratings'],
+  layers: [layer()],
   roles: { brand: 'group', subject: 'collapse' },
   groups: ['brand'],
-  kind: 'bar',
   stat_marks: { brackets: true },
 })
-const FIELDS = ['measures', 'roles', 'groups', 'aggregate.pooled', 'filters']
+// Python's `design_paths()`: the layers are one path (scistackplot.model.design).
+const FIELDS = ['layers', 'roles', 'groups', 'filters']
 
 test('nothing asked, no key and no request', () => {
   assert.equal(wanted(undefined), false)
@@ -20,17 +21,17 @@ test('nothing asked, no key and no request', () => {
 
 test('a display edit keeps the key; a design or stat_marks edit changes it', () => {
   const key = marksKey(base(), FIELDS)
-  const recoloured = { ...base(), style: { marker_size: 9 }, kind: 'box', aggregate: { error: 'sem' } } as PlotSpec
+  const recoloured = { ...base(), style: { font_size: 9 }, color: 'brand' } as PlotSpec
   assert.equal(marksKey(recoloured, FIELDS), key, 'display fields never re-run a test')
   assert.notEqual(marksKey({ ...base(), groups: ['subject'] }, FIELDS), key)
-  assert.notEqual(marksKey({ ...base(), aggregate: { pooled: true } } as PlotSpec, FIELDS), key)
+  assert.notEqual(marksKey({ ...base(), layers: [layer({ aggregate: { pooled: true } })] } as PlotSpec, FIELDS), key)
   assert.notEqual(marksKey(setStatMarks(base(), { pairs: 'all' }), FIELDS), key)
   assert.notEqual(marksKey(base(), FIELDS, 'a.csv'), key)
 })
 
 test('without the design list every field is part of the key (never stale)', () => {
   const key = marksKey(base(), undefined)
-  assert.notEqual(marksKey({ ...base(), kind: 'box' }, undefined), key)
+  assert.notEqual(marksKey({ ...base(), layers: [layer({ kind: 'box' })] }, undefined), key)
 })
 
 test('hiding a bracket is a toggle on stat_marks.hidden', () => {

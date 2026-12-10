@@ -48,6 +48,8 @@ from ..reduce.compare import plan_comparison, value_column
 from ..model.roles import chain_cut, collapse_order, collapse_steps
 from ..model.shape import Shape
 from ..model.spec import CategoricalStat, LocationFilter, PlotSpec
+from ..model.boundary import takes_compiled
+from ..model.compiled import export_names
 from ..model.table import LongTable
 from ..reduce.temporal import TemporalAxis, from_axis_ms, normalize_mode, zone_title
 
@@ -174,7 +176,7 @@ def data_unavailable(shape: Shape) -> str | None:
         return (
             "This plot draws a 1-D measure (a series per record). Saving its "
             "data is supported for scalar plots only — choose a scalar kind "
-            "(bar, box, violin, scatter, strip), which reduces each record to "
+            "(bar, box, violin, point, strip), which reduces each record to "
             "one value first, and that value is what is saved."
         )
     if shape is Shape.MATRIX_2D:
@@ -182,6 +184,7 @@ def data_unavailable(shape: Shape) -> str | None:
     return f"This plot draws a {shape} measure; saving its data is supported for scalar plots only."
 
 
+@takes_compiled
 def data_export_options(
     spec: PlotSpec,
     roles: dict,
@@ -206,7 +209,7 @@ def data_export_options(
         # "Save data (CSV)" button, so the log must be able to answer it too.
         Log.info(
             "[data-export] unavailable for %s (kind=%s, drawn shape=%s): %s",
-            spec.y_measure,
+            spec.display_name() or spec.y_measure,
             spec.kind,
             shape,
             reason,
@@ -224,6 +227,7 @@ def data_export_options(
     # (`compare.value_column`), so a saved file cannot pass for raw data.
     comparison = plan_comparison(spec, roles, table)
     suffix = _temporal_suffix(spec, table, comparison) + _categorical_suffix(spec, table)
+    names = export_names(spec)
 
     def depth(key: str | None, averaged: list[str], label: str) -> DataDepth:
         columns = _columns(present, averaged, spec, table)
@@ -238,10 +242,10 @@ def data_export_options(
             averaged=averaged,
             columns=columns,
             wide_columns=wide,
-            header=_written(columns, [spec.y_measure], comparison, suffix),
+            header=_written(columns, [spec.y_measure], comparison, suffix, names),
             wide_header=(
                 _written(
-                    wide, _wide_values(wide, columns, field_name, spec), comparison, suffix
+                    wide, _wide_values(wide, columns, field_name, spec), comparison, suffix, names
                 )
                 if wide is not None
                 else None
@@ -309,7 +313,7 @@ def data_export_options(
 
     Log.debug(
         "[data-export] available for %s (kind=%s): %d depth(s) %s",
-        spec.y_measure,
+        spec.value_text,
         spec.kind,
         len(depths),
         [d.key for d in depths],
@@ -327,6 +331,7 @@ def data_export_options(
     )
 
 
+@takes_compiled
 def plot_data(
     spec: PlotSpec,
     table: LongTable,
@@ -496,7 +501,7 @@ def plot_data(
     Log.info(
         "[plot-data] %s: %d figure(s), chain %s, values %s, depth=%s%s -> %d row(s) x %d "
         "column(s) %s",
-        plan.spec.y_measure,
+        plan.spec.value_text,
         len(plan.groups),
         _describe_chain(options),
         comparison.describe() if comparison is not None else "raw",
@@ -563,7 +568,7 @@ def _derived_table(spec: PlotSpec, table: LongTable, which: str) -> pd.DataFrame
     Log.info(
         "[plot-data] %s of %r: %d figure(s) -> %d row(s) x %d column(s) %s",
         "bars" if which == BARS_DEPTH else "fits",
-        spec.y_measure,
+        spec.value_text,
         len(figures),
         len(frame),
         len(frame.columns),
@@ -643,13 +648,25 @@ def _wide_header(
 
 
 def _written(
-    columns: list[str], values: list[str], comparison, suffix: str = ""
+    columns: list[str], values: list[str], comparison, suffix: str = "", names=None
 ) -> list[str]:
     """``columns`` as the file writes them: each of ``values`` (the columns
     holding the compared measure) named by ``compare.value_column``, plus
-    ``suffix`` (a datetime measure's zone: ``M (local time)``)."""
+    ``suffix`` (a datetime measure's zone: ``M (local time)``); a stacked
+    column by its variable (``names``, ``compiled.export_names``)."""
+    names = names or {}
+
+    def renamed(name: str) -> str:
+        if name in names:
+            return names[name]
+        # A field column prefixed with the value column (`_wide_names`).
+        for stacked, variable in names.items():
+            if name.startswith(f"{stacked}."):
+                return variable + name[len(stacked):]
+        return name
+
     return [
-        value_column(comparison, name) + suffix if name in values else name
+        value_column(comparison, renamed(name)) + suffix if name in values else renamed(name)
         for name in columns
     ]
 
@@ -811,6 +828,7 @@ def _describe_chain(options: DataExportOptions) -> str:
 # ---------------------------------------------------------------------------
 
 
+@takes_compiled
 def sample_curves(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
     """One row per SAMPLE per cell, its 1-D curve kept as an ndarray in the
     measure column: the rows a statistical parametric mapping (SPM) test sees.
@@ -835,7 +853,7 @@ def sample_curves(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
     plan = _plan(spec, table)
     if plan.shape is not Shape.SERIES_1D:
         raise ValueError(
-            f"{spec.y_measure} is drawn as {plan.shape} for kind {spec.kind}; sample curves "
+            f"{spec.value_text} is drawn as {plan.shape} for kind {spec.kind}; sample curves "
             f"need a 1-D measure at a line or band kind"
         )
     steps = collapse_steps(plan.spec, plan.roles, plan.table)
@@ -852,6 +870,10 @@ def sample_curves(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
         kept[y] = list(arrays)
         pieces.append(kept)
     out = pd.concat(pieces, ignore_index=True) if pieces else pd.DataFrame(columns=[y])
+    # Named after the variable, as "Save data" writes it (`compiled.export_names`).
+    names = export_names(spec)
+    out = out.rename(columns=names)
+    y = names.get(y, y)
     lengths = Counter(len(a) for a in out[y])
     Log.info(
         "[sample-curves] %s: %d figure(s), %d curve(s), lengths %s, %s averaged first",
@@ -868,6 +890,7 @@ def sample_curves(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
     return out
 
 
+@takes_compiled
 def not_plotted_table(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
     """Every value the figures leave out (``omissions``, the owner), one row
     each: the figure's ITERATE values, the item's location, the variable, the
@@ -895,5 +918,5 @@ def not_plotted_table(spec: PlotSpec, table: LongTable) -> pd.DataFrame:
     if not frame.empty:
         tail = ["variable", "reason", "detail"]
         frame = frame[[c for c in frame.columns if c not in tail] + tail]
-    Log.info("[plot-data] not plotted of %r: %d row(s)", spec.y_measure, len(frame), layer=LAYER)
+    Log.info("[plot-data] not plotted of %r: %d row(s)", spec.value_text, len(frame), layer=LAYER)
     return frame

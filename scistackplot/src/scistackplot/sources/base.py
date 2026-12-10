@@ -18,9 +18,8 @@ from scistacklog import Log
 
 from .dedup import SingleFlight
 from ..text.framesize import format_extent, frame_extent
-from ..model.spec import FactorVariable
+from ..model.spec import FactorVariable, PlotSpec
 from ..model.table import LongTable
-from ..model.where_check import WhereCheck
 
 LAYER = "scistackplot"
 
@@ -77,15 +76,14 @@ class DataSource(Protocol):
         self,
         measures: list[str],
         *,
-        x_measure: str | None = None,
         factor_variables: "list[FactorVariable] | None" = None,
-        where_check: "WhereCheck | None" = None,
     ) -> LongTable:
-        """The long-format table for a plot's measures.
+        """ONE variable's long-format table (``measures`` names exactly one)."""
+        ...
 
-        Several ``measures`` **stack** into one value column plus a
-        ``Variable`` column; ``x_measure`` **joins** as an x axis instead.
-        """
+    def layer_table(self, spec: "PlotSpec") -> LongTable:
+        """A layered spec's drawn layers stacked into one table
+        (``reduce.layers.build_layer_table``)."""
         ...
 
     def joinable_with(self, measure: str) -> list[str]:
@@ -146,13 +144,11 @@ class DataSource(Protocol):
 #: moves controls, and only changes which one when a variant row names another
 #: variable. Four covers that with room to spare; a larger cache would mostly
 #: hold frames nobody is going to ask for again.
-TABLE_CACHE_ENTRIES = 4
+TABLE_CACHE_ENTRIES = 8
+#: (Raised from 4 for layers, 2026-12-09: a three-layer plot holds three
+#: variables' tables plus their stack. The stack copies no array: a 1-D
+#: cell is an object reference, so it costs rows, not samples.)
 
-#: Placeholder the stacked value column carries during the melt, before it is
-#: renamed to the primary measure. See :meth:`BaseSource._stacked` for why the
-#: rename is unavoidable. Deliberately not a plausible column name: it only has
-#: to survive one call, and it must not collide with a real one.
-_STACK_VALUE = "__stacked_value__"
 
 
 class BaseSource:
@@ -170,15 +166,66 @@ class BaseSource:
     def describe(self) -> dict:
         return self._table().describe()
 
+    def layer_table(self, spec: "PlotSpec") -> LongTable:
+        """The ONE stacked table of a layered spec's drawn layers
+        (``reduce.layers.build_layer_table``), memoized beside the variables'
+        tables: resolve's plan cache keys on the table's identity, so the same
+        layers must give the same object until the data moves.
+
+        Keyed on what changes the rows: each drawn layer's name, kind and
+        slots (variable + variant + freeze), and the groupings. Colours,
+        weights and every whole-plot setting are not part of it.
+        """
+        import json
+
+        from ..model import slots as slot_rules
+        from ..reduce.layers import build_layer_table
+
+        # Every layer (axis lines are joined into the stack too). Filters are
+        # not stacking's: they apply to the stacked table (`compile_spec`).
+        key = (
+            "layers",
+            json.dumps(
+                [
+                    # The kind only as far as stacking reads it (which layers
+                    # stack, whether x loads): its group. Line -> Band keeps
+                    # the SAME table, so resolve's plan cache is reused.
+                    [layer.name, slot_rules.stack_group(layer.kind), {n: s.to_dict() for n, s in layer.slots.items()}]
+                    for layer in spec.layers
+                ],
+                sort_keys=True,
+            ),
+            tuple(spec.factor_variables),
+        )
+        variables = [
+            slot.variable for layer in spec.layers for slot in layer.slots.values() if slot.variable
+        ]
+        self._revalidate([*variables, *(g.variable for g in spec.factor_variables)])
+        memo = self._current_table_cache()
+        if key in memo:
+            Log.info("layer_table(%s): table cache HIT", spec.display_name(), layer=LAYER)
+            return memo[key]
+        table = build_layer_table(
+            spec,
+            lambda variable, groupings: self.get_table([variable], factor_variables=groupings),
+        )
+        memo[key] = table
+        while len(memo) > TABLE_CACHE_ENTRIES:
+            memo.pop(next(iter(memo)))
+        return table
+
     def get_table(
         self,
         measures: list[str],
         *,
-        x_measure: str | None = None,
         factor_variables: "list[FactorVariable] | None" = None,
-        where_check: "WhereCheck | None" = None,
     ) -> LongTable:
-        """The long table for these measures, built once per distinct request.
+        """ONE variable's long table, built once per distinct request.
+
+        ``measures`` names exactly one variable (a list, so every caller keeps
+        one call shape). Several variables in one figure are LAYERS
+        (:meth:`layer_table`), which narrows each to its variant and stacks
+        them; there is no second way to stack (one owner, CLAUDE.md NOTE 4).
 
         **Why this is memoized.** Building the table is melt + stack + join, and
         the panel asks for the same one repeatedly: ``plot_resolve`` and
@@ -194,7 +241,7 @@ class BaseSource:
         is.
 
         **Sharing a table between callers is safe** because nothing downstream
-        mutates it — ``apply_variant_sets`` copies before writing its factor,
+        mutates it — ``panel_assignment.with_panels`` copies before writing its factor,
         and every other step (filters, explode, aggregate) builds a new frame.
         There is no in-place write anywhere in ``scistackplot`` or
         ``scistackplotdb``, and ``test_a_cached_table_is_not_mutated_by_use``
@@ -212,18 +259,16 @@ class BaseSource:
         # (2026-09-19, scistackplotdb/tests/test_schema_exclusions.py) — the
         # frame cache re-validated itself, but only on the miss path this hit
         # never reached.
+        if len(measures) != 1:
+            raise ValueError(
+                f"get_table loads ONE variable; got {list(measures)}. Several "
+                f"variables in one figure are layers (layer_table)."
+            )
         self._revalidate(
-            [*measures, *([x_measure] if x_measure else []),
-             *(group.variable for group in (factor_variables or ())),
-             *(f.variable for f in (where_check.filters if where_check else ()))]
+            [*measures, *(group.variable for group in (factor_variables or ()))]
         )
         memo = self._current_table_cache()
-        key = (
-            tuple(measures),
-            x_measure,
-            tuple(factor_variables or ()),
-            where_check,
-        )
+        key = (tuple(measures), tuple(factor_variables or ()))
         label = f"get_table({', '.join(measures)})"
         if key in memo:
             # Hit/miss at INFO because it changes the cost of a request by orders
@@ -247,10 +292,7 @@ class BaseSource:
             with Log.timer(label, layer=LAYER) as timer:
                 with timer.phase("build_table"):
                     table = self._build_table(
-                        measures,
-                        x_measure=x_measure,
-                        factor_variables=factor_variables,
-                        where_check=where_check,
+                        measures, factor_variables=factor_variables
                     )
                     table = self._attach_project_sources(table)
                 # Size the result in cells and SAMPLES, not just rows: a row count
@@ -259,7 +301,7 @@ class BaseSource:
                 # will not return. Scanning only the measure columns keeps this one
                 # O(cells) pass over data the build just touched anyway.
                 with timer.phase("measure_extent"):
-                    measured = [m for m in (*measures, x_measure) if m]
+                    measured = list(measures)
                     extent = frame_extent(table.frame, measured)
             # Plain INFO, not timer.note: note() is silent on a non-live timer,
             # and this is the one number the diagnosis actually turns on.
@@ -393,65 +435,27 @@ class BaseSource:
         self,
         measures: list[str],
         *,
-        x_measure: str | None = None,
         factor_variables: "list[FactorVariable] | None" = None,
-        where_check: "WhereCheck | None" = None,
     ) -> LongTable:
         # `factor_variables` is accepted and ignored: a flat table's factors are
         # already columns of every row, so there is nothing to join in
-        # (`groupable_with` returns none). Accepting it keeps one call shape for
-        # every source rather than making callers branch on which they hold.
-        # `where_check` likewise: a flat table has no variable to check a filter against.
+        # (`groupable_with` returns none).
         table = self._table()
-        requested = [*measures, *([x_measure] if x_measure else [])]
-        unknown = [m for m in requested if m not in table.measure_names]
+        unknown = [m for m in measures if m not in table.measure_names]
         if unknown:
             raise UnknownMeasureError(
                 f"Unknown measure(s) {unknown}. Available: {table.measure_names}"
             )
-        # A flat table already carries every column, so an x measure needs no
-        # join here — only stacking changes the frame's shape.
-        return self._stacked(table, measures) if len(measures) > 1 else table
-
-    def _stacked(self, table: LongTable, measures: list[str]) -> LongTable:
-        """Melt several measure columns into one, plus a ``Variable`` column.
-
-        The CSV equivalent of ``ScidbSource._stacked_table``: two columns of a
-        gait CSV are as much "Raw vs Filtered" as two scidb variables are, and
-        keeping the standalone path capable of it is what keeps the DataSource
-        protocol honest rather than scidb-shaped.
-
-        The melt goes via :data:`_STACK_VALUE` and is renamed afterwards. It has
-        to: the stacked column takes the PRIMARY measure's name, the primary is
-        always one of the columns being melted, and ``DataFrame.melt`` refuses a
-        ``value_name`` that matches any column it is melting. Passing the name
-        directly raised ``ValueError`` for every possible input, so stacking on
-        a CSV or DataFrame source never worked at all — found 2026-09-11 by the
-        first test to ask for it.
-        """
-        from ..reduce.variants import VARIABLE_COLUMN
-
-        primary = measures[0]
-        frame = table.frame
-        id_vars = [c for c in frame.columns if c not in table.measure_names]
-        melted = frame.melt(
-            id_vars=id_vars,
-            value_vars=list(measures),
-            var_name=VARIABLE_COLUMN,
-            value_name=_STACK_VALUE,
-        ).rename(columns={_STACK_VALUE: primary})
-        level_order = {f.name: list(f.levels) for f in table.factors}
-        # Declared order, not observed: the user listed the measures.
-        level_order[VARIABLE_COLUMN] = list(measures)
-        return LongTable.from_frame(
-            melted,
-            factors=[*table.factor_names, VARIABLE_COLUMN],
-            measures=[primary],
-            level_order=level_order,
-            index_column=table.index_column,
-            name=primary,
-            schema_levels=table.schema_levels,
-            measure_labels={primary: " / ".join(measures)},
+        # One column of a flat table: the other measure columns leave, so a
+        # layer's stack carries only its own value.
+        others = [m for m in table.measure_names if m not in measures]
+        if not others:
+            return table
+        return replace(
+            table,
+            frame=table.frame.drop(columns=others),
+            measures=[info for info in table.measures if info.name in measures],
+            name=measures[0],
         )
 
     def joinable_with(self, measure: str) -> list[str]:

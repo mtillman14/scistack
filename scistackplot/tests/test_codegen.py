@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     PlotKind,
     PlotSpec,
@@ -32,29 +33,18 @@ def _run(source: str, frame, function_name: str):
 
 
 def test_generated_box_plot_runs(scalar_table, scalar_frame):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     source = generate_plot_function(spec, scalar_table)
 
-    assert source.startswith("def plot_steplength(df, filename):")
+    # One input per slot, named after its variable.
+    assert source.startswith("def plot_steplength(steplength, filename):")
     figure = _run(source, scalar_frame, "plot_steplength")
     assert figure.axes
     matplotlib.pyplot.close(figure)
 
 
 def test_generated_code_uses_seaborn_not_this_package(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     source = generate_plot_function(spec, scalar_table)
 
     assert "sns.catplot" in source
@@ -63,13 +53,7 @@ def test_generated_code_uses_seaborn_not_this_package(scalar_table):
 
 
 def test_generated_band_plot_runs(series_table, series_frame):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.BAND,
-        aggregate=Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD),
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session", aggregate=Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD))
     source = generate_plot_function(spec, series_table)
 
     assert "df.explode" in source
@@ -81,12 +65,7 @@ def test_generated_band_plot_runs(series_table, series_frame):
 
 def test_generated_collapse_emits_a_groupby(scalar_table, scalar_frame):
     # trial averages away within subject; subject is the sample, drawn as it is.
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"])
     source = generate_plot_function(spec, scalar_table)
 
     assert "# collapse trial within subject, session" in source
@@ -96,12 +75,7 @@ def test_generated_collapse_emits_a_groupby(scalar_table, scalar_frame):
 
 
 def test_generated_filters_are_applied(scalar_table, scalar_frame):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE, "session": Role.COLLAPSE}, filters=[Filter(column="session", include=["pre"])])
     source = generate_plot_function(spec, scalar_table)
 
     assert "isin(['pre'])" in source
@@ -110,13 +84,7 @@ def test_generated_filters_are_applied(scalar_table, scalar_frame):
 
 
 def test_generated_code_keeps_the_legend_for_several_colour_levels(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     source = generate_plot_function(spec, scalar_table)
 
     assert "hue='session'" in source
@@ -130,14 +98,7 @@ def test_generated_code_drops_the_legend_for_one_colour_level(
     scalar_table, scalar_frame
 ):
     """Same rule as the renderers: one level, no legend — preview and export agree."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session", filters=[Filter(column="session", include=["pre"])])
     source = generate_plot_function(spec, scalar_table)
 
     assert "legend=False" in source
@@ -154,13 +115,7 @@ def test_the_legend_is_kept_when_the_colour_is_the_x_axis(scalar_table, scalar_f
     the same entries."""
     from scistackplot import render_matplotlib, resolve
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=kind,
-    )
+    spec = PlotSpec.of("StepLength", kind, roles={"subject": Role.COLLAPSE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"], color="session")
     source = generate_plot_function(spec, scalar_table)
     assert "legend=True" in source
 
@@ -179,22 +134,12 @@ def test_the_legend_is_kept_when_the_colour_is_the_x_axis(scalar_table, scalar_f
 def test_a_nested_axis_needs_no_legend_override(scalar_table):
     """With the colour composed into a nested `_x`, the hue is not redundant
     and seaborn draws the legend by itself — nothing extra is emitted."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     assert "legend=True" not in generate_plot_function(spec, scalar_table)
 
 
 def test_iterate_factors_are_documented_as_foreach_keys(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE})
     source = generate_plot_function(spec, scalar_table)
     assert "One figure per subject" in source
     assert "for_each iteration keys" in source
@@ -209,10 +154,7 @@ def test_a_spec_with_no_x_factor_builds_its_own_x_column(scalar_table, scalar_fr
     that first factor is an iteration key here and so is NOT a column of the
     frame the function receives.
     """
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.ITERATE},
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.ITERATE})
     source = generate_plot_function(spec, scalar_table)
 
     assert "df['Observation'] = \"\"" in source
@@ -230,13 +172,7 @@ def test_a_spec_with_no_x_factor_builds_its_own_x_column(scalar_table, scalar_fr
 
 
 def test_embedded_spec_round_trips_out_of_generated_source(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     source = generate_plot_function(spec, scalar_table)
     assert extract_spec(source) == spec
 
@@ -246,13 +182,7 @@ def test_extract_spec_returns_none_for_handwritten_code():
 
 
 def test_generated_script_is_runnable_source(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     script = generate_script(spec, scalar_table)
 
     compile(script, "<generated>", "exec")  # syntax must be valid
@@ -269,9 +199,7 @@ def test_generated_heatmap_runs():
         {"subject": ["01", "02"], "Map": [np.zeros((4, 5)), np.ones((4, 5))]}
     )
     table = LongTable.from_frame(frame, factors=["subject"], measures=["Map"])
-    spec = PlotSpec(
-        measures=["Map"], roles={"subject": Role.COLLAPSE}, kind=PlotKind.HEATMAP
-    )
+    spec = PlotSpec.of("Map", PlotKind.HEATMAP, roles={"subject": Role.COLLAPSE})
 
     figure = _run(generate_plot_function(spec, table), frame, "plot_map")
     assert figure.axes
@@ -304,19 +232,13 @@ def test_a_ruled_column_layout_is_exported_as_col_order(bilateral_table):
     from scistackplot import FacetOptions, PlotKind, PlotSpec, Role
     from scistackplot.model.spec import MatchOp, Matcher
 
-    spec = PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.BAND,
-        facet=FacetOptions(
+    spec = PlotSpec.of("RawEMG", PlotKind.BAND, roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE}, color="subject", facet=FacetOptions(
             n_cols=2,
             cols=[
                 Matcher(op=MatchOp.CONTAINS, value="QUAD"),
                 Matcher(op=MatchOp.CONTAINS, value="HAM"),
             ],
-        ),
-    )
+        ))
     source = generate_plot_function(spec, bilateral_table)
 
     assert "col_wrap=2" in source
@@ -338,11 +260,7 @@ def test_facet_names_are_exported_as_y_labels_not_titles(
     said in the generated code too. Run, not just grepped: the ylabel loop reads
     ``axes_dict``, and a snippet that raises is worse than no export at all.
     """
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE})
     source = generate_plot_function(spec, scalar_table)
     assert 'g.set_titles("")' in source
 
@@ -358,13 +276,7 @@ def test_facet_names_are_exported_as_y_labels_not_titles(
 
 def test_an_unfaceted_export_keeps_the_measure_on_the_y_axis(scalar_table):
     """No facets, nothing to rename the axis after — and no titles to suppress."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
     source = generate_plot_function(spec, scalar_table)
 
     assert "set_titles" not in source
@@ -380,12 +292,7 @@ def test_a_layout_with_holes_says_seaborn_cannot_express_it(struct_table):
     from scistackplot import FacetOptions, PlotKind, PlotSpec, Role
     from scistackplot.model.spec import MatchOp, Matcher
 
-    spec = PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.BAND,
-        facet=FacetOptions(
+    spec = PlotSpec.of("RawEMG", PlotKind.BAND, roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE}, color="subject", facet=FacetOptions(
             # RHAM (0,0), RTA (0,1), LMG (1,2) — cell (1,0) stays empty.
             rows=[
                 Matcher(op=MatchOp.STARTS_WITH, value="R"),
@@ -396,8 +303,7 @@ def test_a_layout_with_holes_says_seaborn_cannot_express_it(struct_table):
                 Matcher(op=MatchOp.ENDS_WITH, value="TA"),
                 Matcher(op=MatchOp.ENDS_WITH, value="MG"),
             ],
-        ),
-    )
+        ))
     source = generate_plot_function(spec, struct_table)
     assert "seaborn cannot express" in source
     assert "col_order=" not in source
@@ -412,21 +318,14 @@ def test_a_layout_with_holes_says_seaborn_cannot_express_it(struct_table):
 
 
 def _collapsed_spec(**kwargs) -> PlotSpec:
-    return PlotSpec(
-        measures=["Signal"],
-        kind=PlotKind.VIOLIN,
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        **kwargs,
-    )
+    return PlotSpec.of("Signal", PlotKind.VIOLIN, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session", **kwargs)
 
 
 def test_generated_violin_of_a_1d_measure_runs(series_table, series_frame):
     source = generate_plot_function(_collapsed_spec(), series_table)
 
     assert "import numpy as np" in source
-    assert "def _collapse_signal(_cell):" in source
+    assert "def _collapse_y(_cell):" in source
     assert ".explode(" not in source, "the samples are summarized, not exploded"
     assert "sns.catplot" in source
 
@@ -447,12 +346,7 @@ def test_the_generated_collapse_matches_the_preview(series_table, series_frame):
 
     # A scatter of a 1-D measure: a scalar kind, so it collapses, and seaborn's
     # strip marks carry the plotted values where a violin's outline does not.
-    spec = PlotSpec(
-        measures=["Signal"],
-        kind=PlotKind.SCATTER,
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-    )
+    spec = PlotSpec.of("Signal", PlotKind.POINT, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"])
 
     figure = _run(generate_plot_function(spec, series_table), series_frame, "plot_signal")
     exported = sorted(
@@ -489,22 +383,16 @@ def test_the_docstring_says_the_points_are_summaries(series_table):
 def test_the_embedded_spec_round_trips_with_the_statistic(series_table):
     spec = _collapsed_spec(cell_statistic=Statistic.MEDIAN)
     recovered = extract_spec(generate_plot_function(spec, series_table))
-    assert recovered.cell_statistic is Statistic.MEDIAN
-    assert recovered.kind is PlotKind.VIOLIN
+    assert recovered.layers[0].cell_statistic is Statistic.MEDIAN
+    assert recovered.layers[0].kind is PlotKind.VIOLIN
 
 
 def test_a_line_of_the_same_measure_still_explodes(series_table, series_frame):
     """The collapse is implied by the KIND: a 1-D kind must be untouched."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        kind=PlotKind.LINE,
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session", "subject"],
-        color="subject",
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session", "subject"], color="subject")
     source = generate_plot_function(spec, series_table)
     assert ".explode(" in source
-    assert "_collapse_signal" not in source
+    assert "_collapse_y" not in source
 
 
 # --- the collapse chain, exported ------------------------------------------
@@ -543,7 +431,7 @@ def _bar_spec(**kwargs) -> PlotSpec:
         aggregate=Aggregation(statistic=Statistic.MEAN, error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_the_chain_is_emitted_deepest_first_and_the_sample_is_left(unbalanced):
@@ -590,7 +478,7 @@ def test_a_scatter_export_draws_the_sample_not_its_mean(unbalanced):
     """Schema-level parity (2026-09-19): only the pre-collapse is emitted; the
     subject rows reach seaborn as they are, one point each."""
     frame, table = unbalanced
-    source = generate_plot_function(_bar_spec(kind=PlotKind.SCATTER), table)
+    source = generate_plot_function(_bar_spec(kind=PlotKind.POINT), table)
     assert "# collapse trial within subject, session — averaged away" in source
     assert "the sample's mean" not in source
     assert source.count("groupby(") == 1
@@ -609,13 +497,7 @@ def test_dashes_are_emitted_for_an_uncoloured_series_layer(series_table, series_
     """An uncoloured grouping layer on a band is told apart by dash style in
     the preview (D4); the export says the same with seaborn's `style=` and
     `dashes=`, using the same cycle."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        color="session",
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], color="session")
     source = generate_plot_function(spec, series_table)
     assert "df['_dash'] = df['subject'].astype(str)" in source
     assert "style='_dash'" in source and "dashes=_dashes" in source
@@ -627,12 +509,6 @@ def test_dashes_are_emitted_for_an_uncoloured_series_layer(series_table, series_
 
 
 def test_no_dashes_without_an_uncoloured_layer(series_table):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        color="subject",
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.BAND, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["subject"], color="subject")
     source = generate_plot_function(spec, series_table)
     assert "_dash" not in source

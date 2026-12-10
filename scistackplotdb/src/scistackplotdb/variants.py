@@ -3,9 +3,9 @@ Variant selection, in scidb's vocabulary.
 
 Two jobs, both translations rather than policy:
 
-* :func:`variant_set` turns a ``scidb.Variant`` — the selector a scientist
+* :func:`variant_slot` turns a ``scidb.Variant`` — the selector a scientist
   already writes in ``for_each`` — into the column-keyed
-  ``scistackplot.VariantSet`` a spec can serialize. Writing the selector once
+  ``scistackplot.Slot`` a layer can serialize. Writing the selector once
   and having it mean the same thing in a run and in a figure is the whole point;
   a second, plotting-only dialect for "the v1 records" would be one more thing
   to keep in sync and one more thing to get wrong.
@@ -28,7 +28,7 @@ from scistackplot import (
     CODE_FACTOR_PREFIX,
     RUN_FACTOR_PREFIX,
     LongTable,
-    VariantSet,
+    Slot,
     natural_sort_key,
 )
 
@@ -73,26 +73,20 @@ def _check_column_vocabulary() -> None:
 _check_column_vocabulary()
 
 
-def variant_set(
-    name: str | None,
-    variant: Any,
-    table: LongTable | None = None,
-) -> VariantSet:
+def variant_slot(variant: Any, table: LongTable | None = None) -> Slot:
     """
-    Build a named :class:`~scistackplot.model.spec.VariantSet` from a ``scidb.Variant``.
+    A layer's :class:`~scistackplot.model.spec.Slot` from a ``scidb.Variant``:
+    its variable, and the ONE variant it names (one level per axis).
 
     ::
 
-        table = source.get_table(["StepLength"])
-        spec = PlotSpec(
-            measures=["StepLength"],
-            variant_sets=[
-                variant_set("baseline",   Variant(StepLength, code_version="v1"), table),
-                variant_set("new filter", Variant(StepLength, fn="bandpass", low_hz=20), table),
-            ],
-            roles={"Variant": Role.GROUP, "session": Role.GROUP},
-            groups=["Variant", "session"], color="Variant",
-        )
+        table = source.variant_table("StepLength")
+        spec = PlotSpec(layers=[
+            Layer("baseline",   PlotKind.BAR, {"value": variant_slot(Variant(StepLength, code_version="v1"), table)}),
+            Layer("new filter", PlotKind.BAR, {"value": variant_slot(Variant(StepLength, fn="bandpass", low_hz=20), table)}),
+        ])
+
+    Comparing two variants is two layers (each slot draws exactly one).
 
     ``table`` is what resolves the *abbreviations* scidb allows — a bare
     ``code_version=`` (which function?) and a bare branch-param name (which
@@ -106,12 +100,25 @@ def variant_set(
     branch_params = getattr(variant, "branch_params", None)
     if branch_params is None:
         raise TypeError(
-            f"variant_set expects a scidb.Variant (or anything carrying "
+            f"variant_slot expects a scidb.Variant (or anything carrying "
             f"branch_params); got {type(variant).__name__}. For a selection you "
             f"have already written as columns, build "
-            f"scistackplot.VariantSet(name, selection) directly."
+            f"scistackplot.Slot(variable, variant) directly."
         )
-    return VariantSet(name=name, selection=selection_for(branch_params, table))
+    selection = selection_for(branch_params, table)
+    many = sorted(column for column, value in selection.items() if isinstance(value, (list, tuple, set)))
+    if many:
+        raise ValueError(
+            f"A slot draws exactly one variant; {many} name several values. "
+            f"Make one layer per value."
+        )
+    # `Variant.var_type`: the variable class (scidb.model.variant). A wrapper
+    # (`ColumnSelection`, a nested Variant) names no plain class: the table's.
+    var_type = getattr(variant, "var_type", None)
+    variable = var_type.__name__ if isinstance(var_type, type) else (table.name if table is not None else None)
+    if not variable:
+        raise ValueError("variant_slot cannot tell which variable this Variant is of; pass its table.")
+    return Slot(variable, variant={column: str(value) for column, value in selection.items()})
 
 
 def selection_for(

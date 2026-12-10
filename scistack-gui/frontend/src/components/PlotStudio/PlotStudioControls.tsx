@@ -10,8 +10,10 @@ import { roundTo, stepValue } from './stepper'
 import { type SizeUnit, unitInfo, fromInches, toInches } from './figureUnits'
 import { type Matcher, type MatchOp } from './plotSpecReducer'
 import { type LevelGroup, readBuckets, unusedLevels, writeBuckets, assignLevels, levelRange, combineSummary, renameBucket } from './combine'
-import { SAVE_DPI, FactorInfo, Filter, SpanInfo, describeSpan, VariantSummary, Capabilities, MATCH_OPS, Spec } from './plotStudioTypes'
+import { SAVE_DPI, FactorInfo, Filter, KIND_LABELS, type LayerKindInfo, Capabilities, MATCH_OPS, Spec } from './plotStudioTypes'
+import type { LayerRow } from './useCombines'
 import { styles } from './plotStudioStyles'
+import { leadLayer } from './layers'
 
 export interface ShellProps {
   variable: string
@@ -536,211 +538,133 @@ export function RuleSlots({ title, count, rules, onEdit }: RuleSlotsProps) {
   )
 }
 
-export interface VariantRow {
-  /** The user's name, or null while the label follows the selection. */
-  explicitName: string | null
-  /** What the selection says it is, used as the placeholder. */
-  autoLabel: string
-  /** False until the row selects something. Such a row changes nothing. */
-  defined: boolean
-  /** Rows it contributes, once the backend has measured it. */
-  rowCount?: number
-  /** Which variable this row draws from; null means the plot's primary measure. */
-  variable: string | null
-  /** Code axes it leaves open and disagrees on, with which locations hold
-   *  which version. See `SpanInfo`. */
-  spans: Record<string, SpanInfo>
-  /** A reopened saved plot's code versions (`{"Code:fn": ["v1"]}`), empty when none. */
-  frozen: Record<string, string[]>
-  /** The row always draws current code (answered "switch to latest"). */
-  followLatest: boolean
-}
+/** One row of the Layers section (`useCombines.layerRows`). */
+export type LayerRowView = LayerRow
 
-export interface VariantRowsProps {
-  rows: VariantRow[]
-  /** The plot's primary measure — what a row with no variable draws from. */
-  primary: string
-  /** Other variables a row may draw from (same shape, same schema level). */
-  stackable: string[]
-  onRename: (index: number, name: string | null) => void
-  onSetVariable: (index: number, variable: string | null) => void
+export interface LayerRowsProps {
+  rows: LayerRowView[]
+  /** What "+ Add layer" may pick, offered as the picker's first step. */
+  onRename: (index: number, name: string) => void
+  onSetVariable: (index: number, variable: string) => void
+  onSetKind: (index: number, kind: LayerKindInfo) => void
+  onSetX: (index: number, variable: string | null) => void
   onEdit: (index: number) => void
   onRemove: (index: number) => void
   onAdd: () => void
 }
 
 /**
- * The Variants section: a name and a "select on the DAG" button, per row.
- *
- * Shaped like Factors — two columns, many rows — because it is the same kind of
- * list: a thing, and what to do with it. The name is editable and lands in the
- * figure's legend, which is the whole reason a variant is *named* rather than
- * numbered: "baseline" and "20 Hz filter" survive being read a week later,
- * "variant 2" does not.
- *
- * The selection itself is not editable here. It is a point in a space whose
- * coordinates are pipeline nodes, and the pipeline canvas is already the
- * picture of that space — see VariantDagPopup.
+ * The Layers section: per layer, its name, its variable (the value / y slot,
+ * picked from `plot_slot_candidates`), its plot type (the kinds the backend
+ * says THIS layer may use), its x when the type has one, and "⋔ Variant" to
+ * choose the one variant its slot draws on the pipeline graph
+ * (VariantDagPopup in one-choice mode). Nothing here decides what a kind,
+ * slot or variant means: those are the backend's reports.
  */
-export function VariantRows({
-  rows,
-  primary,
-  stackable,
-  onRename,
-  onSetVariable,
-  onEdit,
-  onRemove,
-  onAdd,
-}: VariantRowsProps) {
+export function LayerRows({ rows, onRename, onSetVariable, onSetKind, onSetX, onEdit, onRemove, onAdd }: LayerRowsProps) {
   return (
     <div style={styles.variantPicker}>
-      {rows.map((row, index) => (
-        <div key={index} style={styles.variantSetRow}>
-          <input
-            value={row.explicitName ?? ''}
-            placeholder={row.autoLabel}
-            onChange={e => onRename(index, e.target.value || null)}
-            style={styles.variantNameInput}
-            title={
-              row.explicitName === null
-                ? `Named from its selection: ${row.autoLabel}. Type to override.`
-                : 'The name this variant carries in the figure'
-            }
-          />
-          {/* Which variable this row draws from — ALWAYS shown, as a dropdown
-              when there is something to switch to and as a plain label when
-              there is not.
-              It used to appear only when another variable could be stacked, so
-              the common single-variable case rendered a row that never said what
-              it was plotting. With rows now able to name different variables,
-              a row that does not state its own is unreadable: two rows called
-              "current" and "v1" say nothing about which is EMG and which is
-              force. The name is the subject of the row; the selection is only
-              what narrows it. */}
-          {stackable.length > 0 ? (
+      {rows.map((row, index) => {
+        const valueChoices = row.candidates[row.slot ?? 'value'] ?? []
+        const variables = valueChoices.includes(row.variable) ? valueChoices : [row.variable, ...valueChoices]
+        const xChoices = row.candidates.x ?? []
+        const kinds = row.kinds.filter(k => k.available || k.kind === row.kind)
+        return (
+          <div key={row.name} style={{ ...styles.variantSetRow, flexWrap: 'wrap' }} data-testid="layer-row">
+            <input
+              defaultValue={row.name}
+              key={`name-${row.name}`}
+              onBlur={e => { if (e.target.value.trim() && e.target.value !== row.name) onRename(index, e.target.value) }}
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+              style={styles.variantNameInput}
+              title="The layer's name: its legend entry, and how its settings are addressed"
+            />
             <select
-              value={row.variable ?? ''}
-              onChange={e => onSetVariable(index, e.target.value || null)}
+              value={row.variable}
+              onChange={e => onSetVariable(index, e.target.value)}
               style={styles.variantVariableSelect}
-              title="The variable this variant plots"
+              title={row.lead ? 'The variable this layer plots' : 'The variable this layer plots (one that stacks with the first layer)'}
             >
-              <option value="">{primary}</option>
-              {stackable.map(name => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
+              {variables.map(name => <option key={name} value={name}>{name}</option>)}
             </select>
-          ) : (
-            <span
-              style={styles.variantVariableLabel}
-              title="The variable this variant plots — nothing else here can be plotted alongside it"
-            >
-              {row.variable ?? primary}
-            </span>
-          )}
-          <button
-            type="button"
-            style={styles.variantSelectButton}
-            onClick={() => onEdit(index)}
-            title="Choose this variant on the pipeline graph"
-          >
-            ⋔ Select
-          </button>
-          {/* One variant is the pin; there is nothing to remove down to zero. */}
-          {rows.length > 1 && (
+            {kinds.length > 0 && (
+              <select
+                value={row.kinds.find(k => k.kind === row.kind && (!k.function || k.selected))?.id ?? row.kind}
+                onChange={e => {
+                  const entry = row.kinds.find(k => (k.id ?? k.kind) === e.target.value)
+                  if (entry) onSetKind(index, entry)
+                }}
+                style={styles.variantVariableSelect}
+                title="This layer's plot type (another layer must be drawn the same way as the first)"
+              >
+                {kinds.map(k => (
+                  <option key={k.id ?? k.kind} value={k.id ?? k.kind} title={k.reason ?? undefined}>
+                    {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
+                  </option>
+                ))}
+              </select>
+            )}
+            {row.hasX && (
+              <select
+                value={row.x ?? ''}
+                onChange={e => onSetX(index, e.target.value || null)}
+                style={styles.variantVariableSelect}
+                title="The variable on x for this layer"
+              >
+                <option value="">x: choose…</option>
+                {[...new Set([...(row.x ? [row.x] : []), ...xChoices])].map(name => (
+                  <option key={name} value={name}>x: {name}</option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
-              style={styles.variantRemove}
-              onClick={() => onRemove(index)}
-              title="Remove this variant"
+              style={styles.variantSelectButton}
+              onClick={() => onEdit(index)}
+              title="Choose the one variant this layer draws, on the pipeline graph"
             >
+              ⋔ {row.label || 'Variant'}
+            </button>
+            <button type="button" style={styles.variantRemove} onClick={() => onRemove(index)} title="Remove this layer">
               ✕
             </button>
-          )}
-          {/* An unfilled row is inert, not broken: it must not wear the same
-              warning as a selection that genuinely matched nothing. */}
-          {!row.defined && (
-            <span style={styles.variantUnsetTag} title="Nothing chosen yet — this row does not affect the figure. Pick a variable, or Select a variant on the graph.">
-              not set
-            </span>
-          )}
-          {/* A reopened saved plot drawing the code version it was saved with.
-              Grey: a deliberate state, not a problem. */}
-          {Object.keys(row.frozen).length > 0 && (
-            <span
-              style={styles.variantUnsetTag}
-              title={
-                'This saved plot shows the code version it was saved with: ' +
-                Object.entries(row.frozen)
-                  .map(([column, levels]) => `${column.replace(/^Code:/, '')} ${levels.join('+')}`)
-                  .join(', ') +
-                '. Select a variant to change it.'
-              }
-            >
-              saved version
-            </span>
-          )}
-          {row.followLatest && (
-            <span
-              style={styles.variantUnsetTag}
-              title="This saved plot always shows the latest code version"
-            >
-              follows latest
-            </span>
-          )}
-          {row.defined && row.rowCount === 0 && (
-            <span style={styles.variantEmptyTag} title="This selection matched no records — check it against what has actually run">
-              no data
-            </span>
-          )}
-          {Object.keys(row.spans).length > 0 && (
-            <span
-              style={styles.variantEmptyTag}
-              title={
-                `This variant's rows were built by more than one version of the ` +
-                `code, or more than one set of run options (distribute/as_table): ` +
-                `${Object.values(row.spans)
-                  .map(describeSpan)
-                  .join(' | ')}. Pin a version on it, or split it into one ` +
-                `variant per version.`
-              }
-            >
-              pools {Object.keys(Object.values(row.spans)[0].versions).length} versions
-            </span>
-          )}
-        </div>
-      ))}
+            {/* A reopened saved plot drawing the code version it was saved with.
+                Grey: a deliberate state, not a problem. */}
+            {Object.keys(row.frozen).length > 0 && (
+              <span
+                style={styles.variantUnsetTag}
+                title={
+                  'This saved plot shows the code version it was saved with: ' +
+                  Object.entries(row.frozen).map(([column, level]) => `${column.replace(/^Code:/, '')} ${level}`).join(', ') +
+                  '. Choose a variant to change it.'
+                }
+              >
+                saved version
+              </span>
+            )}
+            {row.followLatest && (
+              <span style={styles.variantUnsetTag} title="This saved plot always shows the latest code version">
+                follows latest
+              </span>
+            )}
+            {row.rows === 0 && (
+              <span style={styles.variantEmptyTag} title={row.notes.join('\n') || 'This layer drew no records'}>
+                no data
+              </span>
+            )}
+            {row.follows && <div style={styles.hint}>{row.follows}</div>}
+            {row.rows !== 0 && row.notes.map(note => <div key={note} style={styles.hint}>{note}</div>)}
+          </div>
+        )
+      })}
       <button
         type="button"
         style={styles.variantAdd}
         onClick={onAdd}
-        title="Plot another variable, or another variant of this one, alongside"
+        title="Plot another variable, or another variant of one, as a new layer"
       >
-        + Add series
+        + Add layer
       </button>
-    </div>
-  )
-}
-
-/**
- * How much of the variant space is on screen.
- *
- * The readout matters as much as the rows. A canvas or a factor list shows
- * coordinates; neither shows the PRODUCT, and an exploding panel count is the
- * thing that actually catches people out.
- */
-export function VariantReadout({ summary }: { summary?: VariantSummary }) {
-  if (!summary || summary.factors.length === 0) return null
-  const { total_combinations, selected_combinations } = summary
-  const none = selected_combinations === 0
-  return (
-    <div style={none ? styles.variantCountEmpty : styles.variantCount}>
-      {none
-        ? 'Nothing selected — the figure would be empty.'
-        : `${selected_combinations} of ${total_combinations} variant combination${
-            total_combinations === 1 ? '' : 's'
-          }`}
     </div>
   )
 }
@@ -1268,7 +1192,7 @@ export function sampleNote(capabilities: Capabilities | null | undefined, spec: 
   if (!chain || chain.order.length === 0) {
     return 'Nothing is collapsed, so there is no sample: each mark is one value and has no error bar.'
   }
-  const error = spec?.aggregate?.error ?? 'sd'
+  const error = leadLayer(spec)?.aggregate?.error ?? 'sd'
   if (chain.pooled) {
     return `Pooled: every level of ${chain.order.join(' × ')} is one observation; ${error} across all of them.`
   }

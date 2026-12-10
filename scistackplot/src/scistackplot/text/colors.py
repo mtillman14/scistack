@@ -31,6 +31,7 @@ See docs/claude/plot-colors.md.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import re
 from dataclasses import dataclass, field, replace
@@ -192,6 +193,7 @@ def _raw(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+@takes_compiled
 def mark_colors(spec, table) -> MarkColors:
     """The plot's pins over the project's, for ``table``'s factors.
 

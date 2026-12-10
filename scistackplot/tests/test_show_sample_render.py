@@ -18,6 +18,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import PathCollection  # noqa: E402
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -67,7 +68,7 @@ def _spec(show, kind=PlotKind.BAR, **kwargs) -> PlotSpec:
         show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _figure(spec, table):
@@ -371,7 +372,7 @@ def _nested_spec(groups, show=("subject",), **kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD), show_sample=list(show),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _runs(spec, table):

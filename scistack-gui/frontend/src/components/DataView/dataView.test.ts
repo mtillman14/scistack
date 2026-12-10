@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -142,4 +142,33 @@ test('deletePlanText names what goes, downstream, and removed rows', () => {
     'Delete subject=01 everywhere: 6 record(s) (2 Raw, 4 Filt), including downstream 4 Filt, '
     + '3 location row(s) leave the Data view. Ctrl Z undoes it.\n⚠ odd',
   )
+})
+
+// --- "Plot…" (.claude/plan-data-view-plot-at-level.md) -----------------------
+
+test('Plot… on a trial cell opens one figure per trial, on that trial', () => {
+  const c = column('Angles', KEYS, { 'subject=1|trial=1': 'present', 'subject=1|trial=2': 'present' })
+  assert.deepEqual(plotAtCell(c, [['subject', '1'], ['trial', '2']]), {
+    variable: 'Angles', figureAt: [['subject', '1'], ['trial', '2']],
+  })
+  assert.equal(plotAtLabel([['subject', '1'], ['trial', '2']]), 'Plot… (one figure per trial)')
+})
+
+test('Plot… on the subject row of a trial-level variable opens one figure per subject', () => {
+  const c = column('Angles', KEYS, { 'subject=1|trial=1': 'present', 'subject=1|trial=2': 'present' })
+  assert.deepEqual(plotAtCell(c, [['subject', '1']])?.figureAt, [['subject', '1']])
+  assert.equal(plotAtLabel([['subject', '1']]), 'Plot… (one figure per subject)')
+})
+
+test('Plot… on an inherited cell plots at the variable’s own level', () => {
+  const c = column('Mass', ['subject'], { 'subject=1': 'present' })
+  const at = plotAtCell(c, [['subject', '1'], ['trial', '3']])
+  assert.deepEqual(at?.figureAt, [['subject', '1']])
+  assert.deepEqual(at?.figureAt, inheritedFrom(c, [['subject', '1'], ['trial', '3']]))
+})
+
+test('no Plot… where the row shows no cell for the column', () => {
+  const c = column('Mass', ['subject'], {})
+  assert.equal(plotAtCell(c, [['subject', '1']]), null)
+  assert.equal(plotAtLabel([]), 'Plot… (one figure)')
 })

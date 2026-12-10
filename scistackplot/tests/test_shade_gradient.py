@@ -20,6 +20,7 @@ import pytest
 
 matplotlib.use("Agg")
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     WHOLE_DATASET,
     LongTable,
@@ -62,7 +63,7 @@ def table(frame) -> LongTable:
 def _spec(**kw) -> PlotSpec:
     base = dict(measures=["y"], kind=PlotKind.LINE, figure_level="subject", color="condition")
     base.update(kw)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_shade_mix_runs_from_light_to_the_colour():
@@ -91,11 +92,7 @@ def test_mono_draws_every_trial_in_its_colour(table):
 
 
 def test_no_level_keeps_the_dashes(table):
-    spec = PlotSpec(
-        measures=["y"], kind=PlotKind.LINE, color="condition",
-        roles={"subject": "iterate", "condition": "group", "trial": "group"},
-        groups=["condition", "trial"],
-    )
+    spec = PlotSpec.of("y", PlotKind.LINE, color="condition", roles={"subject": "iterate", "condition": "group", "trial": "group"}, groups=["condition", "trial"])
     figure = resolve(PlotSpec.from_dict(spec.to_dict()), table)[0]
     assert figure.dash_styles and figure.shade_styles == {}
 

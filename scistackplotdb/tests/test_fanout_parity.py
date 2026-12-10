@@ -72,17 +72,12 @@ def _explain(code, failures) -> str:
 def test_interactive_fanout_matches_pipeline_fanout(seeded, tmp_path):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE})
 
     interactive = resolve(spec, table)
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_{subject}.png"),
     )
     files, failures = _run_generated(code, tmp_path)
@@ -96,21 +91,16 @@ def test_interactive_fanout_matches_pipeline_fanout(seeded, tmp_path):
 def test_two_iterate_keys_fan_out_the_same_both_ways(seeded, tmp_path):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={
             "subject": Role.ITERATE,
             "session": Role.ITERATE,
             "trial": Role.GROUP,
-        },
-        kind=PlotKind.SCATTER,
-    )
+        })
 
     interactive = resolve(spec, table)
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_{subject}_{session}.png"),
     )
     files, failures = _run_generated(code, tmp_path)
@@ -130,17 +120,12 @@ def test_a_promoted_ancestor_fans_out_the_same_both_ways(seeded, tmp_path):
     """
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"trial": Role.ITERATE},
-        kind=PlotKind.SCATTER,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"trial": Role.ITERATE})
 
     interactive = resolve(spec, table)
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_{subject}_{session}_{trial}.png"),
     )
     files, failures = _run_generated(code, tmp_path)
@@ -156,19 +141,12 @@ def test_a_promoted_ancestor_fans_out_the_same_both_ways(seeded, tmp_path):
 def test_no_iterate_produces_exactly_one_figure_both_ways(seeded, tmp_path):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        color="subject",
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], color="subject")
 
     interactive = resolve(spec, table)
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_all.png"),
     )
     files, failures = _run_generated(code, tmp_path)
@@ -195,23 +173,17 @@ def test_a_grouping_column_reaches_the_pipeline_the_same_way(
     groups = [FactorVariable("Demographics", "InterventionGroup")]
     source = ScidbSource(with_demographics)
     table = source.get_table(["StepLength"], factor_variables=groups)
-    spec = PlotSpec(
-        measures=["StepLength"],
-        factor_variables=groups,
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, factor_variables=groups, roles={
             "InterventionGroup": Role.GROUP,
             "subject": Role.COLLAPSE,
             "session": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-        kind=PlotKind.BAR,
-    )
+        })
 
     interactive = resolve(spec, table)
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_all.png"),
     )
     files, failures = _run_generated(
@@ -261,22 +233,16 @@ def test_a_pinned_grouping_reaches_the_pipeline_the_same_way(
         into.mkdir(exist_ok=True)
         groups = [FactorVariable("GroupLabel", variant={axis: scheme})]
         table = source.get_table(["StepLength"], factor_variables=groups)
-        spec = PlotSpec(
-            measures=["StepLength"],
-            factor_variables=groups,
-            roles={
+        spec = PlotSpec.of("StepLength", PlotKind.BAR, factor_variables=groups, roles={
                 "GroupLabel": Role.GROUP,
                 "subject": Role.COLLAPSE,
                 "session": Role.COLLAPSE,
                 "trial": Role.COLLAPSE,
-            },
-            kind=PlotKind.BAR,
-        )
+            })
         interactive = resolve(spec, table)
         code = generate_endpoint(
             spec,
             table,
-            input_variable="StepLength",
             path_template=str(into / "fig_all.png"),
         )
         files, failures = _run_generated(
@@ -340,22 +306,16 @@ def test_an_unpinned_grouping_exports_the_variable_bare(seeded, tmp_path):
     groups = [FactorVariable("Condition")]
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"], factor_variables=groups)
-    spec = PlotSpec(
-        measures=["StepLength"],
-        factor_variables=groups,
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, factor_variables=groups, roles={
             "Condition": Role.GROUP,
             "subject": Role.COLLAPSE,
             "session": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-        kind=PlotKind.BAR,
-    )
+        })
 
     code = generate_endpoint(
         spec,
         table,
-        input_variable="StepLength",
         path_template=str(tmp_path / "fig_all.png"),
     )
     files, failures = _run_generated(code, tmp_path, extra={"Condition": Condition})

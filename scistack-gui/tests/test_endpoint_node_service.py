@@ -99,7 +99,7 @@ def _fn_node(db, label):
 
 class TestSaveOntoCanvas:
     def _save(self, db, spec, name="Raw gait", **kw):
-        return saved_plot_service.save(db, "RawSignal", name, spec, {}, add_to_pipeline=True, **kw)
+        return saved_plot_service.save(db, name, spec, {}, add_to_pipeline=True, **kw)
 
     def test_save_places_a_wired_configured_node(self, client_with_variable_file, populated_db, tmp_path):
         pytest.importorskip("seaborn")
@@ -162,7 +162,7 @@ class TestSaveOntoCanvas:
 
     def test_without_the_flag_nothing_is_written(self, client_with_variable_file, populated_db, tmp_path):
         pytest.importorskip("seaborn")
-        reply = saved_plot_service.save(populated_db, "RawSignal", "Raw gait", _pooled_spec(populated_db), {})
+        reply = saved_plot_service.save(populated_db, "Raw gait", _pooled_spec(populated_db), {})
         assert "pipeline" not in reply
         assert not (tmp_path / "scistack_plots.py").exists()
 

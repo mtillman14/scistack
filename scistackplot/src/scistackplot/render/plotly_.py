@@ -51,9 +51,10 @@ from ..reduce.diffbars import (
     sibling_floors,
 )
 from ..text.textsize import sizes_for
-from ..reduce.weights import SAMPLE_EDGE_WIDTH, mark_weights_meta, sample_weight, spaghetti_weight
+from ..reduce.weights import SAMPLE_EDGE_WIDTH, line_weight, mark_weights_meta, sample_weight, spaghetti_weight
 from ..text.xaxis import LEAF_SEPARATOR
 from .base import (
+    layer_subsets,
     LONE_POINT_MARKER_PT,
     is_lone_point,
     MARK_OFFSET_GROUP,
@@ -641,9 +642,28 @@ def _panel_traces(
 ) -> list[dict]:
     if frame.empty:
         return []
+    traces: list[dict] = []
+    # One kind per layer when the layers draw different marks
+    # (`render.base.layer_subsets`, shared with matplotlib).
+    for kind, rows, drawn in layer_subsets(frame, resolved):
+        traces.extend(
+            _kind_traces(rows, drawn, kind, x_axis, y_axis, seen_legend, legend_on, legend_ranks)
+        )
+    return traces
 
+
+def _kind_traces(
+    frame: pd.DataFrame,
+    resolved: ResolvedPlot,
+    kind: PlotKind,
+    x_axis: str,
+    y_axis: str,
+    seen_legend: set[str],
+    legend_on: bool = True,
+    legend_ranks: dict[str, int] | None = None,
+) -> list[dict]:
+    """``frame``'s traces drawn as ``kind``."""
     encoding = resolved.encoding
-    kind = resolved.kind
     traces: list[dict] = []
 
     if kind is PlotKind.HEATMAP:
@@ -780,7 +800,7 @@ def _panel_traces(
                 trace["fill"] = "tozeroy"
                 trace["fillcolor"] = _rgba(color, fill_alpha(kind, resolved.spec.style))
             traces.append(trace)
-        elif kind in (PlotKind.SCATTER, PlotKind.STRIP, PlotKind.REGRESSION):
+        elif kind in (PlotKind.POINT, PlotKind.SCATTER, PlotKind.STRIP, PlotKind.REGRESSION):
             traces.append(
                 {
                     **base,
@@ -794,8 +814,10 @@ def _panel_traces(
             )
         elif kind is PlotKind.SPAGHETTI:
             traces.extend(_spaghetti_traces(subset, resolved, base, color))
-        elif kind is PlotKind.LINE:
-            traces.extend(_line_traces(subset, resolved, base, color))
+        elif kind in (PlotKind.LINE, PlotKind.CONNECTED):
+            traces.extend(
+                _line_traces(subset, resolved, base, color, markers=kind is PlotKind.CONNECTED)
+            )
         elif kind is PlotKind.BAND:
             traces.extend(_band_traces(subset, resolved, base, color))
         elif kind in BAR_KINDS:
@@ -1327,11 +1349,12 @@ def _add_reference_shapes(layout, panel, resolved, x_axis: str, y_axis: str) -> 
         )
 
 
-def _line_traces(subset, resolved, base, color) -> list[dict]:
+def _line_traces(subset, resolved, base, color, *, markers: bool = False) -> list[dict]:
     """One trace per polyline; only the first carries the legend entry. An
     uncoloured grouping layer is told apart by dash style (``dash_style``),
     the same style in every panel and colour."""
     encoding = resolved.encoding
+    weight = line_weight(resolved.spec.style)
     traces = []
     for position, (series_id, rows) in enumerate(series_groups(subset, resolved)):
         ys = _values(rows[encoding.y])
@@ -1344,16 +1367,16 @@ def _line_traces(subset, resolved, base, color) -> list[dict]:
                 **base,
                 "showlegend": base["showlegend"] and position == 0,
                 "type": "scatter",
-                "mode": "lines+markers" if lone else "lines",
+                "mode": "lines+markers" if (lone or markers) else "lines",
                 **(
                     # pt -> px at 96 dpi, the same marker as the matplotlib preview.
-                    {"marker": {"color": drawn, "size": LONE_POINT_MARKER_PT * 4 / 3}}
-                    if lone
+                    {"marker": {"color": drawn, "size": (weight.marker_pt if markers else LONE_POINT_MARKER_PT) * 4 / 3}}
+                    if (lone or markers)
                     else {}
                 ),
                 "x": _values(rows[encoding.x]),
                 "y": ys,
-                "line": {"color": drawn, "width": 1.5, "dash": dash_style(resolved, rows)},
+                "line": {"color": drawn, "width": weight.line_pt, "dash": dash_style(resolved, rows)},
                 "opacity": resolved.spec.style.alpha,
                 "hovertext": str(series_id) if series_id is not None else None,
             }

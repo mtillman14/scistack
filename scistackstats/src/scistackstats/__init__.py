@@ -12,8 +12,8 @@ by csv-stats (``csvstats``), through :mod:`scistackstats.engine`.
     from scistackplot import PlotSpec, Role, PlotKind
     from scistackstats import seed_from_plot, load_tables, describe_table, run
 
-    plot = PlotSpec(measures=["Ratings"], roles={"brand": Role.GROUP, "subject": Role.COLLAPSE},
-                    groups=["brand"], kind=PlotKind.BAR)
+    plot = PlotSpec.of("Ratings", PlotKind.BAR)
+    plot = replace(plot, roles={"brand": Role.GROUP, "subject": Role.COLLAPSE}, groups=["brand"])
     spec = seed_from_plot(plot).spec
     tables = load_tables(source, spec)          # any scistackplot DataSource
     descriptives = describe_table(spec, tables)  # mean (SD) per brand, across subjects

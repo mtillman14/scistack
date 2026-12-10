@@ -1,6 +1,7 @@
 /**
- * The Figure group's spec edits: plot level, Individual / Summary, shade,
- * each layer's panel and the axis lines (layers plan, Stage 9;
+ * The layers' and the Figure group's spec edits: add / remove / rename a
+ * layer, its plot type and slots, its own settings, axis lines, plot level,
+ * Individual / Summary, shade (layers plan, Stage 9;
  * docs/claude/plot-studio-vs-ggplot2.md).
  *
  * React-free, so `npm test` runs it (`layers.test.ts`). The backend decides
@@ -9,7 +10,7 @@
  * reads back what the backend reported. Nothing here decides a role.
  */
 
-import type { PlotSpec, ReferenceLine, VariantSet } from '../../generated/api-types.js'
+import type { Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
 
 /** `scistackplot.WHOLE_DATASET`: one figure for everything. */
 export const WHOLE_DATASET = '*'
@@ -42,48 +43,252 @@ export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null
   return { ...spec, figure_level: level, roles: {}, groups: [] }
 }
 
+/** One `[key, value]` step: a location the Data view opened Plot Studio ON. */
+export type FigureStep = [string, string]
+
+/** "The level the variable is selected at": the location's deepest key,
+ *  or the whole dataset for no location. */
+export function levelOf(at: FigureStep[]): string {
+  return at.length > 0 ? at[at.length - 1][0] : WHOLE_DATASET
+}
+
+/** The opening spec for "Plot…" in the Data view
+ *  (.claude/plan-data-view-plot-at-level.md): one figure per the selected
+ *  level, unfiltered. Which figure it opens ON is `figureAtRequest`, sent with
+ *  the first resolve. */
+export function openedAtFigure<S extends PlotSpec>(spec: S, at: FigureStep[]): S {
+  return setFigureLevel(spec, levelOf(at))
+}
+
+/** `plot_resolve`'s `figure_at`: null when there is no location to seek. */
+export function figureAtRequest(at: FigureStep[] | null | undefined): Record<string, string> | null {
+  return at && at.length > 0 ? Object.fromEntries(at) : null
+}
+
+// --- Layers ---------------------------------------------------------------------
+// The wire vocabulary of `scistackplot.model.slots` (its owner). Which slots a
+// KIND has is never decided here: the capability report's kind entries carry
+// `slots` (`capability._add_slot_names`).
+
+/** A layer of this kind draws a line across the panels, never marks. */
+export const AXIS_LINE: PlotKind = 'axis_line'
+/** A one-value layer's slot, and an x–y layer's y. */
+export const VALUE_SLOT = 'value'
+export const Y_SLOT = 'y'
+export const X_SLOT = 'x'
+
+export function layersOf(spec: PlotSpec | null | undefined): Layer[] {
+  return spec?.layers ?? []
+}
+
+export function isAxisLine(layer: Layer): boolean {
+  return layer.kind === AXIS_LINE
+}
+
+/** `compiled.lead_layer`: the first drawn layer (axis lines never lead). The
+ *  table follows its reduction settings. */
+export function leadLayer(spec: PlotSpec | null | undefined): Layer | null {
+  return layersOf(spec).find(l => !isAxisLine(l)) ?? null
+}
+
+/** The name of a layer's value / y slot (`compiled.slot_of(layer, "y")`); a
+ *  plot type's first data parameter. */
+export function valueSlotName(layer: Layer): string | null {
+  const names = Object.keys(layer.slots ?? {})
+  if (names.includes(Y_SLOT)) return Y_SLOT
+  if (names.includes(VALUE_SLOT)) return VALUE_SLOT
+  return names.find(n => n !== X_SLOT) ?? null
+}
+
+/** The variable a layer draws (its value / y slot's), or ''. */
+export function layerVariable(layer: Layer | null | undefined): string {
+  if (!layer) return ''
+  const slot = valueSlotName(layer)
+  return (slot && layer.slots?.[slot]?.variable) || ''
+}
+
+/** `lead_variable`: what a one-variable caller names the plot by. */
+export function leadVariable(spec: PlotSpec | null | undefined): string {
+  return layerVariable(leadLayer(spec))
+}
+
+/** The kind the lead layer draws: what a figure-wide control (Summary, the
+ *  kind's own options section) speaks for. */
+export function leadKind(spec: PlotSpec | null | undefined): PlotKind | null {
+  return leadLayer(spec)?.kind ?? null
+}
+
+/** Every variable any slot draws, in layer order, once each. */
+export function plottedVariables(spec: PlotSpec | null | undefined): string[] {
+  const out: string[] = []
+  for (const layer of layersOf(spec)) {
+    for (const slot of Object.values(layer.slots ?? {})) {
+      if (slot.variable && !out.includes(slot.variable)) out.push(slot.variable)
+    }
+  }
+  return out
+}
+
+/** The layers a plot draws (axis lines are not layers of marks). */
+export function layerNames(spec: PlotSpec): string[] {
+  return layersOf(spec).filter(l => !isAxisLine(l)).map(l => l.name)
+}
+
+/** `base`, or `base · label`, or `base (2)`, `base (3)`… — the first name no
+ *  layer of `spec` has (the same style as `scistackplotdb.unique_plot_name`).
+ *
+ *  `label` is what tells this layer's variant apart from the other layers of
+ *  its variable (`plot_layer_label` → `variants.distinguishing_label`, the
+ *  backend owns the words): "FilteredEMG · low_hz=50" says what " (2)"
+ *  does not. Composed once, at creation, so a later variant change never
+ *  renames the layer. */
+export function uniqueLayerName(spec: PlotSpec, base: string, label = ''): string {
+  const taken = new Set(layersOf(spec).map(l => l.name))
+  const wanted = base.trim() || 'Layer'
+  if (!taken.has(wanted)) return wanted
+  const labelled = label.trim() ? `${wanted} · ${label.trim()}` : ''
+  if (labelled && !taken.has(labelled)) return labelled
+  const match = /^(.*) \((\d+)\)$/.exec(wanted)
+  const stem = match ? match[1] : wanted
+  let n = 2
+  while (taken.has(`${stem} (${n})`)) n += 1
+  return `${stem} (${n})`
+}
+
+function mapLayer<S extends PlotSpec>(spec: S, name: string, edit: (layer: Layer) => Layer): S {
+  return { ...spec, layers: layersOf(spec).map(l => (l.name === name ? edit(l) : l)) }
+}
+
+/** Append `layer` (e.g. the default layer `plot_describe` gives a variable),
+ *  renamed if its name is taken. */
+export function addLayer<S extends PlotSpec>(spec: S, layer: Layer, label = ''): S {
+  const named = { ...layer, name: uniqueLayerName(spec, layer.name, label) }
+  return { ...spec, layers: [...layersOf(spec), named] }
+}
+
+/** Remove a layer. Another layer sharing its panel gets its own again; the
+ *  last layer removed leaves an empty plot, which is valid. */
+export function removeLayer<S extends PlotSpec>(spec: S, name: string): S {
+  const layers = layersOf(spec)
+    .filter(l => l.name !== name)
+    .map(l => (l.panel === name ? withoutKey(l, 'panel') : l))
+  return { ...spec, layers }
+}
+
+/** Rename a layer, and every reference to it (another layer's panel, the
+ *  colours keyed by `Layer`). A taken or empty name is refused (unchanged). */
+export function renameLayer<S extends PlotSpec>(spec: S, from: string, to: string): S {
+  const name = to.trim()
+  if (!name || name === from || layersOf(spec).some(l => l.name === name)) return spec
+  const layers = layersOf(spec).map(l => {
+    const renamed = l.name === from ? { ...l, name } : l
+    return renamed.panel === from ? { ...renamed, panel: name } : renamed
+  })
+  const byLayer = spec.colors?.Layer
+  const colors = byLayer && from in byLayer
+    ? { ...spec.colors, Layer: Object.fromEntries(Object.entries(byLayer).map(([k, v]) => [k === from ? name : k, v])) }
+    : spec.colors
+  return { ...spec, layers, ...(colors ? { colors } : {}) }
+}
+
+/** One slot's variable and variant. A new variable starts at its default
+ *  variant (an empty `variant`: latest code, first level of every other axis). */
+export function setSlot<S extends PlotSpec>(spec: S, layer: string, slot: string, value: Slot): S {
+  return mapLayer(spec, layer, l => ({ ...l, slots: { ...(l.slots ?? {}), [slot]: value } }))
+}
+
+export function setSlotVariable<S extends PlotSpec>(spec: S, layer: string, slot: string, variable: string): S {
+  return setSlot(spec, layer, slot, { variable })
+}
+
+export function setSlotVariant<S extends PlotSpec>(
+  spec: S, layer: string, slot: string, variant: Record<string, string>,
+): S {
+  return mapLayer(spec, layer, l => {
+    const current = l.slots?.[slot]
+    if (!current) return l
+    return { ...l, slots: { ...l.slots, [slot]: { ...current, variant } } }
+  })
+}
+
+/** A new plot type for a layer, its slots re-keyed onto `slots` (the kind
+ *  entry's `slots`, from the backend): the value / y variable moves to the
+ *  new value / y slot, `x` stays only when the new kind has one, and a slot of
+ *  the same name keeps its variable. A slot left unfilled is the user's to
+ *  fill (the layer reports it until then). */
+export function setLayerKind<S extends PlotSpec>(
+  spec: S, layer: string, kind: PlotKind, slots: string[], custom?: Layer['custom'],
+): S {
+  return mapLayer(spec, layer, l => {
+    const old = l.slots ?? {}
+    const oldValue = valueSlotName(l)
+    const nextValue = slots.includes(Y_SLOT) ? Y_SLOT : slots.includes(VALUE_SLOT) ? VALUE_SLOT
+      : slots.find(n => n !== X_SLOT) ?? null
+    const next: Record<string, Slot> = {}
+    for (const name of slots) {
+      if (name in old) next[name] = old[name]
+      else if (name === nextValue && oldValue && old[oldValue]) next[name] = old[oldValue]
+    }
+    const edited: Layer = { ...l, kind, slots: next }
+    if (kind === 'custom' && custom) edited.custom = custom
+    else if (kind !== 'custom') delete edited.custom
+    return edited
+  })
+}
+
+/** A layer's own setting (colour, weights, aggregate, its kind's options…). */
+export function setLayerSetting<S extends PlotSpec, K extends keyof Layer>(
+  spec: S, layer: string, field: K, value: Layer[K] | undefined,
+): S {
+  return mapLayer(spec, layer, l => (value === undefined ? withoutKey(l, field) : { ...l, [field]: value }))
+}
+
+/** The lead layer's setting: what a figure-wide control writes (the table
+ *  follows the lead, `compiled.lead_notes`). */
+export function setLeadSetting<S extends PlotSpec, K extends keyof Layer>(
+  spec: S, field: K, value: Layer[K] | undefined,
+): S {
+  const lead = leadLayer(spec)
+  return lead ? setLayerSetting(spec, lead.name, field, value) : spec
+}
+
+function withoutKey<T extends object, K extends keyof T>(obj: T, key: K): T {
+  const next = { ...obj }
+  delete next[key]
+  return next
+}
+
 export function setSummary<S extends PlotSpec>(spec: S, summary: boolean): S {
   // The mark follows the mode for a vector: a line per record, or a band.
-  const kind = spec.kind === 'line' && summary ? 'band' : spec.kind === 'band' && !summary ? 'line' : spec.kind
-  return { ...spec, summary, kind }
+  const layers = layersOf(spec).map(l => {
+    const kind: PlotKind = l.kind === 'line' && summary ? 'band' : l.kind === 'band' && !summary ? 'line' : l.kind
+    return kind === l.kind ? l : { ...l, kind }
+  })
+  return { ...spec, summary, layers }
 }
 
 export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'): S {
   return { ...spec, shade }
 }
 
-/** The layers a plot draws: its variant rows, or the plotted variable alone. */
-export function layerNames(spec: PlotSpec): string[] {
-  const rows = spec.variant_sets ?? []
-  if (rows.length) return rows.map((row, i) => row.name ?? row.variable ?? `Row ${i + 1}`)
-  return spec.measures.slice(0, 1)
+/** Layer `name` shares `anchor`'s panel (null: its own). */
+export function setLayerPanel<S extends PlotSpec>(spec: S, name: string, anchor: string | null): S {
+  return setLayerSetting(spec, name, 'panel', anchor === null ? undefined : anchor)
 }
 
-/** Row `index` shares `anchor`'s panel (null: its own). */
-export function setLayerPanel<S extends PlotSpec>(spec: S, index: number, anchor: string | null): S {
-  const rows: VariantSet[] = (spec.variant_sets ?? []).map((row, i) => {
-    if (i !== index) return row
-    const next = { ...row }
-    if (anchor === null) delete next.panel
-    else next.panel = anchor
-    return next
-  })
-  return { ...spec, variant_sets: rows }
+// --- Axis lines: layers of kind axis_line -----------------------------------
+
+export function axisLines(spec: PlotSpec | null | undefined): Layer[] {
+  return layersOf(spec).filter(isAxisLine)
 }
 
-export function addReference<S extends PlotSpec>(spec: S, variable: string, axis: 'x' | 'y' = 'x'): S {
-  const refs = spec.references ?? []
-  if (refs.some(r => r.variable === variable)) return spec
-  return { ...spec, references: [...refs, { variable, axis }] }
+export function addAxisLine<S extends PlotSpec>(spec: S, variable: string, axis: 'x' | 'y' = 'x'): S {
+  if (axisLines(spec).some(l => l.slots?.[VALUE_SLOT]?.variable === variable)) return spec
+  return addLayer(spec, { name: variable, kind: AXIS_LINE, axis, slots: { [VALUE_SLOT]: { variable } } })
 }
 
-export function removeReference<S extends PlotSpec>(spec: S, index: number): S {
-  return { ...spec, references: (spec.references ?? []).filter((_, i) => i !== index) }
-}
-
-export function setReferenceAxis<S extends PlotSpec>(spec: S, index: number, axis: 'x' | 'y'): S {
-  const refs: ReferenceLine[] = (spec.references ?? []).map((r, i) => (i === index ? { ...r, axis } : r))
-  return { ...spec, references: refs }
+export function setAxisLineAxis<S extends PlotSpec>(spec: S, name: string, axis: 'x' | 'y'): S {
+  return setLayerSetting(spec, name, 'axis', axis)
 }
 
 /** One line for the collapsed Figure group. Displays the spec only. */
@@ -91,7 +296,7 @@ export function figureSummary(spec: PlotSpec | null): string {
   if (!spec?.figure_level) return 'Per-key roles'
   const level = spec.figure_level === WHOLE_DATASET ? 'one figure' : `one figure per ${spec.figure_level}`
   const parts = [level, spec.summary ? 'summary' : 'individual']
-  const refs = spec.references?.length ?? 0
+  const refs = axisLines(spec).length
   if (refs) parts.push(`${refs} axis line${refs === 1 ? '' : 's'}`)
   return parts.join(' · ')
 }

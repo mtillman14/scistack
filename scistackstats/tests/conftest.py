@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import fields, replace
+
 import pandas as pd
 import pytest
 
-from scistackplot import LongTable, PlotKind, PlotSpec, Role
+from scistackplot import Layer, LongTable, PlotKind, PlotSpec, Role
 
 SUBJECTS = [f"S{i:02d}" for i in range(1, 7)]
 BRANDS = ["Acme", "Butter", "Corn"]
@@ -46,15 +48,24 @@ def popcorn_table(**kwargs) -> LongTable:
     )
 
 
+#: The fields a Layer owns (scistackplot.Layer); every other change is whole-plot.
+LAYER_FIELDS = {f.name for f in fields(Layer)} - {"name", "kind", "slots"}
+
+
 def bar_spec(**changes) -> PlotSpec:
-    base = dict(
-        measures=["Ratings"],
+    """One bar layer of ``measures[0]`` (Ratings) grouped by brand. ``measures``
+    and ``kind`` pick the layer; a Layer field (``aggregate``, ``comparison``
+    ...) goes onto it; anything else is a whole-plot field."""
+    variable = (changes.pop("measures", None) or ["Ratings"])[0]
+    kind = changes.pop("kind", PlotKind.BAR)
+    layer_changes = {k: changes.pop(k) for k in list(changes) if k in LAYER_FIELDS}
+    spec = PlotSpec.of(variable, kind)
+    plot = dict(
         roles={"brand": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
         groups=["brand"],
-        kind=PlotKind.BAR,
     )
-    base.update(changes)
-    return PlotSpec(**base)
+    plot.update(changes)
+    return replace(spec, layers=[replace(spec.layers[0], **layer_changes)], **plot)
 
 
 @pytest.fixture

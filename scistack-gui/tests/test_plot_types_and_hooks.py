@@ -83,9 +83,16 @@ def project(populated_db, tmp_path):
 
 
 def _variable_spec(db, function="plot_dots", **custom) -> dict:
+    """RawSignal drawn by a plot type: one CUSTOM layer whose ``y`` slot (a
+    data parameter of both test functions) holds the variable; ``plot_pairs``'
+    ``x`` is left unchosen."""
     spec = plot_service.describe(db, "RawSignal")["spec"]
-    spec["kind"] = "custom"
-    spec["custom"] = {"function": function, **custom}
+    spec["layers"] = [{
+        "name": function,
+        "kind": "custom",
+        "custom": {"function": function, **custom},
+        "slots": {"y": {"variable": "RawSignal"}},
+    }]
     return spec
 
 
@@ -216,7 +223,9 @@ def test_new_file_refuses_a_folder_outside_the_project_code(project, tmp_path_fa
 
 def test_opening_a_figure_level_node_is_unchanged(project):
     """Decision 4: a figure-level plot_ function still opens from its node."""
-    assert custom_plot_service.is_custom({"kind": "custom"})
+    assert custom_plot_service.is_custom(
+        {"layers": [{"name": "plot_x", "kind": "custom", "custom": {"function": "plot_x"}}]}
+    )
 
 
 def test_undo_removes_a_new_plot_type_file(project, monkeypatch):

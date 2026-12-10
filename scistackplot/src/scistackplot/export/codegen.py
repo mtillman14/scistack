@@ -101,13 +101,11 @@ from .reduction_code import (
 )
 from ..reduce.weights import SAMPLE_EDGE_WIDTH, sample_weight, spaghetti_weight
 from ..reduce.ylimits import GLOBAL_KEY, pinned_ends
-from ..reduce.variants import (
-    LATEST,
-    VARIANT_FACTOR,
-    apply_variant_sets,
-    defined_sets,
-    set_name,
-)
+from ..model import slots as slot_rules
+from ..model.boundary import takes_compiled
+from ..model.compiled import LAYER_FACTOR, X_MEASURE, Y_MEASURE, compile_spec, slot_of
+from ..reduce.panel_assignment import with_panels
+from ..reduce.variants import LATEST
 
 LAYER = "scistackplot"
 
@@ -178,7 +176,8 @@ def generate_plot_function(
     """
     Generate a ``plot_*`` function body for a scidb endpoint.
 
-    The signature is ``(df, filename)`` — the shape scidb's ``plot_`` contract
+    The signature is one input per slot (:func:`slot_inputs`), then the
+    groupings, then ``filename`` — the shape scidb's ``plot_`` contract
     passes — and the function returns a Figure, which the framework saves to
     ``filename`` and closes.
 
@@ -186,15 +185,9 @@ def generate_plot_function(
     settle it (``autosize.settle`` at the spec's size), and the chosen sizes
     are emitted as literals: the generated code does not search.
     """
-    if spec.where_check:
-        # The check's factors are attached by the source and are not mirrored
-        # here (synthetic-factors invariant 4): the function would draw a
-        # different figure from the one on screen. `capabilities` says so too.
-        raise ValueError(
-            "A where= check cannot be exported as code: its Yes/No factors are "
-            "not part of the exported function. Apply the filter to the node, "
-            "then plot normally."
-        )
+    spec = compile_spec(spec)
+    if spec.is_empty:
+        raise ValueError("This plot has no layers yet, so there is no code to export.")
     auto, note = _export_auto(spec, table)
     token = _EXPORT_AUTO.set(auto.reference if auto is not None else None)
     try:
@@ -245,7 +238,7 @@ def _generate_plot_function(
 ) -> str:
     name = function_name or default_function_name(spec)
     base = table
-    table = apply_level_groups(spec, apply_variant_sets(spec, table))
+    table = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
     # A text measure: the rewrite into numbers is EMITTED (printed from the
     # step `categorical.apply_categorical` applies, `reduction.CategoricalRewrite`),
     # and everything below reads
@@ -285,7 +278,7 @@ def _generate_plot_function(
     temporal_x = planned_temporal_x(spec, base) if x_is_temporal else None
 
     body: list[str] = []
-    body.extend(_variant_preamble(spec, table))
+    body.extend(_layer_preamble(spec, table))
     body.extend(_preamble(spec, table, roles, shape, categorical_lines))
     y_plan = _y_limit_plan(spec, base, table, roles)
     body.extend(_plot_call(spec, table, roles, shape, y_plan, base))
@@ -345,73 +338,54 @@ def _generate_plot_function(
     return "\n".join(lines) + "\n"
 
 
-class VariantInput(NamedTuple):
-    """One generated ``for_each`` input: its parameter, label, and variable."""
+class SlotInput(NamedTuple):
+    """One generated ``for_each`` input: a slot's variable at its variant.
+
+    ``layers`` lists every ``(layer, slot)`` reading it: two layers drawing
+    the same variable at the same variant share ONE input (one load)."""
 
     param: str
-    label: str
     variable: str
+    #: The slot's variant as stated (``"latest"`` kept: the endpoint's
+    #: ``Variant(...)`` resolves it at run time, as the preview does).
+    variant: dict[str, str]
+    layers: tuple[tuple[str, str], ...]
 
 
-def variant_params(spec: PlotSpec) -> list[VariantInput]:
-    """One input per named variant row.
+def slot_inputs(spec: PlotSpec) -> list[SlotInput]:
+    """The generated function's data inputs: one per distinct (variable,
+    variant) among the drawn layers' slots, in layer then slot order.
 
-    Counted over :func:`~scistackplot.reduce.variants.defined_sets` — a row the user
-    added but has not filled in yet selects nothing and must not become an
-    input.
-
-    Empty below two variants: one variant is a *filter*, fully expressed by the
-    ``Variant(...)`` wrapper on the single ``df`` input, and giving it its own
-    parameter would rename ``df`` for no gain.
-
-    Two or more is a comparison, and it needs one input each. The endpoint
-    cannot receive them as one frame and sort them out afterwards: ``as_table``
-    hands a function schema keys and data columns only (``scifor``'s
-    ``_extract_data``), never the branch-param or code-version columns that
-    distinguish variants — those exist only in ``scistackplotdb``'s loader. So
-    the split has to happen where the *load* happens, one input per variant, and
-    the labels are re-attached here.
-
-    Each row also carries **its own variable**, which is what makes "Raw vs
-    Filtered" the same generated shape as "v1 vs v2": two inputs, two
-    ``Variant(...)`` wrappers, one concat.
+    Every slot is an input with its OWN ``Variant(...)``, because the
+    endpoint cannot sort variants out afterwards: ``as_table`` hands a
+    function schema keys and data columns only, never the branch-param or
+    code-version columns that tell variants apart. Parameter names are the
+    variable's slug, suffixed for a second variant of the same variable.
+    Defined here, beside the signature, so ``scistackplotdb.endpoint`` (which
+    builds the ``for_each`` call) cannot disagree about it.
     """
-    sets = defined_sets(spec.variant_sets)
-    if len(sets) < 2:
-        return []
-    used: set[str] = set()
-    params: list[VariantInput] = []
-    for index, variant in enumerate(sets):
-        # `latest_column` is the table's to know and there is no table here, so
-        # a row pinned to the latest flag slugifies the raw column name. It
-        # only affects the generated PARAMETER name, never which rows load.
-        label = set_name(variant, index, primary=spec.y_measure)
-        base = re.sub(r"[^0-9a-zA-Z]+", "_", label).strip("_").lower() or "variant"
+    spec = compile_spec(spec)
+    found: dict[tuple, dict] = {}
+    for layer in slot_rules.drawn_layers(spec.layers):
+        for slot_name, slot in layer.slots.items():
+            variant = slot.pinned
+            key = (slot.variable, tuple(sorted(variant.items())))
+            entry = found.setdefault(key, {"variable": slot.variable, "variant": variant, "layers": []})
+            entry["layers"].append((layer.name, slot_name))
+    used: set[str] = {"filename"}
+    inputs: list[SlotInput] = []
+    for entry in found.values():
+        base = re.sub(r"[^0-9a-zA-Z]+", "_", entry["variable"]).strip("_").lower() or "data"
         if base[0].isdigit() or keyword.iskeyword(base):
             base = f"v_{base}"
         candidate, suffix = base, 2
         while candidate in used:
             candidate, suffix = f"{base}_{suffix}", suffix + 1
         used.add(candidate)
-        params.append(
-            VariantInput(candidate, label, variant.variable or spec.y_measure)
+        inputs.append(
+            SlotInput(candidate, entry["variable"], entry["variant"], tuple(entry["layers"]))
         )
-    return params
-
-
-def single_variant_variable(spec: PlotSpec) -> str | None:
-    """The lone row's variable when it is not the primary measure.
-
-    A one-row spec keeps the plain ``df`` input, but that input may still be a
-    *different variable* than ``measures[0]`` — in which case its data column
-    arrives under that variable's name and has to be renamed into the one the
-    plot call uses.
-    """
-    sets = defined_sets(spec.variant_sets)
-    if len(sets) != 1:
-        return None
-    variable = sets[0].variable
-    return variable if variable and variable != spec.y_measure else None
+    return inputs
 
 
 def group_param(group: FactorVariable) -> str:
@@ -430,70 +404,58 @@ def group_param(group: FactorVariable) -> str:
 
 def function_params(spec: PlotSpec) -> list[str]:
     """The generated function's signature, in for_each input order."""
-    variants = variant_params(spec)
-    data = [variant.param for variant in variants] if variants else ["df"]
-    # An x-y plot's x variable arrives as its own input (`df_x`, the order
-    # scistackplotdb's for_each call lists it in) and is joined in `_preamble`.
-    x_input = ["df_x"] if spec.x_measure else []
+    spec = compile_spec(spec)
+    data = [entry.param for entry in slot_inputs(spec)]
     groups = [group_param(group) for group in spec.joined_factor_variables]
-    return [*data, *x_input, *groups, "filename"]
+    return [*data, *groups, "filename"]
 
 
-def _variant_preamble(spec: PlotSpec, table: LongTable) -> list[str]:
-    """Concatenate the per-variant inputs into one labelled ``df``."""
-    variants = variant_params(spec)
-    y = spec.y_measure
-    # Dict/struct variables arrive as one column PER FIELD, so their value
-    # column is not named after the variable and there is nothing to rename —
-    # the fields align across inputs on their own, and the melt further down
-    # turns them into the value column. Emitting the rename anyway would put a
-    # line in the user's code referring to a column that is not there.
+def _layer_preamble(spec: PlotSpec, table: LongTable) -> list[str]:
+    """Rebuild the preview's stacked table from the slot inputs, exactly as
+    ``reduce.layers.build_layer_table`` builds it: each layer's value in one
+    column ``y`` (``x`` for an x–y layer's x, joined on the schema keys both
+    carry, which broadcasts the coarser side), the layers told apart by
+    ``Layer``. A dict/struct variable arrives as one column per field and is
+    not renamed: the melt below turns its fields into the value column."""
+    inputs = slot_inputs(spec)
+    param_of = {(layer, slot): entry.param for entry in inputs for layer, slot in entry.layers}
+    variable_of = {entry.param: entry.variable for entry in inputs}
     melts_fields = bool(table.field_factors)
-    if not variants:
-        # One row, but possibly of another variable: its data column arrives
-        # under that variable's name.
-        other = single_variant_variable(spec)
-        if not other or melts_fields:
-            return []
-        return [
-            f"# This row plots {other}; the call below reads one value column.",
-            f"df = df.rename(columns={{{other!r}: {y!r}}})",
-            "",
-        ]
-
-    spans_variables = len({variant.variable for variant in variants}) > 1
+    present = set(table.frame[LAYER_FACTOR].unique()) if LAYER_FACTOR in table.frame.columns else None
     lines = [
-        "# One input per named variant (each loaded through its own",
-        "# Variant(...) filter), labelled and stacked into one frame.",
+        f"# Each layer's values in one column, {Y_MEASURE!r}"
+        + (f" (x in {X_MEASURE!r})" if spec.x_measure else "")
+        + f", told apart by {LAYER_FACTOR!r}.",
+        "_layers = []",
     ]
-    if spans_variables and melts_fields:
-        lines.append(
-            "# These variables store one column per field; the fields align "
-            f"across\n    # inputs, and the melt below turns them into "
-            f"{y!r} + a field factor."
+    for layer in slot_rules.drawn_layers(spec.layers):
+        if present is not None and layer.name not in present:
+            continue  # left out of the preview too (LongTable.layer_notes)
+        y_slot = "y" if slot_of(layer, "x") is not None else "value"
+        y_param = param_of[(layer.name, y_slot)]
+        frame = y_param if melts_fields else (
+            f"{y_param}.rename(columns={{{variable_of[y_param]!r}: {Y_MEASURE!r}}})"
         )
-    elif spans_variables:
-        # Each variable's data column arrives under its own name; the figure
-        # draws ONE value column and tells the rows apart by their label.
-        lines.append(
-            f"# Each variable's values are renamed into {y!r} so they stack; "
-            f"the {VARIANT_FACTOR!r} column is what keeps them apart."
-        )
-    lines.extend(["df = pd.concat(", "    ["])
-    for variant in variants:
-        frame = variant.param
-        if variant.variable != y and not melts_fields:
-            frame = f"{frame}.rename(columns={{{variant.variable!r}: {y!r}}})"
-        lines.append(
-            f"        {frame}.assign(**{{{VARIANT_FACTOR!r}: {variant.label!r}}}),"
-        )
-    lines.extend(["    ],", "    ignore_index=True,", ")", ""])
+        lines.append(f"_layer = {frame}")
+        if slot_of(layer, "x") is not None:
+            x_param = param_of[(layer.name, "x")]
+            x_var = variable_of[x_param]
+            lines.extend(
+                [
+                    f"_x = {x_param}.rename(columns={{{x_var!r}: {X_MEASURE!r}}})",
+                    f"_on = [c for c in _x.columns if c in _layer.columns and c != {X_MEASURE!r}]",
+                    f"_layer = _layer.merge(_x[[*_on, {X_MEASURE!r}]], on=_on, how=\"inner\")",
+                ]
+            )
+        lines.append(f"_layers.append(_layer.assign(**{{{LAYER_FACTOR!r}: {layer.name!r}}}))")
+    lines.extend(["df = pd.concat(_layers, ignore_index=True)", ""])
     return lines
 
 
 def default_function_name(spec: PlotSpec) -> str:
-    """A valid ``plot_``-prefixed identifier derived from the measure name."""
-    slug = re.sub(r"[^0-9a-zA-Z]+", "_", spec.y_measure).strip("_").lower()
+    """A valid ``plot_``-prefixed identifier derived from the plot's name."""
+    source = getattr(spec, "source", None) or spec
+    slug = re.sub(r"[^0-9a-zA-Z]+", "_", source.display_name()).strip("_").lower()
     return f"plot_{slug or 'figure'}"
 
 
@@ -544,7 +506,7 @@ def _docstring(spec: PlotSpec, table: LongTable, roles: dict, y_plan: _YLimitPla
     # go unmentioned and the y-limit plan would be computed for a line.
     if spec.references:
         # Axis lines are read from other variables and joined on their keys
-        # (reduce.reference); the exported function has only its own inputs.
+        # (reduce.reference); the exported function has only its layers' inputs.
         names = ", ".join(r.variable for r in spec.references)
         note += (
             f"\n\n    Axis lines from {names} are drawn in the preview only: this "
@@ -554,7 +516,7 @@ def _docstring(spec: PlotSpec, table: LongTable, roles: dict, y_plan: _YLimitPla
     shape_of_y = effective_shape(spec, table)
     if cell_collapses(spec, table):
         note += (
-            f"\n\n    Each {spec.y_measure} vector is reduced to its "
+            f"\n\n    Each {spec.value_text} vector is reduced to its "
             f"{spec.cell_statistic} first, one value per record — so every "
             f"point\n    below is a summary of a whole observation, not a sample."
         )
@@ -592,8 +554,17 @@ def _docstring(spec: PlotSpec, table: LongTable, roles: dict, y_plan: _YLimitPla
     if shape_of_y is not Shape.MATRIX_2D:
         note += y_plan.note
     return (
-        f"{spec.kind} of {spec.y_measure}. Generated by scistackplot.{note}\n\n"
-        f"    {SPEC_BEGIN}\n    {spec.to_json(indent=None)}\n    "
+        f"{spec.source.display_name()}: {_layers_summary(spec)}. Generated by "
+        f"scistackplot.{note}\n\n"
+        f"    {SPEC_BEGIN}\n    {spec.source.to_json(indent=None)}\n    "
+    )
+
+
+def _layers_summary(spec) -> str:
+    """``"scatter of Force vs Time; point of Peak"``: each drawn layer's kind
+    and name, for the docstring's first line."""
+    return "; ".join(
+        f"{layer.kind} of {layer.name}" for layer in slot_rules.drawn_layers(spec.layers)
     )
 
 
@@ -619,23 +590,6 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
     text measure itself is in them, so it is skipped below."""
     lines: list[str] = []
 
-    # An x-y plot: the x variable joined onto every y row on the schema keys
-    # both carry — an inner join, which broadcasts a shallower x to each of
-    # its deeper y rows, exactly as the preview's source joins them
-    # (`scistackplotdb.hierarchy.join_frames`).
-    if spec.x_measure:
-        x, y = spec.x_measure, spec.y_measure
-        # A flat table (the standalone script) already holds both columns.
-        lines.extend(
-            [
-                f"# {x}: the x axis, one value per {y} row (joined on shared schema keys)",
-                f"if {x!r} not in df.columns:",
-                f"    _on = [c for c in df_x.columns if c in df.columns and c not in {[x, y]!r}]",
-                f"    df = df.merge(df_x[[*_on, {x!r}]], on=_on, how=\"inner\")",
-                "",
-            ]
-        )
-
     # Grouping variables arrive as their own inputs (a subject-level Condition
     # cannot ride along on a trial-level measure's frame) and are merged back on
     # whatever schema keys they share. The join keys are computed from the
@@ -644,7 +598,7 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
     for group in spec.factor_variables:
         param = group_param(group)
         factor = group.factor_name
-        if group.is_own_column(spec.y_measure):
+        if any(group.is_own_column(variable) for variable in spec.source.plotted_variables()):
             # A column of the plotted variable itself (`Gait.Side`) is already
             # on every row of `df` — scidb delivers a wide variable as one
             # column per field, and the melt below keeps it as an id column —
@@ -698,7 +652,7 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
         levels = [str(level) for level in field.levels]
         lines.extend(
             [
-                f"# one row per field of {spec.y_measure} "
+                f"# one row per field of {spec.value_text} "
                 f"({len(levels)} field(s))",
                 f"_fields = {levels!r}",
                 "df = df.melt(",
@@ -1930,6 +1884,7 @@ def _facet_layout_args(spec, table: LongTable, facets: list[str]) -> list[str]:
     return args
 
 
+@takes_compiled
 def _nested_x_order(spec, table: LongTable, roles, shape) -> list[str]:
     """The composed nested-axis order over the PLOT's filtered rows: every
     leaf any figure of the fan-out holds, in the RESOLVED order the same
@@ -2338,7 +2293,12 @@ def _plot_call(
         # no re-sorting, the preview's line width.
         args.extend(['kind="line"', "estimator=None", "sort=False", f"linewidth={LINE_WIDTH}"])
         call = "sns.relplot"
-    elif kind in (PlotKind.SCATTER, PlotKind.REGRESSION):
+    elif kind is PlotKind.CONNECTED:
+        # Each series' points joined in x order, every point marked: the
+        # preview's connected scatter (`render.mpl._draw_lines(markers=True)`).
+        args.extend(['kind="line"', "estimator=None", "sort=True", 'marker="o"'])
+        call = "sns.relplot"
+    elif kind in (PlotKind.POINT, PlotKind.SCATTER, PlotKind.REGRESSION):
         if _x_is_categorical(spec, table, roles, shape):
             args.extend(['kind="strip"', "jitter=False"])
             call = "sns.catplot"
@@ -2769,7 +2729,7 @@ def _seaborn_call(spec, table, roles, shape) -> str:
     """Which seaborn function ``_plot_call`` draws with (heatmaps aside)."""
     if spec.kind in (PlotKind.BOX, PlotKind.VIOLIN, *BAR_KINDS, PlotKind.STRIP):
         return "sns.catplot"
-    if spec.kind is PlotKind.SCATTER and _x_is_categorical(spec, table, roles, shape):
+    if spec.kind in (PlotKind.POINT, PlotKind.SCATTER) and _x_is_categorical(spec, table, roles, shape):
         return "sns.catplot"
     return "sns.relplot"
 
@@ -3609,68 +3569,23 @@ def generate_script(
 
 
 def _script_inputs(spec: PlotSpec) -> tuple[str, list[str]]:
-    """The standalone script's per-variant frames.
-
-    The endpoint path gets its variants from the database, one ``Variant(...)``
-    load per input. A script has one flat frame instead, so the same split is
-    done here with literal ``pandas`` — the variant columns are ordinary columns
-    of whatever was loaded.
-
-    A ``"latest"`` selection cannot be honoured standalone: which record is
-    newest at a schema location is a provenance question, and a CSV carries no
-    provenance. Rather than silently pinning nothing, the generated line says so.
-    """
-    variants = variant_params(spec)
-    # The x variable is a column of the same flat table (`df_x` = `df`).
-    x_arg = "df, " if spec.x_measure else ""
-    if not variants:
-        return "df, " + x_arg, []
-
-    lines: list[str] = [""]
-    for generated, variant in zip(
-        variants, defined_sets(spec.variant_sets), strict=True
-    ):
-        param, label = generated.param, generated.label
-        lines.append(f"# variant {label!r}")
-        if generated.variable != spec.y_measure:
-            # A standalone script starts from ONE flat table, so a row drawing
-            # on another variable can only mean another column of it.
+    """The standalone script's inputs: every slot reads a column of the ONE
+    flat table (a CSV has one implicit variant), so each input is ``df``.
+    A slot naming a variant other than ``"latest"`` cannot be honoured on a
+    flat table; the generated line says so rather than silently ignoring it."""
+    inputs = slot_inputs(spec)
+    lines: list[str] = []
+    for entry in inputs:
+        stated = {k: v for k, v in entry.variant.items() if v != LATEST}
+        if stated:
             lines.append(
-                f"{param} = df.rename(columns="
-                f"{{{generated.variable!r}: {spec.y_measure!r}}})"
+                f"# NOTE: {entry.param} asked for the variant {stated}, which a "
+                f"flat table does not carry — the whole column is used."
             )
-        else:
-            lines.append(f"{param} = df")
-        selection = dict(variant.selection)
-        if variant.frozen and not variant.follow_latest:
-            # A reopened saved plot's versions (variants.frozen_mask). The
-            # frozen columns replace the row's own keys for them; several
-            # ordinals export as "any of" — the per-location "highest of"
-            # needs provenance a flat table does not carry.
-            selection.update(
-                {
-                    column: levels[0] if len(levels) == 1 else list(levels)
-                    for column, levels in variant.frozen.items()
-                    if levels
-                }
-            )
-        for column, value in selection.items():
-            if isinstance(value, str) and value == LATEST:
-                lines.append(
-                    f"# NOTE: {column!r} asked for the latest version, which "
-                    f"needs provenance a flat table does not carry — not applied."
-                )
-                continue
-            if isinstance(value, (list, tuple, set, frozenset)):
-                levels = [str(v) for v in value]
-                test = f"{param}[{column!r}].astype(str).isin({levels!r})"
-            else:
-                test = f"{param}[{column!r}].astype(str) == {str(value)!r}"
-            lines.append(f"{param} = {param}[{test}]")
-    lines.append("")
-    return "".join(f"{generated.param}, " for generated in variants) + x_arg, lines
+    return "".join("df, " for _ in inputs), lines
 
 
 def spec_json_block(spec: PlotSpec) -> str:
     """The spec as a pretty JSON block, for writing next to generated code."""
+    spec = getattr(spec, "source", None) or spec
     return json.dumps(spec.to_dict(), indent=2, sort_keys=True)

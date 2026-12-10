@@ -26,6 +26,8 @@
     "src/components/DAG/glueHandles.test.ts",
     "src/components/keyOrderSuggestion.ts",
     "src/components/keyOrderSuggestion.test.ts",
+    "src/components/PlotStudio/variantCombinations.ts",
+    "src/components/PlotStudio/variantCombinations.test.ts",
     "src/components/PlotStudio/plotInstance.ts",
     "src/components/PlotStudio/plotInstance.test.ts",
     "src/components/Sidebar/outputName.ts",

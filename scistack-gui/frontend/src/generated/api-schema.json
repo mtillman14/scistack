@@ -1163,7 +1163,7 @@
     },
     "CustomPlotWire": {
       "additionalProperties": false,
-      "description": "``scistackplot.CustomPlot``: the ``plot_`` function drawing a custom figure.",
+      "description": "``scistackplot.CustomPlot``: the ``plot_`` function a custom layer\ndraws with. Its data parameters are the layer's slots.",
       "properties": {
         "as_table": {
           "anyOf": [
@@ -1180,12 +1180,6 @@
         },
         "function": {
           "type": "string"
-        },
-        "inputs": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
         },
         "node": {
           "type": "string"
@@ -1593,19 +1587,6 @@
           "anyOf": [
             {
               "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "where_check": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "tsType": "object",
-              "type": "object"
             },
             {
               "type": "null"
@@ -3151,6 +3132,215 @@
       "title": "KeyRolesUpdate",
       "type": "object"
     },
+    "LayerLabelRequest": {
+      "description": "The words telling a new layer's variant apart from the plot's other\nlayers of the same variable (plot_service.layer_label).",
+      "properties": {
+        "spec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlotSpecWire"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "variable": {
+          "type": "string"
+        },
+        "variant": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "variable"
+      ],
+      "title": "LayerLabelRequest",
+      "type": "object"
+    },
+    "LayerWire": {
+      "additionalProperties": false,
+      "description": "``scistackplot.Layer``: a plot type drawing its slots, with its own\ncolour, weights, statistics and the kind's options.",
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/AggregationWire"
+        },
+        "alpha": {
+          "type": "number"
+        },
+        "axis": {
+          "enum": [
+            "x",
+            "y"
+          ],
+          "type": "string"
+        },
+        "bar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BarOptionsWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "categorical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CategoricalOptionsWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cell_statistic": {
+          "$ref": "#/$defs/Statistic"
+        },
+        "colour": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComparisonWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "custom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomPlotWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "histogram": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HistogramOptionsWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "join_sample": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kde": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KdeOptionsWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/PlotKind"
+        },
+        "line_weight": {
+          "type": "number"
+        },
+        "marker_size": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "panel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "regression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegressionOptionsWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample_color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample_in_legend": {
+          "type": "boolean"
+        },
+        "sample_weight": {
+          "type": "number"
+        },
+        "show_sample": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "slots": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SlotWire"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "title": "Layer",
+      "type": "object"
+    },
     "LevelGroupWire": {
       "additionalProperties": false,
       "description": "``scistackplot.LevelGroup``: a combine.",
@@ -4360,6 +4550,8 @@
       "description": "The visual form of the plot.",
       "enum": [
         "scatter",
+        "connected",
+        "point",
         "strip",
         "spaghetti",
         "line",
@@ -4372,6 +4564,7 @@
         "histogram",
         "kde",
         "regression",
+        "axis_line",
         "custom"
       ],
       "title": "PlotKind",
@@ -4381,37 +4574,11 @@
       "additionalProperties": false,
       "description": "``scistackplot.PlotSpec.to_dict()``: a complete plot description.",
       "properties": {
-        "aggregate": {
-          "$ref": "#/$defs/AggregationWire"
-        },
         "aliases": {
           "additionalProperties": {
             "$ref": "#/$defs/AliasWire"
           },
           "type": "object"
-        },
-        "bar": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BarOptionsWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "categorical": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CategoricalOptionsWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "cell_statistic": {
-          "$ref": "#/$defs/Statistic"
         },
         "color": {
           "anyOf": [
@@ -4431,26 +4598,6 @@
             "type": "object"
           },
           "type": "object"
-        },
-        "comparison": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ComparisonWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "custom": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CustomPlotWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "derived": {
           "$ref": "#/$defs/DerivedWire"
@@ -4492,51 +4639,14 @@
           },
           "type": "array"
         },
-        "histogram": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HistogramOptionsWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "hooks": {
           "type": "boolean"
         },
-        "index_column": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "join_sample": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "kde": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/KdeOptionsWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "kind": {
-          "$ref": "#/$defs/PlotKind"
+        "layers": {
+          "items": {
+            "$ref": "#/$defs/LayerWire"
+          },
+          "type": "array"
         },
         "level_groups": {
           "items": {
@@ -4547,41 +4657,7 @@
         "location_filter": {
           "$ref": "#/$defs/LocationFilterWire"
         },
-        "measures": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "panel_overrides": {
-          "items": {
-            "$ref": "#/$defs/PanelOverrideWire"
-          },
-          "type": "array"
-        },
-        "references": {
-          "items": {
-            "$ref": "#/$defs/ReferenceLineWire"
-          },
-          "type": "array"
-        },
-        "regression": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RegressionOptionsWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "roles": {
-          "additionalProperties": {
-            "$ref": "#/$defs/Role"
-          },
-          "type": "object"
-        },
-        "sample_color": {
+        "name": {
           "anyOf": [
             {
               "type": "string"
@@ -4591,8 +4667,17 @@
             }
           ]
         },
-        "sample_in_legend": {
-          "type": "boolean"
+        "panel_overrides": {
+          "items": {
+            "$ref": "#/$defs/PanelOverrideWire"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Role"
+          },
+          "type": "object"
         },
         "shade": {
           "enum": [
@@ -4603,12 +4688,6 @@
         },
         "show_missing_levels": {
           "type": "boolean"
-        },
-        "show_sample": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "stat_marks": {
           "$ref": "#/$defs/StatMarksWire"
@@ -4629,39 +4708,10 @@
         "time_zone": {
           "type": "string"
         },
-        "variant_sets": {
-          "items": {
-            "$ref": "#/$defs/VariantSetWire"
-          },
-          "type": "array"
-        },
-        "where_check": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WhereCheckWire"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "x_measure": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "y_axis": {
           "$ref": "#/$defs/YAxisWire"
         }
       },
-      "required": [
-        "measures"
-      ],
       "title": "PlotSpec",
       "type": "object"
     },
@@ -5030,27 +5080,6 @@
         }
       },
       "title": "RecentQuery",
-      "type": "object"
-    },
-    "ReferenceLineWire": {
-      "additionalProperties": false,
-      "description": "``scistackplot.ReferenceLine``: a scalar variable drawn as axis lines.",
-      "properties": {
-        "axis": {
-          "enum": [
-            "x",
-            "y"
-          ],
-          "type": "string"
-        },
-        "variable": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "variable"
-      ],
-      "title": "ReferenceLine",
       "type": "object"
     },
     "RegressionOptionsWire": {
@@ -5567,12 +5596,17 @@
     "SavedListRequest": {
       "properties": {
         "variable": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
-      "required": [
-        "variable"
-      ],
       "title": "SavedListRequest",
       "type": "object"
     },
@@ -5856,6 +5890,68 @@
       "title": "SidecarRunRequest",
       "type": "object"
     },
+    "SlotCandidatesRequest": {
+      "description": "Which variables one slot of one layer may take (plot_service.slot_candidates).",
+      "properties": {
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "slot": {
+          "default": "y",
+          "type": "string"
+        },
+        "spec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlotSpecWire"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "SlotCandidatesRequest",
+      "type": "object"
+    },
+    "SlotWire": {
+      "additionalProperties": false,
+      "description": "``scistackplot.Slot``: one input of a layer, a variable and exactly\none variant of it (one level per variant axis).",
+      "properties": {
+        "follow_latest": {
+          "type": "boolean"
+        },
+        "frozen": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "variant": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "variable"
+      ],
+      "title": "Slot",
+      "type": "object"
+    },
     "SpecRequest": {
       "properties": {
         "csv_path": {
@@ -5902,6 +5998,20 @@
                 }
               },
               "title": "Derived",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "figure_at": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
               "type": "object"
             },
             {
@@ -6154,36 +6264,17 @@
       "additionalProperties": false,
       "description": "``scistackplot.StyleOptions``. Width and height are inches.",
       "properties": {
-        "alpha": {
-          "type": "number"
-        },
         "height": {
           "type": "number"
         },
         "hide_legend_ticks": {
           "type": "boolean"
         },
-        "line_weight": {
-          "type": "number"
-        },
         "log_x": {
           "type": "boolean"
         },
         "log_y": {
           "type": "boolean"
-        },
-        "mark_color": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "marker_size": {
-          "type": "number"
         },
         "not_plotted_note": {
           "type": "boolean"
@@ -6197,9 +6288,6 @@
               "type": "null"
             }
           ]
-        },
-        "sample_weight": {
-          "type": "number"
         },
         "text": {
           "$ref": "#/$defs/TextSizesWire"
@@ -6553,144 +6641,6 @@
       "title": "VariantGraphRequest",
       "type": "object"
     },
-    "VariantSetWire": {
-      "additionalProperties": false,
-      "description": "``scistackplot.VariantSet``: one row of the Variants section.",
-      "properties": {
-        "follow_latest": {
-          "type": "boolean"
-        },
-        "frozen": {
-          "additionalProperties": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "type": "object"
-        },
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "panel": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "selection": {
-          "additionalProperties": true,
-          "type": "object"
-        },
-        "variable": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "title": "VariantSet",
-      "type": "object"
-    },
-    "VariantSetsRequest": {
-      "properties": {
-        "variable": {
-          "type": "string"
-        },
-        "variant_sets": {
-          "anyOf": [
-            {
-              "items": {
-                "additionalProperties": false,
-                "description": "``scistackplot.VariantSet``: one row of the Variants section.",
-                "properties": {
-                  "follow_latest": {
-                    "title": "Follow Latest",
-                    "type": "boolean"
-                  },
-                  "frozen": {
-                    "additionalProperties": {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    },
-                    "title": "Frozen",
-                    "type": "object"
-                  },
-                  "name": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Name"
-                  },
-                  "panel": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Panel"
-                  },
-                  "selection": {
-                    "additionalProperties": true,
-                    "title": "Selection",
-                    "tsType": "object",
-                    "type": "object"
-                  },
-                  "variable": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Variable"
-                  }
-                },
-                "title": "VariantSet",
-                "type": "object"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "variable"
-      ],
-      "title": "VariantSetsRequest",
-      "type": "object"
-    },
     "VerifyRequest": {
       "properties": {
         "against": {
@@ -6728,85 +6678,6 @@
         }
       },
       "title": "VerifyRequest",
-      "type": "object"
-    },
-    "WhereCheckFilterWire": {
-      "additionalProperties": false,
-      "description": "``scistackplot.WhereCheckFilter``: one filter of a where= check.",
-      "properties": {
-        "column": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "op": {
-          "type": "string"
-        },
-        "value": {
-          "type": "string"
-        },
-        "variable": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "variable"
-      ],
-      "title": "WhereCheckFilter",
-      "type": "object"
-    },
-    "WhereCheckNodesRequest": {
-      "properties": {
-        "variable": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "variable"
-      ],
-      "title": "WhereCheckNodesRequest",
-      "type": "object"
-    },
-    "WhereCheckWire": {
-      "additionalProperties": false,
-      "description": "``scistackplot.WhereCheck``: the filters a figure is checking, and the\nfunction node they belong to.",
-      "properties": {
-        "filters": {
-          "items": {
-            "$ref": "#/$defs/WhereCheckFilterWire"
-          },
-          "type": "array"
-        },
-        "function_name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "node_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "title": "WhereCheck",
       "type": "object"
     },
     "WhereFiltersUpdate": {
@@ -7136,9 +7007,6 @@
           ],
           "default": null
         },
-        "variable": {
-          "type": "string"
-        },
         "view": {
           "anyOf": [
             {
@@ -7154,7 +7022,6 @@
         }
       },
       "required": [
-        "variable",
         "name",
         "spec"
       ],
@@ -7562,6 +7429,9 @@
     "plot_grouping_graph": {
       "$ref": "#/$defs/GroupingGraphRequest"
     },
+    "plot_layer_label": {
+      "$ref": "#/$defs/LayerLabelRequest"
+    },
     "plot_location_tree": {
       "$ref": "#/$defs/LocationTreeRequest"
     },
@@ -7619,11 +7489,11 @@
     "plot_saved_save": {
       "$ref": "#/$defs/scistack_gui__api__plot__SavedSaveRequest"
     },
+    "plot_slot_candidates": {
+      "$ref": "#/$defs/SlotCandidatesRequest"
+    },
     "plot_variant_graph": {
       "$ref": "#/$defs/VariantGraphRequest"
-    },
-    "plot_variant_sets_save": {
-      "$ref": "#/$defs/VariantSetsRequest"
     },
     "promote_step_value": {
       "$ref": "#/$defs/StepValuePromote"
@@ -7858,9 +7728,6 @@
     },
     "watch_matlab_terminal_run": {
       "$ref": "#/$defs/MatlabTerminalRunRequest"
-    },
-    "where_check_nodes": {
-      "$ref": "#/$defs/WhereCheckNodesRequest"
     }
   },
   "required": [
@@ -7964,6 +7831,7 @@
     "plot_grouping_columns",
     "plot_grouping_default_variant",
     "plot_grouping_graph",
+    "plot_layer_label",
     "plot_location_tree",
     "plot_new_file",
     "plot_preset_apply",
@@ -7983,8 +7851,8 @@
     "plot_saved_open",
     "plot_saved_rename",
     "plot_saved_save",
+    "plot_slot_candidates",
     "plot_variant_graph",
-    "plot_variant_sets_save",
     "promote_step_value",
     "put_edge",
     "put_layout",
@@ -8062,8 +7930,7 @@
     "variable_expectation",
     "variable_variants",
     "verify_reproduction",
-    "watch_matlab_terminal_run",
-    "where_check_nodes"
+    "watch_matlab_terminal_run"
   ],
   "title": "ApiParams",
   "type": "object"

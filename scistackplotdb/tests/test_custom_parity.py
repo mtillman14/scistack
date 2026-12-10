@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from scistackplot import CustomCall, CustomPlot, PlotKind, PlotSpec, Role, resolve_custom
+from scistackplot import CustomCall, CustomPlot, Layer, PlotKind, PlotSpec, Role, Slot, resolve_custom
 
 from scistackplotdb import ScidbSource
 
@@ -71,14 +71,7 @@ def _studio(seeded) -> dict[str, dict]:
         variables={"steps": "StepLength", "mass": "Mass"},
         constants={"filename": None},
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        # for_each iterates subject and passes the rest whole: nothing collapsed.
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_parity", as_table=True),
-    )
+    spec = PlotSpec(layers=[Layer("StepLength", PlotKind.CUSTOM, {"steps": Slot("StepLength")}, custom=CustomPlot(function="plot_parity", as_table=True))], roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session"])
     return {
         str(figure.figure_key["subject"]): figure.custom.arguments({})
         for figure in resolve_custom(spec, call)

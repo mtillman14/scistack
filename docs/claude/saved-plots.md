@@ -3,6 +3,18 @@
 *Written 2026-09-24. Plan and stage-by-stage build notes:
 `.claude/plan-saved-plots.md`. Manual checks: `docs/gui-manual-testing-todo.md` §0zi.*
 
+> **Layers redesign (2026-12-09).** Saved plots are **per project**, unique
+> by name (`PROJECT_SCOPE`, `unique_plot_name`); `SavedPlotInfo.variables`
+> lists every variable a slot draws and `list_saved_plots(variable=)` filters
+> by it. The rail lists all of them (`plot_saved_list({})`); a save sends no
+> variable. Code is frozen **per slot** (`frozen_code = {layer: {slot: {fn:
+> [hash]}}}` → `Slot.frozen`; `newer` entries carry `layer`/`slot`).
+> `load_saved_plot(source=)` replaces `table=`/`table_for=`. A pre-layers row
+> is refused, a damaged one opens EMPTY with a `spec` note. Variant pins in
+> the intent store are no longer written by the panel (no
+> `plot_variant_sets_save`). Where the text below says row / `VariantSet` /
+> `measures`, read layer / `Slot` / the lead layer's variable.
+
 ## What it is
 
 A **saved plot** is a named Plot Studio figure attached to a variable. The
@@ -28,11 +40,13 @@ out into several figures (ITERATE) is still one saved plot.
 | View settings (preview mode, aspect choice, figure index): meaning + lenient read | `frontend/.../PlotStudio/savedPlots.ts` | `PlotStudio.tsx` |
 | "Has the panel changed since open/save?" | `savedPlots.ts`: `modifiedKey`/`isModified` | `PlotStudio.tsx`, `SavedPlotsRail.tsx` |
 | When the figure cursor resets | `savedPlots.ts`: `iterateSignature` | `PlotStudio.tsx` |
-| The Variants pins for a variable (intent store) | the panel's `plot_variant_sets_save` effect, on a user EDIT only | **not** the saved-plot code |
+| The Variants pins for a variable (intent store) | nobody since the layers redesign (the panel's `plot_variant_sets_save` effect was removed) | — |
 | Which code version a saved plot shows (freeze on save, thaw on open, "switch to latest") | `scistackplotdb/saved.py`: `freeze_code`, `thaw_code`, `follow_latest_saved_plot` | GUI service (`follow_latest`), `PlotStudio.tsx` prompt |
 | The prompt's sentence | `savedPlots.ts`: `newerVersionsText` | `PlotStudio.tsx` |
 
-The pins row is deliberate, and it was **reversed on 2026-10-15**. Until then,
+The pins row is history: the panel no longer writes pins at all (layers
+redesign, 2026-12-09; a slot's variant lives in the spec). Before that it was
+**reversed on 2026-10-15**. Until then,
 opening a saved plot counted as an edit of `variant_sets`, so the panel
 persisted the opened rows as the variable's pins. A reopened plot's rows can
 now carry a *frozen* code version. Persisting them would open every new plot

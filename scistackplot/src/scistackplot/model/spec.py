@@ -22,7 +22,9 @@ from typing import Any
 from ..reduce.compare import Comparison
 from ..reduce.diffbars import DifferenceBar, Derived, StatMarks
 from ..reduce.panels import Y_TITLES_EVERY_PANEL, PanelOverride
-from .where_check import WhereCheck
+from scistacklog import Log
+
+LAYER = "scistackplot"
 
 
 class Role(str, Enum):
@@ -76,8 +78,13 @@ MAX_X_LAYERS = 3
 class PlotKind(str, Enum):
     """The visual form of the plot."""
 
-    SCATTER = "scatter"      # one marker per row
-    STRIP = "strip"          # scatter with categorical jitter
+    #: x–y: one marker per location, the ``x`` slot against the ``y`` slot.
+    SCATTER = "scatter"
+    #: x–y like SCATTER, the markers joined in x order.
+    CONNECTED = "connected"
+    #: One marker per row at its schema-key tick (categorical x).
+    POINT = "point"
+    STRIP = "strip"          # POINT with categorical jitter
     SPAGHETTI = "spaghetti"  # markers + one polyline per replicate (scalar, categorical x)
     LINE = "line"            # one polyline per series (1-D measures)
     BOX = "box"              # distribution per x position
@@ -88,7 +95,10 @@ class PlotKind(str, Enum):
     HEATMAP = "heatmap"      # 2-D matrix
     HISTOGRAM = "histogram"  # the measure's values binned on x; count (or %) on y
     KDE = "kde"              # the measure's kernel density estimate along x; density on y
-    REGRESSION = "regression"  # x measure vs y measure + line of best fit, R², p
+    REGRESSION = "regression"  # the x slot vs the y slot + line of best fit, R², p
+    #: A scalar drawn as lines across another layer's numeric axis
+    #: (``Layer.axis``): never marks of its own (``slots.is_axis_line``).
+    AXIS_LINE = "axis_line"
     #: The user's own ``plot_`` function draws the figure
     #: (:attr:`PlotSpec.custom` names it). Never offered in the kind grid of a
     #: variable — Plot Studio opens on it from the ``plot_`` node — so the grid
@@ -97,6 +107,15 @@ class PlotKind(str, Enum):
 
     def __str__(self) -> str:
         return self.value
+
+    @property
+    def label(self) -> str:
+        """What a message calls the kind ("density curve", not "kde")."""
+        return _KIND_LABELS.get(self.value, self.value.replace("_", " "))
+
+
+#: The kinds whose value is not what a person calls them.
+_KIND_LABELS = {"kde": "density curve", "hbar": "horizontal bar", "custom": "custom plot"}
 
 
 #: The kinds this package draws itself: every kind but ``CUSTOM``. The one
@@ -115,6 +134,8 @@ BUILTIN_KINDS: tuple[PlotKind, ...] = tuple(
 #: samples, and HEATMAP wants a matrix, so none of the three appear here.
 SCALAR_KINDS = (
     PlotKind.SCATTER,
+    PlotKind.CONNECTED,
+    PlotKind.POINT,
     PlotKind.STRIP,
     PlotKind.SPAGHETTI,
     PlotKind.BOX,
@@ -131,7 +152,13 @@ SCALAR_KINDS = (
 #: the x measure. Grouping layers are series for these (``roles.grouping_
 #: layers``), and the categorical machinery (ticks, brackets, Show sample,
 #: compare, difference bars) does not apply.
-CONTINUOUS_X_KINDS = (PlotKind.HISTOGRAM, PlotKind.KDE, PlotKind.REGRESSION)
+CONTINUOUS_X_KINDS = (
+    PlotKind.HISTOGRAM,
+    PlotKind.KDE,
+    PlotKind.REGRESSION,
+    PlotKind.SCATTER,
+    PlotKind.CONNECTED,
+)
 
 #: ``PlotSpec.figure_level`` for "one figure of the whole dataset": every schema
 #: key is drawn inside the one figure. A sentinel, not a key name.
@@ -140,7 +167,8 @@ WHOLE_DATASET = "*"
 #: ``PlotSpec.shade``: how a plot level's individually drawn records are told apart.
 SHADES: tuple[str, ...] = ("gradient", "mono")
 
-#: ``ReferenceLine.axis``: the axis an axis line crosses at its value.
+#: ``Layer.axis`` of an :attr:`PlotKind.AXIS_LINE` layer: the axis the line
+#: crosses at its value (``"x"``: vertical lines, ``"y"``: horizontal).
 REFERENCE_AXES: tuple[str, ...] = ("x", "y")
 
 #: Kinds that draw the DISTRIBUTION of their one measure along x — binned
@@ -162,7 +190,7 @@ OVERLAY_KINDS = (
     PlotKind.HBAR,
     PlotKind.BOX,
     PlotKind.VIOLIN,
-    PlotKind.SCATTER,
+    PlotKind.POINT,
     PlotKind.STRIP,
     PlotKind.SPAGHETTI,
 )
@@ -528,15 +556,15 @@ class FactorVariable:
     column: str | None = None
     #: Which VARIANT of the grouping variable supplies the labels, as a
     #: selection keyed by frame column — the same plain-data shape
-    #: :class:`VariantSet.selection` uses, and for the same two hard reasons: it
+    #: :attr:`Slot.variant` uses, and for the same two hard reasons: it
     #: round-trips through JSON-RPC and through a generated docstring, and
     #: ``scistackplot`` must keep working with no scidb installed.
     #:
     #: Stored as a tuple of pairs rather than a dict because this class is
     #: frozen AND hashable — ``BaseSource.get_table`` memoizes on a tuple of
     #: these, so a dict field would make the memo key unhashable. Construct it
-    #: with a dict (``FactorVariable("Demographics", "Sex", {"CodeIsLatest":
-    #: True})``); read it back through :attr:`selection`.
+    #: with a dict (``FactorVariable("Demographics", "Sex", {"Code:load":
+    #: "latest"})``); read it back through :attr:`selection`.
     #:
     #: Empty means **nothing said**, not "latest": every variant of the variable
     #: contributes, and where that leaves two labels for one schema location the
@@ -1089,148 +1117,263 @@ def _as_float(value: Any) -> float | None:
 
 
 @dataclass(frozen=True)
-class VariantSet:
-    """One named variant: a label, and the variant coordinates it selects.
+class Slot:
+    """One input of a layer: a variable and exactly ONE variant of it.
 
-    This is the unit the Plot Studio's Variants section edits — one row, one
-    :class:`VariantSet` — and the unit a scientist writes by hand as
-    ``scistackplotdb.variant_set("baseline", Variant(X, code_version="v1"))``.
+    A slot is what the rail calls a Variable Variant. ``variant`` names one
+    value per variant axis of the variable, keyed by **frame column**
+    (``"Code:bandpass"``, ``"bandpass.low_hz"``), so a spec survives JSON-RPC
+    and the docstring round trip (``codegen.extract_spec``) with no scidb
+    installed. A value is ONE level (``"20"``), or ``"latest"`` on a code axis:
+    the newest version of that function that produced the variable anywhere
+    in the project (one version, never per location; user, 2026-12-09). An
+    axis the slot does not name takes its default (latest code, the first
+    parameter value in declared order) when the data is loaded
+    (``reduce.variants``). A list ("any of these") is refused: one slot is one
+    variant, and comparing two is two layers.
 
-    ``selection`` is keyed by **frame column** (``"Code:bandpass"``,
-    ``"bandpass.low_hz"``) rather than by a ``scidb.Variant`` object, and that
-    is deliberate: a spec has to survive JSON-RPC and the docstring round trip
-    (``codegen.extract_spec``), and this package must keep working with no scidb
-    installed at all — the CSV source depends on that. Translating a
-    ``scidb.Variant`` into these keys is scistackplotdb's job, in the layer that
-    knows how scidb namespaces branch params.
-
-    A value may be:
-
-    * a level (``"20"``) or a list of them (``["20", "50"]`` — "any of these",
-      the same subcube rule the popup's checkboxes produce);
-    * ``"latest"`` on a code axis, resolved against the data rather than
-      hard-coded to an ordinal — see :func:`~scistackplot.reduce.variants.resolve_selection`.
-
-    ``name`` may be None, meaning "call me whatever my selection says". The GUI
-    keeps it None until the user types over the auto label, so a label stays
-    honest while the selection is still being edited.
+    The slots of one layer are independent (user, 2026-12-09): each is
+    narrowed to its own variant first, then they are matched on schema keys
+    only, a coarser slot broadcast onto the finer rows.
     """
 
-    name: str | None = None
-    selection: dict[str, Any] = field(default_factory=dict)
-    #: Which variable this row draws from. ``None`` means the plot's primary
-    #: measure (``PlotSpec.measures[0]``).
-    #:
-    #: This is what makes "plot Raw against Filtered" the same feature as "plot
-    #: v1 against v2": a row is one series, and a series is a variable plus a
-    #: region of that variable's variant space. Rows over different variables
-    #: stack into the same ``Variant`` factor, so they take a colour or a facet
-    #: like any other level, and the export already had the shape for it — one
-    #: ``for_each`` input per row (see ``codegen.variant_params``).
-    #:
-    #: It also removes an ambiguity that would otherwise be a silent wrong
-    #: figure. ``resolve_selection`` drops selection keys naming a column the
-    #: frame lacks — right for a stale spec, but with two variables in one frame
-    #: a row pinning ``Code:filterEMG=v1`` names nothing about ``Force`` and
-    #: would claim every ``Force`` row too, drawing it once per variant. Naming
-    #: the variable makes "not applicable here" and "stale" distinguishable.
-    variable: str | None = None
-    #: Code versions this row is FROZEN to: ``{"Code:fn": ["v1", ...]}``. Per
-    #: schema location the row keeps the highest of these ordinals, so a save
-    #: spanning v1/v2 across locations reopens exactly as drawn.
-    #:
-    #: Filled in by ``scistackplotdb.saved`` when a saved plot is reopened,
-    #: translated from the function HASHES stored at save time (ordinals
-    #: renumber after a real delete; hashes do not). Plain data so this
-    #: package stays scidb-free. A frozen column overrides the row's own
-    #: selection key for that column and its latest flag — "current" AND
-    #: "v1" would select nothing. See docs/claude/variant-row-selection.md.
-    frozen: dict[str, list[str]] = field(default_factory=dict)
-    #: True: this row always draws the current code and a saved plot never
-    #: freezes it. Set by answering "switch to latest" when a saved plot finds
-    #: newer data (``scistackplotdb.saved.follow_latest_saved_plot``).
+    variable: str
+    variant: dict[str, str] = field(default_factory=dict)
+    #: Code versions a reopened saved plot draws, ``{"Code:fn": "v3"}``:
+    #: translated by ``scistackplotdb.saved`` from the function hashes stored
+    #: at save time (ordinals renumber after a delete; hashes do not). Beats
+    #: the slot's own value for that column.
+    frozen: dict[str, str] = field(default_factory=dict)
+    #: True: this slot always draws the latest code and a saved plot never
+    #: freezes it ("switch to latest" on a saved plot with newer data).
     follow_latest: bool = False
-    #: Which panel this row draws in, under a plot level
-    #: (``PlotSpec.figure_level``): None is the row's OWN panel, another row's
-    #: name shares that row's panel. Compiled to the derived ``Panel``
-    #: factor (``reduce.panel_assignment``), refused with a reason when the two cannot
-    #: share an axis (``reduce.panel_assignment.panel_conflicts``).
-    panel: str | None = None
+
+    @property
+    def pinned(self) -> dict[str, str]:
+        """The variant as written into exported code: ``variant`` with the
+        ``frozen`` versions over it (unless ``follow_latest``). The one
+        statement of that rule for code generation; loading resolves the
+        rest (``reduce.variants.slot_selection``)."""
+        out = dict(self.variant)
+        if self.frozen and not self.follow_latest:
+            out.update(self.frozen)
+        return out
 
     def to_dict(self) -> dict:
-        out = {
-            "name": self.name,
-            "selection": dict(self.selection),
-            "variable": self.variable,
-        }
-        # Written only when set, so the common row (and every generated
-        # docstring, plan-cache diff and stored spec that holds one) reads
-        # exactly as it did before these existed.
+        out: dict[str, Any] = {"variable": self.variable, "variant": dict(self.variant)}
+        # Written only when set, so a plain slot reads plainly in a docstring.
         if self.frozen:
-            out["frozen"] = {column: list(levels) for column, levels in self.frozen.items()}
+            out["frozen"] = dict(self.frozen)
         if self.follow_latest:
             out["follow_latest"] = True
-        if self.panel is not None:
-            out["panel"] = self.panel
         return out
 
     @classmethod
-    def from_dict(cls, raw: dict) -> "VariantSet":
+    def from_dict(cls, raw: dict) -> "Slot":
+        variable = raw.get("variable")
+        if not variable:
+            raise ValueError(f"A slot names no variable: {raw!r}.")
         return cls(
-            name=raw.get("name"),
-            selection=dict(raw.get("selection") or {}),
-            variable=raw.get("variable"),
-            frozen={
-                str(column): [str(level) for level in (levels or [])]
-                for column, levels in (raw.get("frozen") or {}).items()
-            },
+            variable=str(variable),
+            variant=_one_variant(raw.get("variant") or {}, f"slot {variable!r}"),
+            frozen=_one_variant(raw.get("frozen") or {}, f"slot {variable!r} frozen"),
             follow_latest=bool(raw.get("follow_latest", False)),
-            panel=raw.get("panel"),
         )
 
 
-@dataclass(frozen=True)
-class ReferenceLine:
-    """A scalar variable drawn as AXIS LINES on the figure (layers plan,
-    Stage 6; decision 6): "the knee angle per trial, with a vertical line at
-    each trial's peak-angle time".
+def _one_variant(raw: Any, where: str) -> dict[str, str]:
+    """A ``{column: level}`` map with exactly one level per column."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: a variant is a {{column: level}} map, got {raw!r}.")
+    out: dict[str, str] = {}
+    for column, level in raw.items():
+        if isinstance(level, (list, tuple, set, dict)):
+            raise ValueError(
+                f"{where}: {column!r} names {level!r}, but a slot is exactly ONE "
+                f"variant. Choose one value, and add a layer for each other one."
+            )
+        if level is None:
+            raise ValueError(f"{where}: {column!r} names no value.")
+        out[str(column)] = str(level)
+    return out
 
-    One line per series the figure draws, in that series' colour and shade,
-    when the variable is recorded at the series' level (a trial-level peak
-    time); a mean line and an error band (``PlotSpec.aggregate.error``) when
-    several values meet in one series (Summary, or a finer variable); ONE
-    neutral line when every series shares the value (a subject-level
-    value). ``reduce.reference`` owns how it is joined and drawn.
+
+def layer_path(name: str, *fields: str) -> str:
+    """THE path of a layer's setting in notes and design differences:
+    ``layers[<name>].<field>...``. One spelling, so the GUI can show and
+    match any of them (restore notes, the design diff, saved-plot notes)."""
+    return ".".join([f"layers[{name}]", *fields])
+
+
+@dataclass(frozen=True)
+class Layer:
+    """One plot type drawing its slots: the unit Plot Studio's Layer dropdown
+    edits (plan ``.claude/plan-plot-studio-data-pane-cleanup.md``).
+
+    A plot is a list of layers and nothing else says what is plotted: no
+    layer, slot or variable is primary. ``model.slots`` owns which slots a
+    kind has (:func:`~.slots.slots_of`), which kinds share a figure
+    (:func:`~.slots.stack_group`) and whether a layer is an axis line
+    (:func:`~.slots.is_axis_line`).
+
+    The name is stored at creation and unique within the plot; it is the
+    layer's level in the ``Layer`` factor (legend, colours, panel sharing,
+    Save data). Everything a layer draws with is its own; the settings of the
+    whole figure (level, roles, axes, text, size) are :class:`PlotSpec`'s.
     """
 
-    #: The scalar variable whose values the lines are drawn at.
-    variable: str
-    #: ``"x"``: vertical lines at x = value (a time on a trace's axis);
-    #: ``"y"``: horizontal lines at y = value.
+    name: str
+    kind: PlotKind
+    slots: dict[str, Slot] = field(default_factory=dict)
+    #: The ``plot_`` function of a :attr:`PlotKind.CUSTOM` layer; None for
+    #: every built-in kind.
+    custom: CustomPlot | None = None
+    #: Which panel this layer draws in under a plot level: None is its OWN
+    #: panel, another layer's name shares that layer's panel
+    #: (``reduce.panel_assignment``; refused with a reason when the axes'
+    #: units differ).
+    panel: str | None = None
+    #: An :attr:`PlotKind.AXIS_LINE` layer's axis (:data:`REFERENCE_AXES`);
+    #: inert on every other kind.
     axis: str = "x"
+    #: This layer's colour, as colour text (``colors.parse_color``). None =
+    #: automatic (the project's ``[colors] default`` for a lone layer, else the
+    #: palette's next colour); ``""`` = the palette even over the project's.
+    #: Dormant while the figure is coloured by a key (``PlotSpec.color``).
+    colour: str | None = None
+    #: Multipliers on point diameter and line width: ``line_weight`` for this
+    #: layer's own marks, ``sample_weight`` for its "Show sample" overlay.
+    #: ``reduce.weights`` is the one reader.
+    line_weight: float = 1.0
+    sample_weight: float = 1.0
+    marker_size: float = 36.0
+    alpha: float = 0.85
+    #: How a 1-D slot's CELLS are reduced to one value each when this layer's
+    #: kind is a scalar kind (:data:`SCALAR_KINDS`; :mod:`..reduce.cell`).
+    cell_statistic: Statistic = Statistic.MEAN
+    #: The index column of a 1-D slot, when its variable's own is not the one
+    #: to draw along (``reduce.resolve``); None = the variable's.
+    index_column: str | None = None
+    #: Centre and spread over the sample (:class:`Aggregation`).
+    aggregate: Aggregation = field(default_factory=Aggregation)
+    #: "Show sample": the collapsed keys whose data is overlaid as points on
+    #: a categorical kind; ``roles.overlay_steps`` is the one reader. Inert on
+    #: a kind without :data:`OVERLAY_KINDS` membership.
+    show_sample: list[str] = field(default_factory=list)
+    #: Whether overlay points are joined across x (None = automatic,
+    #: ``roles.overlay_join``).
+    join_sample: bool | None = None
+    #: The shown key colouring the overlay points (``roles.overlay_color``).
+    sample_color: str | None = None
+    #: Whether the overlay's colour levels are in the legend.
+    sample_in_legend: bool = True
+    #: Compare to reference: this layer's values relative to one level of a
+    #: grouping layer (``compare`` is the one owner). None = raw values.
+    comparison: Comparison | None = None
+    #: The kind's own options; each is inert on every other kind.
+    histogram: HistogramOptions = field(default_factory=HistogramOptions)
+    regression: RegressionOptions = field(default_factory=RegressionOptions)
+    kde: KdeOptions = field(default_factory=KdeOptions)
+    categorical: CategoricalOptions = field(default_factory=CategoricalOptions)
+    bar: BarOptions = field(default_factory=BarOptions)
+
+    @property
+    def variables(self) -> list[str]:
+        """The variables this layer draws, in slot order, each once."""
+        return list(dict.fromkeys(slot.variable for slot in self.slots.values()))
 
     def to_dict(self) -> dict:
-        return {"variable": self.variable, "axis": self.axis}
+        out: dict[str, Any] = {
+            "name": self.name,
+            "kind": str(self.kind),
+            "slots": {name: slot.to_dict() for name, slot in self.slots.items()},
+            "custom": self.custom.to_dict() if self.custom else None,
+            "panel": self.panel,
+            "colour": self.colour,
+            "line_weight": self.line_weight,
+            "sample_weight": self.sample_weight,
+            "marker_size": self.marker_size,
+            "alpha": self.alpha,
+            "cell_statistic": str(self.cell_statistic),
+            "index_column": self.index_column,
+            "aggregate": {
+                "statistic": str(self.aggregate.statistic),
+                "error": str(self.aggregate.error),
+                "pooled": self.aggregate.pooled,
+            },
+            "show_sample": list(self.show_sample),
+            "join_sample": self.join_sample,
+            "sample_color": self.sample_color,
+            "sample_in_legend": self.sample_in_legend,
+            "comparison": self.comparison.to_dict() if self.comparison else None,
+            "histogram": self.histogram.to_dict(),
+            "regression": self.regression.to_dict(),
+            "kde": self.kde.to_dict(),
+            "categorical": self.categorical.to_dict(),
+            "bar": self.bar.to_dict(),
+        }
+        # Inert except on an axis line, but kept when set: a spec must equal
+        # its own restore, and a layer switched to a line and back keeps it.
+        if self.kind is PlotKind.AXIS_LINE or self.axis != "x":
+            out["axis"] = self.axis
+        return out
 
     @classmethod
-    def from_dict(cls, raw: dict) -> "ReferenceLine":
+    def from_dict(cls, raw: dict) -> "Layer":
+        name = raw.get("name")
+        if not name:
+            raise ValueError(f"A layer has no name: {raw!r}.")
+        if not raw.get("kind"):
+            raise ValueError(f"Layer {name!r} has no plot type (kind).")
+        agg = raw.get("aggregate") or {}
         axis = str(raw.get("axis") or "x")
-        return cls(variable=str(raw["variable"]), axis=axis if axis in REFERENCE_AXES else "x")
+        return cls(
+            name=str(name),
+            kind=PlotKind(raw["kind"]),
+            slots={str(slot): Slot.from_dict(entry) for slot, entry in (raw.get("slots") or {}).items()},
+            custom=CustomPlot.from_dict(raw["custom"]) if raw.get("custom") else None,
+            panel=raw.get("panel"),
+            axis=axis if axis in REFERENCE_AXES else "x",
+            colour=raw.get("colour"),
+            line_weight=float(raw.get("line_weight", 1.0)),
+            sample_weight=float(raw.get("sample_weight", 1.0)),
+            marker_size=float(raw.get("marker_size", 36.0)),
+            alpha=float(raw.get("alpha", 0.85)),
+            cell_statistic=Statistic(raw.get("cell_statistic", Statistic.MEAN)),
+            index_column=raw.get("index_column"),
+            aggregate=Aggregation(
+                statistic=Statistic(agg.get("statistic", Statistic.MEAN)),
+                error=ErrorBand(agg.get("error", ErrorBand.SD)),
+                pooled=bool(agg.get("pooled", False)),
+            ),
+            show_sample=[str(n) for n in (raw.get("show_sample") or [])],
+            join_sample=_optional_bool(raw.get("join_sample")),
+            sample_color=raw.get("sample_color"),
+            sample_in_legend=bool(raw.get("sample_in_legend", True)),
+            comparison=(
+                Comparison.from_dict(raw["comparison"]) if raw.get("comparison") else None
+            ),
+            histogram=HistogramOptions.from_dict(raw.get("histogram")),
+            regression=RegressionOptions.from_dict(raw.get("regression")),
+            kde=KdeOptions.from_dict(raw.get("kde")),
+            categorical=CategoricalOptions.from_dict(raw.get("categorical")),
+            bar=BarOptions.from_dict(raw.get("bar")),
+        )
 
 
 @dataclass
 class CustomPlot:
     """
-    The user's plot type (a ``plot_`` function) that draws a
-    :attr:`PlotKind.CUSTOM` figure (``.claude/plan-plot-types-first-class.md``).
+    The user's plot type (a ``plot_`` function) that a
+    :attr:`PlotKind.CUSTOM` layer draws with (``.claude/plan-plot-types-first-class.md``).
     The function is named, not stored: it is found by name in the project's
     discovered functions (``lib.plot_x`` for a library's), the same identity a
     ``Code:<fn>`` variant axis uses.
 
-    ``inputs`` is ``{parameter: variable}`` for the data slots after the first;
-    the first slot is the plotted measure (``PlotSpec.measures``).
-    ``options`` is ``{parameter: value}`` for the options the user changed;
-    an option not named here takes the function's own default.
+    Its data parameters are the layer's slots (``slots.slots_of``), all
+    equal: none is "the plotted measure". ``options`` is ``{parameter:
+    value}`` for the options the user changed; an option not named here takes
+    the function's own default.
     """
 
     function: str = ""
@@ -1238,10 +1381,8 @@ class CustomPlot:
     #: variable input as a table with its schema-key columns, ``False`` passes
     #: the bare values, and a list names the parameters that get a table.
     as_table: bool | list[str] = True
-    inputs: dict[str, str] = field(default_factory=dict)
-    #: The ``plot_`` node (placement-qualified id) whose edges bind the
-    #: inputs. Removed in stage 3 of the plot-types plan, when Plot Studio
-    #: binds slots from ``inputs`` instead.
+    #: The ``plot_`` node (placement-qualified id) a figure-level function
+    #: reads its inputs from; empty for a plot type, whose inputs are slots.
     node: str = ""
     #: The options the user set, by parameter name. JSON scalars only; read
     #: against the function as it is today by ``custom.option_values``.
@@ -1254,17 +1395,20 @@ class CustomPlot:
             "as_table": (
                 list(self.as_table) if isinstance(self.as_table, list) else bool(self.as_table)
             ),
-            "inputs": dict(self.inputs),
             "options": dict(self.options),
         }
 
     @classmethod
     def from_dict(cls, raw: dict) -> "CustomPlot":
+        if raw.get("inputs"):
+            raise LegacySpecError(
+                "custom.inputs is gone: a plot_ function's data parameters are "
+                "the layer's slots. " + OLD_SHAPE_ADVICE
+            )
         as_table = raw.get("as_table", True)
         return cls(
             function=str(raw.get("function") or ""),
             as_table=[str(p) for p in as_table] if isinstance(as_table, list) else bool(as_table),
-            inputs={str(p): str(v) for p, v in (raw.get("inputs") or {}).items()},
             node=str(raw.get("node") or ""),
             options={
                 str(name): value
@@ -1428,20 +1572,8 @@ class StyleOptions:
     title: str | None = None
     x_label: str | None = None
     y_label: str | None = None
-    marker_size: float = 36.0
-    #: Multipliers on the point diameter AND line width, together (user,
-    #: 2026-09-24): ``sample_weight`` for the "Show sample" overlay,
-    #: ``line_weight`` for a spaghetti's own lines. 1 = the default look.
-    #: ``scistackplot.reduce.weights`` is the one reader.
-    sample_weight: float = 1.0
-    line_weight: float = 1.0
-    alpha: float = 0.85
-    #: The ONE colour of a figure's marks when nothing colours them (no
-    #: colour layer), as colour text (``colors.parse_color``). None = the
-    #: project's ``[colors] default``, else the palette's first colour; ``""``
-    #: = the palette even over the project's. ``colors.mark_colors`` is the
-    #: one reader (docs/claude/plot-colors.md).
-    mark_color: str | None = None
+    # Marker size, line/sample weights, opacity and the marks' colour are
+    # each LAYER's (`Layer`), not the figure's.
     #: Hide the labels of an x layer that is also the colour layer while the
     #: legend lists the same levels in the same colours (tick labels or a
     #: bracket row). Opt-in (user, 2026-09-23): the ticks and brackets stay.
@@ -1476,23 +1608,23 @@ class StyleOptions:
 @dataclass(frozen=True)
 class PlotSpec:
     """
-    A complete, serializable plot description.
+    A complete, serializable plot description: a name, a list of
+    :class:`Layer`\\ s, and the settings of the whole figure.
 
-    ``measures[0]`` is the y measure. Plotting several variables together is
-    :attr:`variant_sets`' job — one row per series — not a longer ``measures``
-    list: rows stack into the ``Variant`` factor, and a factor can take a role.
+    What is plotted is ``layers`` and nothing else: there is no "plot's
+    variable". Each layer is a plot type and one Variable Variant per slot
+    (:class:`Slot`); everything a layer draws with (colour, weights, the kind's
+    options, its statistics) is the layer's. What remains here applies to the
+    whole figure: the plot level, roles, axes, panels, text, size, filters.
     """
 
-    measures: list[str]
-    #: Variable supplying the x axis of a relational (x–y) plot, or None.
-    #:
-    #: A field of its own rather than ``measures[1]``, because it is a different
-    #: operation from an overlaid series and the positional form hid that. An x
-    #: measure is a **wide join** — one x value per row of y — while overlaid
-    #: variables **stack long** into one value column. Conflating them meant
-    #: "the second measure" silently meant one or the other depending on
-    #: context. When set, grouping layers are series, never ticks.
-    x_measure: str | None = None
+    #: The plot's own name, unique in the project once saved
+    #: (``scistackplotdb.saved.unique_plot_name``). None until the user names
+    #: or saves it; :meth:`display_name` is what an unnamed plot reads as.
+    name: str | None = None
+    #: What is drawn, in order. Layer names are unique; layers of one figure
+    #: share a stack group (``slots.group_problem``).
+    layers: list[Layer] = field(default_factory=list)
     roles: dict[str, Role] = field(default_factory=dict)
     #: Order of the ``GROUP`` factors, **innermost first**: the first entry is
     #: the mark's own identity, each later one wraps around it. What that
@@ -1505,78 +1637,18 @@ class PlotSpec:
     #: missing from here is placed by the data's own nesting.
     #: :meth:`ordered_groups` is the one place those two are reconciled.
     groups: list[str] = field(default_factory=list)
-    #: The grouping layer labelled by a legend instead of by tick / series
-    #: label — any entry of :attr:`groups`, or None. ``validate`` refuses a
-    #: name that is not a grouping layer.
+    #: "Colour by": the key whose levels paint every layer's marks, or None.
+    #: Set, it replaces each layer's own colour (``Layer.colour`` goes
+    #: dormant); ``validate`` refuses a name that is not a grouping layer.
     color: str | None = None
-    kind: PlotKind = PlotKind.SCATTER
-    #: The ``plot_`` function drawing a :attr:`PlotKind.CUSTOM` figure; None
-    #: for every built-in kind. ``roles.validate`` refuses a CUSTOM kind
-    #: without one.
-    custom: CustomPlot | None = None
     #: Whether the project's figure hooks finish this figure (`scidb.figure_hooks`,
     #: `[[figure_hooks]]` in scistack.toml). Off for one figure only; a
     #: pipeline function opts out with `plot_x.figure_hooks = False`.
     hooks: bool = True
-    aggregate: Aggregation = field(default_factory=Aggregation)
-    #: How a 1-D measure's CELLS are reduced to one value each when a scalar
-    #: kind is selected for it — the "measure of centre" a violin of per-trial
-    #: vectors is drawn from. See :mod:`scistackplot.reduce.cell`.
-    #:
-    #: There is deliberately no "on/off" field: the KIND decides
-    #: (:data:`SCALAR_KINDS`), so ``cell_statistic=median`` with ``kind=line``
-    #: — a state a checkbox would allow and then have to adjudicate — simply
-    #: means nothing and does nothing.
-    #:
-    #: Named for the cell, not "collapse", because *Collapse* is the role that
-    #: averages a factor's LEVELS away (``Role.COLLAPSE``) and the two are
-    #: different questions: median within each trial, mean across trials is a
-    #: perfectly ordinary thing to ask for. Separate from
-    #: ``aggregate.statistic`` for the same reason.
-    cell_statistic: Statistic = Statistic.MEAN
-    index_column: str | None = None
-    #: "Show sample": the collapsed keys whose data is overlaid as points on a
-    #: categorical kind (bar, box, violin, scatter, strip — which draw the
-    #: sample, so showing the sample key itself repeats the marks; a deeper key
-    #: adds information). The collapse chain (``roles.collapse_order``, deepest
-    #: first) is cut BEFORE the deepest key named here and what is left is
-    #: drawn as one point per row inside its mark — ``["trial"]`` shows every
-    #: trial of every subject with cycles averaged within it; ``["cycle"]``
-    #: shows the raw data. A deeper key implies the shallower collapsed keys
-    #: (they are its identity), so ``["trial"]`` and ``["subject", "trial"]``
-    #: draw the same overlay. ``roles.overlay_steps`` is the one reader.
-    #:
-    #: Inert, like :attr:`cell_statistic`, on a kind that cannot carry an
-    #: overlay (line, band, heatmap, spaghetti) or when nothing is collapsed:
-    #: the names are kept, the capability report says why nothing is drawn.
-    show_sample: list[str] = field(default_factory=list)
-    #: Whether the overlay points sharing every shown key's value are joined
-    #: across the x positions of a panel. ``None`` (the default) is
-    #: AUTOMATIC: joined when the deepest shown key sits above the grouping
-    #: layers in the hierarchy — a subject recurs at every session, so its
-    #: points are repeated measures; a trial belongs to one session, so they
-    #: are not. ``roles.overlay_join`` is the one statement of that rule;
-    #: ``True`` / ``False`` override it.
-    join_sample: bool | None = None
-    #: The SHOWN key whose levels colour the overlay points (and the lines
-    #: joining them), independently of the marks' colour: bars coloured by
-    #: intervention group, one colour per subject on top. ``None`` (the
-    #: default) paints a point in its mark's colour. Inert, like a
-    #: :attr:`show_sample` entry, when the key is not shown right now;
-    #: ``roles.overlay_color`` is the one reader, ``validate`` refuses a name
-    #: that is no factor at all.
-    sample_color: str | None = None
-    #: Whether the overlay's own colour levels (:attr:`sample_color`) are
-    #: listed in the legend. Off, the legend reads as though nothing were
-    #: shown — the points keep their colours. ``roles.overlay_in_legend`` is
-    #: the one reader.
-    sample_in_legend: bool = True
     #: Whether an x level this figure has no data for keeps its (empty) tick.
     #: "Missing" means present in the plot's FILTERED data but absent from
     #: this figure — a subject's figure without session 2 under a fan-out —
-    #: never a level a filter removed. On (the default), the empty tick says
-    #: the data is missing, at the cost of narrower marks; off, the axis holds
-    #: only the figure's own levels. ``reduce._x_axis_levels`` is the one
+    #: never a level a filter removed. ``reduce._x_axis_levels`` is the one
     #: reader; ``ResolvedPlot.missing_x`` lists the levels either way.
     show_missing_levels: bool = True
     #: How datetimes holding several zones share the figure (user, 2026-10-22):
@@ -1584,23 +1656,6 @@ class PlotSpec:
     #: (``"UTC"``, ``"Europe/Berlin"``, ``"+02:00"``) converts every aware
     #: value to it. Owner: ``scistackplot.reduce.temporal``. Inert without datetimes.
     time_zone: str = "local"
-    #: A histogram's bins and heights (:class:`HistogramOptions`); inert on
-    #: every other kind. Plan-irrelevant: binning runs per figure.
-    histogram: HistogramOptions = field(default_factory=HistogramOptions)
-    #: A regression's fit line and annotation (:class:`RegressionOptions`);
-    #: inert on every other kind. Plan-irrelevant: fits run per figure.
-    regression: RegressionOptions = field(default_factory=RegressionOptions)
-    #: A KDE's bandwidth, reach and fill (:class:`KdeOptions`); inert on
-    #: every other kind. Plan-irrelevant: curves are computed per figure.
-    kde: KdeOptions = field(default_factory=KdeOptions)
-    #: How a text measure is drawn — count, proportion or the categories
-    #: themselves (:class:`CategoricalOptions`). Inert on a numeric measure.
-    #: NOT plan-irrelevant: the stat decides the derived table
-    #: (``categorical.apply_categorical``).
-    categorical: CategoricalOptions = field(default_factory=CategoricalOptions)
-    #: Stacked or side-by-side bars (:class:`BarOptions`); inert on every
-    #: other kind. Plan-irrelevant.
-    bar: BarOptions = field(default_factory=BarOptions)
     facet: FacetOptions = field(default_factory=FacetOptions)
     #: What the y axis spans, and what separates spans. See :class:`YAxis`.
     y_axis: YAxis = field(default_factory=YAxis)
@@ -1611,11 +1666,11 @@ class PlotSpec:
     #: raw text). Display only, and plan-irrelevant: an edit re-renders and
     #: never re-reduces. ``aliases.display_text`` is the one reader.
     aliases: dict[str, Alias] = field(default_factory=dict)
-    #: What colour this plot paints a level in: ``{thing: {level text:
-    #: colour text}}``, the shape of the project config's ``[colors.<thing>]``,
-    #: which these override level by level (a ``""`` paints the palette's
-    #: colour). Display only and plan-irrelevant, like :attr:`aliases`.
-    #: ``colors.mark_colors`` is the one reader.
+    #: What colour a key's level is painted in under "Colour by": ``{key:
+    #: {level text: colour text}}``, the shape of the project config's
+    #: ``[colors.<key>]``, which these override level by level (a ``""``
+    #: paints the palette's colour). A layer's own colour is ``Layer.colour``,
+    #: never an entry here. ``colors.mark_colors`` is the one reader.
     colors: dict[str, dict[str, str]] = field(default_factory=dict)
     #: One faceted panel's own y limits and y title, over the figure's. Named
     #: by the panel's facet values as text, so an override applies to that
@@ -1637,11 +1692,6 @@ class PlotSpec:
     #: and the caption. Never stored: callers save the spec they started from.
     #: `to_dict` writes it only when set, so a request payload can carry it.
     derived: Derived | None = None
-    #: Compare to reference: the measure re-expressed relative to one level of
-    #: a grouping layer, as a difference or a % change. None = raw values.
-    #: Inert (drawn raw, reason reported) when it cannot apply; `compare` is
-    #: the one owner (.claude/plan-compare-to-reference.md).
-    comparison: Comparison | None = None
     filters: list[Filter] = field(default_factory=list)
     #: Which schema locations to draw. Written by the schema location picker,
     #: which REPLACED the flat per-key pickers — see :class:`LocationFilter` for
@@ -1649,35 +1699,15 @@ class PlotSpec:
     location_filter: LocationFilter = field(default_factory=LocationFilter)
     #: Variables joined in as FACTORS rather than plotted — a subject-level
     #: ``Condition`` holding stim/sham, say, or one column of a wide
-    #: demographics table. They classify as CATEGORICAL; plotted themselves
-    #: they are counts or %s (``categorical``), but joined in here as factors
-    #: they take a role like any other and give you the grouping the data
-    #: already records.
+    #: demographics table. They classify as CATEGORICAL and take a role like
+    #: any other factor.
     factor_variables: list[FactorVariable] = field(default_factory=list)
     #: Combines: factors derived by combining another factor's levels, each
     #: replacing its source while active (:class:`LevelGroup`).
     level_groups: list[LevelGroup] = field(default_factory=list)
-    #: A where= check: Yes/No factors from a node's filters, attached at the
-    #: source (:mod:`.where_check`). None = an ordinary figure.
-    where_check: WhereCheck | None = None
-    #: Named variants to plot — one entry per row of the GUI's Variants section.
-    #:
-    #: One entry is a pin: the figure shows that variant and nothing else.
-    #: Several entries are a **comparison**: a synthetic ``Variant`` factor
-    #: appears with one level per entry, and it takes a role like any other
-    #: factor (colour, facet, separate figures). That is the difference between
-    #: "show me the current results" and "show me v1 against v3", expressed by
-    #: adding a row rather than by a different control.
-    #:
-    #: Empty means no selection at all — every variant in the data, each variant
-    #: factor still needing a role of its own (``validate`` refuses to pool
-    #: them silently).
-    variant_sets: list[VariantSet] = field(default_factory=list)
-    #: Scalar variables drawn as axis lines (:class:`ReferenceLine`).
-    references: list[ReferenceLine] = field(default_factory=list)
     #: "One figure per …": the schema key whose locations each get a figure,
     #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
-    #: per-factor roles alone (every spec written before 2026-12-08).
+    #: per-factor roles alone.
     #:
     #: When set, ``roles.figure_level_roles`` derives a role for every schema
     #: key the spec's ``roles`` leaves unset: keys at or above the level are
@@ -1687,8 +1717,8 @@ class PlotSpec:
     figure_level: str | None = None
     #: Inside each figure: draw the deepest key's records individually
     #: (False), or summarise them as mean ± error (True, "Summary"). Read only
-    #: when :attr:`figure_level` is set, for numeric plots (1-D, x–y);
-    #: categorical plots summarise through their kind.
+    #: when :attr:`figure_level` is set, for numeric plots; categorical plots
+    #: summarise through their kind.
     summary: bool = False
     #: How the deepest key's individual marks are told apart when a plot level
     #: is set and they are drawn one each: "gradient" shades each mark of a
@@ -1700,52 +1730,146 @@ class PlotSpec:
 
     @classmethod
     def empty(cls) -> "PlotSpec":
-        """A figure with no data in it: Plot Studio's blank state.
+        """A figure with no data in it: Plot Studio's blank state, and the
+        state every plot starts from (opening on a variable is "empty + add
+        one layer").
 
-        Data is one removable setting among many
-        (docs/claude/plot-studio-vs-ggplot2.md, "The studio can be empty").
         Every other setting a caller puts on an empty spec (colours, aliases,
         y limits, the plot level) is kept and stays DORMANT until data it
         names is added back.
         """
-        return cls(measures=[])
+        return cls()
+
+    @classmethod
+    def of(
+        cls,
+        variable: str,
+        kind: "PlotKind | str" = None,
+        *,
+        x: str | None = None,
+        variant: dict[str, str] | None = None,
+        x_variant: dict[str, str] | None = None,
+        **settings: Any,
+    ) -> "PlotSpec":
+        """A plot of ONE layer, for the common case in code:
+        ``PlotSpec.of("Force", "box", roles={"subject": Role.COLLAPSE})`` or
+        ``PlotSpec.of("Height", "scatter", x="Mass")``.
+
+        ``settings`` are routed by name: a :class:`Layer` field (``aggregate``,
+        ``histogram``, ``colour``, ``show_sample`` …) goes on the layer, a
+        whole-plot field (``roles``, ``filters``, ``style`` …) on the plot;
+        ``layer_name`` names the layer (default: the rule the GUI uses,
+        ``"Height vs Mass"``). No kind: a point per tick, or a scatter with
+        an ``x``. Anything else is refused by name.
+        """
+        from dataclasses import fields as _fields
+
+        from .slots import X_SLOT, Y_SLOT, VALUE_SLOT, XY_KINDS
+
+        if kind is None:
+            kind = PlotKind.SCATTER if x is not None else PlotKind.POINT
+        kind = PlotKind(kind)
+        if kind is PlotKind.CUSTOM:
+            # Its slots are the plot type's data parameters, which only its
+            # signature names: a `value` slot here would never render
+            # (`export.custom` binds slots to parameters by name).
+            raise ValueError(
+                f"A plot type's slots are its data parameters: build it as "
+                f"PlotSpec(layers=[Layer({variable!r}, PlotKind.CUSTOM, "
+                f"{{'<parameter>': Slot({variable!r})}}, custom=CustomPlot(...))])."
+            )
+        y_slot = Slot(variable, variant=dict(variant or {}))
+        if kind in XY_KINDS:
+            if x is None:
+                raise ValueError(f"A {kind.label} plots {variable} against another variable: pass x=.")
+            slots = {X_SLOT: Slot(x, variant=dict(x_variant or {})), Y_SLOT: y_slot}
+            default_name = f"{variable} vs {x}"
+        else:
+            if x is not None:
+                raise ValueError(f"A {kind.label} draws one variable; x={x!r} is for an x–y type.")
+            slots = {VALUE_SLOT: y_slot}
+            default_name = variable
+        layer_fields = {f.name for f in _fields(Layer)} - {"name", "kind", "slots"}
+        plot_fields = {f.name for f in _fields(cls)} - {"layers"}
+        on_layer = {k: v for k, v in settings.items() if k in layer_fields}
+        on_plot = {k: v for k, v in settings.items() if k in plot_fields}
+        unknown = sorted(set(settings) - layer_fields - plot_fields - {"layer_name"})
+        if unknown:
+            raise TypeError(f"PlotSpec.of: unknown setting(s) {unknown}.")
+        layer = Layer(
+            name=settings.get("layer_name") or default_name,
+            kind=kind,
+            slots=slots,
+            **on_layer,
+        )
+        return cls(layers=[layer], **on_plot)
+
+    def with_settings(self, **settings: Any) -> "PlotSpec":
+        """This plot with ``settings`` applied, routed by name like
+        :meth:`of`: a whole-plot field replaces the plot's, a :class:`Layer`
+        field is set on EVERY layer (as a preset's layer template is). A
+        ``kind`` that needs other slots than a layer has is refused for that
+        layer by name, never guessed."""
+        from dataclasses import fields as _fields
+
+        from .slots import slots_of
+
+        layer_fields = {f.name for f in _fields(Layer)} - {"name", "slots"}
+        plot_fields = {f.name for f in _fields(type(self))} - {"layers"}
+        unknown = sorted(set(settings) - layer_fields - plot_fields)
+        if unknown:
+            raise TypeError(f"with_settings: unknown setting(s) {unknown}.")
+        on_layer = {k: v for k, v in settings.items() if k in layer_fields}
+        if "kind" in on_layer:
+            on_layer["kind"] = PlotKind(on_layer["kind"])
+        layers = []
+        for layer in self.layers:
+            changed = replace(layer, **on_layer) if on_layer else layer
+            kind = changed.kind
+            if kind is not layer.kind and kind is not PlotKind.CUSTOM:
+                wanted = set(slots_of(kind))
+                if wanted != set(layer.slots):
+                    raise ValueError(
+                        f"Layer {layer.name!r} has slots {sorted(layer.slots)}; a "
+                        f"{kind} needs {sorted(wanted)}. Change its slots with its kind."
+                    )
+            layers.append(changed)
+        on_plot = {k: v for k, v in settings.items() if k in plot_fields}
+        return replace(self, layers=layers, **on_plot)
 
     @property
     def is_empty(self) -> bool:
-        """No variable is plotted. ``resolve`` draws nothing and
+        """No layer is plotted. ``resolve`` draws nothing and
         ``capabilities`` reports an empty control surface; neither validates."""
-        return not self.measures
+        return not self.layers
 
-    @property
-    def y_measure(self) -> str:
-        if not self.measures:
-            raise IndexError(
-                "This PlotSpec is empty (no variable plotted), so it has no y "
-                "measure. Check spec.is_empty first."
-            )
-        return self.measures[0]
+    def display_name(self) -> str:
+        """What the plot reads as: its own name, else its layer names joined
+        with " + " (user, 2026-12-09), else "Empty plot"."""
+        if self.name:
+            return self.name
+        if self.layers:
+            return " + ".join(layer.name for layer in self.layers)
+        return "Empty plot"
 
-    @property
-    def joined_factor_variables(self) -> list[FactorVariable]:
-        """Groupings that arrive as their OWN input and are merged on schema
-        keys — every one except a column of the plotted variable itself, which
-        rides on the measure's rows (:meth:`FactorVariable.is_own_column`)."""
-        return [
-            group
-            for group in self.factor_variables
-            if not group.is_own_column(self.y_measure)
-        ]
+    def layer(self, name: str) -> Layer:
+        """The layer called ``name`` (``KeyError`` naming the layers when none is)."""
+        for layer in self.layers:
+            if layer.name == name:
+                return layer
+        raise KeyError(
+            f"No layer named {name!r}; this plot's layers are "
+            f"{[layer.name for layer in self.layers]}."
+        )
 
-    def variant_variables(self) -> list[str]:
-        """Every variable this spec plots, primary first, in row order.
-
-        The union a source has to load and stack. A row without a ``variable``
-        draws from the primary measure, so the primary is always present.
-        """
-        names = list(self.measures[:1])
-        for variant in self.variant_sets:
-            if variant.variable and variant.variable not in names:
-                names.append(variant.variable)
+    def plotted_variables(self) -> list[str]:
+        """Every variable any slot of any layer draws, each once, in layer
+        then slot order: the union a source has to load."""
+        names: list[str] = []
+        for layer in self.layers:
+            for variable in layer.variables:
+                if variable not in names:
+                    names.append(variable)
         return names
 
     def ordered_groups(
@@ -1771,10 +1895,8 @@ class PlotSpec:
         subject-level ``InterventionGroup`` wraps the sessions rather than the
         other way round. A combine carries a depth just above its source's
         (``groups.apply_level_groups``), so it lands where the source would.
-        A factor with no depth (a variant axis) is not in the hierarchy at
-        all; it goes innermost, which keeps
-        the derived thing inside the recorded ones — the readable arrangement
-        for "v1 against v2 inside each session".
+        A factor with no depth (the ``Layer`` factor) is not in the hierarchy
+        at all; it goes innermost.
 
         An explicit :attr:`groups` always wins: depth is where to *start*, not
         an order the user cannot override.
@@ -1828,56 +1950,44 @@ class PlotSpec:
     # ---- serialization ---------------------------------------------------
 
     def to_dict(self) -> dict:
-        raw = asdict(self)
-        raw["roles"] = {k: str(v) for k, v in self.roles.items()}
-        raw["kind"] = str(self.kind)
-        raw["cell_statistic"] = str(self.cell_statistic)
-        raw["aggregate"] = {
-            "statistic": str(self.aggregate.statistic),
-            "error": str(self.aggregate.error),
-            "pooled": self.aggregate.pooled,
+        raw: dict[str, Any] = {
+            "name": self.name,
+            "layers": [layer.to_dict() for layer in self.layers],
+            "roles": {k: str(v) for k, v in self.roles.items()},
+            "groups": list(self.groups),
+            "color": self.color,
+            "hooks": self.hooks,
+            "show_missing_levels": self.show_missing_levels,
+            "time_zone": self.time_zone,
+            "facet": {
+                "n_rows": self.facet.n_rows,
+                "n_cols": self.facet.n_cols,
+                "share_x": self.facet.share_x,
+                "rows": [_matcher_to_dict(m) for m in self.facet.rows],
+                "cols": [_matcher_to_dict(m) for m in self.facet.cols],
+            },
+            "y_axis": self.y_axis.to_dict(),
+            "style": asdict(self.style),
+            "aliases": {thing: alias.to_dict() for thing, alias in self.aliases.items()},
+            "colors": {thing: dict(levels) for thing, levels in self.colors.items()},
+            "panel_overrides": [o.to_dict() for o in self.panel_overrides],
+            "difference_bars": [b.to_dict() for b in self.difference_bars],
+            "stat_marks": self.stat_marks.to_dict(),
+            "filters": [asdict(f) for f in self.filters],
+            "location_filter": self.location_filter.to_dict(),
+            "factor_variables": [f.to_dict() for f in self.factor_variables],
+            "level_groups": [g.to_dict() for g in self.level_groups],
+            "figure_level": self.figure_level,
         }
-        raw["facet"] = {
-            "n_rows": self.facet.n_rows,
-            "n_cols": self.facet.n_cols,
-            "share_x": self.facet.share_x,
-            "rows": [_matcher_to_dict(m) for m in self.facet.rows],
-            "cols": [_matcher_to_dict(m) for m in self.facet.cols],
-        }
-        raw["y_axis"] = self.y_axis.to_dict()
-        raw["histogram"] = self.histogram.to_dict()
-        raw["regression"] = self.regression.to_dict()
-        raw["kde"] = self.kde.to_dict()
-        raw["categorical"] = self.categorical.to_dict()
-        raw["bar"] = self.bar.to_dict()
-        raw["location_filter"] = self.location_filter.to_dict()
-        raw["variant_sets"] = [s.to_dict() for s in self.variant_sets]
-        raw["level_groups"] = [g.to_dict() for g in self.level_groups]
-        raw["where_check"] = self.where_check.to_dict() if self.where_check else None
-        raw["factor_variables"] = [f.to_dict() for f in self.factor_variables]
-        raw["groups"] = list(self.groups)
-        raw["show_sample"] = list(self.show_sample)
-        raw["aliases"] = {thing: alias.to_dict() for thing, alias in self.aliases.items()}
-        raw["panel_overrides"] = [o.to_dict() for o in self.panel_overrides]
-        raw["difference_bars"] = [b.to_dict() for b in self.difference_bars]
-        raw["stat_marks"] = self.stat_marks.to_dict()
         # Only a spec handed facts for one resolve (`diffbars.with_derived`)
         # carries them: the request payload is how they reach the resolve.
-        # Callers save the spec they started from, which has none.
-        raw["derived"] = self.derived.to_dict() if self.derived is not None else None
-        if raw["derived"] is None:
-            del raw["derived"]
-        raw["comparison"] = self.comparison.to_dict() if self.comparison else None
-        raw["custom"] = self.custom.to_dict() if self.custom else None
-        # Written only when set, so every spec without a plot level reads
-        # exactly as it did before these existed (stored plots, docstrings).
-        raw["references"] = [r.to_dict() for r in self.references]
-        if not raw["references"]:
-            del raw["references"]
-        if not raw.get("summary"):
-            raw.pop("summary", None)
-        if raw.get("shade") == "mono":
-            raw.pop("shade", None)
+        if self.derived is not None:
+            raw["derived"] = self.derived.to_dict()
+        # Written only when set, so a plain spec reads plainly.
+        if self.summary:
+            raw["summary"] = True
+        if self.shade != "mono":
+            raw["shade"] = self.shade
         # Unset text tables are absent, as unset sizes are (null-dropped), so a
         # panel that clears its last ratio matches the saved spec again.
         text = raw["style"]["text"]
@@ -1890,34 +2000,23 @@ class PlotSpec:
     @classmethod
     def from_dict(cls, raw: dict) -> "PlotSpec":
         _refuse_legacy_spec(raw)
-        agg = raw.get("aggregate") or {}
+        layers = [Layer.from_dict(entry) for entry in (raw.get("layers") or [])]
+        names = [layer.name for layer in layers]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            raise ValueError(
+                f"Layer names must be unique within a plot; {duplicates} appear "
+                f"more than once."
+            )
         return cls(
-            measures=list(raw["measures"]),
-            x_measure=raw.get("x_measure"),
+            name=raw.get("name") or None,
+            layers=layers,
             roles={k: Role(v) for k, v in (raw.get("roles") or {}).items()},
             groups=list(raw.get("groups") or []),
             color=raw.get("color"),
-            kind=PlotKind(raw.get("kind", PlotKind.SCATTER)),
-            custom=CustomPlot.from_dict(raw["custom"]) if raw.get("custom") else None,
             hooks=bool(raw.get("hooks", True)),
-            cell_statistic=Statistic(raw.get("cell_statistic", Statistic.MEAN)),
-            aggregate=Aggregation(
-                statistic=Statistic(agg.get("statistic", Statistic.MEAN)),
-                error=ErrorBand(agg.get("error", ErrorBand.SD)),
-                pooled=bool(agg.get("pooled", False)),
-            ),
-            index_column=raw.get("index_column"),
-            show_sample=[str(n) for n in (raw.get("show_sample") or [])],
-            join_sample=_optional_bool(raw.get("join_sample")),
-            sample_color=raw.get("sample_color"),
-            sample_in_legend=bool(raw.get("sample_in_legend", True)),
             show_missing_levels=bool(raw.get("show_missing_levels", True)),
             time_zone=str(raw.get("time_zone") or "local"),
-            histogram=HistogramOptions.from_dict(raw.get("histogram")),
-            regression=RegressionOptions.from_dict(raw.get("regression")),
-            kde=KdeOptions.from_dict(raw.get("kde")),
-            categorical=CategoricalOptions.from_dict(raw.get("categorical")),
-            bar=BarOptions.from_dict(raw.get("bar")),
             facet=_facet_from_dict(raw.get("facet") or {}),
             y_axis=YAxis.from_dict(raw.get("y_axis") or {}),
             style=StyleOptions.from_dict(raw.get("style")),
@@ -1937,9 +2036,6 @@ class PlotSpec:
             ],
             stat_marks=StatMarks.from_dict(raw.get("stat_marks")),
             derived=Derived.from_dict(raw["derived"]) if raw.get("derived") else None,
-            comparison=(
-                Comparison.from_dict(raw["comparison"]) if raw.get("comparison") else None
-            ),
             filters=[Filter(**f) for f in (raw.get("filters") or [])],
             location_filter=LocationFilter.from_dict(raw.get("location_filter") or {}),
             factor_variables=[
@@ -1949,13 +2045,6 @@ class PlotSpec:
             level_groups=[
                 LevelGroup.from_dict(g) for g in (raw.get("level_groups") or [])
             ],
-            variant_sets=[
-                VariantSet.from_dict(s) for s in (raw.get("variant_sets") or [])
-            ],
-            references=[
-                ReferenceLine.from_dict(r) for r in (raw.get("references") or [])
-            ],
-            where_check=WhereCheck.from_dict(raw.get("where_check")),
             figure_level=raw.get("figure_level"),
             summary=bool(raw.get("summary", False)),
             shade=str(raw.get("shade")) if raw.get("shade") in SHADES else "mono",
@@ -1995,18 +2084,74 @@ class PlotSpec:
 
 
 class LegacySpecError(ValueError):
-    """A saved spec written in the pre-2026-09-17 role vocabulary.
+    """A stored spec this version no longer reads, refused rather than
+    translated (beta: renames are clean breaks, feedback_beta_no_deprecation).
 
-    Refused rather than translated, on purpose. ``free`` on a bar meant "the
-    sample" — which is now ``collapse`` — and ``x_layers`` ran outermost-first
-    where ``groups`` runs innermost-first, so any mapping would be wrong in
-    exactly the common cases. The message names the doc that says how to
-    re-express the figure (feedback_beta_no_deprecation: renames are clean
-    breaks).
+    Two vintages: the pre-2026-09-17 role vocabulary, and the pre-layers
+    shape (2026-12-09: ``measures`` / ``variant_sets`` / ``x_measure`` /
+    ``references`` / ``kind`` and the per-layer settings at the top level).
     """
 
 
+#: What to do about a spec of the old shape (one sentence, shared by every
+#: refusal so the advice cannot drift).
+OLD_SHAPE_ADVICE = (
+    "This plot was saved by an older Plot Studio, before plots were made of "
+    "layers; re-create it (see docs/claude/plot-layers-and-slots.md)."
+)
+
+#: Top-level keys of the pre-layers spec (2026-12-09). Each is now a layer's,
+#: or gone.
+OLD_SHAPE_KEYS: tuple[str, ...] = (
+    "measures",
+    "variant_sets",
+    "x_measure",
+    "references",
+    "where_check",
+    "kind",
+    "custom",
+    "aggregate",
+    "cell_statistic",
+    "index_column",
+    "show_sample",
+    "join_sample",
+    "sample_color",
+    "sample_in_legend",
+    "comparison",
+    "histogram",
+    "regression",
+    "kde",
+    "categorical",
+    "bar",
+)
+#: ``style`` keys that moved to the layer.
+OLD_STYLE_KEYS: tuple[str, ...] = (
+    "marker_size",
+    "sample_weight",
+    "line_weight",
+    "alpha",
+    "mark_color",
+)
+
+
+def refuse_old_shape(raw: dict) -> None:
+    """Raise :class:`LegacySpecError` for a pre-layers spec dict (2026-12-09).
+    The ONE rule, read by ``from_dict`` and by ``restore.restore_spec`` (which
+    salvages everything else, the old role vocabulary included, but cannot
+    turn a one-variable spec into layers: it is re-created)."""
+    if not isinstance(raw, dict):
+        return
+    old_shape = [key for key in OLD_SHAPE_KEYS if key in raw]
+    style = raw.get("style")
+    old_style = [key for key in OLD_STYLE_KEYS if isinstance(style, dict) and key in style]
+    if old_shape or old_style:
+        found = old_shape + [f"style.{key}" for key in old_style]
+        Log.warn("[spec] refused old shape fields=%s", found, layer=LAYER)
+        raise LegacySpecError(f"{OLD_SHAPE_ADVICE} (Old fields: {', '.join(found)}.)")
+
+
 def _refuse_legacy_spec(raw: dict) -> None:
+    refuse_old_shape(raw)
     legacy_keys = [key for key in ("x_layers", "collapse_statistic") if key in raw]
     legacy_roles = {
         name: value
@@ -2030,6 +2175,7 @@ def _refuse_legacy_spec(raw: dict) -> None:
         f"'cell_statistic'. Re-express the figure in Plot Studio or edit the "
         f"spec by hand — see docs/claude/grouping-and-collapse.md."
     )
+
 
 
 def grid_shape_for(

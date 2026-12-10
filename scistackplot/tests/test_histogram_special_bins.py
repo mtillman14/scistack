@@ -61,13 +61,7 @@ def zeros_table() -> LongTable:
 
 
 def hist(**options) -> PlotSpec:
-    return PlotSpec(
-        measures=["Speed"],
-        roles={"group": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["group"],
-        kind=PlotKind.HISTOGRAM,
-        histogram=HistogramOptions(**options),
-    )
+    return PlotSpec.of("Speed", PlotKind.HISTOGRAM, roles={"group": Role.GROUP, "trial": Role.COLLAPSE}, groups=["group"], histogram=HistogramOptions(**options))
 
 
 def bars(figure) -> pd.DataFrame:
@@ -208,12 +202,7 @@ def test_a_date_axis_ignores_the_special_slots():
     table = LongTable.from_frame(
         pd.DataFrame(rows), factors=["trial"], measures=["When"], schema_levels=["trial"]
     )
-    spec = PlotSpec(
-        measures=["When"],
-        roles={"trial": Role.COLLAPSE},
-        kind=PlotKind.HISTOGRAM,
-        histogram=HistogramOptions(exact_values=(0.0,)),
-    )
+    spec = PlotSpec.of("When", PlotKind.HISTOGRAM, roles={"trial": Role.COLLAPSE}, histogram=HistogramOptions(exact_values=(0.0,)))
     (figure,) = resolve(spec, table)
     assert set(bars(figure)[BIN_KIND]) == {"range"}
     assert figure.bins.ticks() is None

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot.model.design import (
+    layer_design_paths,
     DESIGN_FIELDS,
     SyncClass,
     copy_design,
@@ -35,7 +37,7 @@ def _spec(**changes) -> PlotSpec:
         kind=PlotKind.BAR,
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_every_plot_field_is_classified():
@@ -48,8 +50,8 @@ def test_every_plot_field_is_classified():
 def test_display_changes_do_not_move_the_fingerprint():
     base = _spec()
     for changed in (
-        replace(base, kind=PlotKind.BOX),
-        replace(base, aggregate=Aggregation(error=ErrorBand.CI95)),
+        base.with_settings(kind=PlotKind.BOX),
+        base.with_settings(aggregate=Aggregation(error=ErrorBand.CI95)),
         replace(base, style=StyleOptions(title="Popcorn")),
         replace(base, color=None),
     ):
@@ -59,20 +61,15 @@ def test_display_changes_do_not_move_the_fingerprint():
 
 def test_design_changes_move_the_fingerprint_and_are_labelled():
     base = _spec()
-    changed = replace(
-        base,
-        roles={"brand": Role.GROUP, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["brand", "session"],
-        aggregate=Aggregation(pooled=True),
-        filters=[Filter(column="subject", exclude=["S03"])],
-    )
+    changed = base.with_settings(roles={"brand": Role.GROUP, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["brand", "session"], aggregate=Aggregation(pooled=True), filters=[Filter(column="subject", exclude=["S03"])])
     assert design_fingerprint(changed) != design_fingerprint(base)
     diff = {d.path: d for d in design_diff(base, changed)}
-    assert set(diff) == {"roles", "groups", "aggregate.pooled", "filters"}
+    pooled = "layers[Ratings].aggregate.pooled"
+    assert set(diff) == {"roles", "groups", pooled, "filters"}
     assert diff["groups"].label == "Grouping order"
     assert diff["groups"].a == "brand"
     assert diff["groups"].b == "session × brand", "read outermost first"
-    assert diff["aggregate.pooled"].b == "on"
+    assert (diff[pooled].label, diff[pooled].b) == ("Pooled", "on")
 
 
 def test_role_order_is_not_a_difference():
@@ -90,8 +87,8 @@ def test_copy_design_takes_design_and_keeps_display():
     target = _spec(kind=PlotKind.BOX, style=StyleOptions(title="kept"))
     result, notes = copy_design(source, target)
     assert design_diff(result, source) == []
-    assert result.kind is PlotKind.BOX and result.style.title == "kept"
-    assert result.aggregate.error == target.aggregate.error, "display half of a split block stays"
+    assert result.layers[0].kind is PlotKind.BOX and result.style.title == "kept"
+    assert result.layers[0].aggregate.error == target.layers[0].aggregate.error, "display half of a split block stays"
     assert result.color is None, "brand is no longer a grouping layer"
     assert [n.path for n in notes] == ["color"]
 
@@ -99,14 +96,17 @@ def test_copy_design_takes_design_and_keeps_display():
 def test_copy_design_of_every_field():
     """Every design field of a fully non-default spec arrives."""
     source = full_spec()
-    result, _ = copy_design(source, PlotSpec(measures=["Other"]))
+    result, _ = copy_design(source, PlotSpec.of("Other"))
     assert design_of(result) == design_of(source)
 
 
 def test_design_paths_cover_the_documented_sync_list():
     design = {p for p, c in DESIGN_FIELDS.items() if c is SyncClass.DESIGN}
-    for path in ("measures", "variant_sets", "roles", "groups", "aggregate.pooled", "filters",
+    for path in ("layers", "roles", "groups", "filters",
                  "location_filter", "factor_variables", "level_groups"):
         assert path in design
-    for path in ("kind", "color", "style", "aggregate.error", "aliases", "colors"):
+    for path in ("color", "style", "aliases", "colors"):
         assert path not in design
+    layer = set(layer_design_paths())
+    assert {"slots", "aggregate.pooled", "cell_statistic", "comparison"} <= layer
+    assert not {"kind", "aggregate.error", "colour"} & layer

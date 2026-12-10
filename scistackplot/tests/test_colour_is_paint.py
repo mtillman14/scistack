@@ -39,6 +39,7 @@ from plot_geometry import (  # noqa: E402
     plotly_tick_labels,
     positions_only,
 )
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
     Aggregation,
     ErrorBand,
@@ -72,7 +73,7 @@ ROWS = [
     ("04", "B", "post", "1", 40.0),
     ("04", "B", "post", "2", 44.0),
 ]
-CATEGORICAL_KINDS = [PlotKind.BAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.SCATTER, PlotKind.STRIP]
+CATEGORICAL_KINDS = [PlotKind.BAR, PlotKind.BOX, PlotKind.VIOLIN, PlotKind.POINT, PlotKind.STRIP]
 
 
 @pytest.fixture
@@ -122,7 +123,7 @@ def _spec(kind, groups, color=None, **kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _one(spec, frame):
@@ -180,7 +181,7 @@ def test_colouring_any_layer_draws_the_same_marks_in_both_backends(frame, kind, 
         )
 
 
-@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.SCATTER, PlotKind.SPAGHETTI])
+@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.POINT, PlotKind.SPAGHETTI])
 @pytest.mark.parametrize("groups", GROUPINGS)
 @pytest.mark.parametrize("color", [None, 0, -1])
 def test_the_two_backends_draw_the_same_marks(frame, kind, groups, color):

@@ -66,14 +66,7 @@ def outlier_table() -> LongTable:
 
 def _filtered_fanout_bar() -> PlotSpec:
     """Scope [] with a session fan-out: the limits span figures -> literal."""
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.ITERATE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.NONE),
-        filters=[Filter(column="subject", exclude=["03"])],
-    )
+    return PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.ITERATE, "trial": Role.COLLAPSE}, groups=["subject"], aggregate=Aggregation(error=ErrorBand.NONE), filters=[Filter(column="subject", exclude=["03"])])
 
 
 def test_baked_ylim_is_the_filtered_previews(outlier_table):
@@ -101,13 +94,7 @@ def test_planned_y_limits_is_what_resolve_draws(outlier_table):
 
 def _autoscaled_bar() -> PlotSpec:
     """No fan-out: the export autoscales per figure, no literal."""
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.NONE),
-    )
+    return PlotSpec.of("StepLength", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["subject"], aggregate=Aggregation(error=ErrorBand.NONE))
 
 
 def test_autoscaled_bar_pads_below_zero_like_the_preview(scalar_table, scalar_frame):
@@ -129,12 +116,7 @@ def test_autoscaled_bar_pads_below_zero_like_the_preview(scalar_table, scalar_fr
 
 
 def test_only_linear_autoscaled_bars_release_the_sticky_edge(scalar_table):
-    line = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.LINE,
-    )
+    line = PlotSpec.of("StepLength", PlotKind.LINE, roles={"subject": Role.GROUP, "session": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["subject"])
     assert "use_sticky_edges" not in generate_plot_function(line, scalar_table)
 
 
@@ -181,20 +163,12 @@ def two_scale_table(two_scale_frame) -> LongTable:
 def _per_field_bar() -> PlotSpec:
     from scistackplot.model.spec import YAxis
 
-    return PlotSpec(
-        measures=["M"],
-        roles={
+    return PlotSpec.of("M", PlotKind.BAR, roles={
             "subject": Role.GROUP,
             "session": Role.ITERATE,
             "trial": Role.COLLAPSE,
             "field": Role.FACET,
-        },
-        groups=["subject"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.NONE),
-        # Each field its own range, shared across the session figures.
-        y_axis=YAxis(scope=["field"]),
-    )
+        }, groups=["subject"], aggregate=Aggregation(error=ErrorBand.NONE), y_axis=YAxis(scope=["field"]))
 
 
 def test_facet_scope_bakes_a_per_panel_table(two_scale_table):
@@ -265,7 +239,7 @@ def test_per_panel_autoscale_export_runs(kind, two_scale_table, two_scale_frame)
 
     from scistackplot.model.spec import YAxis
 
-    spec = replace(_per_field_bar(), kind=kind, y_axis=YAxis(scope=["session", "field"]))
+    spec = _per_field_bar().with_settings(kind=kind, y_axis=YAxis(scope=["session", "field"]))
     source = generate_plot_function(spec, two_scale_table)
     if kind is PlotKind.LINE:
         assert 'facet_kws={"sharey": False}' in source

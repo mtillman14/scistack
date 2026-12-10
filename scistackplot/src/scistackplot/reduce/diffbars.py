@@ -24,6 +24,7 @@ themselves.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import math
 from dataclasses import dataclass, field
@@ -304,7 +305,7 @@ DIFFERENCE_BAR_KINDS: tuple[str, ...] = (
     "bar",
     "box",
     "violin",
-    "scatter",
+    "point",
     "strip",
     "spaghetti",
 )
@@ -318,6 +319,7 @@ HORIZONTAL_REASON = (
 )
 
 
+@takes_compiled
 def unavailable(spec: "PlotSpec", shape: "Shape", *, temporal: bool = False) -> str | None:
     """Why this figure cannot carry difference bars, or None.
 
@@ -334,10 +336,10 @@ def unavailable(spec: "PlotSpec", shape: "Shape", *, temporal: bool = False) -> 
     if str(spec.kind) not in DIFFERENCE_BAR_KINDS:
         return (
             f"A {spec.kind} plot has no tick-by-tick marks to join; difference "
-            f"bars are for bar, box, violin, scatter, strip and spaghetti."
+            f"bars are for bar, box, violin, point, strip and spaghetti."
         )
-    if spec.x_measure is not None:
-        return "An x-y plot has no ticks to join."
+    # (An x–y layer is a scatter / connected / regression, none of them a
+    # difference-bar kind: the kind check above answers it.)
     if shape is not Shape.SCALAR:
         return f"The drawn shape is {shape}; difference bars need one value per row."
     if temporal:
@@ -1389,6 +1391,7 @@ def place_figure(
 # Other figures of the fan-out (D7)
 
 
+@takes_compiled
 def figure_has_bars(spec: "PlotSpec", figure_key: dict[str, Any]) -> bool:
     """Whether some bar names a panel of the figure with ITERATE values
     *figure_key* — so ``reduce`` builds only the siblings that can raise a
@@ -1572,6 +1575,8 @@ def with_derived(spec: "PlotSpec", facts: Derived) -> "PlotSpec":
     The one place derived bars join a figure. A derived bar is intent
     computed from something else (a statistics result), so it is never
     stored: callers resolve the returned spec and keep saving the original.
+    Not behind ``takes_compiled``: it returns the user's spec (the GUI
+    serialises it), touching only plot-level fields.
     Derived bars go FIRST and the spec's manual bars after them, so on a
     duplicate pair the manual bar's label wins (``bars_for_panel`` keeps the
     last entry), and the duplicate derived bar is dropped here with a log

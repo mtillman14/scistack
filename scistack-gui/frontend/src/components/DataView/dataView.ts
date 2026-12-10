@@ -199,6 +199,29 @@ export function cellFor(column: Column, path: Step[]): Cell | null {
   return worst
 }
 
+/** The row's path projected onto the column's own keys: where *column* is
+ *  selected at this row. The one owner of that projection: the cell pane's
+ *  location, `inheritedFrom` and "Plot…" all read it. */
+export function ownLocation(column: Column, path: Step[]): Step[] {
+  return path.filter(([k]) => column.keys.includes(k))
+}
+
+/** "Plot…" on a cell: Plot Studio at the level the variable is selected at,
+ *  opened ON this location (.claude/plan-data-view-plot-at-level.md). The
+ *  location is the column's own (`ownLocation`), so a dimmed, inherited cell
+ *  plots at the variable's saved level. null when the row shows no cell for
+ *  this column: nothing there to plot. */
+export function plotAtCell(column: Column, path: Step[]): { variable: string; figureAt: Step[] } | null {
+  if (cellFor(column, path) === null) return null
+  return { variable: column.variable, figureAt: ownLocation(column, path) }
+}
+
+/** The menu text for `plotAtCell`: what the figures will be. */
+export function plotAtLabel(figureAt: Step[]): string {
+  const level = figureAt.length > 0 ? figureAt[figureAt.length - 1][0] : null
+  return level ? `Plot… (one figure per ${level})` : 'Plot… (one figure)'
+}
+
 /** Where a row's cell for *column* really sits, when the row is FINER than
  *  the column (a trial row, a subject-level variable): the column's own
  *  location (`[['subject', '1']]`), shown dimmed as "inherited from". null
@@ -211,7 +234,7 @@ export function inheritedFrom(column: Column, path: Step[]): Step[] | null {
   if (!column.keys.every(k => rowKeys.has(k))) return null
   if (path.length <= column.keys.length) return null
   if (cellFor(column, path) === null) return null
-  return path.filter(([k]) => column.keys.includes(k))
+  return ownLocation(column, path)
 }
 
 /** States the filter row leaves unticked when the view opens: an excluded

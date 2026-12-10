@@ -12,6 +12,7 @@ from dataclasses import replace as _replace
 
 import pytest
 
+from spec_helpers import style_settings  # noqa: E402
 from scistackplot import PlotSpec, StyleOptions, YAxis, generate_plot_function, resolve
 from scistackplot.reduce.panels import Y_TITLES_FIRST_COLUMN, PanelOverride
 
@@ -32,7 +33,7 @@ def _field_bar(*overrides: PanelOverride, **style) -> PlotSpec:
     """A figure per session, a panel per field (big, small); scope [] so the
     range spans figures and is baked in as one literal."""
     spec = _replace(_per_field_bar(), y_axis=YAxis(), panel_overrides=list(overrides))
-    return _replace(spec, style=StyleOptions(**style)) if style else spec
+    return spec.with_settings(**style_settings(style)) if style else spec
 
 
 def _preview_panels(spec, table) -> dict[str, list[dict]]:

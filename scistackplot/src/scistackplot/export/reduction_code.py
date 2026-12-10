@@ -18,6 +18,7 @@ import re
 from ..model.spec import CategoricalStat, Statistic, value_spellings
 from ..model.table import MISSING_LEVEL
 from ..reduce.compare import CompareMode, ComparisonPlan
+from ..model.compiled import LAYER_FACTOR
 from ..reduce.reduction import (
     CATEGORY_TEXT_COLUMN,
     CategoricalRewrite,
@@ -137,6 +138,15 @@ def emit_value_filter(step: ValueFilter) -> list[str]:
         conditions.append(f"(pd.to_numeric(df[{col}], errors='coerce') <= {step.maximum!r})")
     if not conditions:
         return []
+    if step.layers is not None:
+        # Only the rows of the layers plotting the variable; the rest pass.
+        others = f"~df[{LAYER_FACTOR!r}].isin({list(step.layers)!r})"
+        conditions = [f"({others} | {condition})" for condition in conditions]
+        return [
+            f"# {step.label or step.column}: on the layers that plot it",
+            f"if {col} in df.columns and {LAYER_FACTOR!r} in df.columns:",
+            *(f"    df = df[{condition}]" for condition in conditions),
+        ]
     return [
         f"if {col} in df.columns:",
         *(f"    df = df[{condition}]" for condition in conditions),
@@ -183,7 +193,7 @@ def emit_collapse_cells(step: CollapseCells) -> list[str]:
         # column equal) become one row.
         within = repr(step.index_column)
         return [
-            f"# {y}: one value per record, the {centre} of its sample rows",
+            f"# {step.label or y}: one value per record, the {centre} of its sample rows",
             f"_keys = [c for c in df.columns if c not in ({y!r}, {within})]",
             "if _keys:",
             f"    df = df.groupby(_keys, dropna=False, sort=False)[{y!r}].{centre}().reset_index()",
@@ -194,7 +204,7 @@ def emit_collapse_cells(step: CollapseCells) -> list[str]:
     name = f"_collapse_{identifier(y)}"
     reduction = "np.median(_samples)" if centre == "median" else "_samples.mean()"
     return [
-        f"# {y}: one value per record, the {centre} of each vector",
+        f"# {step.label or y}: one value per record, the {centre} of each vector",
         f"def {name}(_cell):",
         "    # numbers only: text, complex, datetimes and ragged lists are gaps",
         "    if not isinstance(_cell, (np.ndarray, list, tuple)):",

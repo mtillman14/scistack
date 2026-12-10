@@ -85,7 +85,7 @@ def test_descriptives_grid_mean_sd_per_brand():
     assert grid.rows[1].cells[1:] == ["n", "6", "6", "6"]
     assert "one value per subject (trial averaged within subject first)" in grid.caption
     assert "SD uses n − 1." in grid.caption
-    assert "Variants: no selection" in grid.caption
+    assert "Variants: Ratings at its latest code version" in grid.caption
 
 
 def test_nested_headers_span_the_inner_layer():

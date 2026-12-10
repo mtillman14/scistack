@@ -16,8 +16,7 @@ def _table() -> LongTable:
 
 
 def _spec(**kw) -> PlotSpec:
-    return PlotSpec(measures=["M"], roles={"brand": Role.GROUP, "subject": Role.COLLAPSE}, groups=["brand"],
-                    kind=PlotKind.BAR, **kw)
+    return PlotSpec.of("M", PlotKind.BAR, roles={"brand": Role.GROUP, "subject": Role.COLLAPSE}, groups=["brand"], **kw)
 
 
 def test_origin_round_trips_and_manual_is_not_written():
@@ -100,3 +99,11 @@ def test_matplotlib_draws_the_panel_note_and_caption():
     fig = render_matplotlib(resolve(on, _table())[0])
     assert any("the caption" in t.get_text() and t.get_gid() == "not_plotted_note" for t in fig.texts)
     assert any(ax.get_title(loc="left") == "omnibus line" for ax in fig.axes)
+
+
+def test_with_derived_hands_back_the_users_spec():
+    """Found 2026-12-09: behind the compile boundary it returned a
+    CompiledSpec, whose dict the strict reader refused as the old shape."""
+    merged = with_derived(_spec(), Derived(caption="cap"))
+    assert type(merged) is PlotSpec
+    assert PlotSpec.from_dict(merged.to_dict()).layers == _spec().layers

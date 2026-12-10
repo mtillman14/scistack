@@ -93,15 +93,7 @@ BARS = (
 
 
 def _spec(*bars: DifferenceBar, kind: PlotKind = PlotKind.BAR, **extra) -> PlotSpec:
-    return PlotSpec(
-        measures=["Step"],
-        kind=kind,
-        roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        difference_bars=list(bars),
-        style=extra.pop("style", StyleOptions(width=6.0, height=4.0)),
-        **extra,
-    )
+    return PlotSpec.of("Step", kind, roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], difference_bars=list(bars), style=extra.pop("style", StyleOptions(width=6.0, height=4.0)), **extra)
 
 
 def _render(spec: PlotSpec, table: LongTable):
@@ -300,14 +292,7 @@ def test_bars_clear_the_sample_overlay(gait_table):
 
 
 def test_bars_clear_a_spaghetti(gait_table):
-    spec = PlotSpec(
-        measures=["Step"],
-        kind=PlotKind.SPAGHETTI,
-        roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.GROUP},
-        groups=["subject", "session"],
-        difference_bars=list(BARS),
-        style=StyleOptions(width=6.0, height=4.0),
-    )
+    spec = PlotSpec.of("Step", PlotKind.SPAGHETTI, roles={"side": Role.FACET, "session": Role.GROUP, "subject": Role.GROUP}, groups=["subject", "session"], difference_bars=list(BARS), style=StyleOptions(width=6.0, height=4.0))
     figure, fig = _render(spec, gait_table)
     index, ax = _axes_for(fig, figure, "R")
     placement = getattr(fig, DIFF_BARS_ATTR)

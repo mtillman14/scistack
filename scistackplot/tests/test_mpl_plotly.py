@@ -21,7 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.text  # noqa: E402
 
-from scistackplot import CustomCall, CustomPlot, PlotKind, PlotSpec, Role, render_matplotlib, resolve  # noqa: E402
+from scistackplot import CustomCall, CustomPlot, Layer, PlotKind, PlotSpec, Role, Slot, render_matplotlib, resolve  # noqa: E402
 from scistackplot.export.custom import preview_payload, resolve_custom  # noqa: E402
 from scistackplot.render.mpl_plotly import to_plotly  # noqa: E402
 
@@ -151,28 +151,17 @@ def test_what_cannot_be_converted_is_named():
     assert any("AnchoredText" in u for u in converted.unconverted)
 
 
-@pytest.mark.parametrize("kind", ["bar", "box", "violin", "strip", "scatter", "hbar"])
+@pytest.mark.parametrize("kind", ["bar", "box", "violin", "strip", "point", "hbar"])
 def test_every_scalar_kind_of_plot_studio_converts_completely(scalar_table, kind):
     """A hooked built-in figure previews interactively, not as an image."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=PlotKind(kind),
-    )
+    spec = PlotSpec.of("StepLength", PlotKind(kind), roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["session"], color="session")
     converted = to_plotly(render_matplotlib(resolve(spec, scalar_table)[0]))
     assert converted.complete, converted.unconverted
 
 
 @pytest.mark.parametrize("kind", ["line", "band"])
 def test_series_kinds_convert_completely(series_table, kind):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind(kind),
-    )
+    spec = PlotSpec.of("Signal", PlotKind(kind), roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["session"])
     converted = to_plotly(render_matplotlib(resolve(spec, series_table)[0]))
     assert converted.complete, converted.unconverted
 
@@ -182,13 +171,7 @@ def plot_marks(y, ax, context=None):
 
 
 def test_a_plot_types_preview_is_interactive_and_the_hook_ran_first(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_marks"),
-    )
+    spec = PlotSpec(layers=[Layer("StepLength", PlotKind.CUSTOM, {"y": Slot("StepLength")}, custom=CustomPlot(function="plot_marks"))], roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["session"])
     call = CustomCall(fn=plot_marks, inputs={"y": scalar_table}, variables={"y": "StepLength"})
     figure = resolve_custom(spec, call)[0]
 
@@ -206,13 +189,7 @@ def test_a_plot_types_preview_is_interactive_and_the_hook_ran_first(scalar_table
 def test_an_unconvertible_figure_stays_the_image_and_says_why(scalar_table):
     from matplotlib.offsetbox import AnchoredText
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_marks"),
-    )
+    spec = PlotSpec(layers=[Layer("StepLength", PlotKind.CUSTOM, {"y": Slot("StepLength")}, custom=CustomPlot(function="plot_marks"))], roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["session"])
     call = CustomCall(fn=plot_marks, inputs={"y": scalar_table}, variables={"y": "StepLength"})
     figure = resolve_custom(spec, call)[0]
 

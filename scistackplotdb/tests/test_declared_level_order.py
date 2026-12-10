@@ -57,11 +57,7 @@ def source(seeded):
 
 
 def _bar_by_session():
-    return PlotSpec(
-        measures=["StepLength"],
-        kind=PlotKind.BAR,
-        roles={"session": Role.GROUP},
-    )
+    return PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP})
 
 
 def test_undeclared_sessions_are_alphabetical(project, source):

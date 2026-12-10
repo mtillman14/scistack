@@ -13,6 +13,7 @@ from dataclasses import replace
 
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Alias,
     FactorVariable,
@@ -24,7 +25,7 @@ from scistackplot import (
     Role,
     StyleOptions,
     TextSizes,
-    VariantSet,
+    Slot,
     YAxis,
     apply_preset,
     capabilities,
@@ -62,17 +63,25 @@ def _box(**changes) -> PlotSpec:
         style=StyleOptions(width=7.2, height=4.5, title="Step length", y_label="m"),
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _target(**changes) -> PlotSpec:
     base = dict(measures=["StepWidth"])
     base.update(changes)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _paths(notes, kind=None) -> list[str]:
     return [n.path for n in notes if kind is None or n.kind == kind]
+
+
+def _kind(spec: PlotSpec) -> PlotKind:
+    return spec.layers[0].kind
+
+
+def _variables(spec: PlotSpec) -> list[str]:
+    return [slot.variable for layer in spec.layers for slot in layer.slots.values()]
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +100,10 @@ def test_every_spec_field_is_classified():
 def test_data_and_variable_text_are_not_in_the_template():
     template = make_template(full_spec())
     assert "measures" not in template
-    assert "variant_sets" not in template
+    # The layer template: no slots, name, panel or colour.
+    (layer,) = template["layers"]
+    assert {"slots", "name", "panel", "colour"}.isdisjoint(layer)
+    assert layer["kind"] == "box"
     assert "title" not in template["style"]
     assert "y_label" not in template["style"]
     assert template["style"]["x_label"] == "Session"
@@ -110,7 +122,7 @@ def test_a_template_never_names_its_variable():
     spec = _box(
         aliases={"StepLength": Alias(name="Step length (m)"), "session": Alias(name="Visit")},
         factor_variables=[FactorVariable("StepLength", "Side", {"Code:x": "v1"})],
-        variant_sets=[VariantSet(selection={"Code:x": "v1"}, variable="StepLength")],
+        variant={"Code:x": "v1"},
     )
     template = make_template(spec)
     assert "StepLength" not in json.dumps(template)
@@ -132,22 +144,22 @@ def test_variable_text_paths_are_the_ones_the_user_chose():
         "style.y_label",
         "y_axis.minimum",
         "y_axis.maximum",
-        "aliases[<measure>]",
+        "aliases[<plotted variable>]",
         "panel_overrides[].y_minimum",
         "panel_overrides[].y_maximum",
         "panel_overrides[].y_label",
         # A histogram's bin width and range are in the variable's own units,
         # like its y limits (2026-10-22).
-        "histogram.bin_width",
-        "histogram.range_min",
-        "histogram.range_max",
+        "layers[].histogram.bin_width",
+        "layers[].histogram.range_min",
+        "layers[].histogram.range_max",
         # Single-value bars (e.g. 0) are values in the variable's own units,
         # like the bin width (2026-11-01; Claude's call, user may flip it).
-        "histogram.exact_values",
+        "layers[].histogram.exact_values",
         # The one category a text measure's plot shows ("Only fall") is that
         # variable's own text: applied to another variable it would match
         # nothing and draw nothing (2026-11-01, categorical-measures.md).
-        "categorical.level",
+        "layers[].categorical.level",
     }
 
 
@@ -165,27 +177,27 @@ def test_applying_to_the_variable_it_was_made_on_is_the_identity():
 
 def test_target_keeps_its_data_and_variable_text():
     target = _target(
-        variant_sets=[VariantSet(selection={"Code:w": "v2"})],
+        variant={"Code:w": "v2"},
         style=StyleOptions(title="Width", y_label="cm", width=3.0),
         y_axis=YAxis(minimum=1.0),
     )
     spec = apply_preset(make_template(full_spec()), target).spec
-    assert spec.measures == ["StepWidth"]
-    assert spec.variant_sets == target.variant_sets
+    assert _variables(spec) == ["StepWidth"]
+    assert spec.layers[0].slots == target.layers[0].slots
     assert (spec.style.title, spec.style.y_label) == ("Width", "cm")
     assert (spec.y_axis.minimum, spec.y_axis.maximum) == (1.0, None)
     # ...and everything else is the preset's.
     assert spec.style.width == 7.2
     assert spec.y_axis.scope == ["subject"]
-    assert spec.kind is PlotKind.BOX
+    assert _kind(spec) is PlotKind.BOX
     assert spec.roles == full_spec().roles
 
 
 def test_the_preset_replaces_every_template_setting_of_the_target():
     """D3 (user, 2026-10-06): a full replace, not a merge of changed fields."""
-    target = _target(kind=PlotKind.SCATTER, roles={"session": Role.FACET}, color="session")
+    target = _target(kind=PlotKind.POINT, roles={"session": Role.FACET}, color="session")
     spec = apply_preset(make_template(_box()), target).spec
-    assert spec.kind is PlotKind.BOX
+    assert _kind(spec) is PlotKind.BOX
     assert spec.roles == _box().roles
     assert spec.color is None
 
@@ -227,25 +239,26 @@ def test_a_variable_text_setting_in_a_stored_template_is_still_ignored():
     the variable: apply strips with the same table."""
     template = make_template(_box())
     template["style"]["title"] = "Old title"
-    template["measures"] = ["StepLength"]
+    template["layers"][0]["slots"] = {"value": {"variable": "StepLength"}}
     spec = apply_preset(template, _target(style=StyleOptions(title="Width"))).spec
     assert spec.style.title == "Width"
-    assert spec.measures == ["StepWidth"]
+    assert _variables(spec) == ["StepWidth"]
 
 
 def test_a_drifted_template_applies_with_notes():
     template = make_template(_box())
     template["old_setting"] = 1
-    template["kind"] = "pie"
+    template["layers"][0]["kind"] = "pie"
     result = apply_preset(template, _target())
-    assert sorted(_paths(result.notes)) == ["kind", "old_setting"]
+    assert sorted(_paths(result.notes)) == ["layers[].kind", "old_setting"]
+    assert _kind(result.spec) is _kind(_target())
     assert result.spec.roles == _box().roles
 
 
 def test_a_template_that_is_not_a_table_applies_nothing_with_a_note():
     result = apply_preset("garbage", _target(kind=PlotKind.BAR))
     assert _paths(result.notes, NoteKind.INVALID_VALUE) == [""]
-    assert result.spec.measures == ["StepWidth"]
+    assert _variables(result.spec) == ["StepWidth"]
 
 
 # ---------------------------------------------------------------------------
@@ -256,8 +269,8 @@ def test_a_template_that_is_not_a_table_applies_nothing_with_a_note():
 def test_a_matching_preset_applies_cleanly(width_table):
     result = apply_preset(make_template(_box(show_sample=["trial"])), _target(), table=width_table)
     assert result.notes == []
-    assert result.spec.kind is PlotKind.BOX
-    assert result.spec.show_sample == ["trial"]
+    assert _kind(result.spec) is PlotKind.BOX
+    assert result.spec.layers[0].show_sample == ["trial"]
 
 
 def test_factors_the_target_lacks_are_reconciled(width_table):
@@ -267,16 +280,19 @@ def test_factors_the_target_lacks_are_reconciled(width_table):
         show_sample=["cycle"],
     )
     result = apply_preset(make_template(source), _target(), table=width_table)
-    assert sorted(_paths(result.notes, NoteKind.NOT_IN_DATA)) == ["roles.limb", "show_sample"]
-    assert result.spec.show_sample == []
+    assert sorted(_paths(result.notes, NoteKind.NOT_IN_DATA)) == [
+        "layers[StepWidth].show_sample",
+        "roles.limb",
+    ]
+    assert result.spec.layers[0].show_sample == []
 
 
 def test_a_kind_the_target_cannot_draw_falls_back_to_the_default(width_table):
     result = apply_preset(make_template(_box(kind=PlotKind.HEATMAP)), _target(), table=width_table)
-    assert _paths(result.notes, NoteKind.KIND_UNAVAILABLE) == ["kind"]
+    assert _paths(result.notes, NoteKind.KIND_UNAVAILABLE) == ["layers[0].kind"]
     caps = capabilities(result.spec, width_table)
-    assert str(result.spec.kind) == caps["default"]
-    assert str(result.spec.kind) in caps["available"]
+    assert str(_kind(result.spec)) == caps["default"]
+    assert str(_kind(result.spec)) in caps["available"]
 
 
 def test_table_for_loads_with_the_applied_spec(width_table):
@@ -287,14 +303,14 @@ def test_table_for_loads_with_the_applied_spec(width_table):
         return width_table
 
     result = apply_preset(make_template(_box()), _target(), table_for=table_for)
-    assert [s.measures for s in seen] == [["StepWidth"]]
-    assert seen[0].kind is PlotKind.BOX
+    assert [_variables(s) for s in seen] == [["StepWidth"]]
+    assert _kind(seen[0]) is PlotKind.BOX
     assert result.notes == []
 
 
 def test_an_own_column_the_target_lacks_is_dropped_with_a_note(width_table):
     def table_for(spec):
-        if any(g.is_own_column(spec.y_measure) for g in spec.factor_variables):
+        if any(g.is_own_column("StepWidth") for g in spec.factor_variables):
             raise ValueError("'StepWidth' has no column 'Side'")
         return width_table
 
@@ -312,15 +328,15 @@ def test_a_loader_that_fails_applies_unchecked_with_a_note():
     result = apply_preset(make_template(_box()), _target(), table_for=table_for)
     assert _paths(result.notes, NoteKind.NOT_IN_DATA) == [""]
     assert "database closed" in result.notes[0].message
-    assert result.spec.kind is PlotKind.BOX
+    assert _kind(result.spec) is PlotKind.BOX
 
 
 def test_a_series_target_keeps_a_scalar_kind_by_collapsing_cells(series_table):
     """A box preset on a 1-D variable is drawable (each cell reduced to one
     value), so it is kept rather than replaced by the default line."""
     template = make_template(_box())
-    result = apply_preset(template, PlotSpec(measures=["Signal"]), table=series_table)
-    assert result.spec.kind is PlotKind.BOX
+    result = apply_preset(template, PlotSpec.of("Signal", PlotKind.LINE), table=series_table)
+    assert _kind(result.spec) is PlotKind.BOX
     assert _paths(result.notes, NoteKind.KIND_UNAVAILABLE) == []
 
 
@@ -339,8 +355,10 @@ def test_shape_warning(made_on, shape, warns):
 
 
 def test_template_round_trip_through_replace_keeps_identity():
-    spec = replace(full_spec(), measures=["StepWidth"])
-    assert apply_preset(make_template(full_spec()), spec).spec == spec
+    original = full_spec()
+    moved = replace(original.layers[0], slots={"value": Slot("StepWidth")})
+    spec = replace(original, layers=[moved, *original.layers[1:]])
+    assert apply_preset(make_template(original), spec).spec == spec
 
 
 # ---------------------------------------------------------------------------
@@ -404,3 +422,38 @@ def test_an_applied_auto_preset_is_sized_for_the_new_variable(width_table):
     (resolved,) = resolve(applied, width_table)
     auto = settle(resolved).auto_text
     assert auto is not None and auto.target == "print"
+
+
+# ---------------------------------------------------------------------------
+# The layer template (2026-12-09)
+# ---------------------------------------------------------------------------
+
+
+def test_the_layer_template_reaches_every_layer_and_leaves_axis_lines():
+    from scistackplot import Layer
+
+    target = PlotSpec(
+        layers=[
+            Layer("Width", PlotKind.POINT, {"value": Slot("StepWidth")}, colour="#00ff00"),
+            Layer("Length", PlotKind.POINT, {"value": Slot("StepLength")}),
+            Layer("Peak", PlotKind.AXIS_LINE, {"value": Slot("Peak")}, axis="y"),
+        ]
+    )
+    template = make_template(_box(show_sample=["trial"], line_weight=2.0))
+    spec = apply_preset(template, target).spec
+    width, length, peak = spec.layers
+    for layer in (width, length):
+        assert layer.kind is PlotKind.BOX
+        assert layer.show_sample == ["trial"] and layer.line_weight == 2.0
+    # Each layer's own data and colour stay.
+    assert (width.name, width.colour, _variables(PlotSpec(layers=[width]))) == (
+        "Width", "#00ff00", ["StepWidth"]
+    )
+    assert peak == target.layers[2]
+
+
+def test_a_layer_whose_slots_cannot_take_the_kind_keeps_its_own():
+    template = make_template(PlotSpec.of("Height", PlotKind.SCATTER, x="Mass"))
+    result = apply_preset(template, _target(kind=PlotKind.BOX))
+    assert _kind(result.spec) is PlotKind.BOX
+    assert _paths(result.notes, NoteKind.KIND_UNAVAILABLE) == ["layers[0].kind"]

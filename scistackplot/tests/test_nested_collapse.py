@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -66,7 +67,7 @@ def _spec(kind, **kwargs) -> PlotSpec:
         aggregate=Aggregation(error=ErrorBand.SD),
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _panel(spec, table) -> pd.DataFrame:
@@ -129,7 +130,7 @@ def test_scatter_draws_the_sample_itself(unbalanced):
     """Schema-level parity (2026-09-19): a scatter draws the sample — one
     point per subject, each its trial mean — exactly the rows the bar's
     5.5 ± SD is computed over. It never averages the subjects too."""
-    frame = _panel(_spec(PlotKind.SCATTER), unbalanced)
+    frame = _panel(_spec(PlotKind.POINT), unbalanced)
     pre = sorted(frame[frame[X] == "pre"][Y].tolist())
     assert pre == pytest.approx([2.0, 9.0])
 
@@ -154,12 +155,7 @@ def test_dict_order_does_not_change_the_numbers(unbalanced):
 
 
 def test_a_bar_with_nothing_collapsed_has_no_error_bar(unbalanced):
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "session"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "session"])
     figures = resolve(spec, unbalanced)
     for figure in figures:
         (panel,) = figure.panels
@@ -171,13 +167,7 @@ def test_a_bar_with_nothing_collapsed_has_no_error_bar(unbalanced):
 def test_only_the_sample_key_widens_the_error_bar(unbalanced):
     """subject grouped + trial collapsed: the bar's sample is the trials of
     that subject, so subject 02 (one trial) has a zero-width bar."""
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.BAR,
-        aggregate=Aggregation(error=ErrorBand.SD),
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], aggregate=Aggregation(error=ErrorBand.SD))
     frame = _panel(spec, unbalanced)
     two = frame[frame["subject"] == "02"]
     assert (two[Y_LOW] == two[Y]).all()
@@ -193,12 +183,7 @@ def test_the_coloured_layer_keeps_its_place_in_the_nesting(unbalanced):
     """Colouring session on a `[subject, session]` grouping: the bars are the
     SAME four bars at the SAME composed ticks as without the colour — colour
     is paint (2026-09-21) — and `__color` just names what paints each."""
-    plain = PlotSpec(
-        measures=["M"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.BAR,
-    )
+    plain = PlotSpec.of("M", PlotKind.BAR, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     coloured = replace(plain, color="session")
     frame_plain = _panel(plain, unbalanced)
     frame = _panel(coloured, unbalanced)
@@ -226,12 +211,7 @@ def test_band_per_uncoloured_series_layer():
         pd.DataFrame(rows), factors=["subject", "trial"], measures=["S"],
         schema_levels=["subject", "trial"], name="S",
     )
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject"],
-        kind=PlotKind.BAND,
-    )
+    spec = PlotSpec.of("S", PlotKind.BAND, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"])
     (figure,) = resolve(spec, table)
     frame = figure.panels[0].frame
     assert figure.encoding.series == SERIES
@@ -275,13 +255,7 @@ def test_a_line_draws_one_line_per_subject(series_by_subject):
     subject and each SUBJECT is its own line inside its group's colour — not
     one mean line per group (the deleted `final` step)."""
     table, rows = series_by_subject
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["group"],
-        color="group",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("S", PlotKind.LINE, roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["group"], color="group")
     (figure,) = resolve(spec, table)
     frame = figure.panels[0].frame
     assert set(frame[SERIES]) == {"A | 01", "A | 02", "B | 03"}
@@ -295,13 +269,7 @@ def test_subject_lines_are_never_dashed(series_by_subject):
     """Units are part of the series id and nothing else: thirty subjects
     must not cycle through six dash styles or fill the legend."""
     table, _ = series_by_subject
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["group"],
-        color="group",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("S", PlotKind.LINE, roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["group"], color="group")
     (figure,) = resolve(spec, table)
     assert figure.dash_styles == {}
     assert figure.encoding.dash is None
@@ -311,13 +279,7 @@ def test_a_pooled_line_draws_one_line_per_sample_row(series_by_subject):
     """Pooled: every collapsed key is the sample, so each (subject, trial)
     record is its own line."""
     table, _ = series_by_subject
-    spec = PlotSpec(
-        measures=["S"],
-        roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        groups=["group"],
-        kind=PlotKind.LINE,
-        aggregate=Aggregation(pooled=True),
-    )
+    spec = PlotSpec.of("S", PlotKind.LINE, roles={"group": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, groups=["group"], aggregate=Aggregation(pooled=True))
     (figure,) = resolve(spec, table)
     assert figure.panels[0].frame[SERIES].nunique() == 6
 

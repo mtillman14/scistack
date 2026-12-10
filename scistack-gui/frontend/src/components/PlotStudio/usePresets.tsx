@@ -41,7 +41,7 @@ export function usePresets(s: StudioCoreState & StepByStepState & CombinesState 
     setPresetError,
     capsSpecRef,
     presets,
-    savedVariable,
+    savedScope,
     modified,
     saveCurrent,
     openSaved,
@@ -61,10 +61,10 @@ export function usePresets(s: StudioCoreState & StepByStepState & CombinesState 
   useEffect(() => {
     setAppliedPreset(null)
     setPresetNotes([])
-  }, [savedVariable])
+  }, [savedScope])
 
   useEffect(() => {
-    if (!savedVariable) { setPlotPresets([]); return }
+    if (!savedScope) { setPlotPresets([]); return }
     let cancelled = false
     callBackend('plot_preset_list', { shape: rawShape })
       .then(raw => {
@@ -72,11 +72,11 @@ export function usePresets(s: StudioCoreState & StepByStepState & CombinesState 
       })
       .catch(err => !cancelled && setPresetError(`Could not list presets: ${(err as Error).message}`))
     return () => { cancelled = true }
-  }, [savedVariable, rawShape])
+  }, [savedScope, rawShape])
 
   const savePreset = useCallback(
     async (name: string, overwrite: boolean): Promise<PresetSaveResult> => {
-      if (!spec || !savedVariable) return { ok: false }
+      if (!spec || !savedScope) return { ok: false }
       setPresetBusy(true)
       setPresetError('')
       try {
@@ -98,7 +98,7 @@ export function usePresets(s: StudioCoreState & StepByStepState & CombinesState 
         setPresetBusy(false)
       }
     },
-    [spec, savedVariable, rawShape, appliedPreset]
+    [spec, savedScope, rawShape, appliedPreset]
   )
 
   const applyPreset = useCallback((presetId: string) => {
@@ -153,7 +153,7 @@ export function usePresets(s: StudioCoreState & StepByStepState & CombinesState 
     }
   }, [rawShape])
 
-  const savedRail = savedVariable ? (
+  const savedRail = savedScope ? (
     <SavedPlotsRail
       collapsed={savedRailCollapsed}
       onToggle={() => setSavedRailCollapsed(v => !v)}

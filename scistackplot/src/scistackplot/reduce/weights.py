@@ -2,13 +2,14 @@
 How heavy the points and lines of a "Show sample" overlay and of a spaghetti
 are drawn — the ONE owner.
 
-``StyleOptions.sample_weight`` / ``StyleOptions.line_weight`` are
+A layer's ``sample_weight`` / ``line_weight`` (compiled into the style a
+layer is drawn with, ``CompiledSpec.for_layer``) are
 multipliers (user, 2026-09-24): one number scales the marker DIAMETER and the
 line WIDTH together, so a bolder sample keeps its proportions. ``1.0`` is the
 look both had before the knobs existed. Every reader — ``render_matplotlib``,
 the plotly preview and the generated seaborn code — takes its sizes from
-:func:`sample_weight` / :func:`spaghetti_weight`; none holds a width of its
-own (the spaghetti's 1.2 pt used to be restated in both renderers, and the
+:func:`sample_weight` / :func:`spaghetti_weight` / :func:`line_weight`; none
+holds a width of its own (the spaghetti's 1.2 pt used to be restated in both renderers, and the
 export drew seaborn's defaults instead).
 
 Pure, no matplotlib import. See docs/claude/show-sample-overlay.md
@@ -111,6 +112,24 @@ def spaghetti_weight(style: StyleOptions) -> ResolvedWeight:
         marker_pt=math.sqrt(style.marker_size) * w,
         line_pt=SPAGHETTI_LINE_WIDTH * w,
         marker_edge_pt=SPAGHETTI_EDGE_WIDTH,
+    )
+
+
+#: A line's (and a connected scatter's) width at 1x, in points (px in the
+#: preview): both renderers' one number.
+LINE_WIDTH = 1.4
+
+
+def line_weight(style: StyleOptions) -> ResolvedWeight:
+    """A line's or a connected scatter's polylines (``line_weight``, a
+    layer setting since 2026-12-09) and a connected scatter's markers (a
+    scatter point's size: ``marker_size`` is an area, so its square root)."""
+    w = float(style.line_weight)
+    return ResolvedWeight(
+        weight=w,
+        marker_pt=math.sqrt(style.marker_size),
+        line_pt=LINE_WIDTH * w,
+        marker_edge_pt=0.0,
     )
 
 

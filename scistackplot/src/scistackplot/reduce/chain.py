@@ -16,6 +16,7 @@ the export collapses exactly as the preview does.
 
 from __future__ import annotations
 
+
 from typing import Iterable
 
 from ..model.spec import PlotSpec
@@ -41,6 +42,10 @@ def collapse_passes(
     pass must keep (codegen's nested-x column). The measures are the y
     measure and, on an x-y plot, the x measure.
     """
+    from ..model.compiled import compile_spec
+
+    # Not behind `takes_compiled`: `spec` is not the first argument.
+    spec = compile_spec(spec)
     keys = list(keys)
     if not keys:
         return []

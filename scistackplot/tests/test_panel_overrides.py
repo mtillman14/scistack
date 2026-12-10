@@ -14,6 +14,7 @@ import math
 import pandas as pd
 import pytest
 
+from spec_helpers import style_settings  # noqa: E402
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, StyleOptions, resolve
 from scistackplot.reduce.panels import (
     Y_TITLES,
@@ -31,13 +32,7 @@ LAYER = "scistackplot"
 
 
 def _spec(*overrides: PanelOverride, **style) -> PlotSpec:
-    return PlotSpec(
-        measures=["M"],
-        kind=PlotKind.BAR,
-        roles={"muscle": Role.FACET, "subject": Role.COLLAPSE},
-        panel_overrides=list(overrides),
-        style=StyleOptions(**style),
-    )
+    return PlotSpec.of("M", PlotKind.BAR, roles={"muscle": Role.FACET, "subject": Role.COLLAPSE}, panel_overrides=list(overrides), **style_settings(style))
 
 
 # --- key text ------------------------------------------------------------------
@@ -235,13 +230,7 @@ def emg_table() -> LongTable:
 
 def _emg(*overrides: PanelOverride, y_axis: YAxis | None = None) -> PlotSpec:
     """A figure per subject, a panel per muscle, one line per trial."""
-    return PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.ITERATE, "muscle": Role.FACET, "trial": Role.GROUP},
-        kind=PlotKind.LINE,
-        y_axis=y_axis or YAxis(),
-        panel_overrides=list(overrides),
-    )
+    return PlotSpec.of("EMG", PlotKind.LINE, roles={"subject": Role.ITERATE, "muscle": Role.FACET, "trial": Role.GROUP}, y_axis=y_axis or YAxis(), panel_overrides=list(overrides))
 
 
 def _limits_by_panel(figures) -> dict[tuple, tuple]:
@@ -393,14 +382,7 @@ def row_table() -> LongTable:
 
 
 def _row(*overrides: PanelOverride, facet=None, **style) -> PlotSpec:
-    return PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.GROUP, "muscle": Role.FACET, "trial": Role.GROUP},
-        kind=PlotKind.LINE,
-        facet=facet or FacetOptions(),
-        style=StyleOptions(**style),
-        panel_overrides=list(overrides),
-    )
+    return PlotSpec.of("EMG", PlotKind.LINE, roles={"subject": Role.GROUP, "muscle": Role.FACET, "trial": Role.GROUP}, facet=facet or FacetOptions(), **style_settings(style), panel_overrides=list(overrides))
 
 
 def _titles(resolved) -> dict[str, str]:
@@ -454,13 +436,7 @@ def test_a_wrapped_grid_counts_the_second_rows_first_panel_as_first(row_table):
 
 
 def test_an_unfaceted_figure_ignores_overrides_and_the_toggle(emg_table):
-    spec = PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.ITERATE, "muscle": Role.ITERATE, "trial": Role.GROUP},
-        kind=PlotKind.LINE,
-        style=StyleOptions(y_titles=Y_TITLES_FIRST_COLUMN),
-        panel_overrides=[PanelOverride(match={}, y_label_hidden=True)],
-    )
+    spec = PlotSpec.of("EMG", PlotKind.LINE, roles={"subject": Role.ITERATE, "muscle": Role.ITERATE, "trial": Role.GROUP}, style=StyleOptions(y_titles=Y_TITLES_FIRST_COLUMN), panel_overrides=[PanelOverride(match={}, y_label_hidden=True)])
     resolved = resolve(spec, emg_table)[0]
     (panel,) = resolved.panels
     assert panel_y_title(resolved, panel, leftmost=True) == resolved.labels.y
@@ -529,11 +505,7 @@ def test_plotly_meta_lists_panels_with_text_matches_and_drawn_state(row_table):
 
 
 def test_plotly_meta_for_an_unfaceted_figure_lists_no_panels(emg_table):
-    spec = PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.ITERATE, "muscle": Role.ITERATE, "trial": Role.GROUP},
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("EMG", PlotKind.LINE, roles={"subject": Role.ITERATE, "muscle": Role.ITERATE, "trial": Role.GROUP})
     meta = render_plotly(resolve(spec, emg_table)[0])["layout"]["meta"]["panel_overrides"]
     assert meta["panels"] == []
     assert meta["shares_y"] is True

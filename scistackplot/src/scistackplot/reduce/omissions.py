@@ -10,6 +10,7 @@ footnote and the log line only display it.
 |---|---|---|
 | ``no_value`` | the record exists but its value is empty (NaN / NULL) | yes |
 | ``no_record`` | the dataset has the location; this variable has no record there (``scidb.provenance.inventory.absent_locations``) | yes |
+| ``not_run`` | the variable has a record there, but not at the layer's variant (one code version project-wide, ``variants.narrow_slot``) | yes |
 | ``outside_range`` | a histogram value outside the typed From / To range | yes |
 | ``nan_elements`` | some entries inside a vector are NaN: a 1-D figure skips those positions; a collapsed (scalar) figure averages the rest (``cell_nans``) | no: thinned |
 | ``partly_averaged`` | a collapsed average used fewer members than exist | no: thinned |
@@ -38,18 +39,22 @@ NO_RECORD = "no_record"
 OUTSIDE_RANGE = "outside_range"
 NAN_ELEMENTS = "nan_elements"
 PARTLY_AVERAGED = "partly_averaged"
+#: The variable has a record at the location, but not at the layer's variant
+#: (``reduce.layers.ABSENT_NOT_RUN``; "latest" is one version project-wide).
+NOT_RUN = "not_run"
 
 #: The popup's / footnote's name for each reason, in display order.
 REASON_LABELS = {
     NO_VALUE: "No value",
     NO_RECORD: "No record",
+    NOT_RUN: "Not run at this variant",
     OUTSIDE_RANGE: "Outside the bin range",
     NAN_ELEMENTS: "NaN elements",
     PARTLY_AVERAGED: "Partly averaged",
 }
 #: Reasons whose value is not drawn at all (the "N of M not plotted" count);
 #: the others are drawn from fewer members than exist.
-LOST = (NO_VALUE, NO_RECORD, OUTSIDE_RANGE)
+LOST = (NO_VALUE, NO_RECORD, NOT_RUN, OUTSIDE_RANGE)
 
 #: The most items carried to the GUI (the popup lists these; the counts are
 #: always complete). The Data inventory popup's cap.
@@ -264,15 +269,33 @@ def outside_range(
 
 def no_record(absent: pd.DataFrame | None, figure_key: dict[str, Any], measure: str) -> list[Omission]:
     """The table's absent locations (``LongTable.absent``, already through the
-    spec's filters) inside this figure (its ITERATE values)."""
+    spec's filters) inside this figure (its ITERATE values).
+
+    A layered table's ``absent`` says per row which layer and why
+    (``reduce.layers``: a ``Layer`` column and a reason column, ``no_record``
+    or ``not_run``); the omission then names the layer. A location's empty
+    key (a coarser slot's row has no deeper key) is left out of its keys."""
+    from .layers import ABSENT_REASON
+    from ..model.compiled import LAYER_FACTOR
+
     if absent is None or absent.empty:
         return []
     rows = absent
     for name, value in figure_key.items():
         if name in rows.columns:
             rows = rows[rows[name].astype(str) == str(value)]
-    keys = list(absent.columns)
-    return [Omission(_keys_of(row, keys), measure, NO_RECORD) for row in rows.to_dict(orient="records")]
+    keys = [c for c in absent.columns if c not in (ABSENT_REASON, LAYER_FACTOR)]
+    out = []
+    for row in rows.to_dict(orient="records"):
+        where = {k: str(row[k]) for k in keys if row.get(k) is not None and not pd.isna(row[k])}
+        out.append(
+            Omission(
+                where,
+                str(row.get(LAYER_FACTOR) or measure),
+                str(row.get(ABSENT_REASON) or NO_RECORD),
+            )
+        )
+    return out
 
 
 def log_report(report: OmissionReport, figure_label: str) -> None:

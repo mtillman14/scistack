@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     Aggregation,
     ErrorBand,
@@ -101,7 +102,7 @@ def _spec(scope=None, **overrides) -> PlotSpec:
         y_axis=YAxis(scope=list(scope or [])),
     )
     base.update(overrides)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def _all_panels(figures):
@@ -345,10 +346,7 @@ def test_independently_scaled_panels_keep_their_tick_labels(spread_table):
 
 
 def test_the_scope_survives_a_round_trip():
-    spec = PlotSpec(
-        measures=["EMG"],
-        y_axis=YAxis(scope=["subject"], minimum=0.0, maximum=2.5),
-    )
+    spec = PlotSpec.of("EMG", y_axis=YAxis(scope=["subject"], minimum=0.0, maximum=2.5))
 
     restored = PlotSpec.from_json(spec.to_json())
 
@@ -361,7 +359,7 @@ def test_an_empty_limit_box_reads_as_compute_it():
     """The GUI sends "" for a cleared field; `float("")` would raise, and
     treating it as 0 would pin the axis at zero instead of releasing it."""
     restored = PlotSpec.from_dict(
-        {"measures": ["EMG"], "y_axis": {"scope": [], "minimum": "", "maximum": None}}
+        {**PlotSpec.of("EMG", PlotKind.LINE).to_dict(), "y_axis": {"scope": [], "minimum": "", "maximum": None}}
     )
 
     assert restored.y_axis.minimum is None
@@ -374,7 +372,7 @@ def test_a_spec_written_before_this_stage_still_loads():
     it simply stops carrying an opinion, and the default (one range for
     everything) is what `share_y=True` meant for a single figure anyway."""
     restored = PlotSpec.from_dict(
-        {"measures": ["EMG"], "facet": {"n_cols": 2, "share_x": True, "share_y": False}}
+        {**PlotSpec.of("EMG", PlotKind.LINE).to_dict(), "facet": {"n_cols": 2, "share_x": True, "share_y": False}}
     )
 
     assert restored.facet.n_cols == 2
@@ -425,7 +423,7 @@ def three_level_table() -> LongTable:
 
 
 SCOPES = [[], ["subject"], ["muscle"], ["subject", "muscle"]]
-KINDS = [PlotKind.LINE, PlotKind.SCATTER, PlotKind.BOX, PlotKind.BAND, PlotKind.BAR]
+KINDS = [PlotKind.LINE, PlotKind.POINT, PlotKind.BOX, PlotKind.BAND, PlotKind.BAR]
 BANDS = [
     (Statistic.MEAN, ErrorBand.SD),
     (Statistic.MEAN, ErrorBand.SEM),
@@ -521,12 +519,7 @@ def test_the_centre_line_is_inside_the_limits_when_it_leaves_its_iqr():
     table = LongTable.from_frame(
         pd.DataFrame(rows), factors=["subject", "trial"], measures=["EMG"], name="EMG"
     )
-    spec = PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.ITERATE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BAND,
-        aggregate=Aggregation(statistic=Statistic.MEAN, error=ErrorBand.IQR),
-    )
+    spec = PlotSpec.of("EMG", PlotKind.BAND, roles={"subject": Role.ITERATE, "trial": Role.COLLAPSE}, aggregate=Aggregation(statistic=Statistic.MEAN, error=ErrorBand.IQR))
     figure = resolve(spec, table)[0]
     panel = figure.panels[0]
     centre = pd.to_numeric(panel.frame[Y]).max()
@@ -737,12 +730,7 @@ def test_a_column_mixing_scalar_and_array_cells_scales_every_panel(caplog):
     table = LongTable.from_frame(
         pd.DataFrame(rows), factors=["subject", "ColName"], measures=["GR"], name="GR"
     )
-    spec = PlotSpec(
-        measures=["GR"],
-        roles={"subject": Role.ITERATE, "ColName": Role.FACET},
-        kind=PlotKind.LINE,
-        y_axis=YAxis(scope=["subject", "ColName"]),
-    )
+    spec = PlotSpec.of("GR", PlotKind.LINE, roles={"subject": Role.ITERATE, "ColName": Role.FACET}, y_axis=YAxis(scope=["subject", "ColName"]))
     with caplog.at_level(logging.INFO, logger=LAYER):
         figure = resolve(spec, table)[0]
 

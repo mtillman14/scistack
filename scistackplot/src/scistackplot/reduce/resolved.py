@@ -38,6 +38,10 @@ Y_LOW = "__y_low"
 Y_HIGH = "__y_high"
 COLOR = "__color"
 SERIES = "__series"
+#: The layer a row belongs to, set only when the figure's layers draw
+#: DIFFERENT marks (``CompiledSpec.layer_kinds``): the renderers then draw
+#: each layer's rows with its own kind (``render.base.layer_subsets``).
+LAYER_ID = "__layer"
 #: The UNCOLOURED part of a series identity â the grouping layers that are
 #: neither the colour nor the sample. A line or band per level of these is
 #: told apart by a dash style (docs/claude/grouping-and-collapse.md, D4),

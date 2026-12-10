@@ -23,6 +23,7 @@ import type {
   Role,
   StatsSpec,
 } from '../../generated/api-types.js'
+import { leadVariable } from '../PlotStudio/layers.js'
 
 export type { Analysis, DV, DescriptiveSpec, FormatSpec, GuideState, Role, StatsSpec }
 /** A picked covariate. Its NAME in the formula is the backend's
@@ -57,7 +58,7 @@ export function analyses(spec: StatsSpec): Analysis[] {
 /** The DVs a spec analyses: its own list, or the design's plotted variable. */
 export function targets(spec: StatsSpec): DV[] {
   if (spec.dvs?.length) return spec.dvs
-  const first = spec.design.measures?.[0]
+  const first = leadVariable(spec.design)
   return first ? [{ variable: first }] : []
 }
 

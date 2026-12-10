@@ -326,7 +326,9 @@ class StatsSpec:
     @property
     def targets(self) -> tuple[DV, ...]:
         """The DVs to analyse: ``dvs``, or the design's plotted variable."""
-        return self.dvs or (DV(self.design.y_measure),)
+        from scistackplot.model.compiled import lead_variable
+
+        return self.dvs or (DV(lead_variable(self.design)),)
 
     def with_design(self, design: PlotSpec) -> "StatsSpec":
         return replace(self, design=design)

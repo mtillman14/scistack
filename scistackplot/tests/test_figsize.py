@@ -70,14 +70,7 @@ def test_presets_payload_is_json_shaped_and_ordered():
 
 @pytest.fixture
 def wide_spec():
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-        style=StyleOptions(width=7.2, height=height_for(7.2, "16:9")),
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session", style=StyleOptions(width=7.2, height=height_for(7.2, "16:9")))
 
 
 def test_plotly_meta_states_the_export_size(scalar_table, wide_spec):

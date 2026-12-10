@@ -18,14 +18,16 @@ test('picking an X variable turns a categorical kind into a regression', () => {
   assert.equal(kindForXMeasure('histogram', 'Mass'), 'regression')
 })
 
-test('an x-compatible kind is kept when an X variable is picked', () => {
+test('an x–y kind is kept when an x variable is picked; another becomes a regression', () => {
   assert.equal(kindForXMeasure('scatter', 'Mass'), 'scatter')
-  assert.equal(kindForXMeasure('line', 'Mass'), 'line')
+  assert.equal(kindForXMeasure('connected', 'Mass'), 'connected')
+  assert.equal(kindForXMeasure('line', 'Mass'), 'regression', 'a series line is not an x–y kind')
 })
 
-test('clearing the X variable turns the x-only kinds into a scatter', () => {
-  assert.equal(kindForXMeasure('regression', null), 'scatter')
-  assert.equal(kindForXMeasure('line', null), 'scatter')
+test('clearing the x variable turns an x–y kind into a point', () => {
+  assert.equal(kindForXMeasure('regression', null), 'point')
+  assert.equal(kindForXMeasure('connected', null), 'point')
+  assert.equal(kindForXMeasure('line', null), 'line')
   assert.equal(kindForXMeasure('box', null), 'box')
 })
 

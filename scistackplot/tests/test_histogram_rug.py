@@ -53,14 +53,7 @@ def table() -> LongTable:
 
 
 def spec(kind=PlotKind.HISTOGRAM, **options) -> PlotSpec:
-    return PlotSpec(
-        measures=["Speed"],
-        roles={"group": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["group"],
-        kind=kind,
-        show_sample=["trial"],
-        histogram=HistogramOptions(**options),
-    )
+    return PlotSpec.of("Speed", kind, roles={"group": Role.GROUP, "trial": Role.COLLAPSE}, groups=["group"], show_sample=["trial"], histogram=HistogramOptions(**options))
 
 
 def _source() -> dict:

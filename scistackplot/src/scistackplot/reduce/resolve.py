@@ -25,6 +25,7 @@ of single values with no error bar.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
 import json
 import threading
@@ -59,7 +60,7 @@ from .resolved import (
 from ..text.aliases import DisplayText, check_distinct, display_text, labelable, log_summary
 from ..text.colors import MarkColors, mark_colors
 from ..text.colors import log_summary as log_colors
-from .resolved import Encoding, Labels, Panel, ResolvedPlot
+from .resolved import LAYER_ID, Encoding, Labels, Panel, ResolvedPlot
 from ..model.roles import (
     CollapseSteps,
     OverlaySteps,
@@ -68,6 +69,7 @@ from ..model.roles import (
     collapse_steps,
     complete_roles,
     continuous_log_inert,
+    drop_unknown_roles,
     fanout_keys,
     grid_layers,
     grouping_layers,
@@ -125,7 +127,8 @@ from .categorical import (
 )
 from .chain import collapse_passes
 from .temporal import LOG_REASON, apply_temporal, apply_temporal_x
-from .variants import VARIANT_FACTOR, apply_variant_sets, strip_answered_roles
+from ..model.compiled import LAYER_FACTOR
+from .panel_assignment import with_panels
 
 LAYER = "scistackplot"
 
@@ -225,6 +228,15 @@ def _plan_cache_key(spec: PlotSpec, table: LongTable) -> "tuple | None":
         raw = spec.to_dict()
         for field_name in _PLAN_IRRELEVANT_FIELDS:
             raw.pop(field_name, None)
+        # Each layer's own look is presentation, like the lead's above (its
+        # kind, colour, weights; `layer_styles`): only which layers there are
+        # and what they load (already in the table's identity) are the data
+        # question. Without this, Line -> Band re-planned (test_ylimits).
+        raw.pop("layer_styles", None)
+        raw["layers"] = [
+            {"name": layer.get("name"), "slots": layer.get("slots")}
+            for layer in raw.get("layers") or []
+        ]
         # `kind` is dropped above as presentation — and for a 1-D measure it is
         # NOT, because the kind decides whether the measure is collapsed to a
         # scalar first (`collapse.collapses`). So the DECISION goes in the key,
@@ -346,6 +358,7 @@ def clear_plan_cache() -> None:
         _plan_cache.clear()
 
 
+@takes_compiled
 def resolve(
     spec: PlotSpec,
     table: LongTable,
@@ -396,7 +409,7 @@ def resolve(
         Log.info(
             "resolving %s of %r: %d figure(s) over %s%s",
             spec.kind,
-            plan.spec.y_measure,
+            plan.spec.value_text,
             total,
             plan.iterate or "no fan-out",
             "" if max_points else " at full resolution (no downsampling)",
@@ -442,7 +455,7 @@ def resolve(
         Log.info(
             "resolved %s of %r: %d figure(s) over %s, %d panel(s), %d row(s)",
             spec.kind,
-            plan.spec.y_measure,
+            plan.spec.value_text,
             len(figures),
             plan.iterate or "no fan-out",
             sum(len(f.panels) for f in figures),
@@ -534,6 +547,7 @@ class _Plan:
         ]
 
 
+@takes_compiled
 def _plan(spec: PlotSpec, table: LongTable) -> _Plan:
     """Resolve everything up to, but not including, per-figure work.
 
@@ -588,6 +602,7 @@ def _plan(spec: PlotSpec, table: LongTable) -> _Plan:
     return _with_y_limits(_with_presentation(plan, spec), spec)
 
 
+@takes_compiled
 def planned_y_limits(
     spec: PlotSpec, table: LongTable
 ) -> tuple[list[str], dict[tuple, tuple[float, float]]]:
@@ -609,6 +624,7 @@ def planned_y_limits(
     return list(plan.y_scope), dict(plan.y_limits)
 
 
+@takes_compiled
 def planned_temporal(spec: PlotSpec, table: LongTable):
     """The datetime y axis the preview draws (``temporal.TemporalAxis``), or
     None — read off the plan, as :func:`planned_y_limits` is, so the export's
@@ -616,6 +632,7 @@ def planned_temporal(spec: PlotSpec, table: LongTable):
     return _plan(spec, table).temporal
 
 
+@takes_compiled
 def planned_temporal_x(spec: PlotSpec, table: LongTable):
     """The datetime X axis the preview draws, or None — a datetime x
     measure, or a histogram of a datetime measure (binned along x). Read off
@@ -712,14 +729,12 @@ def _build_plan(spec: PlotSpec, table: LongTable) -> _Plan:
 
 def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
     """:func:`_build_plan`'s body, with ``timer`` supplying the phases."""
-    # Named variants become a ``Variant`` factor BEFORE anything else looks
-    # at the table, so validation, roles, faceting and rendering all see one
-    # ordinary factor rather than each needing a variant special case.
-    base = table
-    with timer.phase("variant_sets"):
-        table = apply_variant_sets(spec, table)
-    # Derived grouping factors, after the variants have claimed their
-    # columns. Both are derived tables built BEFORE validation and role
+    # The table arrives with every layer narrowed to its variant and stacked
+    # (`reduce.layers`, via `source.layer_table`). Under a plot level each
+    # layer then gets its panel (`reduce.panel_assignment`, the one owner).
+    with timer.phase("panels"):
+        table = with_panels(spec.layers, spec.figure_level, table)
+    # Derived grouping factors. Both are derived tables built BEFORE validation and role
     # completion, so nothing below this line knows either factor was
     # synthesized (docs/claude/synthetic-factors.md).
     with timer.phase("level_groups"):
@@ -763,7 +778,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
         except ValueError as exc:  # an unknown zone: the spec's fault, said as one
             raise RoleError(f"time_zone: {exc}") from exc
     with timer.phase("roles"):
-        spec = strip_answered_roles(spec, base, table)
+        spec = drop_unknown_roles(spec, table)
         validate(spec, table)
         roles = complete_roles(spec, table)
 
@@ -787,7 +802,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
     # of short arrays from a frame of quarter-million-sample ones.
     Log.info(
         "resolve: measure=%s shape=%s kind=%s post-filter %s roles=%s",
-        y_measure,
+        spec.value_text,
         shape,
         spec.kind,
         format_extent(frame_extent(frame, [y_measure])),
@@ -853,7 +868,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
         ],
         temporal=temporal_axis,
         temporal_x=temporal_x,
-        data_warnings=[warning] if (warning := all_nan_warning(frame, y_measure)) else [],
+        data_warnings=[warning] if (warning := all_nan_warning(frame, y_measure, spec.value_text)) else [],
         # The spec here is the one `apply_filters` read: a categorical rewrite
         # has already consumed a filter on the text measure.
         reduction=ReductionPlan(
@@ -876,6 +891,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
     return plan
 
 
+@takes_compiled
 def resolve_one(
     spec: PlotSpec,
     table: LongTable,
@@ -883,8 +899,14 @@ def resolve_one(
     *,
     max_points: int | None = None,
     narrate: bool = False,
+    at: dict[str, Any] | None = None,
 ) -> tuple[ResolvedPlot, list[str], int]:
     """Build ONE figure of a fan-out. Returns ``(figure, every label, index)``.
+
+    ``at`` opens the fan-out ON a location (``{"subject": "3"}``, the Data
+    view's "Plot…"): the figure it names wins over ``index``
+    (:func:`figure_position`). A location no figure matches falls back to
+    ``index``, with a warning naming both.
 
     The interactive panel shows one figure at a time and serializes only that
     one, but it was reducing all of them to get there: ``resolve`` builds every
@@ -914,13 +936,35 @@ def resolve_one(
         colors = mark_colors(plan.spec, plan.table)
         log_colors(colors, plan.table)
         position = max(0, min(int(index), len(plan.groups) - 1))
+        if at:
+            found = figure_position([key for key, _ in plan.groups], at)
+            if found is None:
+                Log.warn(
+                    "[figure_at] no figure matches %s; showing figure %d of %d "
+                    "(first keys: %s)",
+                    at,
+                    position + 1,
+                    len(plan.groups),
+                    "; ".join(_figure_label(k) for k, _ in plan.groups[:5]) or "none",
+                    layer=LAYER,
+                )
+            else:
+                Log.info(
+                    "[figure_at] %s is figure %d of %d (%s)",
+                    at,
+                    found + 1,
+                    len(plan.groups),
+                    _figure_label(plan.groups[found][0]) or "no fan-out",
+                    layer=LAYER,
+                )
+                position = found
         key, group = plan.groups[position]
         if narrate:
             Log.info(
                 "resolving %s of %r: figure %d of %d (%s) at full resolution "
                 "(no downsampling)",
                 spec.kind,
-                plan.spec.y_measure,
+                plan.spec.value_text,
                 position + 1,
                 len(plan.groups),
                 _figure_label(key) or "no fan-out",
@@ -982,7 +1026,7 @@ def resolve_one(
             "resolved %s of %r: figure %d of %d over %s, %d panel(s), %d row(s) "
             "(%d figure(s) not built)",
             spec.kind,
-            plan.spec.y_measure,
+            plan.spec.value_text,
             position + 1,
             len(plan.groups),
             plan.iterate or "no fan-out",
@@ -994,6 +1038,7 @@ def resolve_one(
         return figure, plan.labels, position
 
 
+@takes_compiled
 def difference_bar_figures(spec: PlotSpec, table: LongTable) -> list[int]:
     """The fan-out positions (for :func:`resolve_one`) of the figures some
     difference bar names — what the export places and bakes in, without
@@ -1125,10 +1170,10 @@ def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
 
     Public because the GUI's pickers report "3 of 12 selected" and that readout
     has to be measured with exactly the rule the figure uses — the same reason
-    ``variants.row_mask`` is shared. A count the figure disagrees with is worse
+    ``variants.selection_mask`` is shared. A count the figure disagrees with is worse
     than no count.
 
-    Level membership is compared **as text**, matching ``variant_set_mask``: a
+    Level membership is compared **as text**, matching ``selection_mask``: a
     selection crosses JSON as strings while the column may hold ``01`` (string)
     or ``1`` (int) depending on the source, and a silently empty figure is the
     worst possible answer to a picker the user just clicked.
@@ -1335,6 +1380,24 @@ def _describe_steps(steps: CollapseSteps) -> str:
     if steps.final:
         text += ", averaged into each spaghetti line (not repeated across x)"
     return text
+
+
+def figure_position(keys: list[dict[str, Any]], at: dict[str, Any]) -> int | None:
+    """The first figure of a fan-out that is AT this location, or None.
+
+    A figure is at ``at`` when every step of ``at`` that its key names agrees
+    with it, compared by :func:`value_spellings` (the Data view sends ``"1"``,
+    a key that round-tripped through DuckDB reads ``1.0``). Steps the key does
+    not name are ignored: a location one level deeper than the fan-out still
+    finds its figure. A key that shares no step with ``at`` (one figure of the
+    whole dataset) is not a match, so the caller keeps its own index.
+    """
+    wanted = {name: set(value_spellings(value)) for name, value in at.items()}
+    for position, key in enumerate(keys):
+        shared = [name for name in key if name in wanted]
+        if shared and all(str(key[name]) in wanted[name] for name in shared):
+            return position
+    return None
 
 
 def _figure_label(figure_key: dict[str, Any]) -> str:
@@ -1719,13 +1782,13 @@ def _build_figure(
                 # drawn one mark each: told apart by SHADE (or not at all, mono),
                 # never by dash (plan-plot-studio-layers-and-levels, Stage 4).
                 ids = _dash_ids(panels)
-                if VARIANT_FACTOR in dash_layers:
+                if LAYER_FACTOR in dash_layers:
                     # Rows sharing a panel, coloured by a schema key: shade
                     # tells trials apart, nothing tells the rows apart.
                     Log.warn(
                         "[shade] rows share a panel but are coloured by %r, so they "
                         "are drawn alike; colour by %s to tell them apart",
-                        color, VARIANT_FACTOR, layer=LAYER,
+                        color, LAYER_FACTOR, layer=LAYER,
                     )
                 shade_styles = (
                     _shade_styles(ids, list(reversed(dash_layers)), table)
@@ -1938,7 +2001,7 @@ def _build_figure(
             labelable=labelable(
                 figure_text,
                 table,
-                measure=spec.y_measure,
+                measures=_aliasable_measures(spec),
                 factors=[
                     *((name, "x axis") for name in x_layers),
                     (color, "colour"),
@@ -2631,16 +2694,27 @@ def _panel_frame(
     if color:
         out[COLOR] = group[color].values
 
+    # --- layers drawing different marks ------------------------------------
+    # One table, one reduction (`compiled`), but each layer draws its own
+    # mark: the rows say which layer they are, and a line never joins rows
+    # of two layers (the layer is part of every series id).
+    kinds = set(spec.layer_kinds.values()) or {spec.kind}
+    mixed = spec.layers_draw_differently and LAYER_FACTOR in group.columns
+    if mixed:
+        out[LAYER_ID] = group[LAYER_FACTOR].values
+    lined = bool(kinds & {PlotKind.LINE, PlotKind.SPAGHETTI, PlotKind.BAND, PlotKind.CONNECTED})
+    layer_series = [LAYER_FACTOR] if mixed and LAYER_FACTOR not in series_layers else []
+
     # --- one polyline / band / point set per leaf group -------------------
     # The series identity is the grouping's series layers and nothing else:
     # a factor that separates figures or panels is constant here, and one
     # that is collapsed is gone. (Spaghetti's offsets are computed per figure,
     # so a subject must carry the same id in every facet — which this gives
     # for free, where the old "every non-x factor" key did not.)
-    if spec.kind in (PlotKind.LINE, PlotKind.SPAGHETTI, PlotKind.BAND):
+    if lined:
         # Units inside the grouping layers (`GroupingLayers.identity`): one
         # polyline per subject, within its group's colour and dash.
-        out[SERIES] = _series_key(group, [*unit_layers, *series_layers])
+        out[SERIES] = _series_key(group, [*unit_layers, *series_layers, *layer_series])
     # A spaghetti polyline spans the innermost tick only: the brackets are
     # the run it stays inside (`resolved.RUN`; `render.base.series_runs`).
     if spec.kind is PlotKind.SPAGHETTI and len(x_layers) > 1:
@@ -2678,11 +2752,12 @@ def _panel_frame(
             out,
             spec,
             color,
-            carry=[n for n in x_layers if n in out.columns],
+            carry=[n for n in [*x_layers, LAYER_ID] if n in out.columns],
             series=SERIES in out.columns,
         )
 
-    if spec.kind is PlotKind.LINE or spec.kind is PlotKind.BAND:
+    if kinds & {PlotKind.LINE, PlotKind.BAND, PlotKind.CONNECTED}:
+        # A connected scatter joins its points in x order, as a line does.
         out = out.sort_values(X, kind="stable")
 
     return out.reset_index(drop=True)
@@ -3428,6 +3503,7 @@ def _encoding_for(
     )
 
 
+@takes_compiled
 def x_axis_title(
     spec: PlotSpec,
     table: LongTable,
@@ -3461,6 +3537,17 @@ def x_axis_title(
     if x_layers:
         return text.name(x_layers[0], table.factor(x_layers[0]).display)
     return index_column or ""
+
+
+def _aliasable_measures(spec) -> list[str]:
+    """What the Labels section names as measures: each plotted variable (an
+    alias is written under the variable, never the stack's ``y`` / ``x``;
+    ``text.aliases._name_stacked_columns`` composes the axis title)."""
+    from ..model.compiled import stacked_variables
+
+    return [*stacked_variables(spec, "y"), *(
+        v for v in stacked_variables(spec, "x") if v not in stacked_variables(spec, "y")
+    )] or [spec.y_measure]
 
 
 def _labels_for(

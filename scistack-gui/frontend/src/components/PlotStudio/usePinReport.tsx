@@ -9,6 +9,7 @@ import { type TemporalMeta } from './timeZone'
 import { type BinsMeta, type PanelFitsMeta } from './continuousKinds'
 import { type RugMeta } from './showSample'
 import { PLOT_THEMES } from './plotTheme'
+import { leadKind } from './layers'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
 import type { CombinesState } from './useCombines'
@@ -17,7 +18,6 @@ import type { CombinesState } from './useCombines'
  *  plotstudio_split); called in order by usePlotStudio. */
 export function usePinReport(s: StudioCoreState & StepByStepState & CombinesState) {
   const {
-    describe,
     spec,
     capabilities,
     theme,
@@ -25,62 +25,20 @@ export function usePinReport(s: StudioCoreState & StepByStepState & CombinesStat
     picking,
     hoverTick,
     pickedFigure,
-    variantRows,
   } = s
 
-  // --- what the canvas has to report about the pin ------------------------
-  // Both of these come off `capabilities.variants.sets`, measured by the same
-  // mask the renderer applied, so the figure and the message about it cannot
-  // disagree.
-  // The index is carried, not looked up later: `variant_summary` reports one
-  // entry per `spec.variant_sets` IN ORDER, so position is the only reliable
-  // identity a row has — two rows can share a name, and a name can change while
-  // a debounced capability report is still in flight.
-  const definedSets = useMemo(
-    () =>
-      (capabilities?.variants?.sets ?? [])
-        .map((set, index) => ({ set, index }))
-        .filter(({ set }) => set.defined),
-    [capabilities]
-  )
+  // --- what the canvas has to report about the layers -----------------------
+  // Off `capabilities.layers` (`layer_summary`), measured from the stack the
+  // renderer drew, so the figure and the message about it cannot disagree.
+  // The figure is empty AND the layers are why: every drawn layer has no rows.
+  // With one layer drawn and another empty, the row's own note is the right
+  // weight; replacing a real figure with an explanation would be worse.
+  const emptyLayers = useMemo(() => {
+    const drawnLayers = (capabilities?.layers ?? []).filter(l => !l.axis_line)
+    return drawnLayers.length > 0 && drawnLayers.every(l => l.rows === 0) ? drawnLayers : []
+  }, [capabilities])
 
-  // Rows whose data was built by more than one version of some function. This
-  // is now reported for the ordinary per-location "latest" state too (the
-  // 2026-09-11 reversal), which is only tolerable because the message names
-  // WHICH locations hold WHICH version — see SpanInfo.
-  const spanningSets = useMemo(
-    () => definedSets.filter(({ set }) => Object.keys(set.spans ?? {}).length > 0),
-    [definedSets]
-  )
-
-  // The figure is empty AND the variants are why. Not "some row is empty": with
-  // two rows and one of them matching, the figure is drawn and the per-row "no
-  // data" tag is the right weight. Replacing a real figure with an explanation
-  // would be worse than the tag.
-  const emptyPin = useMemo(
-    () =>
-      definedSets.length > 0 &&
-      definedSets.every(({ set }) => set.row_count === 0)
-        ? definedSets
-        : [],
-    [definedSets]
-  )
-
-  const stackable = describe?.stackable_with ?? []
-  // The section is reachable whenever there is anything for it to say: this
-  // source has pipeline variants, the spec already holds rows, OR another
-  // variable could be plotted alongside this one.
-  //
-  // That last clause was missing, and it made the whole multi-variable feature
-  // unreachable: a project that never edited a function and swept no parameters
-  // has no variant factors and no default row, so the section stayed hidden and
-  // there was no way to add the second series.
-  const hasVariants = Boolean(
-    (capabilities?.variants?.factors ?? []).length > 0 ||
-      variantRows.length > 0 ||
-      stackable.length > 0
-  )
-  const summarizing = spec?.kind === 'bar' || spec?.kind === 'hbar' || spec?.kind === 'band'
+  const summarizing = ['bar', 'hbar', 'band'].includes(leadKind(spec) ?? '')
   const faceted = Object.values(spec?.roles ?? {}).includes('facet')
 
   // The grid the backend actually built. Read back rather than recomputed: the
@@ -173,11 +131,7 @@ export function usePinReport(s: StudioCoreState & StepByStepState & CombinesStat
       : plotlyYRange?.range
 
   return {
-    definedSets,
-    spanningSets,
-    emptyPin,
-    stackable,
-    hasVariants,
+    emptyLayers,
     summarizing,
     faceted,
     gridMeta,

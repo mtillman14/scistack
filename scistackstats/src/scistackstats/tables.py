@@ -34,11 +34,12 @@ from typing import Any
 import pandas as pd
 from scistacklog import Log
 
-from scistackplot import LongTable, PlotKind, PlotSpec, Role, plot_data
+from scistackplot import LongTable, PlotKind, PlotSpec, Role, compile_spec, plot_data
+from scistackplot.model.compiled import LAYER_FACTOR, CompiledSpec, slot_for
 from scistackplot.reduce.groups import apply_level_groups
 from scistackplot.model.roles import collapse_steps, complete_roles, fanout_keys
 from scistackplot.model.spec import Filter
-from scistackplot.reduce.variants import apply_variant_sets
+from scistackplot.reduce.variants import narrowed_table
 
 from .spec import DV, StatsSpec
 
@@ -127,34 +128,46 @@ def _field_factor(table: LongTable) -> str | None:
 
 
 def analysis_spec(design: PlotSpec, dv: DV, table: LongTable, *, sweep: bool = False,
-                  curves: bool = False) -> tuple[PlotSpec, list[str]]:
-    """The design carrier, pointed at ``dv`` and read at the analysis kind.
+                  curves: bool = False) -> tuple[CompiledSpec, list[str]]:
+    """The design carrier, pointed at ``dv`` and read at the analysis kind:
+    the design compiled (``scistackplot.compile_spec``) with ``dv.variable``
+    as its one measure, over the DV's OWN table (not the layers' stack; the
+    same one-variable path as a plot type's input, ``export.custom``).
 
-    ``sweep`` (S3): every variant of every variant axis is kept, and each axis
-    without a role of its own separates the analyses (ITERATE), so each
-    variant is its own stratum. An axis the design already groups by keeps
-    its role (comparing variants is a design choice).
+    ``sweep`` (S3): every variant of every variant axis is kept (the table is
+    not narrowed, :func:`dv_table`), and each axis without a role of its own
+    separates the analyses (ITERATE), so each variant is its own stratum. An
+    axis the design already groups by keeps its role (comparing variants is
+    a design choice).
 
     A DV with ``columns`` keeps only those fields of a multi-column Variable,
     and its field factor separates them (ITERATE): each column is its own DV
     (S16).
     """
-    if design.comparison is not None and design.comparison.active:
+    compiled = compile_spec(design)
+    if compiled.comparison is not None and compiled.comparison.active:
         raise AnalysisFrameError(
             f"{dv.key}: the design compares to a reference level; statistics on compared values "
             f"are not designed yet (S9)"
         )
     notes: list[str] = []
+
     spec = replace(
-        design,
+        compiled,
         measures=[dv.variable],
+        x_measure=None,
         kind=CURVE_KIND if curves else ANALYSIS_KIND,
         custom=None,
-        color=None,
+        color=None if compiled.color == LAYER_FACTOR else compiled.color,
         show_sample=[],
         sample_color=None,
         difference_bars=[],
         panel_overrides=[],
+        references=[],
+        # The DV's own table has no Layer column: the stack's factor is not
+        # the analysis's.
+        roles={k: r for k, r in compiled.roles.items() if k != LAYER_FACTOR},
+        groups=[g for g in compiled.groups if g != LAYER_FACTOR],
     )
     if sweep:
         axes = [f.name for f in table.variant_factors]
@@ -162,7 +175,7 @@ def analysis_spec(design: PlotSpec, dv: DV, table: LongTable, *, sweep: bool = F
         for name in axes:
             if roles.get(name) not in (Role.GROUP, Role.FACET):
                 roles[name] = Role.ITERATE
-        spec = replace(spec, roles=roles, variant_sets=[])
+        spec = replace(spec, roles=roles)
         notes.append(f"variant sweep over {axes}: each variant analysed separately" if axes
                      else "variant sweep: this variable has no variant axes")
     if dv.columns is not None:
@@ -208,8 +221,11 @@ def analysis_frame(stats_spec: StatsSpec, dv: DV, table: LongTable, *, curves: b
 
     if curves and dv.variable in table.measure_names and table.shape_of(dv.variable) is not Shape.SERIES_1D:
         raise AnalysisFrameError(f"{dv.key}: SPM needs a 1-D measure; {dv.variable} is {table.shape_of(dv.variable)}")
-    spec, notes = analysis_spec(stats_spec.design, dv, table, sweep=stats_spec.variant_mode == "sweep", curves=curves)
-    derived = apply_level_groups(spec, apply_variant_sets(spec, table))
+    sweep = stats_spec.variant_mode == "sweep"
+    spec, notes = analysis_spec(stats_spec.design, dv, table, sweep=sweep, curves=curves)
+    table, narrowing = dv_table(stats_spec, dv, table)
+    notes += narrowing
+    derived = apply_level_groups(spec, table)
     try:
         rows = sample_curves(spec, table) if curves else plot_data(spec, table, fields_as_columns=False)
     except ValueError as exc:
@@ -354,13 +370,28 @@ def join_covariates(rows: pd.DataFrame, names: list[str],
     return rows, problems
 
 
+def dv_table(stats_spec: StatsSpec, dv: DV, table: LongTable) -> tuple[LongTable, list[str]]:
+    """``(rows, notes)``: the DV's own table at the variant the figure draws it
+    with (``scistackplot.model.compiled.slot_for``: the design's slot for
+    that variable, else the default, latest), narrowed by
+    ``reduce.variants.narrowed_table`` (the one owner of narrowing). A sweep
+    keeps every variant (:func:`analysis_spec`)."""
+    if stats_spec.variant_mode == "sweep" or not table.variant_factors:
+        return table, []
+    slot = slot_for(stats_spec.design, dv.variable)
+    narrowed = narrowed_table(table, slot)
+    notes = [f"{dv.variable}: {note}" for note in narrowed.layer_notes.get(dv.variable, [])]
+    Log.info("[stats rows] %s at variant %s: %d of %d row(s)", dv.key, slot.variant or "default (latest)",
+             len(narrowed.frame), len(table.frame), layer=LAYER)
+    return narrowed, notes
+
+
 def table_request(stats_spec: StatsSpec, dv: DV) -> dict[str, Any]:
-    """The ``DataSource.get_table`` arguments that load one DV's table."""
-    spec = replace(stats_spec.design, measures=[dv.variable])
+    """The ``DataSource.get_table`` arguments that load one DV's table: the
+    variable with every variant (narrowed per mode by :func:`dv_table`)."""
     return {
-        "measures": spec.variant_variables(),
-        "x_measure": spec.x_measure,
-        "factor_variables": list(spec.factor_variables),
+        "measures": [dv.variable],
+        "factor_variables": list(stats_spec.design.factor_variables),
     }
 
 
@@ -371,7 +402,5 @@ def load_tables(source: Any, stats_spec: StatsSpec) -> dict[str, LongTable]:
         if dv.variable in out:
             continue
         request = table_request(stats_spec, dv)
-        out[dv.variable] = source.get_table(
-            request["measures"], x_measure=request["x_measure"], factor_variables=request["factor_variables"]
-        )
+        out[dv.variable] = source.get_table(request["measures"], factor_variables=request["factor_variables"])
     return out

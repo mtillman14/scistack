@@ -34,7 +34,7 @@ from typing import Any
 
 from scistacklog import Log
 
-from .spec import Aggregation, PlotSpec, Role
+from .spec import Aggregation, Layer, PlotSpec, Role, layer_path
 
 LAYER = "scistackplot"
 
@@ -57,48 +57,28 @@ _D, _P = SyncClass.DESIGN, SyncClass.DISPLAY
 #: (weight by N), while ``aggregate.statistic`` / ``.error`` only draw them.
 _SPLIT_BLOCKS: dict[str, type] = {"aggregate": Aggregation}
 
-#: Every ``PlotSpec`` field, classified. Paths into split blocks are dotted.
+#: The plot's own path for its layers: classified per LAYER field
+#: (:data:`LAYER_FIELDS`), never as a whole.
+LAYERS = "layers"
+
+#: Every ``PlotSpec`` field but ``layers``, classified.
 DESIGN_FIELDS: dict[str, SyncClass] = {
-    "measures": _D,
+    # The plot's name is what it is called, not what it holds.
+    "name": _P,
+    # Which variables and variants are drawn: per layer (LAYER_FIELDS).
+    LAYERS: _D,
     # The plot level and Individual/Summary write roles (roles.figure_level_roles),
     # so they change which rows a figure averages: design.
     "figure_level": _D,
     "summary": _D,
     "shade": _P,
-    # Axis lines from another variable: drawn over the rows, never changing them.
-    "references": _P,
-    "variant_sets": _D,
-    "x_measure": _D,
     "roles": _D,
     "groups": _D,
-    # Which grouping layer is painted. The layer itself is in `groups`.
+    # Which key paints the marks. The key itself is in `groups`.
     "color": _P,
-    # Kind decides the drawing. The stats layer reads its rows at a fixed
-    # analysis kind, so a bar-vs-box choice never moves a number.
-    "kind": _P,
-    "custom": _P,
     # Whether the project's figure hooks finish this figure: display only.
     "hooks": _P,
-    "aggregate.statistic": _P,
-    "aggregate.error": _P,
-    "aggregate.pooled": _D,
-    # A 1-D measure's cell statistic makes the scalar each row holds.
-    "cell_statistic": _D,
-    "index_column": _D,
-    "show_sample": _P,
-    "join_sample": _P,
-    "sample_color": _P,
-    "sample_in_legend": _P,
     "show_missing_levels": _P,
-    # How a histogram bins, a KDE smooths and a regression fits: drawing,
-    # like the kind.
-    "histogram": _P,
-    "kde": _P,
-    "regression": _P,
-    # Count vs proportion changes the numbers each mark is; the chosen level
-    # is which numbers. Stacking only moves the bars.
-    "categorical": _D,
-    "bar": _P,
     "facet": _P,
     "y_axis": _P,
     "style": _P,
@@ -110,8 +90,6 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     # resolve and never stored (`derived`).
     "stat_marks": _P,
     "derived": _P,
-    # Compare-to-reference changes the values themselves.
-    "comparison": _D,
     # A datetime's wall clock depends on the zone it is read in, so a
     # converted time is a different value (scistackplot.reduce.temporal).
     "time_zone": _D,
@@ -119,46 +97,92 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "location_filter": _D,
     "factor_variables": _D,
     "level_groups": _D,
-    "where_check": _D,
+}
+
+#: Every ``Layer`` field, classified. A layer's identity (its name) and what
+#: it draws FROM (slots, the cell statistic, compare) are design; how it
+#: draws (kind, colour, weights, options) is display.
+LAYER_FIELDS: dict[str, SyncClass] = {
+    "name": _D,
+    "slots": _D,
+    # The stats layer reads rows at a fixed analysis kind, so a bar-vs-box
+    # choice never moves a number.
+    "kind": _P,
+    "custom": _P,
+    "panel": _P,
+    "axis": _P,
+    "colour": _P,
+    "line_weight": _P,
+    "sample_weight": _P,
+    "marker_size": _P,
+    "alpha": _P,
+    # A 1-D slot's cell statistic makes the scalar each row holds.
+    "cell_statistic": _D,
+    "index_column": _D,
+    "aggregate.statistic": _P,
+    "aggregate.error": _P,
+    "aggregate.pooled": _D,
+    "show_sample": _P,
+    "join_sample": _P,
+    "sample_color": _P,
+    "sample_in_legend": _P,
+    # Compare-to-reference changes the values themselves.
+    "comparison": _D,
+    # How a histogram bins, a KDE smooths and a regression fits: drawing,
+    # like the kind. Count vs proportion changes the numbers each mark is.
+    "histogram": _P,
+    "kde": _P,
+    "regression": _P,
+    "categorical": _D,
+    "bar": _P,
 }
 
 #: What the banner calls each design field.
 LABELS: dict[str, str] = {
-    "measures": "Variable",
-    "variant_sets": "Variants",
-    "x_measure": "X variable",
+    LAYERS: "Layers (variables, variants, cell statistic, compare)",
     "roles": "Roles",
     "figure_level": "One figure per",
     "summary": "Summary",
-    "shade": "Shade",
-    "references": "Axis lines",
     "groups": "Grouping order",
-    "aggregate.pooled": "Weight by N",
-    "cell_statistic": "Cell statistic",
-    "index_column": "Index column",
-    "categorical": "Count / proportion",
-    "comparison": "Compare to reference",
     "time_zone": "Time zone",
     "filters": "Filters",
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
     "level_groups": "Combines",
-    "where_check": "where= check",
+}
+
+#: What the banner calls each layer design field (``layers[<name>].<field>``).
+LAYER_LABELS: dict[str, str] = {
+    "name": "Layer",
+    "slots": "Variables and variants",
+    "cell_statistic": "Cell statistic",
+    "index_column": "Index column",
+    "aggregate.pooled": "Pooled",
+    "comparison": "Compare to reference",
+    "categorical": "Count or proportion",
 }
 
 
-def unclassified_fields() -> tuple[list[str], list[str]]:
-    """``(missing, stale)``: PlotSpec fields with no class, and entries naming
-    no field. Drives ``test_every_plot_field_is_classified``."""
+def _expected_paths(cls: type, skip: tuple[str, ...] = ()) -> set[str]:
     expected: set[str] = set()
-    for f in fields(PlotSpec):
-        if not f.init:
+    for f in fields(cls):
+        if not f.init or f.name in skip:
             continue
         if f.name in _SPLIT_BLOCKS:
             expected.update(f"{f.name}.{sub.name}" for sub in fields(_SPLIT_BLOCKS[f.name]))
         else:
             expected.add(f.name)
-    known = set(DESIGN_FIELDS)
+    return expected
+
+
+def unclassified_fields() -> tuple[list[str], list[str]]:
+    """``(missing, stale)``: PlotSpec and Layer fields with no class, and
+    entries naming no field (Layer paths are written ``layers[].<field>``).
+    Drives ``test_every_plot_field_is_classified``."""
+    expected = _expected_paths(PlotSpec) | {
+        f"{LAYERS}[].{path}" for path in _expected_paths(Layer)
+    }
+    known = set(DESIGN_FIELDS) | {f"{LAYERS}[].{path}" for path in LAYER_FIELDS}
     return sorted(expected - known), sorted(known - expected)
 
 
@@ -166,10 +190,25 @@ def design_paths() -> list[str]:
     return [path for path, cls in DESIGN_FIELDS.items() if cls is SyncClass.DESIGN]
 
 
-def _value_at(spec: PlotSpec, path: str) -> Any:
+def layer_design_paths() -> list[str]:
+    return [path for path, cls in LAYER_FIELDS.items() if cls is SyncClass.DESIGN]
+
+
+def _get(obj: Any, path: str) -> Any:
     head, _, tail = path.partition(".")
-    value = getattr(spec, head)
+    value = getattr(obj, head)
     return getattr(value, tail) if tail else value
+
+
+def _value_at(spec: PlotSpec, path: str) -> Any:
+    if path == LAYERS:
+        # Each layer's design, in layer order: which layers exist, what they
+        # draw from, and how its rows are formed.
+        return [
+            {lp: _jsonable(_get(layer, lp)) for lp in layer_design_paths()}
+            for layer in spec.layers
+        ]
+    return _get(spec, path)
 
 
 def _jsonable(value: Any) -> Any:
@@ -245,14 +284,39 @@ def design_diff(a: PlotSpec, b: PlotSpec) -> list[DesignDifference]:
             if path == "roles"
             else json.dumps(va, sort_keys=True, default=str) == json.dumps(vb, sort_keys=True, default=str)
         )
-        if not same:
-            out.append(DesignDifference(path, LABELS.get(path, path), _summary(path, va), _summary(path, vb)))
+        if same:
+            continue
+        if path == LAYERS:
+            out.extend(_layer_differences(va, vb))
+            continue
+        out.append(DesignDifference(path, LABELS.get(path, path), _summary(path, va), _summary(path, vb)))
     Log.debug(
         "design diff: %d field(s) differ%s",
         len(out),
         f" ({', '.join(d.path for d in out)})" if out else "",
         layer=LAYER,
     )
+    return out
+
+
+def _layer_differences(va: list[dict], vb: list[dict]) -> list[DesignDifference]:
+    """The layers' design differences: field by field when both plots have
+    the same layers (by name, in order), else the layer list as a whole."""
+    names_a, names_b = [d.get("name") for d in va], [d.get("name") for d in vb]
+    if names_a != names_b:
+        return [DesignDifference(LAYERS, LABELS[LAYERS], _summary(LAYERS, names_a), _summary(LAYERS, names_b))]
+    out = []
+    for da, db in zip(va, vb):
+        for lp in layer_design_paths():
+            x, y = da.get(lp), db.get(lp)
+            if json.dumps(x, sort_keys=True, default=str) != json.dumps(y, sort_keys=True, default=str):
+                label = LAYER_LABELS.get(lp, lp)
+                out.append(DesignDifference(
+                    layer_path(da["name"], lp),
+                    label if len(va) == 1 else f"{da['name']}: {label}",
+                    _summary(lp, x),
+                    _summary(lp, y),
+                ))
     return out
 
 
@@ -267,6 +331,30 @@ class SyncNote:
         return {"path": self.path, "message": self.message}
 
 
+def _copy_layers(source: list[Layer], target: list[Layer]) -> list[Layer]:
+    """The source's layers, in its order, each keeping the TARGET's display
+    settings when the target has a layer of the same name (a layer's name is
+    its identity). A layer only the target has is gone: which layers exist is
+    design."""
+    by_name = {layer.name: layer for layer in target}
+    out = []
+    for layer in source:
+        own = by_name.get(layer.name)
+        if own is None:
+            out.append(layer)
+            continue
+        merged = own
+        for path in layer_design_paths():
+            head, _, tail = path.partition(".")
+            if tail:
+                block = replace(getattr(merged, head), **{tail: getattr(getattr(layer, head), tail)})
+                merged = replace(merged, **{head: block})
+            else:
+                merged = replace(merged, **{head: getattr(layer, head)})
+        out.append(merged)
+    return out
+
+
 def copy_design(source: PlotSpec, target: PlotSpec) -> tuple[PlotSpec, list[SyncNote]]:
     """``target`` with every design field taken from ``source`` (one way,
     wholesale — no merging). Display settings stay ``target``'s.
@@ -277,6 +365,9 @@ def copy_design(source: PlotSpec, target: PlotSpec) -> tuple[PlotSpec, list[Sync
     """
     changes: dict[str, Any] = {}
     for path in design_paths():
+        if path == LAYERS:
+            changes[LAYERS] = _copy_layers(source.layers, target.layers)
+            continue
         head, _, tail = path.partition(".")
         if tail:
             block = changes.get(head, getattr(target, head))
@@ -290,14 +381,20 @@ def copy_design(source: PlotSpec, target: PlotSpec) -> tuple[PlotSpec, list[Sync
     if result.color and result.color not in grouped:
         notes.append(SyncNote("color", f"colour by {result.color!r} cleared: it is no longer a grouping layer"))
         result = replace(result, color=None)
-    kept = [name for name in result.show_sample if name in collapsed]
-    if kept != list(result.show_sample):
-        dropped = [n for n in result.show_sample if n not in collapsed]
-        notes.append(SyncNote("show_sample", f"show sample for {dropped!r} cleared: no longer collapsed"))
-        result = replace(result, show_sample=kept)
-    if result.sample_color and result.sample_color not in result.roles:
-        notes.append(SyncNote("sample_color", f"sample colour {result.sample_color!r} cleared"))
-        result = replace(result, sample_color=None)
+    layers = []
+    for layer in result.layers:
+        kept = [name for name in layer.show_sample if name in collapsed]
+        if kept != list(layer.show_sample):
+            dropped = [n for n in layer.show_sample if n not in collapsed]
+            notes.append(SyncNote(
+                "show_sample", f"{layer.name}: show sample for {dropped!r} cleared: no longer collapsed"
+            ))
+            layer = replace(layer, show_sample=kept)
+        if layer.sample_color and layer.sample_color not in result.roles:
+            notes.append(SyncNote("sample_color", f"{layer.name}: sample colour {layer.sample_color!r} cleared"))
+            layer = replace(layer, sample_color=None)
+        layers.append(layer)
+    result = replace(result, layers=layers)
     Log.info(
         "design sync: %d design field(s) copied, %d display note(s)%s",
         len(design_paths()),

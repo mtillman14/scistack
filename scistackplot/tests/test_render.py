@@ -20,23 +20,12 @@ matplotlib = pytest.importorskip("matplotlib")
 
 @pytest.fixture
 def box_spec():
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
 
 
 @pytest.fixture
 def band_spec():
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        color="session",
-        kind=PlotKind.BAND,
-    )
+    return PlotSpec.of("Signal", PlotKind.BAND, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, color="session")
 
 
 # --- matplotlib ------------------------------------------------------------
@@ -53,7 +42,7 @@ def test_matplotlib_returns_a_figure(scalar_table, box_spec):
 @pytest.mark.parametrize(
     "kind",
     [
-        PlotKind.SCATTER,
+        PlotKind.POINT,
         PlotKind.STRIP,
         PlotKind.SPAGHETTI,
         PlotKind.BOX,
@@ -62,14 +51,7 @@ def test_matplotlib_returns_a_figure(scalar_table, box_spec):
     ],
 )
 def test_every_scalar_kind_renders(scalar_table, kind):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        # subject first: the spaghetti lines, and bars inside session ticks.
-        groups=["subject", "session"],
-        color="session",
-        kind=kind,
-    )
+    spec = PlotSpec.of("StepLength", kind, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], color="session")
     figure = render_matplotlib(resolve(spec, scalar_table)[0])
     assert figure.axes
     matplotlib.pyplot.close(figure)
@@ -77,28 +59,18 @@ def test_every_scalar_kind_renders(scalar_table, kind):
 
 @pytest.mark.parametrize("kind", [PlotKind.LINE, PlotKind.BAND])
 def test_every_series_kind_renders(series_table, kind):
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        color="session",
-        kind=kind,
-    )
+    spec = PlotSpec.of("Signal", kind, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"], color="session")
     figure = render_matplotlib(resolve(spec, series_table)[0])
     assert figure.axes
     matplotlib.pyplot.close(figure)
 
 
 def test_facets_become_subplots(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={
             "subject": Role.GROUP,
             "session": Role.FACET,
             "trial": Role.COLLAPSE,
-        },
-        kind=PlotKind.BOX,
-    )
+        })
     figure = render_matplotlib(resolve(spec, scalar_table)[0])
     visible = [ax for ax in figure.axes if ax.get_visible()]
     assert len(visible) == 2
@@ -106,9 +78,7 @@ def test_facets_become_subplots(scalar_table):
 
 
 def test_categorical_axis_ticks_are_in_declared_order(wide_subject_table):
-    spec = PlotSpec(
-        measures=["Mass"], roles={"subject": Role.GROUP}, kind=PlotKind.SCATTER
-    )
+    spec = PlotSpec.of("Mass", PlotKind.POINT, roles={"subject": Role.GROUP})
     figure = render_matplotlib(resolve(spec, wide_subject_table)[0])
     labels = [t.get_text() for t in figure.axes[0].get_xticklabels()]
 
@@ -126,7 +96,7 @@ def test_heatmap_renders_a_2d_measure():
         {"subject": ["01", "02"], "Map": [np.zeros((4, 5)), np.ones((4, 5))]}
     )
     table = LongTable.from_frame(frame, factors=["subject"], measures=["Map"])
-    spec = PlotSpec(measures=["Map"], roles={"subject": Role.COLLAPSE}, kind=PlotKind.HEATMAP)
+    spec = PlotSpec.of("Map", PlotKind.HEATMAP, roles={"subject": Role.COLLAPSE})
 
     figure = render_matplotlib(resolve(spec, table)[0])
     assert figure.axes
@@ -160,11 +130,7 @@ def test_plotly_band_emits_fill_and_line(series_table, band_spec):
 
 
 def test_plotly_facets_get_their_own_axes(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.FACET, "trial": Role.COLLAPSE})
     payload = render_plotly(resolve(spec, scalar_table)[0])
     assert "xaxis" in payload["layout"]
     assert "xaxis2" in payload["layout"]
@@ -172,13 +138,7 @@ def test_plotly_facets_get_their_own_axes(scalar_table):
 
 def test_plotly_legend_entry_appears_once_per_level(series_table):
     """A 24-trial line plot must not produce a 24-entry legend."""
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        groups=["trial", "subject", "session"],
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, groups=["trial", "subject", "session"], color="session")
     payload = render_plotly(resolve(spec, series_table)[0])
     shown = [t for t in payload["data"] if t.get("showlegend")]
     assert len(shown) == 2
@@ -206,13 +166,7 @@ def test_a_colour_level_keeps_its_colour_in_every_panel(scalar_frame):
         level_order={"session": ["pre", "post"]},
         schema_levels=["subject", "session", "trial"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"trial": Role.GROUP, "session": Role.GROUP, "subject": Role.FACET},
-        groups=["session", "trial"],
-        color="session",
-        kind=PlotKind.STRIP,  # one row per (trial, session): nothing to box
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.STRIP, roles={"trial": Role.GROUP, "session": Role.GROUP, "subject": Role.FACET}, groups=["session", "trial"], color="session")
 
     payload = render_plotly(resolve(spec, table)[0])
     colours: dict[str, set] = {}
@@ -238,17 +192,12 @@ def test_both_backends_draw_the_same_x_group_spans(scalar_frame):
         measures=["StepLength"],
         level_order={"group": ["stim", "sham"], "session": ["pre", "post"]},
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={
             "group": Role.GROUP,
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-        groups=["session", "group"],
-        kind=PlotKind.BOX,
-    )
+        }, groups=["session", "group"])
     figure = resolve(spec, table)[0]
 
     payload = render_plotly(figure)
@@ -278,14 +227,7 @@ def one_colour_level_spec():
     """
     from scistackplot import Filter
 
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BOX,
-        filters=[Filter(column="session", include=["pre"])],
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session", filters=[Filter(column="session", include=["pre"])])
 
 
 def test_no_legend_for_a_single_colour_level(scalar_table, one_colour_level_spec):
@@ -311,17 +253,11 @@ def test_legend_is_drawn_for_two_colour_levels(scalar_table, box_spec):
 
 def test_matplotlib_legend_sits_right_of_every_panel(scalar_table):
     """The export must place the legend where the interactive view does."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={
             "subject": Role.GROUP,
             "session": Role.GROUP,
             "trial": Role.FACET,
-        },
-        groups=["session", "subject"],
-        color="session",
-        kind=PlotKind.BAR,
-    )
+        }, groups=["session", "subject"], color="session")
     figure = render_matplotlib(resolve(spec, scalar_table)[0])
     figure.canvas.draw()
     renderer = figure.canvas.get_renderer()
@@ -351,13 +287,7 @@ def test_matplotlib_legend_covers_levels_missing_from_the_first_panel(scalar_tab
     table = LongTable.from_frame(
         frame, factors=["subject", "session", "trial"], measures=["StepLength"]
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"trial": Role.GROUP, "session": Role.GROUP, "subject": Role.FACET},
-        groups=["session", "trial"],
-        color="session",
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"trial": Role.GROUP, "session": Role.GROUP, "subject": Role.FACET}, groups=["session", "trial"], color="session")
     figure = render_matplotlib(resolve(spec, table)[0])
 
     assert {text.get_text() for text in figure.legends[0].get_texts()} == {"pre", "post"}
@@ -382,13 +312,7 @@ def wrapped_grid(struct_table):
     """A facet grid whose last row is partial — 3 fields wrapped 2 wide."""
     from scistackplot import FacetOptions
 
-    return PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.BAND,
-        facet=FacetOptions(n_cols=2),
-    )
+    return PlotSpec.of("RawEMG", PlotKind.BAND, roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE}, color="subject", facet=FacetOptions(n_cols=2))
 
 
 def test_panel_titles_show_the_value_not_the_key(struct_table, wrapped_grid):
@@ -525,18 +449,12 @@ def _layout_spec(rows=(), cols=(), n_rows=None, n_cols=None):
     from scistackplot import FacetOptions
     from scistackplot.model.spec import MatchOp, Matcher
 
-    return PlotSpec(
-        measures=["RawEMG"],
-        roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE},
-        color="subject",
-        kind=PlotKind.BAND,
-        facet=FacetOptions(
+    return PlotSpec.of("RawEMG", PlotKind.BAND, roles={"ColName": Role.FACET, "subject": Role.GROUP, "trial": Role.COLLAPSE}, color="subject", facet=FacetOptions(
             n_rows=n_rows,
             n_cols=n_cols,
             rows=[Matcher(op=MatchOp(op), value=v) for op, v in rows],
             cols=[Matcher(op=MatchOp(op), value=v) for op, v in cols],
-        ),
-    )
+        ))
 
 
 def test_row_rules_place_panels_by_name(struct_table):
@@ -806,13 +724,7 @@ def test_plotly_distributions_are_drawn_vertically(scalar_table):
     the same figure could draw sideways on one dataset and upright on another.
     """
     for kind in (PlotKind.BOX, PlotKind.VIOLIN, PlotKind.BAR):
-        spec = PlotSpec(
-            measures=["StepLength"],
-            roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-            groups=["session", "subject"],
-            color="session",
-            kind=kind,
-        )
+        spec = PlotSpec.of("StepLength", kind, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session", "subject"], color="session")
         payload = render_plotly(resolve(spec, scalar_table)[0])
         drawn = [t for t in payload["data"] if t["type"] in ("box", "violin", "bar")]
         assert drawn, kind

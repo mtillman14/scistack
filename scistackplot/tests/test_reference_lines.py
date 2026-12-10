@@ -18,11 +18,15 @@ import pytest
 
 matplotlib.use("Agg")
 
+from dataclasses import replace  # noqa: E402
+
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (  # noqa: E402
+    Layer,
     LongTable,
     PlotKind,
     PlotSpec,
-    ReferenceLine,
+    Slot,
     render_matplotlib,
     render_plotly,
     resolve,
@@ -70,13 +74,19 @@ def _with_body_mass(table: LongTable) -> LongTable:
     return join_reference(table, "Mass", ["subject"], values)
 
 
-def _spec(**kw) -> PlotSpec:
+def axis_line(variable: str, axis: str = "x") -> Layer:
+    return Layer(variable, PlotKind.AXIS_LINE, {"value": Slot(variable)}, axis=axis)
+
+
+def _spec(lines=None, **kw) -> PlotSpec:
     base = dict(
         measures=["KneeAngle"], kind=PlotKind.LINE, figure_level="subject",
-        color="condition", shade="gradient", references=[ReferenceLine("PeakTime")],
+        color="condition", shade="gradient",
     )
     base.update(kw)
-    return PlotSpec(**base)
+    spec = one_layer(**base)
+    lines = [axis_line("PeakTime")] if lines is None else lines
+    return replace(spec, layers=[*spec.layers, *lines])
 
 
 def test_the_join_broadcasts_on_the_variables_own_keys(knee, caplog):
@@ -143,7 +153,7 @@ def test_summary_draws_mean_and_band_per_colour(knee):
 
 def test_a_coarser_variable_is_one_neutral_line(knee):
     table = _with_body_mass(knee)
-    spec = _spec(references=[ReferenceLine("Mass", axis="y")])
+    spec = _spec([axis_line("Mass", axis="y")])
     figure = resolve(spec, table)[1]
     (panel,) = figure.panels
     assert [(m.value, m.color_level) for m in panel.references] == [(80.0, None)]
@@ -156,7 +166,7 @@ def test_a_unit_mismatch_is_refused_and_logged(knee, caplog):
     from dataclasses import replace
 
     table = replace(_with_body_mass(knee), units_source=lambda: {"Mass": "kg", "KneeAngle": "deg"})
-    spec = _spec(references=[ReferenceLine("Mass", axis="y")])
+    spec = _spec([axis_line("Mass", axis="y")])
     with caplog.at_level(logging.WARNING):
         figure = resolve(spec, table)[0]
     assert figure.panels[0].references == []
@@ -172,8 +182,7 @@ def test_an_unloaded_variable_is_refused(knee, caplog):
 
 def test_round_trip():
     spec = _spec()
-    assert PlotSpec.from_dict(spec.to_dict()).references == [ReferenceLine("PeakTime", "x")]
-    assert "references" not in PlotSpec(measures=["a"]).to_dict()
+    assert PlotSpec.from_dict(spec.to_dict()).layers[-1] == axis_line("PeakTime")
 
 
 def test_the_shade_of_a_line_is_its_traces_shade(knee):
@@ -199,5 +208,5 @@ def test_capabilities_report_each_reference_with_its_problem(knee):
     from scistackplot import capabilities
 
     report = capabilities(_spec(), knee)["references"]
-    assert report == [{"variable": "PeakTime", "axis": "x", "problem": "PeakTime is not loaded with this figure."}]
+    assert report == [{"name": "PeakTime", "variable": "PeakTime", "axis": "x", "problem": "PeakTime is not loaded with this figure."}]
     assert capabilities(_spec(), _with_peak_time(knee))["references"][0]["problem"] is None

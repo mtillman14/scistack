@@ -1352,3 +1352,26 @@ def footnote_text(resolved: ResolvedPlot, width_pt: float | None = None) -> str 
         chars = max(int(width_pt / max(size * 0.5, 1.0)), 20)
         parts = ["\n".join(textwrap.wrap(part, chars) or [part]) for part in parts]
     return "\n".join(parts)
+
+
+def layer_subsets(frame, resolved) -> list:
+    """``[(kind, rows, resolved)]`` a panel is drawn as: one entry per layer,
+    in layer order, each with ITS kind and a ``resolved`` whose spec carries
+    its mark settings (``CompiledSpec.for_layer``), when the layers draw
+    differently (the rows carry ``LAYER_ID``); else one entry, the figure's
+    kind and every row. The ONE split both renderers draw from, so they cannot
+    disagree about which rows a layer owns or how it looks."""
+    from dataclasses import replace
+
+    from ..reduce.resolved import LAYER_ID
+
+    spec = resolved.spec
+    if LAYER_ID not in frame.columns or not getattr(spec, "layers_draw_differently", False):
+        return [(resolved.kind, frame, resolved)]
+    out = []
+    for name in spec.layer_styles:
+        rows = frame[frame[LAYER_ID] == name]
+        if len(rows):
+            layer_spec = spec.for_layer(name)
+            out.append((layer_spec.kind, rows, replace(resolved, spec=layer_spec, kind=layer_spec.kind)))
+    return out

@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { callBackend } from '../../api'
+import { callBackend, isVSCodeMode } from '../../api'
 import { askConfirm, askText, showMessage } from '../dialogs'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { overlay } from '../modalStyles'
@@ -38,6 +38,9 @@ import {
   footerTitle,
   inheritedFrom,
   legendEntries,
+  ownLocation,
+  plotAtCell,
+  plotAtLabel,
   type Cell,
   type CellState,
   type Column,
@@ -46,7 +49,7 @@ import {
   type Row,
   type Step,
 } from './dataView'
-import type { DataViewRequest } from './openDataView'
+import { openPlotAt, type DataViewRequest } from './openDataView'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
 import { openRunReport } from '../RunReport/openRunReport'
 
@@ -113,6 +116,8 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   const [states, setStates] = useState<string[] | null>(request.states?.length ? request.states : null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Selected | null>(null)
+  // Right-click on a cell: a one-item menu, "Plot…" (plotCell).
+  const [menu, setMenu] = useState<{ x: number; y: number; column: Column; path: Step[] } | null>(null)
   const [cleanupOpen, setCleanupOpen] = useState(Boolean(request.cleanup))
   // The shown variables: the request's at first; "◂ All variables" clears
   // them, a column header in the full view focuses one.
@@ -230,6 +235,12 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 ? `${col.variable}: ${cell.detail || cell.state}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}`
                 : `${col.variable}: not at this level`}
               onClick={() => setSelected({ column: col, row, cell })}
+              onContextMenu={e => {
+                if (!cell) return
+                e.preventDefault()
+                setSelected({ column: col, row, cell })
+                setMenu({ x: e.clientX, y: e.clientY, column: col, path: row.path })
+              }}
               data-inherited={from ? 'true' : undefined}
               data-variable={col.variable}
               data-state={cell?.state ?? 'none'}
@@ -372,8 +383,19 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 selected={selected}
                 onChanged={load}
                 onClose={() => setSelected(null)}
+                onCloseView={onClose}
               />
             )}
+          </div>
+        )}
+        {menu && (
+          <div style={styles.menuCatcher} onClick={() => setMenu(null)}
+            onContextMenu={e => { e.preventDefault(); setMenu(null) }}>
+            <div style={{ ...styles.menu, left: menu.x, top: menu.y }} data-testid="data-view-menu">
+              <button type="button" style={styles.menuItem}
+                onClick={() => { const m = menu; setMenu(null); plotCell(m.column, m.path, onClose) }}
+              >{plotAtLabel(ownLocation(menu.column, menu.path))}</button>
+            </div>
           </div>
         )}
         {cleanupOpen && <CleanupOutdated variables={variables} onClose={() => { setCleanupOpen(false); load() }} />}
@@ -382,16 +404,27 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   )
 }
 
-function CellPane({ selected, onChanged, onClose }: {
+/** "Plot…" on a cell (the pane's button and the right-click menu): Plot
+ *  Studio at the level the variable is selected at, ON this location. In a
+ *  browser the studio is a modal behind this one, so the data view closes;
+ *  in VS Code it is its own tab and the data view stays. */
+function plotCell(column: Column, path: Step[], closeView: () => void): void {
+  const target = plotAtCell(column, path)
+  if (!target) return
+  openPlotAt(target)
+  if (!isVSCodeMode) closeView()
+}
+
+function CellPane({ selected, onChanged, onClose, onCloseView }: {
   selected: Selected
   onChanged: () => void
   onClose: () => void
+  onCloseView: () => void
 }) {
   const { column, row, cell } = selected
   const [records, setRecords] = useState<CellRecord[] | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
-  const keys = column.keys.filter(k => row.path.some(([rk]) => rk === k))
-  const loc: Step[] = row.path.filter(([k]) => keys.includes(k))
+  const loc: Step[] = ownLocation(column, row.path)
   const locText = stepsText(loc)
   const from = inheritedFrom(column, row.path)
   const ids = cell?.record_ids ?? []
@@ -461,6 +494,12 @@ function CellPane({ selected, onChanged, onClose }: {
         </div>
       ))}
       <div style={styles.paneActions}>
+        {cell && (
+          <button type="button" style={styles.action} data-testid="data-view-plot"
+            onClick={() => plotCell(column, row.path, onCloseView)}
+            title={`Plot Studio on ${column.variable}, opened on ${locText || 'the whole dataset'}; ◀ ▶ step through the others`}
+          >{plotAtLabel(loc)}</button>
+        )}
         {ids.length > 0 && (
           <button type="button" style={styles.action} onClick={() => setPreviewOpen(true)}
             title="The values here, column by column, as a function receives them">Preview…</button>
@@ -621,6 +660,9 @@ const styles: Record<string, React.CSSProperties> = {
   pane: { width: 340, borderLeft: '1px solid #e2e8f0', padding: 10, overflow: 'auto' },
   paneHead: { display: 'flex', alignItems: 'center', gap: 6 },
   paneActions: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 10 },
+  menuCatcher: { position: 'fixed', inset: 0, zIndex: 10 },
+  menu: { position: 'fixed', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 4, boxShadow: '0 2px 8px rgba(0,0,0,0.15)', padding: 2 },
+  menuItem: { display: 'block', border: 'none', background: 'none', fontSize: 12, padding: '4px 10px', cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap' },
   record: { borderTop: '1px solid #f1f5f9', padding: '6px 0' },
   cleanup: {
     position: 'absolute', right: 24, top: 60, width: 520, maxHeight: '70vh', overflow: 'auto',

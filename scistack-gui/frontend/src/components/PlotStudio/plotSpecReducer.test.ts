@@ -10,12 +10,16 @@ import { test } from 'node:test'
 
 import { plotSpecReducer, type PlotSpecFields } from './plotSpecReducer.js'
 
-const BASE: PlotSpecFields & { measures: string[] } = {
-  measures: ['StepLength'],
-  kind: 'bar',
+const BASE: PlotSpecFields = {
+  layers: [{ name: 'StepLength', kind: 'bar', slots: { value: { variable: 'StepLength' } } }],
   facet: { n_rows: 2, share_x: true },
   style: { width: 6, not_plotted_note: true },
 }
+
+const TWO: PlotSpecFields = plotSpecReducer(BASE, {
+  type: 'addLayer',
+  layer: { name: 'StepWidth', kind: 'bar', slots: { value: { variable: 'StepWidth' } } },
+})!
 
 test('no spec loaded stays null', () => {
   assert.equal(plotSpecReducer(null, { type: 'setColor', factor: 'subject' }), null)
@@ -24,7 +28,7 @@ test('no spec loaded stays null', () => {
 test('a field edit leaves every other field alone and does not mutate', () => {
   const next = plotSpecReducer(BASE, { type: 'setColor', factor: 'session' })
   assert.equal(next?.color, 'session')
-  assert.deepEqual(next?.measures, ['StepLength'])
+  assert.deepEqual(next?.layers, BASE.layers)
   assert.equal(BASE.color, undefined)
 })
 
@@ -35,9 +39,35 @@ test('patch actions merge into the existing options', () => {
   assert.deepEqual(styled?.style, { width: 6, not_plotted_note: true, height: 4 })
 })
 
-test('aggregate fills its defaults on first edit', () => {
+test('aggregate fills its defaults on first edit, on the lead layer', () => {
   const next = plotSpecReducer(BASE, { type: 'setAggregate', patch: { pooled: true } })
-  assert.deepEqual(next?.aggregate, { statistic: 'mean', error: 'sd', pooled: true })
+  assert.deepEqual(next?.layers?.[0].aggregate, { statistic: 'mean', error: 'sd', pooled: true })
+})
+
+test('a layer setting names its layer; without one it edits the lead', () => {
+  const lead = plotSpecReducer(TWO, { type: 'setCellStatistic', statistic: 'median' })!
+  assert.deepEqual(lead.layers?.map(l => l.cell_statistic), ['median', undefined])
+  const second = plotSpecReducer(TWO, { type: 'setCellStatistic', statistic: 'median', layer: 'StepWidth' })!
+  assert.deepEqual(second.layers?.map(l => l.cell_statistic), [undefined, 'median'])
+  const sample = plotSpecReducer(TWO, { type: 'setShowSample', name: 'subject', on: true, layer: 'StepWidth' })!
+  assert.deepEqual(sample.layers?.[1].show_sample, ['subject'])
+  assert.equal(plotSpecReducer({ layers: [] }, { type: 'setCellStatistic', statistic: 'median' })?.layers?.length, 0,
+    'an empty plot has no layer to edit')
+})
+
+test('layer actions add, rename, re-type, re-point and remove a layer', () => {
+  let spec = plotSpecReducer(TWO, { type: 'renameLayer', from: 'StepWidth', to: 'Width' })!
+  assert.deepEqual(spec.layers?.map(l => l.name), ['StepLength', 'Width'])
+  spec = plotSpecReducer(spec, { type: 'setSlotVariant', layer: 'Width', slot: 'value', variant: { 'Code:f': 'v1' } })!
+  assert.deepEqual(spec.layers?.[1].slots?.value, { variable: 'StepWidth', variant: { 'Code:f': 'v1' } })
+  spec = plotSpecReducer(spec, { type: 'setSlotVariable', layer: 'Width', slot: 'value', variable: 'Cadence' })!
+  assert.deepEqual(spec.layers?.[1].slots?.value, { variable: 'Cadence' }, 'a new variable starts at its default')
+  spec = plotSpecReducer(spec, { type: 'setLayerKind', layer: 'Width', kind: 'point', slots: ['value'] })!
+  assert.equal(spec.layers?.[1].kind, 'point')
+  spec = plotSpecReducer(spec, { type: 'setLayerColour', layer: 'Width', colour: '#123456' })!
+  assert.equal(spec.layers?.[1].colour, '#123456')
+  spec = plotSpecReducer(spec, { type: 'removeLayer', name: 'Width' })!
+  assert.deepEqual(spec.layers?.map(l => l.name), ['StepLength'])
 })
 
 test('the not-plotted note is removed, not stored as false', () => {
@@ -47,15 +77,22 @@ test('the not-plotted note is removed, not stored as false', () => {
   assert.equal(on?.style?.not_plotted_note, true)
 })
 
-test('an x variable moves the kind to one that can draw it', () => {
-  const next = plotSpecReducer(BASE, { type: 'setXMeasure', name: 'Speed' })
-  assert.equal(next?.x_measure, 'Speed')
-  assert.notEqual(next?.kind, undefined)
+test('an x variable fills the layer x slot and moves its kind to an x–y kind', () => {
+  const pinned = plotSpecReducer(BASE, { type: 'setSlotVariant', layer: 'StepLength', slot: 'value', variant: { 'Code:f': 'v1' } })
+  const next = plotSpecReducer(pinned, { type: 'setXMeasure', name: 'Speed' })!
+  assert.equal(next.layers?.[0].kind, 'regression')
+  assert.deepEqual(next.layers?.[0].slots, {
+    y: { variable: 'StepLength', variant: { 'Code:f': 'v1' } },
+    x: { variable: 'Speed' },
+  }, 'y keeps its variant')
+  const cleared = plotSpecReducer(next, { type: 'setXMeasure', name: null })!
+  assert.equal(cleared.layers?.[0].kind, 'point')
+  assert.deepEqual(cleared.layers?.[0].slots, { value: { variable: 'StepLength', variant: { 'Code:f': 'v1' } } })
 })
 
 test('comparison undefined is stored as null (raw values)', () => {
   const next = plotSpecReducer(BASE, { type: 'setComparison', comparison: undefined })
-  assert.equal(next?.comparison, null)
+  assert.equal(next?.layers?.[0].comparison, null)
 })
 
 test('Figure actions edit the plot level, mode, shade, panels and axis lines (layers.ts)', () => {
@@ -65,11 +102,11 @@ test('Figure actions edit the plot level, mode, shade, panels and axis lines (la
   assert.equal(spec.summary, true)
   spec = plotSpecReducer(spec, { type: 'setShade', shade: 'gradient' })!
   assert.equal(spec.shade, 'gradient')
-  spec = plotSpecReducer(spec, { type: 'addReference', variable: 'PeakTime' })!
-  spec = plotSpecReducer(spec, { type: 'setReferenceAxis', index: 0, axis: 'y' })!
-  assert.deepEqual(spec.references, [{ variable: 'PeakTime', axis: 'y' }])
-  spec = plotSpecReducer(spec, { type: 'removeReference', index: 0 })!
-  assert.deepEqual(spec.references, [])
-  spec = plotSpecReducer({ ...spec, variant_sets: [{ name: 'A' }, { name: 'B' }] }, { type: 'setLayerPanel', index: 1, anchor: 'A' })!
-  assert.equal(spec.variant_sets?.[1].panel, 'A')
+  spec = plotSpecReducer(spec, { type: 'addAxisLine', variable: 'PeakTime' })!
+  spec = plotSpecReducer(spec, { type: 'setAxisLineAxis', layer: 'PeakTime', axis: 'y' })!
+  assert.deepEqual(spec.layers?.[1], { name: 'PeakTime', kind: 'axis_line', axis: 'y', slots: { value: { variable: 'PeakTime' } } })
+  spec = plotSpecReducer(spec, { type: 'removeLayer', name: 'PeakTime' })!
+  assert.equal(spec.layers?.length, 1)
+  spec = plotSpecReducer({ ...spec, layers: TWO.layers }, { type: 'setLayerPanel', layer: 'StepWidth', anchor: 'StepLength' })!
+  assert.equal(spec.layers?.[1].panel, 'StepLength')
 })

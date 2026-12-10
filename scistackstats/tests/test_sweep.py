@@ -60,3 +60,42 @@ def test_a_pinned_spec_has_no_curve(table):
     with use_engine(FakeEngine()):
         report = run(spec, {"Ratings": table})
     assert sweep_grid(report, report.analyses[0], spec) is None
+
+
+# --- Pinned: each DV at the variant the figure draws it with (layers, 2026-12-09) ---
+
+
+def _pinned(variant: dict | None = None) -> StatsSpec:
+    from dataclasses import replace
+
+    from scistackplot import Slot
+
+    design = bar_spec()
+    if variant is not None:
+        layer = design.layers[0]
+        slots = {name: Slot(s.variable, variant=variant) for name, s in layer.slots.items()}
+        design = replace(design, layers=[replace(layer, slots=slots)])
+    return StatsSpec(design=design, comparisons=(Analysis(),))
+
+
+def test_a_pinned_dv_is_analysed_at_its_slots_variant():
+    from scistackstats import DV, analysis_frame
+
+    frame = analysis_frame(_pinned({"low_hz": "20"}), DV("Ratings"), _swept_table())
+    raw = _swept_table().frame
+    expected = raw[raw["low_hz"] == "20"].groupby(["subject", "brand"])["Ratings"].mean()
+    got = frame.rows.groupby(["subject", "brand"])["Ratings"].mean()
+    assert got.round(9).to_dict() == expected.round(9).to_dict(), "only the pinned variant's rows"
+    assert "low_hz" not in frame.rows.columns, "the variant axis is narrowed away, not a factor"
+
+
+def test_an_unpinned_dv_is_analysed_at_the_default_variant_never_all_of_them():
+    from scistackstats import DV, analysis_frame
+
+    frame = analysis_frame(_pinned(), DV("Ratings"), _swept_table())
+    # 6 subjects x 3 brands: one variant's cells. Mixing both variants would
+    # still give 18 cells, so the values are checked: the first level (10).
+    raw = _swept_table().frame
+    expected = raw[raw["low_hz"] == "10"].groupby(["subject", "brand"])["Ratings"].mean()
+    got = frame.rows.groupby(["subject", "brand"])["Ratings"].mean()
+    assert got.round(9).to_dict() == expected.round(9).to_dict()

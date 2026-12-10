@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scistackplot import Y_MEASURE as Y
+from scistackplot import layer_table
 from scistackplot import (
     LongTable,
     PlotKind,
@@ -28,7 +30,7 @@ from scistackplot.reduce.series_stats import cell_arrays, collapse_cells
 
 
 def violin(measure: str, **kwargs) -> PlotSpec:
-    return PlotSpec(measures=[measure], kind=PlotKind.VIOLIN, **kwargs)
+    return PlotSpec.of(measure, PlotKind.VIOLIN, **kwargs)
 
 
 # --- the per-cell reduction -------------------------------------------------
@@ -73,22 +75,24 @@ def test_a_scalar_kind_on_a_1d_measure_collapses(series_table):
 
 @pytest.mark.parametrize("kind", [PlotKind.LINE, PlotKind.BAND])
 def test_the_1d_kinds_do_not_collapse(series_table, kind):
-    spec = PlotSpec(measures=["Signal"], kind=kind)
+    spec = PlotSpec.of("Signal", kind)
     assert not cell_collapses(spec, series_table)
     assert effective_shape(spec, series_table) is Shape.SERIES_1D
-    assert apply_cell_collapse(spec, series_table) is series_table
+    stacked = layer_table(series_table, spec)
+    assert apply_cell_collapse(spec, stacked) is stacked
 
 
 def test_a_scalar_measure_is_never_collapsed(scalar_table):
     spec = violin("StepLength")
     assert not cell_collapses(spec, scalar_table)
-    assert apply_cell_collapse(spec, scalar_table) is scalar_table
+    stacked = layer_table(scalar_table, spec)
+    assert apply_cell_collapse(spec, stacked) is stacked
 
 
 def test_a_relational_plot_does_not_collapse(series_table):
-    """``x_measure`` pairs samples; collapsing both measures is a different
+    """An x–y layer pairs samples; collapsing both variables is a different
     feature and must not happen behind the user's back."""
-    spec = PlotSpec(measures=["Signal"], x_measure="Signal", kind=PlotKind.SCATTER)
+    spec = PlotSpec.of("Signal", PlotKind.SCATTER, x="Signal")
     assert not cell_collapses(spec, series_table)
 
 
@@ -105,16 +109,16 @@ def test_the_collapsed_table_holds_one_value_per_record(series_table):
 
     collapsed = apply_cell_collapse(violin("Signal"), series_table)
 
-    assert collapsed.frame["Signal"].tolist() == pytest.approx(expected)
+    assert collapsed.frame[Y].tolist() == pytest.approx(expected)
     assert len(collapsed.frame) == len(series_table.frame)
-    assert collapsed.shape_of("Signal") is Shape.SCALAR
-    assert collapsed.measure("Signal").exploded is False
+    assert collapsed.shape_of(Y) is Shape.SCALAR
+    assert collapsed.measure(Y).exploded is False
 
 
 def test_the_median_statistic_is_honoured(series_table):
     spec = violin("Signal", cell_statistic=Statistic.MEDIAN)
     expected = [float(np.median(cell)) for cell in series_table.frame["Signal"]]
-    assert apply_cell_collapse(spec, series_table).frame["Signal"].tolist() == pytest.approx(
+    assert apply_cell_collapse(spec, series_table).frame[Y].tolist() == pytest.approx(
         expected
     )
 
@@ -162,32 +166,27 @@ def test_an_empty_record_stays_as_a_nan_row():
 
     assert len(collapsed.frame) == 3
     assert collapsed.frame["trial"].tolist() == ["1", "2", "3"]
-    assert collapsed.frame["Signal"].iloc[0] == 2.0
-    assert collapsed.frame["Signal"].iloc[1:].isna().all()
+    assert collapsed.frame[Y].iloc[0] == 2.0
+    assert collapsed.frame[Y].iloc[1:].isna().all()
 
 
-def test_a_stacked_frame_collapses_every_variant_row():
-    """After ``apply_variant_sets`` two variables share ONE value column; the
-    collapse must reduce all of it, not only the primary's rows."""
+def test_every_layers_rows_are_collapsed():
+    """Two layers share the ONE value column; the collapse must reduce all
+    of it, not only the lead layer's rows."""
+    from scistackplot import Layer, Slot
+
     frame = pd.DataFrame(
-        {
-            "subject": ["01", "01"],
-            "Variant": ["Raw", "Filtered"],
-            "Signal": [[1.0, 3.0], [10.0, 20.0, 30.0]],
-        }
+        {"subject": ["01"], "Raw": [[1.0, 3.0]], "Filtered": [[10.0, 20.0, 30.0]]}
     )
-    table = LongTable.from_frame(
-        frame,
-        factors=["subject", "Variant"],
-        measures=["Signal"],
-        variant_factors=["Variant"],
-        name="Signal",
-        schema_levels=["subject"],
+    table = LongTable.from_frame(frame, factors=["subject"], measures=["Raw", "Filtered"], name="Raw")
+    spec = PlotSpec(
+        layers=[
+            Layer("Raw", PlotKind.VIOLIN, {"value": Slot("Raw")}),
+            Layer("Filtered", PlotKind.VIOLIN, {"value": Slot("Filtered")}),
+        ]
     )
-
-    collapsed = apply_cell_collapse(violin("Signal"), table)
-
-    assert collapsed.frame["Signal"].tolist() == pytest.approx([2.0, 20.0])
+    collapsed = apply_cell_collapse(spec, table)
+    assert collapsed.frame[Y].tolist() == pytest.approx([2.0, 20.0])
 
 
 def test_a_pre_exploded_table_collapses_by_grouping():
@@ -216,8 +215,8 @@ def test_a_pre_exploded_table_collapses_by_grouping():
     collapsed = apply_cell_collapse(violin("Signal"), table)
 
     assert collapsed.frame["trial"].tolist() == ["1", "2"]
-    assert collapsed.frame["Signal"].tolist() == pytest.approx([2.0, 15.0])
-    assert collapsed.shape_of("Signal") is Shape.SCALAR
+    assert collapsed.frame[Y].tolist() == pytest.approx([2.0, 15.0])
+    assert collapsed.shape_of(Y) is Shape.SCALAR
 
 
 # --- narration --------------------------------------------------------------
@@ -227,7 +226,7 @@ def test_the_figure_says_its_points_are_summaries(series_table):
     """A violin of trial means and a violin of raw samples look identical."""
     note = cell_collapse_note(violin("Signal"), series_table)
     assert note and "mean" in note and "Signal" in note
-    assert cell_collapse_note(PlotSpec(measures=["Signal"], kind=PlotKind.LINE), series_table) is None
+    assert cell_collapse_note(PlotSpec.of("Signal", PlotKind.LINE), series_table) is None
 
 
 def test_collapse_is_logged(series_table, caplog):
@@ -246,7 +245,7 @@ def test_cell_arrays_and_collapse_agree_on_the_frame(series_table):
     arrays = cell_arrays(series_table.frame["Signal"])
     values = collapse_cells(arrays, Statistic.MEAN)
     collapsed = apply_cell_collapse(violin("Signal"), series_table)
-    assert collapsed.frame["Signal"].tolist() == pytest.approx(values.tolist())
+    assert collapsed.frame[Y].tolist() == pytest.approx(values.tolist())
 
 
 def test_roles_survive_the_collapse(series_table):

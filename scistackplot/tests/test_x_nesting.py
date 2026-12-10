@@ -12,6 +12,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, RoleError, resolve
 from scistackplot.model.roles import validate
 from scistackplot.text.xaxis import is_spacer, leaf_key, plan_x_axis
@@ -152,7 +153,7 @@ def _nested_spec(**kwargs) -> PlotSpec:
         kind=PlotKind.BOX,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_resolve_composes_the_axis(grouped_table):
@@ -202,11 +203,7 @@ def test_panel_rows_carry_the_composed_key(grouped_table):
 
 
 def test_one_x_factor_still_takes_the_simple_path(grouped_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"group": Role.GROUP, "session": Role.COLLAPSE, "subject": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"group": Role.GROUP, "session": Role.COLLAPSE, "subject": Role.COLLAPSE})
 
     figure = resolve(spec, grouped_table)[0]
 
@@ -253,18 +250,12 @@ def test_group_brackets_stay_out_of_the_row_below():
         measures=["StepLength"],
         schema_levels=["subject"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={
             "group": Role.GROUP,
             "session": Role.GROUP,
             "site": Role.FACET,
             "subject": Role.COLLAPSE,
-        },
-        groups=["session", "group"],
-        kind=PlotKind.BOX,
-        facet=FacetOptions(n_cols=2),
-    )
+        }, groups=["session", "group"], facet=FacetOptions(n_cols=2))
 
     # The brackets hang in PIXELS below their domain (base.BracketGeometry)
     # while the gap is a fraction of the figure, so check at a known size.
@@ -291,7 +282,7 @@ def test_group_brackets_stay_out_of_the_row_below():
 
 def test_more_than_three_labelled_layers_is_refused(grouped_table):
     roles = {name: Role.GROUP for name in ["group", "session", "subject", "extra"]}
-    spec = PlotSpec(measures=["StepLength"], roles=roles)
+    spec = PlotSpec.of("StepLength", roles=roles)
     frame = grouped_table.frame.assign(extra="e")
     table = LongTable.from_frame(
         frame,
@@ -304,16 +295,13 @@ def test_more_than_three_labelled_layers_is_refused(grouped_table):
     # Colour is paint: the coloured layer is still a labelled tick, so
     # colouring one of four does not bring the grouping under the cap.
     with pytest.raises(RoleError, match="At most 3 labelled"):
-        validate(PlotSpec(measures=["StepLength"], roles=roles, color="extra"), table)
+        validate(PlotSpec.of("StepLength", roles=roles, color="extra"), table)
 
 
 def test_grouping_a_1d_measure_makes_series_not_ticks(series_table):
     from scistackplot.model.roles import grouping_layers
 
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP},
-    )
+    spec = PlotSpec.of("Signal", roles={"subject": Role.GROUP, "session": Role.GROUP})
     validate(spec, series_table)
     assert grouping_layers(spec, series_table).ticks == []
 
@@ -376,7 +364,7 @@ def test_generated_code_keeps_the_nested_axis_through_an_aggregate(grouped_table
             "subject": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
         },
-        kind=PlotKind.SCATTER,
+        kind=PlotKind.POINT,
     )
     source = generate_plot_function(spec, table)
     assert "'_x'" in source.split("groupby(")[1].split(")")[0]
@@ -442,11 +430,7 @@ def test_zero_padded_levels_keep_their_declared_order_in_plotly():
         level_order={"session": ["01", "02", "10"]},
         schema_levels=["subject"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE})
 
     layout = render_plotly(resolve(spec, table)[0])["layout"]
 
@@ -458,11 +442,7 @@ def test_a_flat_categorical_axis_is_ordered_too(grouped_table):
     """Not a nested-axis fix: a single factor on x had the same hole."""
     from scistackplot import render_plotly
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"group": Role.GROUP, "session": Role.COLLAPSE, "subject": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"group": Role.GROUP, "session": Role.COLLAPSE, "subject": Role.COLLAPSE})
 
     layout = render_plotly(resolve(spec, grouped_table)[0])["layout"]
 
@@ -474,12 +454,7 @@ def test_a_numeric_axis_is_left_alone(series_table):
     would turn a number line into evenly spaced ticks."""
     from scistackplot import render_plotly
 
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP},
-        color="session",
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"session": Role.GROUP, "subject": Role.GROUP, "trial": Role.GROUP}, color="session")
 
     layout = render_plotly(resolve(spec, series_table)[0])["layout"]
 
@@ -692,13 +667,7 @@ def test_a_new_layer_is_placed_by_depth_not_appended(depth_table):
     `session`, giving one bar per group within each session — the transpose of
     "one cluster per group, one bar per session". Innermost first, so the
     deeper `session` comes first and the subject-level grouping wraps it."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE},
-        # Nothing declared: this is a spec that never went through the arrows.
-        groups=[],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE}, groups=[])
 
     assert spec.ordered_groups(depths=depth_table.factor_depths) == [
         "session",
@@ -710,12 +679,7 @@ def test_a_new_layer_is_placed_by_depth_not_appended(depth_table):
 
 def test_an_explicit_order_still_wins(depth_table):
     """Depth is where to start, not an order the user cannot override."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["InterventionGroup", "session"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE}, groups=["InterventionGroup", "session"])
 
     assert spec.ordered_groups(depths=depth_table.factor_depths) == [
         "InterventionGroup",
@@ -724,15 +688,12 @@ def test_an_explicit_order_still_wins(depth_table):
 
 
 def test_a_depthless_factor_sorts_innermost(depth_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", roles={
             "bandpass.low_hz": Role.GROUP,
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
             "InterventionGroup": Role.COLLAPSE,
-        },
-    )
+        })
 
     assert spec.ordered_groups(depths=depth_table.factor_depths) == [
         "bandpass.low_hz",
@@ -744,19 +705,13 @@ def test_equal_depths_keep_declaration_order(depth_table):
     """`subject` and a subject-level grouping tie. A tie must not swap on a
     dict rebuild — a legend that reshuffles for no reason is the standing
     complaint this package keeps answering."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "InterventionGroup": Role.GROUP},
-    )
+    spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "InterventionGroup": Role.GROUP})
     assert spec.ordered_groups(depths=depth_table.factor_depths) == [
         "subject",
         "InterventionGroup",
     ]
 
-    reversed_spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"InterventionGroup": Role.GROUP, "subject": Role.GROUP},
-    )
+    reversed_spec = PlotSpec.of("StepLength", roles={"InterventionGroup": Role.GROUP, "subject": Role.GROUP})
     assert reversed_spec.ordered_groups(depths=depth_table.factor_depths) == [
         "InterventionGroup",
         "subject",
@@ -769,11 +724,7 @@ def test_the_control_and_the_figure_read_the_same_order(depth_table):
     with is the whole reason this is one function."""
     from scistackplot import capabilities
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "InterventionGroup": Role.GROUP, "subject": Role.COLLAPSE})
 
     grouping = capabilities(spec, depth_table)["grouping"]
     figure = resolve(spec, depth_table)[0]
@@ -793,11 +744,7 @@ def test_a_new_grouping_groups(depth_table):
     per level; anything else would quietly do nothing."""
     from scistackplot import role_for_new_grouping
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE})
 
     assert role_for_new_grouping(spec, depth_table) is Role.GROUP
 
@@ -810,7 +757,7 @@ def test_a_new_grouping_facets_when_the_labelled_ticks_are_full(depth_table):
         name: Role.GROUP
         for name in ["subject", "session", "InterventionGroup"][:MAX_X_LAYERS]
     }
-    spec = PlotSpec(measures=["StepLength"], roles=roles, kind=PlotKind.BAR)
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles=roles)
 
     assert role_for_new_grouping(spec, depth_table) is Role.FACET
 
@@ -821,9 +768,7 @@ def test_colouring_a_layer_does_not_make_room_for_another(depth_table):
     from scistackplot import role_for_new_grouping
 
     roles = {name: Role.GROUP for name in ["subject", "session", "InterventionGroup"]}
-    spec = PlotSpec(
-        measures=["StepLength"], roles=roles, color="subject", kind=PlotKind.BAR
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles=roles, color="subject")
 
     assert role_for_new_grouping(spec, depth_table) is Role.FACET
 
@@ -832,11 +777,7 @@ def test_a_new_grouping_groups_a_1d_measure_as_a_series(series_table):
     """A 1-D measure's x is its sample index; a group is a line per level."""
     from scistackplot import role_for_new_grouping
 
-    spec = PlotSpec(
-        measures=["Signal"],
-        roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.ITERATE},
-        kind=PlotKind.LINE,
-    )
+    spec = PlotSpec.of("Signal", PlotKind.LINE, roles={"subject": Role.ITERATE, "session": Role.ITERATE, "trial": Role.ITERATE})
 
     assert role_for_new_grouping(spec, series_table) is Role.GROUP
 
@@ -845,11 +786,7 @@ def test_a_role_already_chosen_is_never_overwritten(depth_table):
     """Re-applying a picker must not undo a decision already made."""
     from scistackplot import role_for_new_grouping
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"InterventionGroup": Role.FACET, "session": Role.GROUP},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"InterventionGroup": Role.FACET, "session": Role.GROUP})
 
     assert role_for_new_grouping(spec, depth_table, "InterventionGroup") is Role.FACET
 
@@ -859,11 +796,7 @@ def test_the_capability_report_publishes_the_same_answer(depth_table):
     published per SPEC because the factor is not in the table yet."""
     from scistackplot import capabilities, role_for_new_grouping
 
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE})
 
     assert capabilities(spec, depth_table)["grouping"]["new_grouping_role"] == str(
         role_for_new_grouping(spec, depth_table)

@@ -8,7 +8,7 @@ import {
 
 const base = (): StatsSpec => ({
   format: 1,
-  design: { measures: ['Ratings'], roles: { brand: 'group', subject: 'collapse' }, groups: ['brand'] },
+  design: { layers: [{ name: 'Ratings', kind: 'bar', slots: { value: { variable: 'Ratings' } } }], roles: { brand: 'group', subject: 'collapse' }, groups: ['brand'] },
   dvs: [],
   descriptives: { cell: 'mean_sd', statistics: ['n'] },
   comparisons: [{ id: 'a1', family: 'parametric' }],

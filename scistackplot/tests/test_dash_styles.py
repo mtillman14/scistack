@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, render_plotly, resolve
 from scistackplot.render.base import dash_levels, shows_legend
 from scistackplot.reduce.resolved import DASH, DASH_CYCLE, MPL_DASHES, SERIES
@@ -49,7 +50,7 @@ def _spec(kind=PlotKind.BAND, **kwargs) -> PlotSpec:
         kind=kind,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 def test_the_uncoloured_layer_gets_a_dash_id(two_layer_series):
@@ -94,12 +95,7 @@ def test_lines_dash_too(two_layer_series):
 
 
 def test_spaghetti_does_not_dash(scalar_table):
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["subject", "session"],
-        kind=PlotKind.SPAGHETTI,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.SPAGHETTI, roles={"subject": Role.GROUP, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject", "session"])
     (figure,) = resolve(spec, scalar_table)
     assert figure.encoding.dash is None
 
@@ -113,8 +109,7 @@ def test_past_the_cycle_the_figure_warns(caplog):
         pd.DataFrame(rows), factors=["subject", "trial"], measures=["S"],
         schema_levels=["subject", "trial"], name="S",
     )
-    spec = PlotSpec(measures=["S"], roles={"subject": Role.GROUP, "trial": Role.COLLAPSE},
-                    groups=["subject"], kind=PlotKind.BAND)
+    spec = PlotSpec.of("S", PlotKind.BAND, roles={"subject": Role.GROUP, "trial": Role.COLLAPSE}, groups=["subject"])
     with caplog.at_level(logging.WARNING, logger="scistackplot"):
         (figure,) = resolve(spec, table)
     assert len(figure.dash_styles) == len(DASH_CYCLE) + 2

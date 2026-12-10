@@ -111,7 +111,11 @@ def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
         page.get_by_test_id("figure-draw-select").select_option("summary")
     spec = json.loads(resolved.value.request.post_data or "{}").get("spec", {})
-    assert spec.get("summary") is True and spec.get("kind") == "band"
+    # Summary flips the layer's line to a band (layers.setSummary).
+    assert spec.get("summary") is True
+    assert [layer["kind"] for layer in spec.get("layers", [])] == ["band"]
+    # The Data group's Layers section shows that one layer.
+    assert page.get_by_test_id("layer-row").count() == 1
     _resolved(resolved.value)
 
     # The user's example: each trial's peak time on its trace's axis. In
@@ -119,6 +123,9 @@ def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
         page.get_by_test_id("add-axis-line").select_option("PeakTime")
     body = _resolved(resolved.value)
+    sent = json.loads(resolved.value.request.post_data or "{}").get("spec", {})
+    axis_lines = [layer for layer in sent.get("layers", []) if layer["kind"] == "axis_line"]
+    assert [layer["slots"]["value"]["variable"] for layer in axis_lines] == ["PeakTime"]
     shapes = body["figures"][0]["figure"]["layout"].get("shapes", [])
     lines = [s for s in shapes if str(s.get("name", "")).startswith("reference:PeakTime")]
     bands = [s for s in shapes if str(s.get("name", "")).startswith("reference-band:PeakTime")]

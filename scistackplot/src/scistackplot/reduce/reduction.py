@@ -28,13 +28,15 @@ embeds verbatim, which is the same one-owner guarantee by another route.
 """
 
 from __future__ import annotations
+from ..model.boundary import takes_compiled
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Union
 
 import numpy as np
 import pandas as pd
 
+from ..model.compiled import LAYER_FACTOR
 from ..model.spec import CategoricalStat, Filter, LevelGroup, LocationFilter, PlotSpec, Statistic
 from ..model.table import category_text
 from .compare import ComparisonPlan
@@ -66,6 +68,12 @@ class ValueFilter:
     exclude: tuple[str, ...] | None = None
     minimum: float | None = None
     maximum: float | None = None
+    #: Only these layers' rows are filtered; the others pass (None: every
+    #: row). A filter on a plotted variable bounds the stacked ``y`` / ``x``
+    #: of the layers plotting it (``compiled.LayerFilter``).
+    layers: tuple[str, ...] | None = None
+    #: The variable it bounds, for the generated comment (presentation only).
+    label: str | None = field(default=None, compare=False)
 
     @classmethod
     def of(cls, flt: Filter) -> "ValueFilter":
@@ -77,6 +85,8 @@ class ValueFilter:
             exclude=_texts(flt.exclude),
             minimum=flt.minimum,
             maximum=flt.maximum,
+            layers=getattr(flt, "layers", None),
+            label=getattr(flt, "variable", None),
         )
 
     def mask(self, frame: pd.DataFrame) -> pd.Series:
@@ -94,6 +104,8 @@ class ValueFilter:
             keep &= pd.to_numeric(column, errors="coerce") >= self.minimum
         if self.maximum is not None:
             keep &= pd.to_numeric(column, errors="coerce") <= self.maximum
+        if self.layers is not None and LAYER_FACTOR in frame.columns:
+            keep |= ~frame[LAYER_FACTOR].astype(str).isin(self.layers)
         return keep
 
 
@@ -175,6 +187,9 @@ class CollapseCells:
     statistic: Statistic
     exploded: bool = False
     index_column: str | None = None
+    #: What the generated comment calls the column (its variables,
+    #: ``CompiledSpec.value_text``); presentation only, not part of the step.
+    label: str | None = field(default=None, compare=False)
 
     def apply(
         self, frame: pd.DataFrame
@@ -376,6 +391,7 @@ class ReductionPlan:
         return [step for step in self.steps if isinstance(step, kind)]
 
 
+@takes_compiled
 def filter_steps(spec: PlotSpec, skip_columns: "frozenset[str]" = frozenset()) -> ReductionPlan:
     """The filtering half of the reduction: the location mask (when it is not
     inert), then one :class:`ValueFilter` per ``spec.filters`` entry whose

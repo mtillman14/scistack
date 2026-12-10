@@ -14,6 +14,7 @@ here, not in TypeScript (CLAUDE.md NOTE 3).
 """
 
 from __future__ import annotations
+from .boundary import takes_compiled
 
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Sequence
@@ -41,7 +42,7 @@ from .roles import (
     overlay_unavailable,
     overlay_is_rug,
     kind_requirement,
-    REGRESSION_NEEDS_X,
+    XY_NEEDS_X,
     SAMPLE_NEEDING_KINDS,
     continuous_kind_problem,
     role_for_new_grouping,
@@ -112,7 +113,9 @@ _GROUPING_HINTS: dict[PlotKind, str] = {
     PlotKind.BOX: "One box per combination — first entry innermost",
     PlotKind.VIOLIN: "One violin per combination — first entry innermost",
     PlotKind.STRIP: "One point per combination — first entry innermost",
-    PlotKind.SCATTER: "One point per combination — first entry innermost",
+    PlotKind.POINT: "One point per combination — first entry innermost",
+    PlotKind.SCATTER: "One series of points per combination",
+    PlotKind.CONNECTED: "One joined series per combination",
     PlotKind.SPAGHETTI: "First entry = the lines (one per level); the rest are "
     "the x positions each line joins across",
     PlotKind.LINE: "One line per combination",
@@ -169,6 +172,7 @@ def _candidate(spec: PlotSpec, factor: str, role: Role) -> PlotSpec:
     return replace(spec, roles={**spec.roles, factor: role}, color=color)
 
 
+@takes_compiled
 def role_options(
     spec: PlotSpec,
     table: LongTable,
@@ -248,15 +252,18 @@ def available_plots(
         return [PlotKind.HEATMAP]
 
     if has_x_measure:
-        # x comes from a second measure: a relational scatter, optionally with
-        # a connecting line when the x measure is ordered, or a regression.
-        return [PlotKind.SCATTER, PlotKind.LINE, PlotKind.REGRESSION]
+        # x comes from a variable (an x–y layer): its points, joined in x
+        # order, or a fit (`slots.STACK_GROUPS[XY]`).
+        return [PlotKind.SCATTER, PlotKind.CONNECTED, PlotKind.REGRESSION]
 
     def scalar_kinds() -> list[PlotKind]:
+        # The x–y types last: one value per location can also be plotted
+        # against another variable (picking one adds an x slot to fill;
+        # `layer_summary` marks them `needs_x`).
         return [
             kind
             for kind in (
-                PlotKind.SCATTER,
+                PlotKind.POINT,
                 PlotKind.STRIP,
                 PlotKind.BAR,
                 PlotKind.HBAR,
@@ -265,6 +272,9 @@ def available_plots(
                 PlotKind.VIOLIN,
                 PlotKind.HISTOGRAM,
                 PlotKind.KDE,
+                PlotKind.SCATTER,
+                PlotKind.CONNECTED,
+                PlotKind.REGRESSION,
             )
             if kind_requirement(kind, Shape.SCALAR, roles, n_groups) is None
             and not (temporal and kind in BAR_KINDS)
@@ -312,7 +322,8 @@ def default_plot(
     """
     The kind to select when a table is first opened.
 
-    scalar → scatter, or box once there is a sample to distribute;
+    scalar → one point per tick, or box once there is a sample to distribute;
+    x–y (an x slot) → scatter;
     1-D → one line per observation, or a mean line with a shaded error region
     once there is a sample; 2-D → heatmap.
     A text measure → its count per category, as a bar (user, 2026-11-01).
@@ -327,7 +338,7 @@ def default_plot(
     if shape is Shape.SERIES_1D:
         return PlotKind.BAND if sample else PlotKind.LINE
     if shape is Shape.SCALAR:
-        return PlotKind.BOX if sample else PlotKind.SCATTER
+        return PlotKind.BOX if sample else PlotKind.POINT
     return kinds[0]
 
 
@@ -358,16 +369,11 @@ def why_unavailable(
         temporal=temporal,
     ):
         return None
-    if kind is PlotKind.REGRESSION and not has_x_measure:
-        return REGRESSION_NEEDS_X
     if has_x_measure:
-        from .roles import HISTOGRAM_NO_X, KDE_NO_X
-
-        if kind is PlotKind.HISTOGRAM:
-            return HISTOGRAM_NO_X
-        if kind is PlotKind.KDE:
-            return KDE_NO_X
-        return "With an X variable, the kinds are scatter, line and regression; clear it for the others."
+        return (
+            "An x–y layer draws as scatter, connected scatter or regression; "
+            "another type drops its x."
+        )
     if temporal and kind in BAR_KINDS:
         return BAR_REASON
     if shape is Shape.MATRIX_2D:
@@ -382,13 +388,17 @@ def why_unavailable(
     if kind is PlotKind.BAND and shape is not Shape.SERIES_1D:
         return "Error bands apply to 1-D measures."
     if kind is PlotKind.LINE and shape is Shape.SCALAR:
-        return "Lines need a 1-D measure or a second measure for the x axis."
+        return (
+            "A line draws a 1-D variable over its index; to join one value "
+            "against another, pick Connected scatter."
+        )
     requirement = kind_requirement(kind, shape, roles, n_groups)
     if requirement is not None:
         return requirement
     return f"Not available for a {shape} measure."
 
 
+@takes_compiled
 def capabilities(
     spec: PlotSpec,
     table: LongTable,
@@ -414,15 +424,17 @@ def capabilities(
     from ..reduce.categorical import apply_categorical
     from ..export.plot_data import data_export_options
     from ..reduce.groups import apply_level_groups
-    from ..reduce.variants import apply_variant_sets, strip_answered_roles
+    from ..reduce.panel_assignment import with_panels
+    from .roles import drop_unknown_roles
 
     # The kinds and roles reported must be the ones the figure will actually be
-    # built with, so the derived table (named variants folded into a ``Variant``
-    # factor) is what they are computed against — exactly as ``resolve`` does,
-    # stale-role drop included, or the panel would offer a role selector for a
-    # factor the render is about to reject.
-    derived = apply_level_groups(spec, apply_variant_sets(spec, table))
-    spec = strip_answered_roles(spec, table, derived)
+    # built with, so the derived table (each layer's panel, level groups) is
+    # what they are computed against — exactly as ``resolve`` does, unknown
+    # roles dropped included, or the panel would offer a role selector for a
+    # factor the render is about to reject. ``table`` is the stacked table
+    # (``source.layer_table``).
+    derived = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
+    spec = drop_unknown_roles(spec, derived)
 
     # TWO tables, deliberately. ``derived`` still holds the measure as the data
     # holds it; ``collapsed`` holds it as the figure draws it. Everything about
@@ -462,14 +474,24 @@ def capabilities(
     # assignment it brings with it closes that loop: clicking Violin both
     # collapses a factor and draws the distribution, in one click.
     entries = []
+    # Judged on the VALUE's own shape (no x): each layer picks among these,
+    # and an x–y type adds an x slot while another type drops it
+    # (`layer_summary`: `needs_x` / `drops_x`). The stack-group rule then
+    # limits the layers after the lead.
     for kind in BUILTIN_KINDS if not categorical else ():
         suggested = roles_for_kind(spec, derived, kind)
         kind_roles = suggested.roles if suggested else roles
         kind_groups = suggested.groups if suggested else assignment.groups
+        if suggested is not None and suggested.figure_level is not None:
+            # A level move stores no roles: judge the kind on what the new
+            # level derives (Stage 5), or Violin is refused for "no sample"
+            # from the very state whose click would supply one.
+            moved = complete_assignment(replace(suggested.apply(spec), kind=kind), derived)
+            kind_roles, kind_groups = moved.roles, moved.groups
         allowed_here = available_plots(
             raw_shape,
             kind_roles,
-            has_x_measure=has_x_measure,
+            has_x_measure=False,
             collapsible=collapsible,
             n_groups=len(kind_groups),
             temporal=temporal,
@@ -481,7 +503,7 @@ def capabilities(
             collapsible=collapsible,
             n_groups=len(kind_groups),
             temporal=temporal,
-            has_x_measure=has_x_measure,
+            has_x_measure=False,
         )
         if reason is None:
             # The layer cap, judged as THIS kind reads the grouping and at the
@@ -526,13 +548,15 @@ def capabilities(
         from ..export.custom import plot_type_entries
 
         entries = [*entries, *plot_type_entries(list(plot_types), raw_shape, roles)]
+    _add_slot_names(entries, plot_types)
 
     marks = [plan.to_dict() for plan in mark_plan(spec, collapsed, roles=roles, raw_shape=raw_shape)]
     panels = panel_report(spec, table)
     from ..reduce.reference import reference_problem
 
     references = [
-        {**ref.to_dict(), "problem": reference_problem(spec, table, ref)}
+        {"name": ref.name, "variable": ref.variable, "axis": ref.axis,
+         "problem": reference_problem(spec, table, ref)}
         for ref in spec.references
     ]
 
@@ -545,10 +569,10 @@ def capabilities(
         # One line per layer saying how it draws (`mark_plan`); empty without
         # a plot level. The GUI shows `text` verbatim.
         "marks": marks,
-        # Under a plot level: each row's panel and, for a row refused the
+        # Under a plot level: each layer's panel and, for a layer refused the
         # panel it asked for, why (reduce.panel_assignment).
         "panels": panels,
-        # Axis lines (`spec.references`), each with why it is not drawn, or None.
+        # Axis-line layers, each with why it is not drawn, or None.
         "references": references,
         # What the DATA is. The two differ only during a cell collapse, and the
         # badge shows both so a figure never silently claims to be drawing
@@ -588,18 +612,8 @@ def capabilities(
         # and the depth picker's choices with the header each would write —
         # the same answer `export.plot_data` validates against.
         "data_export": data_export_options(spec, roles, collapsed, shape).to_dict(),
-        # "Export code" and "Add to pipeline": a where= check's factors are built
-        # by the source and are not mirrored in codegen, so the generated
-        # function would draw a different figure (synthetic-factors invariant 4).
-        "code_export": {
-            "available": not spec.where_check,
-            "reason": (
-                "A where= check is for looking: its Yes/No factors are not part of "
-                "the exported function. Apply the filter to the node, then plot normally."
-                if spec.where_check
-                else None
-            ),
-        },
+        # "Export code" and "Add to pipeline": always, for a plot with layers.
+        "code_export": {"available": True, "reason": None},
         "default": str(
             default_plot(
                 raw_shape if categorical else shape,
@@ -614,7 +628,10 @@ def capabilities(
         "roles": {name: str(role) for name, role in roles.items()},
         "factors": factor_summary(spec, collapsed),
         "grouping": grouping_summary(spec, collapsed),
-        "variants": variant_summary(spec, table),
+        # One entry per layer: its slots and what each resolved to, whether
+        # it is drawn and why not, and the plot types it may switch to
+        # (`layer_summary`, the one owner).
+        "layers": layer_summary(spec, table, entries),
         # The Time zone control: whether a datetime is in play, the mode, and
         # the zones the data holds (temporal.time_zone_summary).
         "time_zone": time_zone_summary(spec, derived),
@@ -629,11 +646,12 @@ def capabilities(
         "categorical": categorical_summary(kind_spec, derived),
         # Bar options: stacking, and what stacking turns off.
         "bar": bar_summary(spec),
-        # The X variable picker's current state. Which variables it may offer
-        # is the source's question (`DataSource.joinable_with`), answered by
-        # the GUI's variable list, not by this one loaded table.
+        # Whether the figure has a numeric x from a variable (x–y layers), and
+        # whether it is a datetime. Which variables a slot may take is the
+        # source's question (`slot_candidates`), not this table's.
         "x_measure": {
-            "current": spec.x_measure,
+            # The variable(s) on x, never the stack's own `x` column.
+            "current": " / ".join(_stacked_variables(spec, "x")) or None,
             "temporal": bool(
                 spec.x_measure is not None
                 and spec.x_measure in derived.measure_names
@@ -673,26 +691,22 @@ class MarkPlan:
         }
 
 
+@takes_compiled
 def panel_report(spec: PlotSpec, table: LongTable) -> dict:
-    """``{"labels": {row: panel}, "conflicts": {row: reason}}`` for the rows
-    of a plot-level figure; both empty otherwise. ``table`` is the source
-    table (before the rows fold into ``Variant``)."""
+    """``{"labels": {layer: panel}, "conflicts": {layer: reason}}`` for the
+    layers of a plot-level figure; both empty otherwise."""
     from ..reduce.panel_assignment import panel_conflicts, panel_labels
-    from ..reduce.variants import defined_sets, set_name
+    from .slots import drawn_layers
 
-    sets = defined_sets(spec.variant_sets)
-    if spec.figure_level is None or len(sets) < 2:
+    if spec.figure_level is None or len(drawn_layers(spec.layers)) < 2:
         return {"labels": {}, "conflicts": {}}
-    names = [
-        set_name(s, i, primary=spec.y_measure, latest_column=table.latest_column)
-        for i, s in enumerate(sets)
-    ]
     return {
-        "labels": panel_labels(spec, table, names, sets),
-        "conflicts": panel_conflicts(spec, table, names, sets),
+        "labels": panel_labels(spec.layers, table),
+        "conflicts": panel_conflicts(spec.layers, table),
     }
 
 
+@takes_compiled
 def mark_plan(
     spec: PlotSpec,
     table: LongTable,
@@ -700,9 +714,11 @@ def mark_plan(
     roles: dict[str, Role] | None = None,
     raw_shape: Shape | None = None,
 ) -> list[MarkPlan]:
-    """One :class:`MarkPlan` per layer, or ``[]`` without a plot level.
+    """One :class:`MarkPlan` per drawn layer (``variable`` is the LAYER's
+    name), or ``[]`` without a plot level.
 
-    The kind is the one the figure draws (``spec.kind``); the rule it follows
+    The kind is the one the layer draws (``CompiledSpec.layer_kinds``); the
+    rule it follows
     is ``default_plot``"'s (1-D: a line per record, a band in Summary;
     scalars: per ``available_plots``). ``roles`` are the completed roles.
     """
@@ -714,45 +730,52 @@ def mark_plan(
     raw_shape = raw_shape or table.shape_of(spec.y_measure)
     color = spec.color if spec.color in roles else None
     inside = [k for k in hierarchy_keys(table) if roles.get(k) is not Role.ITERATE]
-    panels = tuple(k for k in inside if roles.get(k) is Role.FACET)
+    # A dict's fields are panels too (figure_level_roles); named here so the
+    # text says what the figure draws.
+    fields = [f.name for f in table.factors if f.is_field]
+    panels = tuple(k for k in [*inside, *fields] if roles.get(k) is Role.FACET)
     averaged = tuple(k for k in inside if roles.get(k) is Role.COLLAPSE)
     one_each = [k for k in inside if roles.get(k) is Role.GROUP and k != color]
     shade = one_each[-1] if one_each and raw_shape is Shape.SERIES_1D and not spec.summary else None
     numeric = raw_shape is Shape.SERIES_1D or spec.x_measure is not None
-    if numeric and spec.summary:
-        what = f"{spec.aggregate.statistic} \u00b1 {spec.aggregate.error} over {', '.join(averaged) or 'nothing'}"
-    elif numeric:
-        what = f"one {spec.kind} per {shade}" if shade else f"one {spec.kind}"
-    else:
-        what = f"{spec.kind}"
-        if averaged:
-            what += f", averaged over {', '.join(averaged)}"
-    parts = [what]
-    if color:
-        parts.append(f"coloured by {color}")
-    if shade and spec.shade == "gradient":
-        parts.append(f"shaded by {shade}")
-    if panels:
-        parts.append(f"panels by {', '.join(panels)}")
-    variables = [vs.variable or spec.y_measure for vs in spec.variant_sets] or list(spec.measures)
+
+    def text_for(kind: PlotKind) -> str:
+        if numeric and spec.summary:
+            what = f"{spec.aggregate.statistic} \u00b1 {spec.aggregate.error} over {', '.join(averaged) or 'nothing'}"
+        elif numeric:
+            what = f"one {kind} per {shade}" if shade else f"one {kind}"
+        else:
+            what = f"{kind}"
+            if averaged:
+                what += f", averaged over {', '.join(averaged)}"
+        parts = [what]
+        if color:
+            parts.append(f"coloured by {color}")
+        if shade and spec.shade == "gradient":
+            parts.append(f"shaded by {shade}")
+        if panels:
+            parts.append(f"panels by {', '.join(panels)}")
+        return "; ".join(parts)
+
     plans = [
         MarkPlan(
-            variable=str(name),
-            kind=str(spec.kind),
+            variable=name,
+            kind=str(kind),
             color=color,
             shade=shade,
             panels=panels,
             averaged=averaged,
             summary=spec.summary,
             reference=False,
-            text="; ".join(parts),
+            text=text_for(kind),
         )
-        for name in dict.fromkeys(variables)
+        for name, kind in (spec.layer_kinds or {spec.name or "": spec.kind}).items()
     ]
     Log.debug("[mark_plan] %s", [p.text for p in plans], layer="scistackplot")
     return plans
 
 
+@takes_compiled
 def empty_capabilities(spec: PlotSpec) -> dict:
     """The capability report of a figure with no data (``PlotSpec.empty``).
 
@@ -761,7 +784,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
     reason "no data". ``empty`` is the one flag the panel keys its blank state
     off.
     """
-    no_data = "Add a variable to plot."
+    no_data = "Add a layer to plot."
     Log.info("[empty_spec] capabilities: no variable plotted", layer="scistackplot")
     return {
         "empty": True,
@@ -788,7 +811,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "roles": {},
         "factors": [],
         "grouping": None,
-        "variants": None,
+        "layers": [],
         "time_zone": None,
         "histogram": None,
         "regression": None,
@@ -817,6 +840,7 @@ CATEGORICAL_TILES: tuple[tuple[PlotKind, CategoricalStat, str], ...] = (
 )
 
 
+@takes_compiled
 def categorical_kind_entries(
     spec: PlotSpec,
     table: LongTable,
@@ -875,7 +899,7 @@ def categorical_kind_entries(
         )
     Log.debug(
         "categorical kinds for %r: %d of %d tile(s) available; current %s/%s",
-        spec.y_measure,
+        spec.value_text,
         sum(1 for e in entries if e["available"]),
         len(CATEGORICAL_TILES),
         spec.kind,
@@ -885,6 +909,7 @@ def categorical_kind_entries(
     return entries
 
 
+@takes_compiled
 def categorical_summary(spec: PlotSpec, table: LongTable) -> dict:
     """The Categories section: whether the measure is text, what it is drawn
     as, its categories (the "one category" picker) and why it cannot be
@@ -908,6 +933,7 @@ def categorical_summary(spec: PlotSpec, table: LongTable) -> dict:
     }
 
 
+@takes_compiled
 def bar_summary(spec: PlotSpec) -> dict:
     """The bar options: whether they apply (a bar kind), whether the bars
     stack, and what stacking turns off — said once here, shown in the panel."""
@@ -924,6 +950,7 @@ def bar_summary(spec: PlotSpec) -> dict:
     }
 
 
+@takes_compiled
 def histogram_summary(spec: PlotSpec, table: LongTable) -> dict:
     """The Histogram section's data model: whether it applies, whether the
     binned measure is a datetime (the width then takes a duration), the
@@ -941,6 +968,7 @@ def histogram_summary(spec: PlotSpec, table: LongTable) -> dict:
     }
 
 
+@takes_compiled
 def kde_summary(spec: PlotSpec, table: LongTable) -> dict:
     """The Density curve section's data model: whether it applies, the
     current settings and their problem (``kde.kde_problem``)."""
@@ -952,6 +980,7 @@ def kde_summary(spec: PlotSpec, table: LongTable) -> dict:
     }
 
 
+@takes_compiled
 def regression_summary(spec: PlotSpec, table: LongTable) -> dict:
     """The Regression section's data model."""
     applies = spec.kind is PlotKind.REGRESSION
@@ -981,6 +1010,7 @@ def _difference_bars_summary(spec: PlotSpec, shape: Shape, temporal: bool = Fals
     }
 
 
+@takes_compiled
 def sample_overlay_summary(
     spec: PlotSpec, roles: dict[str, Role], table: LongTable, shape: Shape
 ) -> dict:
@@ -1041,6 +1071,7 @@ def sample_overlay_summary(
     }
 
 
+@takes_compiled
 def factors_menu(spec: PlotSpec, table: LongTable, factor: str) -> list[dict]:
     """What the **Factors** dropdown lists for one factor.
 
@@ -1066,6 +1097,7 @@ def factors_menu(spec: PlotSpec, table: LongTable, factor: str) -> list[dict]:
     return options
 
 
+@takes_compiled
 def grouping_summary(spec: PlotSpec, table: LongTable) -> dict:
     """The Grouping section's whole data model.
 
@@ -1105,6 +1137,7 @@ def grouping_summary(spec: PlotSpec, table: LongTable) -> dict:
     }
 
 
+@takes_compiled
 def grouping_refusal(spec: PlotSpec, table: LongTable) -> str | None:
     """Why factors may not group this measure at all, or None when they may.
 
@@ -1120,6 +1153,7 @@ def grouping_refusal(spec: PlotSpec, table: LongTable) -> str | None:
     return None
 
 
+@takes_compiled
 def factor_summary(spec: PlotSpec, derived: LongTable) -> list[dict]:
     """Every factor the panel renders, plus which of its levels survive filters.
 
@@ -1181,253 +1215,134 @@ def factor_summary(spec: PlotSpec, derived: LongTable) -> list[dict]:
     return factors
 
 
-def variant_summary(spec: PlotSpec, table: LongTable) -> dict:
-    """The variant picker's whole data model, and the combination readout.
+@takes_compiled
+def _stacked_variables(spec, role):
+    from .compiled import stacked_variables  # compiled imports this module's peers
 
-    Three things, all measured against the same frame the renderer will use:
+    return stacked_variables(spec, role)
 
-    ``sets``
-        One entry per named variant — its label (the user's, or the auto one it
-        would carry), the selection it holds, and **how many rows it actually
-        matched**. That last number is the one that catches real mistakes: a
-        variant selecting a combination nobody ever ran is indistinguishable
-        from a working one until the series silently fails to appear.
-    ``factors``
-        Every variant axis in the data with its levels and its ``origin``, so
-        the popup can map an axis to the pipeline node that produced it without
-        parsing ``Code:`` or ``fn.param`` out of a column name. Taken from the
-        table BEFORE selection, deliberately: an axis a set has already pinned
-        is precisely the one the user needs to be able to re-open and change.
-    ``total_combinations`` / ``selected_combinations``
-        How much of the variant space the current selection covers.
 
-    **Why the counts are measured, not computed.** Multiplying level counts
-    would be wrong in two ways that matter. The default selection is on
-    ``CodeIsLatest``, which is deliberately *not* a variant factor, so a purely
-    combinatorial count would report every combination as selected while the
-    figure showed half of them. And real data is ragged: a location never re-run
-    under the newest code has no row for that combination, so the Cartesian
-    product overstates what exists. Both numbers therefore come from the frame,
-    through the same :func:`~scistackplot.reduce.variants.variant_set_mask` the
-    renderer applies — a readout the figure could disagree with would be worse
-    than none.
+def _add_slot_names(entries: list[dict], plot_types=()) -> None:
+    """Each kind entry's ``slots``: the slot names a layer of that kind has
+    (``slots.slots_of``, their owner; a plot type's are its data
+    parameters). The rail re-keys a layer onto them when its kind changes,
+    so it never hard-codes which kinds take an x."""
+    from .slots import slots_of
 
-    ``selected_combinations`` of 0 is a legitimate state to display (the user
-    has deselected everything); it is ``roles.validate``'s job to refuse
-    rendering it, not this function's to hide it.
-    """
-    import pandas as pd
-
-    from ..reduce.variants import (
-        VariantSet,
-        auto_label,
-        defined_sets,
-        effective_selection,
-        is_stated,
-        label_variable,
-        resolve_selection,
-        row_mask,
-        set_name,
-        spanned_code_axes,
-    )
-
-    frame = table.frame
-    names = [f.name for f in table.variant_factors if f.name in frame.columns]
-
-    sets = []
-    # With nothing selected — no rows, or none filled in yet — the figure draws
-    # what an EMPTY row selects (the source default: current code), so that is
-    # what is "on screen" here too. Measured by the same owner, `row_mask`.
-    kept_mask = (
-        row_mask(table, spec, VariantSet())
-        if not defined_sets(spec.variant_sets)
-        else pd.Series(False, index=frame.index)
-    )
-    claimed = pd.Series(False, index=frame.index)
-    for index, variant in enumerate(spec.variant_sets):
-        # "Says something", which row 0 always does — it is the figure's
-        # subject whether or not it narrows anything (`variants.is_stated`).
-        # NOT the same question as `defined_sets`, which decides whether the
-        # figure needs a `Variant` factor at all: a lone empty row 0 is stated
-        # and folds to nothing, because one series needs no factor.
-        defined = is_stated(variant, index)
-        if defined:
-            mask = row_mask(table, spec, variant)
-            # First-match-wins, mirroring apply_variant_sets: the count shown
-            # must be the number of rows this variant contributes to the figure,
-            # not the number it would match on its own.
-            fresh = mask & ~claimed
-            claimed |= fresh
-            kept_mask |= fresh
-        else:
-            # An unfilled row is inert — it claims nothing and changes nothing,
-            # so it must not be reported as having matched nothing either.
-            fresh = pd.Series(False, index=frame.index)
-        sets.append(
-            {
-                "name": set_name(
-                    variant,
-                    index,
-                    primary=spec.y_measure,
-                    latest_column=table.latest_column,
-                ),
-                # What the name BOX shows as its placeholder. Built from the
-                # same rule as `name`, minus the user's override — the box has
-                # to keep following the selection while it is being edited.
-                "auto_label": auto_label(
-                    variant.selection,
-                    index=index,
-                    variable=label_variable(variant, index, spec.y_measure),
-                    latest_column=table.latest_column,
-                    frozen=None if variant.follow_latest else variant.frozen,
-                ),
-                "explicit_name": variant.name,
-                # A reopened saved plot's versions, and whether the row follows
-                # latest instead (docs/claude/variant-row-selection.md).
-                "frozen": {c: list(v) for c, v in variant.frozen.items()},
-                "follow_latest": variant.follow_latest,
-                "selection": dict(variant.selection),
-                # None means the primary measure; the GUI shows that as the
-                # dropdown's default rather than inventing a name for it.
-                "variable": variant.variable,
-                "defined": defined,
-                "row_count": int(fresh.sum()),
-                # Code axes this variant leaves open and disagrees on. Reported
-                # per row because that is where the fix is (pin a version, or
-                # split the row), and because the column itself is no longer
-                # offered as a factor.
-                "spans": spanned_code_axes(
-                    frame[fresh], effective_selection(variant, table), table
-                )
-                if defined
-                else {},
-                # What this selection actually resolved to, and — when it
-                # resolved to nothing — what it could have selected instead.
-                #
-                # A pin is applied blindly (`variants.default_selection`), so a
-                # combination nobody ever ran selects zero rows and draws an
-                # empty figure from controls that look correctly filled in.
-                # "Empty" on its own is indistinguishable from a broken panel;
-                # the attempted combination beside the available ones is what
-                # turns it into something the user can act on in one step.
-                #
-                # Computed only for a defined row that matched nothing: on the
-                # common path this is pure cost, and the answer ("what else is
-                # there") is only ever interesting when the answer to "what did
-                # I get" is nothing.
-                "resolved": _jsonable_selection(
-                    resolve_selection(
-                        frame,
-                        effective_selection(variant, table),
-                        latest_column=table.latest_column,
-                    )
-                )
-                if defined
-                else {},
-                "available": _available_combinations(frame, spec, variant, table)
-                if defined and not fresh.any()
-                else [],
-            }
-        )
-
-    if not names:
-        return {
-            "sets": sets,
-            "factors": [],
-            "total_combinations": 0,
-            "selected_combinations": 0,
-        }
-
-    kept = frame[kept_mask]
-    as_text = frame[names].astype(str)
-    total = len(as_text.drop_duplicates())
-    selected = len(kept[names].astype(str).drop_duplicates()) if len(kept) else 0
-
-    factors = []
-    for factor in table.variant_factors:
-        if factor.name not in frame.columns:
+    params = {sig.function: list(sig.data_params) for sig in plot_types}
+    for entry in entries:
+        try:
+            kind = PlotKind(entry.get("kind"))
+        except ValueError:
             continue
-        levels = [str(level) for level in factor.levels]
-        surviving = set(kept[factor.name].astype(str)) if len(kept) else set()
-        factors.append(
+        if kind is PlotKind.CUSTOM:
+            entry["slots"] = params.get((entry.get("custom") or {}).get("function"), [])
+        else:
+            entry["slots"] = list(slots_of(kind))
+
+
+def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None) -> list[dict]:
+    """One entry per layer of ``spec`` (axis lines included), for the rail:
+
+    ``name`` / ``kind`` / ``group``
+        The layer, its plot type, and its stack group (``slots.stack_group``).
+    ``slots``
+        ``{slot: {variable, variant, resolved, label}}``: the variant as the
+        slot states it, the levels it RESOLVED to when loaded ("latest" as the
+        ordinal it was: ``LongTable.layer_selections``) and that as words
+        (``variants.short_label``).
+    ``drawn`` / ``rows`` / ``notes``
+        Whether its rows are in the figure, how many, and every reason the
+        loader gave (left out, locations not run at its variant).
+    ``follows``
+        A drawn layer whose reduction settings follow the lead layer's
+        (``compiled.lead_notes``), or None.
+    ``kinds``
+        ``[{kind, available, reason}]``: the figure's kind list
+        (``kind_entries``) as THIS layer may use it. A layer after the lead
+        is limited to the lead's stack group; an x–y type on a layer without
+        an x slot says ``needs_x``, another type on a layer with one
+        ``drops_x``.
+    """
+    from ..reduce.variants import short_label
+    from .compiled import LAYER_FACTOR, lead_layer, lead_notes
+    from .slots import XY_KINDS, group_problem, is_axis_line, stack_group
+
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    lead = lead_layer(source)
+    follows = lead_notes(source)
+    problems = group_problem(source.layers)
+    frame = table.frame
+    counts = (
+        frame[LAYER_FACTOR].astype(str).value_counts().to_dict()
+        if LAYER_FACTOR in frame.columns
+        else {}
+    )
+    out = []
+    for layer in source.layers:
+        resolved = table.layer_selections.get(layer.name, {})
+        slots = {
+            name: {
+                "variable": slot.variable,
+                "variant": dict(slot.variant),
+                "resolved": dict(resolved.get(name, {})),
+                "label": short_label(resolved.get(name, {})),
+            }
+            for name, slot in layer.slots.items()
+        }
+        notes = list(table.layer_notes.get(layer.name, []))
+        if layer.name in problems and problems[layer.name] not in notes:
+            notes.insert(0, problems[layer.name])
+        axis = is_axis_line(layer)
+        rows = int(counts.get(layer.name, 0))
+        kinds = []
+        for entry in kind_entries or []:
+            kind = entry.get("kind")
+            available, reason = bool(entry.get("available")), entry.get("reason")
+            try:
+                as_kind = PlotKind(kind)
+            except ValueError:
+                as_kind = None
+            if (
+                available
+                and lead is not None
+                and layer.name != lead.name
+                and as_kind is not None
+                and stack_group(as_kind) != stack_group(lead.kind)
+            ):
+                available, reason = False, (
+                    f"Stacked with {lead.name!r} ({lead.kind}), which is reduced "
+                    f"another way; one figure cannot hold both yet."
+                )
+            kinds.append(
+                {
+                    **entry,
+                    "available": available,
+                    "reason": reason,
+                    "needs_x": as_kind in XY_KINDS and "x" not in layer.slots,
+                    "drops_x": as_kind is not None and as_kind not in XY_KINDS and "x" in layer.slots,
+                }
+            )
+        out.append(
             {
-                "name": factor.name,
-                "levels": levels,
-                "selected": [level for level in levels if level in surviving],
-                # Code axes read differently from experimental conditions —
-                # one is usually pinned, the other usually faceted — so the GUI
-                # needs to tell them apart without parsing the name itself.
-                "is_code": factor.name.startswith(CODE_FACTOR_PREFIX),
-                # Run-option axes present like code axes (pinned, function-owned)
-                # but carry flag labels, not ordinals.
-                "is_run": factor.name.startswith(RUN_FACTOR_PREFIX),
-                "origin": factor.origin,
+                "name": layer.name,
+                "kind": str(layer.kind),
+                "group": stack_group(layer.kind),
+                "axis_line": axis,
+                "lead": lead is not None and layer.name == lead.name,
+                "slots": slots,
+                "drawn": rows > 0 or (axis and layer.name not in problems),
+                "rows": rows,
+                "notes": notes,
+                "follows": follows.get(layer.name),
+                "kinds": kinds,
             }
         )
-
-    return {
-        "sets": sets,
-        "factors": factors,
-        "total_combinations": total,
-        "selected_combinations": selected,
-        "latest_column": table.latest_column,
-    }
-
-
-#: Variant combinations offered when a selection matched nothing. A list long
-#: enough to find the near miss in, short enough to read without scrolling —
-#: and bounded, because a ragged project can hold hundreds.
-AVAILABLE_COMBINATION_LIMIT = 12
-
-
-def _jsonable_selection(selection: dict) -> dict:
-    """A resolved selection as plain JSON.
-
-    ``resolve_selection`` hands back whatever the frame holds — numpy scalars,
-    booleans, lists — and this crosses a JSON-RPC boundary.
-    """
-    from .table import _jsonable
-
-    def one(value):
-        if isinstance(value, (list, tuple, set, frozenset)):
-            return [_jsonable(item) for item in value]
-        return _jsonable(value)
-
-    return {key: one(value) for key, value in selection.items()}
-
-
-def _available_combinations(frame, spec, variant, table) -> list[dict]:
-    """Variant combinations that DO exist, for a selection that matched none.
-
-    Scoped to the row's own variable, because that is what the row is asking
-    about: offering ``FilteredEMG``'s combinations to a row that plots
-    ``RawEMG`` would send the user to fix the wrong thing.
-
-    Ordered by the axes' declared level order so the list reads the same way
-    twice, and capped at :data:`AVAILABLE_COMBINATION_LIMIT` — a ragged project
-    can hold hundreds, and a wall of them answers nothing that the first dozen
-    does not.
-    """
-    from .table import natural_sort_key
-    from ..reduce.variants import VARIABLE_COLUMN
-
-    names = [f.name for f in table.variant_factors if f.name in frame.columns]
-    if not names:
-        return []
-
-    rows = frame
-    if VARIABLE_COLUMN in frame.columns:
-        wanted = variant.variable or spec.y_measure
-        rows = frame[frame[VARIABLE_COLUMN].astype(str) == wanted]
-    if rows.empty:
-        return []
-
-    combos = rows[names].astype(str).drop_duplicates()
-    ordered = sorted(
-        (tuple(row) for row in combos.itertuples(index=False)),
-        key=lambda values: tuple(natural_sort_key(v) for v in values),
+    Log.debug(
+        "[layers] summary: %s",
+        {e["name"]: (e["kind"], e["rows"], len(e["notes"])) for e in out},
+        layer="scistackplot",
     )
-    return [
-        dict(zip(names, values, strict=True))
-        for values in ordered[:AVAILABLE_COMBINATION_LIMIT]
-    ]
+    return out
+
+

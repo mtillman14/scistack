@@ -79,20 +79,12 @@ SHAM_BARS = (
 
 
 def _spec(*bars: DifferenceBar, **extra) -> PlotSpec:
-    return PlotSpec(
-        measures=["Step"],
-        kind=PlotKind.BAR,
-        roles={
+    return PlotSpec.of("Step", PlotKind.BAR, roles={
             "group": Role.ITERATE,
             "side": Role.FACET,
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
-        },
-        groups=["session"],
-        difference_bars=list(bars),
-        style=StyleOptions(width=6.0, height=4.0),
-        **extra,
-    )
+        }, groups=["session"], difference_bars=list(bars), style=StyleOptions(width=6.0, height=4.0), **extra)
 
 
 def _top(figure) -> float:

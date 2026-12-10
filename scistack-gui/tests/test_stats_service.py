@@ -27,10 +27,9 @@ def _clear_source_cache():
 
 def _plot() -> dict:
     return {
-        "measures": ["RawSignal"],
+        "layers": [{"name": "RawSignal", "kind": "bar", "slots": {"value": {"variable": "RawSignal"}}}],
         "roles": {"session": "group", "subject": "collapse"},
         "groups": ["session"],
-        "kind": "bar",
     }
 
 
@@ -51,7 +50,7 @@ def test_handlers_are_registered():
 def test_open_from_a_figure_seeds(populated_db):
     spec = _seeded(populated_db)
     assert spec["descriptives"]["cell"] == "mean_sd"
-    assert spec["design"]["measures"] == ["RawSignal"]
+    assert [lay["slots"]["value"]["variable"] for lay in spec["design"]["layers"]] == ["RawSignal"]
 
 
 def test_compute_returns_both_tabs_as_grids(populated_db):
@@ -82,13 +81,13 @@ def test_a_figure_saves_with_its_table_settings(populated_db):
     from scistack_gui.services import saved_plot_service
 
     stats = {k: v for k, v in _seeded(populated_db).items() if k not in ("design", "guide")}
-    saved = saved_plot_service.save(populated_db, "RawSignal", "Fig", _plot(), {}, stats=stats)
+    saved = saved_plot_service.save(populated_db, "Fig", _plot(), {}, stats=stats)
     assert saved["ok"]
     opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])["plot"]
     assert opened["stats"]["comparisons"][0]["id"] == "a1", "the table settings come back with the figure"
     assert "design" not in opened["stats"]
     assert opened["stats_notes"] == []
-    plain = saved_plot_service.save(populated_db, "RawSignal", "Plain", _plot(), {})
+    plain = saved_plot_service.save(populated_db, "Plain", _plot(), {})
     assert saved_plot_service.open_plot(populated_db, plain["plot"]["plot_id"])["plot"]["stats"] is None
 
 

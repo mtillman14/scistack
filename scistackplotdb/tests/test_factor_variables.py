@@ -46,7 +46,8 @@ def _spec(**kwargs) -> PlotSpec:
         factor_variables=CONDITION,
     )
     base.update(kwargs)
-    return PlotSpec(**base)
+    (variable,) = base.pop("measures")
+    return PlotSpec.of(variable, base.pop("kind", None), **base)
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +357,7 @@ def test_the_endpoint_passes_the_group_as_its_own_input(seeded):
     from scistackplotdb import generate_endpoint
 
     table = ScidbSource(seeded).get_table(["StepLength"], factor_variables=CONDITION)
-    code = generate_endpoint(_spec(), table, input_variable="StepLength")
+    code = generate_endpoint(_spec(), table)
 
     assert '"group_condition": Condition,' in code.foreach_source
     assert "group_condition" in code.function_source
@@ -374,7 +375,7 @@ def test_the_endpoint_passes_a_column_as_a_column_selection(with_demographics):
     table = ScidbSource(with_demographics).get_table(
         ["StepLength"], factor_variables=GROUP
     )
-    code = generate_endpoint(spec, table, input_variable="StepLength")
+    code = generate_endpoint(spec, table)
 
     assert (
         '"group_demographics_interventiongroup": '
@@ -1013,7 +1014,7 @@ def test_a_pinned_grouping_is_hashable_and_memoizes(two_label_variants):
 
 def test_a_pinned_grouping_round_trips_through_the_spec():
     group = FactorVariable("Demographics", "Sex", variant={"CodeIsLatest": True})
-    spec = PlotSpec(measures=["StepLength"], factor_variables=[group])
+    spec = PlotSpec.of("StepLength", factor_variables=[group])
 
     restored = PlotSpec.from_dict(spec.to_dict())
 
@@ -1042,7 +1043,7 @@ def test_the_pin_reaches_the_generated_endpoint(two_label_variants):
     table = source.get_table(["StepLength"], factor_variables=[group])
     spec = _spec(factor_variables=[group])
 
-    code = generate_endpoint(spec, table, input_variable="StepLength")
+    code = generate_endpoint(spec, table)
 
     assert "Variant(GroupLabel" in code.foreach_source
     assert "'a'" in code.foreach_source
@@ -1055,7 +1056,7 @@ def test_an_unpinned_grouping_exports_no_variant_wrapper(seeded):
     from scistackplotdb import generate_endpoint
 
     table = ScidbSource(seeded).get_table(["StepLength"], factor_variables=CONDITION)
-    code = generate_endpoint(_spec(), table, input_variable="StepLength")
+    code = generate_endpoint(_spec(), table)
 
     # A wrapped one would read `"group_condition": Variant(Condition, ...)`.
     assert '"group_condition": Condition,' in code.foreach_source
@@ -1134,18 +1135,13 @@ def test_without_the_grouping_the_label_column_is_not_a_field(with_gait):
 
 def test_own_column_takes_a_role(with_gait):
     table = ScidbSource(with_gait).get_table(["Gait"], factor_variables=SIDE)
-    spec = PlotSpec(
-        measures=["Gait"],
-        factor_variables=SIDE,
-        kind=PlotKind.BAR,
-        roles={
+    spec = PlotSpec.of("Gait", PlotKind.BAR, factor_variables=SIDE, roles={
             "Side": Role.GROUP,
             "ColName": Role.FACET,
             "subject": Role.COLLAPSE,
             "session": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-    )
+        })
 
     figures = resolve(spec, table)
 
@@ -1182,12 +1178,11 @@ def test_an_unknown_own_column_says_what_the_variable_holds(with_gait):
 
 
 def test_own_column_is_not_a_joined_input():
-    spec = PlotSpec(
-        measures=["Gait"],
-        factor_variables=[*SIDE, FactorVariable("Condition")],
-    )
+    from scistackplot import compile_spec
 
-    assert spec.joined_factor_variables == [FactorVariable("Condition")]
+    spec = PlotSpec.of("Gait", factor_variables=[*SIDE, FactorVariable("Condition")])
+
+    assert compile_spec(spec).joined_factor_variables == [FactorVariable("Condition")]
     # Another variable's column of the same name is still joined.
     assert not FactorVariable("Demographics", "Side").is_own_column("Gait")
 
@@ -1195,20 +1190,15 @@ def test_own_column_is_not_a_joined_input():
 def test_the_endpoint_passes_no_input_for_an_own_column(with_gait):
     from scistackplotdb import generate_endpoint
 
-    spec = PlotSpec(
-        measures=["Gait"],
-        factor_variables=SIDE,
-        kind=PlotKind.BAR,
-        roles={
+    spec = PlotSpec.of("Gait", PlotKind.BAR, factor_variables=SIDE, roles={
             "Side": Role.GROUP,
             "ColName": Role.FACET,
             "subject": Role.COLLAPSE,
             "session": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-    )
+        })
     table = ScidbSource(with_gait).get_table(["Gait"], factor_variables=SIDE)
-    code = generate_endpoint(spec, table, input_variable="Gait")
+    code = generate_endpoint(spec, table)
 
     assert "group_gait_side" not in code.source
     compile(code.source, "<generated>", "exec")
@@ -1223,18 +1213,13 @@ def test_generated_code_reproduces_the_own_column_grouping(with_gait):
 
     source = ScidbSource(with_gait)
     table = source.get_table(["Gait"], factor_variables=SIDE)
-    spec = PlotSpec(
-        measures=["Gait"],
-        factor_variables=SIDE,
-        kind=PlotKind.BAR,
-        roles={
+    spec = PlotSpec.of("Gait", PlotKind.BAR, factor_variables=SIDE, roles={
             "Side": Role.GROUP,
             "ColName": Role.FACET,
             "subject": Role.COLLAPSE,
             "session": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-    )
+        })
     generated = generate_plot_function(spec, table)
 
     namespace: dict = {}

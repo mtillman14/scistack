@@ -2,7 +2,7 @@
 // Moved verbatim out of PlotStudio.tsx (grug stage plotstudio_split,
 // docs/claude/grugbrain-principles.md); PlotStudio.tsx is the consumer.
 import type { PlotTypeSummary, SlotChoice } from './plotTypes'
-import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type VariantSet as GeneratedVariantSet, type PlotSpec } from '../../generated/api-types'
+import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type PlotSpec } from '../../generated/api-types'
 import { type KindTile } from './kindTiles'
 import { type PlotInstance } from './plotInstance'
 import { type SampleOverlay } from './showSample'
@@ -170,54 +170,46 @@ export interface KindInfo extends KindTile {
   /** Whether picking this kind reduces a 1-D measure to one value per record
    *  first. The kind IS the request to collapse; there is no separate toggle. */
   collapses?: boolean
+  /** The slots a layer of this kind has (`capability._add_slot_names`): the
+   *  rail re-keys a layer onto them when its kind changes. */
+  slots?: string[]
 }
 
-/** One variant factor as the picker renders it. Built entirely by
- *  `capability.variant_summary` — the GUI decides nothing about variants. */
-export interface VariantFactorInfo {
-  name: string
-  levels: string[]
-  /** Levels surviving the current selection, measured against the frame. */
-  selected: string[]
-  /** A code-version axis (`Code:bandpass`) rather than an experimental one. */
-  is_code: boolean
-  /** A run-options axis (`Run:loader`): which distribute/as_table the function
-   *  ran under. Presented like a code axis; levels are flag labels. */
-  is_run?: boolean
+/** A kind as ONE layer may use it (`capability.layer_summary`). */
+export interface LayerKindInfo extends KindInfo {
+  available: boolean
+  /** An x–y kind on a layer without an x slot: picking it asks for an x. */
+  needs_x?: boolean
+  /** Another kind on a layer with an x: picking it drops the x. */
+  drops_x?: boolean
 }
 
-/** One row of the Variants section, as the backend reports it back. */
-export interface VariantSetInfo {
-  /** What to show: the user's name, or the auto label when they haven't typed. */
+/** One slot of a layer as loaded: its variable, the variant it states, the
+ *  levels it resolved to ("latest" as the ordinal it was) and that in words. */
+export interface LayerSlotInfo {
+  variable: string
+  variant: Record<string, string>
+  resolved: Record<string, string>
+  label: string
+}
+
+/** One layer of the figure (`capability.layer_summary`, the one owner). */
+export interface LayerInfo {
   name: string
-  auto_label: string
-  /** null until the user names it — that is what keeps the label following the
-   *  selection while it is still being edited. */
-  explicit_name: string | null
-  selection: Record<string, unknown>
-  /** False for a row added but not filled in yet. Such a row is inert — it
-   *  changes nothing about the figure until it says something. */
-  defined: boolean
-  /** Rows this variant contributes to the figure. Zero is the number worth
-   *  showing: a variant selecting a combination nobody ran looks exactly like a
-   *  working one until its series fails to appear. */
-  row_count: number
-  /** Code axes this variant left open and whose versions its rows disagree on.
-   *  Reported here because the code columns are no longer offered as factors —
-   *  the fix is on this row, not in Factors.
-   *
-   *  Carries WHICH LOCATIONS hold WHICH VERSION, not just a count: this is now
-   *  reported for the ordinary per-location "latest" state too (reversed
-   *  2026-09-11), and "pools 2 versions" on the most common state in the system
-   *  would be noise. "v2 is only subject 01" is a sentence you can act on. */
-  spans: Record<string, SpanInfo>
-  /** What the selection resolved to — `latest` becomes the per-location flag,
-   *  so this is not the same thing as `selection`. */
-  resolved: Record<string, unknown>
-  /** Variant combinations that DO exist, populated ONLY when `row_count` is 0.
-   *  The pin is applied blindly, so an empty figure comes from controls that
-   *  look correctly filled in; this is what makes it self-explaining. */
-  available: Record<string, string>[]
+  kind: string
+  /** Its stack group (`slots.stack_group`): layers after the lead share it. */
+  group: string
+  axis_line: boolean
+  lead: boolean
+  slots: Record<string, LayerSlotInfo>
+  /** Whether its rows are in the figure, how many, and every reason the
+   *  loader gave (left out, locations not run at its variant). */
+  drawn: boolean
+  rows: number
+  notes: string[]
+  /** Set when this layer's reduction settings follow the lead's. */
+  follows: string | null
+  kinds: LayerKindInfo[]
 }
 
 export interface SpanInfo {
@@ -245,16 +237,6 @@ export function describeSpan(span: SpanInfo): string {
     return `${version} (${span.truncated ? `${listed}, …` : listed})`
   })
   return `${span.function}: ${parts.join('; ')}`
-}
-
-export interface VariantSummary {
-  sets: VariantSetInfo[]
-  factors: VariantFactorInfo[]
-  /** Combinations present in the data — measured, not level counts multiplied,
-   *  because real data is ragged and the default selection is on a non-factor
-   *  flag. */
-  total_combinations: number
-  selected_combinations: number
 }
 
 /** What the title badge says about the measure.
@@ -401,7 +383,8 @@ export interface Capabilities {
    *  rather than `describe.table.factors`, which is the pre-selection view. */
   factors?: FactorInfo[]
   grouping?: GroupingInfo
-  variants?: VariantSummary
+  /** One entry per layer, axis lines included (`capability.layer_summary`). */
+  layers?: LayerInfo[]
   /** Set on an empty spec (no variable plotted): the blank studio. */
   empty?: boolean
   /** How each layer draws under a plot level (`capability.mark_plan`); `text`
@@ -499,8 +482,6 @@ export interface GridMeta {
 }
 
 export type AxisSide = 'bottom' | 'left'
-
-export type VariantSet = GeneratedVariantSet
 
 /** The figure's spec: `PlotSpec.to_dict()` (GENERATED from the backend's wire
  *  model, scistack_gui.api.spec_wire; each field is documented there). */

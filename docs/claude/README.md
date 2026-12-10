@@ -44,11 +44,12 @@ Rules:
 - [How a function node's colour is decided](function-node-colour.md) — `function-node-colour.md`
 - [Input Markers: ColName, PathInput, PathOutput](input-markers-colname-pathinput-pathoutput.md) — `input-markers-colname-pathinput-pathoutput.md`
 - [Measure shape, and collapsing a 1-D measure to a scalar](measure-shape-and-collapse.md) — `measure-shape-and-collapse.md`
-- [Named Variant Rows, and the Variant-Selection DAG](plot-variant-rows.md) — `plot-variant-rows.md`
+- [Named Variant Rows, and the Variant-Selection DAG](plot-variant-rows.md) — `plot-variant-rows.md` — **superseded by layers (2026-12-09)**
 - [Per-panel overrides](per-panel-overrides.md) — `per-panel-overrides.md`
 - [Plot Studio controls: where each one lives and what it writes](plot-studio-controls.md) — `plot-studio-controls.md`
 - [Plot Studio's rail compared with ggplot2's layers](plot-studio-vs-ggplot2.md) — `plot-studio-vs-ggplot2.md`
-- [Plot levels, layers, panels and axis lines: how they fit together](plot-layers-and-levels.md) — `plot-layers-and-levels.md`
+- [Plot levels, layers, panels and axis lines: how they fit together](plot-layers-and-levels.md) — `plot-layers-and-levels.md` — **the layers model: layers, slots, one variant per slot**
+- [Plot layers and slots: what a plot is, and who owns each part](plot-layers-and-slots.md) — `plot-layers-and-slots.md` — **layers, slots, one variant per slot, the lead layer, the opening level, exports**
 - [Plot colours: pinned mark colours per level](plot-colors.md) — `plot-colors.md`
 - [Plot panel spacing: margins, cell gaps and bracket rows](plot-panel-spacing.md) — `plot-panel-spacing.md`
 - [Plot presets](plot-presets.md) — `plot-presets.md`
@@ -135,7 +136,7 @@ Rules:
 - [How a PathInput loader's node colour is decided (discovery gate + spelling rule)](pathinput-discovery-state.md) — `pathinput-discovery-state.md`
 - [Three identity layers, and how a PathInput-fed step moves through them](identity-layers-pathinput.md) — `identity-layers-pathinput.md`
 - [Variant Selection](variant-selection.md) — `variant-selection.md`
-- [What a variant row selects](variant-row-selection.md) — `variant-row-selection.md`
+- [What a variant row selects](variant-row-selection.md) — `variant-row-selection.md` — **superseded by layers (2026-12-09)**
 - [`__where` Provenance and Merge Constituent Loading](where-provenance-and-merge.md) — `where-provenance-and-merge.md`
 - [`where=` in the GUI: filters on every run, chips, the check figure](where-in-gui.md) — `where-in-gui.md`
 - [`distribute` vs the spread rule — two ways rows become records](distribute-vs-spread.md) — `distribute-vs-spread.md`

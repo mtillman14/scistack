@@ -2,21 +2,24 @@
  * The where= filters a function node carries, one chip each (issue #13).
  *
  * The chip TEXT comes from the backend (`whereChips`, scidb's `filter_label`);
- * this file never words a filter. Click a chip = a pooled histogram of the
- * filter's variable, coloured by whether each location matches. Right-click =
- * Histogram, "Plot <input> against it" (one entry per variable input of the
- * node), Edit (select the node: the Filters section is in its sidebar) and
- * Remove. Opening is by window event; PipelineDAG owns opening studios
- * (docs/claude/where-in-gui.md).
+ * this file never words a filter. Click a chip = Plot Studio on the filter's
+ * variable (an ordinary plot: the where= check that coloured locations by
+ * match was removed with layers, 2026-12-09). Right-click = Plot, Edit (select
+ * the node: the Filters section is in its sidebar) and Remove. Opening is by
+ * window event; PipelineDAG owns opening studios (docs/claude/where-in-gui.md).
  */
 
 import { useState } from 'react'
 import { callBackend } from '../../api'
-import {
-  OPEN_WHERE_CHECK_EVENT,
-  type StoredWhereFilter,
-  type WhereCheckTarget,
-} from '../PlotStudio/whereCheck'
+import { openPlotAt } from '../DataView/openDataView'
+
+/** One filter row of a node's stored `whereFilters`. */
+export type StoredWhereFilter = {
+  variable: string
+  column?: string | null
+  op: string
+  value: string
+}
 
 export interface WhereChip {
   index: number
@@ -27,39 +30,24 @@ export interface WhereChip {
 
 interface Props {
   nodeId: string
-  functionName: string
   chips: WhereChip[]
-  /** The node's stored rows, the check's filters. */
+  /** The node's stored rows (Remove rewrites them). */
   filters: StoredWhereFilter[]
-  /** The variable types wired into the node's inputs (`input_params` values). */
-  inputVariables: string[]
 }
 
-function openCheck(target: WhereCheckTarget) {
-  console.info('[where_check] open', {
-    node: target.nodeId,
-    filter: target.filterIndex,
-    against: target.against,
-  })
-  window.dispatchEvent(new CustomEvent<WhereCheckTarget>(OPEN_WHERE_CHECK_EVENT, { detail: target }))
+function openPlot(nodeId: string, chip: WhereChip) {
+  console.info('[where_chip] plot', { node: nodeId, filter: chip.index, variable: chip.variable })
+  openPlotAt({ variable: chip.variable, figureAt: [] })
 }
 
-export default function WhereChips({ nodeId, functionName, chips, filters, inputVariables }: Props) {
+export default function WhereChips({ nodeId, chips, filters }: Props) {
   const [menu, setMenu] = useState<{ chip: WhereChip; x: number; y: number } | null>(null)
   if (chips.length === 0) return null
-
-  const target = (chip: WhereChip, against: string | null): WhereCheckTarget => ({
-    nodeId,
-    functionName,
-    filters,
-    filterIndex: chip.index,
-    against,
-  })
 
   const remove = (chip: WhereChip) => {
     const rows = filters.filter((_, i) => i !== chip.index)
     callBackend('set_where_filters', { node_id: nodeId, filters: rows })
-      .catch(err => console.error('[where_check] remove failed', err))
+      .catch(err => console.error('[where_chip] remove failed', err))
   }
 
   return (
@@ -69,8 +57,8 @@ export default function WhereChips({ nodeId, functionName, chips, filters, input
           key={chip.index}
           type="button"
           style={styles.chip}
-          title="where= filter — click: histogram of this variable, coloured by which locations match. Right-click for more."
-          onClick={e => { e.stopPropagation(); openCheck(target(chip, null)) }}
+          title="where= filter — click: plot this variable. Right-click for more."
+          onClick={e => { e.stopPropagation(); openPlot(nodeId, chip) }}
           onContextMenu={e => {
             e.preventDefault()
             e.stopPropagation()
@@ -85,19 +73,9 @@ export default function WhereChips({ nodeId, functionName, chips, filters, input
           {/* A click anywhere else closes the menu. */}
           <div style={styles.scrim} onClick={() => setMenu(null)} onContextMenu={e => { e.preventDefault(); setMenu(null) }} />
           <div style={{ ...styles.menu, left: menu.x, top: menu.y }}>
-            <button type="button" style={styles.menuItem} onClick={() => { openCheck(target(menu.chip, null)); setMenu(null) }}>
-              Histogram of {menu.chip.variable}
+            <button type="button" style={styles.menuItem} onClick={() => { openPlot(nodeId, menu.chip); setMenu(null) }}>
+              Plot {menu.chip.variable}
             </button>
-            {inputVariables.map(variable => (
-              <button
-                key={variable}
-                type="button"
-                style={styles.menuItem}
-                onClick={() => { openCheck(target(menu.chip, variable)); setMenu(null) }}
-              >
-                Plot {variable} against {menu.chip.variable}
-              </button>
-            ))}
             <button type="button" style={styles.menuItem} onClick={() => setMenu(null)} title="Select the node: its Filters section edits this row">
               Edit (in the sidebar)
             </button>

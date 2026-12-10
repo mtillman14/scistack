@@ -37,7 +37,7 @@ def _x_axes(payload):
 
 
 def test_decisions_are_the_exports_at_the_size_asked(gait_table):
-    resolved = _one(replace(_graph2(), sample_color="subject"), gait_table)
+    resolved = _one(_graph2().with_settings(sample_color="subject"), gait_table)
     at_own = layout_decisions(resolved)
     assert (at_own["width_in"], at_own["height_in"]) == (8.0, 5.0)
     assert at_own["legend"]["below"]  # the x labels need the width at 8in
@@ -61,7 +61,7 @@ def test_the_preview_draws_the_tick_decision(gait_table):
 
 
 def test_the_preview_draws_the_legend_decision(gait_table):
-    resolved = _one(replace(_graph2(), sample_color="subject"), gait_table)
+    resolved = _one(_graph2().with_settings(sample_color="subject"), gait_table)
     decisions = layout_decisions(resolved)
     legend = render_plotly(resolved, decisions=decisions)["layout"]["legend"]
     assert decisions["legend"]["below"]
@@ -73,16 +73,7 @@ def test_a_wrapped_legend_title_is_wrapped_in_the_preview_too():
     from test_mpl_legend_fit import _roomy_x_table
     from scistackplot import PlotKind, PlotSpec, Role, StyleOptions
 
-    spec = PlotSpec(
-        measures=["M"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        color="session",
-        kind=PlotKind.BAR,
-        show_sample=["subject"],
-        sample_color="subject",
-        style=StyleOptions(text=FIXED_14, width=5.0, height=4.0),
-    )
+    spec = PlotSpec.of("M", PlotKind.BAR, roles={"session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"], color="session", show_sample=["subject"], sample_color="subject", style=StyleOptions(text=FIXED_14, width=5.0, height=4.0))
     resolved = _one(spec, _roomy_x_table())
     decisions = layout_decisions(resolved)
     assert "wrap_title" in decisions["legend"]["steps"]

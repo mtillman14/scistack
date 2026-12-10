@@ -9,7 +9,6 @@ DuckDB, records, or branch params.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -28,21 +27,10 @@ from scistackplot.reduce.categorical import MAX_CATEGORY_LEVELS
 from scistackplot.sources.dedup import SingleFlight
 from scistackplot.text.framesize import format_extent, frame_extent
 from scistackplot.sources import BaseSource, UnknownMeasureError
-from scistackplot.reduce.variants import VARIABLE_COLUMN
 from scistackplot.reduce.temporal import is_temporal_column
-from scistackplot.model.where_check import (
-    LEVEL_ORDER,
-    LEVEL_YES,
-    MATCHING_FACTOR,
-    WhereCheck,
-    filter_factor_name,
-    matching_verdict,
-    verdict_level,
-)
 
-from .hierarchy import join_frames, joinable, joined_levels
+from .hierarchy import joinable
 from .load import (
-    LATEST_COLUMN,
     column_levels,
     data_column_types_for,
     data_columns_for,
@@ -608,159 +596,58 @@ class ScidbSource(BaseSource):
         self,
         measures: list[str],
         *,
-        x_measure: str | None = None,
         factor_variables: list[FactorVariable] | None = None,
-        where_check: WhereCheck | None = None,
     ) -> LongTable:
         """
-        Build the long table for a plot's variables.
+        ONE variable's long table.
 
         Called by :meth:`~scistackplot.sources.base.BaseSource.get_table`, which
-        memoizes the result — this method always does the full work.
+        memoizes the result (and refuses more than one variable: several
+        variables in a figure are layers, ``reduce.layers``).
 
-        ``measures`` are the y variables. Several of them **stack**: one value
-        column plus a :data:`~scistackplot.reduce.variants.VARIABLE_COLUMN` saying
-        which variable each row came from, which is what lets a variant row
-        claim its own variable's rows and no others.
-
-        ``x_measure`` is the x axis of a relational plot and **joins** instead —
-        one x value per row of y, broadcast down the hierarchy when it lives at
-        a shallower level (see :mod:`.hierarchy`).
-
-        ``factor_variables`` are variables — or single columns of them — joined
+        ``factor_variables`` are variables, or single columns of them, joined
         in as **factors** rather than plotted: a subject-level ``Condition``
         holding stim/sham, or the ``InterventionGroup`` column of a wide
         demographics table, becomes a column every row carries and takes a role
         like any other factor.
-
-        The two are genuinely different operations, which is why they are
-        different parameters. Stacking two variables that a wide join would
-        have paired gives twice the rows and no pairing; joining two variables
-        that should have stacked silently drops every row without a partner.
         """
-        if not measures:
-            raise ValueError("get_table needs at least one measure (variable name).")
-        if len(measures) > 1 and x_measure is not None:
-            raise ValueError(
-                f"An x measure pairs with ONE y measure; got y={measures} and "
-                f"x={x_measure!r}. Stacked variables have no single value to "
-                f"pair each x with."
-            )
-
         factor_variables = list(factor_variables or [])
         known = registered_variables(self._db)
         # A text measure (`Gait (text)`) loads its variable (`text_fields`).
-        requested = [
-            *(base_variable(name) for name in measures),
-            *([x_measure] if x_measure else []),
-            *(group.variable for group in factor_variables),
-        ]
+        requested = [base_variable(measures[0]), *(group.variable for group in factor_variables)]
         unknown = [name for name in requested if name not in known]
         if unknown:
             # Same failure shape as the CSV source's unknown-column error, so
             # callers (and the GUI) handle one kind of "no such measure".
             raise UnknownMeasureError(f"Unknown variable(s) {unknown}. Available: {known}")
 
-        text_measures = [name for name in [*measures, x_measure] if name and is_text_measure(name)]
-        if text_measures and (len(measures) > 1 or x_measure is not None):
-            raise ValueError(
-                f"{text_measures} hold a variable's TEXT fields, which plot on "
-                f"their own: they cannot stack with another variable or pair with "
-                f"an x measure."
-            )
-        if where_check and len(measures) > 1:
-            raise ValueError(
-                "A where= check looks at ONE variable's locations; "
-                f"got {measures}. Remove the variant rows that add other variables."
-            )
-        if len(measures) > 1:
-            return self._stacked_table(measures, factor_variables)
-
         text_only = is_text_measure(measures[0])
         primary = self._variable_frame(base_variable(measures[0]))
         own = self._own_column_groups(primary, factor_variables)
         field_columns: list[str] = []
 
-        if x_measure is None:
-            if len(primary.data_columns) > 1:
-                frame, field_factor = self._melt_fields(
-                    primary,
-                    measures[0],
-                    carry=[group.column for group in own],
-                    text=text_only,
-                )
-                field_columns = [field_factor]
-            else:
-                frame = self._named_frame(primary, measures[0])
-                field_factor = None
-            levels = primary.levels
-            variant_columns = list(primary.variant_columns)
-            variant_axes = list(primary.variant_axes)
-            measure_names = [measures[0]]
-            measure_keys = {measures[0]: list(primary.levels)}
-            # Open on the current code version.
-            latest_column = primary.latest_column
-            default_pin = {latest_column: True} if latest_column else None
+        if len(primary.data_columns) > 1:
+            frame, field_factor = self._melt_fields(
+                primary,
+                measures[0],
+                carry=[group.column for group in own],
+                text=text_only,
+            )
+            field_columns = [field_factor]
         else:
-            secondary = self._variable_frame(x_measure)
-            pair = (measures[0], x_measure)
-            multi = [
-                name
-                for name, frame in zip(pair, (primary, secondary), strict=True)
-                if len(frame.data_columns) > 1
-            ]
-            if multi:
-                raise ValueError(
-                    f"{multi} store one column per dict/struct field, so there is "
-                    f"no single value to pair with another measure. Plot one of "
-                    f"them on its own (its fields become subplots), or save the "
-                    f"field you want as its own variable."
-                )
-            # Rename BEFORE joining. Two variables' data columns routinely share
-            # a name ("value" is the default), and renaming after the merge
-            # cannot separate them — one rename key silently shadows the other
-            # and the first measure's column vanishes.
-            left = replace(primary, frame=self._named_frame(primary, measures[0]))
-            right = replace(secondary, frame=self._named_frame(secondary, x_measure))
-            frame = join_frames(
-                left,
-                right,
-                left_value=measures[0],
-                right_value=x_measure,
-            )
-            levels = joined_levels(primary, secondary)
-            variant_columns = list(
-                dict.fromkeys(primary.variant_columns + secondary.variant_columns)
-            )
-            variant_axes = list(
-                {
-                    axis["column"]: axis
-                    for axis in primary.variant_axes + secondary.variant_axes
-                }.values()
-            )
-            measure_names = [measures[0], x_measure]
-            # Each side keeps ITS OWN level: a subject-level Mass broadcast across
-            # trial rows is still a subject-level variable (Stage 2 of the
-            # layers plan; `LongTable.measure_level`).
-            measure_keys = {
-                measures[0]: list(primary.levels),
-                x_measure: list(secondary.levels),
-            }
-            # `join_frames` now carries both sides' flags through the merge and
-            # ANDs them, so the pin-latest default applies to two-measure plots
-            # too. It used to drop the flag, which made a relational scatter the
-            # one place the default silently stopped protecting the figure.
-            latest_column = LATEST_COLUMN if LATEST_COLUMN in frame.columns else None
-            default_pin = {latest_column: True} if latest_column else None
-
+            frame = self._named_frame(primary, measures[0])
+            field_factor = None
+        levels = primary.levels
+        variant_columns = list(primary.variant_columns)
+        variant_axes = list(primary.variant_axes)
+        measure_names = [measures[0]]
+        measure_keys = {measures[0]: list(primary.levels)}
+        # Open on the current code version.
+        latest_column = primary.latest_column
+        default_pin = {latest_column: True} if latest_column else None
         frame, group_depths = self._attach_groupings(
             frame, levels, factor_variables, own
         )
-        check_factors: list[str] = []
-        if where_check:
-            frame, check_factors = self._attach_where_check(
-                frame, levels, where_check, measures[0]
-            )
 
         # Variant columns first, and code versions lead within them (see
         # `attach_variants`). The variants are what a reader has to make a
@@ -772,7 +659,6 @@ class ScidbSource(BaseSource):
         # Keys: the attached factor names, in the order they were joined.
         factors.extend(group_depths)
         factors.extend(c for c in field_columns if c in frame.columns)
-        factors.extend(check_factors)
         factor_origins = {axis["column"]: axis for axis in variant_axes}
         factor_depths = dict(group_depths)
 
@@ -780,9 +666,6 @@ class ScidbSource(BaseSource):
             name: self._level_order(name, frame, is_field=name in field_columns)
             for name in factors
         }
-        for name in check_factors:
-            present = set(frame[name].unique())
-            level_order[name] = [lv for lv in LEVEL_ORDER if lv in present]
 
         table = LongTable.from_frame(
             frame,
@@ -812,80 +695,8 @@ class ScidbSource(BaseSource):
             layer=LAYER,
         )
         table.reducer = self._reducer()
-        if len(measures) == 1:
-            table.absent = self._absent_locations(frame, levels)
+        table.absent = self._absent_locations(frame, levels)
         return table
-
-    def _attach_where_check(self, frame, levels: list[str], check: WhereCheck, target: str):
-        """The where= check's factor columns: ``Matching`` plus, for two or
-        more filters, one per filter.
-
-        The verdicts are scidb's (``filter_report``); this only joins them
-        onto the rows by schema key, as text on both sides (a key's spelling
-        differs between the frame and ``_schema``). A row at a location the
-        report does not know, or whose verdict is "no value", says so: it is
-        never dropped (the same promise as :data:`MISSING_LEVEL`).
-        Logs the counts the plan asks for under ``[where_check]``.
-        """
-        from scidb.model.filters import VERDICT_PREFIX, filter_report, is_blank_filter_dict
-        from scidb.model.variable import BaseVariable
-
-        rows = [f for f in check.filters if not is_blank_filter_dict(f.filter_dict())]
-        if not rows:
-            return frame, []
-        variable = base_variable(target)
-        target_class = BaseVariable._all_subclasses.get(variable)
-        if target_class is None:
-            raise ValueError(f"Cannot check where= on '{variable}': not a known variable.")
-        report, keys = filter_report(
-            self._db,
-            target_class,
-            [f.filter_dict() for f in rows],
-            BaseVariable._all_subclasses.get,
-        )
-        on = [k for k in levels if k in report.columns and k in frame.columns]
-        verdict_columns = [f"{VERDICT_PREFIX}{n}" for n in range(len(rows))]
-        right = report[[*on, *verdict_columns]].copy()
-        temp = {k: f"__where_key_{k}" for k in on}
-        for k in on:
-            right[temp[k]] = right[k].astype(object).map(lambda v: None if v is None else str(v))
-        right = right.drop(columns=on).drop_duplicates(subset=list(temp.values()))
-        left = frame.copy()
-        for k in on:
-            left[temp[k]] = left[k].astype(object).map(lambda v: None if v is None else str(v))
-        joined = left.merge(right, on=list(temp.values()), how="left")
-        joined = joined.drop(columns=list(temp.values()))
-        for col in verdict_columns:
-            joined[col] = joined[col].fillna("no value")
-
-        enabled_columns = [c for c, f in zip(verdict_columns, rows, strict=True) if f.enabled]
-        names = [MATCHING_FACTOR]
-        if len(rows) > 1:
-            names.extend(filter_factor_name(n) for n in range(len(rows)))
-        clash = [n for n in names if n in frame.columns]
-        if clash:
-            raise ValueError(
-                f"A where= check would add column(s) {clash}, which this table already has."
-            )
-        if enabled_columns:
-            joined[MATCHING_FACTOR] = [
-                matching_verdict(list(v)) for v in joined[enabled_columns].itertuples(index=False)
-            ]
-        else:
-            joined[MATCHING_FACTOR] = LEVEL_YES
-        if len(rows) > 1:
-            for column, name in zip(verdict_columns, names[1:], strict=True):
-                joined[name] = joined[column].map(verdict_level)
-        joined = joined.drop(columns=verdict_columns)
-        Log.info(
-            "[where_check] target=%s filters=%s rows=%d matching=%s",
-            variable,
-            keys,
-            len(joined),
-            joined[MATCHING_FACTOR].value_counts().to_dict(),
-            layer=LAYER,
-        )
-        return joined, names
 
     def _absent_locations(self, frame, levels: list[str]):
         """The variable's "No record" locations (`scidb.provenance.inventory.
@@ -1170,8 +981,8 @@ class ScidbSource(BaseSource):
         ``drop_duplicates`` silently kept whichever came first — a figure
         stratified by a version of the spreadsheet nobody chose.
 
-        The pin is applied with :func:`scistackplot.reduce.variants.variant_set_mask`,
-        the same one definition the measure's own variant rows use, so "what a
+        The pin is applied with :func:`scistackplot.reduce.variants.selection_mask`,
+        the same one definition a layer's slot uses, so "what a
         selection keeps" cannot mean two things one call apart.
 
         An **empty** selection means nothing was said and nothing is filtered —
@@ -1179,16 +990,14 @@ class ScidbSource(BaseSource):
         (``plot-variant-rows.md`` § "An unfilled row is inert"). What used to be
         silent about that state is now :meth:`_one_label_per_location`.
         """
-        from scistackplot.reduce.variants import variant_set_mask
+        from scistackplot.reduce.variants import pin_latest, selection_mask
 
-        selection = group.selection
         frame = variable_frame.frame
-        if not selection:
+        if not group.selection:
             return frame
-
-        mask = variant_set_mask(
-            frame, selection, latest_column=variable_frame.latest_column
-        )
+        # "latest" is one version project-wide, as for a layer's slot.
+        selection = pin_latest(frame, group.selection)
+        mask = selection_mask(frame, selection)
         kept = frame[mask]
         Log.info(
             "%r pinned to %s: %d of %d record(s)",
@@ -1288,234 +1097,24 @@ class ScidbSource(BaseSource):
             )
         return group.column
 
-    def _stacked_table(
-        self,
-        measures: list[str],
-        factor_variables: list[FactorVariable] | None = None,
-    ) -> LongTable:
-        """Several variables as ONE measure plus a ``Variable`` column.
-
-        The long form a multi-series figure needs: Raw and Filtered become rows
-        of the same value column, told apart by a column the variant rows then
-        consume into the ``Variant`` factor.
-
-        The value column is named after the **primary** measure, so everything
-        downstream — ``spec.y_measure``, the renderers, the generated
-        ``y=`` argument — keeps working unchanged, and the measure's *label*
-        carries every variable's name so the axis does not claim to be one of
-        them. The alternative, a neutral column name, would have made
-        ``spec.measures`` stop naming a real variable.
-        """
-        frames = [self._variable_frame(name) for name in measures]
-
-        # Dict/struct variables stack too, provided they carry the SAME fields:
-        # RawEMG and FilteredEMG, both keyed by muscle, are the archetypal
-        # "plot these two together" case. Each is melted into one value column
-        # plus a shared ``ColName`` factor first, so what stacks is the melted
-        # long form — after which nothing downstream can tell the difference
-        # between this and two scalar variables.
-        multi = [f for f in frames if len(f.data_columns) > 1]
-        if multi and len(multi) != len(frames):
-            single = [f.name for f in frames if len(f.data_columns) == 1]
-            raise ValueError(
-                f"{[f.name for f in multi]} store one column per dict/struct "
-                f"field, but {single} store a single value — there is no "
-                f"correspondence between one number and a set of fields. Plot "
-                f"them separately."
-            )
-        field_columns: list[str] = []
-        if multi:
-            shared = set(multi[0].data_columns)
-            for frame in multi[1:]:
-                shared &= set(frame.data_columns)
-            if not shared:
-                raise ValueError(
-                    f"{measures} share no fields — "
-                    + "; ".join(
-                        f"{f.name} has {sorted(f.data_columns)}" for f in multi
-                    )
-                    + ". Stacking them would put every field on its own subplot "
-                    "with a single series, which is not a comparison."
-                )
-            differing = {
-                f.name: sorted(set(f.data_columns) - shared)
-                for f in multi
-                if set(f.data_columns) != shared
-            }
-            if differing:
-                # Not fatal — the shared fields still compare — but never
-                # silent: a muscle missing from one variable would otherwise
-                # look like a subplot that simply has less data.
-                Log.warn(
-                    "stacking %s on their %d shared field(s); these appear in "
-                    "only one variable and are dropped: %s",
-                    measures,
-                    len(shared),
-                    differing,
-                    layer=LAYER,
-                )
-
-        shapes = {f.name: self._shape_of(f.name) for f in frames}
-        distinct = set(shapes.values())
-        if len(distinct) > 1:
-            raise ValueError(
-                f"Variables plotted together must hold the same kind of value; "
-                f"got { {k: str(v) for k, v in shapes.items()} }. A scalar and a "
-                f"1-D signal have no common axis to share."
-            )
-
-        levels = frames[0].levels
-        mismatched = {f.name: f.levels for f in frames if f.levels != levels}
-        if mismatched:
-            # Deliberately refused rather than broadcast. Broadcasting a
-            # subject-level value across that subject's trials would make one
-            # observation look like several — fine for an x axis (one x per y,
-            # which `x_measure` does) but a silent inflation of n when the rows
-            # are the data. Say so instead of guessing.
-            raise ValueError(
-                f"Variables plotted together must sit at the same schema level; "
-                f"{measures[0]} is at {levels} but { mismatched } differ. Plot "
-                f"them separately, or pair them with x_measure for a relational "
-                f"plot (which broadcasts the shallower one)."
-            )
-
-        primary = measures[0]
-        own = self._own_column_groups(frames[0], list(factor_variables or []))
-        stacked = []
-        for frame in frames:
-            if multi:
-                # Melt to the SHARED fields only, and into the primary's value
-                # column, so every variable contributes the same two columns.
-                # A grouping column of the primary is carried from every
-                # variable that has it; a row from one that does not is
-                # `MISSING_LEVEL`, like any grouping that says nothing.
-                named, field_factor = self._melt_fields(
-                    frame,
-                    primary,
-                    fields=sorted(shared),
-                    carry=[group.column for group in own],
-                )
-                if field_factor not in field_columns:
-                    field_columns.append(field_factor)
-            else:
-                named = self._named_frame(frame, primary)
-            named[VARIABLE_COLUMN] = frame.name
-            stacked.append(named)
-        # One latest flag for the stacked frame, so the source default
-        # (current code) applies to multi-variable plots too — variants are
-        # never pooled by default (user, 2026-10-15). Each variable's flag is
-        # its OWN per-location `is_latest`, so it means the same thing on
-        # every row: "this record is current for its variable here". A
-        # variable that attached no flag has nothing superseded
-        # (`load.attach_variants`), so every one of its rows is current —
-        # True, never the NaN a bare concat leaves, which `variant_set_mask`
-        # would read as False and drop the whole variable.
-        flagged = any(frame.latest_column for frame in frames)
-        if flagged:
-            for frame, named in zip(frames, stacked, strict=True):
-                own_flag = frame.latest_column
-                if own_flag and own_flag in named.columns:
-                    named[LATEST_COLUMN] = named[own_flag].fillna(True).astype(bool)
-                    if own_flag != LATEST_COLUMN:
-                        named.drop(columns=[own_flag], inplace=True)
-                else:
-                    named[LATEST_COLUMN] = True
-            Log.info(
-                "stacked %s: one %s flag (%s), so rows naming no code draw "
-                "current code",
-                measures,
-                LATEST_COLUMN,
-                {
-                    frame.name: frame.latest_column or "no flag: all current"
-                    for frame in frames
-                },
-                layer=LAYER,
-            )
-        combined = pd.concat(stacked, ignore_index=True, sort=False)
-        combined, group_depths = self._attach_groupings(
-            combined, levels, list(factor_variables or []), own
-        )
-
-        variant_columns = list(
-            dict.fromkeys(c for f in frames for c in f.variant_columns)
-        )
-        variant_axes = list(
-            {axis["column"]: axis for f in frames for axis in f.variant_axes}.values()
-        )
-        latest_column = (
-            LATEST_COLUMN if LATEST_COLUMN in combined.columns else None
-        )
-
-        factors = [c for c in variant_columns if c in combined.columns]
-        factors.extend(key for key in levels if key in combined.columns)
-        # Keys: the attached factor names, in the order they were joined.
-        factors.extend(group_depths)
-        factors.extend(c for c in field_columns if c in combined.columns)
-        factors.append(VARIABLE_COLUMN)
-        level_order = {
-            name: self._level_order(name, combined, is_field=name in field_columns)
-            for name in factors
-        }
-        # Declared order, not observed: the user listed the variables.
-        level_order[VARIABLE_COLUMN] = list(measures)
-
-        table = LongTable.from_frame(
-            combined,
-            factors=factors,
-            measures=[primary],
-            level_order=level_order,
-            variant_factors=variant_columns,
-            # Marked as fields so `default_roles` gives them one subplot each —
-            # 13 muscles overplotted on one axis is not a figure anyone wanted,
-            # and that must hold whether one dict variable is plotted or two.
-            field_factors=field_columns,
-            name=primary,
-            # The same default as a single variable: a row naming no code
-            # draws each variable's current records. Until 2026-10-15 this was
-            # None ("the flag means different things per variable"), which let
-            # a multi-variable plot pool every version by default. A row can
-            # still pin its own variable to a specific version — naming a
-            # `Code:` axis makes its selection "stated" and the default does
-            # not apply (variants.effective_selection).
-            default_pin={latest_column: True} if latest_column else None,
-            latest_column=latest_column,
-            factor_origins={axis["column"]: axis for axis in variant_axes},
-            factor_depths=group_depths,
-            schema_levels=levels,
-            measure_labels={primary: " / ".join(measures)},
-        )
-        Log.info(
-            "stacked %s into one value column: %d row(s), levels=%s",
-            measures,
-            len(combined),
-            levels,
-            layer=LAYER,
-        )
-        table.reducer = self._reducer()
-        return table
-
     def default_variant_for(self, variable: str) -> dict:
         """The variant a GROUPING by ``variable`` should open on: latest.
 
-        Exactly :func:`scistackplot.reduce.variants.default_selection` over that
-        variable's own variant table — the same rule, and the same *code*, that
-        decides what a plot opens on. Two rules for "latest" would be two
-        answers, and this one has to agree with the Variants section beside it.
-
-        Read :func:`~scistackplot.reduce.variants.default_selection` before touching
-        this: "latest" here is the per-schema-location **boolean flag**, never
-        the string ``"latest"``. The string stops resolving through the flag the
-        moment anything else is pinned in the same selection, and silently drops
-        every location never re-run under the newest code.
+        Exactly :func:`scistackplot.reduce.variants.slot_selection` of a slot
+        naming no variant, over that variable's own variant table — the same
+        rule, and the same *code*, that decides what a new slot draws. Two
+        rules for "latest" would be two answers. "Latest" is ONE code version
+        project-wide (user, 2026-12-09).
 
         Cheap: ``variant_table`` selects no data columns and is cached, so
         offering a default for every groupable variable costs a handful of
         metadata queries rather than reading any of them.
         """
         variable = base_variable(variable)  # a text measure loads its variable
-        from scistackplot.reduce.variants import default_selection
+        from scistackplot import Slot
+        from scistackplot.reduce.variants import slot_selection
 
-        return default_selection(self.variant_table(variable))
+        return slot_selection(self.variant_table(variable), Slot(variable))
 
     def _variant_frame(self, variable: str):
         """The variable's frame for PROVENANCE questions — no data columns.
@@ -1744,7 +1343,7 @@ class ScidbSource(BaseSource):
         """Variables that can be plotted as another SERIES alongside ``measure``.
 
         Stacking needs the same shape (a scalar and a signal share no axis) and
-        the same schema level (see :meth:`_stacked_table` on why the shallower
+        the same schema level (see ``scistackplot.reduce.layers._stack_problem`` on why the shallower
         one is not broadcast).
 
         Dict/struct variables stack with each other when they **share fields** —

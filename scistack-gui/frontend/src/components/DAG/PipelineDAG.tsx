@@ -48,12 +48,11 @@ import VariantsPopup from '../Variants/VariantsPopup'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
 import ExpectedLocationsPopup, { type ExpectedFilter } from '../Expectation/ExpectedLocationsPopup'
 import { SHOW_EXPECTED_LOCATIONS } from '../Expectation/expectationTypes'
-import { SHOW_LEGACY_DATA_ENTRIES, openDataView } from '../DataView/openDataView'
+import { SHOW_LEGACY_DATA_ENTRIES, OPEN_PLOT_AT_EVENT, openDataView, type PlotAtRequest } from '../DataView/openDataView'
 import TryPopup, { type TryTarget } from '../DataView/TryPopup'
 import { ExpectationBadgesProvider, useExpectationBadgeFetch } from '../../context/ExpectationBadgesContext'
 import { useRunReport } from '../../context/RunReportContext'
 import { OPEN_DATA_PREVIEW_EVENT, type DataPreviewTarget } from '../DataPreview/dataPreview'
-import { OPEN_WHERE_CHECK_EVENT, whereCheckOpen, type WhereCheckTarget } from '../PlotStudio/whereCheck'
 import { OptionalArgumentPicker } from './OptionalArgumentPicker'
 import { optionalPorts, OPTIONAL_ARGS_ATTR, type OptionalPort } from './inputPorts'
 import { SourceLocationDialog } from '../SourceLocationDialog'
@@ -171,7 +170,7 @@ export default function PipelineDAG() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   // Browser-mode fallback only: in the extension the studio is its own tab.
   const [plotTarget, setPlotTarget] = useState<
-    { variable: string; csvPath?: string; location?: PathStep[]; plotNode?: string; whereCheck?: Record<string, unknown> } | null
+    { variable: string; csvPath?: string; location?: PathStep[]; figureAt?: PathStep[]; plotNode?: string } | null
   >(null)
   // Which variable's schema locations are being inspected, or null. Separate
   // from plotTarget: looking at integrity is not the same act as opening a
@@ -395,21 +394,21 @@ export default function PipelineDAG() {
     }
   }, [])
 
-  // A where= check: an ordinary figure plus Yes/No factors, opened from a
-  // chip on a function node (components/DAG/WhereChips.tsx). Same funnel.
+  // "Plot…" on a Data view cell: one figure per the selected level, opened ON
+  // that location (DataView/openDataView.ts openPlotAt). Same funnel.
   useEffect(() => {
     const open = (e: Event) => {
-      const { variable, where_check } = whereCheckOpen((e as CustomEvent<WhereCheckTarget>).detail)
+      const { variable, figureAt } = (e as CustomEvent<PlotAtRequest>).detail
       if (isVSCodeMode) {
-        callBackend('open_plot_panel', { variable, whereCheck: where_check, from: 'where-chip' }).catch(() =>
-          setPlotTarget({ variable, whereCheck: where_check })
+        callBackend('open_plot_panel', { variable, figureAt, from: 'data-view' }).catch(() =>
+          setPlotTarget({ variable, figureAt })
         )
       } else {
-        setPlotTarget({ variable, whereCheck: where_check })
+        setPlotTarget({ variable, figureAt })
       }
     }
-    window.addEventListener(OPEN_WHERE_CHECK_EVENT, open)
-    return () => window.removeEventListener(OPEN_WHERE_CHECK_EVENT, open)
+    window.addEventListener(OPEN_PLOT_AT_EVENT, open)
+    return () => window.removeEventListener(OPEN_PLOT_AT_EVENT, open)
   }, [])
 
   // A plot_ node: the user's own function draws the figure, its edges bind the
@@ -1336,8 +1335,8 @@ export default function PipelineDAG() {
           variable={plotTarget.variable}
           csvPath={plotTarget.csvPath}
           initialLocation={plotTarget.location}
+          initialFigure={plotTarget.figureAt}
           plotNode={plotTarget.plotNode}
-          whereCheck={plotTarget.whereCheck}
           onClose={() => setPlotTarget(null)}
         />
       )}

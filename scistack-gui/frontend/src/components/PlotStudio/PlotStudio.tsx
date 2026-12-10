@@ -31,7 +31,6 @@ import type {
   PlotSpec,
   Role as PlotSpecRole,
   Statistic,
-  VariantSet as GeneratedVariantSet,
 } from '../../generated/api-types'
 import { callBackend, isVSCodeMode } from '../../api'
 import { UndoStack } from '../../undo'
@@ -66,7 +65,6 @@ import {
   modifiedKey,
   newerVersionsText,
   readView,
-  variantSetsKey,
   viewState,
   type NewerVersion,
   type RestoreNote,
@@ -144,7 +142,6 @@ import PanelsSection from './PanelsSection'
 import DifferenceBarsSection from './DifferenceBarsSection'
 import CompareSection from './CompareSection'
 import TimeZoneSection from './TimeZoneSection'
-import { HistogramSection, KdeSection, RegressionSection, XMeasureSection } from './ContinuousSections'
 import NotPlottedPopup from './NotPlottedPopup'
 import { NOT_PLOTTED_DEPTH, type NotPlottedTotal, type OmissionReport } from './notPlotted'
 import {
@@ -230,9 +227,10 @@ import {
   type GroupId,
   type RailWidth,
 } from './sidebarGroups'
-import { SAVE_DPI, Capabilities, DescribeResponse, FigurePayload, Filter, GridMeta, KIND_LABELS, KindInfo, ResolveResponse, Role, Spec, VariantSet, applyPickedLocation, describeSpan, fallbackRoles, shapeBadge } from './plotStudioTypes'
-import { BucketAdder, CombineEditor, FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, SlotName, StepperInput, VariantReadout, VariantRows, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
+import { SAVE_DPI, Capabilities, DescribeResponse, FigurePayload, Filter, GridMeta, KIND_LABELS, KindInfo, ResolveResponse, Role, Spec, applyPickedLocation, fallbackRoles, shapeBadge } from './plotStudioTypes'
+import { BucketAdder, CombineEditor, FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, SlotName, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
 import { styles } from './plotStudioStyles'
+import { leadVariable } from './layers'
 import { usePlotStudio } from './usePlotStudio'
 import { DataGroup, ChartGroup, StructureGroup, StatisticsGroup, AppearanceGroup } from './PlotStudioRail'
 import { FigureGroup, RoleCaption, type CaptionItem } from './FigureGroup'
@@ -276,17 +274,19 @@ export interface Props {
    */
   initialLocation?: PathStep[]
   /**
+   * One location to open ON, without filtering to it — the Data view's
+   * "Plot…" (.claude/plan-data-view-plot-at-level.md). The opening spec gets
+   * one figure per the location's deepest key (`layers.openedAtFigure`) and
+   * the first resolve sends it as `figure_at`, so the cursor starts on that
+   * figure and ◀ ▶ step through every other one. Applied once, like
+   * `initialLocation`.
+   */
+  initialFigure?: PathStep[]
+  /**
    * A plot_ node to open on instead of a variable: the user's own function
    * draws the figure, and the node's edges bind its inputs.
    */
   plotNode?: string
-  /**
-   * Open as a where= check (whereCheck.ts): the node's filters and which one
-   * was clicked. Sent once with the opening `plot_describe`, which builds the
-   * figure and the table with the Yes/No factors. Never a dependency of the
-   * open effect: it is what the tab OPENED on.
-   */
-  whereCheck?: Record<string, unknown>
   /**
    * Design-only: just the Data and Structure groups, editing a spec the CALLER
    * owns (StatStudio's rail; docs/claude/studio-unification.md). No figure,
@@ -448,8 +448,6 @@ export default function PlotStudio(props: Props) {
     title,
     sourceName,
     canvasRef,
-    variantSetsJson,
-    openedVariantSets,
     iterateSignature,
     restoredSignature,
     timer,
@@ -539,10 +537,9 @@ export default function PlotStudio(props: Props) {
     renameLevelGroup,
     switchCombineSlot,
     removeLevelGroup,
-    addVariantFromPicker,
-    removeVariantSet,
-    adoptCombination,
-    editVariantSet,
+    addLayerFromPicker,
+    editLayerRow,
+    addable,
     schemaKeys,
     otherFilterable,
     schemaKeyNames,
@@ -557,12 +554,8 @@ export default function PlotStudio(props: Props) {
     bucketable,
     listedFactors,
     sourceLevels,
-    variantRows,
-    definedSets,
-    spanningSets,
-    emptyPin,
-    stackable,
-    hasVariants,
+    layerRows,
+    emptyLayers,
     summarizing,
     faceted,
     gridMeta,
@@ -625,7 +618,7 @@ export default function PlotStudio(props: Props) {
     saveData,
     openDataSave,
     handleAddToPipeline,
-    savedVariable,
+    savedScope,
     currentKey,
     modified,
     saveCurrent,
@@ -768,40 +761,39 @@ export default function PlotStudio(props: Props) {
   // The pickers the Data and Structure groups open. Both modes need them.
   const designPopups = (
     <>
-      {variantEditor !== null && !csvPath && (
+      {variantEditor !== null && !csvPath && layerRows[variantEditor] && (
         <VariantDagPopup
-          // The ROW's variable, not the panel's: a row plotting RawEMG must
-          // edit RawEMG's axes, or the popup offers versions from a variable
-          // this row does not draw.
-          variable={
-            variantRows[variantEditor]?.variable ?? describe?.variable ?? variable
-          }
-          selection={(spec?.variant_sets?.[variantEditor]?.selection ?? {}) as Record<string, unknown>}
-          name={variantRows[variantEditor]?.explicitName ?? ''}
-          placeholder={variantRows[variantEditor]?.autoLabel ?? ''}
+          // The LAYER's variable: its slot draws exactly one variant of it
+          // (one choice per axis; an untouched axis stays at its default).
+          oneChoice
+          showName={false}
+          title={`Variant of ${layerRows[variantEditor].variable} — layer ${layerRows[variantEditor].name}`}
+          variable={layerRows[variantEditor].variable}
+          selection={layerRows[variantEditor].variant}
+          name=""
           onCancel={() => setVariantEditor(null)}
-          onApply={({ selection, name }) => {
-            // An empty name stays null so the label keeps following the
-            // selection; typing one pins it.
-            editVariantSet(variantEditor, { selection, name: name || null })
+          onApply={({ selection }) => {
+            editLayerRow(variantEditor, { variant: selection as Record<string, string> })
             setVariantEditor(null)
           }}
         />
       )}
 
-      {/* "+ Add variant": pick a variable on the canvas, then a variant of it.
-          Any plottable variable, not only the one being plotted — that is what
-          makes overlaying RawEMG on FilteredEMG reachable at all. */}
+      {/* "+ Add layer": pick a variable on the canvas, then its variant. A
+          layer after the first is offered what stacks with the first
+          (`plot_slot_candidates`); an empty plot, any plottable variable. */}
       {addingVariant && !csvPath && (
         <VariantDagPopup
           pick
-          variable={describe?.variable ?? variable}
-          pickable={stackable}
-          refusals={describe?.stackable_refused ?? {}}
+          oneChoice
+          title="Add a layer"
+          variable={leadVariable(spec) || describe?.variable || variable}
+          pickable={addable}
           selection={{}}
           name=""
+          placeholder="the variable's name"
           onCancel={() => setAddingVariant(false)}
-          onApply={addVariantFromPicker}
+          onApply={addLayerFromPicker}
         />
       )}
 
@@ -1236,14 +1228,6 @@ export default function PlotStudio(props: Props) {
             </div>
           </div>
         )}
-        {spanningSets.map(({ set, index }) => (
-          <div key={`span-${index}`} style={styles.spanBanner}>
-            <strong>{set.name}</strong> mixes{' '}
-            {Object.values(set.spans).map(describeSpan).join(' | ')}. Pin a
-            version (or run options) on the row, or split it into one variant per
-            version.
-          </div>
-        ))}
         {busy && <div style={styles.note}>Resolving…</div>}
         {/* Why the figure is empty, where the figure would have been.
             Reachable by design: the opening pin is applied blindly (latest
@@ -1252,52 +1236,30 @@ export default function PlotStudio(props: Props) {
             The cost of that choice is paid here — the panel has to name what
             was attempted AND what exists, or the controls look correctly filled
             in and simply broken. */}
-        {!specError && !busy && emptyPin.length > 0 && (
+        {!specError && !busy && emptyLayers.length > 0 && (
           <div style={styles.emptyPin}>
             <div style={styles.emptyPinTitle}>
-              No records match {emptyPin.length > 1 ? 'these variants' : 'this variant'}.
+              No records for {emptyLayers.length > 1 ? 'these layers' : 'this layer'}.
             </div>
-            {emptyPin.map(({ set, index }) => (
-              <div key={index} style={styles.emptyPinBlock}>
+            {emptyLayers.map(layer => (
+              <div key={layer.name} style={styles.emptyPinBlock}>
                 <div style={styles.emptyPinAttempt}>
-                  <strong>{set.name}</strong> is asking for{' '}
+                  <strong>{layer.name}</strong> draws{' '}
                   <code style={styles.emptyPinCode}>
-                    {Object.entries(set.resolved ?? {})
-                      .map(([key, value]) => `${key}=${String(value)}`)
-                      .join(', ') || 'everything'}
+                    {Object.values(layer.slots).map(slot => `${slot.variable}${slot.label ? ` at ${slot.label}` : ''}`).join(', ')}
                   </code>
                 </div>
-                {set.available.length > 0 ? (
-                  <>
-                    <div style={styles.emptyPinHint}>
-                      These combinations have records — click one to plot it:
-                    </div>
-                    <div style={styles.emptyPinOptions}>
-                      {set.available.map((combination, position) => (
-                        <button
-                          key={position}
-                          type="button"
-                          style={styles.emptyPinOption}
-                          onClick={() => adoptCombination(index, combination)}
-                        >
-                          {Object.entries(combination)
-                            .map(([key, value]) => `${key}=${value}`)
-                            .join(', ')}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div style={styles.emptyPinHint}>
-                    This variable has no records at all yet — run the pipeline
-                    that produces it.
-                  </div>
-                )}
+                {layer.notes.map(note => (
+                  <div key={note} style={styles.emptyPinHint}>{note}</div>
+                ))}
+                <div style={styles.emptyPinHint}>
+                  Choose another variant with ⋔ on the layer, or run the pipeline that produces it.
+                </div>
               </div>
             ))}
           </div>
         )}
-        {!specError && figures.length === 0 && !busy && emptyPin.length === 0 && (
+        {!specError && figures.length === 0 && !busy && emptyLayers.length === 0 && (
           <div style={styles.note}>Nothing to plot with these settings.</div>
         )}
         {figures.map((figure, index) => (

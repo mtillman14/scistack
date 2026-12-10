@@ -32,6 +32,7 @@ from typing import Any
 from scistacklog import Log
 
 from scistackplot import PlotSpec
+from scistackplot import compile_spec
 from scistackplot.model.design import design_fingerprint
 from scistackplot.reduce.diffbars import TEST, Derived, DifferenceBar, PanelNote
 
@@ -100,7 +101,8 @@ def marks_for(report: StatsReport, stats_spec: StatsSpec, plot_spec: PlotSpec) -
     rule = plot_spec.stat_marks
     if not rule.wanted:
         return Marks(reason="no test results are asked for")
-    if plot_spec.comparison is not None and plot_spec.comparison.active:
+    comparison = compile_spec(plot_spec).comparison  # the lead layer's (the table follows the lead)
+    if comparison is not None and comparison.active:
         return Marks(reason="the figure compares to a reference level; tests of raw values are not drawn on it (S9)")
     if design_fingerprint(stats_spec.design) != design_fingerprint(plot_spec):
         return Marks(reason="the figure and the stats table have different designs; sync them to draw test results")

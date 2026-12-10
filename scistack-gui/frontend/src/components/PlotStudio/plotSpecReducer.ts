@@ -10,6 +10,10 @@
  * `PlotStudio` dispatches them through `setSpec(prev => plotSpecReducer(prev,
  * action))`, so every action is still one undo step.
  *
+ * A LAYER's setting (its summary, sample, kind options, Compare) names the
+ * layer it edits (`layer`); without one it edits the lead layer, the one the
+ * table's reduction follows (`compiled.lead_notes`).
+ *
  * No React and no DOM, so `npm test` runs it (`plotSpecReducer.test.ts`).
  * Edits that need component state (a backend report, a picked location, the
  * schema keys) stay in the component for now.
@@ -23,27 +27,39 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
-import { editCheckFilter } from './whereCheck.js'
 import {
-  addReference,
-  removeReference,
+  X_SLOT,
+  Y_SLOT,
+  VALUE_SLOT,
+  addAxisLine,
+  addLayer,
+  layersOf,
+  leadLayer,
+  removeLayer,
+  renameLayer,
+  setAxisLineAxis,
   setFigureLevel,
+  setLayerKind,
   setLayerPanel,
-  setReferenceAxis,
+  setLayerSetting,
   setShade,
+  setSlotVariable,
+  setSlotVariant,
   setSummary,
+  valueSlotName,
 } from './layers.js'
 
 import type {
   Aggregation,
   CategoricalOptions,
   FacetOptions,
+  Layer,
   MatchOp,
   Matcher,
+  PlotKind,
   PlotSpec,
   Statistic,
   StyleOptions,
-  WhereCheckFilter,
   YAxis,
 } from '../../generated/api-types.js'
 
@@ -64,37 +80,45 @@ export type StylePatch = Partial<
 /** The spec this reducer edits: the generated `PlotSpec`. */
 export type PlotSpecFields = PlotSpec
 
+/** The layer a layer setting edits; absent = the lead layer. */
+type OnLayer = { layer?: string }
+
 /** One spec edit. Grouped by the rail group that sends it. */
 export type PlotSpecAction =
-  // Data
-  | { type: 'setXMeasure'; name: string | null }
+  // Data: layers (layers.ts)
+  | { type: 'addLayer'; layer: Layer }
+  | { type: 'removeLayer'; name: string }
+  | { type: 'renameLayer'; from: string; to: string }
+  | { type: 'setLayerKind'; layer: string; kind: PlotKind; slots: string[]; custom?: Layer['custom'] }
+  | { type: 'setSlotVariable'; layer: string; slot: string; variable: string }
+  | { type: 'setSlotVariant'; layer: string; slot: string; variant: Record<string, string> }
+  | { type: 'setLayerColour'; layer: string; colour: string | null }
+  | ({ type: 'setXMeasure'; name: string | null } & OnLayer)
   | { type: 'setTimeZone'; mode: string }
-  | { type: 'editWhereCheck'; index: number; patch: Partial<Pick<WhereCheckFilter, 'op' | 'value' | 'enabled'>> }
   // Figure (layers.ts)
   | { type: 'setFigureLevel'; level: string | null }
   | { type: 'setSummary'; summary: boolean }
   | { type: 'setShade'; shade: 'gradient' | 'mono' }
-  | { type: 'setLayerPanel'; index: number; anchor: string | null }
-  | { type: 'addReference'; variable: string; axis?: 'x' | 'y' }
-  | { type: 'removeReference'; index: number }
-  | { type: 'setReferenceAxis'; index: number; axis: 'x' | 'y' }
+  | { type: 'setLayerPanel'; layer: string; anchor: string | null }
+  | { type: 'addAxisLine'; variable: string; axis?: 'x' | 'y' }
+  | { type: 'setAxisLineAxis'; layer: string; axis: 'x' | 'y' }
   // Chart
-  | { type: 'setCategorical'; patch: CategoricalOptions }
-  | { type: 'setBarStack'; stack: boolean }
-  | { type: 'setHistogram'; patch: HistogramOptions }
-  | { type: 'setKde'; patch: KdeOptions }
-  | { type: 'setRegression'; patch: RegressionOptions }
+  | ({ type: 'setCategorical'; patch: CategoricalOptions } & OnLayer)
+  | ({ type: 'setBarStack'; stack: boolean } & OnLayer)
+  | ({ type: 'setHistogram'; patch: HistogramOptions } & OnLayer)
+  | ({ type: 'setKde'; patch: KdeOptions } & OnLayer)
+  | ({ type: 'setRegression'; patch: RegressionOptions } & OnLayer)
   // Structure
   | { type: 'setColor'; factor: string | null }
   | { type: 'setFacet'; patch: Partial<FacetOptions> }
-  | { type: 'setComparison'; comparison: Comparison | null | undefined }
+  | ({ type: 'setComparison'; comparison: Comparison | null | undefined } & OnLayer)
   // Statistics
-  | { type: 'setCellStatistic'; statistic: Statistic }
-  | { type: 'setAggregate'; patch: Aggregation }
-  | { type: 'setShowSample'; name: string; on: boolean }
-  | { type: 'setJoinSample'; choice: JoinChoice }
-  | { type: 'setSampleColor'; choice: string }
-  | { type: 'setSampleInLegend'; on: boolean }
+  | ({ type: 'setCellStatistic'; statistic: Statistic } & OnLayer)
+  | ({ type: 'setAggregate'; patch: Aggregation } & OnLayer)
+  | ({ type: 'setShowSample'; name: string; on: boolean } & OnLayer)
+  | ({ type: 'setJoinSample'; choice: JoinChoice } & OnLayer)
+  | ({ type: 'setSampleColor'; choice: string } & OnLayer)
+  | ({ type: 'setSampleInLegend'; on: boolean } & OnLayer)
   | { type: 'setDifferenceBars'; bars: DifferenceBar[] }
   | { type: 'setStatMarks'; patch: Partial<StatMarks> }
   | { type: 'toggleHiddenBracket'; id: string }
@@ -107,18 +131,51 @@ export type PlotSpecAction =
   | { type: 'setAliases'; aliases: SpecAliases }
   | { type: 'setColors'; colors: SpecColors }
 
+/** `edit` applied to the named layer, or the lead layer; unchanged when
+ *  there is none (an empty plot). */
+function onLayer<S extends PlotSpecFields>(spec: S, name: string | undefined, edit: (layer: Layer) => Layer): S {
+  const target = name ?? leadLayer(spec)?.name
+  if (!target) return spec
+  return { ...spec, layers: layersOf(spec).map(l => (l.name === target ? edit(l) : l)) }
+}
+
+/** A layer with its x slot set (or cleared): the kind follows
+ *  (`kindForXMeasure`), the y variable keeps its slot object (variant and
+ *  all) under the x–y name `y`, or `value` without an x. */
+function withX(layer: Layer, x: string | null): Layer {
+  const kind = kindForXMeasure(layer.kind, x)
+  const valueName = valueSlotName(layer)
+  const y = valueName ? layer.slots?.[valueName] : undefined
+  const slots: Record<string, NonNullable<Layer['slots']>[string]> = {}
+  if (y) slots[x ? Y_SLOT : VALUE_SLOT] = y
+  if (x) slots[X_SLOT] = layer.slots?.[X_SLOT]?.variable === x ? layer.slots[X_SLOT] : { variable: x }
+  return { ...layer, kind, slots }
+}
+
 /** The spec after `action`; `null` (no spec loaded yet) stays `null`. */
 export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action: PlotSpecAction): S | null {
   if (!spec) return spec
   switch (action.type) {
+    case 'addLayer':
+      return addLayer(spec, action.layer)
+    case 'removeLayer':
+      return removeLayer(spec, action.name)
+    case 'renameLayer':
+      return renameLayer(spec, action.from, action.to)
+    case 'setLayerKind':
+      return setLayerKind(spec, action.layer, action.kind, action.slots, action.custom)
+    case 'setSlotVariable':
+      return setSlotVariable(spec, action.layer, action.slot, action.variable)
+    case 'setSlotVariant':
+      return setSlotVariant(spec, action.layer, action.slot, action.variant)
+    case 'setLayerColour':
+      return setLayerSetting(spec, action.layer, 'colour', action.colour ?? undefined)
     case 'setXMeasure':
-      // With an x variable only scatter / line / regression draw, so the kind
-      // follows (continuousKinds.kindForXMeasure).
-      return { ...spec, x_measure: action.name, kind: kindForXMeasure(spec.kind, action.name) }
+      // With an x variable only the x–y kinds draw, so the kind follows
+      // (continuousKinds.kindForXMeasure).
+      return onLayer(spec, action.layer, l => withX(l, action.name))
     case 'setTimeZone':
       return { ...spec, time_zone: action.mode }
-    case 'editWhereCheck':
-      return editCheckFilter(spec, action.index, action.patch)
     case 'setFigureLevel':
       return setFigureLevel(spec, action.level)
     case 'setSummary':
@@ -126,44 +183,42 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     case 'setShade':
       return setShade(spec, action.shade)
     case 'setLayerPanel':
-      return setLayerPanel(spec, action.index, action.anchor)
-    case 'addReference':
-      return addReference(spec, action.variable, action.axis)
-    case 'removeReference':
-      return removeReference(spec, action.index)
-    case 'setReferenceAxis':
-      return setReferenceAxis(spec, action.index, action.axis)
+      return setLayerPanel(spec, action.layer, action.anchor)
+    case 'addAxisLine':
+      return addAxisLine(spec, action.variable, action.axis)
+    case 'setAxisLineAxis':
+      return setAxisLineAxis(spec, action.layer, action.axis)
     case 'setCategorical':
-      return { ...spec, categorical: { ...(spec.categorical ?? {}), ...action.patch } }
+      return onLayer(spec, action.layer, l => ({ ...l, categorical: { ...(l.categorical ?? {}), ...action.patch } }))
     case 'setBarStack':
-      return { ...spec, bar: { ...(spec.bar ?? {}), stack: action.stack } }
+      return onLayer(spec, action.layer, l => ({ ...l, bar: { ...(l.bar ?? {}), stack: action.stack } }))
     case 'setHistogram':
-      return { ...spec, histogram: { ...(spec.histogram ?? {}), ...action.patch } }
+      return onLayer(spec, action.layer, l => ({ ...l, histogram: { ...(l.histogram ?? {}), ...action.patch } }))
     case 'setKde':
-      return { ...spec, kde: { ...(spec.kde ?? {}), ...action.patch } }
+      return onLayer(spec, action.layer, l => ({ ...l, kde: { ...(l.kde ?? {}), ...action.patch } }))
     case 'setRegression':
-      return { ...spec, regression: { ...(spec.regression ?? {}), ...action.patch } }
+      return onLayer(spec, action.layer, l => ({ ...l, regression: { ...(l.regression ?? {}), ...action.patch } }))
     case 'setColor':
       return { ...spec, color: action.factor }
     case 'setFacet':
       return { ...spec, facet: { ...(spec.facet ?? {}), ...action.patch } }
     case 'setComparison':
-      return { ...spec, comparison: action.comparison ?? null }
+      return onLayer(spec, action.layer, l => ({ ...l, comparison: action.comparison ?? null }))
     case 'setCellStatistic':
-      return { ...spec, cell_statistic: action.statistic }
+      return onLayer(spec, action.layer, l => ({ ...l, cell_statistic: action.statistic }))
     case 'setAggregate':
-      return {
-        ...spec,
-        aggregate: { statistic: 'mean', error: 'sd', ...(spec.aggregate ?? {}), ...action.patch },
-      }
+      return onLayer(spec, action.layer, l => ({
+        ...l,
+        aggregate: { statistic: 'mean', error: 'sd', ...(l.aggregate ?? {}), ...action.patch },
+      }))
     case 'setShowSample':
-      return { ...spec, show_sample: toggleShowSample(spec.show_sample, action.name, action.on) }
+      return onLayer(spec, action.layer, l => ({ ...l, show_sample: toggleShowSample(l.show_sample, action.name, action.on) }))
     case 'setJoinSample':
-      return { ...spec, join_sample: joinSetting(action.choice) }
+      return onLayer(spec, action.layer, l => ({ ...l, join_sample: joinSetting(action.choice) }))
     case 'setSampleColor':
-      return { ...spec, sample_color: sampleColorSetting(action.choice) }
+      return onLayer(spec, action.layer, l => ({ ...l, sample_color: sampleColorSetting(action.choice) }))
     case 'setSampleInLegend':
-      return { ...spec, sample_in_legend: action.on }
+      return onLayer(spec, action.layer, l => ({ ...l, sample_in_legend: action.on }))
     case 'setDifferenceBars':
       return { ...spec, difference_bars: action.bars }
     case 'setStatMarks':

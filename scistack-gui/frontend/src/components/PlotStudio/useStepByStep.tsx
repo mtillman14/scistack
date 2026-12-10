@@ -23,6 +23,7 @@ import { type ProjectColorEdit } from './ColorsSection'
 import { type LocationSelection } from './locationSelection'
 import { type PathStep } from './SchemaLocationPicker'
 import type { StudioCoreState } from './useStudioCore'
+import { leadLayer, setLayerSetting, setLeadSetting } from './layers'
 
 /** PlotStudio: the Step by step view (studio-unification Stage 5). Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
@@ -126,16 +127,17 @@ export function useStepByStep(s: StudioCoreState) {
    *  one checkbox per input, stored as the list, or `true` when all are on. */
   const setInputAsTable = useCallback((param: string, on: boolean, all: string[]) => {
     setSpec(prev => {
-      if (!prev?.custom) return prev
+      const layer = leadLayer(prev)
+      if (!prev || !layer?.custom) return prev
       // The backend always writes as_table; absent would mean its default (all).
-      const current = prev.custom.as_table ?? true
+      const current = layer.custom.as_table ?? true
       const tables = new Set(
         current === true ? all : current === false ? [] : current.filter(p => all.includes(p))
       )
       if (on) tables.add(param)
       else tables.delete(param)
       const next = tables.size === all.length ? true : tables.size === 0 ? false : all.filter(p => tables.has(p))
-      return { ...prev, custom: { ...prev.custom, as_table: next } }
+      return setLayerSetting(prev, layer.name, 'custom', { ...layer.custom, as_table: next })
     })
   }, [])
 
@@ -338,10 +340,14 @@ export function useStepByStep(s: StudioCoreState) {
     [tickFromEvent],
   )
 
-  /** Set a mark weight (`style.sample_weight` / `line_weight`); 1 or
-   *  cleared deletes the key (markWeights.withWeight). */
+  /** Set a mark weight (the lead layer's `sample_weight` / `line_weight`);
+   *  1 or cleared deletes the key (markWeights.withWeight). */
   const setWeight = useCallback((key: WeightKey, value: number | null) => {
-    setSpec(prev => (prev ? { ...prev, style: withWeight(prev.style, key, value) } : prev))
+    setSpec(prev => {
+      const lead = leadLayer(prev)
+      if (!prev || !lead) return prev
+      return setLeadSetting(prev, key, withWeight(lead, key, value)[key])
+    })
   }, [])
 
   /** Set one `style.text` size, or clear it (null) back to derived. */
@@ -410,15 +416,12 @@ export function useStepByStep(s: StudioCoreState) {
     dispatchSpec({ type: 'setColors', colors: next })
   }, [])
 
-  /** The plot's one mark colour (`style.mark_color`); null deletes the key,
-   *  so a reopened saved plot does not read as modified. */
+  /** The plot's one mark colour: the lead layer's `colour`. Null deletes
+   *  the key, so a reopened saved plot does not read as modified. */
   const setMarkColor = useCallback((value: string | null) => {
     setSpec(prev => {
-      if (!prev) return prev
-      const style: Record<string, unknown> = { ...(prev.style ?? {}) }
-      if (value === null) delete style.mark_color
-      else style.mark_color = value
-      return { ...prev, style: style as Spec['style'] }
+      const lead = leadLayer(prev)
+      return prev && lead ? setLayerSetting(prev, lead.name, 'colour', value ?? undefined) : prev
     })
   }, [])
 

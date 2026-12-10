@@ -9,6 +9,7 @@ Plot Studio picks from (``diffbars.difference_meta``).
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 import math
 
 import matplotlib
@@ -79,20 +80,12 @@ BARS = (_bar("R", "pre", "post"), _bar("R", "post", "follow", "**"), _bar("R", "
 
 
 def _spec(*bars: DifferenceBar, kind: PlotKind = PlotKind.BAR, **extra) -> PlotSpec:
-    return PlotSpec(
-        measures=["Step"],
-        kind=kind,
-        roles={
+    return PlotSpec.of("Step", kind, roles={
             "group": Role.ITERATE,
             "side": Role.FACET,
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
-        },
-        groups=["session"],
-        difference_bars=list(bars),
-        style=extra.pop("style", StyleOptions(width=6.0, height=4.0)),
-        **extra,
-    )
+        }, groups=["session"], difference_bars=list(bars), style=extra.pop("style", StyleOptions(width=6.0, height=4.0)), **extra)
 
 
 def _sham(spec: PlotSpec, table: LongTable):

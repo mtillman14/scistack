@@ -33,17 +33,17 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
 | Group | Section | Control | Writes |
 |---|---|---|---|
-| **Data** | Variants | variant rows, + Add | `variant_sets` |
+| **Data** | Layers (`LayerRows`, rows from `capabilities.layers`) | per layer: name, variable (`plot_slot_candidates`), plot type (the layer's own `kinds`), x (x–y types), ⋔ variant (one choice), ✕; + Add layer | `layers[]` (`layers.ts`: `renameLayer`, `setSlotVariable`, `setLayerKind`, `setSlotVariant`, `removeLayer`, `addLayer`) |
 | | Schema keys | location picker button | `location_filter` |
 | | Filters | level pickers, range | `filters` |
 | | Time zone (only when a datetime is in play; `capabilities.time_zone`) | Place at: Local time / Convert to <zone> / Other zone… (docs/claude/plot-datetimes.md) | `time_zone` |
 | **Figure** (layers plan; `FigureGroup.tsx`, edits in `layers.ts`) | One figure per… | Not set / Whole dataset / a schema key | `figure_level` (setting it clears `roles`/`groups`: the backend's `figure_level_roles` decides, explicit roles win) |
 | | Inside each figure (only with a level) | Colour by (keys inside the figure), Draw (Individual / Summary), Shade (1-D Individual: One colour / Light → dark); the backend's `marks[].text` verbatim | `color`, `summary` (+ line↔band), `shade` |
-| | Panels (only with a level and 2+ variant rows) | per row: Own panel / With <row>; the refusal (`capabilities.panels.conflicts`) | `variant_sets[].panel` |
-| | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); + Add axis line… (scalar variables) | `references` |
-| **Chart** | Plot type | kind grid | `kind` |
-| | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `custom.as_table` |
-| | | Per-record value (1-D only) | `cell_statistic` |
+| | Panels (only with a level and 2+ layers) | per layer: Own panel / With <layer>; the refusal (`capabilities.panels.conflicts`) | `layers[].panel` |
+| | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); + Add axis line… (scalar variables) | `axis_line` layers (`layers[].axis`) |
+| **Chart** | Plot type | kind grid (the lead layer's) | `layers[lead].kind` + its slots re-keyed (`kindTiles.applyTile`) |
+| | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `layers[lead].custom.as_table` |
+| | | Per-record value (1-D only) | `layers[lead].cell_statistic` |
 | **Structure** | Combine | combine rows (one line collapsed, one open at a time; bucket-first editor), + Combine levels of… | `level_groups` (`mapping`, `unmatched`, `active`) |
 | | Grouping | Group by… picker | `factor_variables` |
 | | | grouping list: include, order, colour; name = slot dropdown when combines exist | `roles[f]='group'`, `groups`, `color`; dropdown → `combine.ts switchSlot` |

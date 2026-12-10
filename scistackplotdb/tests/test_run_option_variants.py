@@ -26,16 +26,8 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 from scidb import BaseVariable, for_each
-from scistackplot import (
-    PlotKind,
-    PlotSpec,
-    Role,
-    RoleError,
-    VariantSet,
-    default_selection,
-    validate,
-    variant_set_mask,
-)
+from scistackplot import PlotKind, PlotSpec, Role, Slot
+from scistackplot.reduce.variants import narrow_slot, selection_mask, slot_selection
 
 from scistackplotdb import ScidbSource, load_variable
 from scistackplotdb.variants import branch_params_for, selection_for, variant_graph
@@ -135,48 +127,37 @@ def test_a_function_that_ran_one_way_adds_no_column(seeded):
 # --- what the figure does with it ------------------------------------------
 
 
-def test_default_selection_opens_on_the_current_run_only(both_runs):
-    """The pin is the flag, not a `Run:` level: pinning the flag keeps each
-    location's own newest run and never combines with a level to select
-    nothing (the trap `default_selection`'s docstring describes for code)."""
-    table = ScidbSource(both_runs).get_table(["RunLoaded"])
-    selection = default_selection(table)
+def test_a_fresh_slot_draws_one_run_never_both(both_runs):
+    """A run axis is answered by the slot like any variant axis, so each
+    location is drawn once. A fresh slot takes the options last run (user,
+    2026-12-09; `variants.current_run_level`) — here TABLED, which also
+    sorts first; `reran_plain` below is the case where they differ."""
+    table = ScidbSource(both_runs).variant_table("RunLoaded")
+    slot = Slot("RunLoaded")
 
-    assert table.latest_column in selection and selection[table.latest_column] is True
-    assert "Run:measure" not in selection
-    mask = variant_set_mask(table.frame, selection, latest_column=table.latest_column)
-    kept = table.frame[mask]
-    assert len(kept) == N_LOCATIONS
-    assert set(kept["Run:measure"]) == {TABLED}
+    assert slot_selection(table, slot)["Run:measure"] == TABLED
+    assert len(narrow_slot(table, slot).frame) == N_LOCATIONS
 
 
 def test_the_two_runs_are_never_pooled(both_runs):
-    """The guard that exists for exactly this — armed only once the axis exists."""
-    from scistackplot.model.roles import complete_roles
+    """The plotted table carries no run axis left to pool over: the slot
+    answered it, so a collapse cannot average the two runs together."""
+    spec = PlotSpec.of("RunLoaded", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
+    table = ScidbSource(both_runs).layer_table(spec)
 
-    table = ScidbSource(both_runs).get_table(["RunLoaded"])
-    spec = PlotSpec(
-        measures=["RunLoaded"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
-    # Unassigned, the run axis separates figures — nothing pools silently.
-    validate(spec, table)
-    assert complete_roles(spec, table)["Run:measure"] is Role.ITERATE
-
-    with pytest.raises(RoleError, match="cannot be collapsed"):
-        validate(spec.with_roles(**{"Run:measure": Role.COLLAPSE}), table)
+    assert "Run:measure" not in table.factor_names
+    assert len(table.frame) == N_LOCATIONS
 
 
-def test_a_variant_row_can_name_the_superseded_run(both_runs):
+def test_a_slot_can_name_the_superseded_run(both_runs):
     """Selecting the older run explicitly is legal — the point of an axis over
     'never delete' data — and selects exactly its rows."""
     table = ScidbSource(both_runs).get_table(["RunLoaded"])
-    mask = variant_set_mask(
-        table.frame, {"Run:measure": PLAIN}, latest_column=table.latest_column
-    )
+    mask = selection_mask(table.frame, {"Run:measure": PLAIN})
     assert set(table.frame[mask]["Run:measure"]) == {PLAIN}
     assert int(mask.sum()) == N_LOCATIONS
+    slot = Slot("RunLoaded", variant={"Run:measure": PLAIN})
+    assert len(narrow_slot(ScidbSource(both_runs).variant_table("RunLoaded"), slot).frame) == N_LOCATIONS
 
 
 # --- the picker's data model -----------------------------------------------
@@ -218,6 +199,48 @@ def test_exported_endpoint_spells_the_pin_as_run_options(both_runs):
     from scistackplotdb.endpoint import variant_expression
 
     expression = variant_expression(
-        "RunLoaded", VariantSet(name="current", selection={"Run:measure": TABLED})
+        "RunLoaded", {"Run:measure": TABLED}
     )
     assert expression == f"Variant(RunLoaded, fn='measure', run_options={TABLED!r})"
+
+
+
+# --- the newest options win even when they sort last (user, 2026-12-09) ------
+
+
+@pytest.fixture
+def reran_plain(seeded):
+    """``as_table`` first, then re-run WITHOUT it: the current run is PLAIN,
+    which sorts after TABLED, so "first level" would open on the stale run."""
+    common = dict(
+        inputs={"df": StepLength}, outputs=[RunLoaded], subject=[], session=[], trial=[]
+    )
+    for_each(measure, as_table=["df"], **common)
+    for_each(measure, **common)
+    return seeded
+
+
+def test_a_fresh_slot_opens_on_the_options_last_run(reran_plain):
+    table = ScidbSource(reran_plain).variant_table("RunLoaded")
+    assert sorted(f.levels for f in table.variant_factors)[0][0] == TABLED, "the stale run sorts first"
+    assert slot_selection(table, Slot("RunLoaded"))["Run:measure"] == PLAIN
+
+
+def test_latest_run_options_draws_the_last_run_and_exports_it_by_name(reran_plain):
+    """The ⋔ dropdown's "latest run options" sends 'latest'. Until 2026-12-09
+    it raised ("not a code version"); scidb has no "latest" run options, so
+    the export names the options the preview drew."""
+    from scistackplotdb import generate_endpoint
+
+    spec = PlotSpec.of("RunLoaded", PlotKind.BOX, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE})
+    from dataclasses import replace
+
+    layer = replace(spec.layers[0], slots={"value": Slot("RunLoaded", variant={"Run:measure": "latest"})})
+    spec = replace(spec, layers=[layer])
+    table = ScidbSource(reran_plain).layer_table(spec)
+
+    assert len(table.frame) == N_LOCATIONS
+    assert table.layer_selections[layer.name]["value"] == {"Run:measure": PLAIN}
+    code = generate_endpoint(spec, table)
+    assert f"run_options={PLAIN!r}" in code.foreach_source
+    assert "'latest'" not in code.foreach_source

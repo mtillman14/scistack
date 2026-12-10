@@ -57,33 +57,23 @@ def table() -> LongTable:
 
 
 def _flat(**changes) -> PlotSpec:
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={
             "subject": Role.ITERATE,
             "session": Role.GROUP,
             "side": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
-        },
-        groups=["session"],
-        kind=PlotKind.BAR,
-    )
+        }, groups=["session"])
     return replace(spec, **changes)
 
 
 def _nested(**changes) -> PlotSpec:
     # side ticks inside session brackets (groups are innermost first).
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={
             "subject": Role.ITERATE,
             "session": Role.GROUP,
             "side": Role.GROUP,
             "trial": Role.COLLAPSE,
-        },
-        groups=["side", "session"],
-        kind=PlotKind.BAR,
-    )
+        }, groups=["side", "session"])
     return replace(spec, **changes)
 
 

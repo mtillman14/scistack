@@ -177,28 +177,40 @@ def node_wiring(db, node_id: str) -> NodeWiring:
     return wiring
 
 
+def custom_layer(spec):
+    """The layer a plot type draws (the lead layer, ``CompiledSpec.custom``'s
+    owner), or None. Its slots are the function's data parameters."""
+    from scistackplot.model.compiled import lead_layer
+
+    layer = lead_layer(spec)
+    return layer if layer is not None and layer.custom is not None else None
+
+
 def build_call(db, source, spec, *, wiring: NodeWiring | None = None):
     """``(CustomCall, notes)`` for a custom ``spec``.
 
-    A **plot type** (a ``plot_`` function taking ``ax``) binds its data slots
-    from the spec, like any figure: the first slot is the plotted measure, the
-    others ``spec.custom.inputs`` (.claude/plan-plot-types-first-class.md). A
-    **figure-level** ``plot_`` function still reads its node's edges, now.
+    A **plot type** (a ``plot_`` function taking ``ax``) binds its data
+    parameters from the custom layer's slots, like any figure
+    (.claude/plan-plot-types-first-class.md). A **figure-level** ``plot_``
+    function still reads its node's edges.
 
     Runs inside the caller's database hold: it reads edges and loads tables.
     """
     from scistack_gui.project import plot_types
 
-    if spec.custom is None or not spec.custom.function:
+    layer = custom_layer(spec)
+    if layer is None or not layer.custom.function:
         raise CustomPlotError("This plot names no plot type.")
-    found, fn, note = plot_types.find(spec.custom.function)
+    found, fn, note = plot_types.find(layer.custom.function)
     if fn is not None:
         return _plot_type_call(source, spec, found, fn, [note] if note else [])
     return _node_call(db, source, spec, wiring=wiring)
 
 
 def _plot_type_call(source, spec, name: str, fn, notes: list[str]):
-    """The call for a plot type: slots from the spec, tables from the source."""
+    """The call for a plot type: its data parameters from the custom layer's
+    slots, each variable's own table from the source (scistackplot narrows
+    each to its slot's variant, ``export.custom.slot_for``)."""
     from scistackplot import CustomCall, inspect_function
 
     signature = inspect_function(fn, name=name)
@@ -208,8 +220,8 @@ def _plot_type_call(source, spec, name: str, fn, notes: list[str]):
             f"{name} has no data parameter (one without a default) to draw; add one, "
             f"e.g. def {name.rsplit('.', 1)[-1]}(y, ax): ..."
         )
-    variables = {slots[0]: spec.y_measure}
-    variables.update({p: v for p, v in spec.custom.inputs.items() if p in slots[1:] and v})
+    layer = custom_layer(spec)
+    variables = {p: layer.slots[p].variable for p in slots if p in layer.slots and layer.slots[p].variable}
     unfilled = [p for p in slots if p not in variables]
     if unfilled:
         # Not refused here: the report must still reach the panel, because it
@@ -224,11 +236,11 @@ def _plot_type_call(source, spec, name: str, fn, notes: list[str]):
             tables[param] = source.get_table([variable], factor_variables=list(spec.factor_variables))
         else:
             tables[param] = source.get_table([variable])
-    if name != spec.custom.function:
-        spec.custom.function = name  # found under its new name; drawn with it
+    if name != layer.custom.function:
+        layer.custom.function = name  # found under its new name; drawn with it
     logger.info(
         "[plot] plot type %s: slots %s, options %s%s",
-        name, variables, spec.custom.options or "defaults",
+        name, variables, layer.custom.options or "defaults",
         f" ({notes[0]})" if notes else "",
     )
     call = CustomCall(fn=fn, inputs=tables, variables=variables, signature=signature)
@@ -241,16 +253,17 @@ def _node_call(db, source, spec, *, wiring: NodeWiring | None = None):
 
     from scistack_gui.project import registry
 
-    if not spec.custom.node:
+    custom = custom_layer(spec).custom
+    if not custom.node:
         raise CustomPlotError(
-            f"The plot type {spec.custom.function!r} was not found in this project or "
-            f"its libraries. Choose another plot type in the Chart group."
+            f"The plot type {custom.function!r} was not found in this project or "
+            f"its libraries. Choose another plot type for this layer."
         )
-    wiring = wiring or node_wiring(db, spec.custom.node)
-    if wiring.function != spec.custom.function:
+    wiring = wiring or node_wiring(db, custom.node)
+    if wiring.function != custom.function:
         raise CustomPlotError(
-            f"The node {spec.custom.node} now runs {wiring.function}, but this plot was "
-            f"drawn by {spec.custom.function}. Open Plot Studio from that node again."
+            f"The node {custom.node} now runs {wiring.function}, but this plot was "
+            f"drawn by {custom.function}. Open Plot Studio from that node again."
         )
     try:
         fn = registry.get_function(wiring.function)
@@ -312,7 +325,7 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
     variant rows, groupings and pickers work unchanged), with the spec, the
     capability report and ``plot_node`` describing the function.
     """
-    from scistackplot import CustomPlot, PlotKind, PlotSpec, custom_capabilities
+    from scistackplot import CustomPlot, custom_capabilities
 
     from scistack_gui.runtime.db import db_connection
     from scistack_gui.services import plot_service
@@ -336,14 +349,8 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
                 f"{wiring.function} has no variable input wired. Connect a variable to "
                 f"one of its inputs on the canvas, then open Plot Studio again."
             )
-        probe = PlotSpec(
-            measures=[next(iter(wiring.variables.values()))],
-            kind=PlotKind.CUSTOM,
-            custom=CustomPlot(
-                function=wiring.function,
-                inputs=dict(wiring.variables),
-                node=node_id,
-            ),
+        probe = _custom_spec(
+            None, wiring.function, wiring.variables, CustomPlot(function=wiring.function, node=node_id)
         )
         call, notes = build_call(db, source, probe, wiring=wiring)
         primary_variable = call.variables[call.primary]
@@ -351,16 +358,11 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
 
     if not described.get("eligible"):
         return {**described, "plot_node": _plot_node(wiring, call, notes)}
-    base = PlotSpec.from_dict(described["spec"])
-    spec = replace(
-        base,
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(
-            function=wiring.function,
-            as_table=True,
-            inputs=dict(call.variables),
-            node=node_id,
-        ),
+    spec = _custom_spec(
+        described["spec"],
+        wiring.function,
+        call.variables,
+        CustomPlot(function=wiring.function, as_table=True, node=node_id),
     )
     caps = custom_capabilities(spec, call)
     logger.info(
@@ -407,7 +409,7 @@ def _seed_plot_type(db, wiring: NodeWiring, *, refresh: bool) -> "dict | None":
     its first data slot, with the type selected and the other slots filled
     from the edges. A starting point, not a binding: nothing names the node
     (.claude/plan-plot-types-first-class.md). None for a figure-level function."""
-    from scistackplot import CustomPlot, PlotKind, PlotSpec, inspect_function
+    from scistackplot import CustomPlot, inspect_function
 
     from scistack_gui.project import plot_types
     from scistack_gui.services import plot_service
@@ -426,20 +428,26 @@ def _seed_plot_type(db, wiring: NodeWiring, *, refresh: bool) -> "dict | None":
     described = plot_service._describe(db, first, refresh=refresh, csv_path=None)
     if not described.get("eligible"):
         return described
-    base = PlotSpec.from_dict(described["spec"])
-    spec = replace(
-        base,
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(
-            function=found,
-            inputs={p: v for p, v in wiring.variables.items() if p in slots[1:]},
-        ),
-    )
+    filled = {p: v for p, v in wiring.variables.items() if p in slots}
+    spec = _custom_spec(described["spec"], found, filled, CustomPlot(function=found))
     logger.info(
         "[plot] describe_function(%s): plot type %s opened on %s, slots %s",
-        wiring.node_id, found, first, spec.custom.inputs,
+        wiring.node_id, found, first, filled,
     )
     return {**described, "spec": spec.to_dict(), "capabilities": None}
+
+
+def _custom_spec(opened: "dict | None", name: str, variables: dict, custom):
+    """A plot of ONE custom layer named *name*, its slots the function's data
+    parameters (*variables*: ``{param: variable}``), over the whole-plot
+    settings *opened* (a ``default_spec`` dict for the layout variable), or
+    none."""
+    from scistackplot import Layer, PlotKind, PlotSpec, Slot
+
+    layer = Layer(name.rsplit(".", 1)[-1], PlotKind.CUSTOM, {p: Slot(v) for p, v in variables.items()}, custom=custom)
+    if opened is None:
+        return PlotSpec(layers=[layer])
+    return replace(PlotSpec.from_dict(opened), layers=[layer])
 
 
 def _plot_node(wiring: NodeWiring, call, notes: list[str]) -> dict:
@@ -547,7 +555,7 @@ def resolve_figures(
         return result
     logger.info(
         "[plot] resolved custom %s: figure %d of %d (%s-level, %d call(s), %.3fs in the function)",
-        spec.custom.function,
+        custom_layer(spec).custom.function,
         index,
         len(labels),
         call.signature.level,
@@ -582,9 +590,19 @@ def resolve_for_save(db, spec_payload: dict, *, figure_index: int | None, narrat
 
 
 def is_custom(spec_payload: dict | None) -> bool:
-    """Whether a request's spec is drawn by a ``plot_`` function. Read off the
-    payload so the router never parses a spec twice."""
-    return bool(spec_payload) and spec_payload.get("kind") == "custom"
+    """Whether a request's spec is drawn by a ``plot_`` function: its lead
+    layer's plot type (``CompiledSpec.custom``, the owner the renderers read).
+    A payload that does not parse is not custom; the built-in path reports
+    why."""
+    if not spec_payload or not spec_payload.get("layers"):
+        return False
+    from scistackplot import PlotSpec, compile_spec
+
+    try:
+        return compile_spec(PlotSpec.from_dict(spec_payload)).custom is not None
+    except Exception:
+        logger.debug("[plot] is_custom: payload does not parse", exc_info=True)
+        return False
 
 
 def _slot_choices(db, call) -> list[dict]:
@@ -635,7 +653,6 @@ def generate_code(db, spec_payload: dict, *, function_name=None, path_template=N
             spec,
             {call.variables[p]: call.inputs[p] for p in call.variable_params},
             import_from=import_from,
-            first_slot=signature.data_params[0],
             function_name=function_name,
             path_template=path_template,
         )
@@ -643,7 +660,7 @@ def generate_code(db, spec_payload: dict, *, function_name=None, path_template=N
         raise ValueError(str(exc)) from exc
     logger.info(
         "[plot] export of plot type %s: %s (import from %s)",
-        spec.custom.function, code.function_name, import_from or "not importable",
+        custom_layer(spec).custom.function, code.function_name, import_from or "not importable",
     )
     return code
 
@@ -663,7 +680,8 @@ def save_data(db, spec_payload: dict, path: str) -> dict:
         return {"ok": False, "error": str(exc), "files": []}
     target = Path(path)
     directory = target if target.is_dir() else target.parent
-    stem = spec.custom.function.rsplit(".", 1)[-1] if target.is_dir() else target.stem
+    function = custom_layer(spec).custom.function
+    stem = function.rsplit(".", 1)[-1] if target.is_dir() else target.stem
     directory.mkdir(parents=True, exist_ok=True)
     files = []
     for param, frame in data.items():
@@ -674,7 +692,7 @@ def save_data(db, spec_payload: dict, path: str) -> dict:
         frame.to_csv(out, index=False)
         files.append(str(out))
         logger.info("[plot] saved %s's %s (%s) data: %d row(s) to %s",
-                    spec.custom.function, param, variable, len(frame), out)
+                    function, param, variable, len(frame), out)
     return {
         "ok": True,
         "error": None,

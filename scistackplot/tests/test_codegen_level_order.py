@@ -52,21 +52,11 @@ def _coloured_bar() -> PlotSpec:
     # (2026-09-21): group stays a tick layer, so the x is NESTED and its order
     # is the composed one (`codegen._x_order_lines`), while `hue_order` still names
     # the group levels for the palette and legend.
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"group": Role.GROUP, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["group", "session"],
-        color="group",
-        kind=PlotKind.BAR,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BAR, roles={"group": Role.GROUP, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["group", "session"], color="group")
 
 
 def _faceted_box() -> PlotSpec:
-    return PlotSpec(
-        measures=["StepLength"],
-        roles={"session": Role.FACET, "group": Role.FACET, "subject": Role.COLLAPSE},
-        kind=PlotKind.BOX,
-    )
+    return PlotSpec.of("StepLength", PlotKind.BOX, roles={"session": Role.FACET, "group": Role.FACET, "subject": Role.COLLAPSE})
 
 
 def _run(source: str, table: LongTable):
@@ -89,12 +79,7 @@ def test_a_flat_x_order_is_stated(table):
     """One tick layer: the declared session order goes on the call as
     `order=_x_order`, computed from the frame so a level the figure never
     draws is not listed."""
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"group": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BAR,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BAR, roles={"group": Role.FACET, "session": Role.GROUP, "subject": Role.COLLAPSE}, groups=["session"])
     source = generate_plot_function(spec, table)
     assert "order=_x_order" in source
     assert "['pre', 'post']" in source

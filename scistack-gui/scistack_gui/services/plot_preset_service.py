@@ -7,9 +7,8 @@ This module turns their results into JSON and loads the target variable's
 table with the panel's cached source (``plot_service.get_source``), so an
 applied preset is checked against the same frames the panel draws from.
 
-Like saved plots, applying a preset does NOT write the variable's Variants
-pins: the panel persists ``variant_sets`` itself, and a preset never changes
-them anyway (they are the target's data).
+A preset never changes what the target's slots draw (that is the target's
+data).
 
 Presets need a database, so none of these calls accept a ``csv_path``.
 See ``.claude/plan-plot-presets.md`` and ``docs/claude/plot-presets.md``.
@@ -104,7 +103,7 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
 
     caps = None
     table = loaded.get("table")
-    if result.spec.custom is not None:
+    if plot_service.custom_plot_service.is_custom(result.spec.to_dict()):
         # A plot_ node's figure: its report needs the node's wiring, and the
         # panel's first resolve asks for it (custom_plot_service).
         table = None
@@ -117,14 +116,14 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
                 "[preset] capability report failed for %r on %s; the panel will "
                 "ask again",
                 result.info.name,
-                target.y_measure,
+                target.display_name(),
                 exc_info=True,
             )
     logger.info(
         "[preset] applied %r v%d to %s: %d note(s)%s",
         result.info.name,
         result.info.version,
-        target.y_measure,
+        target.display_name(),
         len(result.notes),
         "" if caps is not None else " (no capability report)",
     )

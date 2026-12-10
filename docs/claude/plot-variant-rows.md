@@ -1,5 +1,12 @@
 # Named Variant Rows, and the Variant-Selection DAG
 
+> **SUPERSEDED 2026-12-09 by the layers redesign.** Variant rows
+> (`VariantSet`, `PlotSpec.variant_sets`, the `Variant` factor, "any of
+> these" selections) no longer exist: a plot is a list of `Layer`s whose
+> slots each draw exactly ONE variant. Read
+> [plot-layers-and-levels.md](plot-layers-and-levels.md) and
+> `.claude/plan-plot-studio-data-pane-cleanup.md`. Kept for history.
+
 > **Roles changed 2026-09-17.** `X / COLOR / AGGREGATE / FREE` are gone; the model is now a Grouping list (innermost first, one coloured layer) plus `FACET / ITERATE / COLLAPSE`, with a nested collapse chain. Read `docs/claude/grouping-and-collapse.md` first; role names below are historical.
 
 > Status: **built 2026-09-08; substantially revised 2026-09-11 (stages 1-8 of

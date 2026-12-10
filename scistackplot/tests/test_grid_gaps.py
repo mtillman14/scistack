@@ -114,19 +114,12 @@ def _wrapped_nested_grid(rotation):
         measures=["StepLength"],
         schema_levels=["subject"],
     )
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={
             "group": Role.GROUP,
             "session": Role.GROUP,
             "site": Role.FACET,
             "subject": Role.COLLAPSE,
-        },
-        groups=["group", "session"],
-        kind=PlotKind.BOX,
-        facet=FacetOptions(n_cols=2),
-        style=StyleOptions(text=FIXED_14, width=8.0, height=8.0, tick_rotation=rotation),
-    )
+        }, groups=["group", "session"], facet=FacetOptions(n_cols=2), style=StyleOptions(text=FIXED_14, width=8.0, height=8.0, tick_rotation=rotation))
     return resolve(spec, table)[0]
 
 
@@ -175,13 +168,7 @@ def _shared_row(*overrides, **style):
         schema_levels=["subject", "muscle", "trial"],
         level_order={"muscle": ["TA", "Tibialis posterior long", "S"]},
     )
-    spec = PlotSpec(
-        measures=["EMG"],
-        roles={"subject": Role.GROUP, "muscle": Role.FACET, "trial": Role.GROUP},
-        kind=PlotKind.LINE,
-        style=StyleOptions(text=FIXED_14, width=WIDE[0], height=WIDE[1], **style),
-        panel_overrides=list(overrides),
-    )
+    spec = PlotSpec.of("EMG", PlotKind.LINE, roles={"subject": Role.GROUP, "muscle": Role.FACET, "trial": Role.GROUP}, style=StyleOptions(text=FIXED_14, width=WIDE[0], height=WIDE[1], **style), panel_overrides=list(overrides))
     (resolved,) = resolve(spec, table)
     assert (resolved.grid_rows, resolved.grid_cols) == (1, 3)
     return resolved

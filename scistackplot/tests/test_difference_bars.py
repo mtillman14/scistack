@@ -79,19 +79,12 @@ def gait_table() -> LongTable:
 
 def _spec(*bars: DifferenceBar, **extra) -> PlotSpec:
     """A figure per group, a panel per side, a bar per session over subjects."""
-    return PlotSpec(
-        measures=["Step"],
-        kind=PlotKind.BAR,
-        roles={
+    return PlotSpec.of("Step", PlotKind.BAR, roles={
             "group": Role.ITERATE,
             "side": Role.FACET,
             "session": Role.GROUP,
             "subject": Role.COLLAPSE,
-        },
-        groups=["session"],
-        difference_bars=list(bars),
-        **extra,
-    )
+        }, groups=["session"], difference_bars=list(bars), **extra)
 
 
 def _bar(group: str, side: str, a: str, b: str, label: str = "*") -> DifferenceBar:
@@ -204,26 +197,26 @@ def test_a_set_label_size_is_pinned():
 # --- where bars are offered ---------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["bar", "box", "violin", "scatter", "strip", "spaghetti"])
+@pytest.mark.parametrize("kind", ["bar", "box", "violin", "point", "strip", "spaghetti"])
 def test_categorical_scalar_kinds_offer_bars(kind):
-    assert unavailable(PlotSpec(measures=["M"], kind=PlotKind(kind)), Shape.SCALAR) is None
+    assert unavailable(PlotSpec.of("M", PlotKind(kind)), Shape.SCALAR) is None
 
 
 @pytest.mark.parametrize("kind", ["line", "band", "heatmap"])
 def test_other_kinds_say_why_not(kind):
     assert "no tick-by-tick marks" in unavailable(
-        PlotSpec(measures=["M"], kind=PlotKind(kind)), Shape.SCALAR
+        PlotSpec.of("M", PlotKind(kind)), Shape.SCALAR
     )
 
 
 def test_an_x_measure_says_why_not():
-    spec = PlotSpec(measures=["M", "N"], x_measure="N", kind=PlotKind.SCATTER)
-    assert "x-y plot" in unavailable(spec, Shape.SCALAR)
+    spec = PlotSpec.of("M", PlotKind.SCATTER, x="N")
+    assert "no tick-by-tick marks" in unavailable(spec, Shape.SCALAR)
 
 
 def test_a_series_shape_says_why_not():
     assert "one value per row" in unavailable(
-        PlotSpec(measures=["M"], kind=PlotKind.BAR), Shape.SERIES_1D
+        PlotSpec.of("M", PlotKind.BAR), Shape.SERIES_1D
     )
 
 
@@ -260,17 +253,12 @@ def test_single_layer_endpoints_are_the_ticks_in_order(gait_table):
 
 
 def test_nested_endpoints_name_every_layer_and_skip_spacers(gait_table):
-    spec = PlotSpec(
-        measures=["Step"],
-        kind=PlotKind.BAR,
-        roles={
+    spec = PlotSpec.of("Step", PlotKind.BAR, roles={
             "group": Role.GROUP,
             "session": Role.GROUP,
             "side": Role.ITERATE,
             "subject": Role.COLLAPSE,
-        },
-        groups=["session", "group"],
-    )
+        }, groups=["session", "group"])
     figure = resolve(spec, gait_table)[0]
     ends = slot_endpoints(figure)
     assert all(set(end.values) == {"group", "session"} for end in ends)

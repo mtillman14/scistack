@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from scistackplot import CANVAS_TEXT_FIELDS, CustomPlot, PlotKind, PlotSpec, Role
+from scistackplot import CANVAS_TEXT_FIELDS, CustomPlot, Layer, PlotKind, PlotSpec, Role, Slot
 from scistackplotdb import ScidbSource
 from scistackplotdb.figure_endpoint import (
     AgnosticExportError,
@@ -59,12 +59,7 @@ def _run(fn, variable, name, tmp_path, **text):
 def test_generated_function_is_variable_agnostic(seeded, tmp_path):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE},
-        groups=["session"],
-        kind=PlotKind.BOX,
-    )
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"])
     code = generate_figure_endpoint(
         spec, table, input_variable="StepLength", function_name="plot_my_thing"
     )
@@ -113,9 +108,8 @@ def test_text_overrides_and_none_keeps_the_look(seeded):
 
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(measures=["StepLength"], roles={"subject": Role.COLLAPSE,
-                    "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"],
-                    kind=PlotKind.BOX)
+    spec = PlotSpec.of("StepLength", PlotKind.BOX, roles={"subject": Role.COLLAPSE,
+                    "session": Role.GROUP, "trial": Role.COLLAPSE}, groups=["session"])
     spec = spec.__class__.from_dict({**spec.to_dict(), "style": {"x_label": "Session"}})
     from scistackplot import make_template
 
@@ -131,12 +125,7 @@ def test_text_overrides_and_none_keeps_the_look(seeded):
 def test_plot_type_figure_is_agnostic_too(seeded, tmp_path):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(
-        measures=["StepLength"],
-        roles={"subject": Role.ITERATE, "session": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_endpoint_any"),
-    )
+    spec = PlotSpec(layers=[Layer("StepLength", PlotKind.CUSTOM, {"y": Slot("StepLength")}, custom=CustomPlot(function="plot_endpoint_any"))], roles={"subject": Role.ITERATE, "session": Role.COLLAPSE, "trial": Role.COLLAPSE})
     code = generate_figure_endpoint(
         spec, table, input_variable="StepLength", function_name="plot_dots",
         tables={"StepLength": table}, import_from="test_endpoint_any_variable", first_slot="y",
@@ -163,6 +152,6 @@ def test_plot_type_figure_is_agnostic_too(seeded, tmp_path):
 def test_unsupported_spec_is_refused_with_reason(seeded):
     source = ScidbSource(seeded)
     table = source.get_table(["StepLength"])
-    spec = PlotSpec(measures=["StepLength"], kind=PlotKind.SCATTER, x_measure="Mass")
+    spec = PlotSpec.of("StepLength", PlotKind.SCATTER, x="Mass")
     with pytest.raises(AgnosticExportError, match="x variable"):
         generate_figure_endpoint(spec, table, input_variable="StepLength")

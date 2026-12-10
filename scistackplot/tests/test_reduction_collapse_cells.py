@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scistackplot import Y_MEASURE as Y, layer_table
 from scistackplot import PlotKind, PlotSpec, Role, resolve
 from scistackplot.export.codegen import generate_plot_function
 from scistackplot.export.reduction_code import emit_collapse_cells, emit_step
@@ -133,30 +134,27 @@ def test_exploded_records_count_their_nan_rows():
 
 
 def test_apply_cell_collapse_is_the_step(series_table):
-    spec = PlotSpec(measures=["Signal"], kind=PlotKind.VIOLIN)
+    spec = PlotSpec.of("Signal", PlotKind.VIOLIN)
     step = collapse_step(spec, series_table)
-    assert step == CollapseCells("Signal", Statistic.MEAN)
-    expected, _, _, _ = CollapseCells("Signal", Statistic.MEAN).apply(series_table.frame)
+    # The stacked value column, named for its variable in the comment.
+    assert step == CollapseCells(Y, Statistic.MEAN) and step.label == "Signal"
+    stacked = layer_table(series_table, spec)
+    expected, _, _, _ = CollapseCells(Y, Statistic.MEAN).apply(stacked.frame)
     got = apply_cell_collapse(spec, series_table).frame
-    pd.testing.assert_series_equal(got["Signal"], expected["Signal"])
+    pd.testing.assert_series_equal(got[Y], expected[Y])
 
 
 def test_no_step_unless_a_scalar_kind_is_picked(series_table):
-    assert collapse_step(PlotSpec(measures=["Signal"], kind=PlotKind.LINE), series_table) is None
+    assert collapse_step(PlotSpec.of("Signal", PlotKind.LINE), series_table) is None
 
 
 def _violin() -> PlotSpec:
-    return PlotSpec(
-        measures=["Signal"],
-        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
-        kind=PlotKind.VIOLIN,
-        filters=[Filter("session", include=["pre"])],
-    )
+    return PlotSpec.of("Signal", PlotKind.VIOLIN, roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}, filters=[Filter("session", include=["pre"])])
 
 
 def test_the_generated_function_prints_the_step(series_table):
     source = generate_plot_function(_violin(), series_table)
-    for line in emit_collapse_cells(CollapseCells("Signal", Statistic.MEAN)):
+    for line in emit_collapse_cells(CollapseCells(Y, Statistic.MEAN, label="Signal")):
         assert line in source
 
 

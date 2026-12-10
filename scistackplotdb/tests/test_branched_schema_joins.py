@@ -140,18 +140,13 @@ def test_category_and_person_can_both_group_the_purchase_table(seeded):
 
     table = ScidbSource(seeded).get_table(["Purchase"])
     assert {"category", "person"} <= set(table.frame.columns)
-    spec = PlotSpec(
-        measures=["Purchase"],
-        roles={
+    spec = PlotSpec.of("Purchase", PlotKind.BOX, roles={
             "category": Role.GROUP,
             "person": Role.GROUP,
             "brand": Role.COLLAPSE,
             "item": Role.COLLAPSE,
             "location": Role.COLLAPSE,
-        },
-        kind=PlotKind.BOX,
-        groups=["category", "person"],
-    )
+        }, groups=["category", "person"])
     figures = resolve(spec, table)
     assert len(figures) == 1
 

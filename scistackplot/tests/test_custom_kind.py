@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
     BUILTIN_KINDS,
     CustomPlot,
@@ -28,16 +29,26 @@ from scistackplot import (
 from scistackplot.model.roles import custom_kind_problem
 
 
-def _custom(**changes) -> PlotSpec:
+_DEFAULT = object()
+
+
+def _custom(custom: "CustomPlot | None" = _DEFAULT, **changes) -> PlotSpec:
+    """A custom layer: its slots are the function's data parameters
+    (``steps`` <- StepLength), since 2026-12-09 (was ``CustomPlot.inputs``)."""
+    from scistackplot import Layer, Slot
+
+    layer = Layer(
+        "StepLength",
+        PlotKind.CUSTOM,
+        {"steps": Slot("StepLength")},
+        custom=CustomPlot(function="plot_steps") if custom is _DEFAULT else custom,
+    )
     base = dict(
-        measures=["StepLength"],
         roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
         groups=["session"],
-        kind=PlotKind.CUSTOM,
-        custom=CustomPlot(function="plot_steps", inputs={"steps": "StepLength"}),
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return PlotSpec(layers=[layer], **base)
 
 
 def _box(**changes) -> PlotSpec:
@@ -48,7 +59,7 @@ def _box(**changes) -> PlotSpec:
         kind=PlotKind.BOX,
     )
     base.update(changes)
-    return PlotSpec(**base)
+    return one_layer(**base)
 
 
 # ---------------------------------------------------------------------------
@@ -105,8 +116,8 @@ def test_without_plot_types_the_grid_lists_the_builtins_only(scalar_table):
 def test_as_table_round_trips(as_table):
     spec = _custom(custom=CustomPlot(function="plot_steps", as_table=as_table))
     back = PlotSpec.from_json(spec.to_json())
-    assert back.custom == spec.custom
-    assert back.custom.as_table == as_table
+    assert back.layers[0].custom == spec.layers[0].custom
+    assert back.layers[0].custom.as_table == as_table
 
 
 def test_a_builtin_spec_writes_no_custom_block():
@@ -127,26 +138,30 @@ def test_a_preset_carries_a_plot_type_and_its_options_to_another_variable():
     template = make_template(
         _custom(custom=CustomPlot(function="plot_steps", options={"size": 5.0}))
     )
-    assert template["custom"]["function"] == "plot_steps"
-    spec = apply_preset(template, _box()).spec
-    assert spec.kind is PlotKind.CUSTOM
-    assert spec.custom.function == "plot_steps"
-    assert spec.custom.options == {"size": 5.0}
+    assert template["layers"][0]["custom"]["function"] == "plot_steps"
+    (layer,) = apply_preset(template, _box()).spec.layers
+    assert layer.kind is PlotKind.CUSTOM
+    assert layer.custom.function == "plot_steps"
+    assert layer.custom.options == {"size": 5.0}
+    # The target's variable on the function's parameter.
+    assert {name: slot.variable for name, slot in layer.slots.items()} == {"steps": "StepLength"}
 
 
 def test_a_builtin_preset_replaces_a_plot_type():
-    spec = apply_preset(make_template(_box()), _custom()).spec
-    assert spec.kind is PlotKind.BOX
-    assert spec.custom is None
+    (layer,) = apply_preset(make_template(_box()), _custom()).spec.layers
+    assert layer.kind is PlotKind.BOX
+    assert layer.custom is None
+    assert list(layer.slots) == ["value"]
 
 
 def test_a_preset_naming_no_plot_type_falls_back_with_a_note():
     """A preset saved while ``custom`` was DATA has the kind and no function."""
     template = make_template(_box())
-    template["kind"] = "custom"
+    template["layers"][0]["kind"] = "custom"
     result = apply_preset(template, _box())
-    assert result.spec.kind is not PlotKind.CUSTOM and result.spec.custom is None
-    assert [n.path for n in result.notes if n.kind is NoteKind.KIND_UNAVAILABLE] == ["kind"]
+    (layer,) = result.spec.layers
+    assert layer.kind is not PlotKind.CUSTOM and layer.custom is None
+    assert [n.path for n in result.notes if n.kind is NoteKind.KIND_UNAVAILABLE] == ["layers[].kind"]
 
 
 def test_a_preset_plot_type_is_checked_against_the_projects_types(scalar_table: LongTable):
@@ -154,17 +169,17 @@ def test_a_preset_plot_type_is_checked_against_the_projects_types(scalar_table: 
 
     template = make_template(_custom())
     kept = apply_preset(template, _box(), table=scalar_table, plot_types=[inspect_function(plot_steps)])
-    assert kept.spec.custom.function == "plot_steps"
+    assert kept.spec.layers[0].custom.function == "plot_steps"
 
     moved = apply_preset(
         template, _box(), table=scalar_table,
         plot_types=[inspect_function(plot_steps, name="emg_tools.plot_steps")],
     )
-    assert moved.spec.custom.function == "emg_tools.plot_steps"
+    assert moved.spec.layers[0].custom.function == "emg_tools.plot_steps"
     assert any("emg_tools.plot_steps" in n.message for n in moved.notes)
 
     missing = apply_preset(template, _box(), table=scalar_table, plot_types=[])
-    assert missing.spec.kind is not PlotKind.CUSTOM and missing.spec.custom is None
+    assert missing.spec.layers[0].kind is not PlotKind.CUSTOM and missing.spec.layers[0].custom is None
     assert any("not found" in n.message for n in missing.notes)
 
 
@@ -179,5 +194,5 @@ def test_a_preset_plot_type_the_target_cannot_take_falls_back(scalar_table: Long
     result = apply_preset(
         template, _box(), table=scalar_table, plot_types=[inspect_function(plot_series)]
     )
-    assert result.spec.kind is not PlotKind.CUSTOM
+    assert result.spec.layers[0].kind is not PlotKind.CUSTOM
     assert any("Series" in n.message for n in result.notes)
