@@ -97,6 +97,8 @@ def full_layer() -> Layer:
         sample_color="subject",
         sample_in_legend=False,
         comparison=Comparison(layer="session", level="pre", mode=CompareMode.PERCENT, active=False),
+        summary=True,
+        shade="gradient",
         histogram=HistogramOptions(
             bins=BinMode.WIDTH,
             bin_count=12,
@@ -230,8 +232,6 @@ def full_spec() -> PlotSpec:
             )
         ],
         figure_level="subject",
-        summary=True,
-        shade="gradient",
     )
 
 

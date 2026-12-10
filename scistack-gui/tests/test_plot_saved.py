@@ -311,16 +311,24 @@ def test_a_saved_plot_keeps_its_plot_level_and_layers(populated_db):
     from scistack_gui.services import plot_service
 
     spec = plot_service.describe(populated_db, "RawSignal")["spec"]
-    spec.update(figure_level="subject", summary=True, shade="gradient")
+    spec.update(figure_level="subject")
     spec["layers"] = [
-        {"name": "Raw", "kind": "line", "slots": {"value": {"variable": "RawSignal"}}},
+        {
+            "name": "Raw",
+            "kind": "line",
+            "slots": {"value": {"variable": "RawSignal"}},
+            "summary": True,
+            "shade": "gradient",
+        },
         {"name": "Filtered", "kind": "line", "slots": {"value": {"variable": "FilteredSignal"}}, "panel": "Raw"},
     ]
     saved = saved_plot_service.save(populated_db, "Layers", spec, None)
     opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
     reopened = opened["plot"]["spec"]
-    assert reopened["figure_level"] == "subject" and reopened["summary"] is True
-    assert reopened["shade"] == "gradient"
+    assert reopened["figure_level"] == "subject"
+    # Summary and shade are each layer's own (plan-plot-per-layer-reduction).
+    assert reopened["layers"][0]["summary"] is True
+    assert reopened["layers"][0]["shade"] == "gradient"
     assert [lay["name"] for lay in reopened["layers"]] == ["Raw", "Filtered"]
     assert reopened["layers"][1]["panel"] == "Raw"
     assert saved["plots"][0]["variables"] == ["RawSignal", "FilteredSignal"]

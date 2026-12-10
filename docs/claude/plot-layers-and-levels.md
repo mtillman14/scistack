@@ -42,8 +42,8 @@ the layers (slots, variants, the lead layer) is in
 | Field | Values | Owner of its meaning |
 |---|---|---|
 | `figure_level` | `None`, a schema key, or `WHOLE_DATASET` (`"*"`, in `model/spec.py`, mirrored in `layers.ts`) | `roles.figure_level_roles` |
-| `summary` | bool: Individual (one mark per sample) or Summary (averaged into a band) | `figure_level_roles` (COLLAPSE vs GROUP for the deepest key) |
-| `shade` | `"mono"` (default, dropped from `to_dict`) or `"gradient"` | `resolve._shade_styles`, `render/base.shaded_color` |
+| `layers[].summary` | bool: Individual (one mark per sample) or Summary (averaged into a band). **The layer's own** since 2026-12-10 (`.claude/plan-plot-per-layer-reduction.md`); a plot-level `summary` is refused (`OLD_SHAPE_KEYS`), not migrated | `figure_level_roles` (COLLAPSE vs GROUP for the deepest key), reading the compiled spec |
+| `layers[].shade` | `"mono"` (default, dropped from `to_dict`) or `"gradient"`; the layer's own, like `summary` | `resolve._shade_styles`, `render/base.shaded_color` |
 | `layers[]` | `Layer(name, kind, slots={slot: Slot(variable, variant)}, …)`; names unique | `model/spec.py`, `model/compiled.compile_spec` |
 | `layers[].panel` | `None` (own panel) or another layer's name | `reduce/panel_assignment.py` |
 | `layers[].axis` | on an `axis_line` layer: `"x"` or `"y"` | `reduce/reference.py` |

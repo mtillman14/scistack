@@ -150,11 +150,26 @@ def test_one_figure_per_subject_resolves_one_figure_per_subject(vector):
 def test_round_trip_writes_the_level_and_summary_only_when_set():
     plain = PlotSpec.of("y")
     assert "figure_level" not in plain.to_dict()
-    assert "summary" not in plain.to_dict()
-    spec = replace(plain, figure_level="subject", summary=True)
+    assert "summary" not in plain.to_dict()["layers"][0]
+    assert "shade" not in plain.to_dict()["layers"][0]
+    spec = PlotSpec.of("y", figure_level="subject", summary=True, shade="gradient")
     raw = spec.to_dict()
-    assert raw["figure_level"] == "subject" and raw["summary"] is True
+    assert raw["figure_level"] == "subject"
+    # Summary and shade are the layer's own (plan-plot-per-layer-reduction).
+    assert raw["layers"][0]["summary"] is True and raw["layers"][0]["shade"] == "gradient"
+    assert "summary" not in raw and "shade" not in raw
     assert PlotSpec.from_dict(raw) == spec
+
+
+def test_a_plot_level_summary_or_shade_is_refused_not_migrated():
+    """D2 (user, 2026-12-10): a spec saved with the plot-level fields is
+    re-created, like the pre-layers shape."""
+    from scistackplot.model.spec import LegacySpecError
+
+    for key, value in (("summary", True), ("shade", "gradient")):
+        raw = {**PlotSpec.of("y").to_dict(), key: value}
+        with pytest.raises(LegacySpecError, match=key):
+            PlotSpec.from_dict(raw)
 
 
 # --- a dict variable's fields under a level (Data view "Plot…", 2026-12-09) --

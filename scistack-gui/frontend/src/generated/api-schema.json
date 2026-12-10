@@ -3321,6 +3321,13 @@
         "sample_weight": {
           "type": "number"
         },
+        "shade": {
+          "enum": [
+            "gradient",
+            "mono"
+          ],
+          "type": "string"
+        },
         "show_sample": {
           "items": {
             "type": "string"
@@ -3332,6 +3339,9 @@
             "$ref": "#/$defs/SlotWire"
           },
           "type": "object"
+        },
+        "summary": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -4679,13 +4689,6 @@
           },
           "type": "object"
         },
-        "shade": {
-          "enum": [
-            "gradient",
-            "mono"
-          ],
-          "type": "string"
-        },
         "show_missing_levels": {
           "type": "boolean"
         },
@@ -4701,9 +4704,6 @@
               "type": "null"
             }
           ]
-        },
-        "summary": {
-          "type": "boolean"
         },
         "time_zone": {
           "type": "string"

@@ -164,7 +164,7 @@ CONTINUOUS_X_KINDS = (
 #: key is drawn inside the one figure. A sentinel, not a key name.
 WHOLE_DATASET = "*"
 
-#: ``PlotSpec.shade``: how a plot level's individually drawn records are told apart.
+#: ``Layer.shade``: how a plot level's individually drawn records are told apart.
 SHADES: tuple[str, ...] = ("gradient", "mono")
 
 #: ``Layer.axis`` of an :attr:`PlotKind.AXIS_LINE` layer: the axis the line
@@ -1270,6 +1270,18 @@ class Layer:
     #: Compare to reference: this layer's values relative to one level of a
     #: grouping layer (``compare`` is the one owner). None = raw values.
     comparison: Comparison | None = None
+    #: Inside each figure: draw the deepest key's records individually
+    #: (False), or summarise them as mean ± error (True, "Summary"). Read only
+    #: under a plot level (``PlotSpec.figure_level``), for numeric plots;
+    #: categorical plots summarise through their kind. The layer's own since
+    #: 2026-12-10 (plan-plot-per-layer-reduction): a band averaged over trials
+    #: and a scatter of every trial can share a figure.
+    summary: bool = False
+    #: How this layer's individually drawn records of the deepest key are told
+    #: apart (:data:`SHADES`): "gradient" shades each mark lighter to darker
+    #: in the key's declared order (trial 1 → 5), "mono" draws them all in
+    #: their colour. Display only.
+    shade: str = "mono"
     #: The kind's own options; each is inert on every other kind.
     histogram: HistogramOptions = field(default_factory=HistogramOptions)
     regression: RegressionOptions = field(default_factory=RegressionOptions)
@@ -1316,6 +1328,11 @@ class Layer:
         # its own restore, and a layer switched to a line and back keeps it.
         if self.kind is PlotKind.AXIS_LINE or self.axis != "x":
             out["axis"] = self.axis
+        # Written only when set, like the plot's own optional fields.
+        if self.summary:
+            out["summary"] = True
+        if self.shade != "mono":
+            out["shade"] = self.shade
         return out
 
     @classmethod
@@ -1353,6 +1370,8 @@ class Layer:
             comparison=(
                 Comparison.from_dict(raw["comparison"]) if raw.get("comparison") else None
             ),
+            summary=bool(raw.get("summary", False)),
+            shade=str(raw.get("shade")) if raw.get("shade") in SHADES else "mono",
             histogram=HistogramOptions.from_dict(raw.get("histogram")),
             regression=RegressionOptions.from_dict(raw.get("regression")),
             kde=KdeOptions.from_dict(raw.get("kde")),
@@ -1715,16 +1734,6 @@ class PlotSpec:
     #: plot-studio-vs-ggplot2.md, decisions 1, 5, 11). An explicit role in
     #: ``roles`` always wins (the Advanced override).
     figure_level: str | None = None
-    #: Inside each figure: draw the deepest key's records individually
-    #: (False), or summarise them as mean ± error (True, "Summary"). Read only
-    #: when :attr:`figure_level` is set, for numeric plots; categorical plots
-    #: summarise through their kind.
-    summary: bool = False
-    #: How the deepest key's individual marks are told apart when a plot level
-    #: is set and they are drawn one each: "gradient" shades each mark of a
-    #: colour lighter to darker in the key's declared order (trial 1 → 5), "mono"
-    #: draws them all in their colour. Display only.
-    shade: str = "mono"
 
     # ---- convenience accessors ------------------------------------------
 
@@ -1984,10 +1993,6 @@ class PlotSpec:
         if self.derived is not None:
             raw["derived"] = self.derived.to_dict()
         # Written only when set, so a plain spec reads plainly.
-        if self.summary:
-            raw["summary"] = True
-        if self.shade != "mono":
-            raw["shade"] = self.shade
         # Unset text tables are absent, as unset sizes are (null-dropped), so a
         # panel that clears its last ratio matches the saved spec again.
         text = raw["style"]["text"]
@@ -2046,8 +2051,6 @@ class PlotSpec:
                 LevelGroup.from_dict(g) for g in (raw.get("level_groups") or [])
             ],
             figure_level=raw.get("figure_level"),
-            summary=bool(raw.get("summary", False)),
-            shade=str(raw.get("shade")) if raw.get("shade") in SHADES else "mono",
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -2123,6 +2126,10 @@ OLD_SHAPE_KEYS: tuple[str, ...] = (
     "kde",
     "categorical",
     "bar",
+    # Moved onto each layer 2026-12-10 (plan-plot-per-layer-reduction, D2:
+    # refused, not migrated).
+    "summary",
+    "shade",
 )
 #: ``style`` keys that moved to the layer.
 OLD_STYLE_KEYS: tuple[str, ...] = (

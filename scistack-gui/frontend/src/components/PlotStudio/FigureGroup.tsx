@@ -7,7 +7,7 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
-import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, isAxisLine, layerColourNote, layerNames, layersOf, plottedVariables, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, isAxisLine, layerColourNote, leadLayer, layerNames, layersOf, plottedVariables, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
@@ -19,6 +19,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
   const inside = insideKeys(keyNames, level)
   const vector = (capabilities?.raw_shape ?? capabilities?.shape) === '1d'
   const layers = layerNames(spec)
+  const lead = leadLayer(spec)
   const rows = layersOf(spec).filter(l => !isAxisLine(l))
   const marks = capabilities?.marks ?? []
   // What paints the marks, as the backend reports it (the Colours section's source).
@@ -85,7 +86,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
             <span style={styles.factorName}>Draw</span>
             <select
               data-testid="figure-draw-select"
-              value={spec.summary ? 'summary' : 'individual'}
+              value={lead?.summary ? 'summary' : 'individual'}
               onChange={e => dispatchSpec({ type: 'setSummary', summary: e.target.value === 'summary' })}
               style={styles.select}
             >
@@ -93,11 +94,11 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
               <option value="summary">Summary (mean ± spread)</option>
             </select>
           </label>
-          {vector && !spec.summary && (
+          {vector && !lead?.summary && (
             <label style={styles.factorRow}>
               <span style={styles.factorName}>Shade</span>
               <select
-                value={spec.shade ?? 'mono'}
+                value={lead?.shade ?? 'mono'}
                 onChange={e => dispatchSpec({ type: 'setShade', shade: e.target.value as 'gradient' | 'mono' })}
                 style={styles.select}
               >

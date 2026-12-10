@@ -302,6 +302,8 @@ class LayerWire(_Wire):
     sample_color: str | None = _absent()
     sample_in_legend: bool = _absent()
     comparison: ComparisonWire | None = _absent()
+    summary: bool = _absent()
+    shade: str = _one_of(SHADES)
     histogram: HistogramOptionsWire | None = _absent()
     regression: RegressionOptionsWire | None = _absent()
     kde: KdeOptionsWire | None = _absent()
@@ -437,8 +439,6 @@ class PlotSpecWire(_Wire):
     factor_variables: list[FactorVariableWire] = _absent()
     level_groups: list[LevelGroupWire] = _absent()
     figure_level: str | None = _absent()
-    summary: bool = _absent()
-    shade: str = _one_of(SHADES)
 
 
 # --- StatsSpec parts (scistackstats.spec) ------------------------------------

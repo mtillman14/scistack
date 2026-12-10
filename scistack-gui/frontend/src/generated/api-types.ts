@@ -1077,11 +1077,9 @@ export interface PlotSpec {
   roles?: {
     [k: string]: Role
   }
-  shade?: 'gradient' | 'mono'
   show_missing_levels?: boolean
   stat_marks?: StatMarks
   style?: StyleOptions | null
-  summary?: boolean
   time_zone?: string
   y_axis?: YAxis
 }
@@ -1190,10 +1188,12 @@ export interface Layer {
   sample_color?: string | null
   sample_in_legend?: boolean
   sample_weight?: number
+  shade?: 'gradient' | 'mono'
   show_sample?: string[]
   slots?: {
     [k: string]: Slot
   }
+  summary?: boolean
 }
 /**
  * ``scistackplot.Aggregation``: centre and spread over the sample.

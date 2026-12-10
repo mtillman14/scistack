@@ -96,8 +96,6 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # Like `roles`: a way of laying out the keys, applied to any data and
     # checked against its keys (a level it lacks iterates everything).
     "figure_level": _T,
-    "summary": _T,
-    "shade": _T,
     "roles": _T,
     "groups": _T,
     "color": _T,
@@ -172,6 +170,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "layers[].sample_color": _T,
     "layers[].sample_in_legend": _T,
     "layers[].comparison": _T,
+    "layers[].summary": _T,
+    "layers[].shade": _T,
     # A bin width and range are in the variable's own units, like the y
     # limits: the target's, never carried over.
     "layers[].histogram.bins": _T,

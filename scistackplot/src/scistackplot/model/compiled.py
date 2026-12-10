@@ -371,6 +371,10 @@ REDUCTION_FIELDS: tuple[str, ...] = (
     "categorical",
     "bar",
     "custom",
+    # Individual/Summary and the shade (on the layer since 2026-12-10): the
+    # lead's apply until each layer is reduced on its own (plan Stage 3).
+    "summary",
+    "shade",
 )
 
 
@@ -499,8 +503,6 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
         level_groups=list(spec.level_groups),
         references=axis_lines,
         figure_level=spec.figure_level,
-        summary=spec.summary,
-        shade=spec.shade,
         name=spec.name,
         layers=list(spec.layers),
         layer_styles={

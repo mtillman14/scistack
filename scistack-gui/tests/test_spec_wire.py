@@ -161,6 +161,8 @@ def _maximal_layer() -> Layer:
         categorical=CategoricalOptions(stat=CategoricalStat.PROPORTION, level="fall"),
         bar=BarOptions(stack=True),
         comparison=Comparison(layer="session", level="1", mode=CompareMode.PERCENT, active=False),
+        summary=True,
+        shade="gradient",
     )
 
 
@@ -258,8 +260,6 @@ def _maximal_plot_spec() -> PlotSpec:
             )
         ],
         figure_level="subject",
-        summary=True,
-        shade="gradient",
     )
 
 

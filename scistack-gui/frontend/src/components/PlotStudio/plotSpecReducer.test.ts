@@ -99,9 +99,9 @@ test('Figure actions edit the plot level, mode, shade, panels and axis lines (la
   let spec = plotSpecReducer(BASE, { type: 'setFigureLevel', level: 'subject' })!
   assert.equal(spec.figure_level, 'subject')
   spec = plotSpecReducer(spec, { type: 'setSummary', summary: true })!
-  assert.equal(spec.summary, true)
+  assert.equal(spec.layers?.[0].summary, true)
   spec = plotSpecReducer(spec, { type: 'setShade', shade: 'gradient' })!
-  assert.equal(spec.shade, 'gradient')
+  assert.equal(spec.layers?.[0].shade, 'gradient')
   spec = plotSpecReducer(spec, { type: 'addAxisLine', variable: 'PeakTime' })!
   spec = plotSpecReducer(spec, { type: 'setAxisLineAxis', layer: 'PeakTime', axis: 'y' })!
   assert.deepEqual(spec.layers?.[1], { name: 'PeakTime', kind: 'axis_line', axis: 'y', slots: { value: { variable: 'PeakTime' } } })

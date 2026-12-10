@@ -51,6 +51,45 @@ Today both fail:
   them; `layer_subsets` stays the ONE split the renderers read and reads the
   new structure instead (no second owner).
 
+## Refinement (2026-12-10, while building Stage 1): reduce by GROUP, not by layer
+
+Reading the pipeline showed that stacking is a FEATURE, not only a limit:
+two box layers of Raw and Filtered on one categorical axis dodge side by side
+because they share one table (the `Layer` factor is a hue), a comparison can be
+"Filtered relative to Raw" (`Comparison(layer="Layer")`), and difference bars
+can join them. Per-layer reduction would lose all three.
+
+So the unit of reduction is a **reduction group**: the drawn layers that stack
+(same stack group, `slots.STACK_GROUPS`) AND reduce the same way (equal
+`REDUCTION_FIELDS`, which now include `summary` and `shade`). Each group is
+one stacked table, reduced by today's pipeline exactly as today; compose
+overlays the groups.
+
+- One group (every plot that works today) → byte-identical to today. The
+  goldens and every existing multi-layer test keep holding.
+- Workflow 1 (band in Summary + scatter Individual) → two groups → composed.
+- Two lines of different variables with different Summary settings → two
+  groups; nothing is silently overridden any more (`lead_notes` goes away).
+
+Owners:
+
+| Concept | Owner |
+|---|---|
+| Which layers reduce together | `model/slots.py` `reduction_groups(layers) -> list[list[Layer]]` (pure, from the spec; the one rule) |
+| The lead GROUP's compiled view, plus the others | `compile_spec(spec)` compiles the FIRST group as today (every `@takes_compiled` consumer keeps seeing one consistent table + spec) and carries `CompiledSpec.overlays: list[CompiledSpec]`, one per other group |
+| The lead group's table, plus the others | `build_layer_table` builds group 0's stacked table as today; `LongTable.overlays: list[LongTable]`, one per other group, same order |
+| Overlaying | `reduce/compose.py`, called by `resolve` only when `overlays` is non-empty |
+| One colour per layer across groups | `compile_spec` fills `colors["Layer"]` for every drawn layer with no colour of its own, by its index over ALL drawn layers, so two groups never paint their first layer the same |
+
+Axis lines attach to group 0's table (the first drawn layer's), as today.
+A consumer not yet taught about `overlays` sees the lead group only: it is
+never wrong-merged, it just ignores the other groups until its stage.
+
+Rendering: `Panel.layers` is a list of `(Panel, ResolvedPlot)` parts, one per
+group, and both renderers draw each part with their existing per-panel calls
+(`_draw_panel`, fits, references, sample, rug). The composed figure's own
+fields (grid, limits, x order, legend levels) are compose's.
+
 ## Ownership after the change (NOTE 4)
 
 | Concept | Owner | Consumers |
@@ -111,9 +150,14 @@ names, the stats seed, presets.
   - `[compose] <layer> not in figure <key>: <reason>` (WARN)
   - `[compose] shared y range for panel <label>: <lo>..<hi> over <layers>`
 
-### Stage 1: spec — move Individual/Summary, Colour by and shade onto `Layer`
+### Stage 1: spec — move Individual/Summary and shade onto `Layer`
 
-- `Layer.summary`, `Layer.color`, `Layer.shade`; remove them from `PlotSpec`.
+- `Layer.summary`, `Layer.shade`; removed from `PlotSpec`.
+- **Colour by (`PlotSpec.color`) stays figure-wide** (changed while building,
+  2026-12-10): it is woven through roles, `groups`, `Assignment` and the
+  design editors, and a figure-wide key already acts per layer (a layer
+  without that key inside the figure is simply not coloured by it). Per-layer
+  Colour by is a later feature if a real plot needs it.
 - `roles.figure_level_roles` reads the layer's own (it already runs on a
   compiled spec, so this is the compile step's job).
 - Saved plots and presets that carry the plot-level fields are refused

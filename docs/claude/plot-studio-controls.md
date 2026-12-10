@@ -38,7 +38,7 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 | | Filters | level pickers, range | `filters` |
 | | Time zone (only when a datetime is in play; `capabilities.time_zone`) | Place at: Local time / Convert to <zone> / Other zone… (docs/claude/plot-datetimes.md) | `time_zone` |
 | **Figure** (layers plan; `FigureGroup.tsx`, edits in `layers.ts`) | One figure per… | Not set / Whole dataset / a schema key | `figure_level` (setting it clears `roles`/`groups`: the backend's `figure_level_roles` decides, explicit roles win) |
-| | Inside each figure (only with a level) | Colour by (keys inside the figure), Draw (Individual / Summary), Shade (1-D Individual: One colour / Light → dark); the backend's `marks[].text` verbatim | `color`, `summary` (+ line↔band), `shade` |
+| | Inside each figure (only with a level) | Colour by (keys inside the figure), Draw (Individual / Summary), Shade (1-D Individual: One colour / Light → dark); the backend's `marks[].text` verbatim | `color`; `layers[].summary` (+ line↔band) and `layers[].shade` on every drawn layer (`layers.ts setSummary/setShade`; per layer once the layer cards land) |
 | | Panels (only with a level and 2+ layers) | per layer: Own panel / With <layer>; the refusal (`capabilities.panels.conflicts`) | `layers[].panel` |
 | | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); + Add axis line… (scalar variables) | `axis_line` layers (`layers[].axis`) |
 | **Chart** | Plot type | kind grid (the lead layer's) | `layers[lead].kind` + its slots re-keyed (`kindTiles.applyTile`) |

@@ -69,8 +69,16 @@ test('summary swaps each vector line for a band and back', () => {
   assert.deepEqual(setSummary(two, true).layers?.map(l => l.kind), ['band', 'band'])
 })
 
-test('shade is written as chosen', () => {
-  assert.equal(setShade(base, 'gradient').shade, 'gradient')
+test('summary and shade are each layer\'s own; axis lines are left alone', () => {
+  assert.equal(setSummary(base, true).layers?.[0].summary, true)
+  assert.equal('summary' in (setSummary(setSummary(base, true), false).layers?.[0] ?? {}), false)
+  // One layer named: only it changes.
+  const one = setSummary(two, true, 'Hip').layers ?? []
+  assert.deepEqual(one.map(l => [l.name, l.kind, l.summary ?? false]), [['Knee', 'line', false], ['Hip', 'band', true]])
+  assert.equal(setShade(base, 'gradient').layers?.[0].shade, 'gradient')
+  assert.equal('shade' in (setShade(setShade(base, 'gradient'), 'mono').layers?.[0] ?? {}), false)
+  const withLine = setSummary(addAxisLine(base, 'PeakTime'), true)
+  assert.equal('summary' in (withLine.layers?.[1] ?? {}), false)
 })
 
 test('layers are named; axis lines are not layers of marks', () => {

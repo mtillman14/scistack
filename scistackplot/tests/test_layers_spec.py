@@ -47,10 +47,12 @@ def _axis_line() -> Layer:
 def test_a_layered_spec_round_trips() -> None:
     spec = PlotSpec(
         name="Overview",
-        layers=[_line(**{"Code:bandpass": "latest"}), _scatter(), _axis_line()],
+        layers=[
+            replace(_line(**{"Code:bandpass": "latest"}), summary=True, shade="gradient"),
+            _scatter(),
+            _axis_line(),
+        ],
         figure_level="session",
-        summary=True,
-        shade="gradient",
     )
     assert PlotSpec.from_dict(spec.to_dict()) == spec
     assert PlotSpec.from_json(spec.to_json()) == spec

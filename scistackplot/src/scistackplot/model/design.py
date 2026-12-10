@@ -70,8 +70,6 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     # The plot level and Individual/Summary write roles (roles.figure_level_roles),
     # so they change which rows a figure averages: design.
     "figure_level": _D,
-    "summary": _D,
-    "shade": _P,
     "roles": _D,
     "groups": _D,
     # Which key paints the marks. The key itself is in `groups`.
@@ -128,6 +126,10 @@ LAYER_FIELDS: dict[str, SyncClass] = {
     "sample_in_legend": _P,
     # Compare-to-reference changes the values themselves.
     "comparison": _D,
+    # Individual/Summary writes roles (roles.figure_level_roles): it changes
+    # which rows a figure averages. The shade only draws them.
+    "summary": _D,
+    "shade": _P,
     # How a histogram bins, a KDE smooths and a regression fits: drawing,
     # like the kind. Count vs proportion changes the numbers each mark is.
     "histogram": _P,
@@ -142,7 +144,6 @@ LABELS: dict[str, str] = {
     LAYERS: "Layers (variables, variants, cell statistic, compare)",
     "roles": "Roles",
     "figure_level": "One figure per",
-    "summary": "Summary",
     "groups": "Grouping order",
     "time_zone": "Time zone",
     "filters": "Filters",
@@ -156,6 +157,7 @@ LAYER_LABELS: dict[str, str] = {
     "name": "Layer",
     "slots": "Variables and variants",
     "cell_statistic": "Cell statistic",
+    "summary": "Summary",
     "index_column": "Index column",
     "aggregate.pooled": "Pooled",
     "comparison": "Compare to reference",

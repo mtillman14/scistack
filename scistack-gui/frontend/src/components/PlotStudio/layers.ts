@@ -258,17 +258,28 @@ function withoutKey<T extends object, K extends keyof T>(obj: T, key: K): T {
   return next
 }
 
-export function setSummary<S extends PlotSpec>(spec: S, summary: boolean): S {
-  // The mark follows the mode for a vector: a line per record, or a band.
+/** Individual / Summary is each layer's own (plan-plot-per-layer-reduction,
+ *  Stage 1). `layer` names one; without it every drawn layer is set, which is
+ *  what the figure-wide Draw control does until the layer cards (Stage 8).
+ *  The mark follows the mode for a vector: a line per record, or a band. */
+export function setSummary<S extends PlotSpec>(spec: S, summary: boolean, layer?: string): S {
   const layers = layersOf(spec).map(l => {
+    if (isAxisLine(l) || (layer !== undefined && l.name !== layer)) return l
     const kind: PlotKind = l.kind === 'line' && summary ? 'band' : l.kind === 'band' && !summary ? 'line' : l.kind
-    return kind === l.kind ? l : { ...l, kind }
+    const next: Layer = summary ? { ...l, kind, summary: true } : withoutKey({ ...l, kind }, 'summary')
+    return next
   })
-  return { ...spec, summary, layers }
+  return { ...spec, layers }
 }
 
-export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'): S {
-  return { ...spec, shade }
+/** A layer's shade (`layer` one, else every drawn layer); "mono" is the
+ *  default and is dropped, as the backend's `to_dict` drops it. */
+export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono', layer?: string): S {
+  const layers = layersOf(spec).map(l => {
+    if (isAxisLine(l) || (layer !== undefined && l.name !== layer)) return l
+    return shade === 'mono' ? withoutKey(l, 'shade') : { ...l, shade }
+  })
+  return { ...spec, layers }
 }
 
 /** Layer `name` shares `anchor`'s panel (null: its own). */
@@ -295,7 +306,7 @@ export function setAxisLineAxis<S extends PlotSpec>(spec: S, name: string, axis:
 export function figureSummary(spec: PlotSpec | null): string {
   if (!spec?.figure_level) return 'Per-key roles'
   const level = spec.figure_level === WHOLE_DATASET ? 'one figure' : `one figure per ${spec.figure_level}`
-  const parts = [level, spec.summary ? 'summary' : 'individual']
+  const parts = [level, leadLayer(spec)?.summary ? 'summary' : 'individual']
   const refs = axisLines(spec).length
   if (refs) parts.push(`${refs} axis line${refs === 1 ? '' : 's'}`)
   return parts.join(' · ')
