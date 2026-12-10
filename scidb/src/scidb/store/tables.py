@@ -672,6 +672,12 @@ PATHINPUT_SPEC = declare(
 # ``distribute_to``: the stated distribute target (``distribute="trial"``), NULL
 # for ``distribute=True`` or off. Folded into invocation_id only when set
 # (2026-12-06, plan-structure-from-data.md), the same way as iteration_level.
+#
+# ``glue_whole_table``: on a variable-headed glue hop only (NULL elsewhere), whether
+# the chain read the WHOLE loaded table. That decides whether the virtual record id
+# folds in the whole input set (glue.glue_set_signature), and node-state
+# prediction cannot recompute the id without it. Not derivable from the edges
+# (2026-12-10, plan-glue-per-iteration-default-26-12-10.md).
 _core(
     "_invocation",
     """
@@ -684,10 +690,12 @@ _core(
         for_columns   VARCHAR[],
         across_variants VARCHAR[],
         iteration_level VARCHAR[],
-        distribute_to VARCHAR
+        distribute_to VARCHAR,
+        glue_whole_table BOOLEAN
     )
     """,
     "ALTER TABLE _invocation ADD COLUMN IF NOT EXISTS distribute_to VARCHAR",
+    "ALTER TABLE _invocation ADD COLUMN IF NOT EXISTS glue_whole_table BOOLEAN",
     bundle=BUNDLE_HISTORY, kept=_LINEAGE,
 )
 

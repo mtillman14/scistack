@@ -398,21 +398,21 @@ class TestChains:
         check_glue_executable(py_chain, "matlab")
         check_glue_executable(m_chain, "matlab")
 
-    def test_bulk_glue_after_per_key_glue_refused(self):
+    def test_whole_table_glue_after_per_iteration_glue_refused(self):
         with pytest.raises(GlueChainOrderError):
             normalize_glue(
                 {
                     "emg": [
-                        _spec(glue_rename_signal, per_schema_key=True),
-                        _spec(glue_drop_baseline),
+                        _spec(glue_rename_signal),
+                        _spec(glue_drop_baseline, whole_table=True),
                     ]
                 }
             )
 
     def test_bulk_and_per_combo_split(self):
         chain = [
-            _spec(glue_drop_baseline),
-            _spec(glue_scale, per_schema_key=True),
+            _spec(glue_drop_baseline, whole_table=True),
+            _spec(glue_scale),
         ]
         assert [s.name for s in bulk_chain(chain)] == ["glue_drop_baseline"]
         assert [s.name for s in per_combo_chain(chain)] == ["glue_scale"]
@@ -506,7 +506,7 @@ class TestFusionThroughForEach:
             inputs={"force": Force},
             outputs=[Analyzed],
             db=db,
-            glue={"force": _spec(glue_peek)},
+            glue={"force": _spec(glue_peek, whole_table=True)},
             subject=[],
             session=[],
         )
@@ -618,12 +618,35 @@ class TestFusionThroughForEach:
                 outputs=[Analyzed],
                 db=db,
                 as_table=True,
-                glue={"emg": _spec(glue_drop_rows)},
+                glue={"emg": _spec(glue_drop_rows, whole_table=True)},
                 subject=[],
                 session=[],
             )
 
-    def test_per_schema_key_glue_runs_on_the_sliced_value(self, db):
+    def test_row_changing_per_iteration_glue_fails_every_iteration(
+        self, db, caplog
+    ):
+        """Per iteration, the row contract is checked on each slice. A breach is
+        that iteration's failure (reported like any function error), not an
+        exception out of the run — and nothing is saved."""
+        _seed_dataframe_variable(db)
+        with caplog.at_level(logging.INFO):
+            results = for_each(
+                sum_signal,
+                inputs={"emg": RawEMG},
+                outputs=[Analyzed],
+                db=db,
+                as_table=True,
+                glue={"emg": _spec(glue_drop_rows)},
+                subject=[],
+                session=[],
+            )
+        assert len(results) == 0
+        assert any(
+            "GlueRowsChangedError" in r.getMessage() for r in caplog.records
+        ), "the row-set breach was not reported"
+
+    def test_glue_runs_per_iteration_by_default(self, db):
         _seed_scalar_variable(db)
         seen = []
 
@@ -636,7 +659,7 @@ class TestFusionThroughForEach:
             inputs={"force": Force},
             outputs=[Analyzed],
             db=db,
-            glue={"force": _spec(glue_double, per_schema_key=True)},
+            glue={"force": _spec(glue_double)},
             subject=[],
             session=[],
         )
@@ -891,5 +914,31 @@ class TestGlueSurvivesEachOfExpansion:
             session=[],
         )
         # Two alternatives of `factor` -> two recursive calls, each of which
-        # must have applied the chain to the loaded emg table.
-        assert len(seen) == 2
+        # must have applied the chain once per iteration (2 combos each).
+        assert len(seen) == 4
+
+
+class TestPerIterationReachability:
+    """``check_per_iteration_glue_reachable``: the gate an external (MATLAB)
+    loop calls, because only the Python loop applies per-iteration glue."""
+
+    def test_python_per_iteration_glue_is_refused_naming_param_and_glue(self):
+        from scidb import GluePerIterationUnreachableError
+        from scidb.run.glue import check_per_iteration_glue_reachable
+
+        with pytest.raises(
+            GluePerIterationUnreachableError, match="'emg': glue_drop_baseline"
+        ):
+            check_per_iteration_glue_reachable(
+                {"emg": [_spec(glue_drop_baseline)]}, "analyze"
+            )
+
+    def test_matlab_chains_and_nothing_pass(self):
+        from scidb.run.glue import check_per_iteration_glue_reachable
+
+        m_spec = GlueSpec(
+            name="glue_m", language="matlab", source_text="function y=f(x)\ny=x;\nend"
+        )
+        check_per_iteration_glue_reachable({"emg": [m_spec]}, "analyze")
+        check_per_iteration_glue_reachable({}, "analyze")
+        check_per_iteration_glue_reachable(None, "analyze")

@@ -500,11 +500,16 @@ def compute_glue_record_id(
     * ``chain_hash`` — the glue bodies, in order. An edit is a new record.
     * ``input_record_id`` — the record being reshaped. One virtual record per
       input record, so per-row provenance survives the hop.
-    * ``input_set_signature`` — :func:`scidb.run.glue.input_set_signature` over the
-      whole input rid set. A whole-table glue may legitimately read across
-      rows, so its result depends on the entire set; without this a *growing*
-      input set would not force a recompute (the same hole that was already
-      closed for aggregation ``skip_computed``).
+    * ``input_set_signature`` — for a variable head,
+      :func:`scidb.run.glue.glue_set_signature`. A whole-table chain signs the
+      whole input rid set: it may legitimately read across rows, so its result
+      depends on the entire set, and without this a *growing* input set would
+      not force a recompute (the same hole that was already closed for
+      aggregation ``skip_computed``). A per-iteration chain (the default since
+      2026-12-10) reads only its own slice, which the consumer's bindings
+      already cover, so it signs with a constant and adding a record leaves
+      every other record's id alone. Parameter- and PathInput-headed hops put
+      the glued value's hash here instead (``glue.constant_glue_rid``).
     """
     return _sha16(
         GLUE_TYPE,

@@ -139,7 +139,7 @@ def for_each_prepare(
         wrapping using the returned ``endpoint_kind``/``path_param``.
     glue : dict or None
         ``{param_name: [{name, language, source_text, source_file,
-        per_schema_key}, ...]}`` — the glue chains wired to this call, in
+        whole_table}, ...]}`` — the glue chains wired to this call, in
         either language (docs/claude/free-code-glue-nodes.md §1, "Which
         language runs where"). Python chain bodies run here (prepare) or
         through :func:`apply_path_glue` (PathInput head); MATLAB chain bodies
@@ -177,7 +177,7 @@ def for_each_prepare(
                                        full_combos; ``{ColName}`` tokens are
                                        left in the strings for MATLAB's
                                        for_columns loop to substitute
-        glue_chains : dict           — {param: [{name, per_schema_key}]} the
+        glue_chains : dict           — {param: [{name, whole_table}]} the
                                        MATLAB side must apply, in order, to
                                        that param's loaded table before the
                                        loop. MATLAB-language table-headed
@@ -641,6 +641,11 @@ def for_each_prepare(
     # only); MATLAB chains run in +scidb/for_each.m with its own cache.
     from scidb.run import glue as _glue_mod
 
+    # Per-iteration glue runs only in the Python loop's per-combo wrapper;
+    # this loop is MATLAB's, so a Python chain left for that site would be
+    # dropped without a word. Refuse it, naming the params.
+    _glue_mod.check_per_iteration_glue_reachable(state.per_combo_glue, fn_name)
+
     state.path_glue_runners = _glue_mod.per_path_glue(state.path_glue or {})
     path_glue_languages = {
         p: _glue_mod.chain_language(chain)
@@ -706,14 +711,14 @@ def for_each_prepare(
         # spread columns reach the user function as a 1xN table and every
         # field access yields a 1x1 cell. See scidb._resolve_mapping_inputs.
         "mapping_inputs": {k: list(v) for k, v in (state.mapping_inputs or {}).items()},
-        # {param: [{name, per_schema_key}]} — the glue nodes MATLAB must apply
+        # {param: [{name, whole_table}]} — the glue nodes MATLAB must apply
         # to that param's table, in order, between prepare and the loop. The
         # provenance side is already done (state.glue_virtual); this is purely
         # "which bodies to call". MATLAB chains only: a Python chain on a
         # table already ran in prepare (fuse_glue).
         "glue_chains": {
             param: [
-                {"name": s.name, "per_schema_key": bool(s.per_schema_key)}
+                {"name": s.name, "whole_table": bool(s.whole_table)}
                 for s in chain
             ]
             for param, chain in (state.glue_chains or {}).items()

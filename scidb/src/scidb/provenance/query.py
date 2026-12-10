@@ -273,7 +273,8 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
     rows = _chunked_in(
         duck,
         "SELECT io.output_record_id, ii.input_record_id, inv.function_name, "
-        "inv.function_hash, r.type, c.value_repr, ii.declared_name, ii.param_name "
+        "inv.function_hash, r.type, c.value_repr, ii.declared_name, ii.param_name, "
+        "inv.glue_whole_table "
         "FROM _invocation_output io "
         "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
         "JOIN _invocation_input_current ii ON ii.invocation_id = io.invocation_id "
@@ -288,7 +289,9 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
     # only: an extra is a constant, and the lowest-rid tie-break below would
     # otherwise pick it as the thing the glue reshapes.
     extras: dict = {}
-    for out_rid, src_rid, fn_name, fn_hash, src_type, value_repr, declared, param in rows:
+    for (
+        out_rid, src_rid, fn_name, fn_hash, src_type, value_repr, declared, param, whole
+    ) in rows:
         parsed = parse_glue_extra_param(param)
         if parsed is not None:
             glue_name, arg = parsed
@@ -300,9 +303,11 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
             continue
         prev = best.get(out_rid)
         if prev is None or src_rid < prev[0]:
-            best[out_rid] = (src_rid, fn_name, fn_hash, src_type, value_repr, declared)
+            best[out_rid] = (
+                src_rid, fn_name, fn_hash, src_type, value_repr, declared, whole
+            )
     out: dict = {}
-    for out_rid, (src_rid, fn_name, fn_hash, src_type, value_repr, declared) in (
+    for out_rid, (src_rid, fn_name, fn_hash, src_type, value_repr, declared, whole) in (
         best.items()
     ):
         is_const = src_type == CONSTANT_TYPE
@@ -316,6 +321,8 @@ def glue_source_batch(duck, virtual_record_ids) -> dict:
             "path_input_spec": value_repr if is_pi else None,
             "declared_name": declared if (is_const or is_pi) else None,
             "extras": extras.get(out_rid) or {},
+            # _invocation.glue_whole_table; NULL (a non-variable head) is False.
+            "whole_table": bool(whole),
         }
     return out
 
@@ -1588,7 +1595,8 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
 def glue_source(duck, virtual_record_id: str) -> dict | None:
     """Resolve a virtual glue record to what it reshapes.
 
-    Returns ``{record_id, variable_type, chain_names, chain_hash}`` — the real
+    Returns ``{record_id, variable_type, chain_names, chain_hash, whole_table}``
+    — the real
     upstream record, its type, the glue node names in application order and the
     chain's content hash — or ``None`` if ``virtual_record_id`` is not a glue
     record (or its producing invocation is missing).
@@ -1599,7 +1607,8 @@ def glue_source(duck, virtual_record_id: str) -> dict | None:
     leaks into them as a pseudo variable type named ``__glue__``.
     """
     rows = duck.fetchall(
-        "SELECT ii.input_record_id, inv.function_name, inv.function_hash, r.type "
+        "SELECT ii.input_record_id, inv.function_name, inv.function_hash, r.type, "
+        "inv.glue_whole_table "
         "FROM _invocation_output io "
         "JOIN _invocation inv ON inv.invocation_id = io.invocation_id "
         "JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id "
@@ -1610,12 +1619,13 @@ def glue_source(duck, virtual_record_id: str) -> dict | None:
     )
     if not rows:
         return None
-    src_rid, fn_name, fn_hash, src_type = rows[0]
+    src_rid, fn_name, fn_hash, src_type, whole = rows[0]
     return {
         "record_id": src_rid,
         "variable_type": src_type,
         "chain_names": (fn_name or "").split(GLUE_NAME_SEPARATOR),
         "chain_hash": fn_hash or "",
+        "whole_table": bool(whole),
     }
 
 
@@ -1806,6 +1816,7 @@ def invocation_edges_batch(duck, invocation_ids) -> dict:
                     "variable_type": src.get("variable_type") or GLUE_TYPE,
                     "glue_chain": src.get("chain_names") or [],
                     "glue_chain_hash": src.get("chain_hash") or "",
+                    "glue_whole_table": bool(src.get("whole_table")),
                     "glue_source_record_id": src.get("record_id"),
                     "glue_extras": src.get("extras") or {},
                 }
@@ -2587,6 +2598,9 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 "pathinput_glue": pathinput_glue,
                 "path_inputs": path_inputs,
                 "glue_chains": glue_chains,
+                # {param: bool} (call_site_cfg): which virtual-rid recipe
+                # _glue_virtualize must rebuild.
+                "glue_whole_table": site_cfg["glue_whole_table"],
                 # {param: {glue: {argument: value}}} (call_site_cfg).
                 "glue_extras": site_cfg["glue_extras"],
                 "as_table": at,
@@ -2924,7 +2938,9 @@ def call_site_cfg(
 
     Returns ``input_types`` (variables, with Merge keys), ``constants`` (raw
     values, display-only excluded), ``path_inputs``, ``glue_chains``
-    (``{param: (chain_hash, names)}`` over every head), ``glue_extras``
+    (``{param: (chain_hash, names)}`` over every head), ``glue_whole_table``
+    (``{param: bool}``, variable heads: ``_invocation.glue_whole_table`` as the
+    hop stored it), ``glue_extras``
     (``{param: {glue: {argument: value}}}``), and the run options
     in the spelling ``RunOptions.from_config`` reads.
     """
@@ -2933,6 +2949,13 @@ def call_site_cfg(
     input_types.update(edges.get("merges") or {})
     glue_chains = {
         i["param_name"]: (i["glue_chain_hash"], tuple(i["glue_chain"]))
+        for i in var_inputs
+        if i.get("glue_chain")
+    }
+    # Only a variable head's virtual rid folds in a set signature, so only
+    # its mode is carried (query._glue_virtualize reads it).
+    glue_whole_table = {
+        i["param_name"]: bool(i.get("glue_whole_table"))
         for i in var_inputs
         if i.get("glue_chain")
     }
@@ -2959,6 +2982,7 @@ def call_site_cfg(
         "constants": dict(edges.get("constants") or {}),
         "path_inputs": dict(edges.get("path_inputs") or {}),
         "glue_chains": glue_chains,
+        "glue_whole_table": glue_whole_table,
         # {param: {glue name: {argument: value}}}: the glue's constant extra
         # inputs, read back from the hop's extra edges (call site, by value).
         "glue_extras": glue_extras,
@@ -4190,22 +4214,28 @@ def _glue_virtualize(
     The save path routes a glued param's binding through a virtual record
     (``scidb.run.glue.fuse_glue``), so a prediction built from the raw records
     would compute a *different* ``invocation_id`` and report every node red.
-    Both sides derive the id from :func:`scidb.run.glue.virtual_rid_map`, so they
-    agree as long as they see the same input rid set.
+    Both sides build the id from ``compute_glue_record_id`` with the set
+    signature from :func:`scidb.run.glue.glue_set_signature` (the save side
+    through ``virtual_rid_map``). The mode comes from ``cfg["glue_whole_table"]``:
+    the stored ``_invocation.glue_whole_table`` for a config read from history,
+    ``chain_whole_table`` for one built from live specs.
 
-    That set is the one caveat: prediction enumerates the source variable's
-    **current** records, while the run saw whatever it actually loaded. A run
-    narrowed by ``where=`` or ``schema_filter`` therefore has a different
-    ``input_set_signature`` and its node reads as needing a re-run. That is a
-    *conservative* failure (falsely red, never falsely green), and the two
-    signatures are logged below so it is diagnosable rather than mysterious.
+    A per-iteration chain (the default) signs with a constant, so it predicts
+    exactly. A whole-table chain signs the whole input set, which is the one
+    caveat: prediction enumerates the source variable's **current** records,
+    while the run saw whatever it actually loaded. A run narrowed by ``where=``
+    or ``schema_filter`` therefore has a different signature and its node reads
+    as needing a re-run. That is a *conservative* failure (falsely red, never
+    falsely green), and the signature is logged below so it is diagnosable
+    rather than mysterious.
     """
-    from scidb.run.glue import input_set_signature
+    from scidb.run.glue import glue_set_signature
     from scidb.provenance.graph import compute_glue_record_id
 
     glue_chains = cfg.get("glue_chains") or {}
     if not glue_chains:
         return per_param
+    whole_by_param = cfg.get("glue_whole_table") or {}
 
     out = dict(per_param)
     for param, (chain_h, _names) in glue_chains.items():
@@ -4213,17 +4243,20 @@ def _glue_virtualize(
         if not by_schema:
             continue
         all_rids = [rid for rids in by_schema.values() for rid in rids]
+        whole_table = bool(whole_by_param.get(param, False))
         # The chain's *hash* is stored on the glue invocation, so reuse it
         # rather than re-hashing bodies this process may not have imported.
-        sig = input_set_signature(all_rids)
+        sig = glue_set_signature(all_rids, whole_table)
         out[param] = {
             sid: [compute_glue_record_id(chain_h, rid, sig) for rid in rids]
             for sid, rids in by_schema.items()
         }
         logger.debug(
-            "glue prediction: param=%s chain_hash=%s input_set=%s over %d record(s)",
+            "glue prediction: param=%s chain_hash=%s whole_table=%s "
+            "set_signature=%s over %d record(s)",
             param,
             chain_h,
+            whole_table,
             sig,
             len(all_rids),
         )
@@ -4770,17 +4803,27 @@ def config_from_inputs(inputs: dict, glue: dict | None = None) -> dict:
                 input_types[name] = vt
         else:
             constants[name] = spec
-    from scidb.run.glue import chain_hash, chain_names, normalize_glue
+    from scidb.run.glue import (
+        chain_hash,
+        chain_names,
+        chain_whole_table,
+        normalize_glue,
+    )
 
+    normalized = normalize_glue(glue)
     glue_chains = {
         param: (chain_hash(chain), tuple(chain_names(chain)))
-        for param, chain in normalize_glue(glue).items()
+        for param, chain in normalized.items()
+    }
+    glue_whole_table = {
+        param: chain_whole_table(chain) for param, chain in normalized.items()
     }
     return {
         "input_types": input_types,
         "selectors": compute_input_selectors(inputs),
         "constants": constants,
         "glue_chains": glue_chains,
+        "glue_whole_table": glue_whole_table,
         "path_inputs": path_inputs,
         "as_table": [],
         "distribute": False,

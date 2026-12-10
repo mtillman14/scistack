@@ -385,14 +385,14 @@ Pass `within=["group"]` to check each study arm separately, so a subject is not 
 `GlueSpec` describes a short reshaping function applied to one input between steps, for example renaming columns or pivoting a table. A glue function may change the columns but not the rows, and its result is never saved. Only a provenance node is recorded, so editing a glue function still marks downstream results as out of date. Violations raise `GlueRowsChangedError`, `GlueSchemaKeysAlteredError` and the other `GlueError` subclasses.
 
 ```python
-GlueSpec(name, fn=None, per_schema_key=False, pipe_param=None, extra_inputs={})
+GlueSpec(name, fn=None, whole_table=False, pipe_param=None, extra_inputs={})
 for_each(fn, inputs, outputs, glue={"x": glue_tidy})        # a function alone is enough
 ```
 
 | Argument | Meaning |
 |---|---|
 | `name`, `fn` | The glue step's name and its function. Passing the function alone fills both. |
-| `per_schema_key` | `False`: run once on the whole loaded table. `True`: run on each combination's slice, just before `fn`. |
+| `whole_table` | `False` (default): run once per combination, on exactly the value `fn` receives, just before `fn`. `True`: run once on the whole loaded table, for glue that must read across rows. Whole-table steps must come before per-combination ones in a chain. A MATLAB run needs `True` for Python glue. |
 | `pipe_param` | Which of the glue function's arguments receives the input being reshaped. Default: its first. |
 | `extra_inputs` | `{glue_arg: value}` for the glue function's other arguments. |
 

@@ -1707,7 +1707,7 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
 %
 %   Returns HANDLES, a struct mapping each glued input name to a cell array
 %   of MATLAB function handles (applied in order), and PY_GLUE, the matching
-%   Python dict of {name, language, source_text, source_file, per_schema_key}
+%   Python dict of {name, language, source_text, source_file, whole_table}
 %   entries.
 %
 %   Python needs the SOURCE TEXT, not the handle: the glue's content hash is
@@ -1759,7 +1759,11 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
             h = entry{ci};
             if isstruct(h)
                 % Python glue: named and located by the GUI, applied by
-                % Python's prepare. No handle to collect.
+                % Python's prepare, once, to the whole loaded table. This
+                % loop cannot run per-iteration Python glue, so whole_table
+                % is stated here (scidb.run.glue.
+                % check_per_iteration_glue_reachable refuses the rest).
+                % No handle to collect.
                 if ~isfield(h, 'name') || ~isfield(h, 'source_file')
                     error('scidb:glue:badChain', ...
                         ['glue.%s element %d is a struct but has no name/' ...
@@ -1770,7 +1774,7 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                     'language', 'python', ...
                     'source_text', '', ...
                     'source_file', h.source_file, ...
-                    'per_schema_key', false));
+                    'whole_table', true));
                 % Extra inputs (constants) for a Python glue: the piped
                 % argument and argument -> value, built by the GUI
                 % (matlab_command_format._format_glue_struct). Python's
@@ -1809,8 +1813,7 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                 'name', name, ...
                 'language', 'matlab', ...
                 'source_text', src, ...
-                'source_file', which(name), ...
-                'per_schema_key', false)));
+                'source_file', which(name))));
             matlab_handles{end+1} = h; %#ok<AGROW>
             labels{end+1} = name; %#ok<AGROW>
         end

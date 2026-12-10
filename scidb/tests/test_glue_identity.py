@@ -32,7 +32,13 @@ from scidb import (
     configure_database,
     for_each,
 )
-from scidb.run.glue import chain_hash, input_set_signature, virtual_rid_map
+from scidb.run.glue import (
+    PER_ITERATION_SIGNATURE,
+    chain_hash,
+    glue_set_signature,
+    input_set_signature,
+    virtual_rid_map,
+)
 
 SCHEMA = ["subject", "session"]
 
@@ -103,8 +109,8 @@ def _run(db, glue=None, fn=analyze):
     )
 
 
-def _spec(fn, name=None):
-    return GlueSpec(name=name or fn.__name__, fn=fn)
+def _spec(fn, name=None, whole_table=False):
+    return GlueSpec(name=name or fn.__name__, fn=fn, whole_table=whole_table)
 
 
 def cfg_fn_hash(db):
@@ -127,6 +133,16 @@ def _analyzed_records(db):
             "SELECT record_id FROM _record WHERE type = ?", ["Analyzed"]
         )
     ]
+
+
+def _analyze_invocations(db):
+    return {
+        r[0]
+        for r in db._duck.fetchall(
+            "SELECT invocation_id FROM _invocation WHERE function_name = ?",
+            ["analyze"],
+        )
+    }
 
 
 def _analyzed_content_hashes(db):
@@ -154,12 +170,39 @@ class TestIdentityPrimitives:
         assert a[0] != b[0]  # chain hash
         assert a[2]["r1"] != b[2]["r1"]  # virtual rid
 
-    def test_virtual_rid_changes_when_the_input_set_grows(self):
-        chain = [_spec(glue_drop_baseline)]
+    def test_whole_table_virtual_rid_changes_when_the_input_set_grows(self):
+        chain = [_spec(glue_drop_baseline, whole_table=True)]
         _h1, sig1, map1 = virtual_rid_map(["r1"], chain)
         _h2, sig2, map2 = virtual_rid_map(["r1", "r2"], chain)
         assert sig1 != sig2
         assert map1["r1"] != map2["r1"]
+
+    def test_per_iteration_virtual_rid_ignores_the_input_set(self):
+        """A per-iteration glue reads only its own slice, so a growing input set
+        must not move an existing record's virtual rid (that is what lets adding
+        a trial compute only that trial)."""
+        chain = [_spec(glue_drop_baseline)]
+        _h1, sig1, map1 = virtual_rid_map(["r1"], chain)
+        _h2, sig2, map2 = virtual_rid_map(["r1", "r2"], chain)
+        assert sig1 == sig2 == PER_ITERATION_SIGNATURE
+        assert map1["r1"] == map2["r1"]
+
+    def test_set_signature_is_decided_by_the_mode_alone(self):
+        assert glue_set_signature(["a", "b"], False) == PER_ITERATION_SIGNATURE
+        assert glue_set_signature(["a", "b"], True) == input_set_signature(["a", "b"])
+
+    def test_one_whole_table_node_makes_the_chain_sign_the_set(self):
+        chain = [
+            _spec(glue_drop_baseline, whole_table=True),
+            _spec(glue_rename_signal),
+        ]
+        _h, sig, _m = virtual_rid_map(["r1"], chain)
+        assert sig == input_set_signature(["r1"])
+
+    def test_the_mode_is_part_of_the_chain_hash(self):
+        per_iteration = chain_hash([_spec(glue_drop_baseline)])
+        whole = chain_hash([_spec(glue_drop_baseline, whole_table=True)])
+        assert per_iteration != whole
 
     def test_input_set_signature_ignores_duplicates_and_order(self):
         assert input_set_signature(["a", "b", "a"]) == input_set_signature(["b", "a"])
@@ -322,15 +365,16 @@ class TestRecompute:
         after = _analyzed_content_hashes(db)
         assert after - before, "the edited glue did not recompute"
 
-    def test_a_growing_input_set_recomputes(self, db):
+    def test_a_growing_input_set_recomputes_whole_table_glue(self, db):
+        glue = {"emg": _spec(glue_drop_baseline, whole_table=True)}
         _seed(db, subjects=("1",))
-        _run(db, glue={"emg": _spec(glue_drop_baseline)})
+        _run(db, glue=glue)
         first_glue = {r[0] for r in _glue_records(db)}
 
         # A whole-table glue may read across rows, so its result depends on the
         # whole input set — adding a subject must invalidate the existing rows.
         _seed(db, subjects=("2",))
-        _run(db, glue={"emg": _spec(glue_drop_baseline)})
+        _run(db, glue=glue)
         second_glue = {r[0] for r in _glue_records(db)}
         # Virtual records are never deleted, so the first run's single rid is
         # still there; what matters is that BOTH records got fresh ids under
@@ -340,6 +384,53 @@ class TestRecompute:
             f"expected 1 old + 2 new virtual records, got {len(second_glue)} — "
             f"the input set grew but the existing virtual rid did not change"
         )
+
+    def test_adding_a_subject_computes_only_that_subject(self, db):
+        """The payoff of per-iteration glue (the default): subject 1's virtual
+        rid, and so its consumer invocation, are untouched when subject 2
+        arrives. Under whole-table glue both would move (test above)."""
+        glue = {"emg": _spec(glue_drop_baseline)}
+        _seed(db, subjects=("1",))
+        _run(db, glue=glue)
+        first_glue = {r[0] for r in _glue_records(db)}
+        first_invs = _analyze_invocations(db)
+        assert len(first_glue) == 1 and len(first_invs) == 1
+
+        _seed(db, subjects=("2",))
+        _run(db, glue=glue)
+        second_glue = {r[0] for r in _glue_records(db)}
+        second_invs = _analyze_invocations(db)
+        assert first_glue < second_glue and len(second_glue) == 2, (
+            f"expected subject 1's virtual record kept + 1 new, got "
+            f"{len(second_glue)} — the per-iteration rid moved with the input set"
+        )
+        assert first_invs < second_invs and len(second_invs) == 2, (
+            f"expected 1 new analyze invocation, got "
+            f"{len(second_invs - first_invs)} — subject 1 was recomputed"
+        )
+
+    def test_flipping_the_mode_recomputes(self, db):
+        _seed(db)
+        _run(db, glue={"emg": _spec(glue_drop_baseline)})
+        before = _analyze_invocations(db)
+
+        _run(db, glue={"emg": _spec(glue_drop_baseline, whole_table=True)})
+        assert len(_analyze_invocations(db) - before) == 2, (
+            "flipping whole_table left the consumer's results in place"
+        )
+
+    def test_the_hop_records_its_mode(self, db):
+        _seed(db, subjects=("1",))
+        _run(db, glue={"emg": _spec(glue_drop_baseline)})
+        _run(db, glue={"emg": _spec(glue_drop_baseline, whole_table=True)})
+        modes = {
+            r[0]
+            for r in db._duck.fetchall(
+                "SELECT glue_whole_table FROM _invocation WHERE function_name = ?",
+                ["glue_drop_baseline"],
+            )
+        }
+        assert modes == {False, True}
 
     def test_removing_the_glue_recomputes(self, db):
         _seed(db)
@@ -403,30 +494,37 @@ class TestGraphReads:
 # ===========================================================================
 # Node state — the falsely-red risk
 # ===========================================================================
+@pytest.mark.parametrize("whole_table", [False, True], ids=["per_iteration", "whole_table"])
 class TestNodeState:
-    def test_a_fully_run_glued_node_is_green(self, db):
+    """Every prediction runs in both modes: the save path and the prediction
+    must pick the same set signature (glue.glue_set_signature), the prediction
+    from the stored _invocation.glue_whole_table, or the node is red forever."""
+
+    def test_a_fully_run_glued_node_is_green(self, db, whole_table):
         _seed(db)
-        _run(db, glue={"emg": _spec(glue_drop_baseline)})
+        _run(db, glue={"emg": _spec(glue_drop_baseline, whole_table=whole_table)})
 
         result = check_node_state(analyze, [Analyzed], db=db)
         assert result["state"] == "green", result["counts"]
 
-    def test_a_never_run_glued_node_is_red(self, db):
+    def test_a_never_run_glued_node_is_red(self, db, whole_table):
         _seed(db)
         result = check_node_state(
             analyze,
             [Analyzed],
             inputs={"emg": RawEMG},
             db=db,
-            glue={"emg": _spec(glue_drop_baseline)},
+            glue={"emg": _spec(glue_drop_baseline, whole_table=whole_table)},
         )
         assert result["state"] == "red"
 
-    def test_the_never_run_prediction_matches_what_the_run_writes(self, db):
+    def test_the_never_run_prediction_matches_what_the_run_writes(
+        self, db, whole_table
+    ):
         # The highest-risk part of the design: the predicted virtual rids must
         # equal the ones the save path computes, or the node is red forever.
         _seed(db)
-        glue = {"emg": _spec(glue_drop_baseline)}
+        glue = {"emg": _spec(glue_drop_baseline, whole_table=whole_table)}
         predicted = check_node_state(
             analyze, [Analyzed], inputs={"emg": RawEMG}, db=db, glue=glue
         )
@@ -444,7 +542,20 @@ class TestNodeState:
         after = check_node_state(analyze, [Analyzed], db=db)
         assert after["state"] == "green", after["counts"]
 
-    def test_the_never_run_fallback_predicts_the_same_glue_rids(self, db):
+    def test_a_new_subject_turns_only_its_node_state_stale(self, db, whole_table):
+        """After a run, a new subject is missing work. Per iteration, only that
+        subject; whole-table, every subject (its rid moved). The prediction must
+        say so from the stored mode, not just from the chain hash."""
+        glue = {"emg": _spec(glue_drop_baseline, whole_table=whole_table)}
+        _seed(db, subjects=("1",))
+        _run(db, glue=glue)
+        _seed(db, subjects=("2",))
+        result = check_node_state(analyze, [Analyzed], db=db)
+        assert result["state"] != "green", result["counts"]
+        stale = result["counts"].get("missing", 0) + result["counts"].get("stale", 0)
+        assert stale == (2 if whole_table else 1), result["counts"]
+
+    def test_the_never_run_fallback_predicts_the_same_glue_rids(self, db, whole_table):
         # The fallback path (config_from_inputs) and the graph path
         # (function_variant_configs) must derive the SAME virtual rids, or a
         # glued node flips state depending on which one answered. Compared on
@@ -453,7 +564,7 @@ class TestNodeState:
         from scidb.provenance import query as provenance_query
 
         _seed(db)
-        glue = {"emg": _spec(glue_drop_baseline)}
+        glue = {"emg": _spec(glue_drop_baseline, whole_table=whole_table)}
         _run(db, glue=glue)
 
         from_graph: set = set()
@@ -469,3 +580,9 @@ class TestNodeState:
             for c in provenance_query.function_variant_configs(db._duck, "analyze")
         )
         assert from_graph, "the graph path predicted nothing"
+        # ...and the same mode, which picks the set signature.
+        assert fallback["glue_whole_table"]["emg"] is whole_table
+        assert all(
+            c["glue_whole_table"]["emg"] is whole_table
+            for c in provenance_query.function_variant_configs(db._duck, "analyze")
+        )

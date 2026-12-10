@@ -20,6 +20,20 @@
 > - The one refusal left is MATLAB glue in a Python run.
 > - Plan of record: `.claude/plan-pathinput-glue-26-11-17.md`.
 >
+> **Amended 2026-12-10 (glue runs per iteration by default):**
+> - D4 is flipped. A glue node gets the **same slice its consumer gets**, once
+>   per iteration. Reading the whole loaded table is the opt-in,
+>   `GlueSpec(whole_table=True)` (renamed from `per_schema_key`, whose meaning
+>   was the reverse). The GUI cannot set it, so every GUI glue runs per iteration.
+> - A per-iteration virtual record no longer folds in the whole input set, so
+>   **adding a trial computes only that trial** (§2, "Which set signature").
+> - The mode is part of `chain_hash` and is stored on the hop
+>   (`_invocation.glue_whole_table`), which node-state prediction reads back.
+> - A MATLAB run cannot apply per-iteration Python glue, so `+scidb/for_each.m`
+>   sends Python glue as whole-table and the bridge refuses anything left for
+>   the per-iteration site (§1, "Which language runs where").
+> - Plan of record: `.claude/plan-glue-per-iteration-default-26-12-10.md`.
+>
 > Entry points: `scidb/run/glue.py` (the contract and the fusion),
 > `scidb.provenance.graph.compute_glue_record_id` (§2's virtual record),
 > `scidb.model.roles.function_role` (§0), `scistack_gui/services/glue_service.py`
@@ -43,7 +57,7 @@ consuming it, and is never saved.
 | D1a | How it is edited | A Monaco panel inside the GUI; the file is persistence, not a place the user navigates to |
 | D2 | Graph attachment | A standalone node wired by edges |
 | D3 | Output persistence | Not saved; fused in-memory into the consuming function's call |
-| D4 | Iteration | The whole loaded table by default; per-schema-key is an opt-in toggle |
+| D4 | Iteration | **Per iteration** by default: the slice the consumer receives (flipped 2026-12-10). The whole loaded table is the opt-in, `whole_table=True` |
 | D5 | Runnability | No run button, no own run state |
 | D6 | Sidebar presentation | A function-role filter over the Functions list — Process / Plots / Stats / Glue / All, defaulting to Process |
 
@@ -89,7 +103,13 @@ accumulates dozens of one-line reshapers.
 
 ## 1. The fusion point, and why it is the only good one
 
-Glue applies to the **bulk-loaded input table for one parameter of the consuming
+**Two application sites, one identity site.** Since 2026-12-10 a glue node runs
+per iteration by default, at the Step-16 per-combo wrapper (§1, end), on exactly
+the value the consumer is about to receive. A `whole_table=True` node runs at
+the fusion point described here. Identity (§2) is computed at the fusion point
+for **both** modes, so it never depends on where a body runs.
+
+Whole-table glue applies to the **bulk-loaded input table for one parameter of the consuming
 function**, between Step 10 (`_convert_inputs` / `_load_var_type_all`) and
 Step 11 (`__record_id` → `__rid_{param}` renaming) of `scidb/run/foreach.py`.
 
@@ -118,6 +138,16 @@ Glue does not care which language feeds it, or which language the function it fe
 |---|---|---|
 | Python glue | Every head | Every head: applied in Python prepare (variable, constant), or per path through the bridge (PathInput) |
 | MATLAB glue | **Refused** | Every head: applied by `+scidb/for_each.m` (variable before the loop, constant before prepare, PathInput per path in the loop) |
+
+**Per-iteration Python glue in a MATLAB run is refused** (since 2026-12-10),
+with the param and glue named (`GluePerIterationUnreachableError`, raised by
+`glue.check_per_iteration_glue_reachable` from the bridge's prepare). Only the
+Python loop's Step-16 wrapper applies per-iteration glue; a MATLAB run loops in
+`+scifor/for_each.m`, which never sees it, so the glue would be dropped and the
+run would succeed on un-reshaped data. `+scidb/for_each.m` therefore sends every
+Python glue with `whole_table=true`, which keeps MATLAB runs as they were. A
+Merge or per-combo-loaded input has no whole table, so Python glue on one is
+refused in a MATLAB run (before 2026-12-10 it was silently dropped).
 
 **MATLAB glue in a Python run is refused**, with the glue and the param named. A Python run is a Python process, and scidb has no way to execute a `.m` file. `matlab.engine` was considered and deferred: it is an optional dependency, its first start is slow, and no table type crosses it.
 
@@ -217,7 +247,7 @@ A `PathInput` resolves to one file path per combo, inside the loop (scifor's `pa
 - The cache key is `(param, str(path))` and the cache lives for one run. Its owner is `glue.PerPathGlue`.
 - Python hands each combo a `copy.deepcopy` of the cached value, so a function that mutates its input cannot leak into the next combo.
 - MATLAB glue uses a `containers.Map` with the same key in `+scidb/for_each.m`. MATLAB's value semantics make the copy unnecessary.
-- `per_schema_key` means nothing here, so it is ignored.
+- `whole_table` means nothing here, so it is ignored.
 
 **Where each language runs it:**
 
@@ -267,9 +297,20 @@ Parameter (or a multi-type variable input) was silently dropped in every
 alternative — reshaping nothing, writing no virtual record, and reporting
 success.
 
-The D4 per-schema-key toggle uses a different site again — the existing
-`PerComboLoader` function wrapper (Step 16), applied to the already-sliced value
-just before `fn` is called. Same code, different hook.
+**Per-iteration glue (the D4 default since 2026-12-10)** uses a different site
+again: the existing `PerComboLoader` function wrapper (Step 16), applied to the
+already-sliced value just before `fn` is called. Same code, different hook.
+`fuse_glue` splits each chain (`bulk_chain` / `per_combo_chain`), applies the
+whole-table part here, and leaves the rest in `GlueFusion.per_combo`.
+
+What a per-iteration glue receives is **what the consumer receives**: for an
+input without `as_table`, the unwrapped value (an array or a scalar), not a
+DataFrame, and schema-key columns only when the consumer would see them.
+Glue written against the whole-table shape (e.g. `df["RawSignal"]` on the
+loaded table) breaks or behaves differently per iteration.
+
+A chain may mix modes, but whole-table nodes must come first
+(`GlueChainOrderError`): they run before slicing and the rest after it.
 
 ---
 
@@ -303,14 +344,34 @@ a `_record` row with `type = '__glue__'` and the same `schema_id`, plus one
 `_invocation` for the glue and its two edge rows.
 
 ```
-virtual_rid = sha16(glue_chain_hash | input_record_id | input_set_signature)
+virtual_rid = sha16(glue_chain_hash | input_record_id | set_signature)
 ```
 
-`input_set_signature` is `sha16` of the sorted full input rid set. It is there
-because a whole-table glue may legitimately read across rows, so its result
-depends on the whole input set — and it makes a *growing* input set force a
-recompute, closing the same hole that was already closed for aggregation
-`skip_computed`.
+`glue_chain_hash` covers each node's name, body hash, extras and, since
+2026-12-10, its mode (`:whole` on a whole-table node), so flipping `whole_table`
+recomputes.
+
+#### Which set signature (since 2026-12-10)
+
+`set_signature` comes from one owner, `glue.glue_set_signature(rids,
+whole_table)`, where `whole_table` is `glue.chain_whole_table(chain)` (any node
+whole-table):
+
+| Chain | `set_signature` | Why |
+|---|---|---|
+| Any whole-table node | `input_set_signature`: `sha16` of the sorted full input rid set | A whole-table glue may read across rows, so its result depends on the whole input set. A *growing* set must recompute every row, the same hole that was closed for aggregation `skip_computed` |
+| All per-iteration (the default) | The constant `PER_ITERATION_SIGNATURE` | The glue reads only its own slice. When that slice changes, the consumer's own bindings change, so nothing else needs to. **Adding a trial computes only that trial** |
+
+Until 2026-12-10 every chain signed the whole set, so adding one trial gave
+every glued record a new id and recomputed everything downstream.
+
+The save path calls it through `virtual_rid_map`. Node-state prediction
+(`query._glue_virtualize`) has no specs, only the stored chain hash, so it reads
+the mode from the config's `glue_whole_table` entry: the hop's stored
+`_invocation.glue_whole_table` for a config read from history
+(`call_site_cfg`), `chain_whole_table` for one built from live specs
+(`config_from_inputs`). The mode is deliberately **not** in the `call_id`: like
+an edited body, it is a new version at the same call site.
 
 There is **no `_record_metadata` row and no data-table row.** The virtual record
 is not loadable, never appears in `scidb report`, and must be excluded from the
@@ -357,6 +418,11 @@ because it shares the one hash fn." Virtual rids must be *predicted* exactly as
 the save path *computes* them, or nodes go falsely red. This is the highest-risk
 part of the implementation.
 
+Before 2026-12-10 the prediction called `input_set_signature` itself while its
+docstring claimed it shared `virtual_rid_map`. Now both go through
+`glue_set_signature`, and `TestNodeState` (`scidb/tests/test_glue_identity.py`)
+runs every prediction test in both modes.
+
 ---
 
 ## 3. The row-preservation contract
@@ -380,7 +446,11 @@ This is a design line, not a limitation to apologise for:
 | Columns | Treatment | Why |
 |---|---|---|
 | `__record_id`, `__branch_params` | **Hidden** from the glue, re-attached by index afterwards | Internal bookkeeping; the user must never have to think about it |
-| Schema keys (`subject`, …) | **Visible but protected** — verified present and value-identical after the call | Visible because whole-table glue may need `df.groupby("subject")`; protected because altering one silently breaks slicing |
+| Schema keys (`subject`, …) | **Visible but protected** — verified present and value-identical after the call | Visible because whole-table glue may need `df.groupby("subject")`; protected because altering one silently breaks slicing. A per-iteration glue sees them only if the consumer's slice has them |
+
+Per iteration, a row-contract breach fails **that iteration** (reported like any
+function error, nothing saved) rather than raising out of the run, because the
+check runs inside the per-combo wrapper.
 
 The protection matters more than it looks. Step 5 stringifies schema values so
 they match the loaded table's stringified columns; an int/str change on a schema
@@ -422,7 +492,7 @@ where scidb applies the chain:
 
 | Head | Applied | Identity |
 |---|---|---|
-| Variable | The Step-10/11 fusion point (§1) | Virtual glue record (§2) |
+| Variable | Per iteration at Step 16 (default), or the Step-10/11 fusion point when `whole_table=True` (§1) | Virtual glue record (§2), written at the fusion point in both modes |
 | Parameter / plain constant | `apply_constant_glue`, before the version keys | Raw value in `__constants` + `__constant_glue__` hop (§1) |
 | PathInput | Once per distinct resolved path, in the loop (§1) | `__pathinput_glue__` hop from the `__pathinput__` record (§1) |
 
@@ -540,10 +610,15 @@ emit a `StepSpec` for a glue node.** Glue is a property of the consuming step's
 `path_input_params` / `parameter_params` — not a node in the compiled pipeline.
 
 ```
-Run analyze_emg:
+Run analyze_emg (per-iteration glue, the default):
     load RawEMG                     (Step 10, bulk)
-    df = glue_drop_baseline(df)     (fusion, in-memory, not saved)
-    analyze_emg(df)                 (Steps 11-19, saved as normal)
+    virtual glue rids               (fusion: identity only)
+    for each iteration:
+        x = glue_drop_baseline(x)   (Step 16, in-memory, not saved)
+        analyze_emg(x)              (saved as normal)
+
+With whole_table=True the glue call moves up to the fusion point and runs once
+on the loaded table.
 ```
 
 Whole-pipeline runs topologically order **function nodes only**; each glue node
@@ -588,6 +663,14 @@ The log trail is designed to make that a two-minute read:
     counterpart.
 12. `[glue] '<param>': MATLAB glue applied to the constant before prepare` —
     MATLAB INFO, the constant head in a MATLAB run.
+13. `[glue] '<param>': N node(s) per iteration, M on the whole table` — INFO in
+    `fuse_glue`, every run. The first line to read when a glue sees more or
+    fewer rows than its author expected.
+14. `[glue] '<param>': hop chain_hash=<h> whole_table=<b> set_signature=<s>` —
+    DEBUG on save. Compare with
+15. `glue prediction: param=<p> chain_hash=<h> whole_table=<b>
+    set_signature=<s>` — DEBUG in `_glue_virtualize`. If a glued node is falsely
+    red, these two lines disagree on the mode or the signature.
 
 ---
 

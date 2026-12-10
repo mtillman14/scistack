@@ -141,6 +141,7 @@ from scidb.run.glue import (
     GlueError,
     GlueExtraInputError,
     GlueLanguageMismatchError,
+    GluePerIterationUnreachableError,
     GlueRowsChangedError,
     GlueSchemaKeysAlteredError,
     GlueSpec,
@@ -386,4 +387,5 @@ __all__ = [
     "GlueChainOrderError",
     "GlueExtraInputError",
     "GlueUnboundParameterError",
+    "GluePerIterationUnreachableError",
 ]

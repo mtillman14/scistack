@@ -933,6 +933,7 @@ def record_run(
                 across_variants or None,
                 iteration_level,
                 distribute_to,
+                None,  # glue_whole_table: glue hops only
             )
             for b in bindings:
                 input_edges[(inv_id, b.param, b.rid)] = b.selector
@@ -1243,6 +1244,7 @@ def _add_glue_hop(
     run_inv_ids: set,
     extras: "dict | None" = None,
     constant_rows: "dict | None" = None,
+    whole_table: "bool | None" = None,
 ) -> None:
     """The rows of ONE glue hop — ``source --(inv, 'input')--> inv -->
     virtual`` — THE one writer of their shapes, for both heads
@@ -1261,6 +1263,11 @@ def _add_glue_hop(
       on ``graph.glue_extra_param(glue, argument)``. These are what the
       backward readers rebuild ``__glue_extras`` from (``query.call_site_cfg``);
       identity does not need them (the extras are already in ``chain_hash``).
+    * ``whole_table`` — the ``_invocation.glue_whole_table`` column: whether a
+      variable-headed chain read the whole loaded table, which decides the
+      virtual rid's set signature (``glue.glue_set_signature``). Node-state
+      prediction reads it back (``query._glue_virtualize``). NULL for the
+      Parameter- and PathInput-headed hops, whose ids use no set signature.
     """
     from scidb.provenance.graph import GLUE_INPUT_PARAM, glue_extra_param
 
@@ -1269,7 +1276,8 @@ def _add_glue_hop(
         (virtual_rid, created_at, record_type, schema_id, None, None),
     )
     invocation_rows.setdefault(
-        inv_id, (inv_id, display, chain_hash, None, False, None, None, None, None)
+        inv_id,
+        (inv_id, display, chain_hash, None, False, None, None, None, None, whole_table),
     )
     input_edges.setdefault((inv_id, GLUE_INPUT_PARAM, source_rid), None)
     run_output_edges.setdefault((inv_id, 0), virtual_rid)
@@ -1397,7 +1405,7 @@ def _write_glue_nodes(
     from scidb.model.log import Log
     from scidb.provenance.graph import GLUE_TYPE, compute_glue_invocation_id
     from scidb.provenance.query import GLUE_NAME_SEPARATOR
-    from scidb.run.glue import chain_extras
+    from scidb.run.glue import chain_extras, chain_whole_table
 
     # schema_id of each source record — the virtual record sits at the same
     # schema location, so upstream_provenance and node state line up.
@@ -1418,6 +1426,11 @@ def _write_glue_nodes(
     for param, (chain_h, set_sig, mapping) in sorted(glue_virtual.items()):
         chain = glue_chains.get(param) or []
         extras = chain_extras(chain)
+        whole_table = chain_whole_table(chain)
+        Log.debug(
+            f"[glue] '{param}': hop chain_hash={chain_h} whole_table={whole_table} "
+            f"set_signature={set_sig} over {len(mapping)} record(s)"
+        )
         display = (
             GLUE_NAME_SEPARATOR.join(getattr(s, "name", "glue") for s in chain)
             or "glue"
@@ -1439,6 +1452,7 @@ def _write_glue_nodes(
                 run_inv_ids=run_inv_ids,
                 extras=extras,
                 constant_rows=constant_rows,
+                whole_table=whole_table,
             )
             n_records += 1
 
@@ -1606,6 +1620,7 @@ def _commit_graph(
                     "across_variants",
                     "iteration_level",
                     "distribute_to",
+                    "glue_whole_table",
                 ),
                 invocation_rows.values(),
                 conflict_cols=["invocation_id"],

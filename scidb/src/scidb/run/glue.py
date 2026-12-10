@@ -98,7 +98,7 @@ class GlueLanguageMismatchError(GlueError):
 
 
 class GlueChainOrderError(GlueError):
-    """A whole-table glue was ordered after a per-schema-key one.
+    """A whole-table glue was ordered after a per-iteration one.
 
     The two run at different points of the consuming function's execution
     (bulk table vs. post-slice value), so such a chain could not be applied in
@@ -131,6 +131,18 @@ class GlueUnboundParameterError(GlueError):
     matlab_identifier = "scidb:glue:unboundParameter"
 
 
+class GluePerIterationUnreachableError(GlueError):
+    """Per-iteration Python glue in a run whose loop cannot apply it.
+
+    Per-iteration glue runs in the Python loop's per-combo wrapper
+    (``foreach.py``, Step 16). A MATLAB run loops in ``+scifor/for_each.m``,
+    which never sees that wrapper, so the glue would be dropped and the run
+    would succeed on un-reshaped data.
+    """
+
+    matlab_identifier = "scidb:glue:perIterationUnreachable"
+
+
 # ---------------------------------------------------------------------------
 # Spec
 # ---------------------------------------------------------------------------
@@ -144,9 +156,12 @@ class GlueSpec:
     still needs the spec so it can hash it into the consumer's identity and
     tell MATLAB which params carry a chain.
 
-    ``per_schema_key`` is the D4 opt-in: False (default) applies the glue once
-    to the whole loaded table, True applies it to each already-sliced value
-    just before the consuming function is called.
+    ``whole_table`` is the opt-in (D4, flipped 2026-12-10). False (the
+    default) applies the glue once per iteration, to the already-sliced value
+    the consuming function is about to receive — the same slice, the same
+    number of calls. True applies it once to the whole loaded table, for glue
+    that must read across rows (``df.groupby("subject")``).
+    ``docs/claude/free-code-glue-nodes.md`` §D4.
 
     **N inputs.** A glue node may take more than one parameter (N edges → N
     params). Exactly one of them is the *piped* parameter — the table flowing
@@ -172,7 +187,7 @@ class GlueSpec:
     language: str = "python"
     source_file: str | None = None
     source_text: str | None = None
-    per_schema_key: bool = False
+    whole_table: bool = False
     pipe_param: str | None = None
     extra_inputs: dict[str, Any] = field(default_factory=dict)
     _hash: str | None = field(default=None, repr=False, compare=False)
@@ -431,9 +446,49 @@ def chain_hash(chain: Sequence[GlueSpec]) -> str:
     """16-hex identity of a whole chain, order-sensitive.
 
     Feeds the virtual record id and the ``__glue_hashes`` version key.
+
+    A whole-table node adds ``:whole`` (2026-12-10). The mode changes what the
+    body is applied to, so it changes the output: without it, flipping
+    ``whole_table`` left every downstream record green and stale. A
+    per-iteration node (the default) hashes as before.
     """
-    payload = "|".join(f"{s.name}:{s.hash}" for s in chain)
+    payload = "|".join(
+        f"{s.name}:{s.hash}" + (":whole" if s.whole_table else "") for s in chain
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def chain_whole_table(chain: Sequence[GlueSpec]) -> bool:
+    """Whether any node of a chain reads the whole loaded table.
+
+    THE owner of "does this chain's virtual record depend on the whole input
+    set": the save path stores it (``_invocation.glue_whole_table``) and both
+    identity derivations pass it to :func:`glue_set_signature`.
+    """
+    return any(s.whole_table for s in chain)
+
+
+#: The set signature of a chain that reads only its own iteration's slice. Such
+#: a chain's output for one record depends on nothing outside the consumer's
+#: own bindings, which already change when that iteration's slice changes, so
+#: the virtual record needs no whole-set term. A fixed value (not "") keeps the
+#: id recipe's three components visible in every id.
+PER_ITERATION_SIGNATURE = "per-iteration"
+
+
+def glue_set_signature(rids: Iterable[str], whole_table: bool) -> str:
+    """The third component of a variable-headed virtual glue record id.
+
+    THE one place the mode decides it. Whole-table: :func:`input_set_signature`
+    over every input rid, so a growing input set recomputes every row. Per
+    iteration: :data:`PER_ITERATION_SIGNATURE`, so adding a trial computes only
+    that trial. Called by :func:`virtual_rid_map` (save) and
+    ``provenance.query._glue_virtualize`` (node-state prediction); neither calls
+    :func:`input_set_signature` directly, so the two cannot disagree.
+    """
+    if whole_table:
+        return input_set_signature(rids)
+    return PER_ITERATION_SIGNATURE
 
 
 def input_set_signature(rids: Iterable[str]) -> str:
@@ -455,10 +510,12 @@ def input_set_signature(rids: Iterable[str]) -> str:
 def virtual_rid_map(
     source_rids: Iterable[str], chain: Sequence[GlueSpec]
 ) -> tuple[str, str, dict[str, str]]:
-    """``(chain_hash, input_set_signature, {source_rid: virtual_rid})``.
+    """``(chain_hash, set_signature, {source_rid: virtual_rid})``.
 
-    The single place the virtual-record identity is derived, so the save path
-    and the prediction path cannot drift. See
+    The save path's derivation of the virtual-record identity. The prediction
+    path (``query._glue_virtualize``) has only the stored chain hash and mode,
+    not the specs, so it shares :func:`glue_set_signature` and
+    ``compute_glue_record_id`` rather than this function. See
     :func:`scidb.provenance.graph.compute_glue_record_id` for what each component
     buys.
     """
@@ -466,7 +523,7 @@ def virtual_rid_map(
 
     uniq = sorted({str(r) for r in source_rids if r is not None})
     ch = chain_hash(chain)
-    sig = input_set_signature(uniq)
+    sig = glue_set_signature(uniq, chain_whole_table(chain))
     return ch, sig, {rid: compute_glue_record_id(ch, rid, sig) for rid in uniq}
 
 
@@ -552,15 +609,15 @@ def _validate_chain(param: str, chain: Sequence[GlueSpec]) -> None:
             f"({', '.join(sorted(languages))}); a glue node executes in the "
             f"language of the run, so a chain must be single-language"
         )
-    seen_per_key = False
+    seen_per_iteration = False
     for spec in chain:
-        if spec.per_schema_key:
-            seen_per_key = True
-        elif seen_per_key:
+        if not spec.whole_table:
+            seen_per_iteration = True
+        elif seen_per_iteration:
             raise GlueChainOrderError(
                 f"glue chain for '{param}': whole-table glue '{spec.name}' is "
-                f"ordered after a per-schema-key glue. Whole-table glue runs on "
-                f"the bulk loaded table and per-schema-key glue runs after "
+                f"ordered after a per-iteration glue. Whole-table glue runs on "
+                f"the bulk loaded table and per-iteration glue runs after "
                 f"slicing, so this chain cannot run in the order written — put "
                 f"the whole-table nodes first"
             )
@@ -611,6 +668,44 @@ def check_glue_executable(chains: GlueChains, run_language: str) -> None:
             + ", ".join(
                 f"'{p}'={chain_language(chains[p])}" for p in sorted(chains)
             )
+        )
+
+
+def check_per_iteration_glue_reachable(
+    per_combo: dict[str, list[GlueSpec]] | None, fn_name: str
+) -> None:
+    """Refuse Python glue left for the per-combo site in an external (MATLAB) loop.
+
+    ``per_combo`` is :attr:`GlueFusion.per_combo`: the chain entries
+    :func:`fuse_glue` left to run post-slice — per-iteration nodes, plus
+    every node on a Merge or PerComboLoader input (no single table exists for
+    them). Only the Python loop applies them. MATLAB chains are left out: their
+    bodies all run in ``+scidb/for_each.m``, which ignores the mode.
+
+    Before 2026-12-10 the MATLAB side always sent whole-table, so only the
+    Merge/PerComboLoader case reached here, and it was silently dropped.
+    """
+    unreachable = {
+        param: [s.name for s in chain if s.language == "python"]
+        for param, chain in sorted((per_combo or {}).items())
+    }
+    unreachable = {p: names for p, names in unreachable.items() if names}
+    if unreachable:
+        detail = "; ".join(
+            f"'{p}': {', '.join(names)}" for p, names in unreachable.items()
+        )
+        raise GluePerIterationUnreachableError(
+            f"{fn_name}: Python glue that must run per iteration cannot be "
+            f"applied in a MATLAB run ({detail}). A MATLAB run applies Python "
+            f"glue once, to the whole loaded table: set whole_table=True on "
+            f"these glue nodes, or run {fn_name} from Python. A Merge or "
+            f"per-combo-loaded input has no whole table, so its glue can only "
+            f"run from Python."
+        )
+    if per_combo:
+        Log.debug(
+            f"[glue] {fn_name}: per-iteration glue left to MATLAB (MATLAB "
+            f"chains only): {sorted(per_combo)}"
         )
 
 
@@ -769,8 +864,8 @@ def split_chains(inputs: dict[str, Any], chains: GlueChains) -> GlueSplit:
                 f"[glue] '{param}': fed by a PathInput — chain applied once per "
                 f"distinct resolved path, in the loop"
                 + (
-                    " (per_schema_key ignored: there is no table to slice)"
-                    if any(s.per_schema_key for s in chain)
+                    " (whole_table ignored: there is no table to slice)"
+                    if any(s.whole_table for s in chain)
                     else ""
                 )
             )
@@ -976,12 +1071,12 @@ def apply_constant_glue(
 
 def bulk_chain(chain: Sequence[GlueSpec]) -> list[GlueSpec]:
     """The whole-table part of a chain (applied to the bulk loaded table)."""
-    return [s for s in chain if not s.per_schema_key]
+    return [s for s in chain if s.whole_table]
 
 
 def per_combo_chain(chain: Sequence[GlueSpec]) -> list[GlueSpec]:
-    """The per-schema-key part of a chain (applied to each sliced value)."""
-    return [s for s in chain if s.per_schema_key]
+    """The per-iteration part of a chain (applied to each sliced value)."""
+    return [s for s in chain if not s.whole_table]
 
 
 # ---------------------------------------------------------------------------
@@ -1214,7 +1309,7 @@ def fuse_glue(
        invalidates the consumer at all (``skip_computed`` compares bindings, and
        never reads version_keys).
 
-    Step 2 happens for the *whole* chain, including its per-schema-key part:
+    Step 2 happens for the *whole* chain, including its per-iteration part:
     identity must not depend on where the body happens to run.
 
     Step 1 runs only for a **Python** chain, whichever run this is (Python
@@ -1264,6 +1359,13 @@ def fuse_glue(
                     f"{type(data).__name__} (not a table) — glue applied to "
                     f"the value as-is"
                 )
+
+        # Which site each node runs at — the first thing to read when a glue
+        # sees more (or fewer) rows than its author expected.
+        Log.info(
+            f"[glue] '{param}': {len(per_key)} node(s) per iteration, "
+            f"{len(bulk)} on the whole table"
+        )
 
         apply_bulk = chain_language(chain) == "python"
         if bulk and not apply_bulk:

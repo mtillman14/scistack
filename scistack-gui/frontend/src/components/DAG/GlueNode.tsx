@@ -23,8 +23,6 @@ import { extraInputsNote, glueHandles } from './glueHandles'
 interface GlueNodeData {
   label: string
   input_params?: Record<string, string>  // param_name → wired variable type
-  /** D4: apply per schema key (post-slice) instead of to the whole table. */
-  per_schema_key?: boolean
   /** 'matlab' for a .m glue node. Glue runs in the language of the run. */
   language?: string
 }
@@ -85,7 +83,6 @@ export default function GlueNode({ id, data }: Props) {
 
       <div style={styles.subtitle}>
         {data.language === 'matlab' ? 'MATLAB glue' : 'glue'}
-        {data.per_schema_key ? ' · per schema key' : ''}
         {extrasNote ? ` · ${extrasNote}` : ''}
       </div>
 

@@ -183,10 +183,13 @@ class GlueScaled(BaseVariable):
 
 
 def glue_scale(table, factor):
-    """Piped table first; the Parameter-fed factor second."""
-    out = table.copy()
-    out["RawSignal"] = [np.asarray(v, dtype=float) * factor for v in out["RawSignal"]]
-    return out
+    """Piped value first; the Parameter-fed factor second.
+
+    Glue runs per iteration by default, so the piped value is the same value
+    ``total`` receives (one location's array), not the whole loaded table.
+    The parameter keeps its name: the piped-parameter tests below assert it.
+    """
+    return np.asarray(table, dtype=float) * factor
 
 
 def total(signal):

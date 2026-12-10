@@ -3933,10 +3933,12 @@ def build_manual_node(
         # handle contract, so edges resolve with no new branch. What it does
         # NOT have is a run state — it is transient by construction, so a
         # badge would describe nothing and a red one would be a lie (D5).
+        # No mode field: the GUI cannot set GlueSpec.whole_table, so every GUI
+        # glue runs per iteration (the GlueSpec default), and a field here
+        # would only restate that default in a second place.
         extra = {
             "input_params": resolved_input_params or {},
             "output_types": [],
-            "per_schema_key": False,
         }
         if fn_label in matlab_functions:
             extra["language"] = "matlab"

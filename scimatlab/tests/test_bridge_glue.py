@@ -47,13 +47,12 @@ def _var_spec(type_name):
     return {"kind": "var_type", "type_name": type_name}
 
 
-def _chain(source_text=GLUE_SRC, name="glue_drop_baseline", per_schema_key=False):
+def _chain(source_text=GLUE_SRC, name="glue_drop_baseline"):
     return {
         "emg": [
             {
                 "name": name,
                 "source_text": source_text,
-                "per_schema_key": per_schema_key,
             }
         ]
     }
@@ -108,7 +107,7 @@ class TestPreparePassesChainsBack:
         )
 
         assert prep["glue_chains"] == {
-            "emg": [{"name": "glue_drop_baseline", "per_schema_key": False}]
+            "emg": [{"name": "glue_drop_baseline", "whole_table": False}]
         }
 
     def test_no_glue_reports_an_empty_mapping(self, db):
@@ -230,7 +229,9 @@ def _py_chain(path, extras, pipe_param="emg"):
         "language": "python",
         "source_text": "",
         "source_file": str(path),
-        "per_schema_key": False,
+        # What +scidb/for_each.m sends for Python glue: a MATLAB loop cannot
+        # run it per iteration.
+        "whole_table": True,
     }
     if extras is not None:
         entry["extra_inputs"] = extras
@@ -328,3 +329,58 @@ class TestPythonGlueExtrasCrossTheBridge:
                 schema_keys=["subject", "trial"],
                 glue=chain,
             )
+
+
+class TestPerIterationGlueInAMatlabRun:
+    """Per-iteration glue runs only in the Python loop's per-combo wrapper. A
+    MATLAB run loops in +scifor/for_each.m, so Python glue there must be
+    whole-table (what +scidb/for_each.m sends), and anything else is refused
+    before the loop rather than silently dropped."""
+
+    def test_omitted_flag_takes_glue_spec_default(self, tmp_path):
+        from scidb import GlueSpec
+
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        chain = _py_chain(path, None)
+        del chain["emg"][0]["whole_table"]
+        (spec,) = _reconstruct_glue_chains(chain)["emg"]
+        assert spec.whole_table is GlueSpec.__dataclass_fields__["whole_table"].default
+
+    def test_per_iteration_python_glue_is_refused(self, db, tmp_path):
+        from scidb import GluePerIterationUnreachableError
+
+        path = tmp_path / "glue_shift.py"
+        path.write_text(PY_GLUE_SRC)
+        _seed(db, "RawEmg_G12")
+        register_matlab_variable("Filtered_G12")
+        chain = _py_chain(path, {"offset": 10.0})
+        chain["emg"][0]["whole_table"] = False
+
+        with pytest.raises(GluePerIterationUnreachableError, match="'emg': glue_shift"):
+            for_each_prepare(
+                "analyze",
+                "hash1",
+                {"emg": _var_spec("RawEmg_G12")},
+                ["Filtered_G12"],
+                {},
+                db=db,
+                schema_keys=["subject", "trial"],
+                glue=chain,
+            )
+
+    def test_matlab_glue_is_not_refused(self, db):
+        """MATLAB chains run entirely in +scidb/for_each.m, whatever the flag."""
+        _seed(db, "RawEmg_G13")
+        register_matlab_variable("Filtered_G13")
+        prep = for_each_prepare(
+            "analyze",
+            "hash1",
+            {"emg": _var_spec("RawEmg_G13")},
+            ["Filtered_G13"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue=_chain(),
+        )
+        assert prep["full_combos"], "prepare produced no combos"
