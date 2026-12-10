@@ -11,11 +11,11 @@ from scistackstatsdb import load_stats_tables
 
 
 def _spec() -> StatsSpec:
-    plot = PlotSpec(
-        measures=["StatStepLength"],
+    plot = PlotSpec.of(
+        "StatStepLength",
+        PlotKind.BAR,
         roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
         groups=["session"],
-        kind=PlotKind.BAR,
     )
     return StatsSpec(design=plot, comparisons=(Analysis(omnibus=False),))
 

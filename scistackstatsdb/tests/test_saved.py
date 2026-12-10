@@ -25,8 +25,12 @@ from scistackstatsdb.saved import STORE
 
 
 def _spec(cell: str = "mean_sd") -> StatsSpec:
-    plot = PlotSpec(measures=["StatStepLength"], roles={"session": Role.GROUP, "subject": Role.COLLAPSE,
-                                                        "trial": Role.COLLAPSE}, groups=["session"], kind=PlotKind.BAR)
+    plot = PlotSpec.of(
+        "StatStepLength",
+        PlotKind.BAR,
+        roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
+        groups=["session"],
+    )
     return StatsSpec(design=plot, dvs=(DV("StatStepLength"),),
                      descriptives=DescriptiveSpec(cell=cell), comparisons=(Analysis(),))
 
