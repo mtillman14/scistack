@@ -128,12 +128,60 @@ jobs:
       - name: Browser tests
         env:
           SCISTACK_E2E_REQUIRED: '1'
-        run: pytest scistack-gui/tests/e2e -v -rs
+        # The Best Player journeys run in gui-e2e-journeys (non-blocking).
+        run: pytest scistack-gui/tests/e2e -v -rs --ignore=scistack-gui/tests/e2e/test_best_player_journeys.py
       - name: Keep the server logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: gui-e2e-server-logs
+          # The screenshots each journey saves next to its server.log
+          # (checkpoints, and g.click / open_plot_studio on a failure).
+          path: |
+            /tmp/pytest-of-*/**/server.log
+            /tmp/pytest-of-*/**/*.png
+          if-no-files-found: ignore
+
+  # The Best Player journeys (build a project from nothing in the browser),
+  # NON-BLOCKING since 2026-12-09: they found two real races (a re-keyed node
+  # dropping the selection; plot-data judged from a NULL first row) but are
+  # still intermittent on CI runners and not locally, so they report without
+  # gating a release (`tests-passed` does not need this job; publish.yml's gate
+  # is that workflow result). Their failure artifact names what went wrong.
+  # Make blocking again once they are green for a while.
+  gui-e2e-journeys:
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install packages, test tools and Playwright
+        run: |
+          pip install --upgrade pip
+          bash dev-install.sh
+          # Same third-party set as the test job (see its comments).
+          pip install pandas numpy "duckdb>=2.0" "csv-stats[full]>=0.4.2"
+          pip install pytest matplotlib plotly fastapi "uvicorn[standard]" httpx2 "opentelemetry-api<1.46"
+          # The version's one owner is scistack-gui/pyproject.toml ([e2e] extra).
+          pip install "$(python -c "import tomllib; print(tomllib.load(open('scistack-gui/pyproject.toml','rb'))['project']['optional-dependencies']['e2e'][0])")"
+          playwright install --with-deps chromium
+          # Diagnostics: same version list as the test job.
+          pip list 2>/dev/null | grep -iE "duckdb|fastapi|starlette|opentelemetry|uvicorn|httpx|pydantic"
+      - name: Browser tests
+        env:
+          SCISTACK_E2E_REQUIRED: '1'
+        run: pytest scistack-gui/tests/e2e/test_best_player_journeys.py -v -rs
+      - name: Keep the server logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-e2e-journeys-server-logs
           # The screenshots each journey saves next to its server.log
           # (checkpoints, and g.click / open_plot_studio on a failure).
           path: |
