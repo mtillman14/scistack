@@ -203,6 +203,22 @@ class Panel:
     #: ``reference.ReferenceMark`` each, built by ``reduce.reference`` from
     #: this panel's rows; drawn over the marks.
     references: list = field(default_factory=list)
+    #: Set only on a COMPOSED figure (``reduce.compose``, a plot whose layers
+    #: reduce in two or more groups): each group's own panel drawn here, as a
+    #: :class:`PanelPart`, in group order (the lead's first, drawn lowest).
+    #: Empty otherwise: the panel's own fields are what is drawn
+    #: (``render.base.panel_parts`` is the one reader of both cases).
+    parts: list = field(default_factory=list)
+
+    @property
+    def layers(self) -> list["PanelLayer"]:
+        """The drawn layers in this panel, each with its own rows and mark,
+        in layer order. Read from :attr:`parts`; a panel that was not
+        composed has none to report (its rows are all one group's)."""
+        out: list[PanelLayer] = []
+        for part in self.parts:
+            out.extend(part.layers)
+        return out
 
     @property
     def title(self) -> str:
@@ -221,6 +237,52 @@ class Panel:
         ``to_dict`` and in the GUI.
         """
         return " Â· ".join(str(v) for v in self.key.values())
+
+
+@dataclass
+class PanelPart:
+    """One reduction group's own panel, drawn inside a composed panel
+    (``reduce.compose``). ``figure`` is that group's own figure, so a
+    renderer draws the part exactly as it draws a one-group figure."""
+
+    panel: Panel
+    figure: "ResolvedPlot"
+
+    @property
+    def layer_names(self) -> list[str]:
+        return list(getattr(self.figure.spec, "drawn_layer_names", None) or [])
+
+    @property
+    def layers(self) -> list["PanelLayer"]:
+        """Each drawn layer of the group, with the rows it owns here: told
+        apart by ``LAYER_ID`` when the group's layers draw differently, by
+        their colour level when coloured by ``Layer``, else (one layer, or
+        layers drawn alike and not coloured apart) every row."""
+        from ..model.compiled import LAYER_FACTOR
+
+        frame = self.panel.frame
+        names = self.layer_names
+        kinds = getattr(self.figure.spec, "layer_kinds", None) or {}
+        out = []
+        for name in names:
+            rows = frame
+            if len(names) > 1:
+                if LAYER_ID in frame.columns:
+                    rows = frame[frame[LAYER_ID] == name]
+                elif self.figure.color_factor == LAYER_FACTOR and COLOR in frame.columns:
+                    rows = frame[frame[COLOR].astype(str) == name]
+            out.append(PanelLayer(name=name, kind=kinds.get(name, self.figure.kind), frame=rows))
+        return out
+
+
+@dataclass(frozen=True)
+class PanelLayer:
+    """One layer's rows in one panel (:attr:`Panel.layers`): what a test or
+    a caller asks of a composed figure, "what did layer X draw here"."""
+
+    name: str
+    kind: PlotKind
+    frame: pd.DataFrame
 
 
 #: Fields ``ResolvedPlot.layout_key`` leaves out (its docstring says why each).

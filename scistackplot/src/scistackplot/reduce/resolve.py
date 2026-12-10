@@ -233,6 +233,8 @@ def _plan_cache_key(spec: PlotSpec, table: LongTable) -> "tuple | None":
         # and what they load (already in the table's identity) are the data
         # question. Without this, Line -> Band re-planned (test_ylimits).
         raw.pop("layer_styles", None)
+        # The other reduction groups are planned on their own (reduce.compose).
+        raw.pop("overlays", None)
         raw["layers"] = [
             {"name": layer.get("name"), "slots": layer.get("slots")}
             for layer in raw.get("layers") or []
@@ -392,6 +394,22 @@ def resolve(
     if spec.is_empty:
         Log.info("[empty_spec] resolve: no variable plotted, no figures", layer=LAYER)
         return []
+    if spec.overlays:
+        # Layers in several reduction groups: each group resolved on its own,
+        # then overlaid (reduce.compose, the one owner).
+        from .compose import compose
+
+        lead = resolve(
+            replace(spec, overlays=[]), table,
+            max_points=max_points, narrate=narrate, on_figure=on_figure,
+        )
+        others = [
+            resolve(group, group_table, max_points=max_points, narrate=narrate)
+            if group_table is not None
+            else []
+            for group, group_table in _overlay_pairs(spec, table)
+        ]
+        return compose(spec, lead, others)
     with Log.timer(
         "resolve", layer=LAYER, extra=str(spec.kind), live=narrate
     ) as timing:
@@ -463,6 +481,65 @@ def resolve(
             layer=LAYER,
         )
         return figures
+
+
+def _overlay_pairs(spec, table: LongTable) -> list[tuple[Any, "LongTable | None"]]:
+    """``(compiled group, its table)`` for every reduction group after the
+    lead, by position (``CompiledSpec.overlays`` and ``LongTable.overlays``
+    are built from the same ``reduction_groups``). A table built for
+    another spec may carry fewer: the missing groups are drawn nowhere, and
+    the log says so."""
+    tables = list(getattr(table, "overlays", []) or [])
+    if len(tables) != len(spec.overlays):
+        Log.warn(
+            "[compose] %d overlay group(s) compiled but the table carries %d; "
+            "the missing ones are not drawn",
+            len(spec.overlays),
+            len(tables),
+            layer=LAYER,
+        )
+    tables += [None] * (len(spec.overlays) - len(tables))
+    return list(zip(spec.overlays, tables))
+
+
+def _figures_agreeing(spec, table: LongTable, key: dict, *, max_points: int | None) -> list[ResolvedPlot]:
+    """Every figure of ``spec``'s fan-out whose key agrees with ``key`` on
+    the keys both carry, built the way :func:`resolve` builds each one: what
+    :func:`resolve_one` needs of an overlay group without building its whole
+    fan-out."""
+    from .compose import _agrees
+
+    plan = _plan(spec, table)
+    text = display_text(plan.spec, plan.table)
+    colors = mark_colors(plan.spec, plan.table)
+    out = []
+    for figure_key, group in plan.groups:
+        if not _agrees(figure_key, key):
+            continue
+        figure = _build_figure(
+            group,
+            plan.spec,
+            plan.table,
+            plan.roles,
+            plan.shape,
+            plan.index_column,
+            figure_key=figure_key,
+            max_points=max_points,
+            explode=plan.explode,
+            y_scope=plan.y_scope,
+            y_limits=plan.y_limits,
+            text=text,
+            colors=colors,
+            axis_frame=plan.frame,
+        )
+        _attach_references(figure, group, plan)
+        figure.fanout_notes = plan.notes
+        figure.data_warnings = plan.data_warnings
+        figure.reduction = _with_plan_steps(plan, figure)
+        _attach_temporal(figure, plan)
+        _attach_categories(figure, plan)
+        out.append(figure)
+    return out
 
 
 @dataclass
@@ -733,7 +810,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
     # (`reduce.layers`, via `source.layer_table`). Under a plot level each
     # layer then gets its panel (`reduce.panel_assignment`, the one owner).
     with timer.phase("panels"):
-        table = with_panels(spec.layers, spec.figure_level, table)
+        table = with_panels(spec.all_layers or spec.layers, spec.figure_level, table)
     # Derived grouping factors. Both are derived tables built BEFORE validation and role
     # completion, so nothing below this line knows either factor was
     # synthesized (docs/claude/synthetic-factors.md).
@@ -924,7 +1001,25 @@ def resolve_one(
     a normal transient.
 
     ``narrate`` is opt-in, exactly as in :func:`resolve`.
+
+    Layers in several reduction groups: the LEAD group's fan-out is the
+    plot's (its labels and positions); each other group contributes the
+    figures that agree with the one built (``reduce.compose``).
     """
+    if spec.overlays:
+        from .compose import compose_figure
+
+        figure, labels, position = resolve_one(
+            replace(spec, overlays=[]), table, index,
+            max_points=max_points, narrate=narrate, at=at,
+        )
+        others = [
+            _figures_agreeing(group, group_table, figure.figure_key, max_points=max_points)
+            if group_table is not None
+            else []
+            for group, group_table in _overlay_pairs(spec, table)
+        ]
+        return compose_figure(figure, others, spec), labels, position
     with Log.timer(
         "resolve_one", layer=LAYER, extra=str(spec.kind), live=narrate
     ) as timing:

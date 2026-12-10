@@ -179,8 +179,17 @@ class BaseSource:
         import json
 
         from ..model import slots as slot_rules
+        from ..model.compiled import reduction_groups
         from ..reduce.layers import build_layer_table
 
+        # Which reduction group each layer is in (compiled.reduction_groups):
+        # the tables are built per group, so a Summary toggled on ONE layer
+        # (a new grouping) must not reuse the old grouping's tables.
+        group_of = {
+            layer.name: index
+            for index, group in enumerate(reduction_groups(spec))
+            for layer in group
+        }
         # Every layer (axis lines are joined into the stack too). Filters are
         # not stacking's: they apply to the stacked table (`compile_spec`).
         key = (
@@ -190,7 +199,12 @@ class BaseSource:
                     # The kind only as far as stacking reads it (which layers
                     # stack, whether x loads): its group. Line -> Band keeps
                     # the SAME table, so resolve's plan cache is reused.
-                    [layer.name, slot_rules.stack_group(layer.kind), {n: s.to_dict() for n, s in layer.slots.items()}]
+                    [
+                        layer.name,
+                        slot_rules.stack_group(layer.kind),
+                        group_of.get(layer.name),
+                        {n: s.to_dict() for n, s in layer.slots.items()},
+                    ]
                     for layer in spec.layers
                 ],
                 sort_keys=True,

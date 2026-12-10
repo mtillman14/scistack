@@ -115,6 +115,15 @@ test('removing the last layer leaves an empty plot; a shared panel is freed', ()
   assert.deepEqual(removeLayer(base, 'Knee').layers, [])
 })
 
+test('a layer is on top of the first by default; its own name is a panel of its own (D1)', () => {
+  assert.equal('panel' in (two.layers?.[1] ?? {}), false, 'no anchor: on top of the first layer')
+  const own = setLayerPanel(two, 'Hip', 'Hip')
+  assert.equal(own.layers?.[1].panel, 'Hip')
+  assert.equal('panel' in (setLayerPanel(own, 'Hip', null).layers?.[1] ?? {}), false, 'back on top')
+  // Renaming keeps a panel of its own its own.
+  assert.equal(renameLayer(own, 'Hip', 'Left hip').layers?.[1].panel, 'Left hip')
+})
+
 test('renaming a layer follows its panel references and colour; a taken name is refused', () => {
   const coloured = { ...setLayerPanel(two, 'Hip', 'Knee'), colors: { Layer: { Knee: '#ff0000' } } }
   const renamed = renameLayer(coloured, 'Knee', 'Left knee')

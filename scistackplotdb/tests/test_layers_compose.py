@@ -5,14 +5,15 @@
    ``Signal`` averaged over trials, and a scatter of two trial-level scalars
    drawn one point per trial, in the band's panels. The band and the scatter
    are reduced differently (Summary vs Individual), which one stacked table
-   cannot do: today ``slots.group_problem`` leaves the scatter out.
+   cannot do: they are two reduction groups (``compiled.reduction_groups``)
+   overlaid by ``reduce.compose`` (passing since Stage 2-4).
 2. **A line with event lines.** A line over ``Signal`` and a 1-D vector of
    event times drawn as one vertical line per element. Today an axis line must
    be one scalar per record (``reduce.layers._attach_axis_lines``).
 
-Both are ``xfail(strict=True)`` until the stage that makes them pass (Stage 4
-and Stage 5); a strict xfail turns into a failure the moment one passes, so
-the marker cannot be forgotten. They are written against the TARGET API:
+Workflow 2 is ``xfail(strict=True)`` until Stage 5; a strict xfail turns into a
+failure the moment it passes, so the marker cannot be forgotten. Both were
+written before the code, against the TARGET API:
 ``Layer.summary`` (Stage 1) and ``Panel.layers`` (Stage 3), each a
 ``PanelLayer`` with ``name``, ``kind`` and ``frame``.
 
@@ -84,7 +85,6 @@ def _layer(panel, name: str):
     return matches[0]
 
 
-@pytest.mark.xfail(strict=True, reason="Stage 4 of plan-plot-per-layer-reduction: per-layer reduction")
 def test_a_band_over_trials_with_one_scatter_point_per_trial_on_top(scaled):
     spec = _band_and_scatter()
     figures = resolve(spec, ScidbSource(scaled).layer_table(spec))

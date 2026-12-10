@@ -370,9 +370,13 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     for factor in table.factors:
         if factor.name in roles:
             continue
-        if factor.name == LAYER_FACTOR and len(factor.levels) > 1:
+        if factor.name == LAYER_FACTOR and (
+            len(factor.levels) > 1 or getattr(spec, "composed", False)
+        ):
             # Two or more layers: one series each, coloured (unless a Colour
-            # by key is set: then the key paints every layer).
+            # by key is set: then the key paints every layer). A group of a
+            # composed plot (reduce.compose) colours even its ONE layer, so
+            # every layer of the figure is told apart in one legend.
             roles[factor.name] = Role.GROUP
             defaulted_variant = factor.name
             continue

@@ -117,10 +117,12 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
       )}
 
       {level !== null && rows.length > 1 && (
-        <Section title="Panels" hint="Each layer draws in its own panel unless it shares another's. A share that cannot work (different units) is refused, with the reason.">
+        <Section title="Panels" hint="Each layer is drawn on top of the first one unless you give it its own panel or another layer's. A share that cannot work (different units) is refused, with the reason.">
           {rows.map((row, index) => {
             const name = row.name
             const reason = panels?.conflicts?.[name]
+            const first = rows[0]?.name
+            const isFirst = index === 0
             return (
               <div key={`${name}-${index}`}>
                 <label style={styles.factorRow}>
@@ -130,9 +132,12 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
                     onChange={e => dispatchSpec({ type: 'setLayerPanel', layer: name, anchor: e.target.value || null })}
                     style={styles.select}
                   >
-                    <option value="">Own panel</option>
+                    {/* No anchor: on top of the first layer (D1, 2026-12-10;
+                        panel_assignment.anchor_of). Its own name: its own panel. */}
+                    <option value="">{isFirst ? 'Own panel' : `On top of ${first}`}</option>
+                    {!isFirst && <option value={name}>Own panel</option>}
                     {layers
-                      .filter(other => other !== name)
+                      .filter(other => other !== name && other !== first)
                       .map(other => (
                         <option key={other} value={other}>
                           With {other}

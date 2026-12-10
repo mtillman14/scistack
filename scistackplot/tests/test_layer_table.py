@@ -140,7 +140,9 @@ def test_a_coarser_y_is_broadcast_onto_finer_x() -> None:
     assert table.frame.groupby("subject")[Y_MEASURE].first().to_dict() == {"01": 70.0, "02": 80.0}
 
 
-def test_a_layer_of_another_group_is_left_out_with_its_reason() -> None:
+def test_a_layer_of_another_group_is_its_own_table_not_left_out() -> None:
+    """2026-12-10: the bar reduces apart from the scatter, so it gets its own
+    stacked table (``LongTable.overlays``), never a "left out" note."""
     spec = PlotSpec(
         layers=[
             _scatter(),
@@ -149,12 +151,16 @@ def test_a_layer_of_another_group_is_left_out_with_its_reason() -> None:
         ]
     )
     table = build_layer_table(spec, _table_for)
-    # One layer left: no one-level Layer factor (the column stays).
-    assert not table.has_factor(LAYER_FACTOR)
+    # The lead group: the scatter alone. One group of several declares its
+    # Layer factor even with one level, so every layer is coloured apart.
+    assert table.factor(LAYER_FACTOR).levels == ["Force vs Mass"]
     assert table.frame[LAYER_FACTOR].unique().tolist() == ["Force vs Mass"]
-    assert "reduced differently" in table.layer_notes["Bar"][0]
-    # An axis line is never a row.
+    (bar,) = table.overlays
+    assert bar.frame[LAYER_FACTOR].unique().tolist() == ["Bar"]
+    assert not any("reduced differently" in why for why in table.layer_notes.get("Bar", []))
+    # An axis line is never a row, and rides on the lead group's table.
     assert "Peak" not in table.layer_notes
+    assert "Mass" in table.measure_names and "Mass" not in bar.measure_names
 
 
 def test_a_layer_at_other_keys_is_left_out() -> None:

@@ -1,7 +1,11 @@
 """Which panel each layer draws in: the ONE owner of panel assignment.
 
-Under a plot level (``PlotSpec.figure_level``) every layer has its own panel
-unless it shares another's (``Layer.panel`` names it). Assignment compiles to
+Under a plot level (``PlotSpec.figure_level``) a layer is drawn ON TOP of the
+first drawn layer unless it says otherwise (user decision D1, 2026-12-10,
+``.claude/plan-plot-per-layer-reduction.md``): ``Layer.panel`` None shares
+the first layer's panel, another layer's name shares that layer's, and the
+layer's OWN name is a panel of its own. (Before 2026-12-10, None was its own
+panel.) Assignment compiles to
 a derived ``Panel`` factor beside ``Layer`` (:func:`with_panels`): the layers'
 panel labels, FACETed (``roles.figure_level_roles``), while ``Layer`` stays the
 series that tells layers apart inside a shared panel. It is NOT a combine
@@ -33,13 +37,22 @@ LAYER = "scistackplot"
 PANEL_FACTOR = "Panel"
 
 
+def anchor_of(layer: Layer, layers: list[Layer]) -> str:
+    """The layer whose panel ``layer`` asks to share (its own name: a panel
+    of its own). None means the first drawn layer's (module docstring)."""
+    if layer.panel is not None:
+        return layer.panel
+    drawn = slot_rules.drawn_layers(layers)
+    return drawn[0].name if drawn else layer.name
+
+
 def panel_conflicts(layers: list[Layer], table: LongTable) -> dict[str, str]:
     """``{layer name: why it cannot share the panel it asked for}``."""
     drawn = {layer.name: layer for layer in slot_rules.drawn_layers(layers)}
     conflicts: dict[str, str] = {}
     for name, layer in drawn.items():
-        anchor = layer.panel
-        if anchor is None or anchor == name:
+        anchor = anchor_of(layer, layers)
+        if anchor == name:
             continue
         if anchor not in drawn:
             conflicts[name] = f"There is no layer called {anchor!r} to share a panel with."
@@ -69,7 +82,7 @@ def panel_labels(layers: list[Layer], table: LongTable) -> dict[str, str]:
     names = [layer.name for layer in slot_rules.drawn_layers(layers)]
     conflicts = panel_conflicts(layers, table)
     asked = {
-        layer.name: (layer.panel if layer.panel and layer.name not in conflicts else layer.name)
+        layer.name: (anchor_of(layer, layers) if layer.name not in conflicts else layer.name)
         for layer in slot_rules.drawn_layers(layers)
     }
     labels = {}
@@ -84,14 +97,20 @@ def panel_labels(layers: list[Layer], table: LongTable) -> dict[str, str]:
 
 
 def with_panels(layers: list[Layer], figure_level: str | None, table: LongTable) -> LongTable:
-    """``table`` plus the ``Panel`` factor, when a plot level is set and two
-    or more layers are drawn; ``table`` itself otherwise."""
+    """``table`` plus the ``Panel`` factor, when a plot level is set and
+    the drawn layers land in two or more panels; ``table`` itself otherwise
+    (every layer on top of one another needs no panel factor).
+
+    ``layers`` is the WHOLE plot's (``CompiledSpec.all_layers`` for one
+    reduction group of several): the labels are the plot's, so a layer of one
+    group can share the panel of a layer of another, and ``reduce.compose``
+    matches the groups' panels by them."""
     if figure_level is None or not table.has_factor(LAYER_FACTOR):
         return table
     present = [name for name in table.factor(LAYER_FACTOR).levels]
-    if len(present) < 2:
-        return table
     labels = panel_labels(layers, table)
+    if len(set(labels.values())) < 2:
+        return table
     frame = table.frame.copy()
     frame[PANEL_FACTOR] = frame[LAYER_FACTOR].map(labels)
     factors = list(table.factors)

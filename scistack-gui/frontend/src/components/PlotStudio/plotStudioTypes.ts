@@ -197,8 +197,10 @@ export interface LayerSlotInfo {
 export interface LayerInfo {
   name: string
   kind: string
-  /** Its stack group (`slots.stack_group`): layers after the lead share it. */
-  group: string
+  /** Its reduction group's position (`compiled.reduction_groups`; 0 = the
+   *  lead's): layers of one group are reduced together, other groups apart
+   *  and overlaid. Null for an axis line. */
+  group: number | null
   axis_line: boolean
   lead: boolean
   slots: Record<string, LayerSlotInfo>
@@ -207,7 +209,8 @@ export interface LayerInfo {
   drawn: boolean
   rows: number
   notes: string[]
-  /** Set when this layer's reduction settings follow the lead's. */
+  /** Always null since 2026-12-10 (a layer that reduces differently is
+   *  reduced on its own); kept for the wire shape. */
   follows: string | null
   kinds: LayerKindInfo[]
 }

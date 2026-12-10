@@ -98,8 +98,10 @@ def test_capabilities_report_every_layer(frame) -> None:
         ("Peak", True),
     ]
     kinds = {k["kind"]: k for k in layers[1]["kinds"]}
-    # A later layer stays in the lead's stack group...
-    assert kinds["connected"]["available"] and not kinds["bar"]["available"]
+    # A later layer may take any type (2026-12-10): one of another stack group
+    # is reduced on its own and overlaid (compiled.reduction_groups).
+    assert kinds["connected"]["available"] and kinds["bar"]["available"]
+    assert [e["group"] for e in layers[:2]] == [0, 0], "both scatters reduce together"
     # ...and the lead may switch to a one-variable type, dropping its x.
     lead = {k["kind"]: k for k in layers[0]["kinds"]}
     assert lead["point"]["available"] and lead["point"]["drops_x"]

@@ -9,9 +9,10 @@ The ONE owner of three facts about a :class:`~.spec.PlotKind` (plan
   one variable calls its slot ``"value"``; an x–y type has ``"x"`` and
   ``"y"``; a user's ``plot_`` function has one slot per data parameter, all
   equal (no parameter is "the plotted measure");
-* its **stack group** (:func:`stack_group`): layers of one figure must share
-  one, because they are stacked into ONE table and reduced by one pipeline;
-  within a group each layer draws its own mark;
+* its **stack group** (:func:`stack_group`): layers that share one (and
+  reduce alike) are stacked into one table and reduced together, each with
+  its own mark (``compiled.reduction_groups``); layers of different groups
+  are reduced apart and overlaid (``reduce.compose``);
 * whether a layer is an **axis line** (:func:`is_axis_line`): a scalar drawn as
   lines across another layer's panel. It is never a level of the ``Layer``
   factor, never a panel of its own and never a colour key.
@@ -37,11 +38,10 @@ X_SLOT = "x"
 Y_SLOT = "y"
 XY_SLOTS: tuple[str, ...] = (X_SLOT, Y_SLOT)
 
-#: Stack groups (user, 2026-12-09): layers can share a figure when they stack
-#: into ONE table — the same data shape, reduced the same way — and each layer
-#: then picks its own mark within the group. A layer of another group is
-#: refused with a reason (mixing across groups would need composite figures,
-#: a later plan).
+#: Stack groups (user, 2026-12-09): layers that stack into ONE table — the
+#: same data shape, reduced the same way — and each pick their own mark within
+#: it. Since 2026-12-10 a layer of another group is no longer refused: it is
+#: reduced on its own and overlaid (``reduce.compose``).
 XY = "x–y"
 SERIES = "1-D over time"
 CATEGORICAL_RAW = "categorical, every record"
@@ -104,10 +104,11 @@ def drawn_layers(layers: Sequence["Layer"]) -> list["Layer"]:
 
 
 def group_problem(layers: Sequence["Layer"]) -> dict[str, str]:
-    """``{layer name: reason}`` for every layer that cannot share the figure:
-    a drawn layer of another stack group than the FIRST drawn layer's, or an
-    axis line with no numeric axis to cross. The first layer sets the group,
-    so adding a layer never invalidates the ones before it."""
+    """``{layer name: reason}`` for every layer that cannot be drawn in the
+    figure: an axis line with no numeric axis to cross (the first drawn
+    layer's). A drawn layer of another stack group is no problem since
+    2026-12-10: it is reduced on its own and overlaid
+    (``compiled.reduction_groups``, ``reduce.compose``)."""
     drawn = drawn_layers(layers)
     if not drawn:
         return {
@@ -125,11 +126,4 @@ def group_problem(layers: Sequence["Layer"]) -> dict[str, str]:
                     f"({anchor.kind}) has none."
                 )
             continue
-        own = stack_group(layer.kind)
-        if own != group:
-            problems[layer.name] = (
-                f"{layer.name!r} ({layer.kind}) and {anchor.name!r} ({anchor.kind}) "
-                f"are reduced differently ({own} vs {group}), so one figure cannot "
-                f"hold both yet."
-            )
     return problems

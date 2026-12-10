@@ -166,11 +166,27 @@ def test_kinds_that_stack_into_one_table_share_a_group() -> None:
     assert slots.stack_group(PlotKind.BOX) != slots.stack_group(PlotKind.VIOLIN)
 
 
-def test_the_first_drawn_layer_sets_the_group() -> None:
+def test_layers_of_other_stack_groups_are_reduced_apart_not_refused() -> None:
+    """2026-12-10 (plan-plot-per-layer-reduction): a layer of another stack
+    group, or one that reduces differently, starts its own reduction group;
+    nothing is refused for it any more."""
+    from scistackplot.model.compiled import reduction_groups
+
     point = Layer(name="Pts", kind=PlotKind.POINT, slots={"value": Slot("X")})
     connected = replace(_scatter(), name="Joined", kind=PlotKind.CONNECTED)
     assert slots.group_problem([_scatter(), connected, _axis_line()]) == {}
-    assert list(slots.group_problem([_line(), point])) == ["Pts"]
+    assert slots.group_problem([_line(), point]) == {}
+
+    def names(*layers):
+        return [[layer.name for layer in group] for group in reduction_groups(PlotSpec(layers=list(layers)))]
+
+    assert names(_scatter(), connected, _axis_line()) == [[_scatter().name, "Joined"]]
+    assert names(_line(), point) == [[_line().name], ["Pts"]]
+    # Same stack group, different Summary: reduced apart too.
+    band = replace(_line(), name="Band", kind=PlotKind.BAND, summary=True)
+    assert names(_line(), band) == [[_line().name], ["Band"]]
+    # A later layer joins the FIRST group it fits, not only the last.
+    assert names(_line(), point, replace(_line(), name="Again")) == [[_line().name, "Again"], ["Pts"]]
     # An axis line never sets the group, and needs a numeric axis to cross.
     assert list(slots.group_problem([point, _axis_line()])) == ["Peak"]
     assert list(slots.group_problem([_axis_line()])) == ["Peak"]

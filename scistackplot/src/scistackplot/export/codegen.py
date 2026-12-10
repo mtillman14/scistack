@@ -238,7 +238,7 @@ def _generate_plot_function(
 ) -> str:
     name = function_name or default_function_name(spec)
     base = table
-    table = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
+    table = apply_level_groups(spec, with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table))
     # A text measure: the rewrite into numbers is EMITTED (printed from the
     # step `categorical.apply_categorical` applies, `reduction.CategoricalRewrite`),
     # and everything below reads

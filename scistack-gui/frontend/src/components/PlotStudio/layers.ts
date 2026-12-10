@@ -166,8 +166,9 @@ export function addLayer<S extends PlotSpec>(spec: S, layer: Layer, label = ''):
   return { ...spec, layers: [...layersOf(spec), named] }
 }
 
-/** Remove a layer. Another layer sharing its panel gets its own again; the
- *  last layer removed leaves an empty plot, which is valid. */
+/** Remove a layer. Another layer sharing its panel goes back on top of the
+ *  first layer (no anchor); the last layer removed leaves an empty plot,
+ *  which is valid. */
 export function removeLayer<S extends PlotSpec>(spec: S, name: string): S {
   const layers = layersOf(spec)
     .filter(l => l.name !== name)
@@ -282,7 +283,9 @@ export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'
   return { ...spec, layers }
 }
 
-/** Layer `name` shares `anchor`'s panel (null: its own). */
+/** Layer `name` shares `anchor`'s panel: null is the default, on top of the
+ *  first drawn layer; `name` itself is a panel of its own
+ *  (`panel_assignment.anchor_of`, decision D1 2026-12-10). */
 export function setLayerPanel<S extends PlotSpec>(spec: S, name: string, anchor: string | null): S {
   return setLayerSetting(spec, name, 'panel', anchor === null ? undefined : anchor)
 }

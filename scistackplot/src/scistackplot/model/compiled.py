@@ -19,9 +19,15 @@ field names the pipeline has always read (``kind``, ``aggregate``,
 outside tests, and it is never stored or sent: the stored and wire form is
 always the layered ``PlotSpec``.
 
-Reduction settings follow the lead layer: one table is reduced one way. A
-layer whose own settings differ is reported (:func:`lead_notes`), never
-silently overridden.
+One table is reduced one way, so a plot's drawn layers fall into
+**reduction groups** (:func:`reduction_groups`, 2026-12-10,
+``.claude/plan-plot-per-layer-reduction.md``): the layers that stack and
+reduce alike share one table. A plot of one group compiles exactly as it always
+did. With two or more, :func:`compile_spec` compiles the LEAD group (the first
+drawn layer's) as the spec every consumer reads, and carries one compiled spec
+per other group in :attr:`CompiledSpec.overlays`; ``reduce.compose``
+overlays their figures. A consumer not yet taught about overlays sees the lead
+group only: never wrong-merged, just partial.
 """
 
 from __future__ import annotations
@@ -181,6 +187,20 @@ class CompiledSpec:
     layer_styles: dict[str, LayerStyle] = field(default_factory=dict)
     #: The original public spec (for codegen, saving and the GUI echo).
     source: PlotSpec | None = None
+    # ---- a plot of several reduction groups (reduce.compose) ---------------
+    #: The other reduction groups, compiled, in order (the lead group is this
+    #: spec). Empty for a plot of one group, which is every plot that could
+    #: be drawn before 2026-12-10.
+    overlays: list["CompiledSpec"] = field(default_factory=list)
+    #: Whether this group is one of several: then its ``Layer`` factor
+    #: colours its marks even with one level (so every layer of the figure is
+    #: told apart, ``roles.complete_assignment``) and its panels are named
+    #: over :attr:`all_layers`.
+    composed: bool = False
+    #: Every layer of the whole plot when :attr:`composed`, else empty: what
+    #: panel assignment reads, so a layer of one group can share the panel of
+    #: a layer of another (``reduce.panel_assignment.with_panels``).
+    all_layers: list[Layer] = field(default_factory=list)
 
     # ---- the accessors the pipeline has always used ------------------------
 
@@ -354,8 +374,8 @@ def slot_for(spec: "PlotSpec | CompiledSpec", variable: str) -> Slot:
     return Slot(variable)
 
 
-#: Layer fields that decide how the ONE stacked table is reduced: taken from
-#: the lead layer (:func:`lead_notes` reports a layer that differs).
+#: Layer fields that decide how one stacked table is reduced: layers that
+#: differ in any of them are reduced apart (:func:`reduction_groups`).
 REDUCTION_FIELDS: tuple[str, ...] = (
     "cell_statistic",
     "index_column",
@@ -378,24 +398,41 @@ REDUCTION_FIELDS: tuple[str, ...] = (
 )
 
 
-def lead_notes(spec: PlotSpec) -> dict[str, str]:
-    """``{layer name: note}`` for each drawn layer whose reduction settings
-    differ from the lead layer's: one table is reduced one way, so the lead's
-    apply, and the layer says so instead of being silently overridden."""
-    lead = lead_layer(spec)
-    if lead is None:
-        return {}
-    notes: dict[str, str] = {}
-    for layer in slot_rules.drawn_layers(spec.layers)[1:]:
-        differing = [
-            name for name in REDUCTION_FIELDS if getattr(layer, name) != getattr(lead, name)
-        ]
-        if differing:
-            notes[layer.name] = (
-                f"Stacked with {lead.name!r}, so {', '.join(differing)} follow "
-                f"{lead.name!r}'s settings."
-            )
-    return notes
+def reduction_groups(spec: PlotSpec) -> list[list[Layer]]:
+    """The drawn layers, partitioned into the groups that are reduced
+    together: the ONE rule (module docstring). A layer joins the first group
+    whose first layer it stacks with (same stack group, ``slots.stack_group``)
+    AND reduces alike (equal :data:`REDUCTION_FIELDS`); otherwise it starts a
+    group of its own. Groups keep layer order, and so do the layers in each.
+
+    Stacking is kept wherever it can be, because it is a feature as well as a
+    limit: two box layers on one categorical axis dodge side by side, and a
+    comparison can be "Filtered relative to Raw", only in one table."""
+    groups: list[list[Layer]] = []
+    for layer in slot_rules.drawn_layers(spec.layers):
+        for group in groups:
+            first = group[0]
+            if slot_rules.stack_group(layer.kind) == slot_rules.stack_group(first.kind) and all(
+                getattr(layer, name) == getattr(first, name) for name in REDUCTION_FIELDS
+            ):
+                group.append(layer)
+                break
+        else:
+            groups.append([layer])
+    return groups
+
+
+def group_spec(spec: PlotSpec, groups: list[list[Layer]], index: int) -> PlotSpec:
+    """``spec`` narrowed to reduction group ``index``'s layers: the
+    figure-wide settings unchanged. The axis lines go with the lead group
+    (index 0), whose table they are joined onto, as they always were."""
+    names = {layer.name for layer in groups[index]}
+    layers = [
+        layer
+        for layer in spec.layers
+        if layer.name in names or (index == 0 and slot_rules.is_axis_line(layer))
+    ]
+    return replace(spec, layers=layers)
 
 
 def _stacked_filters(spec: PlotSpec, plotted) -> list[Filter]:
@@ -439,6 +476,26 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
     without caring which it got."""
     if isinstance(spec, CompiledSpec):
         return spec
+    groups = reduction_groups(spec)
+    if len(groups) > 1:
+        parts = [
+            _compile_one(group_spec(spec, groups, index), whole=spec)
+            for index in range(len(groups))
+        ]
+        Log.debug(
+            "[compose] %d reduction group(s): %s",
+            len(groups),
+            [[layer.name for layer in group] for group in groups],
+            layer=LAYER,
+        )
+        return replace(parts[0], overlays=parts[1:])
+    return _compile_one(spec)
+
+
+def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
+    """:func:`compile_spec` for ONE reduction group. ``whole`` is the plot
+    the group belongs to when there are several (it becomes the ``source``,
+    so saving, codegen and the GUI echo always see the whole plot)."""
     lead = lead_layer(spec)
     drawn = slot_rules.drawn_layers(spec.layers)
     from ..reduce.layers import plotted_variables
@@ -456,7 +513,7 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
     ]
     colors = {thing: dict(levels) for thing, levels in spec.colors.items()}
     layer_colours = {layer.name: layer.colour for layer in drawn if layer.colour is not None}
-    if len(drawn) > 1 and layer_colours:
+    if (len(drawn) > 1 or whole is not None) and layer_colours:
         # A layer's own colour is its level's colour in the Layer factor: the
         # same lookup every factor's colours go through (colors.mark_colors).
         colors[LAYER_FACTOR] = {**colors.get(LAYER_FACTOR, {}), **layer_colours}
@@ -516,7 +573,9 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
             )
             for layer in drawn
         },
-        source=spec,
+        source=whole if whole is not None else spec,
+        composed=whole is not None,
+        all_layers=list(whole.layers) if whole is not None else [],
         **lead_values,
     )
     Log.debug(
@@ -594,7 +653,7 @@ __all__ = [
     "Y_MEASURE",
     "compile_spec",
     "lead_layer",
-    "lead_notes",
+    "reduction_groups",
     "slot_of",
     "variable_text",
 ]

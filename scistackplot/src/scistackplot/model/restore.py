@@ -227,9 +227,13 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
 
     table = ensure_layer_table(compile_spec(spec), table)
 
-    drawn_names = (
-        set(table.frame[LAYER_FACTOR].astype(str)) if LAYER_FACTOR in table.frame.columns else set()
-    )
+    # Every reduction group's table (``LongTable.overlays``, reduce.compose).
+    drawn_names = {
+        str(name)
+        for part in (table, *table.overlays)
+        if LAYER_FACTOR in part.frame.columns
+        for name in part.frame[LAYER_FACTOR].unique()
+    }
     for layer in drawn_layers(spec.layers):
         if layer.name not in drawn_names:
             why = " ".join(table.layer_notes.get(layer.name, [])) or "it has no rows"

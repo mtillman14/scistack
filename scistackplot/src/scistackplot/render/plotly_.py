@@ -55,6 +55,7 @@ from ..reduce.weights import SAMPLE_EDGE_WIDTH, line_weight, mark_weights_meta, 
 from ..text.xaxis import LEAF_SEPARATOR
 from .base import (
     layer_subsets,
+    panel_parts,
     LONE_POINT_MARKER_PT,
     is_lone_point,
     MARK_OFFSET_GROUP,
@@ -318,17 +319,22 @@ def render(
             x_axis = "x" if slot == 1 else f"x{slot}"
             y_axis = "y" if slot == 1 else f"y{slot}"
 
-            traces.extend(
-                _panel_traces(
-                    panel.frame, resolved, x_axis, y_axis, seen_legend, legend_on,
-                    legend_ranks,
+            # One part per reduction group (reduce.compose), or the panel
+            # itself: each drawn by its own figure, lead group first (lowest).
+            for part_panel, part in panel_parts(panel, resolved):
+                traces.extend(
+                    _panel_traces(
+                        part_panel.frame, part, x_axis, y_axis, seen_legend, legend_on,
+                        legend_ranks,
+                    )
                 )
-            )
-            traces.extend(_sample_traces(panel, resolved, x_axis, y_axis, seen_legend, legend_on))
-            traces.extend(_rug_traces(panel, resolved, x_axis, y_axis))
-            traces.extend(_fit_traces(panel, resolved, x_axis, y_axis))
-            _add_fit_annotations(layout, panel, resolved, x_axis, y_axis)
-            _add_reference_shapes(layout, panel, resolved, x_axis, y_axis)
+                traces.extend(
+                    _sample_traces(part_panel, part, x_axis, y_axis, seen_legend, legend_on)
+                )
+                traces.extend(_rug_traces(part_panel, part, x_axis, y_axis))
+                traces.extend(_fit_traces(part_panel, part, x_axis, y_axis))
+                _add_fit_annotations(layout, part_panel, part, x_axis, y_axis)
+                _add_reference_shapes(layout, part_panel, part, x_axis, y_axis)
             if is_horizontal(resolved.kind):
                 # Difference bars are never drawn on a horizontal kind
                 # (diffbars.HORIZONTAL_REASON), so the panel's own limits.

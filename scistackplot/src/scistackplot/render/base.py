@@ -1375,3 +1375,21 @@ def layer_subsets(frame, resolved) -> list:
             layer_spec = spec.for_layer(name)
             out.append((layer_spec.kind, rows, replace(resolved, spec=layer_spec, kind=layer_spec.kind)))
     return out
+
+
+def panel_parts(panel, resolved) -> list:
+    """``[(panel, figure)]`` a panel is drawn as: its reduction groups' own
+    panels, each with its own figure, in group order (``reduce.compose``;
+    ``Panel.parts``), or itself alone for a figure of one group. The ONE
+    split both renderers draw a panel's marks from, so they cannot disagree
+    about which group draws what. Each part takes the composed figure's text
+    decision (``auto_text``), so a part's annotations are sized like the
+    figure's."""
+    if not getattr(panel, "parts", None):
+        return [(panel, resolved)]
+    from dataclasses import replace
+
+    return [
+        (part.panel, replace(part.figure, auto_text=resolved.auto_text))
+        for part in panel.parts
+    ]

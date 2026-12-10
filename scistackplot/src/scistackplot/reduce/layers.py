@@ -15,11 +15,17 @@ rest, the same way for all of them:
    ``compiled.Y_MEASURE``, its ``x`` values in ``compiled.X_MEASURE``, and a
    ``Layer`` factor (``compiled.LAYER_FACTOR``) naming the layer of each row.
 
-Stacking needs every layer to be the same kind of observation: the same
-stack group (``slots.group_problem``), the same value shape and the same
-schema keys. A layer that differs is LEFT OUT with its reason in
-``LongTable.layer_notes`` rather than failing the whole figure, so adding a
-layer can never break the layers already drawn.
+Only the layers of one **reduction group** stack (``compiled.reduction_groups``:
+same stack group, same reduction settings). A plot of several groups gets one
+stacked table per group: the lead group's is the table returned, the others
+ride on it as ``LongTable.overlays`` and ``reduce.compose`` overlays their
+figures (2026-12-10, ``.claude/plan-plot-per-layer-reduction.md``).
+
+Inside a group, stacking needs every layer to be the same kind of
+observation: the same value shape and the same schema keys. A layer that
+differs is LEFT OUT with its reason in ``LongTable.layer_notes`` rather than
+failing the whole figure, so adding a layer can never break the layers already
+drawn.
 
 Axis-line layers are not rows: each axis line's variable is narrowed to its
 slot's variant like any slot and joined onto the stacked rows on the schema
@@ -79,7 +85,49 @@ TableFor = Callable[[str, list[FactorVariable]], LongTable]
 
 
 def build_layer_table(spec: PlotSpec, table_for: TableFor) -> LongTable:
-    """The stacked table of ``spec``'s drawn layers (module docstring).
+    """The lead reduction group's stacked table, with every other group's on
+    it as ``overlays`` (module docstring). A plot of one group: that
+    group's table, exactly as before groups existed.
+
+    An overlay group that cannot be loaded at all is ``None`` in
+    ``overlays`` (the positions match ``CompiledSpec.overlays``), its
+    layers' reasons in ``layer_notes``. The lead group failing raises, as a
+    plot whose every layer fails always did."""
+    from ..model.compiled import group_spec, reduction_groups
+
+    groups = reduction_groups(spec)
+    if len(groups) <= 1:
+        return _build_group_table(spec, table_for)
+    lead = _build_group_table(group_spec(spec, groups, 0), table_for, composed=True)
+    overlays: list[LongTable | None] = []
+    notes = {name: list(why) for name, why in lead.layer_notes.items()}
+    selections = dict(lead.layer_selections)
+    for index in range(1, len(groups)):
+        names = [layer.name for layer in groups[index]]
+        try:
+            table = _build_group_table(group_spec(spec, groups, index), table_for, composed=True)
+        except ValueError as exc:
+            Log.warn("[layers] reduction group %s not loaded: %s", names, exc, layer=LAYER)
+            for name in names:
+                notes.setdefault(name, []).append(str(exc))
+            overlays.append(None)
+            continue
+        for name, why in table.layer_notes.items():
+            notes.setdefault(name, []).extend(why)
+        selections.update(table.layer_selections)
+        overlays.append(table)
+    Log.info(
+        "[layers] %d reduction group(s): %s",
+        len(groups),
+        [[layer.name for layer in group] for group in groups],
+        layer=LAYER,
+    )
+    return replace(lead, layer_notes=notes, layer_selections=selections, overlays=overlays)
+
+
+def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = False) -> LongTable:
+    """The stacked table of ``spec``'s drawn layers, ONE reduction group
+    (module docstring).
 
     ``spec.factor_variables`` (groupings) are joined onto every ``value`` /
     ``y`` slot's table by the source; an ``x`` slot carries only its value.
@@ -119,7 +167,7 @@ def build_layer_table(spec: PlotSpec, table_for: TableFor) -> LongTable:
             "No layer could be loaded: "
             + "; ".join(f"{name}: {' '.join(why)}" for name, why in notes.items())
         )
-    table = _stack(spec, built)
+    table = _stack(spec, built, composed=composed)
     table = _attach_axis_lines(spec, table, table_for, notes)
     table.layer_notes = notes
     table.layer_selections = {one.layer.name: one.selections for one in built}
@@ -417,7 +465,7 @@ def _stack_problem(lead: _BuiltLayer, other: _BuiltLayer) -> str | None:
     return None
 
 
-def _stack(spec: PlotSpec, built: list[_BuiltLayer]) -> LongTable:
+def _stack(spec: PlotSpec, built: list[_BuiltLayer], *, composed: bool = False) -> LongTable:
     lead = built[0]
     frame = pd.concat([one.frame for one in built], ignore_index=True, sort=False)
 
@@ -437,7 +485,10 @@ def _stack(spec: PlotSpec, built: list[_BuiltLayer]) -> LongTable:
                 else:
                     infos[info.name] = info
     names = [one.layer.name for one in built]
-    if len(names) > 1:
+    # One group of several (reduce.compose): its Layer factor is declared
+    # even with one level, so the layer is coloured and panelled like every
+    # other layer of the figure.
+    if len(names) > 1 or composed:
         # A variant factor: never averaged (`roles.validate`), coloured by
         # default (`roles.complete_assignment`). Declared only for two or more
         # layers: one layer's table looks exactly like its variable's, so no

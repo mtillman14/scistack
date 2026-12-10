@@ -20,11 +20,15 @@ parameters for a plot type. Each slot (`Slot`) names one variable and
 narrows it to exactly **one variant** (`Slot.variant`; unset = the default,
 where a code axis means the ONE newest version project-wide,
 `reduce/variants.slot_selection`). The first drawn layer is the **lead**
-(`compiled.lead_layer`): the table's reduction settings follow it, and every
-other layer must stack with it (same stack group, `slots.group_problem`). A
+(`compiled.lead_layer`): its reduction group's fan-out is the plot's. Layers
+that stack and reduce alike share one table (a **reduction group**,
+`compiled.reduction_groups`); other groups are reduced apart and overlaid
+(`reduce.compose`, 2026-12-10; see plot-layers-and-slots.md). A
 plot level (`PlotSpec.figure_level`) answers "one figure per what?". From that
 one answer, scistackplot derives every key's role. Each layer is drawn in the
-same figure, in its own panel unless it is told to share one (`Layer.panel`).
+same figure, ON TOP of the first layer unless it is given its own panel or
+another layer's (`Layer.panel`; decision D1, 2026-12-10 — before, the default
+was its own panel).
 An **axis line** is a layer of kind `axis_line`: a scalar variable drawn
 across a panel's axis (`Layer.axis`), never as marks. Everything
 the user sees about these choices is reported by the backend (`mark_plan`, the
@@ -59,11 +63,14 @@ read them from there.
    narrowed to its variant (`variants.narrow_slot`); an x–y layer pairs `x`
    and `y` on the schema keys (`join_kind`, broadcast either way); the layers
    stack into the columns `y` / `x` plus the **`Layer`** factor
-   (`compiled.LAYER_FACTOR`). A layer that cannot stack with the lead is left
-   out, with its reason in `LongTable.layer_notes` (shown on its row). With a
-   level set and 2+ layers, the derived **`Panel`** factor (`PANEL_FACTOR`)
-   is added; its labels come from `panel_labels`, which follows `panel`
-   chains (C → B → A all land in A's panel). The spec the pipeline reads is
+   (`compiled.LAYER_FACTOR`), ONE table per reduction group (the others in
+   `LongTable.overlays`). A layer that cannot stack with its group (another
+   shape or schema level) is left out, with its reason in
+   `LongTable.layer_notes` (shown on its row). With a level set and the layers
+   in 2+ panels, the derived **`Panel`** factor (`PANEL_FACTOR`) is added,
+   named over the WHOLE plot (`CompiledSpec.all_layers`) so groups' panels
+   match; its labels come from `panel_labels`, which follows `panel`
+   chains (C → B → A all land in A's panel; no `panel` = the first layer's). The spec the pipeline reads is
    the compiled one (`compile_spec`, applied by `@takes_compiled`).
 2. **Sharing is checked** (`panel_conflicts`). A layer may not share a panel
    when:

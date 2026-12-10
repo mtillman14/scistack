@@ -340,6 +340,11 @@ class LongTable:
     #: slot RESOLVED to when loaded (``variants.slot_selection``: "latest" as
     #: the ordinal it was). Empty for one variable's table.
     layer_selections: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
+    #: The OTHER reduction groups' stacked tables, in group order
+    #: (``compiled.reduction_groups``; ``reduce.compose`` overlays them).
+    #: This table is the lead group's. Empty for a plot of one group. Its
+    #: ``layer_notes`` / ``layer_selections`` already cover every group.
+    overlays: list["LongTable"] = field(default_factory=list)
 
     def project_colors(self) -> tuple[str | None, dict[str, dict[str, str]]]:
         """The project layer of mark colours, read now: ``(default, {thing:

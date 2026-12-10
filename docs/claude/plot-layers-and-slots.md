@@ -18,10 +18,13 @@ There is no "main variable". A layer's plot type (`kind`) fixes its **slots**:
 `value` for a one-variable type, `x` and `y` for an x–y type, and one slot per
 data parameter for a user's `plot_` function. Each slot (`Slot`) names **one
 variable** and draws **exactly one variant** of it. To compare two filter
-settings or two code versions, you add two layers. The first drawn layer is the
-**lead**: the shared table is reduced with its settings, and every other layer
-must stack with it. Axis lines are layers too (`kind = axis_line`), drawn across
-another layer's axis and never as marks.
+settings or two code versions, you add two layers. Layers that stack (same
+stack group) and reduce alike (same Summary, statistics, options) form a
+**reduction group** and share one stacked table; layers in different groups
+are reduced apart and **overlaid** (`reduce.compose`, 2026-12-10). The first
+drawn layer is the **lead**: its group's fan-out is the plot's. Axis lines are
+layers too (`kind = axis_line`), drawn across another layer's axis and never as
+marks.
 
 ```
 PlotSpec(name="Gait", layers=[
@@ -39,10 +42,12 @@ PlotSpec(name="Gait", layers=[
 | A kind's slots, its stack group, "is this an axis line" | `scistackplot/model/slots.py` (`slots_of`, `STACK_GROUPS`, `group_problem`, `drawn_layers`) | loading, capabilities, codegen, GUI (via `capabilities.layers[].kinds[].slots`) |
 | Which ONE variant a slot draws | `scistackplot/reduce/variants.py` `slot_selection` (frozen > slot > default) | `narrow_slot`, the canvas popup's default (`plot_service.default_variant`), the location picker |
 | Rows of a slot, and what was not run at it | `variants.narrow_slot` / `narrowed_table` | `reduce/layers.py`, scistackstats `tables.dv_table` |
-| One table from all layers (x join, stacking, `Layer` factor, axis-line values) | `scistackplot/reduce/layers.py` `build_layer_table` (memoised by `BaseSource.layer_table`) | resolve, capabilities, Save data, export |
-| What the pipeline reads (lead settings, layer colours, filters on plotted variables) | `scistackplot/model/compiled.py` `compile_spec` → `CompiledSpec`; `@takes_compiled` at every public spec-first function | reduce, render, codegen, stats |
+| One table per reduction group (x join, stacking, `Layer` factor, axis-line values); the lead group's returned, the others in `LongTable.overlays` | `scistackplot/reduce/layers.py` `build_layer_table` (memoised by `BaseSource.layer_table`, keyed by each layer's group) | resolve, capabilities, Save data, export |
+| What the pipeline reads (the lead group's settings, layer colours, filters on plotted variables) | `scistackplot/model/compiled.py` `compile_spec` → `CompiledSpec` (the lead group's; the others in `CompiledSpec.overlays`); `@takes_compiled` at every public spec-first function | reduce, render, codegen, stats |
+| Which layers are reduced together | `compiled.reduction_groups` (same stack group AND equal `REDUCTION_FIELDS`; a layer joins the first group it fits) | compile, `build_layer_table`, the source's table cache key, `layer_summary` (`group`) |
+| Overlaying the groups' figures (figures by key, panels by facet values; shared grid, y range, x order, colour order, axis titles) | `scistackplot/reduce/compose.py` | `resolve` / `resolve_one` (only when `overlays` is non-empty); renderers via `render.base.panel_parts` |
 | The lead layer and its variable | `compiled.lead_layer` / `lead_variable` (TS mirror for display: `layers.ts leadLayer`) | stats seed, saved-plot fallback, the rail |
-| A layer's notes ("stacked with Raw, so aggregate follows Raw's") | `compiled.lead_notes` + `LongTable.layer_notes` | `capability.layer_summary` → the Layers rows |
+| A layer's notes (left out, locations not run at its variant) | `LongTable.layer_notes` (every group's, merged onto the lead table) | `capability.layer_summary` → the Layers rows |
 | The per-layer capability report | `scistackplot/model/capability.py` `layer_summary` (`capabilities.layers`) | `useCombines.layerRows` |
 | What a slot may be filled with | `scistack_gui/services/plot_service.py` `slot_candidates` (`/plot/slot-candidates`) | the Layers row's variable and x selects |
 | Editing layers (add, remove, rename, kind, slot, setting) | `frontend/.../PlotStudio/layers.ts` (pure), dispatched through `plotSpecReducer` | the rail, `kindTiles.applyTile`, `plotTypes.withSlot` |
@@ -63,11 +68,60 @@ PlotSpec(name="Gait", layers=[
 | axis_line | `value` | drawn across the 1-D or x–y groups only |
 
 Within a stack group each layer picks its own mark: a scatter beside a
-regression, or a line beside a band. A layer of another group is left out of the
-table, and its row says why (`group_problem`). The first drawn layer sets the
-group, so adding a layer never invalidates the ones before it. Changing a kind
+regression, or a line beside a band. A layer of another stack group, or one
+that reduces differently (another Summary, statistic or option), starts its own
+**reduction group** and is overlaid (next section). Only an axis line with no
+numeric axis to cross is still refused (`group_problem`). Changing a kind
 re-keys the slots: the value/y variable moves onto the new type's value/y slot
 (`layers.setLayerKind`).
+
+## Reduction groups and compose (2026-12-10)
+
+Plan: `.claude/plan-plot-per-layer-reduction.md`. Stacking is kept wherever it
+can be, because it is a feature: two box layers dodge on one categorical axis,
+and "Filtered relative to Raw" is a comparison, only in one table. So the unit
+of reduction is the group, not the layer:
+
+1. `reduction_groups(spec)` partitions the drawn layers. One group: everything
+   below is skipped and the plot is exactly what it was before
+   (`scistackplotdb/tests/test_one_layer_golden.py` pins one-layer plots).
+2. `compile_spec` compiles group 0 as THE spec (every `@takes_compiled`
+   consumer keeps one consistent spec + table) and the others into
+   `overlays`. Each group's `source` is the whole plot; `composed=True` makes
+   its one-level `Layer` factor colour its marks; `all_layers` lets panel
+   assignment name panels over the whole plot.
+3. `build_layer_table` builds one stacked table per group
+   (`LongTable.overlays`; an overlay group that cannot load is `None`, its
+   reasons in `layer_notes`). Axis lines ride on group 0's table.
+4. `resolve` resolves each group on its own and `compose` overlays them:
+   - **figures** follow the lead group's fan-out; another group's figure joins
+     every lead figure whose key agrees on the keys both carry (a coarser group
+     is drawn in every figure it covers);
+   - **panels** match on facet values (including `Panel`); a panel matching
+     none is added and the grid re-laid (`_assign_grid`);
+   - each composed `Panel.parts` holds the groups' own `(Panel, figure)`, lead
+     first (drawn lowest); `Panel.layers` reads them per layer;
+   - shared: each panel's y range (the union), the categorical x order, the
+     colour order (copied onto every part, so a level's palette colour is its
+     position in the WHOLE figure), the axis titles (joined).
+5. `resolve_one` builds the lead figure, then only the agreeing figures of
+   each other group (`_figures_agreeing`).
+6. The renderers draw each part with their ordinary per-panel code
+   (`render.base.panel_parts`).
+
+**Panels (decision D1, 2026-12-10):** a layer with no `panel` is drawn ON TOP
+of the first drawn layer; its own name is a panel of its own; another name
+shares that layer's (`panel_assignment.anchor_of`). With every layer in one
+panel there is no `Panel` factor at all. Before 2026-12-10 no `panel` meant a
+panel of its own.
+
+**Not yet per group** (later stages of the plan): Export code and Save data
+read the lead group only; event lines (a 1-D vector of times) are refused.
+
+Log lines: `[compose] group <i> [...]: N figure(s), M panel(s), R row(s)`,
+`[compose] figure <label>: P panel(s) (A added), layers [...]`,
+`[compose] group <i> has no figure at <label>` (WARN), `[layers] N reduction
+group(s): [...]`.
 
 ## Variants: one per slot
 
@@ -216,8 +270,9 @@ in the picker is kept as typed. Log: `[layers] label for another <var> at
   to choose a variant. Only in one-choice mode (a slot); unknown combinations
   (CSV) grey nothing.
 - Settings with no layer selector (Chart, Statistics, Appearance) read and
-  write the **lead** layer (`leadLayer(spec)?.…`, `setLeadSetting`). Since the
-  table follows the lead, that is what the figure uses.
+  write the **lead** layer (`leadLayer(spec)?.…`, `setLeadSetting`). A layer
+  whose settings then differ from the lead's is reduced in its own group, so
+  nothing is silently overridden (the old "follows the lead" note is gone).
 - An empty figure lists each layer with no records, with its notes
   (`usePinReport.emptyLayers`).
 
@@ -263,9 +318,10 @@ in the picker is kept as typed. Log: `[layers] label for another <var> at
 |---|---|
 | A level is greyed in ⋔ though you ran it | `[plot] variant_graph(…): … N recorded combination(s)`; greyed means "not with your OTHER choices", so change those first |
 | A layer draws nothing | its row's notes; `grep "\[layers\]" scistack.log` (`latest … not run at it`, `load …`); the variant chosen on ⋔ |
-| A layer was left out | `group_problem` / `layer_notes` text on the row: another stack group, shape or schema level than the lead |
+| A layer was left out | `layer_notes` text on the row: another shape or schema level than its group's first layer (an axis line: `group_problem`) |
 | A variable is missing from a row's select | `[layers] slot candidates …` line: which rule ran, and how many were rejected |
-| A setting on layer 2 is ignored | `lead_notes`: the table follows the lead's reduction settings |
+| Two layers are not dodged / not compared | they are in different reduction groups (`capabilities.layers[].group`); a differing setting (Summary, statistic, option) splits them |
+| A group draws nothing in a figure | `[compose] group <i> has no figure at …`: its fan-out keys disagree with the lead's |
 | A fresh plot opens on the wrong number of figures | `[layers] default plot for <var>: … figure level=…`; `default_figure_level` |
 | Clicking Violin did not move the level | `[figure_level] … untouched default level … moves to …` (debug). A role set by hand or a chosen level blocks it, by design |
 | A saved plot will not open | "before plots were made of layers" = a pre-layers row (refused, re-create it) |

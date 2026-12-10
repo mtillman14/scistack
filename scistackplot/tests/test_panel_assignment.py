@@ -1,7 +1,9 @@
 """Which panel each layer draws in (layers plan, Stage 5; decision 9).
 
-Under a plot level every layer has its own panel unless ``Layer.panel`` names
-another layer, whose panel it then shares. A layer that cannot share (declared
+Under a plot level a layer is drawn on top of the FIRST layer unless
+``Layer.panel`` names another layer (whose panel it then shares) or itself (a
+panel of its own): user decision D1, 2026-12-10. Before, the default was a
+panel of its own. A layer that cannot share (declared
 units differ) is refused there, kept in its own panel, and the reason rides in
 ``capabilities()["panels"]["conflicts"]``. An undeclared unit is "unknown" and
 allowed. Without a plot level nothing changes. ``reduce.panel_assignment`` is
@@ -62,8 +64,21 @@ def _panels(spec, table):
     return dict(zip(frame[LAYER_FACTOR], frame[PANEL_FACTOR]))
 
 
-def test_every_layer_has_its_own_panel_by_default(table):
+def test_a_layer_is_on_top_of_the_first_by_default(table):
     spec = _spec(KNEE, HIP)
+    stacked = with_panels(spec.layers, spec.figure_level, layer_table(table, spec))
+    assert not stacked.has_factor(PANEL_FACTOR), "one panel for all: no panel factor needed"
+    (figure, *_) = resolve(spec, table)
+    # Panels by condition (the key between the level and the deepest), never by layer.
+    assert all(PANEL_FACTOR not in p.key for p in figure.panels)
+    for panel in figure.panels:
+        assert set(panel.frame["__color"]) == {"Knee", "Hip"}, (
+            "both layers in each panel, told apart by colour (Layer by default)"
+        )
+
+
+def test_a_layer_naming_itself_has_its_own_panel(table):
+    spec = _spec(KNEE, replace(HIP, panel="Hip"))
     assert _panels(spec, table) == {"Knee": "Knee", "Hip": "Hip"}
     stacked = with_panels(spec.layers, spec.figure_level, layer_table(table, spec))
     roles = complete_assignment(spec, stacked).roles
@@ -72,18 +87,20 @@ def test_every_layer_has_its_own_panel_by_default(table):
 
 
 def test_a_layer_shares_the_panel_it_names(table):
-    spec = _spec(KNEE, replace(HIP, panel="Knee"))
-    assert _panels(spec, table) == {"Knee": "Knee", "Hip": "Knee"}
+    spec = _spec(KNEE, replace(HIP, panel="Hip"), replace(FORCE, panel="Hip"))
+    assert _panels(spec, table) == {"Knee": "Knee", "Hip": "Hip", "Force": "Hip"}
     (figure, *_) = resolve(spec, table)
-    assert {p.key[PANEL_FACTOR] for p in figure.panels} == {"Knee"}
-    assert set(figure.panels[0].frame["__color"]) == {"Knee", "Hip"}, (
-        "both layers in one panel, told apart by colour (Layer by default)"
-    )
+    assert {p.key[PANEL_FACTOR] for p in figure.panels} == {"Knee", "Hip"}
+    hip = next(p for p in figure.panels if p.key[PANEL_FACTOR] == "Hip")
+    assert set(hip.frame["__color"]) == {"Hip", "Force"}
 
 
 def test_sharing_follows_a_chain_to_its_final_panel(table):
-    spec = _spec(KNEE, replace(HIP, panel="Knee"), replace(FORCE, panel="Hip"))
-    assert set(_panels(spec, table).values()) == {"Knee"}
+    from scistackplot.reduce.panel_assignment import panel_labels
+
+    # Force -> Hip -> (no anchor: the first layer) Knee.
+    spec = _spec(KNEE, HIP, replace(FORCE, panel="Hip"))
+    assert set(panel_labels(spec.layers, layer_table(table, spec)).values()) == {"Knee"}
 
 
 def test_different_declared_units_are_refused_and_kept_apart(table, caplog):

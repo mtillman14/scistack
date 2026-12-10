@@ -433,7 +433,7 @@ def capabilities(
     # roles dropped included, or the panel would offer a role selector for a
     # factor the render is about to reject. ``table`` is the stacked table
     # (``source.layer_table``).
-    derived = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
+    derived = apply_level_groups(spec, with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table))
     spec = drop_unknown_roles(spec, derived)
 
     # TWO tables, deliberately. ``derived`` still holds the measure as the data
@@ -551,6 +551,15 @@ def capabilities(
     _add_slot_names(entries, plot_types)
 
     marks = [plan.to_dict() for plan in mark_plan(spec, collapsed, roles=roles, raw_shape=raw_shape)]
+    # The other reduction groups (reduce.compose) say what THEY draw, each
+    # from its own table and roles; one failing is logged, never fatal.
+    for group, group_table in zip(spec.overlays, table.overlays):
+        if group_table is None:
+            continue
+        try:
+            marks += [plan.to_dict() for plan in mark_plan(group, group_table)]
+        except Exception as exc:  # noqa: BLE001 - a description, never the figure
+            Log.warn("[compose] marks of %s not described: %s", group.drawn_layer_names, exc, layer="scistackplot")
     panels = panel_report(spec, table)
     from ..reduce.reference import reference_problem
 
@@ -1255,29 +1264,35 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         Whether its rows are in the figure, how many, and every reason the
         loader gave (left out, locations not run at its variant).
     ``follows``
-        A drawn layer whose reduction settings follow the lead layer's
-        (``compiled.lead_notes``), or None.
+        Always None since 2026-12-10: a layer that reduces differently is
+        reduced on its own (``compiled.reduction_groups``), never made to
+        follow the lead's settings. Kept for the wire shape.
+    ``group``
+        Its reduction group's position (0 = the lead group's), so the GUI can
+        say which layers are reduced together.
     ``kinds``
         ``[{kind, available, reason}]``: the figure's kind list
-        (``kind_entries``) as THIS layer may use it. A layer after the lead
-        is limited to the lead's stack group; an x–y type on a layer without
-        an x slot says ``needs_x``, another type on a layer with one
+        (``kind_entries``) as THIS layer may use it: an x–y type on a layer
+        without an x slot says ``needs_x``, another type on a layer with one
         ``drops_x``.
     """
     from ..reduce.variants import short_label
-    from .compiled import LAYER_FACTOR, lead_layer, lead_notes
-    from .slots import XY_KINDS, group_problem, is_axis_line, stack_group
+    from .compiled import LAYER_FACTOR, lead_layer, reduction_groups
+    from .slots import XY_KINDS, group_problem, is_axis_line
 
     source = spec.source if getattr(spec, "source", None) is not None else spec
     lead = lead_layer(source)
-    follows = lead_notes(source)
     problems = group_problem(source.layers)
-    frame = table.frame
-    counts = (
-        frame[LAYER_FACTOR].astype(str).value_counts().to_dict()
-        if LAYER_FACTOR in frame.columns
-        else {}
-    )
+    group_of = {
+        layer.name: index
+        for index, group in enumerate(reduction_groups(source))
+        for layer in group
+    }
+    counts: dict[str, int] = {}
+    for part in (table, *table.overlays):
+        if part is not None and LAYER_FACTOR in part.frame.columns:
+            for name, n in part.frame[LAYER_FACTOR].astype(str).value_counts().items():
+                counts[name] = counts.get(name, 0) + int(n)
     out = []
     for layer in source.layers:
         resolved = table.layer_selections.get(layer.name, {})
@@ -1303,17 +1318,6 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 as_kind = PlotKind(kind)
             except ValueError:
                 as_kind = None
-            if (
-                available
-                and lead is not None
-                and layer.name != lead.name
-                and as_kind is not None
-                and stack_group(as_kind) != stack_group(lead.kind)
-            ):
-                available, reason = False, (
-                    f"Stacked with {lead.name!r} ({lead.kind}), which is reduced "
-                    f"another way; one figure cannot hold both yet."
-                )
             kinds.append(
                 {
                     **entry,
@@ -1327,14 +1331,14 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
             {
                 "name": layer.name,
                 "kind": str(layer.kind),
-                "group": stack_group(layer.kind),
+                "group": group_of.get(layer.name),
                 "axis_line": axis,
                 "lead": lead is not None and layer.name == lead.name,
                 "slots": slots,
                 "drawn": rows > 0 or (axis and layer.name not in problems),
                 "rows": rows,
                 "notes": notes,
-                "follows": follows.get(layer.name),
+                "follows": None,
                 "kinds": kinds,
             }
         )

@@ -51,6 +51,7 @@ from ..text.ticklabels import (
 )
 from .base import (
     layer_subsets,
+    panel_parts,
     LONE_POINT_MARKER,
     LONE_POINT_MARKER_PT,
     is_lone_point,
@@ -259,19 +260,24 @@ def _render(resolved: ResolvedPlot):
                 at_cell[(row, col)] = panel
                 panel_axes[index] = ax
                 t0 = time.perf_counter()
-                if resolved.custom is not None:
-                    # The user's plot_ function draws this panel's marks; the
-                    # layout around them is this renderer's (custom.py).
-                    resolved.custom.draw_panel(ax, panel, resolved)
-                else:
-                    _draw_panel(ax, panel.frame, resolved)
-                    _draw_fits(ax, panel, resolved)
-                    _draw_references(ax, panel, resolved)
+                # One part per reduction group (reduce.compose), or the panel
+                # itself: each drawn by its own figure, lead group lowest.
+                parts = panel_parts(panel, resolved)
+                for part_panel, part in parts:
+                    if part.custom is not None:
+                        # The user's plot_ function draws this panel's marks;
+                        # the layout around them is this renderer's (custom.py).
+                        part.custom.draw_panel(ax, part_panel, part)
+                    else:
+                        _draw_panel(ax, part_panel.frame, part)
+                        _draw_fits(ax, part_panel, part)
+                        _draw_references(ax, part_panel, part)
                 t1 = time.perf_counter()
-                runs, drawn = _draw_sample(ax, panel, resolved)
-                drawn += _draw_rug(ax, panel, resolved)
-                sample_runs_drawn += runs
-                sample_artists += drawn
+                for part_panel, part in parts:
+                    runs, drawn = _draw_sample(ax, part_panel, part)
+                    drawn += _draw_rug(ax, part_panel, part)
+                    sample_runs_drawn += runs
+                    sample_artists += drawn
                 marks_s += t1 - t0
                 sample_s += time.perf_counter() - t1
                 # No subplot caption: a faceted panel is named by its y-axis title
