@@ -286,3 +286,25 @@ gradient shade gets a ramp ("trial 1 → 5") instead of one entry per level.
 Before implementing either, read [grugbrain-principles.md](grugbrain-principles.md)
 (PlotStudio.tsx is a hot spot) and update [plot-studio-controls.md](plot-studio-controls.md),
 which owns the control → field map.
+
+### Decisions (user, 2026-12-10): each layer reduced on its own, type first
+
+Plan: `.claude/plan-plot-per-layer-reduction.md`. Two workflows the rail
+could not express: a mean ± spread band with a scatter of two scalars on top,
+each in its own colour; and a line with another variable's 1-D vector drawn
+as event lines. What changed, closer to ggplot2's `geom_* + stat_*` per layer:
+
+- **Each layer has its own statistic.** Individual / Summary and shade are
+  layer fields. Layers that stack AND reduce alike still share one table
+  (dodged boxes, compare-to-Layer need it); others are reduced apart and
+  overlaid (`compiled.reduction_groups`, `reduce/compose.py`). Unlike
+  ggplot2, Colour by and the plot level stay figure-wide.
+- **D1: a new layer goes on top of the first.** One that cannot (another
+  axis scale, `slots.scale_problem`; other units) is refused with the reason;
+  "Own panel" is an explicit choice on the row.
+- **Type first.** "+ Add layer" asks for the plot type, then the variable;
+  the type is chosen on the layer's row only (the Chart tile grid is gone).
+- **Event lines.** An axis line's variable may be a 1-D vector: one line per
+  element, on its record's trace (refused under a Summary).
+- **Deferred:** Export code draws the lead reduction group only and names
+  the rest in a comment (one helper per layer is the plan's later step).

@@ -139,3 +139,41 @@ def test_round_trip_keeps_the_panel():
     layer = replace(HIP, panel="Knee")
     assert Layer.from_dict(layer.to_dict()) == layer
     assert "panel" not in HIP.to_dict() or HIP.to_dict()["panel"] is None
+
+
+# ---- axis scales: what can go on top of what (D1, 2026-12-10; Stage 7) -------
+
+
+def test_scale_problem_is_the_one_answer_for_on_top():
+    from scistackplot.model.slots import axis_scales, scale_problem
+
+    assert scale_problem(PlotKind.SCATTER, PlotKind.BAND) is None, "workflow 1"
+    assert scale_problem(PlotKind.STRIP, PlotKind.BOX) is None
+    assert "categorical x axis" in scale_problem(PlotKind.BAR, PlotKind.LINE)
+    assert "count y axis" in scale_problem(PlotKind.HISTOGRAM, PlotKind.SCATTER)
+    assert "fills its panel on its own" in scale_problem(PlotKind.LINE, PlotKind.HEATMAP)
+    assert axis_scales(PlotKind.HBAR) == ("numeric", "categorical")
+
+
+def test_a_layer_on_top_of_an_unlike_axis_is_refused_and_kept_apart(table, caplog):
+    bar = Layer("Hip", PlotKind.BAR, {"value": Slot("Hip")})
+    spec = _spec(KNEE, bar)
+    with caplog.at_level(logging.WARNING):
+        report = capabilities(spec, table)["panels"]
+    assert "a categorical x axis" in report["conflicts"]["Hip"]
+    assert report["labels"] == {"Knee": "Knee", "Hip": "Hip"}
+    assert "[panel_conflict] layer 'Hip'" in caplog.text
+
+
+def test_the_add_layer_picker_greys_what_cannot_go_on_top(table):
+    report = capabilities(_spec(KNEE), table)
+    add = {entry["kind"]: entry for entry in report["add_layer"]}
+    assert add["scatter"]["available"] and add["band"]["available"]
+    assert not add["bar"]["available"] and "categorical" in add["bar"]["reason"]
+    assert "axis_line" not in add, "an axis line is added from its own control"
+    # Each layer's kinds say the same for switching its type.
+    spec = _spec(KNEE, HIP)
+    hip = next(e for e in capabilities(spec, table)["layers"] if e["name"] == "Hip")
+    on_top = {k["kind"]: k["on_top"] for k in hip["kinds"]}
+    assert on_top.get("line") is None
+    assert on_top.get("box") and "categorical" in on_top["box"]

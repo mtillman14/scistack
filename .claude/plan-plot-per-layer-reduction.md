@@ -150,7 +150,7 @@ names, the stats seed, presets.
   - `[compose] <layer> not in figure <key>: <reason>` (WARN)
   - `[compose] shared y range for panel <label>: <lo>..<hi> over <layers>`
 
-### Stage 1: spec — move Individual/Summary and shade onto `Layer`
+### Stage 1: spec — move Individual/Summary and shade onto `Layer` — DONE 2026-12-10 (c3e12815)
 
 - `Layer.summary`, `Layer.shade`; removed from `PlotSpec`.
 - **Colour by (`PlotSpec.color`) stays figure-wide** (changed while building,
@@ -166,7 +166,7 @@ names, the stats seed, presets.
   `test_spec_wire.py` as the parity guard.
 - Still one stacked table here. The lead's values drive it, exactly as now.
 
-### Stage 2: one table and one compiled spec per layer
+### Stage 2: one table and one compiled spec per layer — DONE 2026-12-10, per reduction GROUP (db8b6ebe)
 
 - `compile_layer(spec, name)`: the figure-wide settings plus layer `name`'s
   settings under the names the pipeline reads. `compile_spec` becomes
@@ -180,7 +180,7 @@ names, the stats seed, presets.
 - `BaseSource.layer_table` memoises per (layer, its slots), so editing layer 2
   doesn't reload layer 1.
 
-### Stage 3: compose
+### Stage 3: compose — DONE (db8b6ebe)
 
 - `resolve(spec, source)` → for each drawn layer:
   `resolve(compile_layer(spec, name), layer_table(name))` (today's function,
@@ -208,7 +208,7 @@ names, the stats seed, presets.
 - `difference_siblings`, `fanout_notes` and `data_warnings`: one list per
   figure, gathered from all its layers, each tagged with the layer's name.
 
-### Stage 4: renderers, and removing the stacking
+### Stage 4: renderers, and removing the stacking — DONE (db8b6ebe)
 
 - `layer_subsets` reads `Panel.layers`: one entry per layer, in layer order,
   each with its own kind and spec. mpl and plotly draw from it unchanged
@@ -221,7 +221,7 @@ names, the stats seed, presets.
   when the scales differ, beside its existing unit and shape checks.
 - **Workflow 1 test goes green here.**
 
-### Stage 5: event lines from a 1-D vector
+### Stage 5: event lines from a 1-D vector — DONE 2026-12-10
 
 - `reference.reference_marks` draws one line per element when the
   axis-line variable is 1-D. Under a Summary host, where the records are
@@ -232,7 +232,16 @@ names, the stats seed, presets.
   vectors.
 - **Workflow 2 test goes green here.**
 
-### Stage 6: exports
+### Stage 6: exports — DONE 2026-12-10 (80/20)
+
+**As built:** Save data writes every group's rows (`plot_data` loops the groups via
+`resolve._overlay_pairs`; a group that cannot be saved, e.g. 1-D, is left out
+with its reason logged). Export code draws the LEAD group and names the
+other layers in a `# NOT DRAWN by this code` comment + `[codegen]` WARN
+(`codegen._not_exported_note`); the per-layer helpers below are DEFERRED
+(user, 2026-12-10: "less important to me at this moment"). Stats unchanged.
+
+Original plan:
 
 - **Save data** (`export/plot_data.py`): the layers' drawn rows,
   concatenated with the `Layer` column. Each layer keeps its own value column
@@ -251,7 +260,15 @@ names, the stats seed, presets.
 - **Stats** (`scistackstats/tables.dv_table`) already analyses each DV on its
   own; check it still reads the slot variant from `compile_layer`.
 
-### Stage 7: backend capabilities for the rail
+### Stage 7: backend capabilities for the rail — DONE 2026-12-10
+
+**As built:** `slots.axis_scales` / `scale_problem` (one owner) → `panel_conflicts`,
+`capabilities.add_layer` (with each type's `slots`), `layers[].kinds[].on_top`.
+Slot candidates: every plottable variable for any layer; `slot="axis_line"` for a
+new axis line. Per-layer kinds are still judged against the lead's shape, and
+per-layer statistics availability is not reported yet.
+
+Original plan:
 
 - `capabilities.layers[]` gains, per layer: its kinds (judged by its own shape
   alone, no longer by the lead's group), its "inside the figure" options
@@ -266,7 +283,19 @@ names, the stats seed, presets.
   never moved to its own panel).
 - No new endpoints: fields only (grugbrain, front end).
 
-### Stage 8: GUI — layer cards, type first
+### Stage 8: GUI — layer cards, type first — DONE 2026-12-10 (80/20)
+
+**As built:** the existing rows (`LayerRows`), not a new `LayerCard.tsx`: each row
+gains Individual / Summary, Shade, Panel (+ refusal) and a colour swatch; "+ Add
+layer…" is one select (types from `add_layer`, greyed with the reason; an "Event /
+axis lines" group), the type held until the canvas picker returns a variable
+(`useCombines.startAddLayer`, `layers.newLayer`). Removed: Figure → Draw, Shade,
+Panels, + Add axis line; the Chart tile grid. NOT moved yet: Statistics and the
+kind options (still the lead layer's, in Statistics / Chart). e2e:
+`test_event_lines_and_the_type_first_add_layer` (workflow 2 clicked through;
+workflow 1 up to the picker, which has no e2e driver).
+
+Original plan:
 
 New `LayerCard.tsx` (keeps `PlotStudio.tsx` from growing; the card is a
 natural cut point):
@@ -292,7 +321,8 @@ natural cut point):
 - e2e: extend `test_plot_layers_journey.py` with both workflows, clicked
   through.
 
-### Stage 9: docs
+### Stage 9: docs — DONE 2026-12-10 (plans not archived: Stage 6 codegen and the
+Stage 8 leftovers remain)
 
 - Rewrite `docs/claude/plot-layers-and-slots.md` and
   `plot-layers-and-levels.md` for compose.

@@ -189,11 +189,31 @@ def generate_plot_function(
     if spec.is_empty:
         raise ValueError("This plot has no layers yet, so there is no code to export.")
     auto, note = _export_auto(spec, table)
+    note = [*note, *_not_exported_note(spec)]
     token = _EXPORT_AUTO.set(auto.reference if auto is not None else None)
     try:
         return _generate_plot_function(spec, table, function_name=function_name, auto_note=note)
     finally:
         _EXPORT_AUTO.reset(token)
+
+
+def _not_exported_note(spec) -> list[str]:
+    """Comment lines naming the layers the code does not draw: a plot of
+    several reduction groups (``reduce.compose``) exports its LEAD group
+    only, until each layer gets its own helper (plan-plot-per-layer-reduction,
+    Stage 6, deferred). Said in the code and the log, never silent."""
+    left = [name for group in getattr(spec, "overlays", []) for name in group.drawn_layer_names]
+    if not left:
+        return []
+    Log.warn(
+        "[codegen] layers %s are reduced apart from %s and not in the exported code",
+        left, spec.drawn_layer_names, layer=LAYER,
+    )
+    return [
+        f"    # NOT DRAWN by this code: layer(s) {', '.join(repr(n) for n in left)}, which are",
+        "    # reduced apart from the layers above (Plot Studio overlays them). Export",
+        "    # code draws one reduction group for now.",
+    ]
 
 
 def _export_auto(spec: PlotSpec, table: LongTable):

@@ -137,7 +137,6 @@ def _line_with_events() -> PlotSpec:
     )
 
 
-@pytest.mark.xfail(strict=True, reason="Stage 5 of plan-plot-per-layer-reduction: event lines from a 1-D vector")
 def test_a_vector_of_event_times_draws_one_vertical_line_per_event(with_events):
     spec = _line_with_events()
     table = ScidbSource(with_events).layer_table(spec)

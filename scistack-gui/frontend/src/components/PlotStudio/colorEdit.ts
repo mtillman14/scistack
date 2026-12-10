@@ -45,6 +45,16 @@ export interface Colorable {
   truncated: boolean
 }
 
+/** The colour layer `name` is DRAWN in (`#rrggbb`), read off the figure's
+ *  `colorable` (the backend's palette, the one owner): its `Layer` level, or
+ *  the single mark colour when the layers are not coloured apart. Null when
+ *  the figure has not said (no figure yet). The layer row's swatch shows it. */
+export function drawnLayerColour(colorable: Colorable[], name: string): string | null {
+  const level = colorable.find(c => c.factor === 'Layer')?.levels.find(l => l.raw === name)
+  if (level) return level.hex
+  return colorable.find(c => c.factor === null)?.levels[0]?.hex ?? null
+}
+
 /** `PlotSpec.colors`: `{thing: {level: colour text}}` (generated). */
 import type { PlotSpec, StyleOptions } from '../../generated/api-types.js'
 import { leadLayer } from './layers.js'

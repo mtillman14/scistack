@@ -57,6 +57,11 @@ STACK_GROUPS: dict[str, tuple[PlotKind, ...]] = {
 }
 #: The groups an axis line can be drawn across (a numeric axis).
 AXIS_LINE_GROUPS: tuple[str, ...] = (XY, SERIES)
+#: The shapes (``Shape.value``) an axis line's variable may have: one
+#: number per record (one line), or a 1-D list of event positions (one line
+#: per element; 2026-12-10). The one owner: the loader
+#: (``reduce.layers._attach_axis_lines``) and the GUI's candidates read it.
+AXIS_LINE_SHAPES: tuple[str, ...] = ("scalar", "1d")
 #: Types with two slots, x and y.
 XY_KINDS: tuple[PlotKind, ...] = STACK_GROUPS[XY]
 
@@ -88,6 +93,50 @@ def stack_group(kind: PlotKind) -> str:
         if kind in kinds:
             return group
     return str(kind)
+
+
+#: Axis scales (``axis_scales``): what a kind's x and y axes measure.
+NUMERIC = "numeric"
+CATEGORICAL = "categorical"
+COUNT = "count"
+DENSITY = "density"
+_CATEGORICAL_X = (PlotKind.BOX, PlotKind.VIOLIN, *STACK_GROUPS[CATEGORICAL_RAW], *STACK_GROUPS[CATEGORICAL_SUMMARY])
+
+
+def axis_scales(kind: PlotKind) -> tuple[str, str] | None:
+    """``(x scale, y scale)`` a layer of ``kind`` draws on, or None for a
+    kind that owns its whole panel (a heatmap, a plot_ function) and shares
+    it with nothing. Two layers can be drawn on top of each other only when
+    their scales are equal (``panel_assignment.panel_conflicts``; D1,
+    2026-12-10): a bar's categories cannot be laid along a line's time axis."""
+    if kind is PlotKind.HBAR:
+        return (NUMERIC, CATEGORICAL)
+    if kind in _CATEGORICAL_X:
+        return (CATEGORICAL, NUMERIC)
+    if kind is PlotKind.HISTOGRAM:
+        return (NUMERIC, COUNT)
+    if kind is PlotKind.KDE:
+        return (NUMERIC, DENSITY)
+    if kind in (*XY_KINDS, *STACK_GROUPS[SERIES]):
+        return (NUMERIC, NUMERIC)
+    return None
+
+
+def scale_problem(kind: PlotKind, under: PlotKind) -> str | None:
+    """Why a ``kind`` layer cannot be drawn on top of an ``under`` layer, or
+    None. The one owner of that question: the panel check and the GUI's
+    add-layer picker (``capabilities.layers[].kinds[].on_top``) ask it."""
+    mine, theirs = axis_scales(kind), axis_scales(under)
+    if mine is None or theirs is None:
+        alone = kind if mine is None else under
+        return f"A {alone.value} fills its panel on its own: nothing can be drawn on top of it."
+    for axis, a, b in (("x", mine[0], theirs[0]), ("y", mine[1], theirs[1])):
+        if a != b:
+            return (
+                f"A {kind.value} has a {a} {axis} axis and a {under.value} a {b} one: "
+                f"they cannot share a panel."
+            )
+    return None
 
 
 def is_axis_line(layer: "Layer") -> bool:

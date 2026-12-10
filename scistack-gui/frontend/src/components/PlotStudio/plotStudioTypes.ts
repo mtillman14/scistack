@@ -182,6 +182,19 @@ export interface LayerKindInfo extends KindInfo {
   needs_x?: boolean
   /** Another kind on a layer with an x: picking it drops the x. */
   drops_x?: boolean
+  /** Why this kind could not be drawn on top of the layer this one shares a
+   *  panel with (`slots.scale_problem`), or null. */
+  on_top?: string | null
+}
+
+/** A type a NEW layer may take on top of the first layer
+ *  (`capability.add_layer_kinds`; decision D1: refused with the reason). */
+export interface AddLayerKind {
+  kind: string
+  /** The type's slots (`slots.slots_of`): an x–y type's are x and y. */
+  slots: string[]
+  available: boolean
+  reason: string | null
 }
 
 /** One slot of a layer as loaded: its variable, the variant it states, the
@@ -388,6 +401,9 @@ export interface Capabilities {
   grouping?: GroupingInfo
   /** One entry per layer, axis lines included (`capability.layer_summary`). */
   layers?: LayerInfo[]
+  /** The types "+ Add layer" offers, each refused with its reason when it
+   *  cannot go on top of the first layer (`capability.add_layer_kinds`). */
+  add_layer?: AddLayerKind[]
   /** Set on an empty spec (no variable plotted): the blank studio. */
   empty?: boolean
   /** How each layer draws under a plot level (`capability.mark_plan`); `text`

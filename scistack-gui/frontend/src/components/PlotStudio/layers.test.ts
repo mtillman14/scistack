@@ -12,6 +12,7 @@ import {
   WHOLE_DATASET,
   addAxisLine,
   addLayer,
+  newLayer,
   axisLines,
   figureAtRequest,
   figureLevelOptions,
@@ -222,4 +223,34 @@ test('figure_at is the location as a dict, or null when there is none', () => {
   assert.deepEqual(figureAtRequest([['subject', '3'], ['trial', '2']]), { subject: '3', trial: '2' })
   assert.equal(figureAtRequest([]), null)
   assert.equal(figureAtRequest(undefined), null)
+})
+
+// --- Stage 8 of plan-plot-per-layer-reduction: the type first, settings per row
+
+test('a new layer takes the type chosen first, its variable in the value / y slot', () => {
+  const band = { name: 'Mean signal', kind: 'band', slots: { value: { variable: 'Signal' } }, summary: true } as const
+  // Workflow 1: a scatter on top of a band; the band has no x to lend.
+  const scatter = newLayer(band, 'scatter', ['x', 'y'], 'Scaled', {}, 'Steps')
+  assert.deepEqual(scatter, { name: 'Steps', kind: 'scatter', slots: { y: { variable: 'Scaled', variant: {} } } })
+  // Another y against the same x: an x–y lead lends its x.
+  const xy = { name: 'A', kind: 'scatter', slots: { x: { variable: 'Mass' }, y: { variable: 'Speed' } } } as const
+  assert.deepEqual(newLayer(xy, 'regression', ['x', 'y'], 'Force', { v: '1' }, 'B').slots, {
+    y: { variable: 'Force', variant: { v: '1' } },
+    x: { variable: 'Mass' },
+  })
+  // A one-variable type never takes an x.
+  assert.deepEqual(newLayer(xy, 'line', ['value'], 'Knee', {}, 'C').slots, { value: { variable: 'Knee', variant: {} } })
+})
+
+test('Individual / Summary and shade are set on one layer, not the figure', () => {
+  const spec = {
+    layers: [
+      { name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } },
+      { name: 'Hip', kind: 'line', slots: { value: { variable: 'Hip' } } },
+    ],
+  } as unknown as PlotSpec
+  const summarised = setSummary(spec, true, 'Hip')
+  assert.deepEqual(summarised.layers!.map(l => [l.kind, Boolean(l.summary)]), [['line', false], ['band', true]])
+  const shaded = setShade(spec, 'gradient', 'Knee')
+  assert.deepEqual(shaded.layers!.map(l => l.shade ?? 'mono'), ['gradient', 'mono'])
 })

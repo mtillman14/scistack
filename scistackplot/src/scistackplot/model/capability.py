@@ -641,6 +641,7 @@ def capabilities(
         # it is drawn and why not, and the plot types it may switch to
         # (`layer_summary`, the one owner).
         "layers": layer_summary(spec, table, entries),
+        "add_layer": add_layer_kinds(spec),
         # The Time zone control: whether a datetime is in play, the mode, and
         # the zones the data holds (temporal.time_zone_summary).
         "time_zone": time_zone_summary(spec, derived),
@@ -707,11 +708,15 @@ def panel_report(spec: PlotSpec, table: LongTable) -> dict:
     from ..reduce.panel_assignment import panel_conflicts, panel_labels
     from .slots import drawn_layers
 
-    if spec.figure_level is None or len(drawn_layers(spec.layers)) < 2:
+    # The WHOLE plot's layers: a plot of several reduction groups is
+    # compiled as its lead group, whose `layers` are only that group's
+    # (found 2026-12-10: a bar on top of a line went unreported).
+    layers = getattr(spec, "all_layers", None) or spec.layers
+    if spec.figure_level is None or len(drawn_layers(layers)) < 2:
         return {"labels": {}, "conflicts": {}}
     return {
-        "labels": panel_labels(spec.layers, table),
-        "conflicts": panel_conflicts(spec.layers, table),
+        "labels": panel_labels(layers, table),
+        "conflicts": panel_conflicts(layers, table),
     }
 
 
@@ -821,6 +826,8 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "factors": [],
         "grouping": None,
         "layers": [],
+        # Every type: the first layer goes on top of nothing (D1).
+        "add_layer": add_layer_kinds(spec),
         "time_zone": None,
         "histogram": None,
         "regression": None,
@@ -1250,6 +1257,36 @@ def _add_slot_names(entries: list[dict], plot_types=()) -> None:
             entry["slots"] = list(slots_of(kind))
 
 
+def add_layer_kinds(spec: PlotSpec) -> list[dict]:
+    """``[{kind, slots, available, reason}]``: every built-in drawn type (its
+    slots: ``slots.slots_of``), and whether
+    a NEW layer of it can go on top of the plot's first drawn layer (decision
+    D1, 2026-12-10: a new layer goes on top; one that cannot is refused with
+    the reason, never moved to a panel of its own). Judged by the axes alone
+    (``slots.scale_problem``, the one owner); the variable is chosen after the
+    type. With no drawn layer yet every type is available."""
+    from .slots import drawn_layers, scale_problem, slots_of
+
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    drawn = drawn_layers(source.layers)
+    first = drawn[0] if drawn else None
+    out = []
+    for kind in PlotKind:
+        if kind in (PlotKind.AXIS_LINE, PlotKind.CUSTOM):
+            continue
+        reason = scale_problem(kind, first.kind) if first is not None else None
+        out.append(
+            {"kind": kind.value, "slots": list(slots_of(kind)), "available": reason is None, "reason": reason}
+        )
+    Log.debug(
+        "[layers] add on top of %s: refused %s",
+        first.name if first else None,
+        [e["kind"] for e in out if not e["available"]],
+        layer="scistackplot",
+    )
+    return out
+
+
 def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None) -> list[dict]:
     """One entry per layer of ``spec`` (axis lines included), for the rail:
 
@@ -1274,11 +1311,13 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         ``[{kind, available, reason}]``: the figure's kind list
         (``kind_entries``) as THIS layer may use it: an x–y type on a layer
         without an x slot says ``needs_x``, another type on a layer with one
-        ``drops_x``.
+        ``drops_x``; ``on_top`` is why that type could not be drawn on top of the
+        layer this one shares a panel with (``slots.scale_problem``), or None.
     """
     from ..reduce.variants import short_label
     from .compiled import LAYER_FACTOR, lead_layer, reduction_groups
-    from .slots import XY_KINDS, group_problem, is_axis_line
+    from ..reduce.panel_assignment import anchor_of
+    from .slots import XY_KINDS, drawn_layers, group_problem, is_axis_line, scale_problem
 
     source = spec.source if getattr(spec, "source", None) is not None else spec
     lead = lead_layer(source)
@@ -1293,9 +1332,13 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         if part is not None and LAYER_FACTOR in part.frame.columns:
             for name, n in part.frame[LAYER_FACTOR].astype(str).value_counts().items():
                 counts[name] = counts.get(name, 0) + int(n)
+    by_name = {layer.name: layer for layer in drawn_layers(source.layers)}
     out = []
     for layer in source.layers:
         resolved = table.layer_selections.get(layer.name, {})
+        anchor = by_name.get(anchor_of(layer, source.layers)) if layer.name in by_name else None
+        if anchor is not None and anchor.name == layer.name:
+            anchor = None
         slots = {
             name: {
                 "variable": slot.variable,
@@ -1325,6 +1368,11 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                     "reason": reason,
                     "needs_x": as_kind in XY_KINDS and "x" not in layer.slots,
                     "drops_x": as_kind is not None and as_kind not in XY_KINDS and "x" in layer.slots,
+                    "on_top": (
+                        scale_problem(as_kind, anchor.kind)
+                        if as_kind is not None and anchor is not None
+                        else None
+                    ),
                 }
             )
         out.append(

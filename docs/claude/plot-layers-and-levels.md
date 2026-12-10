@@ -29,7 +29,7 @@ one answer, scistackplot derives every key's role. Each layer is drawn in the
 same figure, ON TOP of the first layer unless it is given its own panel or
 another layer's (`Layer.panel`; decision D1, 2026-12-10 — before, the default
 was its own panel).
-An **axis line** is a layer of kind `axis_line`: a scalar variable drawn
+An **axis line** is a layer of kind `axis_line`: a scalar variable (or a 1-D vector of event positions, one line each) drawn
 across a panel's axis (`Layer.axis`), never as marks. Everything
 the user sees about these choices is reported by the backend (`mark_plan`, the
 caption, the conflicts and problems) and displayed verbatim by the GUI.

@@ -141,3 +141,38 @@ def test_capabilities_describe_every_group(table):
     assert [rows["Band"]["group"], rows["Points"]["group"]] == [0, 1]
     marks = {mark["variable"]: mark for mark in report["marks"]}
     assert marks["Band"]["summary"] and not marks["Points"]["summary"]
+
+
+
+def test_save_data_writes_every_group(table, caplog):
+    """Stage 6: Save data holds each group's plotted rows, told apart by Layer."""
+    import logging
+
+    strips = Layer("Strips", PlotKind.STRIP, {"value": Slot("Mass")})
+    spec = _spec(strips, POINTS)
+    assert len(reduction_groups(spec)) == 2
+    frame = sp.plot_data(spec, sp.layer_table(table, spec))
+    assert set(frame[sp.LAYER_FACTOR]) == {"Strips", "Points"}
+    assert (frame[sp.LAYER_FACTOR] == "Points").sum() == 6, "every trial's point"
+    assert (frame[sp.LAYER_FACTOR] == "Strips").sum() == 6, "every trial's mass"
+
+    # A group that cannot be saved (the 1-D band) is left out, with its reason.
+    spec = _spec()
+    with caplog.at_level(logging.WARNING):
+        frame = sp.plot_data(spec, sp.layer_table(table, spec))
+    assert set(frame[sp.LAYER_FACTOR]) == {"Points"}
+    assert "[plot-data] group 0 ['Band'] not written" in caplog.text
+
+
+def test_export_code_says_which_layers_it_does_not_draw(table, caplog):
+    """Stage 6 (80/20): the code draws the lead group and names the rest."""
+    import logging
+
+    from scistackplot.export.codegen import generate_plot_function
+
+    spec = _spec()
+    with caplog.at_level(logging.WARNING):
+        code = generate_plot_function(spec, sp.layer_table(table, spec))
+    assert "# NOT DRAWN by this code: layer(s) 'Points'" in code
+    assert "[codegen] layers ['Points'] are reduced apart" in caplog.text
+    compile(code, "<generated>", "exec")

@@ -166,6 +166,27 @@ export function addLayer<S extends PlotSpec>(spec: S, layer: Layer, label = ''):
   return { ...spec, layers: [...layersOf(spec), named] }
 }
 
+/** A NEW layer, its type chosen first ("+ Add layer", Stage 8 of
+ *  plan-plot-per-layer-reduction): `variable` at `variant` in the type's
+ *  value / y slot (`slots`, the backend's `capabilities.add_layer[].slots`).
+ *  An x–y type borrows the lead's x when the lead has one ("another y against
+ *  the same x"); otherwise its x is the user's to pick on the row. */
+export function newLayer(
+  lead: Layer | null | undefined,
+  kind: PlotKind,
+  slots: string[],
+  variable: string,
+  variant: Record<string, string>,
+  name: string,
+): Layer {
+  const value = slots.includes(Y_SLOT) ? Y_SLOT : slots.includes(VALUE_SLOT) ? VALUE_SLOT
+    : slots.find(n => n !== X_SLOT) ?? VALUE_SLOT
+  const next: Record<string, Slot> = { [value]: { variable, variant } }
+  const x = lead?.slots?.[X_SLOT]
+  if (slots.includes(X_SLOT) && x) next[X_SLOT] = x
+  return { name, kind, slots: next }
+}
+
 /** Remove a layer. Another layer sharing its panel goes back on top of the
  *  first layer (no anchor); the last layer removed leaves an empty plot,
  *  which is valid. */
@@ -260,8 +281,8 @@ function withoutKey<T extends object, K extends keyof T>(obj: T, key: K): T {
 }
 
 /** Individual / Summary is each layer's own (plan-plot-per-layer-reduction,
- *  Stage 1). `layer` names one; without it every drawn layer is set, which is
- *  what the figure-wide Draw control does until the layer cards (Stage 8).
+ *  Stage 1), set on its row (Stage 8). `layer` names one; without it every
+ *  drawn layer is set (the step-by-step flow's one question).
  *  The mark follows the mode for a vector: a line per record, or a band. */
 export function setSummary<S extends PlotSpec>(spec: S, summary: boolean, layer?: string): S {
   const layers = layersOf(spec).map(l => {

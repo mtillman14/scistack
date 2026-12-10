@@ -3140,16 +3140,27 @@ def test_a_new_plots_first_layer_may_take_any_plottable_variable(populated_db):
     assert set(offered) == {m["name"] for m in catalog["measures"] if m["plottable"]}
 
 
-def test_a_second_layer_is_offered_what_stacks_with_the_lead(populated_db):
-    """The same answer the stacking picker has always given
-    (``describe``'s ``stackable_with``), plus the lead's own variable at
-    another variant."""
+def test_a_second_layer_is_offered_every_plottable_variable(populated_db):
+    """Since 2026-12-10 (plan-plot-per-layer-reduction, Stage 7) a layer that
+    cannot stack with the lead is reduced apart and overlaid, so a second
+    layer is no longer limited to what stacks with the lead."""
     spec = _layers_spec(("RawSignal", "line", {"value": "RawSignal"}),
                         ("Second", "line", {"value": "RawSignal"}))
     result = plot_service.slot_candidates(populated_db, spec, "Second", "value")
-    stackable = plot_service.describe(populated_db, "RawSignal")["stackable_with"]
-    assert set(result["offered"]) == {"RawSignal", *stackable}
-    assert all(reason for reason in result["rejected"].values()), "every refusal says why"
+    catalog = plot_service.describe(populated_db, "RawSignal")["catalog"]
+    assert set(result["offered"]) == {m["name"] for m in catalog["measures"] if m["plottable"]}
+    assert result["rejected"] == {}
+
+
+def test_an_axis_line_is_offered_scalar_and_1d_variables(populated_db):
+    """Stage 5: event lines from a 1-D vector (slots.AXIS_LINE_SHAPES)."""
+    spec = _layers_spec(("RawSignal", "line", {"value": "RawSignal"}),
+                        ("Peak", "axis_line", {"value": "RawSignal"}))
+    offered = plot_service.slot_candidates(populated_db, spec, "Peak", "value")["offered"]
+    catalog = plot_service.describe(populated_db, "RawSignal")["catalog"]
+    shapes = {m["name"]: m.get("shape") for m in catalog["measures"]}
+    assert "RawSignal" in offered and shapes["RawSignal"] == "1d"
+    assert {shapes[v] for v in offered} <= {"scalar", "1d"}
 
 
 def test_an_x_slot_is_offered_what_joins_with_its_layers_y(populated_db):

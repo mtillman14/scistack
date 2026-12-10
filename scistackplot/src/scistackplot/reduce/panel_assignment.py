@@ -57,6 +57,10 @@ def panel_conflicts(layers: list[Layer], table: LongTable) -> dict[str, str]:
         if anchor not in drawn:
             conflicts[name] = f"There is no layer called {anchor!r} to share a panel with."
             continue
+        scale = slot_rules.scale_problem(layer.kind, drawn[anchor].kind)
+        if scale is not None:
+            conflicts[name] = f"{scale} Kept in its own panel."
+            continue
         for axis in ("y", "x"):
             mine, theirs = slot_of(layer, axis), slot_of(drawn[anchor], axis)
             if mine is None or theirs is None:

@@ -1,38 +1,31 @@
 // The rail's Figure group (layers plan, Stage 9; docs/claude/plot-studio-vs-ggplot2.md):
 // "One figure per …", what happens inside each figure (colour, Individual /
-// Summary, shade), each layer's panel and the axis lines. Every edit is a
+// Summary and shade are each layer's own since Stage 8, on its row), and the
+// axis lines' direction. Every edit is a
 // `plotSpecReducer` action (layers.ts); every sentence about what the figure
 // DOES (mark text, refusals) is the backend's, shown verbatim (NOTE 3).
 import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
-import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, isAxisLine, layerColourNote, leadLayer, layerNames, layersOf, plottedVariables, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
 export function FigureGroup({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, describe, openGroups, toggleGroup, dispatchSpec, figures } = s
+  const { spec, capabilities, schemaKeys, openGroups, toggleGroup, dispatchSpec, figures } = s
   if (!spec) return null
   const keyNames = schemaKeys.map(f => f.name)
   const level = spec.figure_level ?? null
   const inside = insideKeys(keyNames, level)
-  const vector = (capabilities?.raw_shape ?? capabilities?.shape) === '1d'
   const layers = layerNames(spec)
-  const lead = leadLayer(spec)
-  const rows = layersOf(spec).filter(l => !isAxisLine(l))
   const marks = capabilities?.marks ?? []
   // What paints the marks, as the backend reports it (the Colours section's source).
   const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
   const colourNote = layerColourNote(spec.color, layers.length)
-  const panels = capabilities?.panels
   // Axis lines are layers of kind `axis_line` (layers.ts).
   const references = axisLines(spec)
   const refReports = capabilities?.references ?? []
-  const plotted = new Set(plottedVariables(spec))
-  const offered = (describe?.catalog?.measures ?? [])
-    .filter(m => m.shape === 'scalar' && !plotted.has(m.name))
-    .map(m => m.name)
 
   return (
     <Group title="Figure" open={openGroups.figure} onToggle={() => toggleGroup('figure')} summary={figureSummary(spec)}>
@@ -64,7 +57,7 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
       {level !== null && (
         <Section
           title="Inside each figure"
-          hint="Colour is your choice. Individual draws every record; Summary averages the deepest key into a mean and its spread."
+          hint="Colour is your choice. Individual / Summary, panel and colour are each layer's own, on its row in Data → Layers."
         >
           <label style={styles.factorRow}>
             <span style={styles.factorName}>Colour by</span>
@@ -82,31 +75,6 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
             </select>
           </label>
           {colourNote && <div style={styles.hint}>{colourNote}</div>}
-          <label style={styles.factorRow}>
-            <span style={styles.factorName}>Draw</span>
-            <select
-              data-testid="figure-draw-select"
-              value={lead?.summary ? 'summary' : 'individual'}
-              onChange={e => dispatchSpec({ type: 'setSummary', summary: e.target.value === 'summary' })}
-              style={styles.select}
-            >
-              <option value="individual">Individual</option>
-              <option value="summary">Summary (mean ± spread)</option>
-            </select>
-          </label>
-          {vector && !lead?.summary && (
-            <label style={styles.factorRow}>
-              <span style={styles.factorName}>Shade</span>
-              <select
-                value={lead?.shade ?? 'mono'}
-                onChange={e => dispatchSpec({ type: 'setShade', shade: e.target.value as 'gradient' | 'mono' })}
-                style={styles.select}
-              >
-                <option value="mono">One colour</option>
-                <option value="gradient">Light → dark</option>
-              </select>
-            </label>
-          )}
           {marks.map(mark => (
             <div key={mark.variable} style={styles.hint}>
               {layers.length > 1 ? `${mark.variable}: ` : ''}
@@ -116,45 +84,9 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
         </Section>
       )}
 
-      {level !== null && rows.length > 1 && (
-        <Section title="Panels" hint="Each layer is drawn on top of the first one unless you give it its own panel or another layer's. A share that cannot work (different units) is refused, with the reason.">
-          {rows.map((row, index) => {
-            const name = row.name
-            const reason = panels?.conflicts?.[name]
-            const first = rows[0]?.name
-            const isFirst = index === 0
-            return (
-              <div key={`${name}-${index}`}>
-                <label style={styles.factorRow}>
-                  <span style={styles.factorName}>{name}</span>
-                  <select
-                    value={row.panel ?? ''}
-                    onChange={e => dispatchSpec({ type: 'setLayerPanel', layer: name, anchor: e.target.value || null })}
-                    style={styles.select}
-                  >
-                    {/* No anchor: on top of the first layer (D1, 2026-12-10;
-                        panel_assignment.anchor_of). Its own name: its own panel. */}
-                    <option value="">{isFirst ? 'Own panel' : `On top of ${first}`}</option>
-                    {!isFirst && <option value={name}>Own panel</option>}
-                    {layers
-                      .filter(other => other !== name && other !== first)
-                      .map(other => (
-                        <option key={other} value={other}>
-                          With {other}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {reason && <div style={{ ...styles.hint, color: 'var(--ps-error)' }}>{reason}</div>}
-              </div>
-            )
-          })}
-        </Section>
-      )}
-
       <Section
         title="Axis lines"
-        hint="A one-number variable drawn as lines across the axis: a trial's peak time on its own trace, in its colour. Several values in one trace draw a mean and its spread."
+        hint="Lines across the axis, added from Data → Layers (+ Add layer → Event / axis lines). A one-number variable draws one line per trace (a mean and its spread when averaged); a list of numbers draws one line per event."
       >
         {references.map(ref => {
           const variable = ref.slots?.value?.variable ?? ref.name
@@ -179,21 +111,6 @@ export function FigureGroup({ s }: { s: PlotStudioState }) {
             </div>
           )
         })}
-        {offered.length > 0 && (
-          <select
-            data-testid="add-axis-line"
-            value=""
-            onChange={e => e.target.value && dispatchSpec({ type: 'addAxisLine', variable: e.target.value })}
-            style={styles.select}
-          >
-            <option value="">+ Add axis line…</option>
-            {offered.map(name => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        )}
       </Section>
     </Group>
   )

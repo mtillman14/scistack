@@ -10,7 +10,7 @@ import { roundTo, stepValue } from './stepper'
 import { type SizeUnit, unitInfo, fromInches, toInches } from './figureUnits'
 import { type Matcher, type MatchOp } from './plotSpecReducer'
 import { type LevelGroup, readBuckets, unusedLevels, writeBuckets, assignLevels, levelRange, combineSummary, renameBucket } from './combine'
-import { SAVE_DPI, FactorInfo, Filter, KIND_LABELS, type LayerKindInfo, Capabilities, MATCH_OPS, Spec } from './plotStudioTypes'
+import { SAVE_DPI, FactorInfo, Filter, KIND_LABELS, type AddLayerKind, type LayerKindInfo, Capabilities, MATCH_OPS, Spec } from './plotStudioTypes'
 import type { LayerRow } from './useCombines'
 import { styles } from './plotStudioStyles'
 import { leadLayer } from './layers'
@@ -550,8 +550,27 @@ export interface LayerRowsProps {
   onSetX: (index: number, variable: string | null) => void
   onEdit: (index: number) => void
   onRemove: (index: number) => void
+  /** "+ Add layer" without a type list (no capabilities yet): the picker. */
   onAdd: () => void
+  /** The types a new layer may take, each refused with its reason when it
+   *  cannot go on top of the first layer (`capabilities.add_layer`). */
+  addKinds?: AddLayerKind[]
+  /** The variables a new axis line may draw (`slot_candidates("axis_line")`). */
+  axisCandidates?: string[]
+  onAddKind?: (entry: AddLayerKind) => void
+  onAddAxisLine?: (variable: string) => void
+  /** Whether the rows offer a panel choice (a plot level and 2+ layers). */
+  panels?: boolean
+  onSetSummary?: (index: number, summary: boolean) => void
+  onSetShade?: (index: number, shade: 'gradient' | 'mono') => void
+  onSetPanel?: (index: number, anchor: string | null) => void
+  onSetColour?: (index: number, colour: string | null) => void
+  /** The colour a layer is drawn in (`colorEdit.drawnLayerColour`). */
+  drawnColourOf?: (name: string) => string | null
 }
+
+/** The prefix of an "Event / axis lines" choice in the add-layer select. */
+const AXIS_CHOICE = 'axis:'
 
 /**
  * The Layers section: per layer, its name, its variable (the value / y slot,
@@ -561,7 +580,13 @@ export interface LayerRowsProps {
  * (VariantDagPopup in one-choice mode). Nothing here decides what a kind,
  * slot or variant means: those are the backend's reports.
  */
-export function LayerRows({ rows, onRename, onSetVariable, onSetKind, onSetX, onEdit, onRemove, onAdd }: LayerRowsProps) {
+export function LayerRows({
+  rows, onRename, onSetVariable, onSetKind, onSetX, onEdit, onRemove, onAdd,
+  addKinds = [], axisCandidates = [], onAddKind, onAddAxisLine, panels = false,
+  onSetSummary, onSetShade, onSetPanel, onSetColour, drawnColourOf,
+}: LayerRowsProps) {
+  const names = rows.map(r => r.name)
+  const first = names[0]
   return (
     <div style={styles.variantPicker}>
       {rows.map((row, index) => {
@@ -589,19 +614,30 @@ export function LayerRows({ rows, onRename, onSetVariable, onSetKind, onSetX, on
             </select>
             {kinds.length > 0 && (
               <select
+                data-testid="layer-kind-select"
                 value={row.kinds.find(k => k.kind === row.kind && (!k.function || k.selected))?.id ?? row.kind}
                 onChange={e => {
                   const entry = row.kinds.find(k => (k.id ?? k.kind) === e.target.value)
                   if (entry) onSetKind(index, entry)
                 }}
                 style={styles.variantVariableSelect}
-                title="This layer's plot type (another layer must be drawn the same way as the first)"
+                title="This layer's plot type (a type that cannot be drawn where this layer is drawn is greyed, with the reason)"
               >
-                {kinds.map(k => (
-                  <option key={k.id ?? k.kind} value={k.id ?? k.kind} title={k.reason ?? undefined}>
-                    {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
-                  </option>
-                ))}
+                {kinds.map(k => {
+                  // A type that cannot be drawn on top of the layer this one
+                  // shares a panel with: greyed, with the reason (D1).
+                  const refused = Boolean(k.on_top) && k.kind !== row.kind
+                  return (
+                    <option
+                      key={k.id ?? k.kind}
+                      value={k.id ?? k.kind}
+                      disabled={refused}
+                      title={(refused ? k.on_top : k.reason) ?? undefined}
+                    >
+                      {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
+                    </option>
+                  )
+                })}
               </select>
             )}
             {row.hasX && (
@@ -652,19 +688,116 @@ export function LayerRows({ rows, onRename, onSetVariable, onSetKind, onSetX, on
                 no data
               </span>
             )}
+            {/* The layer's own settings (Stage 8 of plan-plot-per-layer-reduction):
+                how it is drawn, where, and in which colour. */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%', alignItems: 'center' }}>
+              {onSetSummary && (
+                <select
+                  data-testid="layer-draw-select"
+                  value={row.summary ? 'summary' : 'individual'}
+                  onChange={e => onSetSummary(index, e.target.value === 'summary')}
+                  style={styles.variantVariableSelect}
+                  title="Individual draws every record; Summary averages the deepest key into a mean and its spread. Layers drawn differently are reduced apart and overlaid."
+                >
+                  <option value="individual">Individual</option>
+                  <option value="summary">Summary (mean ± spread)</option>
+                </select>
+              )}
+              {onSetShade && row.kind === 'line' && !row.summary && (
+                <select
+                  value={row.shade}
+                  onChange={e => onSetShade(index, e.target.value as 'gradient' | 'mono')}
+                  style={styles.variantVariableSelect}
+                  title="One colour for every record, or light → dark through them"
+                >
+                  <option value="mono">One colour</option>
+                  <option value="gradient">Light → dark</option>
+                </select>
+              )}
+              {onSetPanel && panels && (
+                <select
+                  data-testid="layer-panel-select"
+                  value={row.panel ?? ''}
+                  onChange={e => onSetPanel(index, e.target.value || null)}
+                  style={styles.variantVariableSelect}
+                  title="Where this layer is drawn: on top of the first layer (the default), in a panel of its own, or in another layer's"
+                >
+                  {/* No anchor: on top of the first layer (D1, 2026-12-10;
+                      panel_assignment.anchor_of). Its own name: its own panel. */}
+                  <option value="">{index === 0 ? 'Own panel' : `On top of ${first}`}</option>
+                  {index !== 0 && <option value={row.name}>Own panel</option>}
+                  {names
+                    .filter(other => other !== row.name && other !== first)
+                    .map(other => <option key={other} value={other}>With {other}</option>)}
+                </select>
+              )}
+              {onSetColour && (row.colour ?? drawnColourOf?.(row.name)) && (
+                <>
+                  <input
+                    type="color"
+                    data-testid="layer-colour"
+                    value={row.colour ?? drawnColourOf?.(row.name) ?? undefined}
+                    onChange={e => onSetColour(index, e.target.value)}
+                    title={row.colour ? `This layer's colour (${row.colour})` : 'This layer\'s colour (automatic until you pick one)'}
+                    style={{ width: 28, height: 20, padding: 0, border: 'none', background: 'none' }}
+                  />
+                  {row.colour && (
+                    <button type="button" style={styles.linkButton} onClick={() => onSetColour(index, null)} title="Back to the automatic colour">
+                      auto
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+            {row.panelConflict && <div style={{ ...styles.hint, color: 'var(--ps-error)' }}>{row.panelConflict}</div>}
             {row.follows && <div style={styles.hint}>{row.follows}</div>}
             {row.rows !== 0 && row.notes.map(note => <div key={note} style={styles.hint}>{note}</div>)}
           </div>
         )
       })}
-      <button
-        type="button"
-        style={styles.variantAdd}
-        onClick={onAdd}
-        title="Plot another variable, or another variant of one, as a new layer"
-      >
-        + Add layer
-      </button>
+      {addKinds.length > 0 && onAddKind ? (
+        // The TYPE first, then the variable (Stage 8). A type that cannot go
+        // on top of the first layer is greyed with the backend's reason (D1).
+        <select
+          data-testid="add-layer"
+          value=""
+          onChange={e => {
+            const value = e.target.value
+            if (value.startsWith(AXIS_CHOICE)) onAddAxisLine?.(value.slice(AXIS_CHOICE.length))
+            else {
+              const entry = addKinds.find(k => k.kind === value)
+              if (entry) onAddKind(entry)
+            }
+          }}
+          style={styles.variantAdd}
+          title="Add a layer: choose how it is drawn, then the variable it draws"
+        >
+          <option value="">+ Add layer…</option>
+          <optgroup label="Plot type">
+            {addKinds.map(k => (
+              <option key={k.kind} value={k.kind} disabled={!k.available} title={k.reason ?? undefined}>
+                {KIND_LABELS[k.kind] ?? k.kind}{k.available ? '' : ' (not on top of the first layer)'}
+              </option>
+            ))}
+          </optgroup>
+          {axisCandidates.length > 0 && onAddAxisLine && (
+            <optgroup label="Event / axis lines">
+              {axisCandidates.map(name => (
+                <option key={name} value={`${AXIS_CHOICE}${name}`}>{name}</option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      ) : (
+        <button
+          type="button"
+          style={styles.variantAdd}
+          onClick={onAdd}
+          title="Plot another variable, or another variant of one, as a new layer"
+        >
+          + Add layer
+        </button>
+      )}
     </div>
   )
 }

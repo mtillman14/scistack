@@ -3,12 +3,14 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { callBackend } from '../../api'
 import { addCombine, type LevelGroup, renameCombine, switchSlot, removeCombine } from './combine'
-import type { LayerKindInfo, Spec } from './plotStudioTypes'
+import type { AddLayerKind, LayerKindInfo, Spec } from './plotStudioTypes'
 import type { Layer } from '../../generated/api-types'
 import {
   X_SLOT,
+  addAxisLine,
   addLayer,
   isAxisLine,
+  newLayer,
   layersOf,
   leadLayer,
   removeLayer,
@@ -25,6 +27,10 @@ import type { StepByStepState } from './useStepByStep'
 
 /** PlotStudio: Structure > Combine (the edits themselves live in combine.ts). Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
+/** The candidates key of a NEW axis line (no layer has this name: a layer
+ *  name is never empty-bracketed). */
+const AXIS_KEY = '[axis line]'
+
 export function useCombines(s: StudioCoreState & StepByStepState) {
   const {
     variable,
@@ -95,6 +101,21 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   // which is unique in the spec (`uniqueLayerName`).
   const drawn = useMemo(() => layersOf(spec).filter(l => !isAxisLine(l)), [spec?.layers])
 
+  /** "+ Add layer" asks for the TYPE first (Stage 8): the chosen entry is
+   *  held until the variable is picked on the canvas. */
+  const [addingKind, setAddingKind] = useState<AddLayerKind | null>(null)
+  const startAddLayer = useCallback((entry: AddLayerKind) => {
+    console.info('[layers] add: type', entry.kind, entry.available ? '' : `(refused: ${entry.reason})`)
+    if (!entry.available) return
+    setAddingKind(entry)
+    setAddingVariant(true)
+  }, [setAddingVariant])
+  /** An axis line (an "Event / axis lines" choice): one variable, no variant. */
+  const addAxisLineLayer = useCallback((variable: string) => {
+    console.info('[layers] add: axis line', variable)
+    setSpec(prev => (prev ? addAxisLine(prev, variable) : prev))
+  }, [])
+
   /** Commit what "+ Add layer" picked: a variable and, optionally, its
    *  variant. A layer joins the lead's stack group, so it takes the lead's
    *  kind (an x–y lead also lends its x: another y against the same x). On
@@ -104,6 +125,8 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   const addLayerFromPicker = useCallback(
     (next: { selection: Record<string, unknown>; name: string; variable?: string }) => {
       setAddingVariant(false)
+      const chosen = addingKind
+      setAddingKind(null)
       const variable = next.variable
       if (!variable) return
       const variant = next.selection as Record<string, string>
@@ -116,9 +139,15 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
             const first = opened?.layers?.[0]
             if (!opened || !first) return
             const slot = valueSlotName(first)
-            const layer: Layer = slot && Object.keys(variant).length
+            let layer: Layer = slot && Object.keys(variant).length
               ? { ...first, slots: { ...first.slots, [slot]: { variable, variant } } }
               : first
+            // The type chosen first wins over the variable's default one
+            // (its slots re-keyed as a type change re-keys them).
+            if (chosen && chosen.kind !== first.kind) {
+              console.info('[layers] first layer drawn as', chosen.kind, 'not', first.kind)
+              layer = setLayerKind({ layers: [layer] } as Spec, layer.name, chosen.kind as Layer['kind'], chosen.slots).layers![0]
+            }
             // The variable's default figure (roles, groups, colour) with the
             // empty plot's own name and look kept.
             setSpec(prev => ({
@@ -131,13 +160,11 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
           .catch(err => console.error('[layers] could not open', variable, err))
         return
       }
-      const kind = lead.kind === 'custom' ? 'point' : lead.kind
-      const x = lead.slots?.[X_SLOT]
-      const slots: Layer['slots'] = x
-        ? { y: { variable, variant }, x }
-        : { [valueSlotName(lead) ?? 'value']: { variable, variant } }
+      // The type chosen first; without one (an older caller), the lead's.
+      const kind = (chosen?.kind ?? (lead.kind === 'custom' ? 'point' : lead.kind)) as Layer['kind']
+      const slotNames = chosen?.slots ?? Object.keys(lead.slots ?? { value: null })
       console.info('[layers] add', variable, 'as', kind, Object.keys(variant).length ? variant : '(default variant)')
-      const layer: Layer = { name: next.name || variable, kind, slots }
+      const layer = newLayer(lead, kind, slotNames, variable, variant, next.name || variable)
       const drawsIt = layersOf(spec).some(l => Object.values(l.slots ?? {}).some(s => s.variable === variable))
       if (next.name || !drawsIt) {
         setSpec(prev => (prev ? addLayer(prev, layer) : prev))
@@ -156,7 +183,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
           setSpec(prev => (prev ? addLayer(prev, layer, label) : prev))
         })
     },
-    [spec, sourceParams]
+    [spec, sourceParams, addingKind]
   )
 
   const removeLayerRow = useCallback((index: number) => {
@@ -201,7 +228,9 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   useEffect(() => {
     if (csvPath || !spec) return
     let cancelled = false
-    const asks: [string, string | null, string][] = [['', null, 'value']]
+    // '' = a new layer's value; AXIS_KEY = a new axis line's variable
+    // (`slot_candidates(slot="axis_line")`, the owner of what one takes).
+    const asks: [string, string | null, string][] = [['', null, 'value'], [AXIS_KEY, null, 'axis_line']]
     for (const layer of drawn) {
       const slot = valueSlotName(layer)
       if (slot) asks.push([layer.name, layer.name, slot])
@@ -220,8 +249,13 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidateKey, csvPath])
-  /** What "+ Add layer" may pick: what stacks with the lead (any plottable
-   *  variable on an empty plot). A CSV has one table: its measures. */
+  /** What "+ Add layer" may pick: any plottable variable (a layer that
+   *  cannot stack with the lead is reduced apart, Stage 7). A CSV has one
+   *  table: its measures. */
+  /** The new axis line's variables (`slots.AXIS_LINE_SHAPES`, via the backend). */
+  const axisCandidates = candidates[AXIS_KEY]?.axis_line ?? []
+  /** The types "+ Add layer" offers, each with why it cannot go on top. */
+  const addKinds = capabilities?.add_layer ?? []
   const addable = csvPath
     ? (describe?.catalog?.measures ?? []).filter(m => m.plottable).map(m => m.name)
     : candidates['']?.value ?? []
@@ -358,13 +392,20 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
           /** What the slot resolved to, in words ("latest" as the version). */
           label: (slot && info?.slots?.[slot]?.label) || '',
           x: layer.slots?.[X_SLOT]?.variable ?? null,
-          hasX: Boolean(layer.slots && X_SLOT in layer.slots),
+          hasX: Boolean(layer.slots && X_SLOT in layer.slots)
+            || Boolean(info?.kinds?.find(k => k.kind === layer.kind)?.slots?.includes(X_SLOT)),
           lead: index === 0,
           rows: info?.rows,
           drawn: info?.drawn,
           notes: info?.notes ?? [],
           follows: info?.follows ?? null,
           kinds: info?.kinds ?? [],
+          /** The row's own settings (Stage 8: on the layer, not the figure). */
+          summary: Boolean(layer.summary),
+          shade: layer.shade ?? 'mono',
+          colour: layer.colour ?? null,
+          panel: layer.panel ?? null,
+          panelConflict: capabilities?.panels?.conflicts?.[layer.name] ?? null,
           frozen: value?.follow_latest ? {} : value?.frozen ?? {},
           followLatest: Boolean(value?.follow_latest),
           candidates: candidates[layer.name] ?? {},
@@ -382,6 +423,10 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     switchCombineSlot,
     removeLevelGroup,
     addLayerFromPicker,
+    startAddLayer,
+    addAxisLineLayer,
+    axisCandidates,
+    addKinds,
     removeLayerRow,
     editLayerRow,
     setLayerRowKind,

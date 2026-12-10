@@ -387,9 +387,11 @@ def _attach_axis_lines(
             continue
         if narrowed.notes:
             notes.setdefault(layer.name, []).extend(narrowed.notes)
-        if own.measures and own.measures[0].shape is not Shape.SCALAR:
+        shape = own.measures[0].shape if own.measures else Shape.SCALAR
+        if shape.value not in slot_rules.AXIS_LINE_SHAPES:
             notes.setdefault(layer.name, []).append(
-                f"{slot.variable} is not one number per record, so it has no single line to draw."
+                f"{slot.variable} is neither one number nor one list of numbers per "
+                f"record, so it has no lines to draw."
             )
             continue
         value = own.measure_names[0]
@@ -407,7 +409,11 @@ def _attach_axis_lines(
             )
             continue
         values = narrowed.frame[[*keys, value]].rename(columns={value: slot.variable})
-        table = join_reference(table, slot.variable, keys, values)
+        # A 1-D variable is a list of event positions per record: one line
+        # each (plan-plot-per-layer-reduction, Stage 5; reduce.reference).
+        table = join_reference(
+            table, slot.variable, keys, values, vector=shape is Shape.SERIES_1D
+        )
         Log.info("[layers] axis line %s: %s joined", layer.name, slot.variable, layer=LAYER)
     return table
 

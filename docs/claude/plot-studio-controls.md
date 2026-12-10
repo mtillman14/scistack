@@ -33,15 +33,14 @@ The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
 | Group | Section | Control | Writes |
 |---|---|---|---|
-| **Data** | Layers (`LayerRows`, rows from `capabilities.layers`) | per layer: name, variable (`plot_slot_candidates`), plot type (the layer's own `kinds`), x (x–y types), ⋔ variant (one choice), ✕; + Add layer | `layers[]` (`layers.ts`: `renameLayer`, `setSlotVariable`, `setLayerKind`, `setSlotVariant`, `removeLayer`, `addLayer`) |
+| **Data** | Layers (`LayerRows`, rows from `capabilities.layers`) | per layer: name, variable (`plot_slot_candidates`: every plottable variable), plot type (`layer-kind-select`; a type that cannot be drawn where the layer is, greyed with `kinds[].on_top`), x (x–y types), ⋔ variant (one choice), ✕; then its own settings (Stage 8, 2026-12-10): Individual / Summary (`layer-draw-select`), Shade (a line drawn Individual), Panel (`layer-panel-select`, only with a level and 2+ layers: On top of <first> / Own panel / With <layer>, the refusal from `capabilities.panels.conflicts` under it), colour swatch (`layer-colour`, showing the drawn colour, `colorEdit.drawnLayerColour`; "auto" clears). **+ Add layer…** (`add-layer`): the plot TYPE first (`capabilities.add_layer`, a type that cannot go on top of the first layer greyed with `slots.scale_problem`'s reason), then the variable on the canvas picker; or **Event / axis lines** → a variable (`slot_candidates(slot="axis_line")`: scalar or 1-D) | `layers[]` (`layers.ts`: `renameLayer`, `setSlotVariable`, `setLayerKind`, `setSlotVariant`, `removeLayer`, `newLayer` + `addLayer`, `addAxisLine`, `setSummary`/`setShade`(layer), `setLayerPanel`); `layers[].colour` |
 | | Schema keys | location picker button | `location_filter` |
 | | Filters | level pickers, range | `filters` |
 | | Time zone (only when a datetime is in play; `capabilities.time_zone`) | Place at: Local time / Convert to <zone> / Other zone… (docs/claude/plot-datetimes.md) | `time_zone` |
 | **Figure** (layers plan; `FigureGroup.tsx`, edits in `layers.ts`) | One figure per… | Not set / Whole dataset / a schema key | `figure_level` (setting it clears `roles`/`groups`: the backend's `figure_level_roles` decides, explicit roles win) |
-| | Inside each figure (only with a level) | Colour by (keys inside the figure), Draw (Individual / Summary), Shade (1-D Individual: One colour / Light → dark); the backend's `marks[].text` verbatim | `color`; `layers[].summary` (+ line↔band) and `layers[].shade` on every drawn layer (`layers.ts setSummary/setShade`; per layer once the layer cards land) |
-| | Panels (only with a level and 2+ layers) | per layer: On top of <first layer> (default) / Own panel / With <layer>; the refusal (`capabilities.panels.conflicts`) | `layers[].panel` (none = on top of the first; its own name = own panel; D1 2026-12-10) |
-| | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); + Add axis line… (scalar variables) | `axis_line` layers (`layers[].axis`) |
-| **Chart** | Plot type | kind grid (the lead layer's) | `layers[lead].kind` + its slots re-keyed (`kindTiles.applyTile`) |
+| | Inside each figure (only with a level) | Colour by (keys inside the figure); the backend's `marks[].text` verbatim, one per layer of every reduction group (Draw, Shade and Panels moved onto the layer rows, Stage 8) | `color` |
+| | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); added from Data → Layers → + Add layer → Event / axis lines | `axis_line` layers (`layers[].axis`) |
+| **Chart** | Plot type | no tile grid since Stage 8 (the type is on each layer row); + New plot type, a plot type's options, the per-record value of a 1-D measure | `layers[lead].custom`, `layers[lead].cell_statistic` |
 | | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `layers[lead].custom.as_table` |
 | | | Per-record value (1-D only) | `layers[lead].cell_statistic` |
 | **Structure** | Combine | combine rows (one line collapsed, one open at a time; bucket-first editor), + Combine levels of… | `level_groups` (`mapping`, `unmatched`, `active`) |
@@ -70,7 +69,10 @@ Right rail: Saved plots (`SavedPlotsRail.tsx`), then Presets (`PresetsSection.ts
 ## Why each control sits where it does
 
 - **Plot type comes first.** The kind decides what Grouping, Statistics and the
-  mark weights offer, so it is the first decision about the figure.
+  mark weights offer, so it is the first decision about the figure. Since 2026-12-10
+  (Stage 8 of `.claude/plan-plot-per-layer-reduction.md`) it is the first
+  decision about each LAYER: "+ Add layer" asks for the type, then the
+  variable, and the type lives on the layer's row only (NOTE 4).
 - **Roles belong to Structure; how collapsed data is summarised belongs to
   Statistics.** The collapse *role* stays with the other roles. Centre, spread
   and the sample overlay describe what happens to collapsed data, so they sit

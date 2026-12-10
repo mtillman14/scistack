@@ -2181,16 +2181,17 @@ def slot_candidates(db, spec_payload: dict | None, layer: str | None, slot: str)
     The one owner of the rail's slot pickers (layers plan, S4); the source
     answers each question (CLAUDE.md NOTE 3):
 
-    * the LEAD layer's value / y slot (or a new layer on an empty plot):
-      every plottable variable;
-    * another layer's value / y slot: what stacks with the lead's variable
-      (``stackable_report``: same shape and schema level);
+    * any layer's value / y slot: every plottable variable (since
+      2026-12-10 a layer that cannot stack with the lead is reduced apart
+      and overlaid, ``compiled.reduction_groups``);
     * an ``x`` slot: what can supply an x axis for that layer's y
       (``joinable_with``);
-    * an axis line's value: every scalar variable (it broadcasts onto the
-      panels, ``reduce.layers._attach_axis_lines`` checks the levels).
+    * an axis line's value (or ``slot="axis_line"``: a NEW axis line, the
+      add-layer picker's "Event / axis lines"): every variable of an
+      ``AXIS_LINE_SHAPES`` shape (it broadcasts onto the panels,
+      ``reduce.layers._attach_axis_lines`` checks the levels).
     """
-    from scistackplot.model.compiled import lead_layer, slot_of
+    from scistackplot.model.compiled import slot_of
     from scistackplot.model.slots import is_axis_line
 
     from scistack_gui.runtime.db import db_connection
@@ -2200,31 +2201,25 @@ def slot_candidates(db, spec_payload: dict | None, layer: str | None, slot: str)
         source = get_source(db)
         catalog = source.describe()
         plottable = [m["name"] for m in catalog.get("measures", []) if m.get("plottable")]
-        lead = lead_layer(spec)
         target = next((l for l in spec.layers if l.name == layer), None)
         rejected: dict[str, str] = {}
-        if target is not None and is_axis_line(target):
-            offered = [m["name"] for m in catalog.get("measures", []) if m.get("shape") == "scalar"]
-            why = "axis line: scalar variables"
+        if slot == "axis_line" or (target is not None and is_axis_line(target)):
+            from scistackplot.model.slots import AXIS_LINE_SHAPES
+
+            offered = [m["name"] for m in catalog.get("measures", []) if m.get("shape") in AXIS_LINE_SHAPES]
+            why = f"axis line: {'/'.join(AXIS_LINE_SHAPES)} variables"
         elif slot == "x":
             y = slot_of(target, "y") if target is not None else None
             offered = list(source.joinable_with(y.variable)) if y is not None else []
             why = f"x for {y.variable if y else '(no y yet)'}: joinable_with"
-        elif lead is None or (target is not None and target.name == lead.name):
-            offered = plottable
-            why = "lead layer: every plottable variable"
         else:
-            lead_y = slot_of(lead, "y")
-            report = (
-                source.stackable_report(lead_y.variable)
-                if lead_y is not None and hasattr(source, "stackable_report")
-                else {"offered": source.stackable_with(lead_y.variable) if lead_y else plottable, "rejected": {}}
-            )
-            offered = [v if isinstance(v, str) else v.get("name") for v in report["offered"]]
-            if lead_y is not None and lead_y.variable not in offered:
-                offered.insert(0, lead_y.variable)  # the same variable at another variant
-            rejected = dict(report.get("rejected") or {})
-            why = f"stacked with {lead_y.variable if lead_y else '?'}: stackable_report"
+            # Every layer, lead or not (plan-plot-per-layer-reduction, Stage
+            # 7): a layer that cannot stack with the lead is reduced in its
+            # own group and overlaid, so nothing is filtered here. One that
+            # cannot join its group's table says why on its row
+            # (`LongTable.layer_notes`).
+            offered = plottable
+            why = "every plottable variable"
     logger.info(
         "[layers] slot candidates for %s.%s (%s): %d offered, %d rejected",
         layer or "(new layer)", slot, why, len(offered), len(rejected),

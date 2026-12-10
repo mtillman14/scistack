@@ -97,8 +97,8 @@ export type PlotSpecAction =
   | { type: 'setTimeZone'; mode: string }
   // Figure (layers.ts)
   | { type: 'setFigureLevel'; level: string | null }
-  | { type: 'setSummary'; summary: boolean }
-  | { type: 'setShade'; shade: 'gradient' | 'mono' }
+  | { type: 'setSummary'; summary: boolean; layer?: string }
+  | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
   | { type: 'addAxisLine'; variable: string; axis?: 'x' | 'y' }
   | { type: 'setAxisLineAxis'; layer: string; axis: 'x' | 'y' }
@@ -179,9 +179,9 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     case 'setFigureLevel':
       return setFigureLevel(spec, action.level)
     case 'setSummary':
-      return setSummary(spec, action.summary)
+      return setSummary(spec, action.summary, action.layer)
     case 'setShade':
-      return setShade(spec, action.shade)
+      return setShade(spec, action.shade, action.layer)
     case 'setLayerPanel':
       return setLayerPanel(spec, action.layer, action.anchor)
     case 'addAxisLine':

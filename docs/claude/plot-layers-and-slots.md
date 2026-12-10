@@ -115,8 +115,39 @@ shares that layer's (`panel_assignment.anchor_of`). With every layer in one
 panel there is no `Panel` factor at all. Before 2026-12-10 no `panel` meant a
 panel of its own.
 
-**Not yet per group** (later stages of the plan): Export code and Save data
-read the lead group only; event lines (a 1-D vector of times) are refused.
+**Exports (Stage 6):** Save data writes every group's rows, told apart by
+`Layer` (`plot_data`; a group that cannot be saved, e.g. 1-D, is left out
+with `[plot-data] group <i> [...] not written: <why>`). Export code draws the
+LEAD group only and names the other layers in a `# NOT DRAWN by this code`
+comment and a `[codegen]` WARN (`codegen._not_exported_note`); one helper
+per layer is deferred.
+
+**What can go on top of what (Stage 7):** `slots.axis_scales(kind)` says what
+a type's x and y measure (numeric, categorical, count, density; None for a
+heatmap or plot_ function, which fills its panel alone);
+`slots.scale_problem(kind, under)` is the ONE answer to "can this be drawn on
+top of that", read by `panel_assignment.panel_conflicts` (a refused share is
+kept in its own panel, logged `[panel_conflict]`), by
+`capabilities.add_layer` (the "+ Add layer" types, D1) and by
+`capabilities.layers[].kinds[].on_top` (a row's type select).
+`panel_report` judges the WHOLE plot's layers (`CompiledSpec.all_layers`):
+found 2026-12-10, it had judged only the lead group's.
+
+## Event lines: an axis line from a 1-D vector (2026-12-10, Stage 5)
+
+An axis line's variable may be one number per record (one line) or a 1-D
+list per record, its elements EVENT positions (heel strikes at 1.2, 2.3, 3.5
+s): one line per element, in its record's trace colour, never averaged. The
+accepted shapes are `slots.AXIS_LINE_SHAPES` (the one owner; the loader
+`reduce.layers._attach_axis_lines` and the GUI's
+`plot_service.slot_candidates` read it). `reference.join_reference(vector=True)`
+puts each record's float array in its rows' cell (a `1d` measure);
+`reference.reference_marks` emits one `ReferenceMark` per element. Under a
+Summary there is no record trace to draw on, so `reference_problem` refuses
+with `reference.EVENTS_AVERAGED` (logged `[reference] <var> not drawn: …`,
+and in `capabilities.references[].problem`). Tests:
+`scistackplot/tests/test_event_lines.py`, workflow 2 of
+`scistackplotdb/tests/test_layers_compose.py`.
 
 Log lines: `[compose] group <i> [...]: N figure(s), M panel(s), R row(s)`,
 `[compose] figure <label>: P panel(s) (A added), layers [...]`,
@@ -256,7 +287,7 @@ in the picker is kept as typed. Log: `[layers] label for another <var> at
   - `x` → what joins with the layer's y (`joinable_with`);
   - the lead layer, or an empty plot → every plottable variable;
   - another layer → what stacks with the lead's variable (`stackable_report`);
-  - an axis line → scalar variables.
+  - an axis line → scalar or 1-D variables (`slots.AXIS_LINE_SHAPES`).
 - "+ Add layer" opens the picker on what the plot may take next (`addable`).
 - **The ⋔ picker greys a level that has no records** with the slot's other
   choices (a parameter checkbox, an unmapped level, or a version in a

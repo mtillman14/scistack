@@ -1,7 +1,10 @@
 """Axis lines from scalar variables — the ONE owner (layers plan, Stage 6).
 
 "Plot the timeseries of an angle and overlay a vertical line showing where
-x = the peak angle" (user, 2026-12-08). An axis-line LAYER (``PlotKind.AXIS_LINE``,
+x = the peak angle" (user, 2026-12-08). Since 2026-12-10 the variable may
+also be a 1-D vector per record, its elements EVENT positions ("heel strikes
+at 1.2, 2.3 and 3.5 s"): one line per element, on that record's trace
+(plan-plot-per-layer-reduction, Stage 5). An axis-line LAYER (``PlotKind.AXIS_LINE``,
 compiled to :class:`~scistackplot.model.compiled.AxisLine`) names a scalar
 variable and one variant of it; its values are drawn as lines across a panel's axis, never as marks.
 
@@ -79,12 +82,18 @@ class ReferenceMark:
 
 
 def join_reference(
-    table: LongTable, variable: str, keys: list[str], values: pd.DataFrame
+    table: LongTable,
+    variable: str,
+    keys: list[str],
+    values: pd.DataFrame,
+    *,
+    vector: bool = False,
 ) -> LongTable:
     """``table`` with ``variable`` broadcast onto its rows on ``keys``, as a
-    scalar measure. ``values`` has ``[*keys, variable]`` (a covariate's frame).
-    Keys are matched as text, as every level is. Rows with no value get NaN,
-    counted in the log."""
+    scalar measure, or (``vector``) a 1-D one: each row's cell the record's
+    event positions as a float array. ``values`` has ``[*keys, variable]``
+    (a covariate's frame). Keys are matched as text, as every level is. Rows
+    with no value get NaN, counted in the log."""
     frame = table.frame
     on = [k for k in keys if k in frame.columns]
     if not on:
@@ -99,17 +108,44 @@ def join_reference(
     }
     composed = list(zip(*(frame[k].astype(str) for k in on)))
     joined = frame.copy()
-    joined[variable] = pd.to_numeric(pd.Series([lookup.get(t) for t in composed], index=frame.index), errors="coerce")
-    missing = int(joined[variable].isna().sum())
+    if vector:
+        cells = [_events(lookup.get(t)) for t in composed]
+        joined[variable] = pd.Series(cells, index=frame.index, dtype=object)
+        missing = sum(cell is None for cell in cells)
+    else:
+        joined[variable] = pd.to_numeric(pd.Series([lookup.get(t) for t in composed], index=frame.index), errors="coerce")
+        missing = int(joined[variable].isna().sum())
     Log.info(
         "[reference] %r joined on %s: %d of %d row(s) have a value",
         variable, on, len(joined) - missing, len(joined), layer=LAYER,
     )
     measures = [m for m in table.measures if m.name != variable]
-    measures.append(MeasureInfo(name=variable, shape=Shape.SCALAR, keys=list(on)))
+    measures.append(
+        MeasureInfo(name=variable, shape=Shape.SERIES_1D if vector else Shape.SCALAR, keys=list(on))
+    )
     from dataclasses import replace
 
     return replace(table, frame=joined, measures=measures)
+
+
+def _events(value: Any) -> "np.ndarray | None":
+    """A record's event positions as a float array (NaNs dropped), or None
+    for no value."""
+    if value is None:
+        return None
+    try:
+        array = np.asarray(value, dtype=float).ravel()
+    except (TypeError, ValueError):
+        return None
+    return array[~np.isnan(array)]
+
+
+#: Why event lines are not drawn over averaged records.
+EVENTS_AVERAGED = (
+    "{variable} holds several events per record, drawn one line each on the "
+    "record's own trace; this figure averages its records (Summary), so there "
+    "is no trace to draw them on. Draw Individual records to see them."
+)
 
 
 @takes_compiled
@@ -117,7 +153,11 @@ def reference_problem(spec: PlotSpec, table: LongTable, ref: AxisLine) -> str | 
     """Why ``ref`` cannot be drawn on this figure, or None."""
     if ref.variable not in table.measure_names:
         return f"{ref.variable} is not loaded with this figure."
-    if table.shape_of(ref.variable) is not Shape.SCALAR:
+    shape = table.shape_of(ref.variable)
+    if shape is Shape.SERIES_1D:
+        if spec.figure_level is not None and spec.summary:
+            return EVENTS_AVERAGED.format(variable=ref.variable)
+    elif shape is not Shape.SCALAR:
         return f"{ref.variable} is not one number per record, so it has no single line to draw."
     from ..model.compiled import stacked_variables
 
@@ -171,10 +211,6 @@ def reference_marks(
         named = dict(zip(by, key))
         own = [k for k in keys if k in group.columns]
         located = group.drop_duplicates(subset=own) if own else group.iloc[:1]
-        values = pd.to_numeric(located[ref.variable], errors="coerce").dropna()
-        if values.empty:
-            continue
-        distinct = values.to_numpy(dtype=float)
         dash_parts = [str(named[c]) for c in uncoloured if c in named]
         common = dict(
             variable=ref.variable,
@@ -182,6 +218,18 @@ def reference_marks(
             color_level=named.get(color) if color else None,
             dash_id=_SEPARATOR.join(dash_parts) if dash_parts else None,
         )
+        cells = located[ref.variable]
+        if len(cells) and cells.map(lambda c: isinstance(c, np.ndarray)).any():
+            # Event positions (a 1-D variable): one line per element of each
+            # record, in the record's series colour; never averaged.
+            for cell in cells:
+                if isinstance(cell, np.ndarray):
+                    marks.extend(ReferenceMark(value=float(v), **common) for v in cell)
+            continue
+        values = pd.to_numeric(cells, errors="coerce").dropna()
+        if values.empty:
+            continue
+        distinct = values.to_numpy(dtype=float)
         if len(distinct) == 1:
             marks.append(ReferenceMark(value=float(distinct[0]), **common))
         else:

@@ -14,6 +14,7 @@ import {
   plotColor,
   plotMarkColor,
   withPlotColor,
+  drawnLayerColour,
   type Colorable,
   type ColorableLevel,
 } from './colorEdit.js'
@@ -104,4 +105,20 @@ test('flush commits at once and cancel drops the pending value', () => {
   d.cancel()
   d.flush()
   assert.deepEqual(seen, ['#000001'])
+})
+
+test("a layer row's swatch shows the colour the figure draws it in", () => {
+  const colorable = [
+    { factor: 'Layer', key: 'Layer', role: 'colour', name: 'Layer', truncated: false, levels: [
+      { raw: 'Band', text: 'Band', hex: '#1f77b4', origin: 'palette' },
+      { raw: 'Points', text: 'Points', hex: '#d62728', origin: 'pinned' },
+    ] },
+  ] as unknown as Colorable[]
+  assert.equal(drawnLayerColour(colorable, 'Points'), '#d62728')
+  assert.equal(drawnLayerColour(colorable, 'Missing'), null)
+  const single = [{ factor: null, key: null, role: 'marks', name: '', truncated: false, levels: [
+    { raw: '', text: '', hex: '#333333', origin: 'default' },
+  ] }] as unknown as Colorable[]
+  assert.equal(drawnLayerColour(single, 'Knee'), '#333333', 'one layer: the single mark colour')
+  assert.equal(drawnLayerColour([], 'Knee'), null, 'no figure yet')
 })

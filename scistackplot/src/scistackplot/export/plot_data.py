@@ -340,7 +340,63 @@ def plot_data(
     fields_as_columns: bool = True,
 ) -> pd.DataFrame:
     """The long table ``spec``'s figures are drawn from — every figure of the
-    fan-out in one frame, the figure keys as columns.
+    fan-out in one frame, the figure keys as columns. A plot of several
+    reduction groups (``reduce.compose``) writes each group's rows, the
+    ``Layer`` column telling them apart (plan-plot-per-layer-reduction,
+    Stage 6). ``depth`` is the lead group's; a group that does not offer it
+    writes its plotted rows, and the log says so. A group that cannot be
+    saved (a 1-D one) is left out with its reason logged; only when no group
+    can be saved is the first group's reason raised.
+    """
+    if not getattr(spec, "overlays", None) or depth == NOT_PLOTTED_DEPTH:
+        return _plot_data_group(spec, table, depth=depth, fields_as_columns=fields_as_columns)
+    from dataclasses import replace
+
+    from ..reduce.resolve import _overlay_pairs, _plan
+
+    pieces: list[pd.DataFrame] = []
+    first_error: ValueError | None = None
+    groups = [(replace(spec, overlays=[]), table), *_overlay_pairs(spec, table)]
+    for index, (group, group_table) in enumerate(groups):
+        if group_table is None:
+            Log.warn("[plot-data] group %d %s has no table: not written", index, group.drawn_layer_names, layer=LAYER)
+            continue
+        try:
+            mine = depth
+            if depth is not None and index > 0:
+                plan = _plan(group, group_table)
+                plan_options = data_export_options(plan.spec, plan.roles, plan.table, plan.shape)
+                if depth not in [d.key for d in plan_options.depths]:
+                    Log.info(
+                        "[plot-data] group %d %s has no depth %r: its plotted rows written",
+                        index, group.drawn_layer_names, depth, layer=LAYER,
+                    )
+                    mine = None
+            pieces.append(
+                _plot_data_group(group, group_table, depth=mine, fields_as_columns=fields_as_columns)
+            )
+        except ValueError as exc:
+            first_error = first_error or exc
+            Log.warn("[plot-data] group %d %s not written: %s", index, group.drawn_layer_names, exc, layer=LAYER)
+    if not pieces:
+        raise first_error or ValueError("No layer of this plot has data to save.")
+    frame = pd.concat(pieces, ignore_index=True, sort=False)
+    Log.info(
+        "[plot-data] %d reduction group(s): %s row(s) -> %d",
+        len(pieces), [len(p) for p in pieces], len(frame), layer=LAYER,
+    )
+    return frame
+
+
+def _plot_data_group(
+    spec: PlotSpec,
+    table: LongTable,
+    *,
+    depth: str | None = None,
+    fields_as_columns: bool = True,
+) -> pd.DataFrame:
+    """:func:`plot_data` of ONE reduction group (the whole plot when there
+    is only one).
 
     ``depth`` is a :class:`DataDepth` key from :func:`data_export_options`;
     None is the default (the plotted sample). Raises :class:`ValueError` (a

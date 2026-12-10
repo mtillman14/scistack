@@ -9,7 +9,6 @@ import { LayerRows, LevelPicker, RangeFilter, CombineEditor, BucketAdder, groupi
 import { HistogramSection, KdeSection, RegressionSection } from './ContinuousSections'
 import TimeZoneSection from './TimeZoneSection'
 import { KIND_LABELS, Role, fallbackRoles } from './plotStudioTypes'
-import { tileKey, isTileSelected } from './kindTiles'
 import { type Statistic, type ErrorBand } from '../../generated/api-types'
 import { compareSummary } from './compare'
 import CompareSection from './CompareSection'
@@ -29,8 +28,8 @@ import { type Labelable } from './aliasEdit'
 import ColorsSection from './ColorsSection'
 import FigureHooksSection from './FigureHooksSection'
 import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
-import { gridSections, withOption, withSlot } from './plotTypes'
-import { type Colorable, plotMarkColor } from './colorEdit'
+import { withOption, withSlot } from './plotTypes'
+import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection } from './FigureGroup'
 
@@ -61,8 +60,13 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
     layerRows,
     temporalMeta,
     dispatchSpec,
+    startAddLayer,
+    addAxisLineLayer,
+    axisCandidates,
+    addKinds,
   } = s
   const lead = leadVariable(spec)
+  const nameAt = (index: number) => layerRows[index]?.name
   return (
     <Group
       title="Data"
@@ -105,7 +109,7 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
       {spec && (
         <Section
           title="Layers"
-          hint="Each layer plots one variable, narrowed to one variant (latest code unless you choose). Layers stack on one figure; one after the first is drawn the same way as the first."
+          hint="Each layer is a plot type and the variable it draws, narrowed to one variant (latest code unless you choose). A new layer is drawn on top of the first; each sets its own Individual / Summary, panel and colour."
         >
           <LayerRows
             rows={layerRows}
@@ -121,6 +125,33 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
             onEdit={index => setVariantEditor(index)}
             onRemove={removeLayerRow}
             onAdd={() => setAddingVariant(true)}
+            addKinds={addKinds}
+            axisCandidates={axisCandidates}
+            onAddKind={startAddLayer}
+            onAddAxisLine={addAxisLineLayer}
+            panels={Boolean(spec.figure_level) && layerRows.length > 1}
+            onSetSummary={(index, summary) => {
+              const layer = nameAt(index)
+              if (layer) dispatchSpec({ type: 'setSummary', summary, layer })
+            }}
+            onSetShade={(index, shade) => {
+              const layer = nameAt(index)
+              if (layer) dispatchSpec({ type: 'setShade', shade, layer })
+            }}
+            onSetPanel={(index, anchor) => {
+              const layer = nameAt(index)
+              if (layer) dispatchSpec({ type: 'setLayerPanel', layer, anchor })
+            }}
+            drawnColourOf={name =>
+              drawnLayerColour(
+                (s.figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? [],
+                name,
+              )
+            }
+            onSetColour={(index, colour) => {
+              const layer = nameAt(index)
+              if (layer) dispatchSpec({ type: 'setLayerColour', layer, colour })
+            }}
           />
         </Section>
       )}
@@ -195,7 +226,6 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
     capabilities,
     openGroups,
     toggleGroup,
-    setKind,
     setInputAsTable,
     setCellStatistic,
     setCategorical,
@@ -224,33 +254,10 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
         perRecord: capabilities?.cell_collapse?.active ? leadLayer(spec)?.cell_statistic ?? 'mean' : null,
       })}
     >
-      <Section title="Plot type">
-        {/* Built-in kinds and the user's plot types, one list from the backend
-            (`capabilities(plot_types=)`), grouped by where they come from. */}
-        {gridSections(capabilities?.kinds ?? []).map(section => (
-          <div key={section.title ?? 'kinds'}>
-            {section.title && <div style={styles.hint}>{section.title}</div>}
-            <div style={styles.kindGrid}>
-              {section.entries.map(info => (
-                <label
-                  key={tileKey(info)}
-                  style={{ ...styles.kindRow, opacity: info.available ? 1 : 0.45 }}
-                  title={info.reason ?? info.type?.description ?? ''}
-                >
-                  <input
-                    type="radio"
-                    name="plot-kind"
-                    checked={isTileSelected(info, spec)}
-                    disabled={!info.available}
-                    onChange={() => setKind(info)}
-                    style={{ marginRight: 6 }}
-                  />
-                  {info.label ?? KIND_LABELS[info.kind] ?? info.kind}
-                </label>
-              ))}
-            </div>
-          </div>
-        ))}
+      <Section title="Plot type" hint="Each layer's type is chosen on its row in Data → Layers (a new layer: + Add layer). Here: a new plot type of your own, and the chosen type's options.">
+        {/* The tile grid that set the lead layer's type was removed in Stage 8
+            of plan-plot-per-layer-reduction (NOTE 4: one control per concept,
+            the row's type select). */}
         {!csvPath && <NewFileForm kind="plot_type" onCreated={selectNewType} />}
         {custom?.type && custom.level === 'panel' && (
           <PlotTypePanel
