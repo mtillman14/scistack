@@ -2564,7 +2564,10 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
         }
         display = dict(edges.get("display") or {})
         at = sorted(as_table) if as_table else []
-        key = (
+        # Everything about the config EXCEPT which version of its glue ran.
+        # Configs equal here are one wiring run under successive glue
+        # versions (:func:`drop_superseded_glue_versions`).
+        wiring_key = (
             # Named outputs are which figure (identity); display text is a
             # newer version of it, but its invocations carry other ids, so the
             # predictor needs each set as recorded.
@@ -2573,10 +2576,9 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
             tuple(sorted(input_types.items())),
             tuple(sorted(selectors.items())),
             constants_identity_key(constants),
-            tuple(sorted(constant_glue.items())),
-            tuple(sorted(pathinput_glue.items())),
             tuple(sorted(path_inputs.items())),
-            tuple(sorted(glue_chains.items())),
+            # Glue NAMES: a different chain is a different call site.
+            tuple(sorted((p, names) for p, (_h, names) in glue_chains.items())),
             constants_identity_key(site_cfg["glue_extras"]),
             tuple(at),
             distribute_option(distribute),
@@ -2587,6 +2589,14 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
             # Likewise a different narrowing below that level.
             edges.get("selection"),
         )
+        # The glue VERSION: body hashes (chain hash) and the virtual records
+        # derived from them (a constant's also folds in the glued value).
+        glue_version = (
+            tuple(sorted((p, h) for p, (h, _names) in glue_chains.items())),
+            tuple(sorted(constant_glue.items())),
+            tuple(sorted(pathinput_glue.items())),
+        )
+        key = (wiring_key, glue_version)
         if key not in configs:
             configs[key] = {
                 "input_types": input_types,
@@ -2618,6 +2628,8 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 "iteration_level": None if level is None else list(level),
                 # The axis this config narrowed by (SelectionAxis.to_json), or None.
                 "selection": edges.get("selection"),
+                # Equal for every glue version of one wiring.
+                "wiring_key": wiring_key,
                 "invocation_ids": set(),
             }
         configs[key]["invocation_ids"].add(inv_id)
@@ -2640,6 +2652,117 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
                 else None
             )
     return list(configs.values())
+
+
+#: Config fields that describe one recorded call, not what the call was.
+_CONFIG_BOOKKEEPING = ("invocation_ids", "wiring_key", "schema_keys", "iterated_keys")
+
+
+def log_configs_sharing_a_call_id(fn_name: str, configs: list[dict]) -> None:
+    """Say, at INFO, which fields differ between configs of ONE call site.
+
+    Diagnostic only. Each config of a call site is predicted separately, so
+    two of them double the expected set, and the node is red whenever one of
+    them can no longer be written. From outside that reads `N expected
+    invocation(s) not present` with nothing naming the second config
+    (scistack-debug.log 2026-12-11 15:27, ``filterDelsys``: ``matched 2/2
+    config(s)``, 14 present, 14 missing, and no line saying how the two
+    differed). The call id ignores glue body hashes, selectors, display
+    constants, the level and a selection, so those are what can show up here.
+    """
+    by_call: dict = {}
+    for cfg in configs:
+        by_call.setdefault(config_call_id(fn_name, cfg), []).append(cfg)
+    for cid, group in by_call.items():
+        if len(group) < 2:
+            continue
+        differing = {
+            field: [repr(c.get(field)) for c in group]
+            for field in sorted(set().union(*group))
+            if field not in _CONFIG_BOOKKEEPING
+            and len({repr(c.get(field)) for c in group}) > 1
+        }
+        logger.info(
+            "expected_invocations(%s): call_id=%s has %d recorded config(s) "
+            "(%s invocation(s) each); they differ in %s",
+            fn_name,
+            cid,
+            len(group),
+            [len(c["invocation_ids"]) for c in group],
+            differing or "nothing but their invocations",
+        )
+
+
+def drop_superseded_glue_versions(duck, fn_name: str, configs: list[dict]) -> list[dict]:
+    """``configs`` without the older glue versions of each wiring.
+
+    THE owner of "which glue version of a call site is expected". An edited
+    glue body (or a glued constant whose value changed) is a new VERSION at
+    the same call site, exactly like an edited function body. The function's
+    version is passed in live (``fn_hash``), so an old one is never predicted.
+    A glue's version is read from history, so until 2026-12-11 every version
+    ever run stayed a config of its own and was predicted over the current
+    inputs forever. Once an input was saved again, the old version's
+    invocations over the new records could never be written, and the node
+    read red after every clean run (scistack-debug.log 2026-12-11 15:27,
+    ``state(filterDelsys ...): red (up_to_date=14, stale=0, missing=14)``).
+
+    Configs sharing ``wiring_key`` (:func:`function_variant_configs`) differ
+    only by glue version. The one whose outputs were saved last is current;
+    the rest are dropped. Save time, not ``_run``: a terminal MATLAB run
+    leaves no ``_run`` row. No query unless some wiring has two versions.
+
+    Limit: a glue edited and NOT yet re-run is not seen here (the newest
+    recorded version is still the old one). ``skip_computed`` sees it at run
+    time, as before.
+    """
+    by_wiring: dict = {}
+    for cfg in configs:
+        by_wiring.setdefault(cfg.get("wiring_key"), []).append(cfg)
+    contested = [g for k, g in by_wiring.items() if k is not None and len(g) > 1]
+    if not contested:
+        return configs
+    inv_ids = sorted({i for g in contested for c in g for i in c["invocation_ids"]})
+    saved_at = dict(
+        _chunked_in(
+            duck,
+            "SELECT io.invocation_id, MAX(rs.timestamp) "
+            "FROM _invocation_output io "
+            "JOIN _record_save rs ON rs.record_id = io.output_record_id "
+            "WHERE io.invocation_id IN ({ph}) GROUP BY io.invocation_id",
+            inv_ids,
+        )
+    )
+
+    def _last_saved(cfg: dict) -> str:
+        return max(
+            (str(saved_at[i]) for i in cfg["invocation_ids"] if saved_at.get(i)),
+            default="",
+        )
+
+    dropped: set = set()
+    for group in contested:
+        # Ties (never saved): the greatest invocation id, deterministically.
+        ranked = sorted(
+            group, key=lambda c: (_last_saved(c), max(c["invocation_ids"]))
+        )
+        keep = ranked[-1]
+        dropped.update(id(c) for c in ranked[:-1])
+        logger.info(
+            "expected_invocations(%s): %d superseded glue version(s) of one "
+            "wiring left out of the expected set (glue chains %s, last saved "
+            "%s); the current one is %s, last saved %s",
+            fn_name,
+            len(ranked) - 1,
+            [
+                {p: h for p, (h, _n) in (c.get("glue_chains") or {}).items()}
+                for c in ranked[:-1]
+            ],
+            [_last_saved(c) or "never" for c in ranked[:-1]],
+            {p: h for p, (h, _n) in (keep.get("glue_chains") or {}).items()},
+            _last_saved(keep) or "never",
+        )
+    return [c for c in configs if id(c) not in dropped]
 
 
 def check_recorded_selectors(
@@ -5047,6 +5170,8 @@ def expected_invocations_for_function(
 
     _t = _time.perf_counter()
     configs = function_variant_configs(duck, fn_name)
+    log_configs_sharing_a_call_id(fn_name, configs)
+    configs = drop_superseded_glue_versions(duck, fn_name, configs)
     _add("expected.variant_configs", _t)
     if call_id is not None:
         matched = [c for c in configs if config_call_id(fn_name, c) == call_id]

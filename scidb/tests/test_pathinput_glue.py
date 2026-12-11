@@ -391,3 +391,64 @@ class TestHeads:
             "cannot be recorded in the provenance graph" in r.getMessage()
             for r in caplog.records
         ), "the Fixed(PathInput) identity gap was not reported"
+
+
+# ===========================================================================
+# An edited glue body is a new VERSION at the same call site
+# ===========================================================================
+class TestEditedGlueNodeState:
+    """scistack-debug.log 2026-12-11 15:27: ``filterDelsys`` (glued PathInput
+    config + a variable input) was re-run after its glue body was edited and
+    stayed red forever: ``state(filterDelsys ...): red (up_to_date=14,
+    missing=14)``. The old glue version was still a recorded config at the
+    same call id, so its invocations were predicted and never written."""
+
+    def _run_weigh(self, db, root, glue_fn):
+        return for_each(
+            weigh,
+            inputs={"emg": RawEMG, "cfg": _subject_cfg(root)},
+            outputs=[Weighted],
+            db=db,
+            glue={"cfg": [_spec(glue_fn)]},
+            subject=[],
+            session=[],
+        )
+
+    def _save_emg(self, db, value):
+        for subj in SUBJECTS:
+            for sess in SESSIONS:
+                RawEMG.save(value, db=db, subject=subj, session=sess)
+
+    @pytest.mark.parametrize("scoped", [False, True])
+    def test_a_rerun_after_a_glue_edit_is_green(self, db, tmp_path, scoped, caplog):
+        from scidb.provenance.query import config_call_id, function_variant_configs
+        from scidb.provenance.state import check_node_state
+
+        _write_subject_cfgs(tmp_path)
+        self._save_emg(db, 2.0)
+        self._run_weigh(db, tmp_path, glue_load_cfg)
+        # The upstream step re-ran too: the old glue version never saw these
+        # records, so its invocations over them can never be present.
+        self._save_emg(db, 5.0)
+        self._run_weigh(db, tmp_path, glue_load_cfg_doubled)
+
+        call_id = None
+        if scoped:
+            ids = {
+                config_call_id("weigh", c)
+                for c in function_variant_configs(db._duck, "weigh")
+            }
+            assert len(ids) == 1, "a glue edit must not make a second call site"
+            call_id = ids.pop()
+        with caplog.at_level(logging.INFO):
+            result = check_node_state(weigh, [Weighted], db=db, call_id=call_id)
+        assert result["state"] == "green", result["counts"]
+        assert result["counts"] == {"up_to_date": 4, "stale": 0, "missing": 0}
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(
+            "superseded glue version" in m for m in messages
+        ), "dropping an old glue version must be logged"
+        # The diagnostic names WHAT the two configs of one call id differ in.
+        differ = [m for m in messages if "recorded config(s)" in m]
+        assert differ and "glue_chains" in differ[0] and "pathinput_glue" in differ[0]
+        assert "input_types" not in differ[0], differ[0]
