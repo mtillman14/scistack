@@ -787,6 +787,38 @@ classdef TestSciforForEachFeatures < matlab.unittest.TestCase
             tc.verifyEqual(height(result), 0);
         end
 
+        function test_column_selection_of_struct_column_gives_the_struct(tc)
+        %   A selection takes a whole column. A struct-valued column,
+        %   selected by its own name, arrives as the struct.
+            scifor.set_schema(["subject"]);
+
+            tbl = table([1;2], 'VariableNames', {'subject'});
+            tbl.emg = [struct('RHAM', [1 2 3]); struct('RHAM', [4 5 6])];
+
+            result = scifor.for_each(@(s) double(isstruct(s)) * max(s.RHAM), ...
+                struct('s', scifor.ColumnSelection(tbl, "emg")), ...
+                subject=[1 2]);
+
+            tc.verifyEqual(result.output, [3; 6]);
+        end
+
+        function test_column_selection_of_struct_field_skips(tc)
+        %   'emg.RHAM' is a field, not a column (scistack-debug.log
+        %   2026-12-11): the iteration fails, as for any missing column,
+        %   and the message names the column to select instead.
+            scifor.set_schema(["subject"]);
+
+            tbl = table(1, 'VariableNames', {'subject'});
+            tbl.emg = struct('RHAM', [1 2 3]);
+
+            result = scifor.for_each(@(v) v, ...
+                struct('v', scifor.ColumnSelection(tbl, "emg.RHAM")), ...
+                subject=[1]);
+
+            tc.verifyTrue(istable(result));
+            tc.verifyEqual(height(result), 0);
+        end
+
         function test_column_selection_with_where(tc)
         %   ColumnSelection + where filter.
             scifor.set_schema(["subject"]);

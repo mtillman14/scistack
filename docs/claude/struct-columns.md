@@ -60,6 +60,38 @@ Readers of the data table itself (`RecordStore.long_frame` for plots, the GUI
 data view) see the field columns. That is what plotting needs: each is a level
 of the `ColName` field factor.
 
+## Selecting a struct column
+
+A `ColumnSelection` selects the whole struct, by the table's own column name.
+There is no selection of one field; the function reads the field.
+
+`table_data_columns(dtype_meta)` (`scidb/store/db_load.py`) owns "which
+columns does this variable's table have". It answers `df_columns` for these
+variables. Its readers:
+
+- `DatabaseManager.data_column_names` (what a load returns; `for_columns`)
+- the GUI column picker, `variable_service.input_columns` (function node
+  Inputs, Merge ports, glue panel)
+
+Until 2026-12-11 the picker read `dtype_meta["columns"]` itself and offered
+the 10 stored fields of `SegmentedEMG.segmented_data`. A run with them ticked
+failed in all 44 iterations: `Column 'segmented_data.RHAM' not found`
+(scistack-debug.log). A node config saved before the fix still names the
+fields; open the node's Inputs and tick `segmented_data` (or Deselect all).
+
+The not-found error (`scifor/foreach.py` `_apply_column_selection`, MATLAB
+`+scifor/for_each.m` `apply_column_selection_on_table`) now adds, when the
+missing name is `<column>.<something>`, that the column holds a struct and
+should be selected itself.
+
+The plot catalog and the data view still list the stored field columns
+(previous section). That is a different question: which numeric fields exist.
+
+Tests: `scistack-gui/tests/test_input_columns.py`,
+`scifor/tests/test_foreach_standalone.py`
+(`test_selecting_a_field_of_a_struct_column_...`),
+`TestSciforForEachFeatures.m` (`test_column_selection_of_struct_*`).
+
 ## Numbers beside vectors
 
 `_numbers_among_vectors` (stage 3): a column, or a struct field, that holds a
@@ -76,9 +108,8 @@ vectors is refused (`column_type_change`: scalar vs array).
 ## Limits
 
 - The table's own column names are the interface. `Var["segmented_data"]`
-  selects the struct; `Var["segmented_data.RHAM"]` is not a column.
-- `data_column_names` answers `None` for these variables (as for nested
-  dicts), so `for_columns` has no metadata answer and loads to find out.
+  selects the struct; `Var["segmented_data.RHAM"]` is not a column. See
+  "Selecting a struct column" below.
 - A row saved without a struct loads back as a struct of empty fields: NULL in
   every field column is all that is stored.
 - A save whose struct column is missing in EVERY row is typed as an empty text

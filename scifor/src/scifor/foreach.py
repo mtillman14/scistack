@@ -2907,8 +2907,19 @@ def _apply_column_selection(df: "pd.DataFrame", columns: list[str]) -> Any:
     """Extract selected columns from a DataFrame."""
     missing = [c for c in columns if c not in df.columns]
     if missing:
+        # A name like 'emg.RHAM' where 'emg' is a column: a field of a struct
+        # column was named. A selection takes the whole struct.
+        parents = sorted(
+            {str(col) for c in missing for col in df.columns if str(c).startswith(f"{col}.")}
+        )
+        hint = (
+            f". {parents} hold structs: select the column itself to get the "
+            f"whole struct, then read the field in the function."
+            if parents
+            else ""
+        )
         raise KeyError(
-            f"Column(s) {missing} not found. Available columns: {list(df.columns)}"
+            f"Column(s) {missing} not found. Available columns: {list(df.columns)}{hint}"
         )
     if len(columns) == 1:
         return column_value(df[columns[0]])

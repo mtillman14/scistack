@@ -1830,9 +1830,21 @@ function result = apply_column_selection_on_table(tbl, cols)
 %   Multiple columns -> returns sub-table.
     for ci = 1:numel(cols)
         if ~ismember(cols(ci), tbl.Properties.VariableNames)
+            % A name like 'emg.RHAM' where 'emg' is a column: a field of a
+            % struct column was named. A selection takes the whole struct.
+            % (Same hint as scifor/foreach.py _apply_column_selection.)
+            hint = '';
+            names = string(tbl.Properties.VariableNames);
+            parent = names(arrayfun( ...
+                @(n) startsWith(string(cols(ci)), n + "."), names));
+            if ~isempty(parent)
+                hint = sprintf(['. ''%s'' holds a struct: select ''%s'' to ' ...
+                    'get the whole struct, then read the field in the function.'], ...
+                    parent(1), parent(1));
+            end
             error('scifor:for_each', ...
-                'Column ''%s'' not found. Available columns: %s', ...
-                cols(ci), strjoin(tbl.Properties.VariableNames, ', '));
+                'Column ''%s'' not found. Available columns: %s%s', ...
+                cols(ci), strjoin(tbl.Properties.VariableNames, ', '), hint);
         end
     end
 

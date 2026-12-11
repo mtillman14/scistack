@@ -611,12 +611,26 @@ def input_columns(variable_type: str, db=None) -> dict:
         )
         dtype = None
 
-    mode = (dtype or {}).get("mode") if isinstance(dtype, dict) else None
-    if mode == "dataframe":
-        data_columns = list((dtype or {}).get("columns", {}) or {})
+    # Which columns a table has is scidb's answer (table_data_columns), not
+    # this module's reading of dtype: a struct-valued column is one column
+    # here, as it is in the table the function receives.
+    from scidb.store.db_load import table_data_columns
+
+    dtype = dtype if isinstance(dtype, dict) else None
+    mode = (dtype or {}).get("mode")
+    table_columns = table_data_columns(dtype)
+    struct_columns = sorted((dtype or {}).get("struct_columns") or {})
+    if table_columns is not None and mode == "dataframe":
+        data_columns = table_columns
         note = "This variable stores a DataFrame, so its own column names arrive."
-    elif mode == "multi_column":
-        data_columns = list((dtype or {}).get("columns", {}) or {})
+        if struct_columns:
+            note += (
+                f" {', '.join(struct_columns)} "
+                f"{'holds a struct' if len(struct_columns) == 1 else 'hold structs'}"
+                "; selecting it delivers the whole struct."
+            )
+    elif table_columns is not None:
+        data_columns = table_columns
         note = "This variable stores a dict; one column per key arrives."
     else:
         data_columns = [variable_type]
@@ -627,11 +641,12 @@ def input_columns(variable_type: str, db=None) -> dict:
 
     logger.info(
         "[variables] input_columns(%s): mode=%s, %d data column(s), "
-        "%d schema key(s)",
+        "%d schema key(s), struct column(s)=%s",
         variable_type,
         mode or "scalar/array",
         len(data_columns),
         len(schema_keys),
+        struct_columns or "none",
     )
     return {
         "ok": True,

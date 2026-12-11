@@ -2441,3 +2441,18 @@ def test_thread_names_the_combination_only_while_debugging(monkeypatch):
     for_each(fn, inputs={}, subject=["A"])
     assert "subject=A" in seen[0]
     assert threading.current_thread().name == before
+
+
+def test_selecting_a_field_of_a_struct_column_says_to_select_the_column():
+    """A selection takes a whole column. Naming a field of a struct column
+    ('emg.RHAM') fails, and the error names the column to select instead."""
+    from scifor.foreach import _apply_column_selection
+
+    df = pd.DataFrame({"side": ["L"], "emg": [{"RHAM": 1.0}]})
+
+    assert _apply_column_selection(df, ["emg"]) == {"RHAM": 1.0}
+    with pytest.raises(KeyError, match=r"emg\.RHAM.*\['emg'\] hold structs"):
+        _apply_column_selection(df, ["emg.RHAM"])
+    with pytest.raises(KeyError) as plain:
+        _apply_column_selection(df, ["nope"])
+    assert "struct" not in str(plain.value)

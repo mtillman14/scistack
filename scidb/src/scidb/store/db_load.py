@@ -43,6 +43,32 @@ from scidb.store.record_exclusion import excluded_sql, not_excluded_sql
 _LOAD_CHUNK_SIZE = 500
 
 
+def table_data_columns(dtype_meta: "dict | None") -> "list[str] | None":
+    """The data columns of the table a consumer receives, for a variable
+    stored in ``dataframe`` or ``multi_column`` mode; ``None`` for any other
+    storage (a scalar or array has no table of its own).
+
+    THE owner of "which columns can be selected": ``data_column_names`` (what
+    a load returns) and the GUI's column picker both ask here. A
+    struct-valued table column is ONE column under the table's own name
+    (``df_columns``), never its stored field columns
+    (``segmented_data``, not ``segmented_data.RHAM``): a ``ColumnSelection``
+    selects the whole struct (docs/claude/struct-columns.md). The picker used
+    to read the stored columns itself and offered the fields, and a run with
+    such a selection failed on "Column 'segmented_data.RHAM' not found"
+    (scistack-debug.log 2026-12-11).
+    """
+    if not dtype_meta:
+        return None
+    mode = dtype_meta.get("mode", "single_column")
+    stored = list(dtype_meta.get("columns", {}).keys())
+    if mode == "dataframe" and dtype_meta.get("struct_columns"):
+        return list(dtype_meta.get("df_columns", stored))
+    if mode in ("dataframe", "multi_column"):
+        return stored
+    return None
+
+
 class LoadMixin:
     """DatabaseManager: loading — finding records, rebuilding their metadata and data, and the bulk DataFrame loading engine."""
 
@@ -1176,12 +1202,7 @@ class LoadMixin:
                 if hasattr(variable_class, "view_name")
                 else type_name
             ]
-        if mode == "dataframe" and dtype_meta.get("struct_columns"):
-            # The loaded table has the struct column, not its stored fields.
-            return list(dtype_meta.get("df_columns", data_cols)) or None
-        if mode in ("dataframe", "multi_column"):
-            return data_cols or None
-        return None
+        return table_data_columns(dtype_meta) or None
 
     def load_all_as_df(
         self: "DatabaseManager",
