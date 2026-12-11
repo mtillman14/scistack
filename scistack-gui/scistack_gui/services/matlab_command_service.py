@@ -620,10 +620,13 @@ def scope_variants_to_node(
     closes those gaps on this route too. The Python path has drawn this
     distinction since the RawVO2/RawHeartRate bug; MATLAB never did.
 
-    Falls back to the name-scoped list when the request names no node (a
-    "run this function" request with no canvas behind it) or when the node
-    derives nothing at all (never run, no edges) — there, history is still
-    the best guess and refusing to run would be a regression.
+    Returns the name-scoped list when the request names no node (a "run
+    this function" request with no canvas behind it). A named node with no
+    targets never reaches here from ``generate_matlab_command`` since
+    2026-12-11: it is refused first (``_refuse_a_node_with_nothing_to_run``).
+    The one caller that still passes a node with no targets is the
+    derivation-FAILED path (an exception while deriving), where the
+    name-scoped list is all there is.
 
     A node whose targets are ALL multi-type (see :func:`_matlab_runnable_targets`)
     raises instead of falling back: history would be another wiring's, which
@@ -632,8 +635,8 @@ def scope_variants_to_node(
     if not node_id or not targets:
         if node_id:
             logger.info(
-                "generate_matlab_command: fn=%s node %s derives no target — "
-                "using %d name-scoped history row(s)",
+                "generate_matlab_command: fn=%s node %s: target derivation "
+                "failed — using %d name-scoped history row(s)",
                 function_name,
                 node_id,
                 len(fn_variants),
@@ -660,6 +663,36 @@ def scope_variants_to_node(
         len(fn_variants),
     )
     return runnable
+
+
+def _refuse_a_node_with_nothing_to_run(
+    db, node_id: str, function_name: str, history_rows: int
+) -> None:
+    """Raise :class:`NodeCannotRunError`: the clicked node has nothing to run.
+    The same refusal, in the same words, as the Python run
+    (``execution_service.no_targets_message``); the MATLAB pipeline script
+    says it per step (``why_none``).
+
+    This route used to fall back to the function's history by name. That is
+    another node's wiring (the wrong-node run :func:`scope_variants_to_node`
+    exists to prevent), and with no history either it wrote a script from the
+    MATLAB signature alone, naming the output ARGUMENT as a variable type,
+    warned that it would fail, and sent it (scistack-debug.log 2026-12-11
+    09:51: timeNormalizeData's output went to a submodule output port that
+    led to no variable; MATLAB answered "Unrecognized function or variable
+    'timeNormalizedData'"). The fallback was removed 2026-12-11 (user
+    decision): a node runs from its own stored lines or not at all, as in
+    the Python run since canvas-as-document (2026-10-22).
+    """
+    from scistack_gui.services.execution_service import no_targets_message
+
+    message = no_targets_message(db, function_name, node_id)
+    logger.info(
+        "generate_matlab_command: refused, no script sent: %s (node %s; %d "
+        "name-scoped history row(s) are not run for a named node)",
+        message, node_id, history_rows,
+    )
+    raise NodeCannotRunError(message)
 
 
 def generate_matlab_command(function_name: str, db, params: dict) -> dict:
@@ -722,6 +755,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     )
 
     _node_id = params.get("node_id")
+    _derived = True
     try:
         _targets = (
             derive_target_for_node(db, _node_id)
@@ -736,12 +770,16 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
             exc_info=True,
         )
         _targets = []
+        _derived = False
 
     # Resolve variants from DB history, scoped to the node that was clicked —
     # see scope_variants_to_node for why the name-only filter was wrong.
     all_variants = db.list_pipeline_variants()
+    _by_name = [v for v in all_variants if v["function_name"] == function_name]
+    if _node_id and _derived and not _targets:
+        _refuse_a_node_with_nothing_to_run(db, _node_id, function_name, len(_by_name))
     fn_variants = scope_variants_to_node(
-        [v for v in all_variants if v["function_name"] == function_name],
+        _by_name,
         _targets,
         _node_id,
         function_name,
@@ -1061,6 +1099,12 @@ def _drop_project_root_folder(path_inputs: dict, project_root) -> None:
                 rf,
             )
             pi["root_folder"] = None
+
+
+class NodeCannotRunError(ActionableError, ValueError):
+    """The clicked node has nothing to run, and the message says why
+    (``execution_service.no_targets_message``): about the user's canvas, not
+    a SciStack bug. A ValueError like this route's other refusals."""
 
 
 class MatlabBindingError(ActionableError, ValueError):

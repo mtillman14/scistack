@@ -877,6 +877,27 @@ def no_target_reason(db, node_id: str) -> "str | None":
     return _wiring_blocker(node_id, meta.get("label") or node_id, view, resolved)
 
 
+def no_targets_message(db, function_name: str, node_id: "str | None") -> str:
+    """THE sentence a run with nothing to run shows the user. The Python run
+    (``run_service``) and the MATLAB single-node command
+    (``matlab_command_service.generate_matlab_command``) both refuse with it,
+    so the same node gets the same answer however it is run.
+
+    A node names its own blocker (:func:`no_target_reason`: a port with
+    nothing connected, a removed line, no output); a run by name falls back
+    to the hidden-edge check (:func:`disconnected_reason`).
+    """
+    reason = (no_target_reason(db, node_id) if node_id else None) or disconnected_reason(
+        db, function_name, node_id
+    )
+    if reason:
+        return f"'{function_name}' can't run: {reason}."
+    return (
+        f"No pipeline history or output connections found for '{function_name}'. "
+        "Connect it to an output variable node first."
+    )
+
+
 def derive_target_for_node(db, node_id: str) -> list[dict]:
     """The for_each target(s) that ONE stored function node represents.
 

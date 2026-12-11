@@ -586,22 +586,9 @@ def _derive_targets(run: _SingleRun) -> "list[dict] | None":
     )
     if fn_variants:
         return fn_variants
-    from scistack_gui.services.execution_service import (
-        disconnected_reason,
-        no_target_reason,
-    )
+    from scistack_gui.services.execution_service import no_targets_message
 
-    # A node names its own blocker (a port with nothing connected, a removed
-    # line, no output); a run by name falls back to the hidden-edge check.
-    reason = (no_target_reason(db, node_id) if node_id else None) or disconnected_reason(
-        db, function_name, node_id
-    )
-    error = (
-        f"'{function_name}' can't run: {reason}."
-        if reason
-        else f"No pipeline history or output connections found for '{function_name}'. "
-        "Connect it to an output variable node first."
-    )
+    error = no_targets_message(db, function_name, node_id)
     logger.info(
         "[run_thread] no targets for '%s' (run_id=%s): %s",
         function_name,

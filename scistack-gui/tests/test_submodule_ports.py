@@ -1486,6 +1486,93 @@ class TestALineBesideARemovedPortSegment:
         assert gone <= view.hidden_edge_ids
 
 
+class TestMatlabCommandForANodeThatCannotRun:
+    """scistack-debug.log 2026-12-11 09:51: timeNormalizeData's output went to
+    a submodule output port that led to no variable on the parent. The node
+    had nothing to run and the log said why, yet the MATLAB single-node route
+    wrote a script anyway, naming the output ARGUMENT as a variable type, and
+    MATLAB failed with "Unrecognized function or variable". The Python run
+    and the MATLAB pipeline script already refused with the reason."""
+
+    FN = "bandpass_filter"
+
+    def _submodule(self, client):
+        """Inside: ``VarIn -> fn -> [output VarOut]``; a placement on main with
+        nothing connected to that port. Returns the fn node id."""
+        from scidb import BaseVariable
+
+        for label in ("PortRunIn", "PortRunOut"):
+            type(label, (BaseVariable,), {})
+        sub = client.post("/api/pipelines", json={"name": "sub"}).json()["pipeline_id"]
+        _place(client, "mf_run", "functionNode", self.FN, sub)
+        _place(client, "mv_run_in", "variableNode", "PortRunIn", sub)
+        _place(client, "out_run", "outputPortNode", "PortRunOut", sub)
+        for edge_id, body in (
+            ("e_run_in", {"source": "mv_run_in", "target": "mf_run", "target_handle": "in__signal"}),
+            ("e_run_port", {"source": "mf_run", "target": "out_run"}),
+        ):
+            assert client.put(f"/api/edges/{edge_id}", json=body).status_code == 200
+        self.use_id = client.post(
+            "/api/pipelines/main/uses", json={"child_pipeline_id": sub}
+        ).json()["use_id"]
+        return "mf_run"
+
+    def _command(self, node_id):
+        from scistack_gui.services.matlab_command_service import generate_matlab_command
+
+        return generate_matlab_command(
+            self.FN, get_db(), {"node_id": node_id, "run_id": "r-port"}
+        )
+
+    def test_an_output_port_that_leads_nowhere_is_refused_with_the_reason(self, client, caplog):
+        from scistack_gui.services.matlab_command_service import NodeCannotRunError
+
+        fn = self._submodule(client)
+
+        with caplog.at_level("INFO"), pytest.raises(NodeCannotRunError) as refused:
+            self._command(fn)
+
+        assert "can't run" in str(refused.value)
+        assert "submodule output port that leads to no variable" in str(refused.value)
+        assert any("refused, no script sent" in m for m in caplog.messages)
+
+    def test_it_is_the_python_runs_sentence(self, client):
+        """One owner of the words (execution_service.no_targets_message)."""
+        from scistack_gui.services.execution_service import no_targets_message
+        from scistack_gui.services.matlab_command_service import NodeCannotRunError
+
+        fn = self._submodule(client)
+        with pytest.raises(NodeCannotRunError) as refused:
+            self._command(fn)
+
+        assert str(refused.value) == no_targets_message(get_db(), self.FN, fn)
+
+    def test_connecting_the_port_to_a_variable_makes_it_run(self, client):
+        fn = self._submodule(client)
+        _place(client, "mv_run_out", "variableNode", "PortRunOut", "main")
+        r = client.put(
+            "/api/edges/e_run_outer",
+            json={"source": self.use_id, "target": "mv_run_out", "source_handle": "out__PortRunOut"},
+        )
+        assert r.status_code == 200, r.text
+
+        command = self._command(fn)["command"]
+
+        assert "scidb.register_variable(PortRunOut());" in command
+
+    def test_a_node_with_no_lines_does_not_run_its_functions_history(self, client):
+        """Placed, never wired, and its function has run before (the seeded
+        bandpass_filter). That history is another node's wiring: it is not
+        run, as in the Python run (user decision 2026-12-11; this route fell
+        back to it before)."""
+        from scistack_gui.services.matlab_command_service import NodeCannotRunError
+
+        _place(client, "mf_bare", "functionNode", self.FN)
+
+        with pytest.raises(NodeCannotRunError, match="can't run|No pipeline history"):
+            self._command("mf_bare")
+
+
 class TestNoPorts:
     def test_wiring_is_exactly_what_is_drawn(self, chain):
         """With no input/output node anywhere, tracing doesn't touch anything."""

@@ -4790,9 +4790,11 @@ class TestScopeVariantsToNode:
         by_name, targets = self._by_name()
         assert scope_variants_to_node(by_name, targets, None, self.NAME) == by_name
 
-    def test_a_node_that_derives_nothing_falls_back_rather_than_refusing(self):
-        """Never run, no edges to infer from. History is still the best guess,
-        and returning nothing here would turn a working run into a no-op."""
+    def test_a_failed_derivation_keeps_the_name_scoped_list(self):
+        """The one way a named node reaches here with no targets since
+        2026-12-11: deriving them raised. A node that simply has nothing to
+        run is refused before this (generate_matlab_command,
+        TestMatlabCommandForANodeThatCannotRun)."""
         from scistack_gui.services.matlab_command_service import scope_variants_to_node
 
         by_name, _ = self._by_name()
