@@ -877,35 +877,23 @@ def dataframe_to_storage_rows(df: pd.DataFrame, dtype_meta: dict) -> list:
     Returns a list of lists: one inner list per DataFrame row, each containing
     one storage-ready value per STORED column (``storage_column_types``
     order: a datetime column's value is followed by its zone label).
+
+    This is ``bulk_df_to_storage_rows`` over one frame, so a single save and
+    a batch save store a cell the same way. They were two implementations
+    until 2026-12-11 and had drifted (tests/test_table_storage_rows.py).
     """
-    col_metas = dtype_meta["columns"]
-    rows = []
-    for i in range(len(df)):
-        row = []
-        for col, col_meta in col_metas.items():
-            cell_val = df[col].iloc[i]
-            if is_datetime_meta(col_meta):
-                row.extend(datetime_to_storage(cell_val))
-                continue
-            if isinstance(cell_val, np.generic):
-                cell_val = cell_val.item()
-            # to_python.m sends array cells as Python lists (via .tolist()).
-            # Normalise to ndarray so _python_to_storage handles them correctly.
-            if isinstance(cell_val, list) and len(cell_val) > 0:
-                cell_val = np.asarray(cell_val)
-            row.append(_python_to_storage(cell_val, col_meta))
-        rows.append(row)
-    return rows
+    return [list(row[1:]) for row in bulk_df_to_storage_rows([df], [None], dtype_meta)]
 
 
 def bulk_df_to_storage_rows(df_list: list, record_ids: list, dtype_meta: dict) -> list:
     """Bulk convert N DataFrames to (record_id, ...storage_values) rows.
 
-    Equivalent to calling dataframe_to_storage_rows N times and assembling
-    (record_id, ...) tuples, but processes each column as a whole to avoid
-    O(N×C) per-cell pandas iloc overhead.
+    THE conversion of table cells to their stored form: every table save
+    goes through here (``dataframe_to_storage_rows`` is this over one frame).
+    Each column is processed as a whole to avoid O(N×C) per-cell pandas iloc
+    overhead.
 
-    Falls back to the per-row path when DataFrame schemas differ.
+    Frames whose columns differ are converted one frame at a time.
     """
     if not df_list:
         return []
@@ -965,10 +953,24 @@ def bulk_df_to_storage_rows(df_list: list, record_ids: list, dtype_meta: dict) -
                 col_arrays[col] = raw.tolist()
         elif ptype == "str":
             col_arrays[col] = [_str_to_storage(v) for v in raw.tolist()]
-        else:
-            # Scalar types (float, int, bool …): tolist() converts numpy
-            # scalars to Python builtins, which is what DuckDB expects.
+        elif ptype == "ndarray_json":
+            # A 3-D+ array cell (a list of lists from to_python.m) is JSON
+            # text in a VARCHAR column.
+            col_arrays[col] = [
+                None if _is_missing_cell(v) else json.dumps(np.asarray(v).tolist())
+                for v in raw.to_numpy()
+            ]
+        elif raw.dtype != object:
+            # A typed scalar column (float, int, bool …): tolist() converts
+            # numpy scalars to Python builtins, which is what DuckDB expects.
             col_arrays[col] = raw.tolist()
+        else:
+            # Object cells of a scalar column can be numpy scalars or
+            # length-1 arrays; _python_to_storage owns unwrapping them.
+            col_arrays[col] = [
+                _python_to_storage(v.item() if isinstance(v, np.generic) else v, col_meta)
+                for v in raw.to_numpy()
+            ]
 
     if nan_counts:
         # DuckDB's pandas scanner stores these as NULL; the loader restores

@@ -937,6 +937,27 @@ class LoadMixin:
             return None
         return list(dtype_meta.get("columns", {}).keys()) or None
 
+    def _bulk_load_fallback_reason(
+        self: "DatabaseManager", variable_class: type[BaseVariable], dtype_meta: dict
+    ) -> "str | None":
+        """Why ``load_all_as_df`` cannot assemble *variable_class* in bulk and
+        loads it record by record instead (``_load_as_df_via_iterator``);
+        ``None`` when the bulk fast path applies.
+
+        THE owner of that decision. ``load_all_as_df`` dispatches on it and
+        ``data_column_names`` answers ``None`` for the same variables; each
+        used to spell the four conditions out itself.
+        """
+        if variable_class.__init__ is not BaseVariable.__init__:
+            return "its class overrides __init__"
+        if self._has_custom_serialization(variable_class):
+            return "its class defines to_db / from_db"
+        if dtype_meta.get("custom"):
+            return "it is stored in custom (to_db) form"
+        if dtype_meta.get("nested"):
+            return "it is a nested dict, rebuilt per record"
+        return None
+
     def data_column_names(self: "DatabaseManager", variable_class: type[BaseVariable]) -> "list[str] | None":
         """The data columns a ``layout="spread"`` load of *variable_class*
         returns, read from storage metadata (``_variables.dtype``) — no data
@@ -962,12 +983,7 @@ class LoadMixin:
         if not rows:
             return None
         dtype_meta = json.loads(rows[0][0])
-        if (
-            variable_class.__init__ is not BaseVariable.__init__
-            or self._has_custom_serialization(variable_class)
-            or dtype_meta.get("custom")
-            or dtype_meta.get("nested")
-        ):
+        if self._bulk_load_fallback_reason(variable_class, dtype_meta) is not None:
             return None
         data_cols = list(dtype_meta.get("columns", {}).keys())
         mode = dtype_meta.get("mode", "single_column")
@@ -1020,6 +1036,7 @@ class LoadMixin:
         ---------
         Any violated condition routes to ``_load_as_df_via_iterator``, which uses the
         ``db.load()`` iterator and assembles row-by-row.  Output shape is identical.
+        ``_bulk_load_fallback_reason`` owns the conditions.
 
         Parameters
         ----------
@@ -1064,45 +1081,12 @@ class LoadMixin:
         dtype_meta = json.loads(dtype_rows[0][0])
 
         # -- Dispatch: fast path or iterator fallback? --
-        # Class-introspection bailouts
-        if variable_class.__init__ is not BaseVariable.__init__:
-            return self._load_as_df_via_iterator(
-                variable_class,
-                metadata,
-                layout=layout,
-                include_rid=include_rid,
-                include_bp=include_bp,
-                stringify_schema=stringify_schema,
-                version_id=version_id,
-                where=where,
-                branch_params_filter=branch_params_filter,
+        fallback_reason = self._bulk_load_fallback_reason(variable_class, dtype_meta)
+        if fallback_reason is not None:
+            Log.debug(
+                f"load_all_as_df({type_name}): loaded record by record, not "
+                f"in bulk — {fallback_reason}"
             )
-        if self._has_custom_serialization(variable_class):
-            return self._load_as_df_via_iterator(
-                variable_class,
-                metadata,
-                layout=layout,
-                include_rid=include_rid,
-                include_bp=include_bp,
-                stringify_schema=stringify_schema,
-                version_id=version_id,
-                where=where,
-                branch_params_filter=branch_params_filter,
-            )
-        # Storage-mode bailouts
-        if dtype_meta.get("custom"):
-            return self._load_as_df_via_iterator(
-                variable_class,
-                metadata,
-                layout=layout,
-                include_rid=include_rid,
-                include_bp=include_bp,
-                stringify_schema=stringify_schema,
-                version_id=version_id,
-                where=where,
-                branch_params_filter=branch_params_filter,
-            )
-        if dtype_meta.get("nested"):
             return self._load_as_df_via_iterator(
                 variable_class,
                 metadata,
