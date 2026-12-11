@@ -48,10 +48,13 @@ scidb's part is small:
 - **Save**: nothing. Both save paths type and convert through the codec. The
   content hash is taken from the table as given, so record ids do not depend
   on the expansion.
-- **Load**: `db_load.load()` is the one place that calls `nest_struct_columns`.
-  `load_all_as_df` routes these variables there
-  (`_bulk_load_fallback_reason`), like nested dicts. Cost: bulk loads of such a
-  variable go record by record.
+- **Load**: two callers of `nest_struct_columns`, one per decoder
+  (single-vs-batch-save-load.md): `_decode_records` rebuilds one record's
+  table, and the bulk fast path (`_assemble_df_from_records_and_data`)
+  rebuilds every record's rows in one call. Until 2026-12-11 the bulk load
+  sent these variables record by record; a 400-record, 8000-row load measured
+  0.53 s that way and 0.10 s in bulk. `data_column_names` answers with the
+  table's own columns (`df_columns`), not the stored field columns.
 
 Readers of the data table itself (`RecordStore.long_frame` for plots, the GUI
 data view) see the field columns. That is what plotting needs: each is a level

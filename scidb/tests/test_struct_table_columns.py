@@ -99,11 +99,11 @@ def test_single_and_batch_saves_of_one_table_are_one_record(db):
 
 
 def test_the_bulk_load_rebuilds_the_struct_too(db):
+    """In bulk, not record by record: until 2026-12-11 a struct column sent
+    the whole variable to the per-record fallback."""
     SegmentedEmg.save(_table(), subject=1, trial=1)
 
-    assert "hold structs" in db._bulk_load_fallback_reason(
-        SegmentedEmg, db.get_dtype_meta("SegmentedEmg")
-    )
+    assert db._bulk_load_fallback_reason(SegmentedEmg, db.get_dtype_meta("SegmentedEmg")) is None
     packed = db.load_all_as_df(SegmentedEmg, layout="packed")
     _assert_same_table(packed["data"].iloc[0], _table())
 
@@ -111,6 +111,28 @@ def test_the_bulk_load_rebuilds_the_struct_too(db):
     assert "segmented_data" in spread.columns
     assert not any(str(c).startswith("segmented_data.") for c in spread.columns)
     _assert_same_table(spread[["side", "segmented_data"]], _table())
+    assert db.data_column_names(SegmentedEmg) == ["side", "segmented_data"]
+
+
+def test_the_bulk_load_of_many_records_matches_the_per_record_load(db):
+    """Each record's rows keep their own structs when the fold-back runs over
+    every record's rows at once."""
+    db.save_batch(
+        SegmentedEmg,
+        [(_table(float(s)), {"subject": s, "trial": 1}) for s in (1, 2, 3)],
+    )
+
+    packed = db.load_all_as_df(SegmentedEmg, layout="packed")
+    assert len(packed) == 3
+    for _, row in packed.iterrows():
+        subject = int(row["subject"])
+        _assert_same_table(row["data"], SegmentedEmg.load(subject=subject, trial=1).data)
+        _assert_same_table(row["data"], _table(float(subject)))
+
+    spread = db.load_all_as_df(SegmentedEmg, layout="spread", stringify_schema=True)
+    for subject in (1, 2, 3):
+        rows = spread[spread["subject"] == str(subject)].reset_index(drop=True)
+        _assert_same_table(rows[["side", "segmented_data"]], _table(float(subject)))
 
 
 def test_a_second_save_into_the_same_columns_is_accepted(db):

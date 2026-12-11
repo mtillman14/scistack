@@ -691,8 +691,8 @@ class LoadMixin:
                         result[c] = [
                             storage_to_python(val, meta) for val in group_df[c].tolist()
                         ]
-                # A struct-valued column is stored as its field columns;
-                # this is the one place it is rebuilt.
+                # A struct-valued column is stored as its field columns,
+                # rebuilt here and (over a whole frame) by the bulk load.
                 values[rid] = nest_struct_columns(
                     pd.DataFrame(result), dtype_meta.get("struct_columns", {})
                 ).reindex(columns=df_columns)
@@ -885,6 +885,22 @@ class LoadMixin:
                 if n_null:
                     null_counts[col] = n_null
                 data_df[col] = storage_to_python_column(data_df[col], col_meta)
+        # A struct-valued table column is stored as its field columns: fold
+        # them back, over every record's rows at once (the same rebuild the
+        # per-record decoder does, sciduckdb.nest_struct_columns).
+        struct_columns = dtype_meta.get("struct_columns", {})
+        if struct_columns and mode == "dataframe":
+            _t_nest = time.perf_counter()
+            data_df = nest_struct_columns(data_df, struct_columns)
+            table_columns = dtype_meta.get("df_columns", data_cols)
+            data_df = data_df[
+                ["record_id"] + [c for c in table_columns if c in data_df.columns]
+            ]
+            Log.debug(
+                f"load_all_as_df({variable_class.__name__}): rebuilt struct "
+                f"column(s) {sorted(struct_columns)} over {len(data_df)} row(s) "
+                f"in {time.perf_counter() - _t_nest:.3f}s"
+            )
         if null_counts:
             Log.info(
                 f"load_all_as_df({variable_class.__name__}): restored "
@@ -1124,11 +1140,6 @@ class LoadMixin:
             return "it is stored in custom (to_db) form"
         if dtype_meta.get("nested"):
             return "it is a nested dict, rebuilt per record"
-        if dtype_meta.get("struct_columns"):
-            return (
-                f"its table column(s) {sorted(dtype_meta['struct_columns'])} "
-                f"hold structs, rebuilt per record"
-            )
         return None
 
     def data_column_names(self: "DatabaseManager", variable_class: type[BaseVariable]) -> "list[str] | None":
@@ -1165,6 +1176,9 @@ class LoadMixin:
                 if hasattr(variable_class, "view_name")
                 else type_name
             ]
+        if mode == "dataframe" and dtype_meta.get("struct_columns"):
+            # The loaded table has the struct column, not its stored fields.
+            return list(dtype_meta.get("df_columns", data_cols)) or None
         if mode in ("dataframe", "multi_column"):
             return data_cols or None
         return None
