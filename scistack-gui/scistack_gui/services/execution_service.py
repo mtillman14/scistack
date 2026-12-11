@@ -818,8 +818,11 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
             "port that nothing is connected to on the canvas that places it"
         )
     else:
+        # The node's own answer (EdgeView.hidden_edge_ids_of_node), the one
+        # the canvas colours it by: a route cut at THIS node counts even when
+        # another occurrence's line shares its connection id.
         disconnected = document_disconnected_ports(
-            node_id, view.hidden_edge_ids, resolved, view.manual_nodes,
+            node_id, view.hidden_edge_ids_of_node(node_id), resolved, view.manual_nodes,
             port_fed=view.port_fed_arguments(node_id),
         )
         if disconnected:
@@ -1260,7 +1263,12 @@ def disconnected_reason(db, function_name: str, node_id: "str | None" = None) ->
         run_scope(db, node_id),
         caller=f"disconnected_reason({function_name}, {node_id})",
     )
-    hidden_edge_ids = set(view.hidden_edge_ids)
+    # A named node is judged by its own answer, as on the canvas
+    # (EdgeView.hidden_edge_ids_of_node). With no node there is no occurrence
+    # to ask about: every canvas's hidden connections (scope None).
+    hidden_edge_ids = (
+        view.hidden_edge_ids_of_node(node_id) if node_id else set(view.hidden_edge_ids)
+    )
     if not hidden_edge_ids:
         return None
 

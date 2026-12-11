@@ -3968,3 +3968,102 @@ class TestUnproducedOutputs:
         own = {k: ("red" if k in forced else "green") for k in fn_input_params}
         states = propagate_run_states(own, fn_input_params, fn_outputs)
         assert states[fn_node_id(*self.KEY)] == "red"
+
+
+class TestOneMatlabFunctionAtTwoCallSites:
+    """scistack-debug.log 2026-12-11: splitTrialsByGaitCycle is placed twice,
+    writing SegmentedEMG from `tableOut` at one call site and SegmentedXSENS
+    at the other. `matlab_param_to_class` was keyed by function, so it held
+    `{'tableOut': 'SegmentedEMG'}` for both: the XSENS site's node rendered
+    `out__tableOut` while its edge named `out__SegmentedXSENS`, which React
+    Flow drops (44 "will not render" WARNs)."""
+
+    FN = "split"
+    EMG, XSENS = (FN, _cid("emg-site")), (FN, _cid("xsens-site"))
+    OUTPUTS = {EMG: {"SegmentedEMG"}, XSENS: {"SegmentedXSENS"}}
+
+    def _mapping(self):
+        from scistack_gui.services.graph_service import _call_site_param_to_class
+
+        function_map = {"tableOut": "SegmentedEMG"}
+        mapping: dict = {self.FN: function_map}
+        for key, outputs in self.OUTPUTS.items():
+            mapping[key] = _call_site_param_to_class(function_map, ["tableOut"], outputs, {})
+        return mapping
+
+    def _nodes(self, mapping):
+        return {
+            n["id"]: n
+            for n in build_function_nodes(
+                fn_input_params={k: {} for k in self.OUTPUTS},
+                fn_outputs=self.OUTPUTS,
+                fn_constants={k: set() for k in self.OUTPUTS},
+                fn_variants_map={k: [] for k in self.OUTPUTS},
+                fn_params_map={self.FN: []},
+                run_states={},
+                matlab_functions={self.FN},
+                saved_configs={self.FN: None},
+                matlab_output_order={self.FN: ["tableOut"]},
+                matlab_param_to_class=mapping,
+            )
+        }
+
+    def _edges(self, mapping):
+        return build_edges(
+            fn_input_params={},
+            fn_outputs=self.OUTPUTS,
+            const_fns={},
+            path_inputs={},
+            manual_edges=[],
+            hidden_ids=set(),
+            matlab_param_to_class=mapping,
+        )
+
+    def test_each_call_site_maps_the_output_to_the_class_it_wrote(self):
+        mapping = self._mapping()
+        assert mapping[self.EMG] == {"tableOut": "SegmentedEMG"}
+        assert mapping[self.XSENS] == {"tableOut": "SegmentedXSENS"}
+
+    def test_every_output_edge_names_a_handle_its_node_renders(self, caplog):
+        mapping = self._mapping()
+        with caplog.at_level("WARNING"):
+            nodes = self._nodes(mapping)
+        assert not [m for m in caplog.messages if "will not render" in m]
+        edges = [e for e in self._edges(mapping) if e["source"] in nodes]
+        assert len(edges) == 2
+        for edge in edges:
+            handles = {f"out__{h}" for h in nodes[edge["source"]]["data"]["output_types"]}
+            assert edge["sourceHandle"] in handles, (edge, handles)
+        classes = {
+            nid: n["data"]["output_classes"] for nid, n in nodes.items()
+        }
+        assert classes == {
+            fn_node_id(*self.EMG): ["SegmentedEMG"],
+            fn_node_id(*self.XSENS): ["SegmentedXSENS"],
+        }
+
+    def test_the_function_map_alone_reproduces_the_bug(self, caplog):
+        """The fence: with only the per-function entry the second site still
+        mismatches, so this class's other tests are testing the fix."""
+        with caplog.at_level("WARNING"):
+            self._nodes({self.FN: {"tableOut": "SegmentedEMG"}})
+        assert [m for m in caplog.messages if "will not render" in m]
+
+    def test_a_line_drawn_from_the_node_fills_an_output_it_has_not_written(self):
+        from scistack_gui.services.graph_service import _call_site_param_to_class
+
+        site = _call_site_param_to_class(
+            {"a": "A"}, ["a", "b"], {"A"}, {"b": "NewVar", "a": "Ignored"}
+        )
+        assert site == {"a": "A", "b": "NewVar"}
+
+    def test_two_open_names_are_not_guessed(self):
+        from scistack_gui.services.graph_service import _call_site_param_to_class
+
+        assert _call_site_param_to_class({}, ["a", "b"], {"X", "Y"}, {}) == {}
+
+    def test_a_site_with_nothing_of_its_own_reads_the_function_map(self):
+        from scistack_gui.domain.graph_builder import param_to_class_of
+
+        mapping = {self.FN: {"tableOut": "SegmentedEMG"}, self.EMG: {}}
+        assert param_to_class_of(mapping, *self.EMG) == {"tableOut": "SegmentedEMG"}

@@ -47,6 +47,31 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class SeveredRoute:
+    """A connection that a route through submodule ports carried until one of
+    its segments was removed, with the nodes at the route's two ends.
+
+    *connection* says WHAT was connected (``graph_builder.connection_id``);
+    *cut_ends* says WHICH occurrences lost it (:func:`_occurrence`): the ends
+    of the route that no live line with the same connection id reaches. Two
+    routes, or a route and a direct line, can share a connection id and still
+    be different wires: the same variable drawn on two canvases."""
+
+    connection: str
+    source: str
+    target: str
+    cut_ends: frozenset = frozenset()
+
+
+def _occurrence(node_id: str, vis: Visibility) -> tuple:
+    """One drawn node, however its id is spelled: its bare id and the canvas
+    it is on (``Visibility.canvas_of_node``, the one owner of membership)."""
+    from scistack_gui.ids import strip_placement
+
+    return (str(strip_placement(node_id or "")), vis.canvas_of_node(node_id or ""))
+
+
+@dataclass(frozen=True)
 class EdgeView:
     scope: "str | None"
     drawn: tuple
@@ -61,21 +86,31 @@ class EdgeView:
     port_wiring: "Wiring | None" = None
     #: The hides this view was judged by (``domain.visibility.Visibility``).
     visibility: "Visibility | None" = field(default=None, compare=False, repr=False)
-    #: Connections cut at a removed port segment. Independent of the asking
-    #: canvas (segments are judged on their own canvas); part of
-    #: ``hidden_edge_ids`` too.
+    #: Connection ids cut at a removed port segment that NO live line carries
+    #: (:func:`_severed_connections`). Independent of the asking canvas
+    #: (segments are judged on their own canvas); part of ``hidden_edge_ids``
+    #: too, which is matched by id alone, so it never holds a drawn line's id.
     severed: frozenset = frozenset()
+    #: The cut routes themselves, with the nodes at their ends
+    #: (:class:`SeveredRoute`): which OCCURRENCES lost the connection.
+    severed_routes: tuple = ()
 
     def hidden_edge_ids_of_node(self, node_id: str) -> set:
         """The hidden connections a node's OWN wiring is judged by: its own
-        canvas's hides plus the severed connections, whichever canvas this
-        view was built for. A node then has one disconnected answer, and one
-        colour, from every canvas (scistack-debug.log 2026-11-19: 12 green
-        from main, 6 red from load_filter_emg)."""
+        canvas's hides, the severed connection ids, and every route cut at
+        THIS node (``severed_routes``), whichever canvas this view was built
+        for. A node then has one disconnected answer, and one colour, from
+        every canvas (scistack-debug.log 2026-11-19: 12 green from main, 6 red
+        from load_filter_emg).
+
+        A route cut at this node counts even when another occurrence's line
+        shares its id: that line feeds the other occurrence, not this node."""
         if self.visibility is None:
             return set(self.hidden_edge_ids)
         canvas = self.visibility.canvas_of_node(node_id)
-        return self.visibility.hidden_edge_ids(canvas) | set(self.severed)
+        occurrence = _occurrence(node_id, self.visibility)
+        own = {r.connection for r in self.severed_routes if occurrence in r.cut_ends}
+        return self.visibility.hidden_edge_ids(canvas) | set(self.severed) | own
 
     @property
     def drawn_list(self) -> list[dict]:
@@ -155,27 +190,12 @@ def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
         drawn_list.append(e)
     _log_left_out(caller, hidden_edge_rows, on_hidden_node, vis)
     drawn = tuple(drawn_list)
-    port_wiring, severed = _trace_ports(db, stored, drawn_list, manual_nodes, vis)
-    if severed:
-        hidden = hidden | severed
-        from scistack_gui.domain.graph_builder import edge_connection_id
-
-        # A severed connection runs THROUGH a removed port, so no edge drawn
-        # directly on one canvas should share its id. One that does is two
-        # different wires sharing an id (2026-11-19: glue nodes were keyed by
-        # their function, so the fresh line vanished from the build).
-        for e in drawn_list:
-            if edge_connection_id(e, manual_nodes) in severed:
-                _warn_once(
-                    f"severed-drawn:{e.get('id')}",
-                    "[edge_view] drawn edge %s (%s -> %s) shares its connection "
-                    "id %s with a connection severed at a removed port; the "
-                    "graph build will leave it out",
-                    e.get("id"),
-                    e.get("source"),
-                    e.get("target"),
-                    edge_connection_id(e, manual_nodes),
-                )
+    port_wiring, severed, severed_routes = _trace_ports(
+        db, stored, drawn_list, manual_nodes, vis
+    )
+    # Severed connections are never a drawn edge's (_severed_connections),
+    # so adding them here cannot hide a line this view draws.
+    hidden = hidden | severed
     logger.info(
         "[edge_view] %s: scope=%s, %d drawn of %d stored manual edge(s), "
         "%d hidden edge id(s), %d edge(s) on a hidden node, %d on a port that "
@@ -197,6 +217,7 @@ def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
         port_wiring=port_wiring,
         visibility=vis,
         severed=frozenset(severed),
+        severed_routes=severed_routes,
     )
 
 
@@ -221,8 +242,8 @@ def _log_left_out(caller: str, hidden_rows: list, on_hidden_node: list, vis: Vis
 def _trace_ports(
     db, stored: list, drawn: list, manual_nodes: dict, vis: Visibility
 ) -> "tuple[Wiring | None, frozenset]":
-    """``(domain.ports.Wiring, severed connection ids)``, or ``(None, empty)``
-    when no canvas has an input/output node.
+    """``(domain.ports.Wiring, severed connection ids, severed routes)``, or
+    ``(None, empty, ())`` when no canvas has an input/output node.
 
     A segment (an edge touching an input/output node or a placement) lives on
     exactly one canvas, and its hides are that canvas's (``domain.visibility``),
@@ -236,7 +257,7 @@ def _trace_ports(
     from scistack_gui.stores import pipeline_store
 
     if not ports.has_port_nodes(manual_nodes):
-        return None, frozenset()
+        return None, frozenset(), ()
     uses = pipeline_store.get_pipeline_uses(db)
     wiring = trace_through_ports(db, drawn, manual_nodes, uses, vis)
     is_segment = _segment_test(manual_nodes, uses)
@@ -245,12 +266,7 @@ def _trace_ports(
         e for e in stored if e.get("id") not in drawn_ids and is_segment(e)
     ]
     possible = ports.resolve_wiring(unhidden, manual_nodes, uses)
-    traced = {
-        edge_connection_id(w.edge, manual_nodes): w for w in wiring.wires if w.traced
-    }
-    severed = frozenset(
-        edge_connection_id(w.edge, manual_nodes) for w in possible.wires if w.traced
-    ) - set(traced)
+    severed, severed_routes = _severed_connections(possible, wiring, manual_nodes, vis)
     # A traced connection hidden as a whole (adoption retires a rewired node's
     # old connections on the node's canvas) counts on either end's canvas,
     # never the asking canvas's.
@@ -306,7 +322,98 @@ def _trace_ports(
         len(wiring.dangling),
         len(wiring.illegal),
     )
-    return wiring, severed
+    return wiring, severed, severed_routes
+
+
+def _severed_connections(
+    possible: Wiring, live: Wiring, manual_nodes: dict, vis: Visibility
+) -> "tuple[frozenset, tuple]":
+    """THE rule for "this connection was cut at a removed port segment".
+    Returns ``(severed connection ids, severed routes)``.
+
+    A **route** would run through ports if no segment were removed
+    (*possible*). Each of its two end NODES has lost the connection unless a
+    live line (*live*, through ports or drawn directly) with the same
+    connection id reaches that same node (:func:`_occurrence`). Matched by
+    node, not by the id alone: a connection id says what the ends are, not
+    which occurrence (``graph_builder.endpoint_ref``), and the same variable
+    is drawn on several canvases. A route with an end that lost it is a
+    severed route; those ends are what a node's own wiring is judged by
+    (``EdgeView.hidden_edge_ids_of_node``).
+
+    A **connection id** is severed when a route carrying it is cut and NO
+    live line anywhere carries that id. The ids join ``hidden_edge_ids``,
+    which every reader matches by id alone, so an id a live line carries must
+    stay out of it: ``fn -> [output X] -> X on the parent`` removed and
+    ``fn -> X`` drawn inside the submodule are one id, and the drawn line was
+    stored, called "already stored and drawn" by put_edge, and left out of
+    every build by its own severed id (scistack-debug.log 2026-12-11 09:45,
+    six redraws; 2026-11-19 the same with a glue node). So nothing downstream
+    of the view can drop a line the view draws.
+    """
+    from scistack_gui.domain.graph_builder import edge_connection_id
+
+    def ends_of(edge: dict) -> tuple:
+        return (
+            _occurrence(edge.get("source") or "", vis),
+            _occurrence(edge.get("target") or "", vis),
+        )
+
+    live_by_id: dict[str, list] = {}
+    for w in live.wires:
+        live_by_id.setdefault(edge_connection_id(w.edge, manual_nodes), []).append(w)
+
+    routes: list[SeveredRoute] = []
+    for w in possible.wires:
+        if not w.traced:
+            continue
+        connection = edge_connection_id(w.edge, manual_nodes)
+        source, target = ends_of(w.edge)
+        same_id = live_by_id.get(connection, ())
+        cut_ends = set()
+        if not any(ends_of(lw.edge)[0] == source for lw in same_id):
+            cut_ends.add(source)
+        if not any(ends_of(lw.edge)[1] == target for lw in same_id):
+            cut_ends.add(target)
+        direct = [lw.edge.get("id") for lw in same_id if not lw.traced]
+        if direct and len(cut_ends) < 2 and not any(lw.traced for lw in same_id):
+            _log_once(
+                logging.INFO,
+                f"carried:{connection}",
+                "[edge_view] connection %s was cut at a removed port segment, "
+                "but line(s) %s drawn directly at the same node carry it; that "
+                "node is not disconnected and the line stays drawn",
+                connection,
+                direct,
+            )
+        if cut_ends:
+            routes.append(
+                SeveredRoute(
+                    connection=connection,
+                    source=w.edge.get("source") or "",
+                    target=w.edge.get("target") or "",
+                    cut_ends=frozenset(cut_ends),
+                )
+            )
+    severed = frozenset(r.connection for r in routes if r.connection not in live_by_id)
+    for route in routes:
+        if route.connection in severed or len(route.cut_ends) < 2:
+            continue
+        # Cut at BOTH ends, yet a line of another occurrence has the same id:
+        # this route's nodes are disconnected (severed_routes), while the id
+        # stays out of the id-matched set so that other line is still drawn.
+        _log_once(
+            logging.INFO,
+            f"cut-elsewhere-live:{route.connection}:{route.source}:{route.target}",
+            "[edge_view] connection %s (%s -> %s) was cut at a removed port "
+            "segment; line(s) %s of another occurrence share its id and stay "
+            "drawn, so it disconnects only the nodes at its own ends",
+            route.connection,
+            route.source,
+            route.target,
+            [lw.edge.get("id") for lw in live_by_id[route.connection]],
+        )
+    return severed, tuple(routes)
 
 
 def _segment_test(manual_nodes: dict, uses: list):
@@ -393,15 +500,20 @@ def port_targets(db, port_id: str, *, caller: str) -> list[tuple[str, "str | Non
     return targets
 
 
-#: Messages already logged by :func:`_warn_once`.
+#: Messages already logged by :func:`_log_once`.
 _REPORTED_PORT_PROBLEMS: set[str] = set()
 
 
-def _warn_once(key: str, message: str, *args) -> None:
+def _log_once(level: int, key: str, message: str, *args) -> None:
     """Once per process: the view is read many times per graph build."""
     if key not in _REPORTED_PORT_PROBLEMS:
         _REPORTED_PORT_PROBLEMS.add(key)
-        logger.warning(message, *args)
+        logger.log(level, message, *args)
+
+
+def _warn_once(key: str, message: str, *args) -> None:
+    """:func:`_log_once` at WARNING."""
+    _log_once(logging.WARNING, key, message, *args)
 
 
 #: The Parameter port, retired 2026-10-01 (step 2): every input port is in__X.

@@ -1224,6 +1224,268 @@ class TestOutputToAVariable:
         assert wiring.illegal == ()
 
 
+class TestALineBesideARemovedPortSegment:
+    """scistack-debug.log 2026-12-11 09:45-09:53: inside a submodule the user
+    removed `split -> [output SegmentedEMG]`, then drew `split -> SegmentedEMG`
+    (a variable node on the same canvas) six times. Each was stored, answered
+    "already stored and drawn" by put_edge, and left out of every build
+    (`server_omitted`): the removed segment severed the traced connection
+    `split -> SegmentedEMG` on the parent, and a connection id says what the
+    ends are, not which occurrence, so the severed id was also the new line's.
+
+    A connection id a live line carries is not severed
+    (edge_view._severed_connections), so nothing downstream of the view can
+    drop a line the view draws. Which NODES lost a cut connection is judged by
+    the nodes at the route's ends, not by the id (EdgeView.severed_routes)."""
+
+    def _canvas_edges(self, client, scope) -> set[str]:
+        graph = client.get("/api/pipeline", params={"pipeline_id": scope}).json()
+        return {e["id"] for e in graph["edges"]}
+
+    def _output_submodule(self, client) -> str:
+        """Inside: ``fn -> [output VarX]``. Parent: the placement feeding its
+        own VarX node. Returns the submodule's pipeline id."""
+        sub = client.post("/api/pipelines", json={"name": "sub"}).json()["pipeline_id"]
+        _place(client, "fn_in", "functionNode", "make_x", sub)
+        _place(client, "out_x", "outputPortNode", "VarX", sub)
+        r = client.put("/api/edges/e_fn_port", json={"source": "fn_in", "target": "out_x"})
+        assert r.status_code == 200, r.text
+        _place(client, "var_out", "variableNode", "VarX", "main")
+        use_id = client.post(
+            "/api/pipelines/main/uses", json={"child_pipeline_id": sub}
+        ).json()["use_id"]
+        r = client.put(
+            "/api/edges/e_outer",
+            json={"source": use_id, "target": "var_out", "source_handle": "out__VarX"},
+        )
+        assert r.status_code == 200, r.text
+        return sub
+
+    def _draw_direct(self, client, sub, edge_id="e_fn_var"):
+        _place(client, "var_in", "variableNode", "VarX", sub)
+        return client.put(f"/api/edges/{edge_id}", json={"source": "fn_in", "target": "var_in"})
+
+    @pytest.mark.parametrize("removed", ["e_fn_port", "e_outer"])
+    def test_an_output_line_drawn_after_its_port_segment_was_removed_is_drawn(
+        self, client, removed, caplog
+    ):
+        sub = self._output_submodule(client)
+        assert client.delete(f"/api/edges/{removed}").status_code == 200
+
+        r = self._draw_direct(client, sub)
+        assert r.status_code == 200, r.text
+
+        with caplog.at_level("INFO"):
+            drawn = self._canvas_edges(client, sub)
+        lost = [m for m in caplog.messages if "lost at" in m or "left out" in m]
+        assert "e_fn_var" in drawn, lost
+        assert not lost
+
+    def test_put_edge_and_the_build_agree_that_it_is_drawn(self, client):
+        """`identical edge ... already stored and drawn` beside a build that
+        left the edge out: two owners of "is this line drawn"."""
+        sub = self._output_submodule(client)
+        client.delete("/api/edges/e_fn_port")
+        self._draw_direct(client, sub)
+
+        again = client.put("/api/edges/e_again", json={"source": "fn_in", "target": "var_in"})
+
+        assert again.json().get("existing_edge_id") == "e_fn_var"
+        assert "e_fn_var" in self._canvas_edges(client, sub)
+
+    def test_the_connection_it_carries_is_not_severed(self, client):
+        """So the step is not disconnected either: one answer for the line and
+        for the node's colour."""
+        sub = self._output_submodule(client)
+        client.delete("/api/edges/e_fn_port")
+        severed_before = effective_edges(get_db(), sub, caller="test").severed
+        assert len(severed_before) == 1
+
+        self._draw_direct(client, sub)
+
+        view = effective_edges(get_db(), sub, caller="test")
+        assert view.severed == frozenset()
+        carried = edge_connection_id(
+            _edge("e_fn_var", "fn_in", "var_in"), view.manual_nodes
+        )
+        assert carried in severed_before
+        assert carried not in view.hidden_edge_ids
+        assert carried not in view.hidden_edge_ids_of_node("fn_in")
+
+    def test_an_input_line_drawn_after_its_port_segment_was_removed_is_drawn(self, client):
+        """The same clash on the input side: `VarX -> [input] -> fn.x` removed
+        on the parent, `VarX -> fn.x` drawn inside."""
+        sub = client.post("/api/pipelines", json={"name": "sub"}).json()["pipeline_id"]
+        _place(client, "in_x", "inputPortNode", "VarC", sub)
+        _place(client, "fn_in", "functionNode", "fcn_d", sub)
+        client.put(
+            "/api/edges/e_port_fn",
+            json={"source": "in_x", "target": "fn_in", "target_handle": "in__signal"},
+        )
+        _place(client, "var_out", "variableNode", "VarC", "main")
+        use_id = client.post(
+            "/api/pipelines/main/uses", json={"child_pipeline_id": sub}
+        ).json()["use_id"]
+        r = client.put(
+            "/api/edges/e_outer",
+            json={"source": "var_out", "target": use_id, "target_handle": "in__VarC"},
+        )
+        assert r.status_code == 200, r.text
+        assert client.delete("/api/edges/e_outer").status_code == 200
+
+        _place(client, "var_in", "variableNode", "VarC", sub)
+        r = client.put(
+            "/api/edges/e_var_fn",
+            json={"source": "var_in", "target": "fn_in", "target_handle": "in__signal"},
+        )
+        assert r.status_code == 200, r.text
+
+        assert "e_var_fn" in self._canvas_edges(client, sub)
+        assert effective_edges(get_db(), sub, caller="test").severed == frozenset()
+
+    def test_a_step_with_run_history_shows_the_redrawn_line(self, client, caplog):
+        """The log's own shape: the step has RUN, so history holds the same
+        connection, and the variable is the DB-derived node placed on the
+        submodule's canvas (`var__X::pipe`). Uses the seeded bandpass_filter."""
+        nodes = client.get("/api/pipeline").json()["nodes"]
+        fn = next(n["id"] for n in nodes if n["type"] == "functionNode")
+        r = client.post("/api/pipelines/main/extract", json={"node_ids": [fn], "name": "sub"})
+        assert r.status_code == 200, r.text
+        sub = r.json()["pipeline_id"]
+        db = get_db()
+        manual_nodes = ps.get_manual_nodes(db)
+        inner = next(
+            e for e in ps.get_manual_edges(db)
+            if manual_nodes.get(e["target"], {}).get("type") == ports.OUTPUT_PORT_NODE
+        )
+        fn_inside = inner["source"]
+        assert client.delete(f"/api/edges/{inner['id']}").status_code == 200
+
+        var_inside = f"var__FilteredSignal::{sub}"
+        _place(client, var_inside, "variableNode", "FilteredSignal", sub)
+        r = client.put(
+            "/api/edges/manual__redrawn",
+            json={
+                "source": fn_inside,
+                "target": var_inside,
+                "source_handle": inner.get("sourceHandle"),
+            },
+        )
+        assert r.status_code == 200, r.text
+
+        with caplog.at_level("INFO"):
+            graph = client.get("/api/pipeline", params={"pipeline_id": sub}).json()
+        lost = [m for m in caplog.messages if "lost at" in m or "left out" in m]
+        ends = {(e["source"], e["target"]) for e in graph["edges"]}
+        assert (fn_inside, var_inside) in ends, (lost, sorted(ends))
+
+    @pytest.mark.parametrize("letters", [s[0] for s in SPLITS])
+    def test_no_view_hides_a_line_it_draws(self, chain, letters):
+        """The invariant, over every split and every removable line: whatever
+        is removed, an edge the view draws is never hidden by that same view's
+        severed connections, nor by its own canvas's hidden ids. Then the
+        build (graph_builder.build_edges) has nothing left to drop."""
+        from scistack_gui.domain.graph_builder import manual_edge_is_hidden
+
+        _extract(chain, letters)
+        db = get_db()
+        for removed in [e["id"] for e in ps.get_manual_edges(db)]:
+            assert chain.delete(f"/api/edges/{removed}").status_code == 200
+            any_view = effective_edges(db, None, caller="test")
+            vis = any_view.visibility
+            for edge in any_view.drawn:
+                assert not manual_edge_is_hidden(edge, any_view.severed, any_view.manual_nodes), (
+                    removed, edge,
+                )
+                for canvas in vis.canvases_of_edge(edge):
+                    view = effective_edges(db, canvas, caller="test")
+                    assert not manual_edge_is_hidden(
+                        edge, view.hidden_edge_ids, view.manual_nodes
+                    ), (removed, canvas, edge)
+                # Nor does either of its own nodes count it as disconnected.
+                for end in (edge["source"], edge["target"]):
+                    assert not manual_edge_is_hidden(
+                        edge, any_view.hidden_edge_ids_of_node(end) - vis.hidden_edge_ids(
+                            vis.canvas_of_node(end)
+                        ), any_view.manual_nodes,
+                    ), (removed, end, edge)
+
+    def test_the_cut_route_names_the_end_that_lost_it(self, client):
+        """`fn -> [output VarX] -> VarX on main` cut, `fn -> VarX` drawn
+        inside: the function still has its output, the parent's VarX does
+        not. The route is kept with only that end cut."""
+        sub = self._output_submodule(client)
+        client.delete("/api/edges/e_fn_port")
+        both = effective_edges(get_db(), sub, caller="test").severed_routes
+        assert [(r.source, r.target, len(r.cut_ends)) for r in both] == [
+            ("fn_in", "var_out", 2)
+        ]
+
+        self._draw_direct(client, sub)
+
+        view = effective_edges(get_db(), sub, caller="test")
+        (route,) = view.severed_routes
+        assert route.cut_ends == frozenset({("var_out", "main")})
+        assert route.connection not in view.hidden_edge_ids_of_node("fn_in")
+        assert route.connection in view.hidden_edge_ids_of_node("var_out")
+
+    def test_a_line_of_another_occurrence_does_not_reconnect_this_node(self):
+        """The same connection id on two canvases: `VarX -> [input] -> M` cut
+        on main, while a hypothesis tab holds its own `VarX -> M` line. The
+        id stays out of the id-matched set (the tab's line must stay drawn),
+        yet the node on main is still disconnected: matched by node, not id."""
+        from scistack_gui.domain.edge_view import _severed_connections
+
+        class _Vis:
+            canvases = {"x_main": "main", "m_sub": "sub", "x_hyp": "hyp", "m_hyp": "hyp"}
+
+            def canvas_of_node(self, node_id):
+                return self.canvases[node_id]
+
+        manual_nodes = {
+            "x_main": _node("variableNode", "VarX", "main"),
+            "x_hyp": _node("variableNode", "VarX", "hyp"),
+            "m_sub": _node("mergeNode", "M", "sub"),
+            "m_hyp": _node("mergeNode", "M", "hyp"),
+        }
+        route = ports.Wire(
+            edge=_edge("traced", "x_main", "m_sub", None, "in__m1"), via=("a", "b")
+        )
+        other = ports.Wire(edge=_edge("e_hyp", "x_hyp", "m_hyp", None, "in__m1"), via=("e_hyp",))
+        assert edge_connection_id(route.edge, manual_nodes) == edge_connection_id(
+            other.edge, manual_nodes
+        )
+
+        class _Wiring:
+            def __init__(self, *wires):
+                self.wires = wires
+
+        severed, routes = _severed_connections(
+            _Wiring(route), _Wiring(other), manual_nodes, _Vis()
+        )
+
+        assert severed == frozenset()
+        assert [(r.source, r.target) for r in routes] == [("x_main", "m_sub")]
+        assert routes[0].cut_ends == frozenset({("x_main", "main"), ("m_sub", "sub")})
+
+        # With no other line at all, the id is severed too.
+        severed, routes = _severed_connections(_Wiring(route), _Wiring(), manual_nodes, _Vis())
+        assert severed == {routes[0].connection}
+
+    def test_a_removed_segment_still_severs_with_no_other_line(self, client):
+        """The fence: with nothing drawn in its place, the connection the
+        removed segment carried stays hidden (TestRemovingALine)."""
+        sub = self._output_submodule(client)
+        before = _connections()
+
+        client.delete("/api/edges/e_fn_port")
+
+        view = effective_edges(get_db(), sub, caller="test")
+        gone = before - {edge_connection_id(e, view.manual_nodes) for e in view.wiring_list}
+        assert len(gone) == 1 and gone == view.severed
+        assert gone <= view.hidden_edge_ids
+
+
 class TestNoPorts:
     def test_wiring_is_exactly_what_is_drawn(self, chain):
         """With no input/output node anywhere, tracing doesn't touch anything."""

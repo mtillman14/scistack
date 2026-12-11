@@ -145,10 +145,30 @@ Two glue nodes running one function are two different sources. A glue id
 (`var__glue_x__abc`) parses like a variable's, so until 2026-11-19 every `glue_x` shared
 one id. Removing the line into a submodule's `glue_x` severed `runConfig -> [port] ->
 glue_x`, and that id also hid a fresh `runConfig -> glue_x` line drawn on `main`
-(scistack-debug.log 2026-11-19, `TestGlueOnTheParent`). `edge_view` adds severed ids
-to `hidden` after it has built `drawn`, so such a clash shows up as a drawn edge that
-the build leaves out. It now logs a WARN (`shares its connection id … severed at a
-removed port`).
+(scistack-debug.log 2026-11-19, `TestGlueOnTheParent`).
+
+**What a removed port segment cuts** (`edge_view._severed_connections`, the one rule;
+2026-12-11). Shared entities (variables, Parameters, PathInputs, Merges) are keyed by
+name, so `fn -> [output X] -> X on the parent` and `fn -> X` drawn inside the submodule
+are one id on two wires. Removing the port segment used to sever the id, which hid the
+line drawn inside: it was stored, answered "already stored and drawn" by `put_edge`, and
+left out of every build (scistack-debug.log 2026-12-11 09:45, six redraws). Now:
+
+- **A cut route keeps its end nodes** (`EdgeView.severed_routes`, `SeveredRoute`). An
+  end has lost the connection unless a live line with the same id reaches that same
+  node (`_occurrence`: bare id + canvas). A node's own wiring is judged by the routes
+  cut at that node (`EdgeView.hidden_edge_ids_of_node`), which both the canvas colour
+  (`hidden_wirings`) and the run path (`_wiring_blocker`, `disconnected_reason`) read.
+- **A connection id is severed only when no live line anywhere carries it**
+  (`EdgeView.severed`, part of `hidden_edge_ids`). That set is matched by id alone, so
+  it must never hold a drawn line's id; then nothing after the view can drop a line it
+  draws.
+- INFO lines say when a direct line keeps a cut connection (`was cut at a removed port
+  segment, but line(s) … drawn directly at the same node carry it`) and when a route is
+  cut while another occurrence shares its id (`disconnects only the nodes at its own
+  ends`).
+
+Tests: `TestALineBesideARemovedPortSegment`.
 The one-wiring check across placements (`ports.placement_conflict`) asks a different
 question: is this the same **source**? There, a glue node counts as its function
 (`glue:{label}`, `ports._same_source_ref`), because a duplicated hypothesis tab holds its

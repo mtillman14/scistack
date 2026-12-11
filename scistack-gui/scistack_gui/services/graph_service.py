@@ -806,6 +806,36 @@ def _matlab_param_to_class_from_db(
     return from_db
 
 
+def _call_site_param_to_class(
+    function_map: "dict[str, str]",
+    declared: list,
+    outputs: set,
+    drawn: "dict[str, str]",
+) -> dict[str, str]:
+    """``{output name: class}`` for ONE call site of a MATLAB function.
+
+    *function_map* is the function's mapping over every call site
+    (:func:`_matlab_param_to_class_from_db`); one name holds one class there,
+    so a function placed twice and writing a different class at each site has
+    only one site's answer. A call site keeps the entries whose class it
+    actually wrote (*outputs*); when that leaves exactly one declared name and
+    one written class, they are each other's (the per-site form of "one
+    declared output: the number is noise"). *drawn* is the mapping read from
+    the lines drawn out of this node alone; it fills the names still open.
+
+    Empty when the site wrote nothing and has no lines: the reader
+    (``graph_builder.param_to_class_of``) then uses the function's mapping.
+    """
+    site = {p: c for p, c in function_map.items() if c in outputs}
+    open_names = [p for p in declared if p not in site]
+    open_classes = sorted(set(outputs) - set(site.values()))
+    if len(open_names) == 1 and len(open_classes) == 1:
+        site[open_names[0]] = open_classes[0]
+    for param, class_name in drawn.items():
+        site.setdefault(param, class_name)
+    return site
+
+
 def _annotate_port_defaults(db, nodes: list[dict], manual_nodes: dict, port_wiring) -> None:
     """An input node's default on its own canvas: ``data.port_default``
     (``{"value": x}``, absent with none) and ``data.default_in_use`` (whether
@@ -1121,7 +1151,9 @@ def build_graph(
         matlab_output_order,
         recorded_params(db, matlab_functions),
     )
-    matlab_param_to_class: dict[str, dict[str, str]] = {
+    # Keyed by function name; a call site's own entry is added below under
+    # (fn, cid). Read only through graph_builder.param_to_class_of.
+    matlab_param_to_class: dict = {
         fn: dict(mapping) for fn, mapping in from_db.items()
     }
 
@@ -1165,6 +1197,37 @@ def build_graph(
                 edge_map,
                 matlab_param_to_class.get(fn, {}),
             )
+
+    # Per call site (graph_builder.param_to_class_of reads these first): one
+    # function placed twice can write a different class from the same named
+    # output at each site, which the per-function map above cannot hold.
+    site_differs: list[str] = []
+    for fn, cid in agg.fn_input_params:
+        if fn not in matlab_functions:
+            continue
+        site = _call_site_param_to_class(
+            from_db.get(fn, {}),
+            list(matlab_output_order.get(fn) or []),
+            set(agg.fn_outputs.get((fn, cid), set())),
+            infer_manual_fn_param_to_class(
+                fn_node_ids={fn_node_id(fn, cid)},
+                manual_edges=manual_edges_for_fn_lookup,
+                manual_nodes=manual_nodes,
+                existing_node_labels=existing_node_labels_pre,
+            ),
+        )
+        if not site:
+            continue
+        matlab_param_to_class[(fn, cid)] = site
+        if site != matlab_param_to_class.get(fn, {}):
+            site_differs.append(f"{fn}/{cid}: {site}")
+    if site_differs:
+        logger.info(
+            "[pipeline] matlab_param_to_class: %d call site(s) map their "
+            "outputs differently from their function's map: %s",
+            len(site_differs),
+            "; ".join(site_differs),
+        )
 
     # Python output ports declared on a node (outputPorts): drawn and wired
     # exactly like a MATLAB signature's outputs, through the same two maps
@@ -1281,7 +1344,12 @@ def build_graph(
         matlab_functions, matlab_output_order, recorded_output_orders
     ):
         matlab_output_order.pop(fn, None)
-        matlab_param_to_class.pop(fn, None)
+        # Its call sites' entries too: (fn, cid) keys.
+        for key in [
+            k for k in matlab_param_to_class
+            if k == fn or (isinstance(k, tuple) and k[0] == fn)
+        ]:
+            matlab_param_to_class.pop(key)
     nodes += gb.build_function_nodes(
         agg.fn_input_params,
         agg.fn_outputs,

@@ -1848,6 +1848,24 @@ def assign_input_ports(
     return written
 
 
+def param_to_class_of(matlab_param_to_class, fn: str, cid) -> dict:
+    """THE reader of ``matlab_param_to_class`` for one call site:
+    ``{output name: Variable class}`` of ``(fn, cid)``.
+
+    A call site's own entry (key ``(fn, cid)``) wins over the function's
+    (key ``fn``). One function placed twice writes a different class from the
+    same named output at each site, and a map keyed by function alone can
+    hold only one of them: the other site's edge pointed at ``out__{Class}``
+    while its node rendered ``out__{name}``, so React Flow dropped it
+    (scistack-debug.log 2026-12-11: splitTrialsByGaitCycle wrote SegmentedEMG
+    at one site and SegmentedXSENS at the other, 44 WARNs). The node's
+    handles (build_function_nodes) and its edges' handles (build_edges) both
+    read through here, so they cannot name different handles.
+    """
+    mapping = matlab_param_to_class or {}
+    return mapping.get((fn, cid)) or mapping.get(fn, {})
+
+
 def build_function_nodes(
     fn_input_params: dict[FnKey, dict],
     fn_outputs: dict[FnKey, set],
@@ -1927,7 +1945,7 @@ def build_function_nodes(
         # on the node (domain.output_order.declared_python_ports).
         if fn in (matlab_output_order or {}):
             declared = matlab_output_order.get(fn, [])
-            p2c = (matlab_param_to_class or {}).get(fn, {})
+            p2c = param_to_class_of(matlab_param_to_class, fn, cid)
             connected_classes = set(p2c.values()) | actual_outputs
             # Signature order, but only for params that actually map to a class
             # (either via an explicit edge or a DB variant).
@@ -2195,14 +2213,17 @@ def build_edges(
         hidden_var_to_fn,
     )
 
-    # Function → variable edges.  For MATLAB fns, use the param↔class mapping
-    # (call-site-independent) so sourceHandle=out__{param_name}.
+    # Function → variable edges.  For MATLAB fns, use the call site's
+    # param↔class mapping (param_to_class_of, the reader build_function_nodes
+    # shares) so sourceHandle=out__{param_name} names a handle the node renders.
     logger.debug("[graph_builder] building function → variable edges")
     hidden_fn_to_var = 0
     for fkey, out_types in fn_outputs.items():
         fn, cid = fkey
         source_id = fn_node_id(fn, cid)
-        class_to_param = {c: p for p, c in p2c_all.get(fn, {}).items()}
+        class_to_param = {
+            c: p for p, c in param_to_class_of(p2c_all, fn, cid).items()
+        }
         for out_type in out_types:
             key = (source_id, var_node_id(out_type))
             if key in seen_edges:
@@ -2388,10 +2409,12 @@ def build_edges(
     manual_edge_count = len(edges) - db_edge_count
     logger.debug("[graph_builder] added %d manual edge(s)", manual_edge_count)
     if hidden_manual:
-        # A drawn edge reaching here was already let through by edge_view, so
-        # one dropped now was hidden by a connection edge_view added after
-        # drawing (a severed port connection). Name it: 2026-11-19 a fresh
-        # runConfig -> glue line vanished on every refresh with no line saying why.
+        # A drawn edge reaching here was already let through by edge_view,
+        # which judges it on its OWN canvas, and a severed port connection is
+        # never a drawn edge's (edge_view._severed_connections; before
+        # 2026-12-11 it could be, and a redrawn line vanished on every
+        # refresh). So one dropped now is another canvas's edge whose
+        # connection THIS canvas hides: it is not drawn here either way.
         logger.info(
             "[graph_builder] %d drawn manual edge(s) left out, their connection "
             "is hidden: %s",
