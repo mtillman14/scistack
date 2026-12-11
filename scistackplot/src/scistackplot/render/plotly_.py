@@ -54,6 +54,7 @@ from ..text.textsize import sizes_for
 from ..reduce.weights import SAMPLE_EDGE_WIDTH, line_weight, mark_weights_meta, sample_weight, spaghetti_weight
 from ..text.xaxis import LEAF_SEPARATOR
 from .base import (
+    draw_units,
     layer_subsets,
     panel_parts,
     LONE_POINT_MARKER_PT,
@@ -321,13 +322,25 @@ def render(
 
             # One part per reduction group (reduce.compose), or the panel
             # itself: each drawn by its own figure, lead group first (lowest).
-            for part_panel, part in panel_parts(panel, resolved):
-                traces.extend(
-                    _panel_traces(
-                        part_panel.frame, part, x_axis, y_axis, seen_legend, legend_on,
-                        legend_ranks,
+            # The marks first, in the layer list's order (base.draw_units,
+            # the one owner): plotly draws traces in the order given, so the
+            # last layer is on top.
+            for unit in draw_units(panel, resolved):
+                if unit.kind is None:
+                    traces.extend(
+                        _panel_traces(
+                            unit.panel.frame, unit.figure, x_axis, y_axis, seen_legend,
+                            legend_on, legend_ranks,
+                        )
                     )
-                )
+                else:
+                    traces.extend(
+                        _kind_traces(
+                            unit.rows, unit.drawn, unit.kind, x_axis, y_axis, seen_legend,
+                            legend_on, legend_ranks,
+                        )
+                    )
+            for part_panel, part in panel_parts(panel, resolved):
                 traces.extend(
                     _sample_traces(part_panel, part, x_axis, y_axis, seen_legend, legend_on)
                 )

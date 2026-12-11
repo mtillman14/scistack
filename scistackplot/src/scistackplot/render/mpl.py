@@ -51,6 +51,7 @@ from ..text.ticklabels import (
 )
 from .cancel import check_cancelled
 from .base import (
+    draw_units,
     layer_subsets,
     panel_parts,
     report_line_counts,
@@ -298,18 +299,28 @@ def _render(resolved: ResolvedPlot):
                 # One part per reduction group (reduce.compose), or the panel
                 # itself: each drawn by its own figure, lead group lowest.
                 parts = panel_parts(panel, resolved)
-                for part_panel, part in parts:
+                # The marks, in the layer list's order (base.draw_units, the
+                # one owner): the last layer is on top.
+                units = draw_units(panel, resolved)
+                for unit in units:
+                    part = unit.figure
                     before = _mark_artists(ax)
+                    had = set(ax.get_children()) if len(units) > 1 else None
                     if part.custom is not None:
                         # The user's plot_ function draws this panel's marks;
                         # the layout around them is this renderer's (custom.py).
-                        part.custom.draw_panel(ax, part_panel, part)
+                        part.custom.draw_panel(ax, unit.panel, part)
+                    elif unit.kind is None:
+                        _draw_panel(ax, unit.panel.frame, part)
                     else:
-                        _draw_panel(ax, part_panel.frame, part)
-                        _draw_fits(ax, part_panel, part)
+                        _draw_kind(ax, unit.rows, unit.drawn, unit.kind)
+                    if had is not None:
+                        _stack_above(ax, had, unit.rank)
                     group = _group_name(part)
                     line_counts[group] = line_counts.get(group, 0) + _mark_artists(ax) - before
+                for part_panel, part in parts:
                     if part.custom is None:
+                        _draw_fits(ax, part_panel, part)
                         _draw_references(ax, part_panel, part)
                         for ref in part_panel.references:
                             line_counts[ref.variable] = line_counts.get(ref.variable, 0) + 1
@@ -584,6 +595,25 @@ def _draw_histogram(ax, frame, resolved) -> None:
             for patch, kind in zip(bars.patches, subset[BIN_KIND], strict=True):
                 if is_special_bin(kind):
                     patch.set_hatch(SPECIAL_BIN_HATCH)
+
+
+#: Where a layer's marks sit in z when a panel draws several units: at or
+#: above matplotlib's line level, one small step per place in the layer list.
+#: Small, so every layer stays under the overlays drawn at 3 and above (the
+#: sample points, difference bars, the legend).
+LAYER_Z_BASE = 2.0
+LAYER_Z_STEP = 0.001
+
+
+def _stack_above(ax, had: set, rank: int) -> None:
+    """Lift the artists a draw unit just added (those not in ``had``) to its
+    layer's z: matplotlib draws by ARTIST TYPE first (a scatter under every
+    line, a bar under both), so drawing in list order alone would not put the
+    last layer on top. Only called when a panel has several units, so a plot
+    of one layer is drawn exactly as it always was."""
+    for artist in ax.get_children():
+        if artist not in had:
+            artist.set_zorder(max(artist.get_zorder(), LAYER_Z_BASE) + rank * LAYER_Z_STEP)
 
 
 def _mark_artists(ax) -> int:

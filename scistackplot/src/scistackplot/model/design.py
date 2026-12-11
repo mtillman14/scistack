@@ -108,6 +108,9 @@ LAYER_FIELDS: dict[str, SyncClass] = {
     "kind": _P,
     "custom": _P,
     "panel": _P,
+    # Shown or hidden (the Layers list's checkbox): what is on the figure, not
+    # what any number is.
+    "visible": _P,
     "axis": _P,
     "colour": _P,
     "line_weight": _P,

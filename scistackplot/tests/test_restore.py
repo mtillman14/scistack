@@ -291,8 +291,11 @@ def test_fixture_sets_every_field_to_a_non_default_value():
     # A new PlotSpec field fails HERE first: give it a non-default value in
     # full_spec(), and the round trip below then proves to_dict/restore carry it.
     # `custom` is None on every built-in kind, so full_custom_spec() covers it.
-    assert _defaults_left(full_spec()) == ["layers[0].custom"]
-    assert _defaults_left(full_custom_spec()) == []
+    # `visible` stays True here: a hidden lead layer is no layer at all to the
+    # presets and restore tests that share this fixture. Its round trip is
+    # test_layer_visibility.py's.
+    assert _defaults_left(full_spec()) == ["layers[0].custom", "layers[0].visible"]
+    assert _defaults_left(full_custom_spec()) == ["layers[0].visible"]
 
 
 @pytest.mark.parametrize("make", [full_spec, full_custom_spec])

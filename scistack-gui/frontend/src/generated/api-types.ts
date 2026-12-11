@@ -1194,6 +1194,7 @@ export interface Layer {
     [k: string]: Slot
   }
   summary?: boolean
+  visible?: boolean
 }
 /**
  * ``scistackplot.Aggregation``: centre and spread over the sample.

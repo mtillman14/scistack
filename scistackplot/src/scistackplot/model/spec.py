@@ -1233,6 +1233,11 @@ class Layer:
     #: (``reduce.panel_assignment``; refused with a reason when the axes'
     #: units differ).
     panel: str | None = None
+    #: Whether this layer is drawn (the Layers list's checkbox). A hidden
+    #: layer keeps every setting and is, to the whole pipeline, a layer that
+    #: is not there: not loaded, not in the legend, Save data or exported
+    #: code. ``model.slots.shown_layers`` is the one reader.
+    visible: bool = True
     #: An :attr:`PlotKind.AXIS_LINE` layer's axis (:data:`REFERENCE_AXES`);
     #: inert on every other kind.
     axis: str = "x"
@@ -1329,6 +1334,8 @@ class Layer:
         if self.kind is PlotKind.AXIS_LINE or self.axis != "x":
             out["axis"] = self.axis
         # Written only when set, like the plot's own optional fields.
+        if not self.visible:
+            out["visible"] = False
         if self.summary:
             out["summary"] = True
         if self.shade != "mono":
@@ -1350,6 +1357,7 @@ class Layer:
             slots={str(slot): Slot.from_dict(entry) for slot, entry in (raw.get("slots") or {}).items()},
             custom=CustomPlot.from_dict(raw["custom"]) if raw.get("custom") else None,
             panel=raw.get("panel"),
+            visible=bool(raw.get("visible", True)),
             axis=axis if axis in REFERENCE_AXES else "x",
             colour=raw.get("colour"),
             line_weight=float(raw.get("line_weight", 1.0)),

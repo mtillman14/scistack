@@ -189,7 +189,7 @@ def generate_plot_function(
     if spec.is_empty:
         raise ValueError("This plot has no layers yet, so there is no code to export.")
     auto, note = _export_auto(spec, table)
-    note = [*note, *_not_exported_note(spec)]
+    note = [*note, *_not_exported_note(spec), *_hidden_note(spec)]
     token = _EXPORT_AUTO.set(auto.reference if auto is not None else None)
     try:
         return _generate_plot_function(spec, table, function_name=function_name, auto_note=note)
@@ -214,6 +214,17 @@ def _not_exported_note(spec) -> list[str]:
         "    # reduced apart from the layers above (Plot Studio overlays them). Export",
         "    # code draws one reduction group for now.",
     ]
+
+
+def _hidden_note(spec) -> list[str]:
+    """One comment line naming the plot's hidden layers (unchecked in Plot
+    Studio's Layers list): they are left out of the code (user decision
+    2026-12-10), said in the code and the log, never silent."""
+    hidden = list(getattr(spec, "hidden", []))
+    if not hidden:
+        return []
+    Log.info("[codegen] hidden layer(s) %s left out of the exported code", hidden, layer=LAYER)
+    return [f"    # hidden in the preview, so not drawn here: layer(s) {', '.join(repr(n) for n in hidden)}."]
 
 
 def _export_auto(spec: PlotSpec, table: LongTable):
@@ -618,7 +629,7 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
     for group in spec.factor_variables:
         param = group_param(group)
         factor = group.factor_name
-        if any(group.is_own_column(variable) for variable in spec.source.plotted_variables()):
+        if any(group.is_own_column(variable) for variable in spec.plotted_variables()):
             # A column of the plotted variable itself (`Gait.Side`) is already
             # on every row of `df` — scidb delivers a wide variable as one
             # column per field, and the melt below keeps it as an id column —

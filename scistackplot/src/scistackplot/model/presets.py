@@ -148,6 +148,9 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "layers[].slots": _D,
     # Shares another layer's panel BY NAME: the target's own arrangement.
     "layers[].panel": _D,
+    # Which layers are shown is the target's own arrangement: a template
+    # must not hide or reveal a layer.
+    "layers[].visible": _D,
     # A layer's own colour belongs to that layer; one template colour given
     # to every layer would paint them all alike.
     "layers[].colour": _D,

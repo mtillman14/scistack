@@ -257,3 +257,43 @@ def test_declared_units_decide_whether_two_variables_share_a_panel(scaled, monke
     monkeypatch.setattr(units, "project_units", lambda: {"StepLength": "m"})
     report = capabilities(spec, table)["panels"]
     assert report == {"labels": {"Raw": "Raw", "Scaled": "Raw"}, "conflicts": {}}
+
+
+# --- hidden layers (plan-plot-studio-three-section-rail, Stage 1) -------------
+
+
+def test_a_hidden_layer_is_never_loaded(scaled):
+    """Hidden = not there: its variable is not even queried, so a hidden
+    layer naming a variable the database does not have changes nothing."""
+    ghost = replace(_layer("Ghost", "NoSuchVariable"), visible=False)
+    hidden = replace(_layer("Scaled", "Scaled"), visible=False)
+    spec = PlotSpec(layers=[_layer("Raw", "StepLength"), hidden, ghost], roles=ROLES)
+    source = ScidbSource(scaled)
+    table = source.layer_table(spec)
+
+    assert table.frame[LAYER_FACTOR].value_counts().to_dict() == {"Raw": 12}
+    assert table.layer_notes == {}
+    rows = {e["name"]: (e["visible"], e["drawn"], e["rows"]) for e in capabilities(spec, table)["layers"]}
+    assert rows == {"Raw": (True, True, 12), "Scaled": (False, False, 0), "Ghost": (False, False, 0)}
+
+
+def test_showing_a_layer_again_draws_it_with_its_settings(scaled):
+    hidden = replace(_layer("Scaled", "Scaled"), visible=False, colour="#123456")
+    spec = PlotSpec(layers=[_layer("Raw", "StepLength"), hidden], roles=ROLES)
+    shown = replace(spec, layers=[spec.layers[0], replace(hidden, visible=True)])
+    table = ScidbSource(scaled).layer_table(shown)
+
+    assert table.frame[LAYER_FACTOR].value_counts().to_dict() == {"Raw": 12, "Scaled": 12}
+    assert shown.layers[1].colour == "#123456"
+
+
+def test_the_export_has_no_input_for_a_hidden_layer(scaled):
+    hidden = replace(_layer("Scaled", "Scaled"), visible=False)
+    spec = PlotSpec(layers=[_layer("Raw", "StepLength"), hidden], roles=ROLES)
+    code = generate_endpoint(spec, ScidbSource(scaled).layer_table(spec))
+
+    assert "hidden in the preview, so not drawn here: layer(s) 'Scaled'" in code.function_source
+    assert '"steplength": StepLength,' in code.foreach_source
+    assert "Scaled" not in code.foreach_source, "no for_each input for the hidden layer"
+    assert "scaled.rename" not in code.function_source
+    compile(code.source, "<generated>", "exec")

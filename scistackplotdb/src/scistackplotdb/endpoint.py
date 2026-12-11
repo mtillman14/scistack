@@ -505,13 +505,13 @@ def generate_plot_type_endpoint(
     from scistackplot.export.custom import type_label
 
     from scistackplot import PlotKind, Slot
-    from scistackplot.model.slots import drawn_layers
+    from scistackplot.model.slots import drawn_layers, shown_layers
 
     drawn = drawn_layers(spec.layers)
     layer = drawn[0] if drawn else None
     if layer is None or layer.kind is not PlotKind.CUSTOM or layer.custom is None:
         raise PlotTypeExportError("This figure is not drawn by a plot type.")
-    if len(drawn) > 1 or len(drawn) != len(spec.layers):
+    if len(drawn) > 1 or len(drawn) != len(shown_layers(spec.layers)):
         raise PlotTypeExportError(
             "A plot type's figure with other layers cannot be added to the "
             "pipeline yet: keep its one layer, or save the figure from Plot Studio."

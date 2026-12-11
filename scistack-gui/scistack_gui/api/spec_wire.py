@@ -288,6 +288,7 @@ class LayerWire(_Wire):
     slots: dict[str, SlotWire] = _absent()
     custom: CustomPlotWire | None = _absent()
     panel: str | None = _absent()
+    visible: bool = _absent()
     axis: str = _one_of(REFERENCE_AXES)
     colour: str | None = _absent()
     line_weight: float = _absent()

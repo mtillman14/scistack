@@ -34,7 +34,7 @@ from scistacklog import Log
 from scistackplot import CANVAS_TEXT_FIELDS, Layer, LongTable, PlotKind, PlotSpec, Slot, default_function_name
 from scistackplot.export.codegen import SlotInput
 from scistackplot.model.compiled import compile_spec
-from scistackplot.model.slots import drawn_layers
+from scistackplot.model.slots import drawn_layers, shown_layers
 
 from .endpoint import (
     EndpointCode,
@@ -71,7 +71,7 @@ def agnostic_problem(spec: PlotSpec) -> str | None:
     """Why *spec* cannot be drawn by one variable-agnostic function, or None:
     it must be ONE layer, a one-variable type or a plot type."""
     drawn = drawn_layers(spec.layers)
-    if len(drawn) != len(spec.layers):
+    if len(drawn) != len(shown_layers(spec.layers)):
         return "it has axis lines"
     if len(drawn) != 1:
         return "it has several layers" if drawn else "it has no layers"

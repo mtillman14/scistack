@@ -1400,6 +1400,67 @@ def layer_subsets(frame, resolved) -> list:
     return out
 
 
+@dataclass(frozen=True)
+class DrawUnit:
+    """One thing a panel draws in one go (:func:`draw_units`)."""
+
+    #: Its place in the plot's layer list (the lowest of its layers').
+    rank: int
+    #: The names of the layers it draws, in list order.
+    layers: tuple[str, ...]
+    #: The part it belongs to (``panel_parts``): its panel and its figure.
+    panel: Any
+    figure: Any
+    #: The kind, rows and per-layer figure to draw them with
+    #: (``layer_subsets``); all None for a part drawn whole (a ``plot_``
+    #: function's, or one with no rows).
+    kind: PlotKind | None = None
+    rows: Any = None
+    drawn: Any = None
+
+
+def draw_units(panel, resolved) -> list[DrawUnit]:
+    """What a panel draws, IN DRAW ORDER: the plot's layer-list order, top of
+    the list first (lowest), the last layer on top. The ONE owner of draw
+    order for both renderers (plan-plot-studio-three-section-rail, Stage 1).
+
+    A unit is one layer's rows when the layers of its reduction group draw
+    differently (``layer_subsets``), else the whole group, placed at its
+    first layer. Before this, groups were drawn one after another, so in
+    [Line A, Scatter B, Line C] the line C (A's group) was drawn under B."""
+    from ..model.slots import drawn_layers
+    from ..reduce.resolved import LAYER_ID
+
+    units: list[DrawUnit] = []
+    for part_panel, part in panel_parts(panel, resolved):
+        spec = part.spec
+        order = [layer.name for layer in drawn_layers(getattr(spec, "all_layers", None) or spec.layers)]
+        own = [name for name in order if name in spec.layer_styles] or list(spec.layer_styles)
+
+        def rank_of(names) -> int:
+            return min((order.index(name) for name in names if name in order), default=0)
+
+        frame = part_panel.frame
+        if part.custom is not None or frame.empty:
+            units.append(DrawUnit(rank_of(own), tuple(own), part_panel, part))
+            continue
+        subsets = layer_subsets(frame, part)
+        for kind, rows, drawn in subsets:
+            if len(subsets) > 1 and LAYER_ID in rows.columns:
+                names = [name for name in own if name in set(rows[LAYER_ID].astype(str))]
+            else:
+                names = own
+            units.append(DrawUnit(rank_of(names), tuple(names), part_panel, part, kind, rows, drawn))
+    units.sort(key=lambda unit: unit.rank)
+    if len(units) > 1:
+        Log.debug(
+            "[marks] draw order (first is lowest): %s",
+            [" + ".join(unit.layers) or str(unit.kind) for unit in units],
+            layer="scistackplot",
+        )
+    return units
+
+
 def panel_parts(panel, resolved) -> list:
     """``[(panel, figure)]`` a panel is drawn as: its reduction groups' own
     panels, each with its own figure, in group order (``reduce.compose``;

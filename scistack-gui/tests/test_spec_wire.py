@@ -162,6 +162,7 @@ def _maximal_layer() -> Layer:
         bar=BarOptions(stack=True),
         comparison=Comparison(layer="session", level="1", mode=CompareMode.PERCENT, active=False),
         summary=True,
+        visible=False,
         shade="gradient",
     )
 

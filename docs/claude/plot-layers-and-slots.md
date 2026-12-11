@@ -39,6 +39,8 @@ PlotSpec(name="Gait", layers=[
 | Concept | Owner | Consumers |
 |---|---|---|
 | The spec shape (`Slot`, `Layer`, `PlotSpec.name/layers`), refusing the pre-layers shape | `scistackplot/model/spec.py` (`refuse_old_shape`, `LegacySpecError`) | everything; the wire model `scistack_gui/api/spec_wire.py` mirrors it field for field (`test_spec_wire.py`) |
+| Which layers are part of the figure (`Layer.visible`, the Layers list's checkbox) | `scistackplot/model/slots.py` `shown_layers` (the ONE reader; `drawn_layers` and `group_problem` go through it); `compiled.compile_spec` drops hidden layers first (`shown_spec`) | everything compiled; `CompiledSpec.hidden` + `.source` (the rail's rows, the export's comment) |
+| Draw order = the layer list's order | `scistackplot/render/base.py` `draw_units` | both renderers (`mpl._stack_above` sets z; plotly's trace order) |
 | A kind's slots, its stack group, "is this an axis line" | `scistackplot/model/slots.py` (`slots_of`, `STACK_GROUPS`, `group_problem`, `drawn_layers`) | loading, capabilities, codegen, GUI (via `capabilities.layers[].kinds[].slots`) |
 | Which ONE variant a slot draws | `scistackplot/reduce/variants.py` `slot_selection` (frozen > slot > default) | `narrow_slot`, the canvas popup's default (`plot_service.default_variant`), the location picker |
 | Rows of a slot, and what was not run at it | `variants.narrow_slot` / `narrowed_table` | `reduce/layers.py`, scistackstats `tables.dv_table` |
@@ -132,6 +134,47 @@ kept in its own panel, logged `[panel_conflict]`), by
 `capabilities.layers[].kinds[].on_top` (a row's type select).
 `panel_report` judges the WHOLE plot's layers (`CompiledSpec.all_layers`):
 found 2026-12-10, it had judged only the lead group's.
+
+## Hidden layers and draw order (2026-12-10)
+
+Plan: `.claude/plan-plot-studio-three-section-rail.md`, Stage 1.
+
+**Hidden = not there.** `Layer.visible = False` (written to `to_dict` only
+when False) keeps every setting, and `compile_spec` drops the layer before
+anything is compiled: it is not loaded (a hidden layer naming a missing
+variable is harmless), not in the `Layer` factor, legend, axis titles, Save
+data or exported code (the export says `# hidden in the preview, so not drawn
+here: layer(s) …`; the spec in its docstring still holds the layer, hidden).
+`CompiledSpec.source` is the ORIGINAL spec, hidden layers included (the
+rail's rows: `capabilities.layers[].visible`); `CompiledSpec.layers` never
+holds one. Consequences:
+
+- The **lead** is the first SHOWN drawn layer. Hiding the first layer makes
+  the next one the lead (its fan-out, kind and axes are the plot's). Logged:
+  `[layers] N shown, M hidden: [...]; lead=<name> (the first layer '<x>' is hidden)`.
+- A shown layer whose panel anchor is hidden takes the anchor's own placement
+  (`compiled.shown_spec`), never "There is no layer called …".
+- Presets never copy `visible` (the target's own arrangement); for the
+  design/stats sync it is display.
+- A raw-spec reader that means "what is plotted" must go through
+  `slots.shown_layers` / `drawn_layers`, never `spec.layers` (which also
+  serves saving, renaming and the rail).
+
+**Draw order is list order**: the top of the list is drawn first (lowest),
+the last layer is on top. `render.base.draw_units(panel, figure)` returns a
+panel's draw units in that order: one per layer when a group's layers draw
+differently (`layer_subsets`), else the whole reduction group at its first
+layer. Before it, groups were drawn one after another ([Line A, Scatter B,
+Line C] drew C under B). matplotlib draws by artist type first (a scatter
+under every line), so with 2+ units `mpl._stack_above` lifts each unit's
+artists to `LAYER_Z_BASE + rank * LAYER_Z_STEP` (2.0 + 0.001 per place: above
+the grid, under the sample overlay at 3). A panel of one unit is untouched,
+so one-layer plots draw exactly as before. Known gaps: layers that draw alike
+in one group are one unit (interleaved by colour); plotly still puts bars
+under scatters; exported code does not set z. Log (DEBUG): `[marks] draw
+order (first is lowest): [...]`. Tests: `scistackplot/tests/
+test_layer_visibility.py`, `test_layer_order.py`, and the hidden-layer tests
+in `scistackplotdb/tests/test_layers_multivariable.py`.
 
 ## Event lines: an axis line from a 1-D vector (2026-12-10, Stage 5)
 

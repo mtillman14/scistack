@@ -152,11 +152,24 @@ def is_axis_line(layer: "Layer") -> bool:
     return layer.kind is PlotKind.AXIS_LINE
 
 
+def shown_layers(layers: Sequence["Layer"]) -> list["Layer"]:
+    """The layers that are part of the figure: every layer but the hidden
+    ones (``Layer.visible``, the Layers list's checkbox). THE one reader of
+    that flag: a hidden layer is, to everything that draws, loads or exports,
+    a layer that is not there (``compiled.compile_spec`` drops them first)."""
+    return [layer for layer in layers if layer.visible]
+
+
+def hidden_layers(layers: Sequence["Layer"]) -> list["Layer"]:
+    """The layers :func:`shown_layers` leaves out, in order."""
+    return [layer for layer in layers if not layer.visible]
+
+
 def drawn_layers(layers: Sequence["Layer"]) -> list["Layer"]:
-    """The layers that draw marks of their own: every layer but the axis
-    lines. The levels of the ``Layer`` factor, the panels and the layer
-    colours are taken over these only."""
-    return [layer for layer in layers if not is_axis_line(layer)]
+    """The SHOWN layers that draw marks of their own: every shown layer but
+    the axis lines. The levels of the ``Layer`` factor, the panels and the
+    layer colours are taken over these only; the first is the lead."""
+    return [layer for layer in shown_layers(layers) if not is_axis_line(layer)]
 
 
 def group_problem(layers: Sequence["Layer"]) -> dict[str, str]:
@@ -166,6 +179,7 @@ def group_problem(layers: Sequence["Layer"]) -> dict[str, str]:
     2026-12-10: it is reduced on its own and overlaid
     (``compiled.reduction_groups``, ``reduce.compose``)."""
     drawn = drawn_layers(layers)
+    layers = shown_layers(layers)
     if not drawn:
         return {
             layer.name: "An axis line is drawn across another layer's axis; add that layer first."

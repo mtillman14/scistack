@@ -185,8 +185,13 @@ class CompiledSpec:
     layers: list[Layer] = field(default_factory=list)
     #: ``{layer name: LayerStyle}`` for every DRAWN layer, in layer order.
     layer_styles: dict[str, LayerStyle] = field(default_factory=dict)
-    #: The original public spec (for codegen, saving and the GUI echo).
+    #: The original public spec (for codegen, saving and the GUI echo). It
+    #: still holds the HIDDEN layers; :attr:`layers` never does.
     source: PlotSpec | None = None
+    #: The names of the plot's hidden layers (``Layer.visible`` False), in
+    #: order: left out of everything above, named by the rail and by the
+    #: exported code's comment.
+    hidden: list[str] = field(default_factory=list)
     # ---- a plot of several reduction groups (reduce.compose) ---------------
     #: The other reduction groups, compiled, in order (the lead group is this
     #: spec). Empty for a plot of one group, which is every plot that could
@@ -233,8 +238,10 @@ class CompiledSpec:
         return self.source.display_name() if self.source is not None else (self.name or "")
 
     def plotted_variables(self) -> list[str]:
-        """Every variable a slot names (``PlotSpec.plotted_variables``)."""
-        return self.source.plotted_variables() if self.source is not None else []
+        """Every variable a SHOWN layer's slot names
+        (``PlotSpec.plotted_variables`` of the plot without its hidden
+        layers)."""
+        return shown_spec(self.source).plotted_variables() if self.source is not None else []
 
     @property
     def layer_kinds(self) -> dict[str, PlotKind]:
@@ -280,7 +287,7 @@ class CompiledSpec:
         """Groupings joined on schema keys for EVERY layer: those that are a
         column of no plotted variable (a column of one is carried on that
         variable's rows, ``FactorVariable.is_own_column``)."""
-        plotted = self.source.plotted_variables() if self.source else []
+        plotted = self.plotted_variables()
         return [
             group
             for group in self.factor_variables
@@ -422,6 +429,36 @@ def reduction_groups(spec: PlotSpec) -> list[list[Layer]]:
     return groups
 
 
+def shown_spec(spec: PlotSpec) -> PlotSpec:
+    """``spec`` without its hidden layers (``slots.shown_layers``): the plot
+    the pipeline draws. The same object when nothing is hidden.
+
+    A shown layer whose panel anchor is hidden takes the anchor's own
+    placement (followed through a chain of hidden layers): sharing the panel
+    of a layer that is not drawn must not become a refused "no layer called
+    …" (``panel_assignment.panel_conflicts``)."""
+    hidden = {layer.name: layer for layer in slot_rules.hidden_layers(spec.layers)}
+    if not hidden:
+        return spec
+    shown = []
+    for layer in slot_rules.shown_layers(spec.layers):
+        panel, seen = layer.panel, set()
+        while panel in hidden and panel not in seen:
+            seen.add(panel)
+            anchor = hidden[panel]
+            # The hidden anchor had a panel of its own: this layer keeps one.
+            panel = layer.name if anchor.panel == anchor.name else anchor.panel
+        if panel in hidden:
+            panel = None
+        shown.append(layer if panel == layer.panel else replace(layer, panel=panel))
+    return replace(spec, layers=shown)
+
+
+def _first_drawn_any(layers) -> Layer | None:
+    """The first non-axis-line layer, hidden or not (for the log only)."""
+    return next((layer for layer in layers if not slot_rules.is_axis_line(layer)), None)
+
+
 def group_spec(spec: PlotSpec, groups: list[list[Layer]], index: int) -> PlotSpec:
     """``spec`` narrowed to reduction group ``index``'s layers: the
     figure-wide settings unchanged. The axis lines go with the lead group
@@ -476,10 +513,27 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
     without caring which it got."""
     if isinstance(spec, CompiledSpec):
         return spec
+    # Hidden layers leave here, once: everything compiled below is the plot
+    # without them. Only ``source`` (saving, the rail's rows) keeps them.
+    original, spec = spec, shown_spec(spec)
+    hidden = [layer.name for layer in slot_rules.hidden_layers(original.layers)]
+    if hidden:
+        lead_before, lead_after = _first_drawn_any(original.layers), lead_layer(spec)
+        Log.info(
+            "[layers] %d shown, %d hidden: %s; lead=%s%s",
+            len(spec.layers),
+            len(hidden),
+            hidden,
+            lead_after.name if lead_after else None,
+            f" (the first layer {lead_before.name!r} is hidden)"
+            if lead_before is not None and (lead_after is None or lead_before.name != lead_after.name)
+            else "",
+            layer=LAYER,
+        )
     groups = reduction_groups(spec)
     if len(groups) > 1:
         parts = [
-            _compile_one(group_spec(spec, groups, index), whole=spec)
+            replace(_compile_one(group_spec(spec, groups, index), whole=spec), source=original, hidden=hidden)
             for index in range(len(groups))
         ]
         Log.debug(
@@ -489,7 +543,7 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
             layer=LAYER,
         )
         return replace(parts[0], overlays=parts[1:])
-    return _compile_one(spec)
+    return replace(_compile_one(spec), source=original, hidden=hidden)
 
 
 def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
