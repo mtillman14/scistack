@@ -437,3 +437,46 @@ class TestColumnSelectionBeforePythonGlueInAMatlabRun:
         assert desc["columns"] == []  # every column the glue returned
         inner = desc["inner"]["data"]
         assert "baseline" not in inner.columns and "sig" in inner.columns
+
+
+class TestColumnSelectionBeforeMatlabGlue:
+    """MATLAB glue runs in +scidb/for_each.m on the whole table. Python's
+    prepare applies the input's column selection first (scifor's resolver,
+    and excl_columns, which never reaches MATLAB), so MATLAB receives the
+    restricted table with columns=[] (docs/claude/free-code-glue-nodes.md §4c).
+    The MATLAB half is tests/matlab/scidb/TestGlueColumnSelection.m."""
+
+    def test_matlab_receives_the_selection_and_all_columns_after(self, db):
+        import pandas as pd
+        from scimatlab.bridge.entry import for_each_describe_loaded_input
+
+        Raw = register_matlab_variable("RawEmg_G21")
+        register_matlab_variable("Filtered_G21")
+        for subject in (1, 2):
+            db.save_variable(
+                Raw,
+                pd.DataFrame({"signal": [1.0, 2.0], "baseline": [0.5, 0.5]}),
+                subject=subject,
+                trial=1,
+            )
+
+        prep = for_each_prepare(
+            "analyze",
+            "hash1",
+            {"emg": {"kind": "column_selection", "type_name": "RawEmg_G21",
+                     "columns": ["signal"], "iterate": False}},
+            ["Filtered_G21"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue=_chain(),
+        )
+
+        desc = for_each_describe_loaded_input(prep["loaded_inputs"]["emg"])
+        assert desc["columns"] == []
+        cols = list(desc["inner"]["data"].columns)
+        assert "baseline" not in cols and "signal" in cols
+        # Identity still routes through the glue's virtual record.
+        assert prep["glue_chains"] == {
+            "emg": [{"name": "glue_drop_baseline", "whole_table": False}]
+        }

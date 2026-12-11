@@ -1949,8 +1949,7 @@ function value = apply_one_glue(value, h, param, schema_keys)
         scifor.Log.debug('[glue] ''%s'': applied %s (non-table) in %.3fs', ...
             param, name, toc(t0));
         if ~isempty(wrapper)
-            wrapper.data = out;
-            value = wrapper;
+            value = rewrap_glued(wrapper, out, param);
         else
             value = out;
         end
@@ -2035,10 +2034,36 @@ function value = apply_one_glue(value, h, param, schema_keys)
         param, name, width(visible), width(out) - width(hidden), elapsed);
 
     if ~isempty(wrapper)
-        wrapper.data = out;
-        value = wrapper;
+        value = rewrap_glued(wrapper, out, param);
     else
         value = out;
+    end
+end
+
+
+function value = rewrap_glued(wrapper, out, param)
+%REWRAP_GLUED  The wrapper the glue's input arrived in, around its output.
+%
+%   ColumnSelection and Fixed keep .data read-only (SetAccess = private), so
+%   assigning wrapper.data from here threw (found 2026-12-10). A
+%   ColumnSelection is rebuilt with with_data. Python's prepare already
+%   applied the selection before the glue and set columns=[] ("all data
+%   columns", scidb.run.glue._deliver_glue_output), so the consumer gets
+%   every column the glue returned. Column groups are kept as they were.
+%   A Fixed is rebuilt with its metadata, as coerce_input does.
+    if isa(wrapper, 'scifor.ColumnSelection')
+        value = wrapper.with_data(out);
+        scifor.Log.debug(['[glue] ''%s'': ColumnSelection rebuilt around the ' ...
+            'glue output (columns=[%s], %d cols)'], param, ...
+            strjoin(cellstr(value.columns), ', '), width(out));
+    else
+        fnames = fieldnames(wrapper.fixed_metadata);
+        nv = cell(1, 2 * numel(fnames));
+        for i = 1:numel(fnames)
+            nv{2*i - 1} = fnames{i};
+            nv{2*i} = wrapper.fixed_metadata.(fnames{i});
+        end
+        value = scifor.Fixed(out, nv{:});
     end
 end
 

@@ -1409,6 +1409,19 @@ def fuse_glue(
                 f"[glue] '{param}': {chain_language(chain)} chain — identity "
                 f"recorded here, bodies run on the {chain_language(chain)} side"
             )
+        if (
+            chain_language(chain) == "matlab"
+            and isinstance(data, _scifor.ColumnSelection)
+            and frame is not None
+        ):
+            # A MATLAB chain runs every body on the whole loaded table, in
+            # +scidb/for_each.m:apply_matlab_glue, whatever its mode. Select
+            # here, where scifor's resolver (and excl_columns, which never
+            # reaches MATLAB) lives, so MATLAB glue sees the selection first
+            # too, then receives every column it returned (§4c).
+            frame = _select_before_glue(data, frame, param, schema_keys)
+            loaded_inputs[param] = rewrap(frame)
+            _deliver_glue_output(data, param)
         if bulk and apply_bulk:
             if isinstance(data, _scifor.ColumnSelection) and frame is not None:
                 frame = _select_before_glue(data, frame, param, schema_keys)

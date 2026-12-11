@@ -633,8 +633,18 @@ columns"), so the consumer, and in a MATLAB run the MATLAB loop
   must keep those column names.
 - In whole-table mode a one-column selection reaches the glue as a table, not as
   an array. It needs the schema keys to be sliced afterwards.
-- **MATLAB glue is not covered.** `+scidb/for_each.m:apply_one_glue` still
-  unwraps the full table from a `scifor.ColumnSelection`.
+- A glue that reads an unselected column now fails, because that column is
+  gone. Select it too, or read it from its own input.
+
+**MATLAB glue** follows the same rule. Python's prepare restricts the table
+for a MATLAB chain too, since scifor's resolver and `excl_columns` (which never
+reach MATLAB) live there, and sets `columns=[]`. `+scidb/for_each.m:apply_one_glue`
+then runs the glue on the restricted table, and `rewrap_glued` rebuilds the
+`ColumnSelection` with `with_data`, or rebuilds the `Fixed` with its metadata.
+Before 2026-12-10 it assigned the read-only `.data`, which threw, so MATLAB glue
+on a selected or `Fixed` table input could not run. Tests:
+`scimatlab/tests/test_bridge_glue.py` `TestColumnSelectionBeforeMatlabGlue`, and
+`tests/matlab/scidb/TestGlueColumnSelection.m` (MATLAB, run by hand).
 
 Log line: `[glue] '<param>': column selection [...] applied before the
 whole-table glue (N -> M cols)`. Tests: `scidb/tests/test_glue.py`
