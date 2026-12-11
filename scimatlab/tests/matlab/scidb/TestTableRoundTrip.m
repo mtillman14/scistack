@@ -390,9 +390,84 @@ classdef TestTableRoundTrip < matlab.unittest.TestCase
             testCase.verifyEqual(again.record_id, first.record_id);
         end
 
+        % =================================================================
+        % Struct-valued column: one DuckDB column per field
+        % (.claude/plan-flatten-struct-table-columns.md, stage 5)
+        % =================================================================
+
+        function test_save_struct_column_one_duckdb_column_per_field(testCase)
+            %% A table column holding a struct per row is stored as one
+            %  column per field (segmented_data.RHAM: DOUBLE[]), not as JSON,
+            %  and loads back as a struct column.
+            t = table(["L"; "R"], 'VariableNames', {'side'});
+            t.segmented_data = [ ...
+                struct('RHAM', [1 2 3]', 'RRF', [4 5]'); ...
+                struct('RHAM', [6 7]',   'RRF', [8 9 10]')];
+
+            StructTableVar().save(t, 'subject', 1, 'session', 'A');
+
+            types = testCase.getColumnTypes('StructTableVar_data');
+            testCase.verifyEqual(types('side'), "VARCHAR");
+            testCase.verifyEqual(types('segmented_data.RHAM'), "DOUBLE[]");
+            testCase.verifyEqual(types('segmented_data.RRF'), "DOUBLE[]");
+            testCase.verifyFalse(isKey(types, 'segmented_data'));
+
+            result = StructTableVar().load('subject', 1, 'session', 'A');
+            testCase.verifyTrue(istable(result.data));
+            testCase.verifyEqual(height(result.data), 2);
+            testCase.verifyEqual(result.data.side, ["L"; "R"]);
+            testCase.verifyEqual( ...
+                string(result.data.Properties.VariableNames), ...
+                ["side", "segmented_data"]);
+            for k = 1:2
+                got = testCase.structRow(result.data.segmented_data, k);
+                testCase.verifyEqual(got.RHAM(:), t.segmented_data(k).RHAM, 'AbsTol', 1e-10);
+                testCase.verifyEqual(got.RRF(:), t.segmented_data(k).RRF, 'AbsTol', 1e-10);
+            end
+        end
+
+        function test_foreach_distribute_struct_column_with_one_sample_row(testCase)
+            %% The case from scistack-debug.log 2026-12-11: each row is one
+            %  gait cycle filed by distribute, and a one-sample cycle puts a
+            %  scalar beside the other rows' vectors in the same field. The
+            %  field is still one DOUBLE[] column.
+            t = table(["L"; "R"; "L"], 'VariableNames', {'side'});
+            t.segmented_data = [ ...
+                struct('RHAM', 0.5); ...
+                struct('RHAM', [1 2 3]'); ...
+                struct('RHAM', 0.25)];
+
+            scidb.for_each(@noop_func, ...
+                struct('x', t), ...
+                {StructTableVar()}, ...
+                'subject', 40, ...
+                distribute="session");
+
+            types = testCase.getColumnTypes('StructTableVar_data');
+            testCase.verifyEqual(types('segmented_data.RHAM'), "DOUBLE[]");
+
+            for sess = 1:3
+                result = StructTableVar().load('subject', 40, 'session', sess);
+                testCase.verifyTrue(istable(result.data));
+                testCase.verifyEqual(height(result.data), 1);
+                got = testCase.structRow(result.data.segmented_data, 1);
+                testCase.verifyEqual(got.RHAM(:), t.segmented_data(sess).RHAM(:), 'AbsTol', 1e-10);
+            end
+        end
+
     end
 
     methods (Access = private)
+        function s = structRow(~, column, k)
+            %% Row k of a struct-valued table column, whether it arrived as
+            %  a struct array or as a cell array of structs.
+            if iscell(column)
+                s = column{k};
+            else
+                s = column(k);
+            end
+        end
+
         function types = getColumnTypes(testCase, table_name)
             %% Query DuckDB information_schema for column data types.
             db = scidb.get_database();
