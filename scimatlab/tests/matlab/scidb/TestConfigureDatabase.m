@@ -111,17 +111,17 @@ classdef TestConfigureDatabase < matlab.unittest.TestCase
             testCase.verifyEqual(string(parents.get('person')), "location");
             scidb.get_database().close();
 
-            % Reopening with the same branches works; a plain list of the
-            % same keys is a different tree and is refused.
+            % Reopening with the same branches works; so does a plain list of
+            % the same keys since 2026-12-06 (plan-order-free-keys stage D):
+            % the stored tree is the dataset's and is kept (Python pins it in
+            % test_schema_tree_store.py).
             scidb.configure_database(db_path, branches);
             scidb.get_database().close();
-            try
-                scidb.configure_database(db_path, ...
-                    ["brand","category","item","location","person"]);
-                testCase.verifyFail('expected a schema key mismatch error');
-            catch err
-                testCase.verifySubstring(err.message, 'parents differ');
-            end
+            scidb.configure_database(db_path, ...
+                ["brand","category","item","location","person"]);
+            parents = py.scidb.store.database.get_database().schema_tree.parent_of;
+            testCase.verifyEqual(string(parents.get('location')), "brand");
+            scidb.get_database().close();
         end
 
         function test_branched_schema_save_and_load_across_branches(testCase)

@@ -26,9 +26,13 @@ function include_schema(reason, varargin)
 %   Raises an error if the keyset is already included in effect (no
 %   exclusion covers it, or the row that decides it is an include).
 
-    arguments
-        reason (1,1) string
+    % No arguments block: MATLAB refuses one that does not also declare
+    % varargin (MismatchBetweenBlockAndLine), and the pairs are read by
+    % scidb.internal.exclusion_args.
+    if ~((ischar(reason) && (isrow(reason) || isempty(reason))) || (isstring(reason) && isscalar(reason)))
+        error('scidb:include_schema', 'reason must be text (a string or char row).');
     end
+    reason = string(reason);
 
     [py_keys, py_scope] = scidb.internal.exclusion_args('include_schema', varargin{:});
     py.scidb.store.exclusions.include_schema_dict( ...

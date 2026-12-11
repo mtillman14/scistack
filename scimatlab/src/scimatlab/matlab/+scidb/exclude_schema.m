@@ -26,9 +26,13 @@ function exclude_schema(reason, varargin)
 %       - A key is not in the dataset schema
 %       - The exact keyset (and scope) is already excluded
 
-    arguments
-        reason (1,1) string
+    % No arguments block: MATLAB refuses one that does not also declare
+    % varargin (MismatchBetweenBlockAndLine), and the pairs are read by
+    % scidb.internal.exclusion_args.
+    if ~((ischar(reason) && (isrow(reason) || isempty(reason))) || (isstring(reason) && isscalar(reason)))
+        error('scidb:exclude_schema', 'reason must be text (a string or char row).');
     end
+    reason = string(reason);
 
     [py_keys, py_scope] = scidb.internal.exclusion_args('exclude_schema', varargin{:});
     py.scidb.store.exclusions.exclude_schema_dict( ...

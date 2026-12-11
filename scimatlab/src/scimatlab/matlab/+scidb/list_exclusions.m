@@ -42,7 +42,9 @@ function tbl = py2mat_df(py_df)
     n_cols = numel(col_names);
     data = cell(n_rows, n_cols);
     for c = 1:n_cols
-        col_vals = py_df{col_names{c}}.tolist();
+        % py.operator.getitem, as from_python does: brace indexing on a
+        % Python object is not supported (MATLAB:cellRefFromNonCell).
+        col_vals = py.operator.getitem(py_df, col_names{c}).tolist();
         col_cell = cell(col_vals);
         for r = 1:n_rows
             v = col_cell{r};

@@ -42,7 +42,7 @@ def distribute_option(value: Any) -> "bool | str":
     """THE spelling of the ``distribute`` option: ``False``, a schema key NAME
     (the target), or ``True``. ``True`` is still READ (rows stored before
     2026-12-06 say ``distribute=true`` and must still label and recompute);
-    ``for_each`` refuses it (``scifor.foreach._distribute_target``). Every reader (scifor, the MATLAB bridge, scidb's
+    ``for_each`` refuses it (``scifor.foreach.resolve_distribute_target``). Every reader (scifor, the MATLAB bridge, scidb's
     ``RunOptions``, the GUI) goes through here, so ``"trial"``, ``True`` and
     the text ``"true"`` mean one thing everywhere.
 

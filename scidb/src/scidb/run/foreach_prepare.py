@@ -54,7 +54,9 @@ from scifor import for_each as _scifor_for_each
 from scifor import LoopHooks
 from scifor import output_column_name as _output_column_name
 from scifor import schema_types as _scifor_schema_types
+from scifor.distribute import distribute_option, distribute_target_name
 from scifor.foreach import bind_path_inputs
+from scifor.foreach import resolve_distribute_target as _scifor_resolve_distribute_target
 from scifor.foreach import resolve_pathinput_discovery as _scifor_resolve_pathinput_discovery
 from scifor.project.root import project_root as current_project_root
 from typing import Any
@@ -2495,6 +2497,19 @@ def _for_each_prepare(
     if level_ref is not None:
         level_ref["level"] = list(level)
         level_ref["set"] = True
+
+    # A distribute target the call can never use (True, not a schema key, a
+    # key it iterates) is refused HERE, before any data is loaded: the
+    # scifor loop that also checks it never runs when no combo exists, so a
+    # MATLAB call over an empty table returned without a word (TestForEach
+    # test_distribute_true_with_lowest_key_throws_error). The rule is
+    # scifor's; this only applies it earlier.
+    if distribute_option(distribute):
+        _scifor_resolve_distribute_target(
+            dataset_schema_keys_of(resolved_db or db),
+            metadata_iterables,
+            named=distribute_target_name(distribute),
+        )
 
     # The call's identity: config keys and call_id (glue names included).
     config_keys, call_id = _build_call_identity(

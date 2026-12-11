@@ -37,7 +37,18 @@ classdef TestDistributeCases < matlab.unittest.TestCase
                 end
                 run = @() scifor.for_each(@() frame, struct(), args{:}, distribute=target);
                 if isfield(c, 'error')
-                    tc.verifyError(run, 'MATLAB:Python:PyException', c.name);
+                    % The case's error is a message substring, as in
+                    % Python's test_distribute_cases.py. Not an identifier:
+                    % plan-time refusals arrive as scifor:for_each
+                    % (matlab_loop.refusal_id), refusals while distributing
+                    % the returned table as MATLAB:Python:PyException.
+                    try
+                        run();
+                        tc.verifyFail(sprintf('%s: expected an error containing "%s"', ...
+                            c.name, c.error));
+                    catch err
+                        tc.verifySubstring(err.message, c.error, c.name);
+                    end
                     continue
                 end
                 result = run();

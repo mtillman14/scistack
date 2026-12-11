@@ -786,7 +786,7 @@ def plan_run(
 
     distribute = distribute_option(distribute)
     distribute_key = (
-        _distribute_target(
+        resolve_distribute_target(
             full_schema_keys, metadata_iterables, named=distribute_target_name(distribute)
         )
         if distribute
@@ -1028,7 +1028,7 @@ def iterated_schema_keys(schema_keys: "list[str]", metadata_iterables: dict) -> 
     return [k for k in schema_keys if k in metadata_iterables]
 
 
-def _distribute_target(
+def resolve_distribute_target(
     schema_keys: "list[str]", metadata_iterables: dict, named: "str | None" = None
 ) -> str:
     """The schema key ``distribute`` files pieces at: the one the caller names.
