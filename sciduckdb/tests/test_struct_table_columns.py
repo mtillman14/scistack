@@ -77,6 +77,16 @@ class TestStoredColumns:
             }
         }
 
+    def test_the_save_names_the_stored_columns(self, caplog):
+        with caplog.at_level(logging.INFO, logger="sciduck"):
+            infer_data_columns(_gait_table())
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(
+            "'segmented_data'" in m and "2 column(s)" in m and "segmented_data.RHAM" in m
+            for m in messages
+        ), messages
+
     def test_a_table_without_struct_columns_records_none(self):
         _, meta = infer_data_columns(pd.DataFrame({"a": [1.0]}))
 

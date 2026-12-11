@@ -646,9 +646,13 @@ def _find_struct_columns(batch: pd.DataFrame, columns: list) -> dict:
         fields, reason = _struct_column_fields(batch[col_name], col_name, taken)
         if fields:
             struct_columns[col_name] = fields
-            logger.debug(
-                "table column %r holds structs: stored as %d column(s) %s",
+            # INFO: the stored column names differ from the table's own,
+            # and this is the line that says so (once per save).
+            logger.info(
+                "table column %r holds structs: stored as %d column(s), one "
+                "per field: %s%s",
                 col_name, len(fields), list(fields)[:8],
+                " ..." if len(fields) > 8 else "",
             )
         elif reason:
             logger.warning(

@@ -154,3 +154,19 @@ dicts).
   numbers beside matrices. A stored scalar column still refuses a later
   save of vectors (`column_type_change`: depth differs).
   Tests: `sciduckdb/tests/test_mixed_scalar_vector_cells.py`.
+- 2026-12-11 stage 4: the INFO line naming the stored field columns (codec,
+  once per save) and `scidb/tests/test_struct_table_columns_foreach.py`:
+  `for_each(distribute=...)` returning a table with a struct column, the next
+  step receiving the table whole or the struct by `Var["segmented_data"]`,
+  and a re-run skipped as up to date.
+  A stored field column is NOT selectable by its stored name
+  (`Var["segmented_data.RHAM"]`): the table's own names are the interface.
+
+Still open: stage 5 (MATLAB round trip test), stage 6 (plot test), stage 7
+(retire `_flatten_struct_columns`, write docs/claude/struct-columns.md).
+
+Seen in passing, not touched:
+- Python refuses `distribute="cycle"` when the returned table has a `cycle`
+  column; the MATLAB run in the log saved such a table. Parity unchecked.
+- That refusal, and a column selection naming a column that does not exist,
+  are reported as "SciStack internal error, not caused by your code".
