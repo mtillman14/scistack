@@ -115,3 +115,33 @@ Direct readers of `<Type>_data` (plot `RecordStore.long_frame`, GUI
   `save()` can be `save_batch` of one item is unverified (`index=`, direct-save
   kwargs, custom path, duplicate-location check).
 - NOT in this work: merging `load()`'s dataframe branch with the fast path.
+
+## Progress
+
+- 2026-12-11 `cb597dac`: the two simplifications (one table-to-rows
+  conversion; one bulk-load bail-out owner, `_bulk_load_fallback_reason`).
+- 2026-12-11 stage 2: codec functions `expand_struct_columns` /
+  `nest_struct_columns`, detection in `infer_data_columns`
+  (`_find_struct_columns`), expansion in `bulk_df_to_storage_rows`.
+  `struct_columns` is `{column: {stored column: path}}`.
+  The scidb load wiring from stage 4 (bail-out reason + the rebuild in
+  `load()`) moved INTO this commit: the codec change alone made scidb save
+  flattened columns that loaded back as an empty struct column.
+  Tests: `sciduckdb/tests/test_struct_table_columns.py`,
+  `scidb/tests/test_struct_table_columns.py`.
+
+Left for stage 4: INFO line at save, `for_each(distribute=...)` integration
+test, ColumnSelection / `for_columns` of a struct column by its own name
+(`data_column_names` answers None for these variables today, like nested
+dicts).
+
+## Found on the way, NOT fixed here
+
+- A blank cell of a TEXT column in a table loads as the text `'nan'` through
+  `load()` and as float NaN through the bulk path (checked 2026-12-11 with
+  `pd.DataFrame({"name": ["a", None]})`). `storage_to_python` does
+  `str(value)` on the NaN that `fetchdf` returns for NULL.
+- A blank cell of a VECTOR column is stored `[NULL]` and loads `[NaN]`.
+- `_flatten_dict` drops a field whose value is an empty struct (dict mode);
+  the table path refuses such a column instead (stays JSON, WARN).
+- A save whose struct column is missing in EVERY row is typed as an empty text column, so it does not match stored field columns (untested edge).

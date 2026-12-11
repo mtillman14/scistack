@@ -25,7 +25,9 @@ df = restore_types(df, dtype_meta)                   # Python types restored per
 - Scalars, numpy arrays (any dtype and shape), lists, and dicts (flat or
   nested; nested keys become dot-separated columns) store one row per value.
 - A DataFrame value stores one DuckDB row per DataFrame row
-  (`dataframe_to_storage_rows`), one column per DataFrame column.
+  (`dataframe_to_storage_rows`), one column per DataFrame column. A column
+  holding a struct (dict) per row is stored as one column per field, named
+  `<column>.<field>`; `nest_struct_columns` rebuilds it on load.
 - `dtype_meta` records what each column was, so a load is lossless: dtypes,
   shapes and NULL list elements (restored as NaN) survive the round trip.
 - `describe_data_kind(dtype_meta, column_types)` says what a variable's data

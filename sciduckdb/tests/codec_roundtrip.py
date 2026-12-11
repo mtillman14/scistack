@@ -20,6 +20,7 @@ from sciduckdb import (
     infer_data_columns,
     is_datetime_meta,
     merge_tz_columns,
+    nest_struct_columns,
     restore_types,
     storage_column_names,
     storage_to_python,
@@ -64,7 +65,10 @@ def fetch(duck: DuckConnection, table: str, dtype_meta: dict) -> Any:
             else:
                 result[c] = [storage_to_python(v, meta) for v in df[c].tolist()]
         df_columns = dtype_meta.get("df_columns", list(columns_meta))
-        return pd.DataFrame(result, columns=df_columns)
+        frame = nest_struct_columns(
+            pd.DataFrame(result), dtype_meta.get("struct_columns", {})
+        )
+        return frame.reindex(columns=df_columns)
 
     df = restore_types(df, dtype_meta)
     if mode == "single_column":

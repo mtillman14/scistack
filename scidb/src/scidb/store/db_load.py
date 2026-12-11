@@ -22,6 +22,7 @@ from scidb.store.schema_values import schema_str
 from sciduckdb import count_null_list_elements
 from sciduckdb import is_datetime_meta
 from sciduckdb import merge_tz_columns
+from sciduckdb import nest_struct_columns
 from sciduckdb import restore_types
 from sciduckdb import storage_column_names
 from sciduckdb import storage_to_python
@@ -956,6 +957,11 @@ class LoadMixin:
             return "it is stored in custom (to_db) form"
         if dtype_meta.get("nested"):
             return "it is a nested dict, rebuilt per record"
+        if dtype_meta.get("struct_columns"):
+            return (
+                f"its table column(s) {sorted(dtype_meta['struct_columns'])} "
+                f"hold structs, rebuilt per record"
+            )
         return None
 
     def data_column_names(self: "DatabaseManager", variable_class: type[BaseVariable]) -> "list[str] | None":
@@ -1394,7 +1400,14 @@ class LoadMixin:
                                         storage_to_python(val, meta)
                                         for val in group_df[c].tolist()
                                     ]
-                            data_lookup[rid] = pd.DataFrame(result, columns=df_columns)
+                            # A struct-valued column is stored as its field
+                            # columns; this is the one place it is rebuilt
+                            # (the bulk path routes such variables here:
+                            # _bulk_load_fallback_reason).
+                            data_lookup[rid] = nest_struct_columns(
+                                pd.DataFrame(result),
+                                dtype_meta.get("struct_columns", {}),
+                            ).reindex(columns=df_columns)
                     else:
                         # Non-DataFrame: restore types, then one value per record_id row.
                         restored = chunk_df[data_cols].copy()

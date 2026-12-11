@@ -548,6 +548,172 @@ def unflatten_dict(flat, path_map):
 
 
 # ---------------------------------------------------------------------------
+# Struct-valued table columns: one stored column per field
+#
+# A table column holding a struct (dict) per row is stored like a struct saved
+# on its own: one column per leaf field, named ``<column>.<dot.path>``.
+# ``dtype_meta["struct_columns"]`` maps each such column to
+# ``{stored column: path}``; ``dtype_meta["df_columns"]`` keeps the table's
+# own names. infer_data_columns decides, bulk_df_to_storage_rows expands the
+# values, and a loader calls nest_struct_columns to rebuild the struct.
+# ---------------------------------------------------------------------------
+
+
+def _object_column(values: list) -> pd.Series:
+    """An object Series holding ``values`` as they are (pandas would turn a
+    list of equal-length arrays into a 2-D block)."""
+    cells = np.empty(len(values), dtype=object)
+    for i, value in enumerate(values):
+        cells[i] = value
+    return pd.Series(cells, dtype=object)
+
+
+def _holds_struct(value: Any) -> bool:
+    """True for a struct array: a list / tuple / object array with a dict in it."""
+    if isinstance(value, np.ndarray):
+        return value.dtype == object and any(isinstance(v, dict) for v in value.flat)
+    if isinstance(value, (list, tuple)):
+        return any(isinstance(v, dict) for v in value)
+    return False
+
+
+def _has_empty_struct(d: dict) -> bool:
+    """True when ``d`` or a struct inside it has no fields (_flatten_dict
+    would drop it without a trace)."""
+    if not d:
+        return True
+    return any(isinstance(v, dict) and _has_empty_struct(v) for v in d.values())
+
+
+def _struct_column_fields(
+    cells: pd.Series, col_name: Any, taken: set
+) -> "tuple[dict | None, str | None]":
+    """Whether one table column is stored one column per struct field.
+
+    Returns ``(fields, None)`` with ``fields = {stored column: path}`` when
+    every non-empty cell is a struct with the same leaf fields;
+    ``(None, reason)`` when the column holds structs that cannot be stored
+    that way (it stays JSON); ``(None, None)`` when it holds no struct.
+    ``taken`` is every other column name of the table.
+    """
+    if cells.dtype != object:
+        return None, None
+    present = [v for v in cells.tolist() if not _is_missing_cell(v)]
+    structs = [v for v in present if isinstance(v, dict)]
+    if not structs:
+        return None, None
+    if len(structs) < len(present):
+        return None, (
+            f"{len(present) - len(structs)} of {len(present)} value(s) are "
+            f"not a struct"
+        )
+    if any(_has_empty_struct(v) for v in structs):
+        return None, "a struct with no fields cannot be stored as columns"
+    first_flat, first_paths = _flatten_dict(structs[0])
+    for struct in structs:
+        flat, paths = _flatten_dict(struct)
+        if set(paths) != set(first_paths):
+            differing = sorted(set(paths) ^ set(first_paths))
+            return None, (
+                f"the rows do not all have the same fields (differing: {differing[:5]})"
+            )
+        for dot_key, leaf in flat.items():
+            if _holds_struct(leaf):
+                return None, f"field {dot_key!r} is a struct array"
+    fields = {f"{col_name}.{dot_key}": path for dot_key, path in first_paths.items()}
+    clashes = sorted(name for name in fields if name in taken)
+    if clashes:
+        return None, f"the table already has column(s) named {clashes}"
+    return fields, None
+
+
+def _find_struct_columns(batch: pd.DataFrame, columns: list) -> dict:
+    """``{column: {stored column: path}}`` for the struct-valued ``columns``
+    of ``batch`` that are stored one column per field. A struct column that
+    cannot be is named in one WARN: it is stored as JSON, which nothing
+    downstream plots or queries (scistack-debug.log 2026-12-11)."""
+    struct_columns: dict = {}
+    for col_name in columns:
+        taken = {str(c) for c in batch.columns if c != col_name}
+        fields, reason = _struct_column_fields(batch[col_name], col_name, taken)
+        if fields:
+            struct_columns[col_name] = fields
+            logger.debug(
+                "table column %r holds structs: stored as %d column(s) %s",
+                col_name, len(fields), list(fields)[:8],
+            )
+        elif reason:
+            logger.warning(
+                "table column %r holds structs but is stored as JSON, not one "
+                "column per field — %s. A JSON column cannot be plotted or "
+                "queried by field.", col_name, reason,
+            )
+    return struct_columns
+
+
+def _struct_leaf(cell: Any, path: list) -> Any:
+    """The value at ``path`` of one struct cell; None where the cell, or a
+    struct on the way, is missing."""
+    for key in path:
+        if not isinstance(cell, dict) or key not in cell:
+            return None
+        cell = cell[key]
+    return cell
+
+
+def expand_struct_columns(df: pd.DataFrame, struct_columns: dict) -> pd.DataFrame:
+    """``df`` with each struct column replaced, in place, by its field
+    columns (``dtype_meta["struct_columns"]``). The same frame when it has
+    none of them."""
+    if not any(col in struct_columns for col in df.columns):
+        return df
+    columns: dict = {}
+    for col in df.columns:
+        if col not in struct_columns:
+            columns[col] = df[col].reset_index(drop=True)
+            continue
+        cells = df[col].tolist()
+        for stored_name, path in struct_columns[col].items():
+            columns[stored_name] = _object_column(
+                [_struct_leaf(cell, path) for cell in cells]
+            )
+    return pd.DataFrame(columns)
+
+
+def nest_struct_columns(df: pd.DataFrame, struct_columns: dict) -> pd.DataFrame:
+    """Rebuild each struct column of a loaded table from its field columns.
+
+    The inverse of ``expand_struct_columns``; ``struct_columns`` is
+    ``dtype_meta.get("struct_columns", {})``. The struct takes the place of
+    its first field column. A row saved without a struct comes back as a
+    struct of empty fields: NULL in every field column is all that is stored.
+    """
+    if not struct_columns:
+        return df
+    columns: dict = {}
+    nested: set = set()
+    for col in df.columns:
+        owner = next(
+            (name for name, fields in struct_columns.items() if col in fields), None
+        )
+        if owner is None:
+            columns[col] = df[col].reset_index(drop=True)
+            continue
+        if owner in nested:
+            continue
+        nested.add(owner)
+        fields = {k: v for k, v in struct_columns[owner].items() if k in df.columns}
+        leaf_cells = {name: df[name].tolist() for name in fields}
+        columns[owner] = _object_column(
+            [
+                unflatten_dict({name: leaf_cells[name][i] for name in fields}, fields)
+                for i in range(len(df))
+            ]
+        )
+    return pd.DataFrame(columns)
+
+
+# ---------------------------------------------------------------------------
 # Column inference & storage-row helpers (module-level, used by SciDuck and
 # DatabaseManager)
 # ---------------------------------------------------------------------------
@@ -684,6 +850,8 @@ def infer_data_columns(
     ``data_col_types`` are the STORED columns: each datetime column is
     followed by its ``<col>__tz`` companion (sciduckdb.datetimes), which
     ``dtype_meta["columns"]`` never lists.
+    A table column holding structs is stored as its field columns
+    (``dtype_meta["struct_columns"]``, see ``_find_struct_columns``).
     """
     # DataFrame mode: each DataFrame column → its own DuckDB column.
     # One DuckDB row is stored per DataFrame row; the column type reflects
@@ -696,7 +864,17 @@ def infer_data_columns(
             "df_columns": list(sample_value.columns),
         }
         batch = _batch_frame(sample_value, more_frames)
-        for col_name in sample_value.columns:
+        stored_names = list(sample_value.columns)
+        struct_columns = _find_struct_columns(batch, stored_names)
+        if struct_columns:
+            meta["struct_columns"] = struct_columns
+            batch = expand_struct_columns(batch, struct_columns)
+            stored_names = [
+                name
+                for col in sample_value.columns
+                for name in struct_columns.get(col, [col])
+            ]
+        for col_name in stored_names:
             if len(batch) == 0:
                 ddb_type = "VARCHAR"
                 col_meta = {"python_type": "str"}
@@ -897,6 +1075,10 @@ def bulk_df_to_storage_rows(df_list: list, record_ids: list, dtype_meta: dict) -
     """
     if not df_list:
         return []
+
+    struct_columns = dtype_meta.get("struct_columns")
+    if struct_columns:
+        df_list = [expand_struct_columns(df, struct_columns) for df in df_list]
 
     col_metas = dtype_meta["columns"]
     first_cols = list(df_list[0].columns)
