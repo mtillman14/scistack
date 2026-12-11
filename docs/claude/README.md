@@ -119,7 +119,7 @@ Rules:
 - [A node's recorded shape vs the edges you draw](hidden-path-input-identity.md) — `hidden-path-input-identity.md`
 - [A selection below the iterated level is a variant](selection-variant-axis.md) — `selection-variant-axis.md`
 - [A variable keeps the columns of its first save](variable-column-set.md) — `variable-column-set.md`
-- [Single vs batch save and load: what is duplicated, and what to merge](single-vs-batch-save-load.md) — `single-vs-batch-save-load.md`
+- [One save path, one load engine](single-vs-batch-save-load.md) — `single-vs-batch-save-load.md`
 - [Alternate PathInput templates](alternate-pathinput-templates.md) — `alternate-pathinput-templates.md`
 - [Coarse-level inputs and unpopulated schema columns](coarse-level-inputs.md) — `coarse-level-inputs.md`
 - [Column Selection for BaseVariable](column-selection.md) — `column-selection.md`

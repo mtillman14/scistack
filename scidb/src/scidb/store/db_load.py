@@ -39,6 +39,10 @@ if TYPE_CHECKING:
 from scidb.model.filters import Filter
 from scidb.model.filters import split_schema_key_filters
 from scidb.store.record_exclusion import excluded_sql, not_excluded_sql
+#: Record ids per stored-row fetch (``_stored_row_chunks``).
+_LOAD_CHUNK_SIZE = 500
+
+
 class LoadMixin:
     """DatabaseManager: loading — finding records, rebuilding their metadata and data, and the bulk DataFrame loading engine."""
 
@@ -555,6 +559,169 @@ class LoadMixin:
         return records
 
     # -------------------------------------------------------------------------
+    # What every load shares: which records, their stored rows, their values
+    # -------------------------------------------------------------------------
+
+    def _records_to_load(
+        self: "DatabaseManager",
+        variable_class: type[BaseVariable],
+        metadata: dict,
+        table_name: str,
+        *,
+        version_id: str,
+        where,
+        branch_params_filter: dict | None,
+    ) -> pd.DataFrame:
+        """The record rows a load of *variable_class* reads, for canonical
+        *metadata*; an empty frame when nothing matches.
+
+        THE owner of how ``where=``, the metadata and a branch-params filter
+        combine, for ``load`` and ``load_all_as_df`` alike: ``where=`` picks
+        the variant and restricts rows (``_load_with_where``) and the
+        branch-params filter (a Variant) is applied on top; without ``where=``
+        ``_find_record`` takes both.
+        """
+        type_name = variable_class.__name__
+        if where is None:
+            try:
+                return self._find_record(
+                    type_name,
+                    nested_metadata=self._split_metadata(metadata),
+                    version_id=version_id,
+                    branch_params_filter=branch_params_filter,
+                )
+            except NotFoundError:
+                return pd.DataFrame()
+        try:
+            records = self._load_with_where(
+                variable_class, metadata, table_name, where, version_id=version_id
+            )
+        except NotFoundError:
+            Log.debug(f"[load] {type_name}: where= matched no record")
+            return pd.DataFrame()
+        except Exception as _exc:
+            # A filter that cannot apply (finer than the target, missing
+            # coverage, a bad expression) is an error, not "no rows". Until
+            # 2026-12-06 the bulk load returned an empty frame logged at
+            # DEBUG, so a broken filter looked like one that matched nothing.
+            Log.warn(
+                f"[load] {type_name}: where= could not be applied: "
+                f"{type(_exc).__name__}: {_exc}"
+            )
+            raise
+        if branch_params_filter:
+            _n_before = len(records)
+            records = _filter_records_by_branch_params(
+                records, branch_params_filter, self._duck
+            )
+            Log.debug(
+                f"[load] {type_name}: branch_params_filter {branch_params_filter} "
+                f"kept {len(records)}/{_n_before} records"
+            )
+        return records
+
+    def _stored_row_chunks(
+        self: "DatabaseManager", table_name: str, record_ids: list, dtype_meta: dict
+    ):
+        """Yield the stored rows of *record_ids* as DuckDB returns them, in
+        chunks (very long IN lists are slow); empty chunks are not yielded.
+
+        THE one fetch of a variable's stored rows. Native storage selects the
+        stored columns (datetime zone companions included; the caller folds
+        them back with ``merge_tz_columns``); custom (``to_db``) storage
+        selects every column.
+        """
+        if dtype_meta.get("custom"):
+            select = "*"
+        else:
+            select = "record_id, " + ", ".join(
+                f'"{c}"' for c in storage_column_names(dtype_meta)
+            )
+        for start in range(0, len(record_ids), _LOAD_CHUNK_SIZE):
+            chunk = record_ids[start : start + _LOAD_CHUNK_SIZE]
+            placeholders = ", ".join(["?"] * len(chunk))
+            chunk_df = self._duck.fetchdf(
+                f'SELECT {select} FROM "{table_name}" '
+                f"WHERE record_id IN ({placeholders})",
+                chunk,
+            )
+            if not chunk_df.empty:
+                yield chunk_df
+
+    def _decode_records(
+        self: "DatabaseManager",
+        variable_class: type[BaseVariable],
+        chunk_df: pd.DataFrame,
+        dtype_meta: dict,
+    ) -> dict:
+        """``{record_id: value}`` for the stored rows in *chunk_df*: each
+        record's Python value as it was saved.
+
+        THE per-record decoder. ``load`` yields these values; the bulk
+        DataFrame load uses it for whatever it cannot assemble column by
+        column (``_bulk_load_fallback_reason``).
+        """
+        type_name = variable_class.__name__
+        values: dict[str, Any] = {}
+        if dtype_meta.get("custom"):
+            for rid, sub_df in chunk_df.groupby("record_id", sort=False):
+                sub_df = sub_df.drop(columns=["record_id"], errors="ignore").reset_index(drop=True)
+                values[rid] = self._deserialize_custom_subdf(variable_class, sub_df, dtype_meta)
+            return values
+
+        merge_tz_columns(chunk_df, dtype_meta, where=f"load({type_name})")
+        mode = dtype_meta.get("mode", "single_column")
+        columns_meta = dtype_meta.get("columns", {})
+        data_cols = list(columns_meta.keys())
+
+        if mode == "dataframe":
+            # One DuckDB row per DataFrame row: group by record_id.
+            df_columns = dtype_meta.get("df_columns", data_cols)
+            for rid, group_df in chunk_df.groupby("record_id", sort=False):
+                group_df = group_df.drop(columns=["record_id"], errors="ignore").reset_index(drop=True)
+                result = {}
+                for c, meta in columns_meta.items():
+                    if c in group_df.columns and is_datetime_meta(meta):
+                        # Restored by merge_tz_columns; the Series keeps its
+                        # dtype (unit, zone), a list would not — and the
+                        # hash includes it.
+                        result[c] = group_df[c]
+                    elif c in group_df.columns:
+                        # tolist() instead of iloc[i] (5-10x faster)
+                        result[c] = [
+                            storage_to_python(val, meta) for val in group_df[c].tolist()
+                        ]
+                # A struct-valued column is stored as its field columns;
+                # this is the one place it is rebuilt.
+                values[rid] = nest_struct_columns(
+                    pd.DataFrame(result), dtype_meta.get("struct_columns", {})
+                ).reindex(columns=df_columns)
+            return values
+
+        # Non-DataFrame: restore types, then one value per record_id row.
+        restored = restore_types(chunk_df[data_cols].copy(), dtype_meta)
+        record_ids = chunk_df["record_id"].tolist()
+        if mode == "single_column":
+            col_name = next(iter(columns_meta))
+            for i, rid in enumerate(record_ids):
+                values[rid] = restored[col_name].iloc[i]
+        elif mode == "multi_column":
+            for i, rid in enumerate(record_ids):
+                result = {
+                    c: storage_to_python(restored[c].iloc[i], meta)
+                    for c, meta in columns_meta.items()
+                }
+                values[rid] = (
+                    unflatten_dict(result, dtype_meta["path_map"])
+                    if dtype_meta.get("nested")
+                    else result
+                )
+        else:
+            for i, rid in enumerate(record_ids):
+                values[rid] = {c: restored[c].iloc[i] for c in data_cols}
+        return values
+
+    # -------------------------------------------------------------------------
     # Bulk DataFrame loading engine
     # -------------------------------------------------------------------------
 
@@ -983,12 +1150,9 @@ class LoadMixin:
         column): they are metadata, not data (cleanup-audit F28).
         """
         type_name = variable_class.__name__
-        rows = self._duck.fetchall(
-            "SELECT dtype FROM _variables WHERE variable_name = ?", [type_name]
-        )
-        if not rows:
+        dtype_meta = self.get_dtype_meta(type_name)
+        if dtype_meta is None:
             return None
-        dtype_meta = json.loads(rows[0][0])
         if self._bulk_load_fallback_reason(variable_class, dtype_meta) is not None:
             return None
         data_cols = list(dtype_meta.get("columns", {}).keys())
@@ -1078,13 +1242,9 @@ class LoadMixin:
         table_name = type_name + "_data"
 
         # Look up dtype metadata — needed for dispatch and deserialisation.
-        dtype_rows = self._duck.fetchall(
-            "SELECT dtype FROM _variables WHERE variable_name = ?",
-            [type_name],
-        )
-        if not dtype_rows:
+        dtype_meta = self.get_dtype_meta(type_name)
+        if dtype_meta is None:
             return pd.DataFrame()
-        dtype_meta = json.loads(dtype_rows[0][0])
 
         # -- Dispatch: fast path or iterator fallback? --
         fallback_reason = self._bulk_load_fallback_reason(variable_class, dtype_meta)
@@ -1107,77 +1267,24 @@ class LoadMixin:
 
         # -- Fast path --
         t0 = time.perf_counter()
-        if where is not None:
-            try:
-                records = self._load_with_where(
-                    variable_class,
-                    metadata,
-                    table_name,
-                    where,
-                    version_id=version_id,
-                )
-            except NotFoundError:
-                # No record matches: an empty table is the answer.
-                Log.debug(f"[load_all_as_df] {type_name}: where= matched nothing — empty DataFrame")
-                return pd.DataFrame()
-            except Exception as _exc:
-                # A filter that cannot apply (finer than the target, missing
-                # coverage, a bad expression) is an error, not "no rows". Until
-                # 2026-12-06 this returned an empty frame logged at DEBUG, so a
-                # broken filter looked like a filter that matched nothing.
-                Log.warn(
-                    f"[load_all_as_df] {type_name}: where= could not be applied: "
-                    f"{type(_exc).__name__}: {_exc}"
-                )
-                raise
-            # where= and branch_params_filter (Variant) coexist: apply the
-            # branch_params filter as a post-step on the where-matched records.
-            if branch_params_filter:
-                _n_before = len(records)
-                records = _filter_records_by_branch_params(
-                    records, branch_params_filter, self._duck
-                )
-                Log.debug(
-                    f"[load_all_as_df] {type_name}: branch_params_filter "
-                    f"{branch_params_filter} kept {len(records)}/{_n_before} records"
-                )
-        else:
-            nested_metadata = self._split_metadata(metadata)
-            records = self._find_record(
-                type_name,
-                nested_metadata=nested_metadata,
-                version_id=version_id,
-                branch_params_filter=branch_params_filter,
-            )
-
+        records = self._records_to_load(
+            variable_class,
+            metadata,
+            table_name,
+            version_id=version_id,
+            where=where,
+            branch_params_filter=branch_params_filter,
+        )
         if len(records) == 0:
             return pd.DataFrame()
-
-        # Bulk-fetch data rows in chunks to avoid very long IN clauses.
-        all_record_ids = records["record_id"].tolist()
         if not dtype_meta.get("columns"):
             return pd.DataFrame()
-        # Stored columns: datetime zone companions included, folded back by
-        # merge_tz_columns below (owner sciduckdb.datetimes).
-        data_cols = storage_column_names(dtype_meta)
 
-        data_select = ", ".join(f'"{c}"' for c in data_cols)
-        chunk_size = 500
-        chunks: list = []
-        t_sql = 0.0
-        for start in range(0, len(all_record_ids), chunk_size):
-            chunk = all_record_ids[start : start + chunk_size]
-            placeholders = ", ".join(["?"] * len(chunk))
-            sql = (
-                f'SELECT record_id, {data_select} FROM "{table_name}" '
-                f"WHERE record_id IN ({placeholders})"
-            )
-            _t = time.perf_counter()
-            chunk_df = self._duck.fetchdf(sql, chunk)
-            t_sql += time.perf_counter() - _t
-            if not chunk_df.empty:
-                chunks.append(chunk_df)
-
+        t_sql_start = time.perf_counter()
+        chunks = list(
+            self._stored_row_chunks(table_name, records["record_id"].tolist(), dtype_meta)
+        )
+        t_sql = time.perf_counter() - t_sql_start
         if not chunks:
             return pd.DataFrame()
 
@@ -1251,49 +1358,15 @@ class LoadMixin:
             )
             if len(records) == 0:
                 raise NotFoundError(f"No data found with record_id '{version_id}'")
-        elif where is not None:
-            # where= specified: semantic variant match + row restriction
-            try:
-                records = self._load_with_where(
-                    variable_class,
-                    metadata,
-                    table_name,
-                    where,
-                    version_id=version_id,
-                )
-            except NotFoundError:
-                Log.info(f"load({type_name}): no records found")
-                if not self._any_records_exist(type_name):
-                    raise NotFoundError(
-                        f"Variable type '{type_name}' is registered but has no saved records in this database."
-                    )
-                return
-            # where= and branch_params_filter (Variant) coexist: apply the
-            # branch_params filter as a post-step on the where-matched records.
-            if branch_params_filter:
-                _n_before = len(records)
-                records = _filter_records_by_branch_params(
-                    records, branch_params_filter, self._duck
-                )
-                Log.debug(
-                    f"load({type_name}): branch_params_filter {branch_params_filter} "
-                    f"kept {len(records)}/{_n_before} records"
-                )
-                if len(records) == 0:
-                    return
         else:
-            nested_metadata = self._split_metadata(metadata)
-            try:
-                records = self._find_record(
-                    variable_class.__name__,
-                    nested_metadata=nested_metadata,
-                    version_id=version_id,
-                    branch_params_filter=branch_params_filter,
-                )
-            except NotFoundError:
-                Log.info(f"load({type_name}): no records found")
-                return  # No data
-
+            records = self._records_to_load(
+                variable_class,
+                metadata,
+                table_name,
+                version_id=version_id,
+                where=where,
+                branch_params_filter=branch_params_filter,
+            )
             if len(records) == 0:
                 Log.info(f"load({type_name}): no records found")
                 if not self._any_records_exist(type_name):
@@ -1305,138 +1378,27 @@ class LoadMixin:
 
         Log.debug(f"load({type_name}): found {len(records)} record(s)")
 
-        # --- Bulk loading path ---
-
         # 1. Get dtype from _variables (one row per variable)
         _t_dtype = time.perf_counter()
-        dtype_rows = self._duck.fetchall(
-            "SELECT dtype FROM _variables WHERE variable_name = ?",
-            [variable_class.__name__],
-        )
-        if not dtype_rows:
+        dtype_meta = self.get_dtype_meta(type_name)
+        if dtype_meta is None:
             return
-        dtype_meta = json.loads(dtype_rows[0][0])
         is_custom = dtype_meta.get("custom", False)
         t_dtype = time.perf_counter() - _t_dtype
 
-        # 2. Collect all unique record_ids to fetch
+        # 2. Fetch the stored rows in chunks and decode each record's value.
         all_record_ids = records["record_id"].tolist()
-        if not all_record_ids:
-            return
-
-        # 3. Batch fetch data rows by record_id
-        data_lookup: dict[str, Any] = {}  # record_id -> deserialized value
-
-        chunk_size = 500
-        t_chunk_sql = 0.0
+        data_lookup: dict[str, Any] = {}  # record_id -> decoded value
+        chunk_size = _LOAD_CHUNK_SIZE
         t_chunk_deserialize = 0.0
         _t_chunks_total = time.perf_counter()
-        for start in range(0, len(all_record_ids), chunk_size):
-            chunk = all_record_ids[start : start + chunk_size]
-            placeholders = ", ".join(["?"] * len(chunk))
-
-            if is_custom:
-                # Custom (columnar) path: fetch all rows for this chunk
-                sql = (
-                    f'SELECT * FROM "{table_name}" WHERE record_id IN ({placeholders})'
-                )
-                _t = time.perf_counter()
-                chunk_df = self._duck.fetchdf(sql, chunk)
-                t_chunk_sql += time.perf_counter() - _t
-
-                if len(chunk_df) > 0:
-                    _t = time.perf_counter()
-                    grouped = chunk_df.groupby("record_id", sort=False)
-                    for rid, sub_df in grouped:
-                        sub_df = sub_df.drop(
-                            columns=["record_id"], errors="ignore"
-                        ).reset_index(drop=True)
-                        data_lookup[rid] = self._deserialize_custom_subdf(
-                            variable_class,
-                            sub_df,
-                            dtype_meta,
-                        )
-                    t_chunk_deserialize += time.perf_counter() - _t
-            else:
-                # Native path. Stored columns are selected (datetime zone
-                # companions included) and folded back right after the fetch.
-                data_cols = list(dtype_meta.get("columns", {}).keys())
-                data_select = ", ".join(
-                    f'"{c}"' for c in storage_column_names(dtype_meta)
-                )
-                sql = (
-                    f'SELECT record_id, {data_select} FROM "{table_name}" '
-                    f"WHERE record_id IN ({placeholders})"
-                )
-                _t = time.perf_counter()
-                chunk_df = self._duck.fetchdf(sql, chunk)
-                t_chunk_sql += time.perf_counter() - _t
-                merge_tz_columns(chunk_df, dtype_meta, where=f"load({type_name})")
-
-                if len(chunk_df) > 0:
-                    _t = time.perf_counter()
-                    mode = dtype_meta.get("mode", "single_column")
-                    columns_meta = dtype_meta.get("columns", {})
-
-                    if mode == "dataframe":
-                        # One DuckDB row per DataFrame row: group by record_id.
-                        df_columns = dtype_meta.get(
-                            "df_columns", list(columns_meta.keys())
-                        )
-                        for rid, group_df in chunk_df.groupby("record_id", sort=False):
-                            group_df = group_df.drop(
-                                columns=["record_id"], errors="ignore"
-                            ).reset_index(drop=True)
-                            result = {}
-                            for c, meta in columns_meta.items():
-                                if c in group_df.columns and is_datetime_meta(meta):
-                                    # Restored by merge_tz_columns; the Series
-                                    # keeps its dtype (unit, zone), a list
-                                    # would not — and the hash includes it.
-                                    result[c] = group_df[c]
-                                elif c in group_df.columns:
-                                    # Optimized: use tolist() instead of iloc[i] (5-10x faster)
-                                    result[c] = [
-                                        storage_to_python(val, meta)
-                                        for val in group_df[c].tolist()
-                                    ]
-                            # A struct-valued column is stored as its field
-                            # columns; this is the one place it is rebuilt
-                            # (the bulk path routes such variables here:
-                            # _bulk_load_fallback_reason).
-                            data_lookup[rid] = nest_struct_columns(
-                                pd.DataFrame(result),
-                                dtype_meta.get("struct_columns", {}),
-                            ).reindex(columns=df_columns)
-                    else:
-                        # Non-DataFrame: restore types, then one value per record_id row.
-                        restored = chunk_df[data_cols].copy()
-                        restored = restore_types(restored, dtype_meta)
-
-                        if mode == "single_column":
-                            col_name = next(iter(columns_meta))
-                            for i, rid in enumerate(chunk_df["record_id"].tolist()):
-                                data_lookup[rid] = restored[col_name].iloc[i]
-                        elif mode == "multi_column":
-                            for i, rid in enumerate(chunk_df["record_id"].tolist()):
-                                result = {}
-                                for c, meta in columns_meta.items():
-                                    result[c] = storage_to_python(
-                                        restored[c].iloc[i], meta
-                                    )
-                                if dtype_meta.get("nested"):
-                                    data_lookup[rid] = unflatten_dict(
-                                        result, dtype_meta["path_map"]
-                                    )
-                                else:
-                                    data_lookup[rid] = result
-                        else:
-                            col_names = list(columns_meta.keys())
-                            for i, rid in enumerate(chunk_df["record_id"].tolist()):
-                                data_lookup[rid] = {
-                                    c: restored[c].iloc[i] for c in col_names
-                                }
-                    t_chunk_deserialize += time.perf_counter() - _t
+        for chunk_df in self._stored_row_chunks(table_name, all_record_ids, dtype_meta):
+            _t = time.perf_counter()
+            data_lookup.update(
+                self._decode_records(variable_class, chunk_df, dtype_meta)
+            )
+            t_chunk_deserialize += time.perf_counter() - _t
+        t_chunk_sql = time.perf_counter() - _t_chunks_total - t_chunk_deserialize
 
         t_chunks_total = time.perf_counter() - _t_chunks_total
         n_chunks = (len(all_record_ids) + chunk_size - 1) // chunk_size
