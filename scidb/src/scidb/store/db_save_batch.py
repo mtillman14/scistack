@@ -7,6 +7,8 @@ annotated as DatabaseManager, so the IDE knows its attributes.
 
 from typing import TYPE_CHECKING
 
+import array
+import numpy as np
 import pandas as pd
 import time
 from datetime import datetime
@@ -32,6 +34,37 @@ if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
 
 
+def _direct_save_kwargs(version_keys: dict) -> dict:
+    """The non-schema kwargs of a DIRECT save, which the write anchors in the
+    graph as a synthetic save invocation; ``{}`` for a record an invocation
+    produced (``for_each`` stamps ``__invocation_id``, and ``record_run``
+    writes that record's graph)."""
+    if "__invocation_id" in version_keys:
+        return {}
+    return {k: v for k, v in version_keys.items() if not str(k).startswith("__")}
+
+
+def _array_values_as_numpy(type_name: str, data_items: list) -> list:
+    """*data_items* with every ``array.array`` value of a dict turned into a
+    numpy array (the caller's dicts are not changed)."""
+    converted = 0
+    out = []
+    for data, meta in data_items:
+        if isinstance(data, dict) and any(isinstance(v, array.array) for v in data.values()):
+            data = {
+                k: np.array(v) if isinstance(v, array.array) else v
+                for k, v in data.items()
+            }
+            converted += 1
+        out.append((data, meta))
+    if converted:
+        Log.debug(
+            f"save_batch({type_name}): array.array values of {converted} "
+            f"record(s) converted to numpy arrays"
+        )
+    return out
+
+
 class BatchSaveMixin:
     """DatabaseManager: saving many records in one batch — validate, plan the rows, resolve schema ids, insert, and log the timings."""
 
@@ -43,13 +76,18 @@ class BatchSaveMixin:
         skipped: "dict[int, str] | None" = None,
     ) -> list[str]:
         """
-        Bulk-save a list of (data_value, metadata_dict) pairs for a single variable type.
+        Save a list of (data_value, metadata_dict) pairs for a single variable type.
+
+        THE save: every save goes through here. ``DatabaseManager.save`` (a
+        direct ``Var.save``) is this with one item.
 
         Amortizes setup work (registration, table creation) and batches SQL
         operations using DataFrame-based inserts for speed.
 
         Data is deduplicated by record_id (same content → same record_id → stored once).
         Every call appends a (record_id, timestamp) save-event row to _record_save.
+        A record nothing produced (no ``__invocation_id``: a direct save) gets
+        its non-schema kwargs anchored in the graph (``record_direct_save``).
 
         Two phases: :meth:`_plan_batch_rows` (metadata canonicalization, type
         reconciliation, record ids and storage rows, as a
@@ -117,11 +155,15 @@ class BatchSaveMixin:
             t0=t0,
         )
 
+        # Values the MATLAB bridge can hand over as array.array become numpy
+        # arrays before anything is typed or hashed.
+        data_items = _array_values_as_numpy(type_name, data_items)
+
         # --- Custom serialization (to_db/from_db): convert first, then batch ---
         # Every item becomes its to_db() frame BEFORE any hashing or SQL, so the
         # rest of the batch (hashing, record ids, dedup, one bulk insert, the
         # _record/_record_save rows) runs on stored frames exactly as `save`
-        # stores one: the columnar ("custom": True) table. Loads then hand each
+        # as any stored table: the columnar ("custom": True) table. Loads then hand each
         # record's frame to from_db (_deserialize_custom_subdf).
         rows.is_custom = self._has_custom_serialization(variable_class)
         if rows.is_custom:
@@ -443,6 +485,7 @@ class BatchSaveMixin:
             rows.metadata_rows.append(
                 (record_id, timestamp, type_name, schema_id, content_hash, schema_version)
             )
+            rows.direct_kwargs.append(_direct_save_kwargs(all_nested[i].get("version", {})))
             t4_meta += time.perf_counter() - _t
 
         if df_bulk:
@@ -460,6 +503,12 @@ class BatchSaveMixin:
         timings["record_id"] = t4_record_id
         timings["storage_row"] = t4_storage
         timings["meta_row"] = t4_meta
+        n_direct = sum(1 for kw in rows.direct_kwargs if kw)
+        if n_direct:
+            Log.debug(
+                f"save_batch({type_name}): {n_direct} direct-save record(s) "
+                f"carry non-schema kwargs, anchored in the graph on write"
+            )
 
     def _log_batch_timings(self: "DatabaseManager", rows: "BatchRows", profile: bool) -> None:
         """The phase breakdown of one batch save.

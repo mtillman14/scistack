@@ -69,6 +69,9 @@ class BatchRows:
     data_rows: "list[tuple]" = field(default_factory=list)
     #: (record_id, timestamp, type, schema_id, content_hash, schema_version)
     metadata_rows: "list[tuple]" = field(default_factory=list)
+    #: Per record (aligned with ``metadata_rows``): the non-schema kwargs of
+    #: a direct save, anchored in the graph by the write; ``{}`` otherwise.
+    direct_kwargs: "list[dict]" = field(default_factory=list)
     #: Arrow fast path (multi-column 1-D arrays): column -> per-record arrays.
     arrow_columns: "dict[str, list] | None" = None
     #: Custom serialization: (record_id, to_db frame) per record.
@@ -91,8 +94,8 @@ class BatchRows:
 
 def record_variable_dtype(duck, variable_name: str, dtype_json: str) -> bool:
     """Record *variable_name*'s stored dtype in ``_variables``: THE one writer
-    of that table, for every save path (``_save_columnar``, ``_save_native``,
-    :meth:`RecordStore.write_batch_rows`).
+    of that table (:meth:`RecordStore.write_batch_rows`, which every save
+    goes through).
 
     ``_variables`` is an append-only log (plan D1, WP A6). An unchanged dtype
     appends nothing, so steady-state saves don't grow the log; a changed one
@@ -262,8 +265,10 @@ class RecordStore:
     def write_batch_rows(self, rows: BatchRows) -> None:
         """The inserts of a planned batch, in one re-entrant transaction:
         the data rows (deduplicated by record id), the ``_record_save``
-        audit rows, the ``_record`` entities, and the ``_variables`` row."""
+        audit rows, the ``_record`` entities, the graph anchor of a direct
+        save's kwargs, and the ``_variables`` row."""
         from scidb.provenance.graph import insert_record_entities
+        from scidb.provenance.save import record_direct_save
 
         timings = rows.timings
         table_name = rows.table_name
@@ -340,6 +345,14 @@ class RecordStore:
                 [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows.metadata_rows],
             )
             timings["record_entities_insert"] = time.perf_counter() - t6c2
+            # A direct save's non-schema kwargs: a synthetic save invocation
+            # per record, so they are graph-derivable branch params.
+            anchored: "set[str]" = set()
+            for meta_row, kwargs in zip(rows.metadata_rows, rows.direct_kwargs, strict=True):
+                if kwargs and meta_row[0] not in anchored:
+                    anchored.add(meta_row[0])
+                    record_direct_save(self._duck, meta_row[0], kwargs, meta_row[1])
+            timings["direct_save_anchor"] = time.perf_counter() - t6c2 - timings["record_entities_insert"]
             timings["meta_insert"] = time.perf_counter() - t6c
 
             # The variable's dtype (append-only, once per batch).

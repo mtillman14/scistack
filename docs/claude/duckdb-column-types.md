@@ -120,6 +120,6 @@ JSON: see `struct-columns.md`.
 
 - `sciduck/src/sciduck/sciduck.py`: `infer_data_columns` (type inference),
   `dataframe_to_storage_rows` (per-row storage), `restore_types`
-- `src/scidb/database.py`: `_save_native`, `save_batch`,
+- `src/scidb/database.py`: `save_batch`,
   `_load_by_record_row`, `load_all_as_df`
 - Tests: `TestTableRoundTrip.m`, `TestDuckDBTypes.m`

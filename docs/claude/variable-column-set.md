@@ -16,8 +16,9 @@ different columns.
 ## What happens when a later save's columns differ
 
 `DatabaseManager._check_column_set(table_name, variable_class, columns)` is the
-one owner. It is called before the create-if-missing block in all three save
-paths: `_save_columnar`, `_save_native` and `save_batch`.
+one owner. `save_batch` calls it before its create-if-missing block
+(`_prepare_batch_table`, and `_ensure_columnar_table` for a `to_db` variable).
+Every save is a `save_batch` (single-vs-batch-save-load.md).
 
 | situation | result |
 |---|---|

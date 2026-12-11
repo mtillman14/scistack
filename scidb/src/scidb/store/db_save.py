@@ -1,4 +1,4 @@
-"""DatabaseManager: saving one record — registration, duplicate-location and column-set checks, columnar and native storage, stored column types.
+"""DatabaseManager: what every save shares — registration, duplicate-location and column-set checks, the data table's shape, stored column types — and ``save``, a batch save of one record (the batch is in db_save_batch.py).
 
 Moved verbatim out of database.py (grug follow-up): DatabaseManager inherits
 this mixin, so every method is still `db.<name>`. Each method's `self` is
@@ -7,30 +7,22 @@ annotated as DatabaseManager, so the IDE knows its attributes.
 
 from typing import TYPE_CHECKING
 
-import json
 import numpy as np
 import pandas as pd
 import time
 import warnings
-from datetime import datetime
 from importlib import metadata
-from scicanonicalhash import canonical_hash
-from scicanonicalhash import generate_record_id
 from sciduckdb import commit_log
 from scidb.model.exceptions import NotRegisteredError
 from scidb.model.log import Log
 from scidb.model.variable import BaseVariable
 from scidb.store.db_helpers import _colliding_locations
 from scidb.store.db_helpers import _sample_values
-from scidb.store.schema_values import schema_str
 from sciduckdb import column_type_change
-from sciduckdb import dataframe_to_storage_rows
-from sciduckdb import infer_data_columns
 from sciduckdb import storage_column_types
 from sciduckdb import stored_tz_companions
 from sciduckdb import tz_companions
 from sciduckdb import user_column_types
-from sciduckdb import value_to_storage_row
 from typing import Any
 
 if TYPE_CHECKING:
@@ -42,14 +34,11 @@ if TYPE_CHECKING:
 from scidb.model.exceptions import ColumnSetChangedError
 from scidb.model.exceptions import ColumnTypeChangedError
 from scidb.model.exceptions import DuplicateLocationError
-from scidb.provenance.graph import insert_record_entity
-from scidb.provenance.save import record_direct_save
 from scidb.store.db_helpers import _ordered_data_columns
 from scidb.store.emptiness import is_empty
-from scidb.store.record_store import record_variable_dtype
 from scidb.store.record_exclusion import excluded_sql
 class SaveMixin:
-    """DatabaseManager: saving one record — registration, duplicate-location and column-set checks, columnar and native storage, stored column types."""
+    """DatabaseManager: what every save shares, and ``save`` (one record through ``save_batch``)."""
 
     def _check_duplicate_locations(
         self: "DatabaseManager", type_name: str, data_items: "list[tuple[Any, dict]]"
@@ -192,60 +181,6 @@ class SaveMixin:
             """,
             [record_id, timestamp],
         )
-
-    def _save_columnar(
-        self: "DatabaseManager",
-        record_id: str,
-        table_name: str,
-        variable_class: type[BaseVariable],
-        df: pd.DataFrame,
-        schema_keys: dict,
-        content_hash: str,
-        dict_of_arrays: bool = False,
-        ndarray_keys: dict | None = None,
-        struct_columns: dict | None = None,
-    ) -> int:
-        """
-        Save a DataFrame into a columnar table identified by record_id.
-
-        Used for custom-serialized data (to_db/from_db), native DataFrames,
-        and dict-of-arrays data. The table uses record_id as the row identifier;
-        multiple data rows sharing the same record_id are allowed.
-
-        Returns schema_id.
-        """
-        # New schema rows can change a key's numeric/string answer.
-        self._forget_schema_key_kinds()
-        schema_id = (
-            self._duck.get_or_create_schema_id(schema_keys)
-            if schema_keys
-            else 0
-        )
-
-        self._ensure_columnar_table(table_name, variable_class, df)
-        self.record_store.insert_columnar_frames(table_name, [(record_id, df)])
-
-        # The variable's dtype (append-only: record_variable_dtype)
-        if dict_of_arrays:
-            dtype_json = json.dumps(
-                {
-                    "custom": True,
-                    "dict_of_arrays": True,
-                    "ndarray_keys": ndarray_keys or {},
-                }
-            )
-        elif struct_columns:
-            dtype_json = json.dumps(
-                {
-                    "custom": True,
-                    "struct_columns": struct_columns,
-                }
-            )
-        else:
-            dtype_json = json.dumps({"custom": True})
-        record_variable_dtype(self._duck, variable_class.__name__, dtype_json)
-
-        return schema_id
 
     def stored_data_columns(self: "DatabaseManager", table_name: str) -> list[str]:
         """The data columns of a variable's ``<Type>_data`` table, in stored
@@ -510,103 +445,6 @@ class SaveMixin:
             )
         return df
 
-    def _save_native(
-        self: "DatabaseManager",
-        record_id: str,
-        table_name: str,
-        variable_class: type[BaseVariable],
-        data: Any,
-        content_hash: str,
-        schema_keys: dict | None = None,
-    ) -> int:
-        """
-        Save native data as a single record using sciduck's type inference.
-
-        Handles scalars, arrays, lists, dicts (flat & nested), and
-        dict-of-arrays.  Each dict key becomes its own DuckDB column;
-        vector values become DuckDB array types (e.g. DOUBLE[]).
-
-        The table uses record_id as PRIMARY KEY so identical data is stored once.
-
-        Returns schema_id.
-        """
-        if schema_keys:
-            self._forget_schema_key_kinds()
-            schema_id = self._duck.get_or_create_schema_id(
-                {k: schema_str(v) for k, v in schema_keys.items()}
-            )
-        else:
-            schema_id = 0
-
-        data_col_types, dtype_meta = infer_data_columns(data)
-        is_dataframe = isinstance(data, pd.DataFrame)
-
-        # Ensure table exists, with this save's columns.
-        self._check_column_set(
-            table_name, variable_class, list(data_col_types), dtype_meta=dtype_meta
-        )
-        data_col_types, dtype_meta = self._reconcile_column_types(
-            table_name, variable_class, data_col_types, dtype_meta, [data]
-        )
-        if not self._duck.table_exists(table_name):
-            data_cols_sql = ", ".join(
-                f'"{col}" {dtype}' for col, dtype in data_col_types.items()
-            )
-            if is_dataframe:
-                # One DuckDB row per table row: record_id is not unique per row.
-                record_id_col = "record_id VARCHAR NOT NULL"
-            else:
-                record_id_col = "record_id VARCHAR PRIMARY KEY"
-            self._duck.execute(f'''
-                CREATE TABLE "{table_name}" (
-                    {record_id_col},
-                    {data_cols_sql}
-                )
-            ''')
-            self._create_variable_view(variable_class)
-            Log.debug(f"_save_native: created table '{table_name}'")
-
-        if is_dataframe:
-            # Idempotency: skip all inserts if this record_id already exists.
-            existing_count = self._duck.fetchall(
-                f'SELECT COUNT(*) FROM "{table_name}" WHERE record_id = ?',
-                [record_id],
-            )[0][0]
-            if existing_count == 0:
-                col_names = ["record_id"] + list(data_col_types.keys())
-                col_str = ", ".join(f'"{c}"' for c in col_names)
-                placeholders = ", ".join(["?"] * len(col_names))
-                for storage_row in dataframe_to_storage_rows(data, dtype_meta):
-                    self._duck.execute(
-                        f'INSERT INTO "{table_name}" ({col_str}) VALUES ({placeholders})',
-                        [record_id] + storage_row,
-                    )
-                Log.debug(
-                    f"_save_native: inserted {len(data)} rows (dataframe) into '{table_name}', record_id={record_id[:12]}"
-                )
-            else:
-                Log.debug(
-                    f"_save_native: record_id={record_id[:12]} already exists in '{table_name}', skipped"
-                )
-        else:
-            storage_values = value_to_storage_row(data, dtype_meta)
-            col_names = ["record_id"] + list(data_col_types.keys())
-            col_str = ", ".join(f'"{c}"' for c in col_names)
-            placeholders = ", ".join(["?"] * len(col_names))
-            self._duck.execute(
-                f'INSERT INTO "{table_name}" ({col_str}) VALUES ({placeholders}) '
-                f"ON CONFLICT (record_id) DO NOTHING",
-                [record_id] + storage_values,
-            )
-            Log.debug(
-                f"_save_native: inserted single record into '{table_name}', record_id={record_id[:12]}"
-            )
-
-        # The variable's dtype (append-only: record_variable_dtype)
-        record_variable_dtype(self._duck, variable_class.__name__, json.dumps(dtype_meta))
-
-        return schema_id
-
     @staticmethod
     def _has_custom_serialization(variable_class: type) -> bool:
         """Check if a BaseVariable subclass overrides to_db or from_db."""
@@ -781,7 +619,7 @@ class SaveMixin:
         Args:
             variable_class: The BaseVariable subclass to save as
             data: The data to save (BaseVariable or raw data)
-            index: Optional index to set on the DataFrame
+            index: Accepted and not stored (see ``save``)
             **metadata: Addressing metadata (e.g., subject=1, trial=1)
 
         Returns:
@@ -810,30 +648,25 @@ class SaveMixin:
         index: Any = None,
     ) -> str:
         """
-        Save a variable to the database.
+        Save one variable: a batch save of one item (``save_batch``), which
+        owns everything a save does. This adds only what a direct save of ONE
+        record needs: it raises where a batch would skip the record.
 
         Args:
             variable: The variable instance to save
             metadata: Addressing metadata (flat dict)
-            index: Optional index to set on the DataFrame
+            index: Accepted and not stored (it never was: the stored frame's
+                index is dropped on insert). A WARN says so.
 
         Returns:
             The record_id of the saved data
         """
-        table_name = self._ensure_registered(type(variable))
-        type_name = variable.__class__.__name__
-
-        # Drop transient for_each bookkeeping that must not become version keys:
-        # __branch_params (accumulated constants, now derived from the graph).
-        if isinstance(metadata, dict):
-            metadata = {k: v for k, v in metadata.items() if k != "__branch_params"}
-
-        # Split metadata
-        nested_metadata = self._split_metadata(metadata)
+        variable_class = type(variable)
+        type_name = variable_class.__name__
 
         # Warn if no metadata keys match the schema (skip internal __* keys)
         user_metadata_keys = [k for k in metadata if not k.startswith("__")]
-        if user_metadata_keys and not nested_metadata.get("schema"):
+        if user_metadata_keys and not self._split_metadata(metadata).get("schema"):
             warnings.warn(
                 f"None of the metadata keys {user_metadata_keys} match the "
                 f"configured dataset_schema_keys {self.dataset_schema_keys}. "
@@ -841,111 +674,33 @@ class SaveMixin:
                 UserWarning,
                 stacklevel=2,
             )
+        if index is not None:
+            Log.warn(
+                f"save({type_name}): index= is not stored (a saved table "
+                f"keeps its rows in order, without an index); ignored"
+            )
 
-        # Normalize array.array values to numpy arrays (MATLAB bridge can produce these)
-        import array as _array_mod
+        # Registered before the transaction opens: a type registered inside
+        # one stays unconfirmed (it could still roll back, _remember_type).
+        self._ensure_registered(variable_class)
 
-        if isinstance(variable.data, dict):
-            for k, v in variable.data.items():
-                if isinstance(v, _array_mod.array):
-                    variable.data[k] = np.array(v)
-
-        # Compute content hash. A custom-serialized variable is hashed by its
-        # STORED form (the to_db() frame), as in save_batch: its value may be an
-        # object canonical_hash cannot serialize, and one stored table must mean
-        # one record whichever save path wrote it.
-        is_custom = self._has_custom_serialization(type(variable))
-        custom_df = self._custom_storage_frame(variable) if is_custom else None
-        content_hash = canonical_hash(custom_df if is_custom else variable.data)
-
-        # Generate record_id
-        record_id = generate_record_id(
-            class_name=type_name,
-            schema_version=variable.schema_version,
-            content_hash=content_hash,
-            metadata=nested_metadata,
-        )
-
-        serialization = "custom" if is_custom else "native"
-        Log.debug(
-            f"save({type_name}): record_id={record_id[:12]}, content_hash={content_hash[:12]}, serialization={serialization}"
-        )
-
-        # Wrap all writes in a single transaction to avoid repeated
-        # WAL checkpoints (each auto-committed statement can trigger a
-        # checkpoint/fsync, causing random multi-second stalls).
+        skipped: dict[int, str] = {}
+        # One transaction for the table, the rows and the graph anchor, so a
+        # failed save leaves nothing behind (and one commit, not one per
+        # statement: each can trigger a checkpoint/fsync).
         try:
             with self._duck.transaction("save"):
-                schema_keys = nested_metadata.get("schema", {})
-                version_keys = nested_metadata.get("version", {})
-                created_at = datetime.now().isoformat()
-
-                if is_custom:
-                    # Custom serialization: the to_db() frame computed for the hash
-                    df = custom_df
-
-                    if index is not None:
-                        index_list = list(index) if not isinstance(index, list) else index
-                        if len(index_list) != len(df):
-                            raise ValueError(
-                                f"Index length ({len(index_list)}) does not match "
-                                f"DataFrame row count ({len(df)})"
-                            )
-                        df.index = index
-
-                    schema_id = self._save_columnar(
-                        record_id,
-                        table_name,
-                        type(variable),
-                        df,
-                        schema_keys,
-                        content_hash,
-                    )
-                else:
-                    # ALL other data: scalars, arrays, lists, dicts, dict-of-arrays,
-                    # and native DataFrames (stored as a single record with array-typed
-                    # columns, e.g. DOUBLE[], BIGINT[], VARCHAR[]).
-                    schema_id = self._save_native(
-                        record_id,
-                        table_name,
-                        type(variable),
-                        variable.data,
-                        content_hash,
-                        schema_keys=schema_keys,
-                    )
-
-                self._save_record_event(
-                    record_id=record_id,
-                    timestamp=created_at,
-                )
-
-                # Mirror into the bipartite entities table (_record). Covers raw /
-                # manually saved records, which have no producing invocation.
-
-                insert_record_entity(
-                    self._duck,
-                    record_id=record_id,
-                    created_at=created_at,
-                    type_name=type_name,
-                    schema_id=schema_id,
-                    content_hash=content_hash,
-                    schema_version=variable.schema_version,
-                )
-
-                # A save carrying non-schema kwargs: anchor those kwargs in the graph
-                # as a synthetic save invocation so they are graph-derivable branch
-                # params.
-                if version_keys:
-                    save_kwargs = {
-                        k: v for k, v in version_keys.items() if not str(k).startswith("__")
-                    }
-                    if save_kwargs:
-                        record_direct_save(self._duck, record_id, save_kwargs, created_at)
+                record_id = self.save_batch(
+                    variable_class, [(variable.data, metadata)], skipped=skipped
+                )[0]
         except Exception as e:
             Log.error(f"save({type_name}): transaction rolled back: {e}")
             raise
-        Log.debug(f"save({type_name}): transaction committed")
-
+        if record_id is None:
+            reason = skipped.get(0, "it has no data to store")
+            Log.error(f"save({type_name}): not saved: {reason}")
+            raise ValueError(f"{type_name} was not saved: {reason}")
+        Log.debug(f"save({type_name}): record_id={record_id[:12]}, transaction committed")
         return record_id
 
 

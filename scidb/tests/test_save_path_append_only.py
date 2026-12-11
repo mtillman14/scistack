@@ -54,7 +54,7 @@ class BatchSig(BaseVariable):
 
 
 class CodecSig(BaseVariable):
-    """Custom serialization: saved through ``_save_columnar``."""
+    """Custom serialization: saved in the columnar (``to_db``) table."""
 
     def to_db(self) -> pd.DataFrame:
         return pd.DataFrame({"t": np.asarray(self.data, dtype=float)})

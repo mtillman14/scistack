@@ -388,9 +388,8 @@ class BaseVariable(metaclass=VariableMeta):
                   data). DataFrames with no schema-key columns are saved as a
                   single record. Returns a list[str] of record_ids in this case.
                 - Any other type: raw data (numpy array, etc.)
-            index: Optional index for the DataFrame. Sets df.index after to_db()
-                is called. Useful for storing lists/arrays with semantic indexing.
-                Must match the length of the DataFrame rows.
+            index: Accepted and not stored (a saved table keeps its rows in
+                order, without an index). A WARN is logged when it is given.
             db: Optional DatabaseManager instance to use instead of the global
                 database. Allows one-shot operations against a specific database
                 without changing the global default.
@@ -406,14 +405,12 @@ class BaseVariable(metaclass=VariableMeta):
             ReservedMetadataKeyError: If metadata contains reserved keys
             NotRegisteredError: If this variable type is not registered
             DatabaseNotConfiguredError: If no database is available
-            ValueError: If index length doesn't match DataFrame row count
+            ValueError: If the data has nothing to store (an empty dict, a
+                table with no rows)
 
         Example:
             # Save raw data
             record_id = CleanData.save(np.array([1, 2, 3]), subject=1, trial=1)
-
-            # Save with index for later indexed access
-            record_id = StepLength.save(step_lengths, index=range(10), subject=1)
 
             # Re-save an existing variable with new metadata
             var = CleanData.load(subject=1, trial=1)
