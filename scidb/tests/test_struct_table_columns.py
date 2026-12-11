@@ -118,3 +118,34 @@ def test_a_second_save_into_the_same_columns_is_accepted(db):
     SegmentedEmg.save(_table(3.0), subject=1, trial=2)
 
     _assert_same_table(SegmentedEmg.load(subject=1, trial=2).data, _table(3.0))
+
+
+# ---------------------------------------------------------------------------
+# One-sample rows beside full ones (plan stage 3)
+# ---------------------------------------------------------------------------
+
+
+def _one_row(rham) -> pd.DataFrame:
+    return pd.DataFrame({"side": ["L"], "segmented_data": _cells([{"RHAM": rham}])})
+
+
+def test_a_field_holding_a_number_in_some_rows_and_a_vector_in_others(db):
+    """scistack-debug.log 2026-12-11: 39 of 44 gait cycles were one sample
+    long, so their fields arrived as numbers beside ~1600-sample vectors."""
+    db.save_batch(
+        SegmentedEmg,
+        [
+            (_one_row(0.0147), {"subject": 1, "trial": 1}),
+            (_one_row(np.array([1.0, 2.0, 3.0])), {"subject": 1, "trial": 2}),
+            (_one_row(0.0112), {"subject": 1, "trial": 3}),
+        ],
+    )
+
+    assert _stored_types(db) == {"side": "VARCHAR", "segmented_data.RHAM": "DOUBLE[]"}
+    by_trial = {
+        trial: SegmentedEmg.load(subject=1, trial=trial).data["segmented_data"].iloc[0]["RHAM"]
+        for trial in (1, 2, 3)
+    }
+    np.testing.assert_array_equal(by_trial[1], [0.0147])
+    np.testing.assert_array_equal(by_trial[2], [1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(by_trial[3], [0.0112])

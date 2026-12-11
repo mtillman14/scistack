@@ -146,3 +146,11 @@ dicts).
 - `_flatten_dict` drops a field whose value is an empty struct (dict mode);
   the table path refuses such a column instead (stays JSON, WARN).
 - A save whose struct column is missing in EVERY row is typed as an empty text column, so it does not match stored field columns (untested edge).
+- 2026-12-11 stage 3: `_numbers_among_vectors` in `_batch_column_type`. A
+  column (or struct field) holding numbers AND 1-D numeric vectors is a
+  vector column; a lone number is stored, and loads back, as a vector of
+  length 1. Element type holds every cell (int vector + 2.5 -> DOUBLE[]).
+  Untouched: numbers beside length-1 arrays only, text beside vectors,
+  numbers beside matrices. A stored scalar column still refuses a later
+  save of vectors (`column_type_change`: depth differs).
+  Tests: `sciduckdb/tests/test_mixed_scalar_vector_cells.py`.

@@ -760,6 +760,56 @@ _INFERRED_KIND_TYPES = {
 }
 
 
+def _is_number_cell(value: Any) -> bool:
+    """One number: a Python or numpy numeric scalar, or a 0-d numeric array."""
+    if isinstance(value, np.ndarray):
+        return value.ndim == 0 and value.dtype.kind in "fiub"
+    if isinstance(value, np.generic):
+        return value.dtype.kind in "fiub"
+    return isinstance(value, (bool, int, float))
+
+
+def _numbers_among_vectors(present: list, col_name: Any) -> "tuple[str, dict] | None":
+    """The type of a column whose non-empty cells are numbers AND 1-D numeric
+    vectors: a vector column, each lone number stored as a vector of length 1
+    (bulk_df_to_storage_rows). ``None`` for any other column, and when every
+    vector has length 1.
+
+    The first cell used to decide, so vectors after a leading number did not
+    fit a DOUBLE column. Real case, scistack-debug.log 2026-12-11: gait
+    cycles of one sample beside cycles of ~1600 in one struct field. The
+    element type is the one that holds every cell (an integer vector beside
+    2.5 is DOUBLE[]).
+    """
+    numbers = [v for v in present if _is_number_cell(v)]
+    if not numbers or len(numbers) == len(present):
+        return None
+    vectors = []
+    for value in present:
+        if _is_number_cell(value):
+            continue
+        if not isinstance(value, (np.ndarray, list, tuple)):
+            return None
+        array = np.asarray(value)
+        if array.ndim != 1 or array.dtype.kind not in "fiub":
+            return None
+        vectors.append(array)
+    if all(v.size == 1 for v in vectors):
+        # Length-1 arrays beside numbers are numbers too: typed from the
+        # first cell as before, and either type stores them all.
+        return None
+    dtype = np.result_type(
+        *{v.dtype for v in vectors}, *{np.asarray(v).dtype for v in numbers}
+    )
+    logger.info(
+        "infer_data_columns: column %r holds %d number(s) among vectors "
+        "(%d of %d cells) -> a vector column; each number is stored as a "
+        "vector of length 1",
+        col_name, len(numbers), len(numbers), len(present),
+    )
+    return _infer_duckdb_type(vectors[0].astype(dtype))
+
+
 def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     """The DuckDB type of one DataFrame column, judged over the WHOLE batch.
 
@@ -774,8 +824,10 @@ def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     - every cell empty -> undecided (``_EMPTY_COLUMN_META``, VARCHAR placeholder)
     - every non-empty cell numeric -> BIGINT (all integers) / DOUBLE
     - any non-empty cell a string -> VARCHAR (numbers in it stored as text)
-    - array / list / dict / datetime cells -> the first non-empty cell's
-      type, as before
+    - numbers among 1-D numeric vectors -> a vector column
+      (``_numbers_among_vectors``)
+    - other array / list / dict / datetime cells -> the first non-empty
+      cell's type, as before
     - a datetime64 column (naive or tz-aware), or an object column whose
       every cell is NaT -> datetime even when it holds no value: the dtype
       already says what it is, and a datetime column needs its __tz
@@ -802,6 +854,9 @@ def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     if isinstance(first, np.generic):
         first = first.item()
     if any(isinstance(v, (np.ndarray, list, tuple, dict)) for v in present):
+        mixed = _numbers_among_vectors(present, col_name)
+        if mixed is not None:
+            return mixed
         # to_python.m sends array cells as Python lists (via .tolist()).
         # Normalise to ndarray so _infer_duckdb_type handles them correctly.
         if isinstance(first, list) and len(first) > 0:
@@ -1057,6 +1112,19 @@ def record_schema_mismatch(
     return None
 
 
+def _vector_cell_to_storage(value: Any) -> Any:
+    """One cell of an array column of a table, as DuckDB takes it: a list.
+    A lone number (Python or numpy scalar, 0-d array) in such a column is a
+    list of length 1 (``_numbers_among_vectors``)."""
+    if isinstance(value, np.ndarray):
+        return value.tolist() if value.ndim else [value.item()]
+    if isinstance(value, list):
+        return value
+    if isinstance(value, np.generic):
+        return [value.item()]
+    return [value]
+
+
 def dataframe_to_storage_rows(df: pd.DataFrame, dtype_meta: dict) -> list:
     """Convert a DataFrame to a list of per-row storage values.
 
@@ -1125,12 +1193,7 @@ def bulk_df_to_storage_rows(df_list: list, record_ids: list, dtype_meta: dict) -
             n_nan = count_nan_array_elements(vals)
             if n_nan:
                 nan_counts[col] = n_nan
-            col_arrays[col] = [
-                v.tolist()
-                if isinstance(v, np.ndarray)
-                else (v if isinstance(v, list) else [v])
-                for v in vals
-            ]
+            col_arrays[col] = [_vector_cell_to_storage(v) for v in vals]
         elif ptype in ("dict", "json_fallback"):
             col_arrays[col] = [json.dumps(_convert_for_json(v)) for v in raw.to_numpy()]
         elif ptype == "list":
