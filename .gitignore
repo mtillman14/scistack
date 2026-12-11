@@ -44,3 +44,6 @@ scimatlab/tests/matlab/test-failures.txt
 
 # Live pytest progress for the Claude Code status line (tools/pytest-progress)
 /.pytest-progress/
+
+# Separate git repo (own .git, 33 MB duckdb); kept local
+examples/best-popcorn/
