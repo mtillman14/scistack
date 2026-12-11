@@ -42,6 +42,10 @@ import {
   setSlotVariant,
   setSummary,
   uniqueLayerName,
+  emptyLayer,
+  fillSlot,
+  isFilled,
+  leadLayer,
 } from './layers.js'
 
 const base: PlotSpec = {
@@ -317,4 +321,61 @@ test('choosing a function sets the type, whether it summarises and its level as 
   assert.deepEqual(mine.layers![0].custom, { function: 'plot_mine' })
   assert.equal(setLayerLevel(mean, 'Raw', null).layers![0].level, undefined)
   assert.equal(setLayerLevel(threeLayers, 'Hip', 'subject').layers![2].level, 'subject')
+})
+
+
+// --- "+ Add layer" adds an EMPTY layer (user, 2026-12-10) --------------------
+// Its inputs are "+ Variable Variant" buttons; what an empty layer MEANS to
+// the figure is Python's (scistackplot/tests/test_layer_visibility.py).
+
+test('a new layer has no inputs and is named after its type', () => {
+  const spec: PlotSpec = { layers: [{ name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } }] }
+  const first = emptyLayer(spec, 'line', 'Line')
+  assert.deepEqual(first, { name: 'Line', kind: 'line', slots: {} })
+  const second = emptyLayer(addLayer(spec, first), 'line', 'Line')
+  assert.equal(second.name, 'Line (2)')
+})
+
+test('a layer with no value is not filled and never leads', () => {
+  const empty = { name: 'Scatter', kind: 'scatter' as const, slots: {} }
+  assert.equal(isFilled(empty), false)
+  assert.equal(isFilled({ ...empty, slots: { x: { variable: 'Mass' } } }), false, 'an x alone draws nothing')
+  assert.equal(isFilled({ ...empty, slots: { y: { variable: 'Height' } } }), true)
+  const knee = { name: 'Knee', kind: 'line' as const, slots: { value: { variable: 'Knee' } } }
+  assert.equal(leadLayer({ layers: [empty, knee] })?.name, 'Knee')
+  assert.equal(leadLayer({ layers: [empty] }), null)
+})
+
+test('the first variable of a layer names it; a later one does not', () => {
+  const spec: PlotSpec = { layers: [{ name: 'Line', kind: 'line', slots: {} }] }
+  const filled = fillSlot(spec, 'Line', 'value', 'Knee', { 'f.cutoff': '10' }, 'Line')
+  assert.deepEqual(filled.layers, [{ name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee', variant: { 'f.cutoff': '10' } } } }])
+  const again = fillSlot(filled, 'Knee', 'value', 'Hip', {}, 'Line')
+  assert.equal(again.layers![0].name, 'Knee', 'a layer that had a variable keeps its name')
+  assert.equal(again.layers![0].slots!.value.variable, 'Hip')
+})
+
+test('a renamed empty layer keeps the name it was given', () => {
+  const spec: PlotSpec = { layers: [{ name: 'Baseline', kind: 'line', slots: {} }] }
+  assert.equal(fillSlot(spec, 'Baseline', 'value', 'Knee', {}, 'Line').layers![0].name, 'Baseline')
+})
+
+test('a second layer of one variable is named by what differs, and panels follow the rename', () => {
+  const spec: PlotSpec = {
+    layers: [
+      { name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } },
+      { name: 'Line (2)', kind: 'line', slots: {} },
+      { name: 'Other', kind: 'line', slots: { value: { variable: 'Hip' } }, panel: 'Line (2)' },
+    ],
+  }
+  const filled = fillSlot(spec, 'Line (2)', 'value', 'Knee', {}, 'Line', 'cutoff=10')
+  assert.deepEqual(filled.layers!.map(l => l.name), ['Knee', 'Knee · cutoff=10', 'Other'])
+  assert.equal(filled.layers![2].panel, 'Knee · cutoff=10')
+})
+
+test('an x chosen first does not name an x-y layer; its y does', () => {
+  const spec: PlotSpec = { layers: [{ name: 'Scatter', kind: 'scatter', slots: {} }] }
+  const withX = fillSlot(spec, 'Scatter', 'x', 'Mass', {}, 'Scatter')
+  assert.equal(withX.layers![0].name, 'Scatter')
+  assert.equal(fillSlot(withX, 'Scatter', 'y', 'Height', {}, 'Scatter').layers![0].name, 'Height')
 })

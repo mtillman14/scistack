@@ -266,8 +266,163 @@ def test_event_lines_and_the_type_first_add_layer(page, server):
     assert "categorical" in (bar.get_attribute("title") or "")
     assert not add.locator("option[value=scatter]").is_disabled()
     add.select_option("scatter")
-    # The picker opens on its first step (VariantDagPopup, pick mode).
-    page.get_by_text("Which variable?").first.wait_for(timeout=STEP_TIMEOUT_MS)
+    # The layer is added at once, its inputs empty; no picker opens by itself
+    # (user, 2026-12-10; test_add_layer_adds_an_empty_layer_at_once below).
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=layer-input-x][data-empty], [data-testid=layer-input-y][data-empty]').length === 2", timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("dag-picker").count() == 0
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+#: The Layers list and the Layer pane's inputs, as an empty layer shows them.
+EMPTY_LAYER_DOM = """() => ({
+  rows: [...document.querySelectorAll('[data-testid="layers-list"] [data-testid="layer-row"]')].map(r => ({
+    name: r.dataset.layer,
+    selected: r.getAttribute('aria-selected') === 'true',
+    noVariable: Boolean(r.querySelector('[data-testid="layer-no-variable"]')),
+    kind: r.querySelector('[data-testid="layer-kind"]').textContent,
+  })),
+  settingsLayer: (document.querySelector('[data-testid="layer-settings"]') || {dataset: {}}).dataset.layer || null,
+  name: (document.querySelector('[data-testid="layer-name"]') || {}).value ?? null,
+  fn: (document.querySelector('[data-testid="layer-function"]') || {}).value ?? null,
+  inputs: [...document.querySelectorAll('[data-testid^="layer-input-"]')].map(b => ({
+    slot: b.dataset.testid.slice('layer-input-'.length), text: b.textContent.trim(), empty: b.dataset.empty === 'true',
+  })),
+  labels: [...document.querySelectorAll('[data-testid="layer-settings"] label > span:first-child, [data-testid="layer-settings"] div > span:first-child')].map(e => e.textContent.trim()),
+  picker: Boolean(document.querySelector('[data-testid="dag-picker"]')),
+  pickerTitle: (() => { const d = document.querySelector('[data-testid="dag-picker"]'); return d ? d.firstElementChild.firstElementChild.firstElementChild.textContent : null })(),
+  // The studio's figure, not the sidebar's small preview of the variable.
+  figure: [...document.querySelectorAll('.js-plotly-plot')].filter(p => p.clientWidth > 400).length,
+})"""
+
+
+def empty_layer_dom(page, server, step: str) -> dict:
+    dom = page.evaluate(EMPTY_LAYER_DOM)
+    screenshot(page, server, f"empty-layer-{step}")
+    log.info("[empty layer] %s: %s", step, json.dumps(dom))
+    return dom
+
+
+def _wait_dom(page, condition: str) -> None:
+    """Wait until ``condition`` (JS over ``d``, the EMPTY_LAYER_DOM) holds."""
+    try:
+        page.wait_for_function(f"(js) => {{ const d = eval(js)(); return {condition} }}", arg=EMPTY_LAYER_DOM, timeout=15_000)
+    except Exception as exc:
+        raise AssertionError(
+            f"never true: {condition}\ndom: {json.dumps(page.evaluate(EMPTY_LAYER_DOM))}\n"
+            f"plots: {page.evaluate(PLOTS_JS)}"
+        ) from exc
+
+
+def test_add_layer_adds_an_empty_layer_at_once(page, server):
+    """User, 2026-12-10: "+ Add layer" adds the layer immediately, with every
+    setting at its default in the Layer pane. Its input is empty, drawn as a
+    "+ Variable Variant" button, and only that button opens the canvas
+    picker. Before, choosing a type opened the picker and nothing existed
+    until Apply."""
+    page.on("console", lambda m: "[layers]" in m.text and log.info("[browser] %s", m.text))
+    open_canvas(page, server)
+    node(page, "variable", "KneeAngle").click()
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url):
+        page.get_by_test_id("open-plot-studio").click()
+    page.get_by_text("Advanced", exact=True).first.click()
+    add = page.get_by_test_id("add-layer")
+    add.wait_for(timeout=STEP_TIMEOUT_MS)
+    _wait_dom(page, "d.figure >= 1 && d.rows.length === 1")
+    before = empty_layer_dom(page, server, "0-opened")
+    first = before["rows"][0]["name"]
+
+    # --- the layer exists at once: listed, selected, its settings shown ------
+    with page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and '"Line"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+    ) as resolved:
+        add.select_option("line")
+    body = _resolved(resolved.value)
+    sent = _sent(resolved.value)
+    assert [(layer["name"], layer.get("slots") or {}) for layer in sent["layers"]][1:] == [("Line", {})], sent["layers"]
+    assert body["figure_count"] >= 1, "the figure is still the first layer's"
+    _wait_dom(page, "d.settingsLayer === 'Line' && d.inputs.length === 1 && d.labels.includes('Colour')")
+    dom = empty_layer_dom(page, server, "1-added")
+    assert dom["picker"] is False, "no picker opens by itself"
+    assert [(r["name"], r["selected"], r["noVariable"], r["kind"]) for r in dom["rows"]] == [
+        (first, False, False, "Line"),
+        ("Line", True, True, "Line"),
+    ]
+    assert (dom["name"], dom["fn"]) == ("Line", "line")
+    assert dom["inputs"] == [{"slot": "value", "text": "+ Variable Variant", "empty": True}]
+    assert {"Name", "Function", "Colour", "Opacity", "Line thickness", "Shade"} <= set(dom["labels"]), dom["labels"]
+    assert dom["figure"] >= 1, "an empty layer leaves the figure as it was"
+
+    # --- Cancel in the picker keeps the layer, still empty -------------------
+    page.get_by_test_id("layer-input-value").click()
+    _wait_dom(page, "d.pickerTitle === 'Which variable?'")
+    page.get_by_role("button", name="Cancel").click()
+    page.get_by_test_id("dag-picker").wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
+    dom = empty_layer_dom(page, server, "2-cancelled")
+    assert [r["name"] for r in dom["rows"]] == [first, "Line"] and dom["inputs"][0]["empty"]
+
+    # --- the button opens the picker; Apply fills the input and names the layer
+    page.get_by_test_id("layer-input-value").click()
+    _wait_dom(page, "d.pickerTitle === 'Which variable?'")
+    picker = page.get_by_test_id("dag-picker")
+    picker.locator(".react-flow__node-variableNode").filter(has_text="KneeAngle").click()
+    picker.get_by_role("button", name="Apply").wait_for(timeout=STEP_TIMEOUT_MS)
+    with page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and (r.request.post_data or "").count('"KneeAngle"') >= 2,
+        timeout=STEP_TIMEOUT_MS,
+    ) as resolved:
+        picker.get_by_role("button", name="Apply").click()
+    _resolved(resolved.value)
+    layers = _sent(resolved.value)["layers"]
+    assert layers[1]["slots"]["value"]["variable"] == "KneeAngle" and layers[1]["kind"] == "line"
+    named = layers[1]["name"]
+    assert named != "Line" and named.startswith("KneeAngle"), "its first variable names the layer"
+    _wait_dom(page, f"d.settingsLayer === {json.dumps(named)} && d.inputs.length === 1 && !d.inputs[0].empty")
+    dom = empty_layer_dom(page, server, "3-filled")
+    assert [(r["name"], r["selected"], r["noVariable"]) for r in dom["rows"]] == [(first, False, False), (named, True, False)]
+    assert dom["inputs"][0]["text"].startswith("⋔ KneeAngle"), dom["inputs"]
+
+    # --- an x-y type: one empty button per input ----------------------------
+    add.select_option("scatter")
+    _wait_dom(page, "d.settingsLayer === 'Scatter' && d.inputs.length === 2")
+    dom = empty_layer_dom(page, server, "4-scatter")
+    assert dom["inputs"] == [
+        {"slot": "x", "text": "+ Variable Variant", "empty": True},
+        {"slot": "y", "text": "+ Variable Variant", "empty": True},
+    ]
+    assert dom["rows"][-1] == {"name": "Scatter", "selected": True, "noVariable": True, "kind": "Scatter"}
+
+    # --- an empty plot: the first variable brings its default figure ---------
+    for _ in range(len(dom["rows"])):
+        page.get_by_test_id("layers-list").get_by_test_id("layer-remove").first.click()
+    _wait_dom(page, "d.rows.length === 0")
+    add.select_option("line")
+    _wait_dom(page, "d.settingsLayer === 'Line' && d.inputs.length === 1 && d.inputs[0].empty")
+    # Nothing is drawn, and the layer's settings are still all there.
+    _wait_dom(page, "d.figure === 0 && d.labels.includes('Colour')")
+    dom = empty_layer_dom(page, server, "5-only-an-empty-layer")
+    assert [(r["name"], r["noVariable"]) for r in dom["rows"]] == [("Line", True)]
+    assert {"Name", "Function", "Colour", "Opacity", "Line thickness", "Shade"} <= set(dom["labels"]), dom["labels"]
+    assert page.get_by_text("No data in this figure").count() == 1
+    page.get_by_test_id("layer-input-value").click()
+    _wait_dom(page, "d.pickerTitle === 'Which variable?'")
+    picker.locator(".react-flow__node-variableNode").filter(has_text="KneeAngle").click()
+    picker.get_by_role("button", name="Apply").wait_for(timeout=STEP_TIMEOUT_MS)
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url, timeout=STEP_TIMEOUT_MS) as described:
+        with page.expect_response(
+            lambda r: "/api/plot/resolve" in r.url and '"KneeAngle"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+        ) as resolved:
+            picker.get_by_role("button", name="Apply").click()
+    body = _resolved(resolved.value)
+    sent = _sent(resolved.value)
+    default = described.value.json()["spec"]
+    assert [(layer["name"], layer["kind"], layer["slots"]["value"]["variable"]) for layer in sent["layers"]] == [
+        ("KneeAngle", "line", "KneeAngle")
+    ]
+    for field in ("roles", "groups", "figure_level", "color"):
+        assert sent.get(field) == default.get(field), f"the plot's first variable brings its default figure's {field}"
+    assert body["figure_count"] >= 1
+    _wait_dom(page, "d.rows.length === 1 && !d.rows[0].noVariable && d.figure >= 1")
+    empty_layer_dom(page, server, "6-first-variable")
     assert page.smoke_errors == [], page.smoke_errors
 
 
@@ -475,3 +630,10 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     screenshot(page, server, "rail-7-parked-open")
     assert dom["groups"][2]["open"] and {"Data", "Structure"} <= set(dom["oldGroupsVisible"]), dom["oldGroupsVisible"]
     assert page.smoke_errors == [], page.smoke_errors
+
+
+#: For a failure message: what each plot element on the page holds.
+PLOTS_JS = """() => [...document.querySelectorAll('.js-plotly-plot')].map(p => ({
+  traces: p.querySelectorAll('.trace').length, size: [p.clientWidth, p.clientHeight],
+  text: p.innerText.slice(0, 120), parent: p.parentElement.getAttribute('style'),
+}))"""

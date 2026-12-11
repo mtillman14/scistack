@@ -207,6 +207,9 @@ export interface AddLayerKind {
   kind: string
   /** The type's slots (`slots.slots_of`): an x–y type's are x and y. */
   slots: string[]
+  /** The type's style settings (`slots.style_settings`): what a layer just
+   *  added shows before its own report (`LayerInfo.style`) arrives. */
+  style?: string[]
   available: boolean
   reason: string | null
 }
@@ -229,6 +232,8 @@ export interface LayerInfo {
    *  and overlaid. Null for an axis line. */
   group: number | null
   axis_line: boolean
+  /** False: added, its value input not chosen yet (`slots.is_filled`). */
+  filled?: boolean
   lead: boolean
   slots: Record<string, LayerSlotInfo>
   /** Whether its rows are in the figure, how many, and every reason the

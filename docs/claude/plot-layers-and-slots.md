@@ -135,6 +135,53 @@ kept in its own panel, logged `[panel_conflict]`), by
 `panel_report` judges the WHOLE plot's layers (`CompiledSpec.all_layers`):
 found 2026-12-10, it had judged only the lead group's.
 
+## A layer with no variable yet (2026-12-10)
+
+"+ Add layer…" adds the layer **at once** (user, 2026-12-10): it is in the
+Layers list, selected, and the Layer pane shows every setting at its default.
+Its inputs are empty, each a **+ Variable Variant** button that opens the
+canvas picker (`VariantDagPopup`, variable first). Cancel leaves the layer
+there, still empty. Before, choosing a type opened the picker and nothing
+existed until Apply.
+
+An empty slot is an **absent** slot (`slots: {}`); `Slot.from_dict` still
+refuses a slot naming no variable.
+
+| Concept | Owner | Consumers |
+|---|---|---|
+| Is a layer part of the figure (shown AND has a variable) | `slots.shown_layers`, with `slots.is_filled` (the value / y slot is filled; a `plot_` function's layer always counts) | `compile_spec` (drops it, names it in `CompiledSpec.hidden`), `PlotSpec.is_empty`, everything compiled. TS mirror for display: `layers.ts isFilled`, `leadLayer` |
+| What the rail shows for it | `capability.layer_summary` (`filled: False`, note `NO_VARIABLE_YET`); on a plot that draws nothing, `capability._undrawn_layer_entries` | the Layers row's "no variable" tag, the Layer pane |
+| A type's inputs and style settings before the layer's own report arrives | `capabilities.add_layer[].slots` / `.style` (`slots.slots_of`, `slots.style_settings`) | `LayerSettings` (`ofType`) |
+| Adding it, filling an input | `layers.ts emptyLayer`, `fillSlot`; `useCombines.startAddLayer`, `fillLayerInput` | the "+ Add layer…" select, the input buttons |
+
+Rules:
+
+- **Name.** A new layer is named after its type ("Line", "Line (2)"). Its
+  first variable renames it (`fillSlot`: "KneeAngle", or "KneeAngle ·
+  low_hz=50" from `plot_layer_label` for a second layer of one variable), unless
+  the user renamed it first. The selection follows the rename
+  (`fillLayerInput`'s `follow`).
+- **The plot's first variable** brings its default figure (`plot_describe` →
+  `roles.default_spec`: roles, grouping, colour), with the default layer's
+  settings under the layer's own. Later layers change nothing figure-wide.
+- **x–y types** have two empty buttons. A y alone keeps the existing message
+  (`roles.XY_NEEDS_X`); an x alone does not fill the layer.
+- **A plot of only empty (or hidden) layers** is an empty plot: no figures, "No
+  data in this figure". `PlotSpec.is_empty` reads `shown_layers` as written,
+  not only compiled, because the GUI asks it before loading
+  (`plot_service._load`); until 2026-12-10 an all-hidden plot failed with "This
+  plot has no layer to draw yet".
+- **Saved** with the plot and reopened still empty. Export code names it as
+  not drawn, as it does a hidden layer.
+- **Axis lines** are unchanged: picked from the list, never empty.
+- The type-less "+ Add layer" button (no type list yet) still opens the picker
+  directly (`addLayerFromPicker`).
+
+Tests: `scistackplot/tests/test_layer_visibility.py` (the last section),
+`layers.test.ts`, `scistack-gui/tests/test_plot_saved.py`, and in a browser
+`tests/e2e/test_plot_layers_journey.py::test_add_layer_adds_an_empty_layer_at_once`
+(reads the DOM at each step).
+
 ## Hidden layers and draw order (2026-12-10)
 
 Plan: `.claude/plan-plot-studio-three-section-rail.md`, Stage 1.

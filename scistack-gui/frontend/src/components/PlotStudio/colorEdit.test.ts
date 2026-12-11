@@ -54,8 +54,10 @@ test('plotColor and plotMarkColor read nothing as null', () => {
   assert.equal(plotColor(undefined, 'session', 'BL'), null)
   assert.equal(plotColor({ session: { BL: '' } }, 'session', 'BL'), null)
   assert.equal(plotMarkColor(undefined), null)
-  assert.equal(plotMarkColor({ layers: [{ name: 'A', kind: 'bar', colour: '' }] }), null)
-  assert.equal(plotMarkColor({ layers: [{ name: 'A', kind: 'bar', colour: '#123456' }] }), '#123456')
+  assert.equal(plotMarkColor({ layers: [{ name: 'A', kind: 'bar', colour: '', slots: { value: { variable: 'V' } } }] }), null)
+  assert.equal(plotMarkColor({ layers: [{ name: 'A', kind: 'bar', colour: '#123456', slots: { value: { variable: 'V' } } }] }), '#123456')
+  // A layer with no variable yet never leads (layers.isFilled).
+  assert.equal(plotMarkColor({ layers: [{ name: 'A', kind: 'bar', colour: '#123456' }] }), null)
 })
 
 test('the placeholder names where the drawn colour comes from', () => {

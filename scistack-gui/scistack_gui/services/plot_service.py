@@ -589,9 +589,14 @@ def variant_graph(
     *,
     functions: list[str] | None = None,
     csv_path: str | None = None,
+    pipeline_id: str | None = None,
 ) -> dict:
     """
     Variant axes and per-function versions, for the variant-selection popup.
+
+    ``pipeline_id`` is the canvas the popup is drawing (the root when not
+    given, or a submodule the user opened in it): ``node_bindings`` names nodes of that
+    canvas. Everything else in the reply is the variable's, whatever the canvas.
 
     ``functions`` is every function node currently on the canvas: the popup
     mirrors the whole pipeline, so a node outside this variable's chain still
@@ -606,7 +611,13 @@ def variant_graph(
     # The hold spans the whole body: `axis_node_bindings` below builds the
     # pipeline graph, which is its own set of database reads.
     with db_connection("plot_variant_graph", needed=not csv_path):
-        return _variant_graph(db, variable, functions=functions, csv_path=csv_path)
+        return _variant_graph(
+            db,
+            variable,
+            functions=functions,
+            csv_path=csv_path,
+            pipeline_id=pipeline_id or ROOT_SCOPE,
+        )
 
 
 def default_variant(source, variable: str) -> dict:
@@ -633,7 +644,7 @@ def _variant_levels(source, variable: str):
     return source.get_table([variable])
 
 
-def _variant_graph(db, variable, *, functions, csv_path) -> dict:
+def _variant_graph(db, variable, *, functions, csv_path, pipeline_id=ROOT_SCOPE) -> dict:
     """:func:`variant_graph`'s body, run with the database connection held."""
     source = get_source(db, csv_path=csv_path)
     if csv_path or not hasattr(source, "variant_graph"):
@@ -675,7 +686,7 @@ def _variant_graph(db, variable, *, functions, csv_path) -> dict:
         graph["default_selection"] or "none",
         len(graph["combinations"]),
     )
-    graph["node_bindings"] = axis_node_bindings(db, graph["axes"])
+    graph["node_bindings"] = axis_node_bindings(db, graph["axes"], pipeline_id)
     return graph
 
 
@@ -895,6 +906,13 @@ def axis_node_bindings(db, axes: list[dict], pipeline_id: str = ROOT_SCOPE) -> d
     test. Code axes are absent from the result: they bind to a function node by
     function NAME, one namespace, no port involved.
 
+    **Submodules** (2026-12-10; until then a function inside one bound nothing
+    on any canvas). ``pipeline_id`` is the canvas being drawn, and the same
+    port rule holds on each: inside a submodule, the INPUT node feeding the
+    function's port holds the axis; on a canvas where the submodule is placed,
+    the Parameter feeding the placement's port does
+    (:func:`_bindings_through_placements`).
+
     Failure-tolerant: a dialog that cannot bind its axes is still worth opening
     with everything inert, and the caller sees an empty mapping.
     """
@@ -903,7 +921,10 @@ def axis_node_bindings(db, axes: list[dict], pipeline_id: str = ROOT_SCOPE) -> d
     try:
         from scistack_gui.services.pipeline_service import get_pipeline_graph
 
-        built = get_pipeline_graph(db, pipeline_id)
+        t0 = time.perf_counter()
+        # Without run states: a binding reads nodes and edges only, and the
+        # state check is most of what a graph build costs.
+        built = get_pipeline_graph(db, pipeline_id, run_states=False)
         nodes = built.get("nodes") or []
         edges = built.get("edges") or []
         label_of = {n["id"]: (n.get("data") or {}).get("label", "") for n in nodes}
@@ -912,14 +933,8 @@ def axis_node_bindings(db, axes: list[dict], pipeline_id: str = ROOT_SCOPE) -> d
         params = [a for a in axes if a.get("kind") == "param"]
         bindings: dict[str, str] = {}
         for edge in edges:
-            # A Parameter feeds an ordinary in__ port (one port per argument),
-            # so the SOURCE says it is a Parameter edge: a param__ id, or a
-            # hand-placed parameterNode. The axis still follows the PORT.
             source = edge.get("source") or ""
-            if not (
-                strip_placement(source).startswith(PARAM_ID_PREFIX)
-                or type_of.get(source) == "parameterNode"
-            ):
+            if not _supplies_a_parameter(source, type_of):
                 continue
             argument = handle_name(edge.get("targetHandle"))
             if argument is None:
@@ -930,14 +945,24 @@ def axis_node_bindings(db, axes: list[dict], pipeline_id: str = ROOT_SCOPE) -> d
                     bindings[axis["column"]] = edge.get("source")
                     break
 
+        through = _bindings_through_placements(
+            db, pipeline_id, [a for a in params if a["column"] not in bindings], type_of
+        )
+        bindings.update(through)
+
         unbound = [a["column"] for a in params if a["column"] not in bindings]
         logger.info(
-            "[plot] axis bindings: %s%s",
+            "[plot] axis bindings (scope=%s, %.2fs): %s%s%s",
+            pipeline_id,
+            time.perf_counter() - t0,
             {
                 column: f"{label_of.get(node, '?')} [{type_of.get(node, '?')}]"
                 for column, node in bindings.items()
             }
             or "none",
+            f" — {len(through)} through a submodule's port: {sorted(through)}"
+            if through
+            else "",
             f" — {len(unbound)} axis/axes feed no port on this canvas: {unbound}"
             if unbound
             else "",
@@ -946,6 +971,63 @@ def axis_node_bindings(db, axes: list[dict], pipeline_id: str = ROOT_SCOPE) -> d
     except Exception:
         logger.exception("[plot] axis/node binding failed — axes will be inert")
         return {}
+
+
+def _supplies_a_parameter(node_id: str, type_of: dict) -> bool:
+    """Whether the node *node_id* can hold a param axis: a Parameter (a
+    ``param__`` id, or a hand-placed parameterNode), or a submodule's INPUT
+    node, which is where a Parameter kept on the parent canvas enters the
+    submodule (``docs/claude/submodule-ports.md``: sources stay outside)."""
+    from scistack_gui.domain.ports import INPUT_PORT_NODE
+
+    return strip_placement(node_id).startswith(PARAM_ID_PREFIX) or type_of.get(node_id) in (
+        "parameterNode",
+        INPUT_PORT_NODE,
+    )
+
+
+def _bindings_through_placements(db, pipeline_id: str, axes: list[dict], type_of: dict) -> dict:
+    """``{column: node id on this canvas}`` for the param axes whose function
+    is inside a submodule placed here: the Parameter feeding the placement's
+    port.
+
+    Read from the RESOLVED connections (``edge_view.effective_edges``'s
+    ``port_wiring``, the one owner of tracing an edge through ports), so a
+    Parameter two submodules up binds the same way and nothing here walks a
+    canvas. A project with no submodule has no port wiring and binds nothing
+    here.
+    """
+    if not axes:
+        return {}
+    from scistack_gui.domain.edge_view import effective_edges
+    from scistack_gui.ids import parse_fn_node_id
+
+    view = effective_edges(db, pipeline_id, caller=f"axis_node_bindings({pipeline_id})")
+    if view.port_wiring is None:
+        return {}
+    on_canvas = {strip_placement(node_id): node_id for node_id in type_of}
+    bindings: dict[str, str] = {}
+    traced = [w for w in view.port_wiring.wires if w.traced]
+    for wire in traced:
+        source = on_canvas.get(strip_placement(wire.edge.get("source") or ""))
+        if source is None or not _supplies_a_parameter(source, type_of):
+            continue
+        argument = handle_name(wire.edge.get("targetHandle"))
+        target = wire.edge.get("target") or ""
+        parsed = parse_fn_node_id(target)
+        meta = view.manual_nodes.get(target) or view.manual_nodes.get(strip_placement(target)) or {}
+        function = parsed[0] if parsed is not None else meta.get("label", "")
+        for axis in axes:
+            if axis.get("function") == function and axis.get("param") == argument:
+                bindings.setdefault(axis["column"], source)
+                break
+    logger.debug(
+        "[plot] axis bindings through ports (scope=%s): %d traced connection(s), bound %s",
+        pipeline_id,
+        len(traced),
+        bindings or "none",
+    )
+    return bindings
 
 
 def _invalid_spec(exc) -> dict:

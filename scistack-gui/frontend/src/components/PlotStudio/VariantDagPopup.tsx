@@ -13,6 +13,13 @@
  * keeps "where am I" free, and makes the absence of a control informative:
  * a greyed node is telling you it does not distinguish these records.
  *
+ * **Nested pipelines open in place** (2026-12-10). The popup starts on the
+ * root canvas; clicking a nested pipeline shows its canvas, with a breadcrumb
+ * back (`DagPicker.usePipelineCanvas`). One canvas at a time, for the same
+ * reason as above: it is the canvas the user knows. The axes are asked again
+ * per canvas, because which node holds an axis is that canvas's answer
+ * (docs/claude/variant-axis-node-binding.md).
+ *
  * **Why a modal and not a tab.** Selection is a decision you come back from,
  * and the state being edited belongs to the panel underneath. Covering it is
  * the point: the popup is doing something different from the canvas of the same
@@ -35,13 +42,15 @@
  */
 
 import { effectiveChoice, levelHasRecords, NO_RECORDS_TITLE } from './variantCombinations'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Handle, Position, type Node } from '@xyflow/react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Handle, Position } from '@xyflow/react'
 
 import FunctionNode from '../DAG/FunctionNode'
 import ParameterNode, { VariantParameterNode } from '../DAG/ParameterNode'
 import { callBackend } from '../../api'
 import {
+  InertPortNode,
+  NestedPipelineNode,
   PickerDialog,
   pickerStyles as styles,
   usePipelineCanvas,
@@ -52,26 +61,6 @@ import {
   type VariantAxis,
   type VariantSelectionValue,
 } from '../../context/VariantSelectionContext'
-
-/**
- * A nested pipeline, drawn but not enterable.
- *
- * The real `PipelineNode` reaches for `usePlanRun` and `useScope` so it can run
- * and descend — neither of which exists here (the Plot Studio tab mounts no
- * providers), and neither of which means anything in a selection dialog. Its
- * insides are a different scope; anything selectable in there reaches the user
- * through the "not on this canvas" list below the graph instead.
- */
-function InertPipelineNode({ data }: { data: { label?: string } }) {
-  return (
-    <div style={styles.inertNode} title="A nested pipeline — open it on the canvas to see inside">
-      <Handle type="target" position={Position.Left} />
-      <div style={styles.inertNodeLabel}>{data.label ?? 'pipeline'}</div>
-      <div style={styles.inertNodeHint}>nested pipeline</div>
-      <Handle type="source" position={Position.Right} />
-    </div>
-  )
-}
 
 /**
  * A Variable node during the "which variable?" step of adding a variant.
@@ -168,13 +157,33 @@ const InertPathInputNode = (props: { data: { label?: string } }) => (
   <InertVariantNode {...props} hint="a file path, not a variant axis" />
 )
 
+/**
+ * A submodule's input node, seen from inside the submodule.
+ *
+ * A Parameter stays on the canvas the submodule is placed on and comes in
+ * through a port (`docs/claude/submodule-ports.md`), so inside, the input node
+ * is what feeds the function's argument and holds the axis
+ * (`plot_service.axis_node_bindings`). One that carries a variable holds none
+ * and is drawn inert.
+ */
+function VariantInputPortNode(props: {
+  data: { label?: string; variantAxisColumn?: string | null }
+  type?: string
+}) {
+  return props.data.variantAxisColumn
+    ? <VariantSupplierNode data={props.data} />
+    : <InertPortNode {...props} />
+}
+
 const nodeTypes = {
   variableNode: InertVariableNode,
   functionNode: FunctionNode,
   glueNode: VariantSupplierNode,
   parameterNode: ParameterNode,
   pathInputNode: InertPathInputNode,
-  pipelineNode: InertPipelineNode,
+  pipelineNode: NestedPipelineNode,
+  inputPortNode: VariantInputPortNode,
+  outputPortNode: InertPortNode,
 }
 
 /** Step one of "+ Add variant": only Variable nodes do anything. */
@@ -286,7 +295,7 @@ export default function VariantDagPopup({
   // The pipeline canvas, independent of which variable is chosen — and shared
   // with the grouping picker, which draws the same graph to ask a different
   // question (see `DagPicker`).
-  const { nodes, edges, loading, error: canvasError } = usePipelineCanvas()
+  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo } = usePipelineCanvas()
   const [graph, setGraph] = useState<VariantGraph | null>(null)
   const [selection, setSelection] = useState<Record<string, unknown>>(initial)
   const [name, setName] = useState(initialName)
@@ -295,6 +304,11 @@ export default function VariantDagPopup({
   // is the variable being edited from the start and nothing else can set it.
   const [chosen, setChosen] = useState<string | null>(pick && !(startChosen && variable) ? null : variable)
   const error = canvasError || axesError
+  // The variable whose opening selection has been applied. The axes are
+  // fetched again for every canvas opened (their node bindings are that
+  // canvas's), and only the FIRST answer for a variable may set the
+  // selection: a later one would undo what the user chose on another canvas.
+  const openedOn = useRef<string | null>(null)
 
   // --- the chosen variable's axes -----------------------------------------
   // Separate from the canvas load so step one can draw immediately, and so
@@ -310,9 +324,16 @@ export default function VariantDagPopup({
         const variantGraph = (await callBackend('plot_variant_graph', {
           variable: chosen,
           functions,
+          pipeline_id: scope,
         })) as VariantGraph
         if (cancelled) return
+        console.info('[variant popup] axes of', chosen, 'on canvas', scope, {
+          axes: variantGraph.axes.map(a => a.column),
+          bound: variantGraph.node_bindings ?? {},
+        })
         setGraph(variantGraph)
+        if (openedOn.current === chosen) return
+        openedOn.current = chosen
         // A NEW row opens on one variant, by the same rule the panel itself
         // opens on (`variants.default_selection`, sent with the graph). Left
         // empty it would mean "every variant of this variable", so clicking
@@ -325,7 +346,7 @@ export default function VariantDagPopup({
       }
     })()
     return () => { cancelled = true }
-  }, [chosen, nodes, pick, oneChoice])
+  }, [chosen, nodes, scope, pick, oneChoice])
 
   // --- selection ----------------------------------------------------------
   const axes = graph?.axes ?? []
@@ -456,8 +477,9 @@ export default function VariantDagPopup({
     [nodes, axisByNode]
   )
 
-  // Axes that bound to no node at all. A nested pipeline is one reason — the
-  // popup opens at the root scope — but no longer the only one it can assume,
+  // Axes with no node on the canvas shown. Its node being on another canvas
+  // (inside a nested pipeline, or on the parent) is one reason, but not the
+  // only one it can assume,
   // so the list says what it knows rather than asserting a cause.
   const unmapped = useMemo(() => {
     const placed = new Set(axisByNode.values())
@@ -499,7 +521,7 @@ export default function VariantDagPopup({
       title={choosing ? 'Which variable?' : (title ?? 'Select variant')}
       subtitle={
         choosing
-          ? 'Click the variable to plot. Anything that cannot be drawn alongside this figure says why.'
+          ? 'Click the variable to plot — open a nested pipeline to reach the variables inside it. Anything that cannot be drawn alongside this figure says why.'
           : (subtitle ??
             'Checkboxes and versions here choose what the FIGURE shows. Nothing on this graph changes what a run does.')
       }
@@ -530,12 +552,19 @@ export default function VariantDagPopup({
       loading={loading}
       error={error}
       selection={value}
+      path={path}
+      onAscend={ascendTo}
       below={
         !choosing && unmapped.length > 0 ? (
-          <div style={localStyles.unmapped}>
-            <div style={localStyles.unmappedTitle}>No node on this canvas</div>
+          <div data-testid="variant-unmapped" style={localStyles.unmapped}>
+            <div
+              style={localStyles.unmappedTitle}
+              title="Its node may be on another canvas: open a nested pipeline, or go back up. Choosing here does the same thing."
+            >
+              No node on this canvas
+            </div>
             {unmapped.map(axis => (
-              <div key={axis.column} style={localStyles.unmappedRow}>
+              <div key={axis.column} data-testid="variant-unmapped-axis" data-column={axis.column} style={localStyles.unmappedRow}>
                 <span style={localStyles.unmappedName}>{axis.column}</span>
                 <div style={localStyles.unmappedLevels}>
                   {axis.levels.map(level => (
@@ -572,6 +601,7 @@ export default function VariantDagPopup({
               type="button"
               style={styles.button}
               onClick={() => {
+                openedOn.current = null
                 setChosen(null)
                 setGraph(null)
                 setSelection({})

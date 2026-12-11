@@ -6666,6 +6666,17 @@
           ],
           "default": null
         },
+        "pipeline_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "variable": {
           "type": "string"
         }

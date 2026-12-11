@@ -37,7 +37,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   if (!layer || name === null) {
     return (
       <Group title="Layer" open={openGroups.layer} onToggle={() => toggleGroup('layer')} summary="none selected">
-        <div style={styles.hint}>Add a layer in the list above: a plot type, then the variable it draws.</div>
+        <div style={styles.hint}>Add a layer in the list above: choose its plot type, then its variable here.</div>
       </Group>
     )
   }
@@ -48,8 +48,12 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   // An axis line is added from the list (+ Add layer), never chosen as a function.
   const kinds = (info?.kinds ?? []).filter(k => k.kind !== 'axis_line')
   const current = kinds.find(k => k.kind === layer.kind && (!k.function || k.selected))
-  const slotNames = current?.slots ?? Object.keys(layer.slots ?? {})
-  const style = info?.style ?? []
+  // The type's inputs, from the backend (`slots.slots_of`): this layer's
+  // own report, else the "+ Add layer" list's entry for its type (a layer
+  // just added, or the only one and still empty, has no report yet).
+  const ofType = capabilities?.add_layer?.find(k => k.kind === layer.kind)
+  const slotNames = current?.slots ?? ofType?.slots ?? Object.keys(layer.slots ?? {})
+  const style = info?.style ?? ofType?.style ?? []
   const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
   const drawnColour = layer.colour ?? drawnLayerColour(colorable, name)
   const others = layersOf(spec).filter(l => !isAxisLine(l)).map(l => l.name)
@@ -187,14 +191,17 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                       <button
                         type="button"
                         data-testid={`layer-input-${slot}`}
+                        data-empty={filled?.variable ? undefined : 'true'}
                         style={styles.inputButton}
                         onClick={() => {
                           console.info('[Plot Studio] layer_input open', name, slot)
                           setInputEditor({ layer: name, slot })
                         }}
-                        title="Choose the variable and its variant on the pipeline canvas"
+                        title={filled?.variable
+                          ? 'Choose the variable and its variant on the pipeline canvas'
+                          : 'Nothing chosen yet. Click to choose the variable and its variant on the pipeline canvas.'}
                       >
-                        ⋔ {filled?.variable ? `${filled.variable}${label ? ` · ${label}` : ''}` : 'choose…'}
+                        {filled?.variable ? `⋔ ${filled.variable}${label ? ` · ${label}` : ''}` : '+ Variable Variant'}
                       </button>
                     )}
                   </div>

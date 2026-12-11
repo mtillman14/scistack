@@ -182,17 +182,35 @@ def is_axis_line(layer: "Layer") -> bool:
     return layer.kind is PlotKind.AXIS_LINE
 
 
+def is_filled(layer: "Layer") -> bool:
+    """Whether ``layer`` has a variable to draw: its value / y slot is filled
+    (the slot ``compiled.slot_of(layer, "y")`` reads). A ``plot_`` function's
+    layer always counts: which of its inputs are still to choose is its own
+    report (``export.custom``, "slot(s) not chosen yet"), unchanged.
+
+    A layer added in Plot Studio starts with every input EMPTY (user,
+    2026-12-10: "+ Add layer" shows the layer's settings at once, and each
+    input is a "+ Variable Variant" button). Until its value is chosen it has
+    nothing to load. An x-y layer with only its y keeps saying it needs an x
+    (``roles.XY_NEEDS_X``); one with only its x is not filled.
+    """
+    if layer.kind is PlotKind.CUSTOM:
+        return True
+    return bool(layer.slots.get(Y_SLOT) or layer.slots.get(VALUE_SLOT))
+
+
 def shown_layers(layers: Sequence["Layer"]) -> list["Layer"]:
     """The layers that are part of the figure: every layer but the hidden
-    ones (``Layer.visible``, the Layers list's checkbox). THE one reader of
-    that flag: a hidden layer is, to everything that draws, loads or exports,
-    a layer that is not there (``compiled.compile_spec`` drops them first)."""
-    return [layer for layer in layers if layer.visible]
+    ones (``Layer.visible``, the Layers list's checkbox) and the ones with no
+    variable yet (:func:`is_filled`). THE one reader of both: such a layer
+    is, to everything that draws, loads or exports, a layer that is not there
+    (``compiled.compile_spec`` drops them first)."""
+    return [layer for layer in layers if layer.visible and is_filled(layer)]
 
 
 def hidden_layers(layers: Sequence["Layer"]) -> list["Layer"]:
     """The layers :func:`shown_layers` leaves out, in order."""
-    return [layer for layer in layers if not layer.visible]
+    return [layer for layer in layers if not (layer.visible and is_filled(layer))]
 
 
 def drawn_layers(layers: Sequence["Layer"]) -> list["Layer"]:

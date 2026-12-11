@@ -332,3 +332,35 @@ def test_a_saved_plot_keeps_its_plot_level_and_layers(populated_db):
     assert [lay["name"] for lay in reopened["layers"]] == ["Raw", "Filtered"]
     assert reopened["layers"][1]["panel"] == "Raw"
     assert saved["plots"][0]["variables"] == ["RawSignal", "FilteredSignal"]
+
+
+def test_a_layer_with_no_variable_yet_is_saved_and_reopens_empty(populated_db):
+    """User, 2026-12-10: "+ Add layer" adds a layer with empty inputs, and a
+    plot saved in that state reopens with the layer still there and still
+    empty. It draws nothing until its variable is chosen
+    (``scistackplot.model.slots.is_filled``)."""
+    spec = _spec(populated_db)
+    spec["layers"].append({"name": "Line", "kind": "line", "slots": {}})
+
+    resolved = plot_service.resolve_figures(populated_db, spec)
+    assert resolved["ok"], resolved["error"]
+    report = plot_service.capabilities_for(populated_db, spec)
+    assert [(e["name"], e["filled"], e["drawn"]) for e in report["layers"]] == [
+        (spec["layers"][0]["name"], True, True),
+        ("Line", False, False),
+    ]
+
+    saved = saved_plot_service.save(populated_db, "With an empty layer", spec, VIEW)
+    assert saved["plots"][0]["variables"] == ["RawSignal"]
+    opened = saved_plot_service.open_plot(populated_db, saved["plot"]["plot_id"])
+    assert opened["plot"]["notes"] == []
+    assert [(layer["name"], layer.get("slots") or {}) for layer in opened["plot"]["spec"]["layers"]][1:] == [("Line", {})]
+    json.dumps(opened)
+
+
+def test_a_plot_of_only_an_empty_layer_resolves_to_no_figures(populated_db):
+    spec = {"layers": [{"name": "Line", "kind": "line", "slots": {}}]}
+    resolved = plot_service.resolve_figures(populated_db, spec)
+    assert resolved["ok"] and resolved["empty"] and resolved["figures"] == []
+    report = plot_service.capabilities_for(populated_db, spec)
+    assert report["empty"] and [e["name"] for e in report["layers"]] == ["Line"]

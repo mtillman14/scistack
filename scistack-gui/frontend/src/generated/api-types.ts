@@ -1739,6 +1739,7 @@ export interface SlotCandidatesRequest {
 export interface VariantGraphRequest {
   csv_path?: string | null
   functions?: string[] | null
+  pipeline_id?: string | null
   variable: string
 }
 /**

@@ -825,7 +825,9 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "roles": {},
         "factors": [],
         "grouping": None,
-        "layers": [],
+        # The layers that are there but not drawn (hidden, or added and their
+        # variable not chosen yet), so the rail shows their settings.
+        "layers": _undrawn_layer_entries(spec),
         # Every type: the first layer goes on top of nothing (D1).
         "add_layer": add_layer_kinds(spec),
         "time_zone": None,
@@ -836,6 +838,59 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "bar": bar_summary(spec),
         "x_measure": {"current": spec.x_measure, "temporal": False},
     }
+
+
+def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
+    """:func:`layer_summary`'s entries for a plot that draws nothing: every
+    layer is hidden or has no variable yet (``slots.shown_layers``). The same
+    keys, with nothing loaded: no rows, no levels, and every built-in type
+    offered (nothing is drawn underneath to refuse one)."""
+    from .slots import is_axis_line, is_filled, style_settings
+
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    kinds = [
+        {
+            **{key: value for key, value in entry.items() if key != "style"},
+            "summary": False, "level": None, "needs_x": False, "drops_x": False, "on_top": None,
+        }
+        for entry in add_layer_kinds(spec)
+    ]
+    out = []
+    for layer in source.layers:
+        filled = is_filled(layer)
+        out.append(
+            {
+                "name": layer.name,
+                "kind": str(layer.kind),
+                "group": None,
+                "axis_line": is_axis_line(layer),
+                "visible": layer.visible,
+                "filled": filled,
+                "lead": False,
+                "summary": layer.summary,
+                "level": None,
+                "levels": [],
+                "coarser_than_figure": None,
+                "style": list(style_settings(layer.kind)),
+                "slots": {
+                    name: {"variable": slot.variable, "variant": dict(slot.variant), "resolved": {}, "label": ""}
+                    for name, slot in layer.slots.items()
+                },
+                "drawn": False,
+                "rows": 0,
+                "notes": [] if filled else [NO_VARIABLE_YET],
+                "follows": None,
+                "kinds": kinds,
+            }
+        )
+    if out:
+        Log.info(
+            "[empty_spec] %d layer(s) not drawn: %s",
+            len(out),
+            {e["name"]: "hidden" if e["filled"] else "no variable yet" for e in out},
+            layer="scistackplot",
+        )
+    return out
 
 
 #: The plot-type tiles a TEXT measure is offered, in grid order: each a kind
@@ -1258,14 +1313,16 @@ def _add_slot_names(entries: list[dict], plot_types=()) -> None:
 
 
 def add_layer_kinds(spec: PlotSpec) -> list[dict]:
-    """``[{kind, slots, available, reason}]``: every built-in drawn type (its
-    slots: ``slots.slots_of``), and whether
+    """``[{kind, slots, style, available, reason}]``: every built-in drawn
+    type (its slots: ``slots.slots_of``; its style settings:
+    ``slots.style_settings``, so a layer just added shows them before its own
+    report arrives), and whether
     a NEW layer of it can go on top of the plot's first drawn layer (decision
     D1, 2026-12-10: a new layer goes on top; one that cannot is refused with
     the reason, never moved to a panel of its own). Judged by the axes alone
     (``slots.scale_problem``, the one owner); the variable is chosen after the
     type. With no drawn layer yet every type is available."""
-    from .slots import drawn_layers, scale_problem, slots_of
+    from .slots import drawn_layers, scale_problem, slots_of, style_settings
 
     source = spec.source if getattr(spec, "source", None) is not None else spec
     drawn = drawn_layers(source.layers)
@@ -1276,7 +1333,13 @@ def add_layer_kinds(spec: PlotSpec) -> list[dict]:
             continue
         reason = scale_problem(kind, first.kind) if first is not None else None
         out.append(
-            {"kind": kind.value, "slots": list(slots_of(kind)), "available": reason is None, "reason": reason}
+            {
+                "kind": kind.value,
+                "slots": list(slots_of(kind)),
+                "style": list(style_settings(kind)),
+                "available": reason is None,
+                "reason": reason,
+            }
         )
     Log.debug(
         "[layers] add on top of %s: refused %s",
@@ -1285,6 +1348,11 @@ def add_layer_kinds(spec: PlotSpec) -> list[dict]:
         layer="scistackplot",
     )
     return out
+
+
+#: The note of a layer with no variable on its value input yet
+#: (``slots.is_filled``): it is not part of the figure until one is chosen.
+NO_VARIABLE_YET = "No variable yet: choose one under Inputs. Until then this layer is not drawn."
 
 
 def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None) -> list[dict]:
@@ -1297,6 +1365,9 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         slot states it, the levels it RESOLVED to when loaded ("latest" as the
         ordinal it was: ``LongTable.layer_selections``) and that as words
         (``variants.short_label``).
+    ``filled``
+        False for a layer whose value input has no variable yet
+        (``slots.is_filled``): not loaded or drawn, its note says so.
     ``drawn`` / ``rows`` / ``notes``
         Whether its rows are in the figure, how many, and every reason the
         loader gave (left out, locations not run at its variant).
@@ -1326,6 +1397,7 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         drawn_layers,
         group_problem,
         is_axis_line,
+        is_filled,
         scale_problem,
         stack_group,
         style_settings,
@@ -1363,6 +1435,9 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
             for name, slot in layer.slots.items()
         }
         notes = list(table.layer_notes.get(layer.name, []))
+        filled = is_filled(layer)
+        if not filled:
+            notes.insert(0, NO_VARIABLE_YET)
         if layer.name in problems and problems[layer.name] not in notes:
             notes.insert(0, problems[layer.name])
         axis = is_axis_line(layer)
@@ -1414,6 +1489,8 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 "group": group_of.get(layer.name),
                 "axis_line": axis,
                 "visible": layer.visible,
+                # False: added, its value input not chosen yet (slots.is_filled).
+                "filled": filled,
                 "lead": is_lead,
                 "summary": layer.summary,
                 "level": level["level"],
@@ -1422,7 +1499,7 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
                 "style": list(style_settings(layer.kind)),
                 "slots": slots,
-                "drawn": layer.visible and (rows > 0 or (axis and layer.name not in problems)),
+                "drawn": layer.visible and filled and (rows > 0 or (axis and layer.name not in problems)),
                 "rows": rows,
                 "notes": notes,
                 "follows": None,

@@ -140,3 +140,94 @@ def test_exported_code_leaves_a_hidden_layer_out_and_says_so(frame) -> None:
     assert "# hidden in the preview, so not drawn here: layer(s) 'Force vs Mass'." in code
     body = code.split('"""')[-1]
     assert "Force" not in body.replace("'Force vs Mass'", ""), "no input, no column, no mark for it"
+
+
+# --- a layer with no variable yet (user, 2026-12-10) -------------------------
+# "+ Add layer" adds the layer at once, its inputs empty ("+ Variable
+# Variant"). Until its value input is chosen it is a layer that is not there,
+# by the same owner as a hidden one (``slots.shown_layers``).
+
+EMPTY = Layer(name="Line", kind=PlotKind.SCATTER, marker_size=50.0)
+
+
+def test_a_layer_with_no_variable_keeps_its_settings_through_a_round_trip() -> None:
+    spec = _spec(HEIGHT, EMPTY)
+    again = PlotSpec.from_dict(spec.to_dict())
+    assert again == spec
+    assert again.layers[1].slots == {} and again.layers[1].marker_size == 50.0
+
+
+def test_a_layer_with_no_variable_is_not_part_of_the_figure(frame) -> None:
+    from scistackplot.model.slots import is_filled
+
+    with_empty, without = _spec(HEIGHT, EMPTY, PEAK), _spec(HEIGHT, PEAK)
+    assert [is_filled(layer) for layer in with_empty.layers] == [True, False, True]
+    compiled = sp.compile_spec(with_empty)
+    assert [layer.name for layer in compiled.layers] == ["Height vs Mass", "Peak"]
+    assert compiled.hidden == ["Line"]
+    assert compiled.plotted_variables() == ["Mass", "Height", "Peak"]
+    a = sp.resolve(with_empty, sp.layer_table(frame, with_empty))[0]
+    b = sp.resolve(without, sp.layer_table(frame, without))[0]
+    pd.testing.assert_frame_equal(a.panels[0].frame, b.panels[0].frame)
+    assert a.labels == b.labels
+
+
+def test_an_empty_first_layer_does_not_lead(frame) -> None:
+    spec = _spec(EMPTY, FORCE)
+    assert sp.compile_spec(spec).kind is PlotKind.SCATTER
+    assert sp.resolve(spec, sp.layer_table(frame, spec))[0].labels.y == "Force"
+
+
+def test_only_layers_with_no_variable_is_an_empty_plot() -> None:
+    assert _spec(EMPTY).is_empty, "as written too: the GUI asks before it compiles"
+    assert _spec(_hidden(HEIGHT)).is_empty and not _spec(HEIGHT, EMPTY).is_empty
+    assert sp.resolve(_spec(EMPTY), None) == []
+    compiled = sp.compile_spec(_spec(EMPTY))
+    assert compiled.is_empty and compiled.hidden == ["Line"]
+
+
+def test_an_x_alone_does_not_fill_a_layer_and_a_y_alone_does() -> None:
+    """A y with no x keeps its own message (``roles.XY_NEEDS_X``)."""
+    from scistackplot.model.slots import is_filled
+
+    assert not is_filled(replace(EMPTY, slots={"x": Slot("Mass")}))
+    assert is_filled(replace(EMPTY, slots={"y": Slot("Height")}))
+
+
+def test_capabilities_say_a_layer_has_no_variable_yet(frame) -> None:
+    from scistackplot.model.capability import NO_VARIABLE_YET
+
+    spec = _spec(HEIGHT, EMPTY)
+    layers = sp.capabilities(spec, sp.layer_table(frame, spec))["layers"]
+    assert [(e["name"], e["filled"], e["drawn"], e["rows"]) for e in layers] == [
+        ("Height vs Mass", True, True, 8),
+        ("Line", False, False, 0),
+    ]
+    assert layers[1]["notes"] == [NO_VARIABLE_YET]
+    assert layers[1]["slots"] == {}
+    scatter = next(k for k in layers[1]["kinds"] if k["kind"] == "scatter")
+    assert scatter["slots"] == ["x", "y"], "the rail draws one empty input per slot of the type"
+
+
+def test_a_plot_function_layer_is_never_left_out_for_its_inputs() -> None:
+    """Which inputs of a ``plot_`` function are still to choose is its own
+    report (``export.custom``); this rule does not touch it."""
+    from scistackplot.model.slots import is_filled
+
+    assert is_filled(Layer(name="Mine", kind=PlotKind.CUSTOM))
+
+
+def test_a_plot_of_only_an_empty_layer_still_reports_its_settings() -> None:
+    """The Layer pane shows a new layer's settings before any variable is
+    chosen, also when it is the plot's only layer."""
+    from scistackplot.model.capability import NO_VARIABLE_YET
+
+    spec = _spec(replace(EMPTY, kind=PlotKind.LINE))
+    # No table: nothing is loaded for a plot that draws nothing.
+    report = sp.capabilities(spec, None)
+    assert report["empty"] is True
+    (entry,) = report["layers"]
+    assert (entry["name"], entry["filled"], entry["drawn"], entry["notes"]) == ("Line", False, False, [NO_VARIABLE_YET])
+    assert entry["style"] == ["colour", "alpha", "line_weight", "shade"]
+    line = next(k for k in entry["kinds"] if k["kind"] == "line")
+    assert line["slots"] == ["value"] and line["available"]

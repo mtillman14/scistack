@@ -29,13 +29,15 @@
  * so looking at a figure still cannot change what a run does.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Handle, Position, type Node } from '@xyflow/react'
 
 import FunctionNode from '../DAG/FunctionNode'
 import ParameterNode, { VariantParameterNode } from '../DAG/ParameterNode'
 import { callBackend } from '../../api'
 import {
+  InertPortNode,
+  NestedPipelineNode,
   PickerDialog,
   pickerStyles as styles,
   usePipelineCanvas,
@@ -167,9 +169,6 @@ const InertVariable = (p: { data: { label?: string } }) => (
 const InertPathInput = (p: { data: { label?: string } }) => (
   <InertNode {...p} hint="a file path, not a variant axis" />
 )
-const InertPipeline = (p: { data: { label?: string } }) => (
-  <InertNode {...p} hint="nested pipeline" />
-)
 
 /** Step two: the chosen variable's variants, exactly as the variant picker. */
 const variantNodeTypes = {
@@ -178,7 +177,9 @@ const variantNodeTypes = {
   glueNode: VariantSupplierNode,
   parameterNode: ParameterNode,
   pathInputNode: InertPathInput,
-  pipelineNode: InertPipeline,
+  pipelineNode: NestedPipelineNode,
+  inputPortNode: InertPortNode,
+  outputPortNode: InertPortNode,
 }
 
 /** Step one: only Variable nodes do anything. */
@@ -213,7 +214,10 @@ export default function GroupingDagPopup({
   purpose = 'group',
 }: Props) {
   const covariate = purpose === 'covariate'
-  const { nodes, edges, loading, error: canvasError } = usePipelineCanvas()
+  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo } = usePipelineCanvas()
+  // The variable whose opening variant has been applied: the same rule as the
+  // variant picker's `openedOn` (opening another canvas fetches again).
+  const openedOn = useRef<string | null>(null)
   const [chosen, setChosen] = useState<GroupingCandidate | null>(null)
   const [columns, setColumns] = useState<ColumnReport | null>(null)
   const [graph, setGraph] = useState<VariantGraph | null>(null)
@@ -268,6 +272,7 @@ export default function GroupingDagPopup({
           : (callBackend('plot_variant_graph', {
               variable: chosen.variable,
               functions,
+              pipeline_id: scope,
               ...sourceParams,
             }) as Promise<VariantGraph>)
 
@@ -282,7 +287,10 @@ export default function GroupingDagPopup({
         // `variants.default_selection`, sent with the graph. Left empty, every
         // variant of the sheet would contribute and the join would take
         // whichever record came first.
-        setVariant(variantGraph?.default_selection ?? {})
+        if (openedOn.current !== chosen.variable) {
+          openedOn.current = chosen.variable
+          setVariant(variantGraph?.default_selection ?? {})
+        }
       } catch (err) {
         if (!cancelled) setError((err as Error).message)
       }
@@ -290,7 +298,7 @@ export default function GroupingDagPopup({
     return () => {
       cancelled = true
     }
-  }, [chosen, nodes, measure, sourceParams, purpose])
+  }, [chosen, nodes, scope, measure, sourceParams, purpose])
 
   // --- the variant half, identical in meaning to the variant picker's ------
   const axes = graph?.axes ?? []
@@ -504,6 +512,8 @@ export default function GroupingDagPopup({
       // select on the canvas — but the provider must still be there, or the
       // function nodes mount their pipeline bodies and throw (see PickerDialog).
       selection={choosing ? INERT_VARIANT_SELECTION : selectionValue}
+      path={path}
+      onAscend={ascendTo}
       sidebar={sidebar}
       footer={
         <>
@@ -512,6 +522,7 @@ export default function GroupingDagPopup({
               type="button"
               style={styles.button}
               onClick={() => {
+                openedOn.current = null
                 setChosen(null)
                 setColumns(null)
                 setGraph(null)

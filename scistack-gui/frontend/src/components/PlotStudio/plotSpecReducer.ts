@@ -50,6 +50,7 @@ import {
   setLayerSetting,
   setShade,
   setSlotVariable,
+  fillSlot,
   setSlotVariant,
   setSummary,
   valueSlotName,
@@ -100,6 +101,9 @@ export type PlotSpecAction =
   | { type: 'renameLayer'; from: string; to: string }
   | { type: 'setLayerKind'; layer: string; kind: PlotKind; slots: string[]; custom?: Layer['custom'] }
   | { type: 'setSlotVariable'; layer: string; slot: string; variable: string }
+  /** An input chosen on the canvas: variable and variant at once
+   *  (`layers.fillSlot`: a layer's first variable also names it). */
+  | { type: 'fillSlot'; layer: string; slot: string; variable: string; variant: Record<string, string>; typeLabel?: string }
   | { type: 'setSlotVariant'; layer: string; slot: string; variant: Record<string, string> }
   | { type: 'setLayerColour'; layer: string; colour: string | null }
   | { type: 'setLayerLevel'; layer: string; level: string | null }
@@ -184,6 +188,8 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setLayerKind(spec, action.layer, action.kind, action.slots, action.custom)
     case 'setSlotVariable':
       return setSlotVariable(spec, action.layer, action.slot, action.variable)
+    case 'fillSlot':
+      return fillSlot(spec, action.layer, action.slot, action.variable, action.variant, action.typeLabel)
     case 'setSlotVariant':
       return setSlotVariant(spec, action.layer, action.slot, action.variant)
     case 'setLayerColour':

@@ -1863,9 +1863,15 @@ class PlotSpec:
 
     @property
     def is_empty(self) -> bool:
-        """No layer is plotted. ``resolve`` draws nothing and
-        ``capabilities`` reports an empty control surface; neither validates."""
-        return not self.layers
+        """No layer is plotted: there is none, or every one is hidden or has
+        no variable yet (``slots.shown_layers``, the one reader of both).
+        ``resolve`` draws nothing and ``capabilities`` reports an empty
+        control surface; neither validates. Asked of the plot as written too
+        (the GUI's load, before compiling), so a plot whose only layer was
+        just added loads nothing instead of failing to."""
+        from .slots import shown_layers
+
+        return not shown_layers(self.layers)
 
     def display_name(self) -> str:
         """What the plot reads as: its own name, else its layer names joined

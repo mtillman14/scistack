@@ -91,10 +91,22 @@ export function isShown(layer: Layer): boolean {
   return layer.visible !== false
 }
 
-/** `compiled.lead_layer`: the first SHOWN drawn layer (axis lines and hidden
- *  layers never lead). The table follows its reduction settings. */
+/** Whether a layer has a variable to draw: its value / y slot is filled (a
+ *  plot_ function's layer always counts: its unchosen inputs are its own
+ *  report). `scistackplot.model.slots.is_filled`, the
+ *  owner: a layer added from "+ Add layer" starts with every input empty and
+ *  is not part of the figure until this is true. */
+export function isFilled(layer: Layer): boolean {
+  if (layer.kind === 'custom') return true
+  const slots = layer.slots ?? {}
+  return Boolean(slots[Y_SLOT]?.variable || slots[VALUE_SLOT]?.variable)
+}
+
+/** `compiled.lead_layer`: the first SHOWN drawn layer (axis lines, hidden
+ *  layers and layers with no variable yet never lead). The table follows its
+ *  reduction settings. */
 export function leadLayer(spec: PlotSpec | null | undefined): Layer | null {
-  return layersOf(spec).find(l => isShown(l) && !isAxisLine(l)) ?? null
+  return layersOf(spec).find(l => isShown(l) && isFilled(l) && !isAxisLine(l)) ?? null
 }
 
 /** The name of a layer's value / y slot (`compiled.slot_of(layer, "y")`); a
@@ -191,6 +203,38 @@ export function newLayer(
   const x = lead?.slots?.[X_SLOT]
   if (slots.includes(X_SLOT) && x) next[X_SLOT] = x
   return { name, kind, slots: next }
+}
+
+/** A NEW layer with every input empty ("+ Add layer", user 2026-12-10): it
+ *  is in the list and its settings show at once; each input is a
+ *  "+ Variable Variant" button until chosen. Named after its type until its
+ *  value is chosen (`fillSlot`). */
+export function emptyLayer(spec: PlotSpec, kind: PlotKind, typeLabel: string): Layer {
+  return { name: uniqueLayerName(spec, typeLabel), kind, slots: {} }
+}
+
+/** Whether `layer` still has the name `emptyLayer` gave it ("Line",
+ *  "Line (2)"), so choosing the variable may rename the layer after it. */
+function hasTypeName(layer: Layer, typeLabel: string): boolean {
+  const stem = /^(.*) \(\d+\)$/.exec(layer.name)?.[1] ?? layer.name
+  return Boolean(typeLabel) && stem === typeLabel
+}
+
+/** Fill one input of a layer: `variable` at `variant`. The layer's FIRST
+ *  variable (its value / y) also names it, while it still has the name it
+ *  was added with (`typeLabel`, its type's label): the legend reads
+ *  "KneeAngle", not "Line". `label` is what tells it from another layer of
+ *  the same variable (`uniqueLayerName`). */
+export function fillSlot<S extends PlotSpec>(
+  spec: S, layer: string, slot: string, variable: string, variant: Record<string, string>,
+  typeLabel = '', label = '',
+): S {
+  const before = layersOf(spec).find(l => l.name === layer)
+  if (!before) return spec
+  const next = setSlot(spec, layer, slot, { variable, variant })
+  const after = layersOf(next).find(l => l.name === layer)!
+  if (isFilled(before) || !isFilled(after) || !hasTypeName(before, typeLabel)) return next
+  return renameLayer(next, layer, uniqueLayerName(next, variable, label))
 }
 
 /** Remove a layer. Another layer sharing its panel goes back on top of the

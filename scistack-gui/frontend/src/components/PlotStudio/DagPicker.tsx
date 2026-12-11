@@ -19,12 +19,14 @@
  * being edited belongs to the panel underneath. Covering it is the point.
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
   Background,
   Controls,
+  Handle,
+  Position,
   type Edge,
   type Node,
   type NodeTypes,
@@ -39,40 +41,107 @@ import {
   type VariantSelectionValue,
 } from '../../context/VariantSelectionContext'
 
+/** One step of the path taken into nested pipelines; the root is first. */
+export interface PickerCrumb {
+  pipeline_id: string
+  name: string
+}
+
+const ROOT_PICKER_CRUMB: PickerCrumb = { pipeline_id: 'main', name: 'main' }
+
+interface PickerCanvas {
+  /** The pipeline these nodes are the canvas of. One object with the nodes,
+   *  so a reader can never pair one canvas's nodes with another's id. */
+  scope: string
+  nodes: Node[]
+  edges: Edge[]
+}
+
+const EMPTY_CANVAS: PickerCanvas = { scope: ROOT_PICKER_CRUMB.pipeline_id, nodes: [], edges: [] }
+
 /**
- * The project's pipeline graph, laid out and ready to draw.
+ * The project's pipeline graph, laid out and ready to draw, ONE CANVAS AT A
+ * TIME: the root first, then whichever nested pipeline (submodule) the user
+ * opens (`open`, which `NestedPipelineNode` calls) or goes back to
+ * (`ascendTo`). `path` is the way taken, for `PickerDialog`'s breadcrumb.
+ *
+ * Until 2026-12-10 a picker drew the root canvas only: a variable inside a
+ * submodule could not be picked, and a variant axis in there had no node.
+ * One canvas at a time, like the Pipeline tab, rather than every submodule
+ * unfolded into one graph: it is the picture the user already knows.
  *
  * Independent of whatever the picker is asking about, so the canvas can render
  * while the question's own data is still loading — and so picking something
- * costs one RPC rather than re-fetching the pipeline.
+ * costs one RPC rather than re-fetching the pipeline. A canvas already
+ * fetched is kept for the life of the popup, so going back is instant.
  */
 export function usePipelineCanvas() {
-  const [nodes, setNodes] = useState<Node[]>([])
-  const [edges, setEdges] = useState<Edge[]>([])
+  const [path, setPath] = useState<PickerCrumb[]>([ROOT_PICKER_CRUMB])
+  const [canvas, setCanvas] = useState<PickerCanvas>(EMPTY_CANVAS)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const fetched = useRef(new Map<string, PickerCanvas>())
+  const scope = path[path.length - 1].pipeline_id
+
+  const open = useCallback((pipeline_id: string, name: string) => {
+    console.info('[dag picker] open nested pipeline', pipeline_id, name)
+    setPath(prev => [...prev, { pipeline_id, name }])
+  }, [])
+  const ascendTo = useCallback((index: number) => {
+    setPath(prev => {
+      console.info('[dag picker] back to', prev[index]?.name)
+      return prev.slice(0, index + 1)
+    })
+  }, [])
 
   useEffect(() => {
+    const kept = fetched.current.get(scope)
+    if (kept) {
+      setCanvas(kept)
+      setLoading(false)
+      return
+    }
     let cancelled = false
+    setLoading(true)
     ;(async () => {
       try {
         // Without run states: a picker draws none, and the state check is
         // most of what a graph build costs (~6 s of 11 s on a real database,
         // cleanup-audit F15) — the popup would wait for colours it never shows.
         const pipeline = (await callBackend('get_pipeline', {
-          pipeline_id: 'main',
+          pipeline_id: scope,
           run_states: false,
         })) as { nodes: Node[]; edges: Edge[] }
         const layout = (await callBackend('get_layout', {
-          pipeline_id: 'main',
+          pipeline_id: scope,
         })) as Record<string, unknown>
         const saved = (layout.positions ?? layout) as Record<
           string,
           { x: number; y: number }
         >
         if (cancelled) return
-        setNodes(applyDagreLayout(pipeline.nodes, pipeline.edges, saved))
-        setEdges(pipeline.edges)
+        const laidOut = applyDagreLayout(pipeline.nodes, pipeline.edges, saved)
+        const next: PickerCanvas = {
+          scope,
+          // A nested pipeline is told how to open itself; nothing else on the
+          // canvas knows about scopes.
+          nodes: laidOut.map(node => {
+            const data = node.data as { child_pipeline_id?: string; label?: string }
+            return node.type === 'pipelineNode' && data.child_pipeline_id
+              ? {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    onOpen: () => open(data.child_pipeline_id!, data.label ?? data.child_pipeline_id!),
+                  },
+                }
+              : node
+          }),
+          edges: pipeline.edges,
+        }
+        console.info('[dag picker] canvas', scope, next.nodes.length, 'node(s)', next.edges.length, 'edge(s)')
+        fetched.current.set(scope, next)
+        setCanvas(next)
       } catch (err) {
         if (!cancelled) setError((err as Error).message)
       } finally {
@@ -82,9 +151,74 @@ export function usePipelineCanvas() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [scope, open])
 
-  return { nodes, edges, loading, error }
+  return {
+    nodes: canvas.nodes,
+    edges: canvas.edges,
+    /** The pipeline `nodes` are the canvas of (it trails `path` while the next
+     *  canvas loads). */
+    scope: canvas.scope,
+    loading,
+    error,
+    path,
+    ascendTo,
+  }
+}
+
+/**
+ * A nested pipeline (a placed submodule): click to see its canvas.
+ *
+ * Not the canvas's `PipelineNode`: that one reaches for `usePlanRun` and
+ * `useScope` to run and descend, and the Plot Studio tab mounts neither.
+ * `data.onOpen` comes from `usePipelineCanvas`, the owner of which canvas a
+ * picker shows.
+ */
+export function NestedPipelineNode({
+  data,
+}: {
+  data: { label?: string; inputs?: string[]; outputs?: string[]; onOpen?: () => void }
+}) {
+  // One handle per port, with the ids the canvas's PipelineNode gives them
+  // (`in__<name>`, `out__<name>`): an edge to a placement names its port, and
+  // React Flow draws no edge whose handle it cannot find.
+  const inputs = data.inputs ?? []
+  const outputs = data.outputs ?? []
+  const at = (index: number, total: number) => ({ top: `${((index + 1) / (total + 1)) * 100}%` })
+  return (
+    <div
+      data-testid="picker-node-submodule"
+      data-label={data.label ?? ''}
+      style={pickerStyles.nestedNode}
+      onClick={data.onOpen}
+      title="A nested pipeline — click to open it and see the variables and variants inside"
+    >
+      {inputs.map((name, i) => (
+        <Handle key={name} id={`in__${name}`} type="target" position={Position.Left} style={at(i, inputs.length)} title={name} />
+      ))}
+      <div style={pickerStyles.inertNodeLabel}>{data.label ?? 'pipeline'}</div>
+      <div style={pickerStyles.inertNodeHint}>nested pipeline · click to open ▸</div>
+      {outputs.map((name, i) => (
+        <Handle key={name} id={`out__${name}`} type="source" position={Position.Right} style={at(i, outputs.length)} title={name} />
+      ))}
+    </div>
+  )
+}
+
+/** A submodule's input or output node, where nothing is selectable on it. */
+export function InertPortNode({ data, type }: { data: { label?: string }; type?: string }) {
+  const input = type === 'inputPortNode'
+  return (
+    <div
+      style={pickerStyles.inertNode}
+      title={`${data.label ?? ''} — ${input ? 'comes in from' : 'goes out to'} the canvas this pipeline is placed on`}
+    >
+      {!input && <Handle type="target" position={Position.Left} />}
+      <div style={pickerStyles.inertNodeLabel}>{data.label ?? ''}</div>
+      <div style={pickerStyles.inertNodeHint}>{input ? 'input' : 'output'}</div>
+      {input && <Handle type="source" position={Position.Right} />}
+    </div>
+  )
 }
 
 /** The modal chrome: header, canvas, optional sidebar, optional strip, footer. */
@@ -101,6 +235,8 @@ export function PickerDialog({
   below,
   footer,
   selection,
+  path,
+  onAscend,
   onCancel,
 }: {
   title: string
@@ -129,6 +265,11 @@ export function PickerDialog({
    *  consume it, and a provider mounted higher would be one more thing the
    *  chrome depends on. */
   selection: VariantSelectionValue
+  /** The way taken into nested pipelines and the way back
+   *  (`usePipelineCanvas`). REQUIRED: a picker without them leaves its user
+   *  inside a submodule with no way out. */
+  path: PickerCrumb[]
+  onAscend: (index: number) => void
   onCancel: () => void
 }) {
   // Escape cancels — a modal that traps you is worse than one you can leave.
@@ -144,7 +285,7 @@ export function PickerDialog({
 
   return (
     <div style={pickerStyles.backdrop} onClick={onCancel}>
-      <div style={pickerStyles.dialog} onClick={e => e.stopPropagation()}>
+      <div data-testid="dag-picker" style={pickerStyles.dialog} onClick={e => e.stopPropagation()}>
         <div style={pickerStyles.header}>
           <div style={pickerStyles.headerLeft}>
             <span style={pickerStyles.title}>{title}</span>
@@ -152,6 +293,32 @@ export function PickerDialog({
           </div>
           <span style={pickerStyles.subtitle}>{subtitle}</span>
         </div>
+
+        {/* Only once a nested pipeline is open: at the root there is nowhere
+            to go back to, and the dialog looks as it did before submodules. */}
+        {path.length > 1 && (
+          <div data-testid="dag-picker-breadcrumb" style={pickerStyles.breadcrumb}>
+            {path.map((crumb, i) => {
+              const current = i === path.length - 1
+              return (
+                <span key={`${crumb.pipeline_id}-${i}`}>
+                  {i > 0 && <span style={pickerStyles.crumbSeparator}>▸</span>}
+                  <button
+                    type="button"
+                    data-testid="dag-picker-crumb"
+                    aria-current={current ? 'location' : undefined}
+                    disabled={current}
+                    style={current ? pickerStyles.crumbCurrent : pickerStyles.crumb}
+                    onClick={() => onAscend(i)}
+                    title={current ? 'The pipeline shown' : `Back to ${crumb.name}`}
+                  >
+                    {crumb.name}
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        )}
 
         <div style={pickerStyles.body}>
           <div style={pickerStyles.canvas}>
@@ -163,7 +330,9 @@ export function PickerDialog({
             )}
             {!loading && !error && (
               <VariantSelectionProvider value={selection}>
-              <ReactFlowProvider>
+              {/* Keyed by canvas: opening a nested pipeline mounts a fresh flow,
+                  so `fitView` frames the new nodes. */}
+              <ReactFlowProvider key={path[path.length - 1].pipeline_id}>
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
@@ -265,6 +434,25 @@ export const pickerStyles: Record<string, React.CSSProperties> = {
   },
   inertNodeHint: {
     fontSize: 10, color: 'var(--ps-text-muted-purple)', fontStyle: 'italic', textAlign: 'center',
+  },
+  // Drawn like the inert nodes it sits among, but solid and clickable: it
+  // selects nothing, it leads somewhere.
+  nestedNode: {
+    background: 'var(--ps-drop-bg)', border: '2px solid var(--ps-accent-border)', borderRadius: 6,
+    padding: '8px 12px', minWidth: 150, cursor: 'pointer',
+  },
+  breadcrumb: {
+    display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 2, padding: '4px 12px',
+    borderBottom: '1px solid var(--ps-border)', background: 'var(--ps-surface)', flexShrink: 0,
+  },
+  crumbSeparator: { color: 'var(--ps-text-faint)', fontSize: 11, padding: '0 4px' },
+  crumb: {
+    background: 'transparent', border: 'none', color: 'var(--ps-accent-text)', fontSize: 12,
+    fontFamily: 'monospace', cursor: 'pointer', padding: '2px 4px', borderRadius: 3,
+  },
+  crumbCurrent: {
+    background: 'var(--ps-control)', border: 'none', color: 'var(--ps-text)', fontSize: 12,
+    fontFamily: 'monospace', padding: '2px 4px', borderRadius: 3,
   },
   pickNode: {
     borderRadius: 6, padding: '8px 12px', minWidth: 150, textAlign: 'center',

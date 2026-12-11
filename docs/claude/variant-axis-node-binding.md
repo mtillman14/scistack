@@ -79,6 +79,38 @@ back. It derives nothing.
 labelled with the function's name — one namespace, no port involved, nothing to
 get wrong. `axis_node_bindings` deliberately returns nothing for them.
 
+## Submodules: one canvas at a time (2026-12-10)
+
+The pickers (`VariantDagPopup`, `GroupingDagPopup`) open on the root canvas and
+the user opens a nested pipeline by clicking it. Owner of which canvas is shown:
+`DagPicker.usePipelineCanvas` (`path`, `open`, `ascendTo`); `PickerDialog` draws
+the breadcrumb, `NestedPipelineNode` is the clickable placement. Until then a
+picker drew the root only: a variable inside a submodule could not be picked
+and a param axis whose function was inside had no node on any canvas.
+
+`plot_variant_graph` takes `pipeline_id`, the canvas being drawn, and
+`axis_node_bindings(db, axes, pipeline_id)` answers for that canvas. The port
+rule is the same on each:
+
+| Canvas | Node holding the axis | How it is found |
+|---|---|---|
+| The function's own | the Parameter feeding the port | an edge of that canvas (the original rule) |
+| Inside a submodule, Parameter kept on the parent | the **input node** feeding the port | same edge rule; an `inputPortNode` source counts |
+| A canvas the submodule is placed on | the Parameter feeding the placement's port | the resolved connections (`edge_view.effective_edges().port_wiring`, traced wires only), `_bindings_through_placements` |
+
+The popup asks again for every canvas opened. Only the first answer for a
+variable sets the opening selection (`openedOn`), so a choice made on one
+canvas is kept on the next. An axis with no node on the canvas shown is still
+listed under the graph ("No node on this canvas").
+
+Not done: the popup does not open on the canvas that holds the chosen
+variable, and a nested pipeline node does not say how many axes are inside.
+
+Tests: `test_a_param_axis_binds_through_a_submodule` (test_plot_service.py),
+`tests/e2e/test_plot_submodule_picker_journey.py` (the DOM, in a browser).
+Fixture trap: nodes nobody dragged are stacked at the origin by extract, and a
+picker's nodes cannot be dragged apart, so the e2e fixture saves positions.
+
 ## What the old rule broke
 
 Measured on a real project, 2026-09-11. The user had deleted the Parameters

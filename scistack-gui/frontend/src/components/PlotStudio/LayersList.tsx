@@ -11,7 +11,7 @@ import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
 import { AddLayerControl } from './PlotStudioControls'
 import { KIND_LABELS } from './plotStudioTypes'
-import { duplicateLayer, isAxisLine, isShown, layersOf, leadLayer, neighbourAfterRemoval, selectedLayerName } from './layers'
+import { duplicateLayer, isAxisLine, isFilled, isShown, layersOf, leadLayer, neighbourAfterRemoval, selectedLayerName } from './layers'
 import type { Layer } from '../../generated/api-types'
 
 /** What draws a layer, in the list's words. */
@@ -148,7 +148,16 @@ export function LayersList({ s }: { s: PlotStudioState }) {
                   first
                 </span>
               )}
-              {shown && info?.rows === 0 && (
+              {!isFilled(layer) && !isAxisLine(layer) && (
+                <span
+                  style={styles.variantUnsetTag}
+                  data-testid="layer-no-variable"
+                  title="No variable yet: choose one under Inputs. Until then this layer is not drawn."
+                >
+                  no variable
+                </span>
+              )}
+              {shown && isFilled(layer) && info?.rows === 0 && (
                 <span style={styles.variantEmptyTag} title={info.notes.join('\n') || 'This layer drew no records'}>no data</span>
               )}
               <span style={styles.layerRowKind} data-testid="layer-kind">{functionLabel(layer)}</span>

@@ -142,6 +142,9 @@ class VariantGraphRequest(BaseModel):
     # can still list the versions they have run.
     functions: list[str] | None = None
     csv_path: str | None = None
+    #: The canvas the picker is drawing: the root, or a submodule opened in
+    #: it. ``node_bindings`` names nodes of this canvas.
+    pipeline_id: str | None = None
 
 
 class GroupingGraphRequest(BaseModel):
@@ -481,7 +484,11 @@ def _capabilities(db, req: SpecRequest) -> dict:
 
 def _variant_graph(db, req: VariantGraphRequest) -> dict:
     return plot_service.variant_graph(
-        db, req.variable, functions=req.functions or [], csv_path=req.csv_path
+        db,
+        req.variable,
+        functions=req.functions or [],
+        csv_path=req.csv_path,
+        pipeline_id=req.pipeline_id,
     )
 
 

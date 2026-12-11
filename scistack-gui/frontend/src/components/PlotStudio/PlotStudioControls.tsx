@@ -573,8 +573,9 @@ export interface LayerRowsProps {
 const AXIS_CHOICE = 'axis:'
 
 /**
- * "+ Add layer": the TYPE first, then the variable (the picker `onAddKind`
- * opens). A type that cannot go on top of the first layer is greyed with the
+ * "+ Add layer": the TYPE. `onAddKind` adds the layer at once with its
+ * inputs empty; the variable is chosen in the Layer pane ("+ Variable
+ * Variant", user 2026-12-10). A type that cannot go on top of the first layer is greyed with the
  * backend's reason; axis lines are layers too. One control for the Layers
  * list and for the design-only rail's rows.
  */
@@ -596,7 +597,7 @@ export function AddLayerControl({
             }
           }}
           style={styles.variantAdd}
-          title="Add a layer: choose how it is drawn, then the variable it draws"
+          title="Add a layer: choose how it is drawn. Its settings open below, where you choose the variable it draws."
         >
           <option value="">+ Add layer…</option>
           <optgroup label="Plot type">

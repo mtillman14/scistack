@@ -1909,6 +1909,49 @@ def test_code_axes_are_not_port_bound(swept_db):
     assert plot_service.axis_node_bindings(swept_db, code) == {}
 
 
+def test_a_param_axis_binds_through_a_submodule(swept_db):
+    """The user's report, 2026-12-10: the picker "doesn't handle submodules at
+    all". Extract moves the function into a submodule and leaves the Parameter
+    on the parent, feeding the placement's port
+    (docs/claude/submodule-ports.md). The axis then follows the port on both
+    canvases: the Parameter on the parent, the input node inside. Before, it
+    bound nothing on either and no canvas had a node for it."""
+    from scistack_gui.services import scope_service
+    from scistack_gui.services.pipeline_service import get_pipeline_graph
+
+    source = plot_service.get_source(swept_db)
+    axes = source.variant_graph("FilteredSignal")["axes"]
+    axis = next(a for a in axes if a["kind"] == "param")
+    before = plot_service.axis_node_bindings(swept_db, axes)
+    parameter = before[axis["column"]]
+
+    graph = get_pipeline_graph(swept_db, "main", run_states=False)
+    function = next(
+        n["id"]
+        for n in graph["nodes"]
+        if n["type"] == "functionNode" and n["data"]["label"] == axis["function"]
+    )
+    made = scope_service.extract_to_submodule("main", [function], "filters")
+    assert made.get("ok"), made
+
+    on_parent = plot_service.axis_node_bindings(swept_db, axes, "main")
+    inside = plot_service.axis_node_bindings(swept_db, axes, made["pipeline_id"])
+
+    assert on_parent == {axis["column"]: parameter}, (
+        "the Parameter still supplies the axis, now through the placement's port"
+    )
+    child = get_pipeline_graph(swept_db, made["pipeline_id"], run_states=False)
+    types = {n["id"]: n["type"] for n in child["nodes"]}
+    assert set(inside) == {axis["column"]}
+    assert types[inside[axis["column"]]] == "inputPortNode", (
+        "inside the submodule the input node feeding the port holds the axis"
+    )
+    graph_reply = plot_service.variant_graph(
+        swept_db, "FilteredSignal", functions=[], pipeline_id=made["pipeline_id"]
+    )
+    assert graph_reply["node_bindings"] == inside, "the picker asks per canvas"
+
+
 # --- building only the figure being looked at ------------------------------
 
 

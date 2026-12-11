@@ -34,7 +34,11 @@ export function usePinReport(s: StudioCoreState & StepByStepState & CombinesStat
   // With one layer drawn and another empty, the row's own note is the right
   // weight; replacing a real figure with an explanation would be worse.
   const emptyLayers = useMemo(() => {
-    const drawnLayers = (capabilities?.layers ?? []).filter(l => !l.axis_line)
+    // Not the layers left out on purpose: a hidden one, or one added and its
+    // variable not chosen yet (`slots.shown_layers`). They drew no records
+    // because they were not asked to, and "choose another variant" is no remedy.
+    const drawnLayers = (capabilities?.layers ?? [])
+      .filter(l => !l.axis_line && l.visible !== false && l.filled !== false)
     return drawnLayers.length > 0 && drawnLayers.every(l => l.rows === 0) ? drawnLayers : []
   }, [capabilities])
 

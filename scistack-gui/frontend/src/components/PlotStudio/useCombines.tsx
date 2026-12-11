@@ -3,13 +3,16 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { callBackend } from '../../api'
 import { addCombine, type LevelGroup, renameCombine, switchSlot, removeCombine } from './combine'
-import type { AddLayerKind, LayerKindInfo, Spec } from './plotStudioTypes'
+import { KIND_LABELS, type AddLayerKind, type LayerKindInfo, type Spec } from './plotStudioTypes'
 import type { Layer } from '../../generated/api-types'
 import {
   X_SLOT,
   addAxisLine,
   addLayer,
+  emptyLayer,
+  fillSlot,
   isAxisLine,
+  isFilled,
   newLayer,
   layersOf,
   leadLayer,
@@ -42,6 +45,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     factorDepths,
     grouping,
     setAddingVariant,
+    setSelectedLayer,
     capsSpecRef,
     specKey,
     csvPath,
@@ -101,15 +105,100 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   // which is unique in the spec (`uniqueLayerName`).
   const drawn = useMemo(() => layersOf(spec).filter(l => !isAxisLine(l)), [spec?.layers])
 
-  /** "+ Add layer" asks for the TYPE first (Stage 8): the chosen entry is
-   *  held until the variable is picked on the canvas. */
+  /** The type held by the type-less "+ Add layer" picker (no type list yet:
+   *  `addLayerFromPicker`); never set since "+ Add layer…" adds at once. */
   const [addingKind, setAddingKind] = useState<AddLayerKind | null>(null)
+  /** "+ Add layer…": the layer is added AT ONCE, selected, every input empty
+   *  (user, 2026-12-10). Its settings show in the Layer pane with their
+   *  defaults, and each input is a "+ Variable Variant" button that opens
+   *  the canvas picker. It is not part of the figure until its value is
+   *  chosen (`scistackplot.model.slots.is_filled`). Before, choosing a type
+   *  opened the picker and nothing existed until Apply. */
   const startAddLayer = useCallback((entry: AddLayerKind) => {
     console.info('[layers] add: type', entry.kind, entry.available ? '' : `(refused: ${entry.reason})`)
-    if (!entry.available) return
-    setAddingKind(entry)
-    setAddingVariant(true)
-  }, [setAddingVariant])
+    if (!entry.available || !spec) return
+    const layer = emptyLayer(spec, entry.kind as Layer['kind'], KIND_LABELS[entry.kind] ?? entry.kind)
+    console.info('[layers] added empty', layer.name, 'inputs', entry.slots)
+    setSpec(prev => (prev ? addLayer(prev, layer) : prev))
+    setSelectedLayer(layer.name)
+  }, [spec, setSelectedLayer])
+
+  /** An input chosen on the canvas (the Layer pane's input buttons): the
+   *  variable and its variant. The plot's FIRST variable also brings its
+   *  default figure (roles, grouping, colour: `plot_describe` →
+   *  `roles.default_spec`, the one owner of what a variable opens on); the
+   *  layer keeps its type and whatever was set on it while it was empty. */
+  const fillLayerInput = useCallback(
+    (layerName: string, slot: string, variable: string, variant: Record<string, string>) => {
+      const layer = layersOf(spec).find(l => l.name === layerName)
+      if (!spec || !layer) return
+      const typeLabel = KIND_LABELS[layer.kind] ?? layer.kind
+      const filling = !isFilled(layer) && isFilled({ ...layer, slots: { ...layer.slots, [slot]: { variable } } })
+      console.info('[layers] input', layerName, slot, '=', variable, Object.keys(variant).length ? variant : '(default variant)',
+        filling ? '(its first variable)' : '')
+      const fill = (prev: Spec, label = '') => fillSlot(prev, layerName, slot, variable, variant, typeLabel, label)
+      // Its first variable renames the layer: the selection follows the
+      // name, or the Layer pane would fall back to another layer.
+      const position = layersOf(spec).findIndex(l => l.name === layerName)
+      const follow = (label = '') => {
+        const named = layersOf(fill(spec, label))[position]?.name
+        if (named && named !== layerName) {
+          console.info('[layers] renamed', layerName, '->', named)
+          setSelectedLayer(current => (current === layerName ? named : current))
+        }
+      }
+      if (filling && !leadLayer(spec)) {
+        console.info('[layers] first variable of the plot:', variable, 'brings its default figure')
+        callBackend('plot_describe', { variable, ...sourceParams })
+          .then(raw => {
+            const opened = (raw as { spec?: Spec }).spec
+            const first = opened?.layers?.[0]
+            setSpec(prev => {
+              if (!prev) return prev
+              if (!opened || !first) return fill(prev)
+              // The default layer's settings under this layer's own, as its
+              // type draws them (a type change re-keys the slots the same way).
+              const typed = first.kind === layer.kind
+                ? first
+                : setLayerKind({ layers: [first] } as Spec, first.name, layer.kind, [slot]).layers![0]
+              const merged = layersOf(prev).map(l => (l.name === layerName ? { ...typed, ...l } : l))
+              return fill({
+                ...opened,
+                ...(prev.name ? { name: prev.name } : {}),
+                ...(prev.style ? { style: prev.style } : {}),
+                layers: merged,
+              })
+            })
+            follow()
+          })
+          .catch(err => {
+            console.error('[layers] could not open', variable, err)
+            setSpec(prev => (prev ? fill(prev) : prev))
+            follow()
+          })
+        return
+      }
+      const drawsIt = layersOf(spec).some(l => Object.values(l.slots ?? {}).some(s => s.variable === variable))
+      if (!filling || !drawsIt) {
+        setSpec(prev => (prev ? fill(prev) : prev))
+        follow()
+        return
+      }
+      // Another layer of the same variable: named by what differs
+      // ("FilteredEMG · low_hz=50"), the words from the backend.
+      callBackend('plot_layer_label', { spec, variable, variant })
+        .then(raw => (raw as { label?: string }).label ?? '')
+        .catch(err => {
+          console.warn('[layers] no label for', variable, err)
+          return ''
+        })
+        .then(label => {
+          setSpec(prev => (prev ? fill(prev, label) : prev))
+          follow(label)
+        })
+    },
+    [spec, sourceParams, setSelectedLayer]
+  )
   /** An axis line (an "Event / axis lines" choice): one variable, no variant. */
   const addAxisLineLayer = useCallback((variable: string) => {
     console.info('[layers] add: axis line', variable)
@@ -423,6 +512,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     switchCombineSlot,
     removeLevelGroup,
     addLayerFromPicker,
+    fillLayerInput,
     startAddLayer,
     addAxisLineLayer,
     axisCandidates,

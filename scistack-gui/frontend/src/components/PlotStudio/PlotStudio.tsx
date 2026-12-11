@@ -398,6 +398,7 @@ export default function PlotStudio(props: Props) {
     addingVariant,
     setAddingVariant,
     inputEditor,
+    fillLayerInput,
     setInputEditor,
     locationPickerOpen,
     setLocationPickerOpen,
@@ -780,7 +781,10 @@ export default function PlotStudio(props: Props) {
       {inputEditor !== null && !csvPath && (() => {
         const { layer, slot } = inputEditor
         const filled = layersOf(spec).find(l => l.name === layer)?.slots?.[slot]
-        const offered = layerRows.find(r => r.name === layer)?.candidates[slot] ?? []
+        // An empty input has no candidates of its own yet (they are asked
+        // per filled slot): it is offered what a new layer is.
+        const own = layerRows.find(r => r.name === layer)?.candidates[slot] ?? []
+        const offered = own.length > 0 ? own : addable
         return (
           <VariantDagPopup
             pick
@@ -798,14 +802,15 @@ export default function PlotStudio(props: Props) {
               if (!picked) return
               const variant = selection as Record<string, string>
               console.info('[Plot Studio] layer_input', layer, slot, picked, Object.keys(variant).length ? variant : '(default variant)')
-              // A new variable starts at its default variant (setSlotVariable);
-              // an x also moves the type to one that has an x (setXMeasure).
-              if (picked !== filled?.variable) {
-                dispatchSpec(slot === X_SLOT
-                  ? { type: 'setXMeasure', name: picked, layer }
-                  : { type: 'setSlotVariable', layer, slot, variable: picked })
+              // An x also moves the type to one that has an x (setXMeasure).
+              // Any other input: the variable and its variant at once; a
+              // layer's first variable also names it (fillLayerInput).
+              if (slot === X_SLOT) {
+                if (picked !== filled?.variable) dispatchSpec({ type: 'setXMeasure', name: picked, layer })
+                dispatchSpec({ type: 'setSlotVariant', layer, slot, variant })
+              } else {
+                fillLayerInput(layer, slot, picked, variant)
               }
-              dispatchSpec({ type: 'setSlotVariant', layer, slot, variant })
             }}
           />
         )
