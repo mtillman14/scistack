@@ -491,16 +491,13 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     level = spec.figure_level
     if level is None:
         return {}
+    from . import levels as layer_levels
+
     keys = hierarchy_keys(table)
     depths = table.factor_depths
-    if level == WHOLE_DATASET:
-        cut = 0
-    elif level in depths:
-        cut = depths[level]
-    else:
-        # The level is not in this table (a subject-level variable asked for
-        # one figure per trial): every key this table has is at or above it.
-        cut = math.inf
+    # The plot level's depth, or this group's own level when it is an overlay
+    # coarser than the figure (``model.levels``, the owner of a layer's level).
+    cut = layer_levels.figure_cut(spec, depths)
     above = [k for k in keys if depths[k] <= cut]
     inside = [k for k in keys if depths[k] > cut]
     derived: dict[str, Role] = {k: Role.ITERATE for k in above}
@@ -515,15 +512,11 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     panels: list[str] = []
     if numeric and inside:
         deepest = inside[-1]
-        for key in inside:
-            if key == colour:
-                derived[key] = Role.GROUP
-            elif key == deepest:
-                derived[key] = Role.COLLAPSE if spec.summary else Role.GROUP
-            else:
-                derived[key] = Role.FACET
+        # What this group's function averages and what it draws one mark
+        # each (its Individual / Summary and its "Call once per" level).
+        derived.update(layer_levels.inside_roles(spec, inside, depths, colour))
         shade = [deepest] if deepest != colour and not spec.summary else []
-        average = [deepest] if deepest != colour and spec.summary else []
+        average = [k for k in inside if derived[k] is Role.COLLAPSE]
         panels = [k for k in inside if derived[k] is Role.FACET]
     elif inside:
         x_keys = [k for k in inside if spec.roles.get(k) is Role.GROUP]
@@ -535,7 +528,7 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
 
     Log.debug(
         "[figure_level] level=%s mode=%s iterate=%s inside=%s x=%s colour=%s "
-        "shade=%s panels=%s average=%s (explicit roles win: %s)",
+        "shade=%s panels=%s average=%s (explicit roles win: %s) call_once_per=%s",
         level,
         "numeric" if numeric else "categorical",
         above,
@@ -546,6 +539,7 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
         panels,
         average,
         sorted(k for k in spec.roles if k in keys) or "none",
+        getattr(spec, "level", None),
         layer=LAYER,
     )
     # A dict/struct variable's fields (ColName) are parallel quantities, one
@@ -1612,7 +1606,12 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
     # --- the kind's own needs --------------------------------------------
     requirement = kind_requirement(spec.kind, shape, roles, len(assignment.groups))
     if requirement is not None:
-        raise RoleError(f"Kind {spec.kind} cannot be drawn: {requirement}")
+        from . import levels as layer_levels
+
+        # A summary with nothing to average under a plot level: say it in
+        # the rail's words (model.levels), not in roles.
+        said = layer_levels.nothing_to_average(spec, roles)
+        raise RoleError(said or f"Kind {spec.kind} cannot be drawn: {requirement}")
 
     # --- "Show sample" names real factors --------------------------------
     #

@@ -304,6 +304,7 @@ class LayerWire(_Wire):
     sample_in_legend: bool = _absent()
     comparison: ComparisonWire | None = _absent()
     summary: bool = _absent()
+    level: str | None = _absent()
     shade: str = _one_of(SHADES)
     histogram: HistogramOptionsWire | None = _absent()
     regression: RegressionOptionsWire | None = _absent()

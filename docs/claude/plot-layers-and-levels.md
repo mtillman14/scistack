@@ -41,6 +41,55 @@ bar), none of this applies and roles are set by hand. The data model behind
 the layers (slots, variants, the lead layer) is in
 [plot-layers-and-slots.md](plot-layers-and-slots.md).
 
+## A layer's own level: "Call once per" (2026-12-10)
+
+Plan: `.claude/plan-plot-studio-three-section-rail.md`, decisions D1 and D6.
+Owner: `scistackplot/model/levels.py` (read by `roles.figure_level_roles`,
+which stays the owner of "one figure per …").
+
+`Layer.level` is the schema key ONE call of the layer's function gets the
+data of. None = the function's default. It is read only under a plot level,
+for the numeric stack groups (1-D over time, x–y); categorical types
+summarise through their kind (that part of the rail is parked).
+
+| The function | Its level L | Inside the figure |
+|---|---|---|
+| draws its records (Line, Scatter…; `summary` False) | any | unchanged: every record is drawn; the deepest key one mark each (GROUP), other keys panels (FACET) |
+| summarises (`levels.summarises`: the band, "Mean ± spread"; `summary` True) | None | the deepest key averaged (COLLAPSE), other keys panels: what Summary always was |
+| | a key inside the figure | every key BELOW L averaged; L itself one band each on the same axes (GROUP); keys above L panels |
+| | the figure's level, or above | every key inside the figure averaged: one band |
+
+The colour key (`spec.color`) is a GROUP layer whatever else it is.
+Individual / Summary is no longer a switch in the rail: it is the choice of
+function. `capabilities.layers[].kinds[].summary` says what choosing a type
+sets (`Layer.summary`); `Layer.summary` stays the stored fact the roles read.
+(The plan first said to remove the field; it stays because x–y layers saved
+with Summary still average, and no saved plot is refused.)
+
+**Coarser than the figure (D6).** One figure per trial, a mean called once
+per session: allowed. `levels.figure_cut` makes that layer's reduction group
+fan out at ITS level, and `reduce.compose` draws its figure in every lead
+figure that agrees on the shared keys, so each trial's figure shows its
+session's mean. Only an OVERLAY group may do this (`CompiledSpec.overlay`):
+the first shown layer's fan-out IS the plot's figures, so its level cannot
+widen them. `capabilities.layers[].coarser_than_figure` holds the sentence
+the rail shows in a popup (one wording for an overlay, one for the lead). A
+summarising FIRST layer with one figure per record has nothing to average:
+its band entry is unavailable with the reason, and resolving one anyway
+raises `RoleError` in the same words (`levels.nothing_to_average`).
+
+`capabilities.layers[]` also carries `level` (the level in effect: the
+layer's own, else the deepest key, or its parent for a summary) and `levels`
+(`[{level, available, reason}]`; the deepest key is refused for a summary:
+one record, nothing to average).
+
+Layers at different levels are reduced apart (`level` is in
+`compiled.REDUCTION_FIELDS`). Log lines: `[figure_level] … call_once_per=<L>`
+(DEBUG), `[level] [...] (per <L>) is coarser than the figure (per <F>): drawn
+in every figure it covers` (INFO), `[level] <name> is a mean ± spread, and it
+is the first shown layer…` (WARN). Tests: `scistackplot/tests/
+test_layer_level.py`.
+
 ## The spec fields
 
 | Field | Values | Owner of its meaning |

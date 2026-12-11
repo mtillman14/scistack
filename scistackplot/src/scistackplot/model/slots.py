@@ -146,6 +146,36 @@ def scale_problem(kind: PlotKind, under: PlotKind) -> str | None:
     return None
 
 
+#: The style settings a layer of each kind has (``Layer`` field names), in
+#: the order the rail shows them. A kind not listed has none of its own: a
+#: heatmap's cells, an axis line (it takes its trace's colour) and a user's
+#: ``plot_`` function, which sets its own visuals in its body.
+_COLOUR_ALPHA = ("colour", "alpha")
+STYLE_SETTINGS: dict[PlotKind, tuple[str, ...]] = {
+    PlotKind.LINE: (*_COLOUR_ALPHA, "line_weight", "shade"),
+    PlotKind.BAND: (*_COLOUR_ALPHA, "line_weight"),
+    PlotKind.SCATTER: (*_COLOUR_ALPHA, "marker_size"),
+    PlotKind.POINT: (*_COLOUR_ALPHA, "marker_size"),
+    PlotKind.STRIP: (*_COLOUR_ALPHA, "marker_size"),
+    PlotKind.REGRESSION: (*_COLOUR_ALPHA, "marker_size"),
+    PlotKind.CONNECTED: (*_COLOUR_ALPHA, "marker_size", "line_weight"),
+    PlotKind.SPAGHETTI: (*_COLOUR_ALPHA, "marker_size", "line_weight"),
+    PlotKind.BOX: _COLOUR_ALPHA,
+    PlotKind.VIOLIN: _COLOUR_ALPHA,
+    PlotKind.BAR: _COLOUR_ALPHA,
+    PlotKind.HBAR: _COLOUR_ALPHA,
+    PlotKind.HISTOGRAM: _COLOUR_ALPHA,
+    PlotKind.KDE: _COLOUR_ALPHA,
+}
+
+
+def style_settings(kind: PlotKind) -> tuple[str, ...]:
+    """The ``Layer`` style fields a layer of ``kind`` has, for the rail's
+    Layer settings (:data:`STYLE_SETTINGS`, the one owner): the GUI shows
+    exactly these and decides nothing."""
+    return STYLE_SETTINGS.get(kind, ())
+
+
 def is_axis_line(layer: "Layer") -> bool:
     """Whether ``layer`` is drawn as lines across another layer's panel
     rather than as marks of its own (module docstring)."""

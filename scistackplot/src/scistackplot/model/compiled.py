@@ -178,6 +178,8 @@ class CompiledSpec:
     figure_level: str | None = None
     summary: bool = False
     shade: str = "mono"
+    #: The lead layer's level (``Layer.level``; ``model.levels``).
+    level: str | None = None
     # ---- the layers this was compiled from ---------------------------------
     #: The plot's name (display only).
     name: str | None = None
@@ -202,6 +204,10 @@ class CompiledSpec:
     #: told apart, ``roles.complete_assignment``) and its panels are named
     #: over :attr:`all_layers`.
     composed: bool = False
+    #: Whether this is one of the OTHER reduction groups (an entry of the
+    #: lead's :attr:`overlays`): only such a group may fan out at its own
+    #: level when that is coarser than the figure's (``levels.figure_cut``).
+    overlay: bool = False
     #: Every layer of the whole plot when :attr:`composed`, else empty: what
     #: panel assignment reads, so a layer of one group can share the panel of
     #: a layer of another (``reduce.panel_assignment.with_panels``).
@@ -402,6 +408,9 @@ REDUCTION_FIELDS: tuple[str, ...] = (
     # lead's apply until each layer is reduced on its own (plan Stage 3).
     "summary",
     "shade",
+    # "Call once per": layers at different levels average different keys, or
+    # fan out differently (model.levels), so they are reduced apart.
+    "level",
 )
 
 
@@ -533,7 +542,12 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
     groups = reduction_groups(spec)
     if len(groups) > 1:
         parts = [
-            replace(_compile_one(group_spec(spec, groups, index), whole=spec), source=original, hidden=hidden)
+            replace(
+                _compile_one(group_spec(spec, groups, index), whole=spec),
+                source=original,
+                hidden=hidden,
+                overlay=index > 0,
+            )
             for index in range(len(groups))
         ]
         Log.debug(

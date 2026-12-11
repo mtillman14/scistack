@@ -151,6 +151,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # Which layers are shown is the target's own arrangement: a template
     # must not hide or reveal a layer.
     "layers[].visible": _D,
+    # Names one of the TARGET's schema keys: its own data arrangement.
+    "layers[].level": _D,
     # A layer's own colour belongs to that layer; one template colour given
     # to every layer would paint them all alike.
     "layers[].colour": _D,

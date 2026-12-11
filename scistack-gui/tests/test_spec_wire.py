@@ -163,6 +163,7 @@ def _maximal_layer() -> Layer:
         comparison=Comparison(layer="session", level="1", mode=CompareMode.PERCENT, active=False),
         summary=True,
         visible=False,
+        level="session",
         shade="gradient",
     )
 

@@ -1317,10 +1317,24 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
     from ..reduce.variants import short_label
     from .compiled import LAYER_FACTOR, lead_layer, reduction_groups
     from ..reduce.panel_assignment import anchor_of
-    from .slots import XY_KINDS, drawn_layers, group_problem, is_axis_line, scale_problem
+    from . import levels as layer_levels
+    from .roles import hierarchy_keys
+    from .slots import (
+        SERIES,
+        XY,
+        XY_KINDS,
+        drawn_layers,
+        group_problem,
+        is_axis_line,
+        scale_problem,
+        stack_group,
+        style_settings,
+    )
 
     source = spec.source if getattr(spec, "source", None) is not None else spec
     lead = lead_layer(source)
+    level_keys = hierarchy_keys(table)
+    level_depths = table.factor_depths
     problems = group_problem(source.layers)
     group_of = {
         layer.name: index
@@ -1353,6 +1367,13 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
             notes.insert(0, problems[layer.name])
         axis = is_axis_line(layer)
         rows = int(counts.get(layer.name, 0))
+        is_lead = lead is not None and layer.name == lead.name
+        # "Call once per" applies to the numeric groups (a categorical type
+        # summarises through its kind; that part of the rail is parked).
+        levelled = not axis and stack_group(layer.kind) in (XY, SERIES)
+        level = layer_levels.level_report(
+            layer, level_keys if levelled else [], level_depths, source.figure_level, lead=is_lead
+        )
         kinds = []
         for entry in kind_entries or []:
             kind = entry.get("kind")
@@ -1361,11 +1382,22 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 as_kind = PlotKind(kind)
             except ValueError:
                 as_kind = None
+            summarising = as_kind is not None and layer_levels.summarises(as_kind)
+            if summarising and levelled and source.figure_level is not None:
+                # Whether a summary can be drawn is the LEVEL's question
+                # (model.levels), not whether this layer summarises already.
+                line = next((e for e in kind_entries or [] if e.get("kind") == PlotKind.LINE.value), None)
+                if line is not None and line.get("available"):
+                    available, reason = level["summary_reason"] is None, level["summary_reason"]
             kinds.append(
                 {
                     **entry,
                     "available": available,
                     "reason": reason,
+                    # What choosing this type sets on the layer
+                    # (``Layer.summary``, and its level when it has none).
+                    "summary": summarising,
+                    "level": level["summary_level"] if summarising and levelled else None,
                     "needs_x": as_kind in XY_KINDS and "x" not in layer.slots,
                     "drops_x": as_kind is not None and as_kind not in XY_KINDS and "x" in layer.slots,
                     "on_top": (
@@ -1382,7 +1414,13 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 "group": group_of.get(layer.name),
                 "axis_line": axis,
                 "visible": layer.visible,
-                "lead": lead is not None and layer.name == lead.name,
+                "lead": is_lead,
+                "summary": layer.summary,
+                "level": level["level"],
+                "levels": level["levels"],
+                "coarser_than_figure": level["coarser_than_figure"],
+                # The style settings this layer's type has (slots.STYLE_SETTINGS).
+                "style": list(style_settings(layer.kind)),
                 "slots": slots,
                 "drawn": layer.visible and (rows > 0 or (axis and layer.name not in problems)),
                 "rows": rows,

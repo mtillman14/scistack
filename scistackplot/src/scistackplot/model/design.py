@@ -132,6 +132,8 @@ LAYER_FIELDS: dict[str, SyncClass] = {
     # Individual/Summary writes roles (roles.figure_level_roles): it changes
     # which rows a figure averages. The shade only draws them.
     "summary": _D,
+    # What a summary averages over: it moves the numbers.
+    "level": _D,
     "shade": _P,
     # How a histogram bins, a KDE smooths and a regression fits: drawing,
     # like the kind. Count vs proportion changes the numbers each mark is.

@@ -1282,6 +1282,10 @@ class Layer:
     #: 2026-12-10 (plan-plot-per-layer-reduction): a band averaged over trials
     #: and a scatter of every trial can share a figure.
     summary: bool = False
+    #: The schema key ONE call of this layer's function gets the data of
+    #: ("Call once per …"; ``model.levels`` is the owner). None = the
+    #: function's default. Read only under a plot level, for numeric plots.
+    level: str | None = None
     #: How this layer's individually drawn records of the deepest key are told
     #: apart (:data:`SHADES`): "gradient" shades each mark lighter to darker
     #: in the key's declared order (trial 1 → 5), "mono" draws them all in
@@ -1338,6 +1342,8 @@ class Layer:
             out["visible"] = False
         if self.summary:
             out["summary"] = True
+        if self.level is not None:
+            out["level"] = self.level
         if self.shade != "mono":
             out["shade"] = self.shade
         return out
@@ -1379,6 +1385,7 @@ class Layer:
                 Comparison.from_dict(raw["comparison"]) if raw.get("comparison") else None
             ),
             summary=bool(raw.get("summary", False)),
+            level=str(raw["level"]) if raw.get("level") else None,
             shade=str(raw.get("shade")) if raw.get("shade") in SHADES else "mono",
             histogram=HistogramOptions.from_dict(raw.get("histogram")),
             regression=RegressionOptions.from_dict(raw.get("regression")),

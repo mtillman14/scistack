@@ -1180,6 +1180,7 @@ export interface Layer {
   join_sample?: boolean | null
   kde?: KdeOptions | null
   kind: PlotKind
+  level?: string | null
   line_weight?: number
   marker_size?: number
   name: string

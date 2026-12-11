@@ -3276,6 +3276,16 @@
         "kind": {
           "$ref": "#/$defs/PlotKind"
         },
+        "level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "line_weight": {
           "type": "number"
         },

@@ -83,6 +83,7 @@ def full_layer() -> Layer:
             )
         },
         panel="Hip",
+        level="session",
         axis="y",
         colour="#123456",
         line_weight=0.5,
