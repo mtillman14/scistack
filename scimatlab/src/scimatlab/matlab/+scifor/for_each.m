@@ -931,7 +931,7 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
         state.completed = state.completed + 1;
     end
     state.elapsed = toc(loop_t0);
-    scifor.Log.info('[timing] matlab_loop: %d combo(s) in %.3fs (completed=%d, skipped=%d)', ...
+    scifor.Log.info('[timing] matlab_loop: %d combo(s) in %.3fs (completed=%d, failed_or_no_data=%d)', ...
         plan.n_combos, state.elapsed, state.completed, state.skipped);
 end
 
