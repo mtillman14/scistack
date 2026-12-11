@@ -165,6 +165,13 @@ from scistackplot import (  # noqa: E402
 from scistackplot.text.autosize import settle  # noqa: E402
 from test_mpl_label_fit import _graph1, gait_table  # noqa: E402,F401
 
+
+def searched(resolved, **kwargs):
+    """The Auto-size text search (plan-plot-render-time Stage 3: a render
+    no longer searches on its own)."""
+    return settle(resolved, search=True, **kwargs)
+
+
 #: The most layouts a 9-candidate search may take (the top, then log2).
 MAX_LAYOUTS = 1 + math.ceil(math.log2(len(candidates(8.0, 12.0)))) + 1
 
@@ -211,7 +218,7 @@ def _grid_spec(width: float, height: float) -> PlotSpec:
 
 @pytest.mark.parametrize("size", [(8.0, 6.0), (13.06, 8.89)], ids=["8x6", "13.06x8.89"])
 def test_a_2x3_grid_is_limited_only_by_a_named_rule(five_muscles, size):
-    auto = settle(_one(_grid_spec(*size), five_muscles)).auto_text
+    auto = searched(_one(_grid_spec(*size), five_muscles)).auto_text
     assert auto is not None, "auto spec must settle"
     assert auto.failing == (), auto.describe()
     if auto.reference < auto.span[1]:
@@ -224,13 +231,13 @@ def test_a_2x3_grid_is_limited_only_by_a_named_rule(five_muscles, size):
 
 
 def test_the_bigger_canvas_never_draws_smaller_text(five_muscles):
-    small = settle(_one(_grid_spec(8.0, 6.0), five_muscles)).auto_text
-    large = settle(_one(_grid_spec(13.06, 8.89), five_muscles)).auto_text
+    small = searched(_one(_grid_spec(8.0, 6.0), five_muscles)).auto_text
+    large = searched(_one(_grid_spec(13.06, 8.89), five_muscles)).auto_text
     assert large.reference >= small.reference, (small.describe(), large.describe())
 
 
 def test_auto_is_settled_and_drawn(gait_table):
-    resolved = settle(_one(_auto(_graph1(width=8.0, height=6.0)), gait_table))
+    resolved = searched(_one(_auto(_graph1(width=8.0, height=6.0)), gait_table))
     auto = resolved.auto_text
     assert auto is not None and auto.layouts >= 1
     assert 8.0 - 1e-9 <= auto.reference <= 12.0 + 1e-9
@@ -247,7 +254,7 @@ def test_auto_is_settled_and_drawn(gait_table):
 def test_a_narrow_figure_steps_the_reference_down_and_says_why(gait_table):
     """15 ticks at 3.5 in cannot sit upright at 12 pt: the whole reference
     steps down, and the rule that failed one step up is named."""
-    auto = settle(_one(_auto(_graph1(width=3.5, height=3.0)), gait_table)).auto_text
+    auto = searched(_one(_auto(_graph1(width=3.5, height=3.0)), gait_table)).auto_text
     assert auto.reference < 12.0
     assert auto.limit or auto.failing, auto.describe()
     assert auto.sizes["y_ticks"] == auto.sizes["x_ticks"]
@@ -293,7 +300,7 @@ def test_trial_layouts_log_at_debug_only(gait_table, caplog):
     """A failing candidate's WARN (overlap, legend too tall) describes a
     layout that is thrown away; it must not read as the figure's own."""
     caplog.set_level(logging.DEBUG)
-    settle(_one(_auto(_graph1(width=3.5, height=3.0)), gait_table))
+    searched(_one(_auto(_graph1(width=3.5, height=3.0)), gait_table))
     trial = [r for r in caplog.records if "[auto-size trial" in r.getMessage()]
     assert trial, "the trials should still be visible at DEBUG"
     assert all(r.levelno == logging.DEBUG for r in trial)

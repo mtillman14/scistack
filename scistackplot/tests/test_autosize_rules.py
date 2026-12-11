@@ -166,7 +166,7 @@ def test_a_narrow_numeric_x_scatter_settles_without_colliding_labels(wide_x_tabl
     """Wide x numbers on a narrow figure: whatever reference is chosen, its
     layout has no colliding x labels unless the reference is the bottom."""
     (resolved,) = resolve(_scatter(3.0, 3.0), wide_x_table)
-    auto = settle(resolved).auto_text
+    auto = settle(resolved, search=True).auto_text
     assert auto.layouts >= 1
     if auto.at_bottom and auto.failing:
         assert "still failing" in auto.describe()

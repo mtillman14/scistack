@@ -1444,7 +1444,9 @@ export interface SpecRequest {
   max_points?: number | null
   preview?: object | null
   reuse_resolved?: boolean
+  seq?: number | null
   spec: PlotSpec
+  view_id?: string | null
 }
 /**
  * ``scistackplot.Derived.to_dict()``: facts a layer above computed for

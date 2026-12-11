@@ -967,9 +967,17 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
     fontSize,
     textMeta,
     drawnFont,
+    autosizeText,
+    autosizing,
+    autosized,
     aspect,
     onAspect,
   } = s
+  // What sized the text: the render's own report (the default reference), or,
+  // once Auto-size typed its reference into Font, what that search found.
+  const textSummary =
+    autoSummary(textMeta) ??
+    (autosized && fontSize === autosized.reference ? autoSummary({ auto: autosized }) : null)
   return (
     <Group
       title="Appearance"
@@ -1180,9 +1188,9 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
       </Section>
 
       {/* One box per text element (StyleOptions.text). Font empty =
-          AUTO: Python sizes every empty element as large as the figure
-          lays it out cleanly, inside the Print / Slide band
-          (scistackplot.autosize). Every placeholder is the size Python
+          the target's default reference (textsize.DEFAULT_REFERENCE);
+          Auto-size searches the largest one the figure lays out cleanly
+          (scistackplot.autosize) and types it into Font. Every placeholder is the size Python
           chose or derived (layout.meta.text_sizes), never computed
           here. A typed size is fixed: auto and the label and legend
           fits never shrink it. */}
@@ -1196,6 +1204,19 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
             onChange={base => setTextSize('base', base)}
             title={baseTitle(textMeta)}
           />
+          <button
+            type="button"
+            style={styles.inlineButton}
+            data-testid="autosize-text"
+            disabled={autosizing}
+            title={
+              'Search the largest Font this figure lays out cleanly (one layout per ' +
+              'size tried) and type it into Font. Plots are no longer searched on every render.'
+            }
+            onClick={autosizeText}
+          >
+            {autosizing ? 'Sizing…' : 'Auto-size'}
+          </button>
           <label
             style={styles.factorRow}
             title={
@@ -1251,9 +1272,9 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
         </div>
         {/* What auto decided (autosize.AutoTextSize): the reference and
             the rule that stopped it one step larger. */}
-        {autoSummary(textMeta) && (
+        {textSummary && (
           <div style={styles.textAutoSummary} title={baseTitle(textMeta)}>
-            {autoSummary(textMeta)}
+            {textSummary}
           </div>
         )}
         {/* The intended proportions (TextSizes.ratios / floors /

@@ -2,6 +2,14 @@
 The automatic text size: ONE reference, as large as the figure lays it out
 cleanly, every element keeping its intended ratio to it.
 
+**Searched only on request (user, 2026-12-10, plan-plot-render-time Stage
+3).** An auto spec is drawn at ``textsize.DEFAULT_REFERENCE`` with no layout
+at all; :func:`settle` searches only with ``search=True`` (the GUI's
+"Auto-size text" button), and the GUI then writes the chosen reference into
+``base``. Before, every render of an auto spec searched (up to 6 layouts),
+which turned one slow figure into an 8-minute one (scistack-debug.log
+2026-12-10).
+
 ``TextSizes.base = None`` means AUTO (user, 2026-10-06). This module is the ONE
 owner of the reference that replaces it. :func:`settle` searches the reference
 (:func:`choose_reference`); every element is then drawn at
@@ -54,7 +62,7 @@ from typing import TYPE_CHECKING, Callable, Mapping
 from scistacklog import Log
 
 from ..model.spec import TEXT_TARGETS, TextSizes
-from .textsize import BANDS, ELEMENTS, drawn_sizes, reference_range
+from .textsize import BANDS, DEFAULT_REFERENCE, ELEMENTS, drawn_sizes, reference_range
 
 if TYPE_CHECKING:
     from ..reduce.resolved import ResolvedPlot
@@ -197,6 +205,9 @@ class AutoTextSize:
     width_in: float = 0.0
     height_in: float = 0.0
     elapsed_s: float = 0.0
+    #: True when the reference was searched (``settle(search=True)``); False
+    #: for the default reference drawn without a layout.
+    searched: bool = False
 
     @property
     def layouts(self) -> int:
@@ -215,7 +226,9 @@ class AutoTextSize:
                 continue
             held = f" (clamped {self.clamped[element]})" if element in self.clamped else ""
             parts.append(f"{element}={_num(self.sizes[element])}{held}")
-        if self.failing:
+        if not self.searched:
+            why = "default, not searched: Auto-size text searches"
+        elif self.failing:
             why = f"at the bottom, still failing: {'; '.join(self.failing)}"
         elif self.limit:
             why = f"next step up fails: {'; '.join(self.limit)}"
@@ -243,6 +256,7 @@ class AutoTextSize:
             "at_bottom": self.at_bottom,
             "layouts": self.layouts,
             "ms": round(1000 * self.elapsed_s),
+            "searched": self.searched,
         }
 
 
@@ -285,7 +299,7 @@ def choose_reference(
         sizes, clamped = drawn_sizes(reference, text)
         return AutoTextSize(
             target=text.target, reference=reference, sizes=sizes, clamped=clamped,
-            width_in=width_in, height_in=height_in,
+            width_in=width_in, height_in=height_in, searched=True,
         )
     refs = candidates(*span)
     tried: list[tuple[float, tuple[str, ...]]] = []
@@ -336,6 +350,7 @@ def choose_reference(
         width_in=width_in,
         height_in=height_in,
         elapsed_s=time.perf_counter() - started,
+        searched=True,
     )
 
 
@@ -406,8 +421,13 @@ def settle(
     width_in: float | None = None,
     height_in: float | None = None,
     measure: Callable[["ResolvedPlot"], LayoutReport] | None = None,
+    search: bool = False,
 ) -> "ResolvedPlot":
     """``resolved`` with its auto reference chosen (``auto_text`` set).
+
+    Without ``search`` the reference is the target's default
+    (:func:`default_size`), with no layout. ``search=True`` runs the search
+    below; a plot already settled by the default is searched again.
 
     A fixed ``base``, or a plot already settled, comes back unchanged. The
     search lays the figure out at ``width_in x height_in`` (the spec's size
@@ -416,12 +436,16 @@ def settle(
     matplotlib nothing can be measured: the top of the range is used and that
     is WARNed.
     """
-    if not is_auto(resolved) or resolved.auto_text is not None:
+    if not is_auto(resolved):
+        return resolved
+    if resolved.auto_text is not None and (resolved.auto_text.searched or not search):
         return resolved
     text = resolved.spec.style.text
     style = resolved.spec.style
     width = float(width_in or style.width)
     height = float(height_in or style.height)
+    if not search:
+        return with_sizes(resolved, default_size(text, width, height))
     content = resolved.layout_key()
     key = (content if content is not None else ("id", id(resolved)), width, height, text)
     hit = _MEMO.get(key)
@@ -444,7 +468,7 @@ def settle(
         sizes, clamped = drawn_sizes(bottom, text)
         result = AutoTextSize(
             target=text.target, reference=bottom, span=span, sizes=sizes, clamped=clamped,
-            failing=(cramped,), width_in=width, height_in=height,
+            failing=(cramped,), width_in=width, height_in=height, searched=True,
         )
         Log.warn(
             "auto text size%s: not searched, drawn at the bottom: %s",
@@ -471,7 +495,9 @@ def settle(
             )
             return with_sizes(
                 resolved,
-                AutoTextSize(target=text.target, reference=top, span=span, sizes=sizes, clamped=clamped),
+                AutoTextSize(
+                    target=text.target, reference=top, span=span, sizes=sizes, clamped=clamped, searched=True
+                ),
             )
 
     sized = at_size(resolved, width, height)
@@ -492,6 +518,24 @@ def settle(
     while len(_MEMO) > _MEMO_SIZE:
         _MEMO.popitem(last=False)
     return with_sizes(resolved, result)
+
+
+def default_size(text: TextSizes, width_in: float, height_in: float) -> AutoTextSize:
+    """The reference an auto spec is drawn at without searching:
+    ``textsize.DEFAULT_REFERENCE`` for its target, kept inside the
+    references that change anything (``reference_range``) when the user
+    has edited the bands. No layout; logged at DEBUG (it runs every render)."""
+    span = reference_range(text)
+    reference = DEFAULT_REFERENCE.get(text.target, DEFAULT_REFERENCE["print"])
+    if span is not None:
+        reference = min(max(reference, span[0]), span[1])
+    sizes, clamped = drawn_sizes(reference, text)
+    result = AutoTextSize(
+        target=text.target, reference=reference, span=span, sizes=sizes, clamped=clamped,
+        width_in=width_in, height_in=height_in,
+    )
+    Log.debug("auto text size: %s", result.describe(), layer=LAYER)
+    return result
 
 
 def apply(resolved: "ResolvedPlot", result: AutoTextSize | None) -> "ResolvedPlot":

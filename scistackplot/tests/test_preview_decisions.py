@@ -216,15 +216,16 @@ def _count_renders(monkeypatch):
 
 
 @pytest.mark.parametrize("case", ["graph2", "narrow"])
-def test_auto_size_draws_each_trial_once_and_no_more(gait_table, monkeypatch, case):
+def test_an_auto_spec_draws_once_at_the_default_reference(gait_table, monkeypatch, case):
+    """A preview no longer searches its text size (plan-plot-render-time
+    Stage 3: a 130k-line figure spent 8 minutes in 6 trial layouts). An auto
+    spec is laid out once, like a fixed one, at the default reference."""
     resolved = _auto_cases(gait_table)[case]
     calls = _count_renders(monkeypatch)
     decisions = layout_decisions(resolved)
     auto = decisions["auto_text"]
-    assert auto is not None and auto.layouts >= 1
-    # One matplotlib layout per trial; none after the search.
-    assert len(calls) == auto.layouts
-    assert auto.reference in calls
+    assert auto is not None and not auto.searched and auto.layouts == 0
+    assert calls == [10.0], "one layout, at print's default reference"
 
 
 @pytest.mark.parametrize("case", ["graph2", "narrow"])
@@ -257,12 +258,12 @@ def test_fixed_text_size_draws_once(gait_table, monkeypatch):
     assert calls == [None]
 
 
-def test_kept_trial_is_logged(gait_table, caplog):
+def test_a_preview_runs_no_auto_size_trial(gait_table, caplog):
     import logging
 
     resolved = _auto_cases(gait_table)["graph2"]
     from scistackplot.render.mpl import LAYER
 
-    with caplog.at_level(logging.INFO, logger=LAYER):
+    with caplog.at_level(logging.DEBUG, logger=LAYER):
         layout_decisions(resolved)
-    assert any("auto-size trial's layout" in r.getMessage() for r in caplog.records)
+    assert not any("[auto-size trial" in r.getMessage() for r in caplog.records)

@@ -200,6 +200,15 @@ test('the summary says the top, and what still fails at the bottom', () => {
   )
 })
 
+test('an unsearched default reference says so (plan-plot-render-time Stage 3)', () => {
+  // A render no longer searches; the default reference is reported with
+  // searched: false, and the Auto-size button is what searches.
+  const unsearched = { ...AUTO_META, auto: { ...AUTO_META.auto, reference: 10, searched: false } }
+  assert.equal(autoSummary(unsearched), 'Default 10 pt (not searched: Auto-size searches)')
+  const searched = { ...AUTO_META, auto: { ...AUTO_META.auto, searched: true } }
+  assert.equal(autoSummary(searched), 'Reference 9.5 pt of 8–12; one step larger: x ticks rotate 45°')
+})
+
 test('the target defaults to print and is stored even when default', () => {
   assert.equal(textTarget({}), 'print')
   assert.equal(textTarget({ target: 'slide' }), 'slide')

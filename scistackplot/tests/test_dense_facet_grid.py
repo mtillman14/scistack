@@ -132,7 +132,7 @@ def test_a_cramped_grid_is_drawn_at_the_bottom_unsearched(caplog):
     def never(_candidate):
         raise AssertionError("a cramped grid must not be laid out")
 
-    auto = settle(resolved, measure=never).auto_text
+    auto = settle(resolved, measure=never, search=True).auto_text
     assert auto.reference == reference_range(resolved.spec.style.text)[0]
     assert auto.failing == (reason,) and auto.layouts == 0
     assert any(
@@ -146,4 +146,4 @@ def test_a_roomy_grid_is_still_searched():
     assert cramped_grid(resolved, 8.0, 6.0) is None
     # The same grid squeezed under the threshold is cramped.
     assert cramped_grid(resolved, 8.0, 2 * MIN_SEARCH_CELL_IN - 0.01) is not None
-    assert settle(resolved).auto_text.layouts >= 1
+    assert settle(resolved, search=True).auto_text.layouts >= 1

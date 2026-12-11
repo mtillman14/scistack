@@ -82,6 +82,15 @@ BANDS: dict[str, Band] = {
     "slide": Band(floor_pt=14.0, ceiling_pt=28.0),
 }
 
+#: The reference an AUTO spec (``TextSizes.base = None``) is drawn at without
+#: searching (user, 2026-12-10, plan-plot-render-time Stage 3): the search
+#: costs one full layout per candidate, and a figure of 130k lines spent 8
+#: minutes in it. Searching is now a request (the GUI's "Auto-size text"
+#: button; ``autosize.settle(search=True)``), whose result the GUI writes into
+#: ``base`` as a fixed number. Print 10 pt: ticks 10, axis titles 12, title
+#: 14.4. Inside each band, so nothing clamps with the default ratios.
+DEFAULT_REFERENCE: dict[str, float] = {"print": 10.0, "slide": 20.0}
+
 #: Which side of its band a clamped element was held at.
 FLOOR = "floor"
 CEILING = "ceiling"

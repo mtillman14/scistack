@@ -20,6 +20,8 @@ run-ownership work resolved — see docs/claude/matlab-run-database-ownership.md
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -72,10 +74,46 @@ def _resolved_keys(db, spec_payload, figure_index, budget, csv_path) -> tuple:
 def _preview(figure, preview: dict | None, render_plotly, finish) -> dict:
     """The preview fields of one figure: the interactive plotly figure, or,
     when the project's figure hooks finish it, the finished file as an image
-    (``figure_finish.preview_fields``)."""
+    (``figure_finish.preview_fields``).
+
+    ``preview["autosize_text"]`` (the "Auto-size text" button,
+    plan-plot-render-time Stage 3) searches an auto spec's text size first,
+    at the size the preview is drawn at, so both paths draw the searched
+    size; the result is returned as ``auto_text`` (``AutoTextSize.to_dict``)
+    and the panel writes its ``reference`` into ``base``. Without it an auto
+    spec is drawn at ``textsize.DEFAULT_REFERENCE``, with no search."""
+    auto_text = None
+    if preview and preview.get("autosize_text"):
+        figure = _search_text_size(figure, preview)
+        auto_text = figure.auto_text.to_dict() if figure.auto_text is not None else None
     if finish is not None:
-        return figure_finish.preview_fields(figure, preview, finish)
-    return {"figure": _render_preview(figure, preview, render_plotly)}
+        fields = figure_finish.preview_fields(figure, preview, finish)
+    else:
+        fields = {"figure": _render_preview(figure, preview, render_plotly)}
+    if auto_text is not None:
+        fields["auto_text"] = auto_text
+    return fields
+
+
+def _search_text_size(figure, preview: dict):
+    """``figure`` with its auto text size searched at the preview's size
+    (``autosize.settle(search=True)``). A fixed ``base`` comes back as is."""
+    from scistackplot.text.autosize import settle
+
+    from scistack_gui.services.custom_plot_service import _preview_size
+
+    width_in, height_in, mode = _preview_size(figure.spec, preview)
+    started = time.perf_counter()
+    searched = settle(figure, width_in=width_in, height_in=height_in, search=True)
+    auto = searched.auto_text
+    logger.info(
+        "[plot] auto-size text (%s) for %s: %s in %.1fs",
+        mode,
+        figure.figure_label or "the figure",
+        auto.describe() if auto is not None else "fixed size, nothing to search",
+        time.perf_counter() - started,
+    )
+    return searched
 
 
 def _render_preview(figure, preview: dict | None, render_plotly) -> dict:
@@ -929,6 +967,30 @@ def _invalid_spec(exc) -> dict:
     }
 
 
+#: The newest request ``seq`` each Plot Studio panel (``view_id``) has sent.
+#: The ONE owner of "is this request still wanted" (plan-plot-render-time
+#: Stage 4): a resolve whose seq is older than its panel's latest stops at its
+#: next cancel point (``scistackplot.render.cancel``) instead of laying out a
+#: figure the panel will drop. scistack-debug.log 2026-12-10: a resolve
+#: waited 372.79 s behind a figure nobody was still waiting for.
+_LATEST_SEQ: dict[str, int] = {}
+_LATEST_SEQ_LOCK = threading.Lock()
+
+
+def _note_request(view_id: str, seq: int) -> None:
+    with _LATEST_SEQ_LOCK:
+        if seq > _LATEST_SEQ.get(view_id, -1):
+            _LATEST_SEQ[view_id] = seq
+
+
+def _stale(view_id: str, seq: int) -> str | None:
+    """Why request ``seq`` of ``view_id`` is no longer wanted, or None."""
+    latest = _LATEST_SEQ.get(view_id, seq)
+    if latest > seq:
+        return f"panel {view_id[:8]} sent request {latest} after this one ({seq})"
+    return None
+
+
 def resolve_figures(
     db,
     spec_payload: dict,
@@ -939,9 +1001,16 @@ def resolve_figures(
     csv_path: str | None = None,
     preview: dict | None = None,
     reuse_resolved: bool = False,
+    view_id: str | None = None,
+    seq: int | None = None,
 ) -> dict:
     """
     Reduce and render for the interactive panel.
+
+    ``view_id`` / ``seq`` name the panel and its request number: a newer
+    request from the same panel stops this one at its next cancel point
+    (waiting for matplotlib, or before a layout), answered
+    ``{"ok": False, "superseded": True}``, which the panel drops.
 
     Returns plotly.js figure dicts — plain JSON, built without the plotly
     package. Downsampling is applied here and only here: the export path
@@ -968,6 +1037,24 @@ def resolve_figures(
     The re-render cache is keyed by the index actually rendered, so the
     panel's next resize (sent with the adopted index) still finds it.
     """
+    if view_id is not None and seq is not None:
+        from scistackplot.render.cancel import Superseded, cancel_when
+
+        _note_request(view_id, seq)
+        with cancel_when(lambda: _stale(view_id, seq)):
+            try:
+                return resolve_figures(
+                    db, spec_payload, max_points=max_points, figure_index=figure_index,
+                    figure_at=figure_at, csv_path=csv_path, preview=preview,
+                    reuse_resolved=reuse_resolved,
+                )
+            except Superseded as exc:
+                logger.info("[plot] resolve %d of panel %s superseded: %s", seq, view_id[:8], exc)
+                return {
+                    "ok": False, "superseded": True, "error": None, "figures": [],
+                    "figure_labels": [], "figure_count": 0, "notes": [], "data_warnings": [],
+                }
+
     from scistackplot import (
         MAX_TRANSPORT_POINTS,
         RoleError,

@@ -95,7 +95,7 @@ def test_a_single_panel_reports_no_phantom_y_tick_overflow(spread_table):
 def test_the_auto_size_puts_a_single_panel_at_the_top(spread_table):
     """1x1 at 8 x 6 in: nothing collides, so the reference is the top and
     the search costs one layout (plan stage 3)."""
-    auto = settle(_single_panel(spread_table)).auto_text
+    auto = settle(_single_panel(spread_table), search=True).auto_text
     assert auto.reference == pytest.approx(auto.span[1]), auto.describe()
     assert auto.layouts == 1, auto.describe()
     assert auto.sizes["y_ticks"] == pytest.approx(12.0)

@@ -31,6 +31,29 @@ from ..model.spec import BAR_KINDS, PlotKind, is_horizontal
 
 LAYER = "scistackplot"
 
+#: More lines than this from ONE layer in one figure is WARNed: every layout
+#: pass walks every artist, so thousands of lines is the cause of a slow
+#: figure (scistack-debug.log 2026-12-10: 130,120 axis lines, 535 s). A
+#: warning, not a refusal: a spaghetti of many trials is legitimate. Decided
+#: by the user 2026-12-10 (plan-plot-render-time Stage 2).
+MANY_LINES_WARN = 100
+
+
+def report_line_counts(counts: dict[str, int], figure_label: str | None, panels: int) -> None:
+    """Log how many lines (artists) each layer drew in one figure: DEBUG
+    always, WARN for a layer over :data:`MANY_LINES_WARN`. ``counts`` maps a
+    layer (or reduction group) name to its artists. The one owner of the
+    threshold and the words; the renderer only counts."""
+    where = f" ({figure_label})" if figure_label else ""
+    for name, count in counts.items():
+        Log.debug("[marks] %s: %d line(s) in %d panel(s)%s", name, count, panels, where, layer=LAYER)
+        if count > MANY_LINES_WARN:
+            Log.warn(
+                "[marks] %s draws %d lines%s (over %d): each layout walks every one, "
+                "so this figure will be slow. Is it plotted at the level you meant?",
+                name, count, where, MANY_LINES_WARN, layer=LAYER,
+            )
+
 
 class Renderer(Protocol):
     """Anything that can draw a ResolvedPlot."""

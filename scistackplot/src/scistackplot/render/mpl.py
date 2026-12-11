@@ -49,9 +49,11 @@ from ..text.ticklabels import (
     fit_labels,
     label_block,
 )
+from .cancel import check_cancelled
 from .base import (
     layer_subsets,
     panel_parts,
+    report_line_counts,
     LONE_POINT_MARKER,
     LONE_POINT_MARKER_PT,
     is_lone_point,
@@ -118,10 +120,38 @@ _MPL_LOCK = threading.RLock()
 _LOCK_WAIT_LOG_S = 0.25
 
 
+#: How often a wait for the lock asks whether its request is still wanted
+#: (``render.cancel``).
+_LOCK_POLL_S = 0.5
+
+#: ``(what, since)`` of the outermost layout holding the lock, so a waiter
+#: can say what it waits behind. Written only by the holder.
+_HOLDER: tuple[str, float] | None = None
+
+
 @contextmanager
 def _one_figure_at_a_time(what: str):
+    """Hold the matplotlib lock for one layout. A wait is logged when it
+    STARTS (naming the layout it waits behind) and when it ends; while
+    waiting, and before each layout, a request replaced by a newer one stops
+    (``render.cancel.Superseded``)."""
+    global _HOLDER
+    check_cancelled(what)
     t0 = time.perf_counter()
-    with _MPL_LOCK:
+    if not _MPL_LOCK.acquire(blocking=False):
+        holder = _HOLDER
+        Log.info(
+            "%s waits for matplotlib: %s",
+            what,
+            f"{holder[0]} has laid out for {t0 - holder[1]:.1f}s" if holder else "another figure is laying out",
+            layer=LAYER,
+        )
+        while not _MPL_LOCK.acquire(timeout=_LOCK_POLL_S):
+            check_cancelled(f"{what} (waiting for matplotlib)")
+    outermost = _HOLDER is None
+    if outermost:
+        _HOLDER = (what, time.perf_counter())
+    try:
         waited = time.perf_counter() - t0
         if waited > _LOCK_WAIT_LOG_S:
             Log.info(
@@ -132,6 +162,10 @@ def _one_figure_at_a_time(what: str):
                 layer=LAYER,
             )
         yield
+    finally:
+        if outermost:
+            _HOLDER = None
+        _MPL_LOCK.release()
 
 
 def _artist_count(fig) -> int:
@@ -228,6 +262,7 @@ def _render(resolved: ResolvedPlot):
             # Marks and overlay alternate per panel: summed apart, so the
             # overlay's share is its own phase.
             marks_s = sample_s = 0.0
+            line_counts: dict[str, int] = {}
             sample_runs_drawn = sample_artists = 0
             used: set[tuple[int, int]] = set()
             # (row, col) -> panel, so the cosmetics pass can ask a CELL for its
@@ -264,6 +299,7 @@ def _render(resolved: ResolvedPlot):
                 # itself: each drawn by its own figure, lead group lowest.
                 parts = panel_parts(panel, resolved)
                 for part_panel, part in parts:
+                    before = _mark_artists(ax)
                     if part.custom is not None:
                         # The user's plot_ function draws this panel's marks;
                         # the layout around them is this renderer's (custom.py).
@@ -271,7 +307,12 @@ def _render(resolved: ResolvedPlot):
                     else:
                         _draw_panel(ax, part_panel.frame, part)
                         _draw_fits(ax, part_panel, part)
+                    group = _group_name(part)
+                    line_counts[group] = line_counts.get(group, 0) + _mark_artists(ax) - before
+                    if part.custom is None:
                         _draw_references(ax, part_panel, part)
+                        for ref in part_panel.references:
+                            line_counts[ref.variable] = line_counts.get(ref.variable, 0) + 1
                 t1 = time.perf_counter()
                 for part_panel, part in parts:
                     runs, drawn = _draw_sample(ax, part_panel, part)
@@ -284,6 +325,7 @@ def _render(resolved: ResolvedPlot):
                 # instead (base.panel_y_title), which buys back the row of vertical
                 # space a title costs in every row of the grid.
             timer.phases.append(("marks", marks_s))
+            report_line_counts(line_counts, resolved.figure_label, len(resolved.panels))
             timer.phases.append(("sample_overlay", sample_s))
             mark = time.perf_counter()
 
@@ -542,6 +584,19 @@ def _draw_histogram(ax, frame, resolved) -> None:
             for patch, kind in zip(bars.patches, subset[BIN_KIND], strict=True):
                 if is_special_bin(kind):
                     patch.set_hatch(SPECIAL_BIN_HATCH)
+
+
+def _mark_artists(ax) -> int:
+    """The lines and collections on ``ax``: what a layer's marks add."""
+    return len(ax.lines) + len(ax.collections)
+
+
+def _group_name(part: ResolvedPlot) -> str:
+    """The drawn layers of one reduction group, for ``[marks]`` log lines."""
+    from ..model.slots import drawn_layers
+
+    names = [layer.name for layer in drawn_layers(part.spec.layers)]
+    return " + ".join(names) or str(part.kind.value)
 
 
 def _draw_references(ax, panel, resolved: ResolvedPlot) -> None:

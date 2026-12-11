@@ -69,8 +69,11 @@ ADR D-2026-10-14-1, superseding the per-element search of D-2026-10-06-2).
 tests pass (user, 2026-10-14); GUI §0zzzo not checked by eye.*
 
 A new plot leaves `base` unset, which means **auto**. `base` is the
-**reference**: one number every element is sized from. Auto searches it; a
-typed number fixes it.
+**reference**: one number every element is sized from. A typed number fixes
+it. **Since 2026-12-10 auto is NOT searched on each render**: it is drawn at
+`textsize.DEFAULT_REFERENCE` (print 10, slide 20), and the Auto-size button
+searches once and types the result into Font (see
+`auto-text-layout-rules.md`, "Searched only on request").
 
 **The model** (user, 2026-10-14):
 

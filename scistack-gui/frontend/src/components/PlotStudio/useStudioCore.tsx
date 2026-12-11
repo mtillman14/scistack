@@ -417,6 +417,10 @@ export function useStudioCore({
   // Monotonic id of the newest request. A reply whose id is not the current one
   // is stale and is DROPPED — see below for why that matters so much here.
   const generation = useRef(0)
+  // This panel's id for the backend: with `seq` (= generation) it lets a newer
+  // request stop an older one still waiting for matplotlib
+  // (plot_service._LATEST_SEQ; plan-plot-render-time Stage 4).
+  const viewId = useRef(`ps-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`)
   // Data warnings already shown as a popup in this panel (dataWarnings.ts).
   const shownWarnings = useRef(new Set<string>())
   // --- single-flight ------------------------------------------------------
@@ -472,6 +476,8 @@ export function useStudioCore({
           figure_index: nextIndex,
           ...(figureAt ? { figure_at: figureAt } : {}),
           preview: previewRef.current,
+          view_id: viewId.current,
+          seq: mine,
           ...resolveParams,
         }),
         needCapabilities
@@ -591,6 +597,8 @@ export function useStudioCore({
         figure_index: figureIndex,
         preview: previewRef.current,
         reuse_resolved: true,
+        view_id: viewId.current,
+        seq: mine,
         ...resolveParams,
       })
         .then(resolved => {
@@ -798,6 +806,7 @@ export function useStudioCore({
     specKey,
     designKey,
     generation,
+    viewId,
     shownWarnings,
     preview,
     previewRef,

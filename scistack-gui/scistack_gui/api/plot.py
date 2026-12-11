@@ -115,6 +115,10 @@ class SpecRequest(BaseModel):
     preview: dict | None = None
     #: Re-render the last resolve of this exact request (a pane resize).
     reuse_resolved: bool = False
+    #: The Plot Studio panel sending this and its request number: a newer
+    #: request from the same panel stops this one (plot_service._LATEST_SEQ).
+    view_id: str | None = None
+    seq: int | None = None
     #: Facts derived by a layer above (test brackets, panel notes, a caption),
     #: merged for this request only through `scistackplot.reduce.diffbars.with_derived`.
     derived: DerivedParam | None = None
@@ -536,6 +540,8 @@ def _resolve(db, req: SpecRequest) -> dict:
         csv_path=req.csv_path,
         preview=req.preview,
         reuse_resolved=req.reuse_resolved,
+        view_id=req.view_id,
+        seq=req.seq,
     )
 
 

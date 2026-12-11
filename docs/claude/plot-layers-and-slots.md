@@ -142,7 +142,15 @@ accepted shapes are `slots.AXIS_LINE_SHAPES` (the one owner; the loader
 `reduce.layers._attach_axis_lines` and the GUI's
 `plot_service.slot_candidates` read it). `reference.join_reference(vector=True)`
 puts each record's float array in its rows' cell (a `1d` measure);
-`reference.reference_marks` emits one `ReferenceMark` per element. Under a
+`reference.reference_marks` emits one `ReferenceMark` per element. **At most
+`slots.MAX_EVENT_LINES` = 100 values per record** (user, 2026-12-10): a TRACE
+picked as an axis line (RawEMG, ~13k samples) drew 130,120 lines and took
+535 s. Over the cap `_attach_axis_lines` draws nothing, with the layer note
+"… holds up to N values per record; event lines draw at most 100 per record.
+To draw it as a trace, add it as a Line layer." and the WARN `[layers] axis
+line <name> not drawn: …`. Separately, every render logs `[marks] <layer>: N
+line(s) in P panel(s)` (DEBUG) and WARNs a layer over
+`render.base.MANY_LINES_WARN` = 100 lines in one figure. Under a
 Summary there is no record trace to draw on, so `reference_problem` refuses
 with `reference.EVENTS_AVERAGED` (logged `[reference] <var> not drawn: …`,
 and in `capabilities.references[].problem`). Tests:

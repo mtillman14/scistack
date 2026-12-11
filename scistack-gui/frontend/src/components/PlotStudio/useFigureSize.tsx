@@ -2,7 +2,8 @@
 import { FALLBACK_PRESETS, aspectName, parseAspectLocked, ASPECT_LOCK_STORAGE_KEY, heightFor, resizeFigure } from './figureSize'
 import { type PreviewMeta, figureOutputSize } from './preview'
 import { useMemo, useState, useEffect, useCallback } from 'react'
-import { type ResolvedTextSizes } from './textSizes'
+import { type AutoTextMeta, type ResolvedTextSizes } from './textSizes'
+import { callBackend } from '../../api'
 import { type SizeUnit, parseSizeUnit, SIZE_UNIT_STORAGE_KEY } from './figureUnits'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
@@ -51,6 +52,40 @@ export function useFigureSize(s: StudioCoreState & StepByStepState & CombinesSta
   const textMeta = (figures[0]?.figure?.layout?.meta as { text_sizes?: ResolvedTextSizes } | undefined)
     ?.text_sizes
   const drawnFont = fontSize ?? (typeof textMeta?.base === 'number' ? textMeta.base : null)
+  // "Auto-size text" (plan-plot-render-time Stage 3): a render never searches
+  // the text size on its own any more. One request searches it for THIS
+  // figure at the preview's size (`plot_service._preview`, `autosize_text`),
+  // and the reference it chose is typed into Font, a fixed number the user
+  // can see and edit. `base` is left out of the request so there is
+  // something to search.
+  const [autosizing, setAutosizing] = useState(false)
+  const [autosized, setAutosized] = useState<AutoTextMeta | null>(null)
+  const { spec: currentSpec, figureIndex, resolveParams, previewRef, setTextSize, viewId, generation } = s
+  const autosizeText = useCallback(() => {
+    if (!currentSpec || autosizing) return
+    const style = currentSpec.style ?? {}
+    const { base: _dropped, ...text } = (style.text ?? {}) as Record<string, unknown>
+    setAutosizing(true)
+    callBackend('plot_resolve', {
+      spec: { ...currentSpec, style: { ...style, text } },
+      figure_index: figureIndex,
+      preview: { ...previewRef.current, autosize_text: true },
+      // The panel's latest seq: an edit made during the search supersedes it.
+      view_id: viewId.current,
+      seq: generation.current,
+      ...resolveParams,
+    })
+      .then(resolved => {
+        const auto = (resolved as { figures?: { auto_text?: AutoTextMeta | null }[] }).figures?.[0]?.auto_text
+        console.info('[Plot Studio] auto-size text', auto ?? 'no result')
+        if (auto && typeof auto.reference === 'number') {
+          setAutosized(auto)
+          setTextSize('base', auto.reference)
+        }
+      })
+      .catch(err => console.warn('[Plot Studio] auto-size text failed', err))
+      .finally(() => setAutosizing(false))
+  }, [currentSpec, autosizing, figureIndex, resolveParams, previewRef, setTextSize, viewId, generation])
   // What the size IS: the dropdown only reads it. Custom is a readout (it
   // cannot be picked); whether W and H move together is the Lock checkbox.
   const aspect = aspectName(figWidth, figHeight, presets)
@@ -130,6 +165,9 @@ export function useFigureSize(s: StudioCoreState & StepByStepState & CombinesSta
     fontSize,
     textMeta,
     drawnFont,
+    autosizeText,
+    autosizing,
+    autosized,
     aspect,
     aspectLocked,
     setAspectLocked,

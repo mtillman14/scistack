@@ -6,6 +6,29 @@ model itself (reference x ratio, clamped into per-element bands) is in
 `plot-text-and-labels.md`, "Automatic size". This page is about the other
 half: how a candidate reference is judged clean or not.*
 
+## Searched only on request (2026-12-10)
+
+Plan: `.claude/plan-plot-render-time.md`, Stage 3 (user decision). A render
+no longer searches. `TextSizes.base = None` is drawn at
+`textsize.DEFAULT_REFERENCE` (print 10 pt, slide 20 pt) with no layout:
+`autosize.default_size`, `AutoTextSize.searched = False`, `layouts = 0`,
+the GUI summary "Default 10 pt (not searched: Auto-size searches)".
+
+The search below runs only for `settle(..., search=True)`. Its one caller is
+the GUI's **Auto-size** button (by the Font box): `plot_resolve` with
+`preview.autosize_text = true` → `plot_service._search_text_size` searches at
+the preview's size, BEFORE either preview path (plotly, or the figure-hooks
+image), and answers `figures[i].auto_text`. The panel types that `reference`
+into Font, so from then on the plot has a fixed `base` that is saved with it.
+
+Why: each trial is a full layout, and every render of an auto plot paid for
+up to 6 of them. A figure of 130,120 lines spent 535 s here
+(scistack-debug.log 2026-12-10). `layout_decisions` still has the code that
+reuses a trial's layout; it is reached only if a searched plot arrives
+unsettled, which the GUI no longer sends.
+
+Log: `[plot] auto-size text (<mode>) for <figure>: <describe> in N s` (INFO).
+
 ## The shape of it
 
 ```

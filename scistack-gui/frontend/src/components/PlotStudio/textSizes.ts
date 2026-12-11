@@ -31,6 +31,9 @@ export interface AutoTextMeta {
   at_bottom: boolean
   layouts: number
   ms: number
+  /** False: the target's default reference, drawn without a search
+   *  (`textsize.DEFAULT_REFERENCE`); true: chosen by "Auto-size text". */
+  searched?: boolean
 }
 
 /** `layout.meta.text_sizes`: `ResolvedSizes.to_dict()` plus the auto block
@@ -183,6 +186,7 @@ export function autoSummary(meta: ResolvedTextSizes | undefined | null): string 
   const auto = meta?.auto
   if (!auto) return null
   const span = auto.span ? ` of ${formatPt(auto.span[0])}–${formatPt(auto.span[1])}` : ''
+  if (auto.searched === false) return `Default ${formatPt(auto.reference)} pt (not searched: Auto-size searches)`
   const head = `Reference ${formatPt(auto.reference)} pt${span}`
   if (auto.failing.length) return `${head} (the bottom); still failing: ${auto.failing.join('; ')}`
   if (auto.limit.length) return `${head}; one step larger: ${auto.limit.join('; ')}`
@@ -192,9 +196,10 @@ export function autoSummary(meta: ResolvedTextSizes | undefined | null): string 
 /** The Font box's hover text: how auto works, and what it decided. */
 export function baseTitle(meta: ResolvedTextSizes | undefined | null): string {
   const intro =
-    'Empty = auto: one reference size, as large as the figure lays out cleanly; every ' +
-    'element is the reference x its ratio, held inside its floor and ceiling. A number ' +
-    'fixes the reference (no floors or ceilings)'
+    'Empty = the default reference (10 pt Print, 20 pt Slide); every element is the ' +
+    'reference x its ratio, held inside its floor and ceiling. Auto-size searches the ' +
+    'largest reference the figure lays out cleanly and types it here. A number fixes the ' +
+    'reference (no floors or ceilings)'
   const auto = meta?.auto
   const summary = autoSummary(meta)
   if (!auto || !summary) return intro

@@ -62,6 +62,13 @@ AXIS_LINE_GROUPS: tuple[str, ...] = (XY, SERIES)
 #: per element; 2026-12-10). The one owner: the loader
 #: (``reduce.layers._attach_axis_lines``) and the GUI's candidates read it.
 AXIS_LINE_SHAPES: tuple[str, ...] = ("scalar", "1d")
+#: The most values one record's 1-D axis-line variable may hold: each is one
+#: event line, so a TRACE (13k samples of RawEMG) would draw 13k lines per
+#: record and take minutes to lay out (scistack-debug.log 2026-12-10: 130,120
+#: lines, 535 s). Over the cap the loader draws nothing and says why
+#: (``reduce.layers._attach_axis_lines``, the one check). Decided by the user
+#: 2026-12-10.
+MAX_EVENT_LINES: int = 100
 #: Types with two slots, x and y.
 XY_KINDS: tuple[PlotKind, ...] = STACK_GROUPS[XY]
 

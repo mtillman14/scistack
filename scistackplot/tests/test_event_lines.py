@@ -109,3 +109,56 @@ def test_both_renderers_draw_every_event(table):
         plt.close(drawn)
     shapes = sp.render_plotly(figure)["layout"].get("shapes", [])
     assert len(shapes) >= len(expected)
+
+
+# --- The event-line cap (plan-plot-render-time Stage 1) -----------------------
+# A 1-D axis-line variable is a list of EVENTS. A trace added by mistake as
+# an axis line (RawEMG, ~13k samples) drew 130,120 lines and took 535 s to
+# lay out (scistack-debug.log 2026-12-10), so over the cap nothing is drawn.
+
+
+def _table_with_events(count: int) -> LongTable:
+    rows = [
+        {"subject": "01", "trial": t, "Knee": list(np.linspace(0, 1, 5)), "Steps": list(np.linspace(0, 1, count))}
+        for t in ["1", "2"]
+    ]
+    return LongTable.from_frame(
+        pd.DataFrame(rows), factors=LEVELS, measures=["Knee", "Steps"], name="Knee", schema_levels=LEVELS,
+    )
+
+
+def test_the_cap_is_one_hundred():
+    from scistackplot.model.slots import MAX_EVENT_LINES
+
+    assert MAX_EVENT_LINES == 100
+
+
+def test_one_hundred_events_per_record_are_all_drawn():
+    spec = _spec(level="trial")
+    stacked = sp.layer_table(_table_with_events(100), spec)
+    assert not stacked.layer_notes.get("Steps"), stacked.layer_notes
+    figures = resolve(spec, stacked)
+    assert [len([m for p in f.panels for m in p.references]) for f in figures] == [100, 100]
+
+
+def test_over_one_hundred_events_draws_nothing_and_says_why(caplog):
+    spec = _spec(level="trial")
+    with caplog.at_level(logging.WARNING):
+        stacked = sp.layer_table(_table_with_events(101), spec)
+    notes = stacked.layer_notes.get("Steps") or []
+    assert any("up to 101 values per record" in n and "Line layer" in n for n in notes), notes
+    assert "axis line Steps not drawn" in caplog.text
+    figures = resolve(spec, stacked)
+    assert all(not p.references for f in figures for p in f.panels)
+    assert len(figures) == 2 and all(not p.frame.empty for f in figures for p in f.panels), "the trace itself still draws"
+
+
+def test_a_scalar_axis_line_is_not_capped():
+    rows = [{"subject": "01", "trial": str(t), "Knee": list(np.linspace(0, 1, 5)), "Peak": 0.5} for t in range(150)]
+    table = LongTable.from_frame(
+        pd.DataFrame(rows), factors=LEVELS, measures=["Knee", "Peak"], name="Knee", schema_levels=LEVELS,
+    )
+    peak = Layer("Peak", PlotKind.AXIS_LINE, {"value": Slot("Peak")}, axis="x")
+    spec = PlotSpec(layers=[LINE, peak], figure_level="subject")
+    stacked = sp.layer_table(table, spec)
+    assert not stacked.layer_notes.get("Peak"), stacked.layer_notes

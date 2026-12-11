@@ -395,6 +395,12 @@ def _attach_axis_lines(
             )
             continue
         value = own.measure_names[0]
+        if shape is Shape.SERIES_1D:
+            too_many = _too_many_events(narrowed.frame[value], slot.variable)
+            if too_many:
+                notes.setdefault(layer.name, []).append(too_many)
+                Log.warn("[layers] axis line %s not drawn: %s", layer.name, too_many, layer=LAYER)
+                continue
         keys = [key for key in own.schema_levels if key in narrowed.frame.columns]
         if not keys:
             # A flat table (CSV / DataFrame) declares no schema keys: its own
@@ -416,6 +422,23 @@ def _attach_axis_lines(
         )
         Log.info("[layers] axis line %s: %s joined", layer.name, slot.variable, layer=LAYER)
     return table
+
+
+def _too_many_events(cells: pd.Series, variable: str) -> str | None:
+    """Why ``variable`` cannot be drawn as event lines, or None: a record
+    holding more than ``slots.MAX_EVENT_LINES`` values is a trace, not a
+    list of events (one line each would be thousands of lines)."""
+    longest = max((len(c) for c in cells if hasattr(c, "__len__") and not isinstance(c, str)), default=0)
+    Log.debug(
+        "[layers] axis line %s: longest record holds %d value(s) (cap %d)",
+        variable, longest, slot_rules.MAX_EVENT_LINES, layer=LAYER,
+    )
+    if longest <= slot_rules.MAX_EVENT_LINES:
+        return None
+    return (
+        f"{variable} holds up to {longest} values per record; event lines draw at most "
+        f"{slot_rules.MAX_EVENT_LINES} per record. To draw it as a trace, add it as a Line layer."
+    )
 
 
 def _refuse_reserved(frame: pd.DataFrame, value: str, variable: str) -> None:
