@@ -137,7 +137,8 @@ dicts).
 
 ## Found on the way, NOT fixed here
 
-- A blank cell of a TEXT column in a table loads as the text `'nan'` through
+- FIXED 2026-12-11 (own commit, with a blank BOOLEAN cell that made `load()`
+  raise): a blank cell of a TEXT column in a table loaded as the text `'nan'` through
   `load()` and as float NaN through the bulk path (checked 2026-12-11 with
   `pd.DataFrame({"name": ["a", None]})`). `storage_to_python` does
   `str(value)` on the NaN that `fetchdf` returns for NULL.

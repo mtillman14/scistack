@@ -410,17 +410,25 @@ def storage_to_python(value: Any, meta: dict) -> Any:
             return value.tolist()
         return value
 
+    if ptype in SCALAR_PTYPES and _is_missing_cell(value):
+        # A NULL scalar. fetchall hands it back as None; fetchdf as NaN (a
+        # float or text column) or pd.NA (a boolean one). Converting those
+        # made the text 'nan' of a blank text cell and raised on a blank
+        # boolean one (2026-12-11), so a blank is returned as missing: None
+        # where DuckDB said None, NaN otherwise, as pandas reads a blank.
+        return None if value is None else np.nan
+
     if ptype == "int":
-        return int(value) if value is not None else None
+        return int(value)
 
     if ptype == "float":
-        return float(value) if value is not None else None
+        return float(value)
 
     if ptype == "bool":
-        return bool(value) if value is not None else None
+        return bool(value)
 
     if ptype == "str":
-        return str(value) if value is not None else None
+        return str(value)
 
     if ptype == DATETIME_PTYPE:
         # The zone is folded in by merge_tz_columns (it needs the companion
