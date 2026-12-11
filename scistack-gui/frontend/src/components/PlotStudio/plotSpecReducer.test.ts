@@ -110,3 +110,22 @@ test('Figure actions edit the plot level, mode, shade, panels and axis lines (la
   spec = plotSpecReducer({ ...spec, layers: TWO.layers }, { type: 'setLayerPanel', layer: 'StepWidth', anchor: 'StepLength' })!
   assert.equal(spec.layers?.[1].panel, 'StepLength')
 })
+
+test('the Layers list and Layer settings edits are reducer actions', () => {
+  const spec = {
+    layers: [
+      { name: 'A', kind: 'line', slots: { value: { variable: 'Knee' } } },
+      { name: 'B', kind: 'line', slots: { value: { variable: 'Hip' } } },
+    ],
+  } as unknown as Parameters<typeof plotSpecReducer>[0]
+  const names = (s: typeof spec) => (s?.layers ?? []).map(l => l.name)
+  assert.deepEqual(names(plotSpecReducer(spec, { type: 'moveLayer', layer: 'B', index: 0 })), ['B', 'A'])
+  assert.equal(plotSpecReducer(spec, { type: 'setLayerVisible', layer: 'A', visible: false })?.layers?.[0].visible, false)
+  assert.equal(names(plotSpecReducer(spec, { type: 'duplicateLayer', layer: 'A' })).length, 3)
+  assert.equal(plotSpecReducer(spec, { type: 'setLayerLevel', layer: 'B', level: 'session' })?.layers?.[1].level, 'session')
+  const styled = plotSpecReducer(spec, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: 0.4 })
+  assert.equal(styled?.layers?.[0].alpha, 0.4)
+  assert.equal('alpha' in (plotSpecReducer(styled, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: null })?.layers?.[0] ?? {}), false)
+  const fn = plotSpecReducer(spec, { type: 'setLayerFunction', layer: 'A', entry: { kind: 'band', slots: ['value'], summary: true, level: 'session' } })
+  assert.deepEqual([fn?.layers?.[0].kind, fn?.layers?.[0].summary, fn?.layers?.[0].level], ['band', true, 'session'])
+})

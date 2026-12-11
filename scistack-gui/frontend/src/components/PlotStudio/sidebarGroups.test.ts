@@ -163,8 +163,9 @@ test('appearance summary says when the text is auto, and for where', () => {
   )
 })
 
-test('the Figure group follows Data and starts open (layers plan, Stage 9)', () => {
-  assert.deepEqual(GROUP_ORDER.slice(0, 3), ['data', 'figure', 'chart'])
-  assert.equal(DEFAULT_OPEN.figure, true)
+test('the rail is Layer, Figure, then what is not yet redesigned, closed (rail plan, Stage 4)', () => {
+  assert.deepEqual(GROUP_ORDER.slice(0, 3), ['layer', 'figure', 'parked'])
+  assert.deepEqual([DEFAULT_OPEN.layer, DEFAULT_OPEN.figure, DEFAULT_OPEN.parked], [true, true, false])
+  assert.equal(parseOpenGroups('{"parked": true}').parked, true)
   assert.equal(parseOpenGroups('{"figure": false}').figure, false)
 })

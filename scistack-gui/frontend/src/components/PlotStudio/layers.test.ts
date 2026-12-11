@@ -28,6 +28,13 @@ import {
   setAxisLineAxis,
   setFigureLevel,
   setLayerKind,
+  setLayerVisible,
+  setLayerLevel,
+  moveLayer,
+  duplicateLayer,
+  chooseLayerFunction,
+  selectedLayerName,
+  neighbourAfterRemoval,
   setLayerPanel,
   setLayerSetting,
   setShade,
@@ -253,4 +260,61 @@ test('Individual / Summary and shade are set on one layer, not the figure', () =
   assert.deepEqual(summarised.layers!.map(l => [l.kind, Boolean(l.summary)]), [['line', false], ['band', true]])
   const shaded = setShade(spec, 'gradient', 'Knee')
   assert.deepEqual(shaded.layers!.map(l => l.shade ?? 'mono'), ['gradient', 'mono'])
+})
+
+// --- The Layers list (plan-plot-studio-three-section-rail, Stage 3) ---------
+
+const threeLayers = {
+  layers: [
+    { name: 'Raw', kind: 'line', slots: { value: { variable: 'Knee' } } },
+    { name: 'Mean', kind: 'band', summary: true, panel: 'Mean', slots: { value: { variable: 'Knee' } } },
+    { name: 'Hip', kind: 'line', slots: { value: { variable: 'Hip' } } },
+  ],
+} as PlotSpec
+
+test('a hidden layer keeps every setting, and never leads', () => {
+  const hidden = setLayerVisible(threeLayers, 'Raw', false)
+  assert.deepEqual(hidden.layers![0], { ...threeLayers.layers![0], visible: false })
+  assert.equal(leadVariable(hidden), 'Knee')
+  assert.equal(selectedLayerName(hidden, null), 'Mean', 'the first SHOWN layer')
+  assert.deepEqual(setLayerVisible(hidden, 'Raw', true), threeLayers, 'shown is the default: the key is dropped')
+})
+
+test('dragging a row moves the layer; the list order is the draw order', () => {
+  assert.deepEqual(layerNames(moveLayer(threeLayers, 'Hip', 0)), ['Hip', 'Raw', 'Mean'])
+  assert.deepEqual(layerNames(moveLayer(threeLayers, 'Raw', 2)), ['Mean', 'Hip', 'Raw'])
+  assert.equal(moveLayer(threeLayers, 'Raw', 0), threeLayers)
+  assert.equal(moveLayer(threeLayers, 'Raw', 3), threeLayers)
+  assert.equal(moveLayer(threeLayers, 'Nope', 1), threeLayers)
+})
+
+test('a duplicate sits after its source under a new name, its own panel its own', () => {
+  const { spec, name } = duplicateLayer(threeLayers, 'Mean')
+  assert.deepEqual(layerNames(spec), ['Raw', 'Mean', name, 'Hip'])
+  assert.notEqual(name, 'Mean')
+  const copy = spec.layers![2]
+  assert.equal(copy.panel, name)
+  assert.deepEqual({ ...copy, name: 'Mean', panel: 'Mean' }, threeLayers.layers![1])
+  assert.deepEqual(duplicateLayer(threeLayers, 'Nope'), { spec: threeLayers, name: null })
+})
+
+test('the selection survives while its layer does, then falls to a neighbour', () => {
+  assert.equal(selectedLayerName(threeLayers, 'Hip'), 'Hip')
+  assert.equal(selectedLayerName(threeLayers, 'Gone'), 'Raw')
+  assert.equal(selectedLayerName({ layers: [] } as PlotSpec, 'Gone'), null)
+  assert.equal(neighbourAfterRemoval(threeLayers, 'Mean'), 'Hip')
+  assert.equal(neighbourAfterRemoval(threeLayers, 'Hip'), 'Mean')
+  assert.equal(neighbourAfterRemoval({ layers: [threeLayers.layers![0]] } as PlotSpec, 'Raw'), null)
+})
+
+test('choosing a function sets the type, whether it summarises and its level as one choice', () => {
+  const mean = chooseLayerFunction(threeLayers, 'Raw', { kind: 'band', slots: ['value'], summary: true, level: 'session' })
+  assert.deepEqual(mean.layers![0], { name: 'Raw', kind: 'band', summary: true, level: 'session', slots: { value: { variable: 'Knee' } } })
+  // Back to a drawing function: no summary; the level is the user's and stays.
+  const line = chooseLayerFunction(mean, 'Raw', { kind: 'line', slots: ['value'], summary: false, level: null })
+  assert.deepEqual(line.layers![0], { name: 'Raw', kind: 'line', level: 'session', slots: { value: { variable: 'Knee' } } })
+  const mine = chooseLayerFunction(threeLayers, 'Raw', { kind: 'custom', slots: ['value'], function: 'plot_mine' })
+  assert.deepEqual(mine.layers![0].custom, { function: 'plot_mine' })
+  assert.equal(setLayerLevel(mean, 'Raw', null).layers![0].level, undefined)
+  assert.equal(setLayerLevel(threeLayers, 'Hip', 'subject').layers![2].level, 'subject')
 })

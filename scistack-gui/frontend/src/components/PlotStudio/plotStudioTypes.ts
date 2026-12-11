@@ -56,14 +56,16 @@ export function fallbackRoles(current: Role | undefined): RoleOption[] {
 
 export const KIND_LABELS: Record<string, string> = {
   scatter: 'Scatter',
+  point: 'Points',
+  connected: 'Points + line',
   strip: 'Strip (jittered)',
   spaghetti: 'Spaghetti (paired lines)',
-  line: 'Lines',
+  line: 'Line',
   box: 'Box',
   violin: 'Violin',
   bar: 'Bar + error',
   hbar: 'Horizontal bar + error',
-  band: 'Mean + error band',
+  band: 'Mean ± spread',
   heatmap: 'Heatmap',
   histogram: 'Histogram',
   kde: 'Density (KDE)',
@@ -185,6 +187,18 @@ export interface LayerKindInfo extends KindInfo {
   /** Why this kind could not be drawn on top of the layer this one shares a
    *  panel with (`slots.scale_problem`), or null. */
   on_top?: string | null
+  /** Whether it summarises (a mean ± spread): choosing it sets
+   *  `Layer.summary` (`scistackplot.model.levels.summarises`). */
+  summary?: boolean
+  /** The level choosing it sets on the layer, when it summarises. */
+  level?: string | null
+}
+
+/** One choice of "Call once per" (`levels.level_report`). */
+export interface LayerLevelChoice {
+  level: string
+  available: boolean
+  reason: string | null
 }
 
 /** A type a NEW layer may take on top of the first layer
@@ -226,6 +240,19 @@ export interface LayerInfo {
    *  reduced on its own); kept for the wire shape. */
   follows: string | null
   kinds: LayerKindInfo[]
+  /** Whether its checkbox is ticked (`slots.shown_layers`). */
+  visible?: boolean
+  summary?: boolean
+  /** "Call once per": the level in effect, and what may be chosen. Empty
+   *  without a plot level or for a type with no level. */
+  level?: string | null
+  levels?: LayerLevelChoice[]
+  /** Set when the layer's level is above the figure's: what is drawn, in
+   *  one sentence the rail shows in a popup. */
+  coarser_than_figure?: string | null
+  /** The style settings this layer's type has, as `Layer` field names
+   *  (`slots.STYLE_SETTINGS`); empty for a function of the user's. */
+  style?: string[]
 }
 
 export interface SpanInfo {

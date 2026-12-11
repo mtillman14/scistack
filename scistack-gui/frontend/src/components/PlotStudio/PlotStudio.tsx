@@ -230,10 +230,13 @@ import {
 import { SAVE_DPI, Capabilities, DescribeResponse, FigurePayload, Filter, GridMeta, KIND_LABELS, KindInfo, ResolveResponse, Role, Spec, applyPickedLocation, fallbackRoles, shapeBadge } from './plotStudioTypes'
 import { BucketAdder, CombineEditor, FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, SlotName, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
 import { styles } from './plotStudioStyles'
-import { leadVariable } from './layers'
+import { X_SLOT, layersOf, leadVariable } from './layers'
 import { usePlotStudio } from './usePlotStudio'
-import { DataGroup, ChartGroup, StructureGroup, StatisticsGroup, AppearanceGroup } from './PlotStudioRail'
-import { FigureGroup, RoleCaption, type CaptionItem } from './FigureGroup'
+import { DataGroup, StructureGroup } from './PlotStudioRail'
+import { LayersList } from './LayersList'
+import { LayerSettings, CoarserNotice } from './LayerSettings'
+import { FigureSettings, ParkedGroup } from './FigureSettings'
+import { RoleCaption, type CaptionItem } from './FigureGroup'
 
 // A difference bar or panel that arrives without one of its dicts goes to
 // scistack.log (2026-10-17: one crashed the tab and the log could not say which).
@@ -394,6 +397,8 @@ export default function PlotStudio(props: Props) {
     setVariantEditor,
     addingVariant,
     setAddingVariant,
+    inputEditor,
+    setInputEditor,
     locationPickerOpen,
     setLocationPickerOpen,
     panelRef,
@@ -709,7 +714,7 @@ export default function PlotStudio(props: Props) {
   // The controls rail, as one value: the Shell mounts it beside the figure,
   // and design-only mode (StatStudio's rail, docs/claude/studio-unification.md)
   // mounts its Data and Structure groups on their own.
-  const sidebarRail = (
+  const sidebarRail = designMode ? (
         <div
           ref={controlsRef}
           style={{
@@ -717,45 +722,34 @@ export default function PlotStudio(props: Props) {
             ...(controlsHidden ? styles.controlsHidden : null),
           }}
         >
-          {viewSwitch}
-          {/* Six groups, in the order a figure is built
-              (docs/claude/plot-studio-controls.md). A collapsed group says
-              what it holds in one line, so the whole rail fits on a screen.
-              Hidden with display:none, not unmounted: an input mid-edit
-              keeps its text across a collapse. */}
+          {/* Design-only (StatStudio's rail, docs/claude/studio-unification.md):
+              Data, the caller's own group where Chart would be, Structure. */}
           <DataGroup s={s} />
-          {!designMode && <FigureGroup s={s} />}
-
-          {/* Plot type is the first real decision: it decides what Grouping,
-              Statistics and the mark weights offer, so it heads the rail's
-              questions about the figure rather than sitting sixth. */}
-          {/* Design-only: the caller's own group sits where Chart would
-              (StatStudio's Measures), so both studios read Data, then the
-              output's first choice, then Structure. */}
-          {designMode && design?.between}
-          {!designMode && (
-          <ChartGroup s={s} />
-          )}
-
-          {/* Every role in one group: what groups the marks, what separates
-              panels and figures, what collapses — and the facet grid right
-              under the Subplot role that creates it. */}
+          {design?.between}
           <StructureGroup s={s} />
-
-          {/* "What is averaged, and how the average is shown": the centre and
-              spread, and the collapsed keys' own data drawn over them. The
-              collapse ROLE itself stays with the other roles in Structure. */}
-          {!designMode && (summarizing || capabilities?.sample_overlay || capabilities?.difference_bars?.available) && (
-            <StatisticsGroup s={s} />
-          )}
-
-          {/* How the figure LOOKS, and nothing about what it shows. Size,
-              axes, marks, text and labels — the old "Figure size" section held
-              typography and tick behaviour too, and Preview at is a view
-              setting, so it went to the toolbar over the figure. */}
-          {!designMode && (
-          <AppearanceGroup s={s} />
-          )}
+        </div>
+  ) : (
+        <div
+          ref={controlsRef}
+          style={{
+            ...styles.controls,
+            // The Layers list is pinned; the settings under it scroll.
+            ...(controlsHidden ? styles.controlsHidden : { display: 'flex', flexDirection: 'column' as const }),
+          }}
+        >
+          {/* Three sections, top to bottom (docs/claude/plot-studio-controls.md):
+              the layers, the selected layer's settings, the figure's. A
+              collapsed group is hidden with display:none, not unmounted: an
+              input mid-edit keeps its text. */}
+          <div style={styles.railPinned}>
+            {viewSwitch}
+            <LayersList s={s} />
+          </div>
+          <div style={styles.railScroll}>
+            <LayerSettings s={s} />
+            <FigureSettings s={s} />
+            <ParkedGroup s={s} />
+          </div>
         </div>
   )
   // The pickers the Data and Structure groups open. Both modes need them.
@@ -778,6 +772,45 @@ export default function PlotStudio(props: Props) {
           }}
         />
       )}
+
+      {/* A layer's input (Layer settings › Inputs): its variable AND the one
+          variant of it, on the canvas. It opens on the variant; "← Variable"
+          changes the variable (offered: what the slot may take,
+          `plot_slot_candidates`). */}
+      {inputEditor !== null && !csvPath && (() => {
+        const { layer, slot } = inputEditor
+        const filled = layersOf(spec).find(l => l.name === layer)?.slots?.[slot]
+        const offered = layerRows.find(r => r.name === layer)?.candidates[slot] ?? []
+        return (
+          <VariantDagPopup
+            pick
+            startChosen
+            oneChoice
+            showName={false}
+            title={`${slot === 'value' ? 'Data' : slot} of layer ${layer}`}
+            variable={filled?.variable ?? ''}
+            pickable={offered}
+            selection={filled?.variant ?? {}}
+            name=""
+            onCancel={() => setInputEditor(null)}
+            onApply={({ selection, variable: picked }) => {
+              setInputEditor(null)
+              if (!picked) return
+              const variant = selection as Record<string, string>
+              console.info('[Plot Studio] layer_input', layer, slot, picked, Object.keys(variant).length ? variant : '(default variant)')
+              // A new variable starts at its default variant (setSlotVariable);
+              // an x also moves the type to one that has an x (setXMeasure).
+              if (picked !== filled?.variable) {
+                dispatchSpec(slot === X_SLOT
+                  ? { type: 'setXMeasure', name: picked, layer }
+                  : { type: 'setSlotVariable', layer, slot, variable: picked })
+              }
+              dispatchSpec({ type: 'setSlotVariant', layer, slot, variant })
+            }}
+          />
+        )
+      })()}
+      {!designMode && <CoarserNotice s={s} />}
 
       {/* "+ Add layer": pick a variable on the canvas, then its variant. A
           layer after the first is offered what stacks with the first

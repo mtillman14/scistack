@@ -85,10 +85,16 @@ export function isAxisLine(layer: Layer): boolean {
   return layer.kind === AXIS_LINE
 }
 
-/** `compiled.lead_layer`: the first drawn layer (axis lines never lead). The
- *  table follows its reduction settings. */
+/** Whether a layer is part of the figure (the Layers list's checkbox;
+ *  `scistackplot.model.slots.shown_layers`, the owner). Absent = shown. */
+export function isShown(layer: Layer): boolean {
+  return layer.visible !== false
+}
+
+/** `compiled.lead_layer`: the first SHOWN drawn layer (axis lines and hidden
+ *  layers never lead). The table follows its reduction settings. */
 export function leadLayer(spec: PlotSpec | null | undefined): Layer | null {
-  return layersOf(spec).find(l => !isAxisLine(l)) ?? null
+  return layersOf(spec).find(l => isShown(l) && !isAxisLine(l)) ?? null
 }
 
 /** The name of a layer's value / y slot (`compiled.slot_of(layer, "y")`); a
@@ -197,6 +203,50 @@ export function removeLayer<S extends PlotSpec>(spec: S, name: string): S {
   return { ...spec, layers }
 }
 
+/** Show or hide a layer (its checkbox). Every other setting is kept; shown
+ *  is the default and is dropped, as the backend's `to_dict` drops it. */
+export function setLayerVisible<S extends PlotSpec>(spec: S, name: string, visible: boolean): S {
+  return mapLayer(spec, name, l => (visible ? withoutKey(l, 'visible') : { ...l, visible: false }))
+}
+
+/** Move layer `name` to position `index` of the list (dragging its row).
+ *  The list's order is the draw order: the first is drawn first, the last is
+ *  on top (`scistackplot.render.base.draw_units`). Out of range or no such
+ *  layer: unchanged. */
+export function moveLayer<S extends PlotSpec>(spec: S, name: string, index: number): S {
+  const layers = [...layersOf(spec)]
+  const from = layers.findIndex(l => l.name === name)
+  if (from < 0 || index < 0 || index >= layers.length || index === from) return spec
+  const [moved] = layers.splice(from, 1)
+  layers.splice(index, 0, moved)
+  return { ...spec, layers }
+}
+
+/** A copy of layer `name`, placed right after it, with every setting and a
+ *  new unique name: the quick way to compare two variants of one variable
+ *  (duplicate, then change the copy's input). Its panel placement is kept
+ *  (a layer in its own panel stays in its own, under its new name). */
+export function duplicateLayer<S extends PlotSpec>(spec: S, name: string): { spec: S; name: string | null } {
+  const layers = layersOf(spec)
+  const at = layers.findIndex(l => l.name === name)
+  if (at < 0) return { spec, name: null }
+  const source = layers[at]
+  const copyName = uniqueLayerName(spec, source.name)
+  const copy: Layer = { ...source, name: copyName }
+  if (source.panel === source.name) copy.panel = copyName
+  const next = [...layers.slice(0, at + 1), copy, ...layers.slice(at + 1)]
+  return { spec: { ...spec, layers: next }, name: copyName }
+}
+
+/** The row to select after `name` is removed: the one that takes its place
+ *  in the list, else the one before it, else none. */
+export function neighbourAfterRemoval(spec: PlotSpec | null | undefined, name: string): string | null {
+  const names = layersOf(spec).map(l => l.name)
+  const at = names.indexOf(name)
+  if (at < 0) return null
+  return names[at + 1] ?? names[at - 1] ?? null
+}
+
 /** Rename a layer, and every reference to it (another layer's panel, the
  *  colours keyed by `Layer`). A taken or empty name is refused (unchanged). */
 export function renameLayer<S extends PlotSpec>(spec: S, from: string, to: string): S {
@@ -302,6 +352,47 @@ export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'
     return shade === 'mono' ? withoutKey(l, 'shade') : { ...l, shade }
   })
   return { ...spec, layers }
+}
+
+/** "Call once per": the schema key one call of the layer's function gets
+ *  the data of (`scistackplot.model.levels`, the owner of what it means).
+ *  Null = the function's default, and is dropped. */
+export function setLayerLevel<S extends PlotSpec>(spec: S, name: string, level: string | null): S {
+  return setLayerSetting(spec, name, 'level', level ?? undefined)
+}
+
+/** What the backend says about one function a layer may be drawn by
+ *  (`capabilities.layers[].kinds[]`): the fields choosing it writes. */
+export interface FunctionChoice {
+  kind: string
+  slots?: string[]
+  function?: string
+  /** Whether it summarises (a mean ± spread) rather than drawing its records. */
+  summary?: boolean
+  /** The level choosing it sets, when it summarises. */
+  level?: string | null
+}
+
+/** Choose a layer's function (the Layer settings' Function select). The type,
+ *  its slots, whether it summarises and the level that goes with it are ONE
+ *  choice: the entry is the backend's, so nothing here decides what a
+ *  function means. A drawing function keeps the layer's level. */
+export function chooseLayerFunction<S extends PlotSpec>(spec: S, name: string, entry: FunctionChoice): S {
+  const custom = entry.function ? { function: entry.function } : undefined
+  const typed = setLayerKind(spec, name, entry.kind as PlotKind, entry.slots ?? [VALUE_SLOT], custom)
+  return mapLayer(typed, name, l => {
+    const next: Layer = entry.summary ? { ...l, summary: true } : withoutKey(l, 'summary')
+    if (entry.summary && entry.level) next.level = entry.level
+    return next
+  })
+}
+
+/** The layer the Layer settings show: the selected one while it exists,
+ *  else the first shown drawn layer, else the first layer, else none. */
+export function selectedLayerName(spec: PlotSpec | null | undefined, selected: string | null): string | null {
+  const layers = layersOf(spec)
+  if (selected !== null && layers.some(l => l.name === selected)) return selected
+  return leadLayer(spec)?.name ?? layers[0]?.name ?? null
 }
 
 /** Layer `name` shares `anchor`'s panel: null is the default, on top of the

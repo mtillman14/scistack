@@ -257,7 +257,9 @@ def test_plot_studio_rail_groups_all_render(page, server):
     # Rail groups exist only in the Advanced view; a fresh studio opens in
     # Step by step.
     page.get_by_role("group", name="View").get_by_role("button", name="Advanced", exact=True).click()
-    for title in ("Data", "Chart", "Structure", "Appearance"):
+    # The three-section rail (2026-12-10): the Layers list, then these groups.
+    page.get_by_test_id("layers-list").wait_for(timeout=20_000)
+    for title in ("Layer", "Figure", "Not yet redesigned"):
         group = page.get_by_test_id(f"rail-group-{title}")
         try:
             group.wait_for(timeout=20_000)

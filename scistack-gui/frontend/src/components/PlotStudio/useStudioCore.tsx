@@ -175,6 +175,12 @@ export function useStudioCore({
   // "+ Add variant" is a two-step pick, not an immediate append — see
   // addVariantFromPicker for why the row is created on apply instead.
   const [addingVariant, setAddingVariant] = useState(false)
+  // The Layers list's selected row, by layer NAME (the Layer settings show
+  // it; `layers.selectedLayerName` falls back when it is gone). A view
+  // setting, not part of the spec.
+  const [selectedLayer, setSelectedLayer] = useState<string | null>(null)
+  // The layer input whose picker (the pipeline canvas) is open, or null.
+  const [inputEditor, setInputEditor] = useState<{ layer: string; slot: string } | null>(null)
   // The schema location picker — the whole of the "Schema keys" section.
   const [locationPickerOpen, setLocationPickerOpen] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -745,6 +751,10 @@ export function useStudioCore({
     setVariantEditor,
     addingVariant,
     setAddingVariant,
+    selectedLayer,
+    setSelectedLayer,
+    inputEditor,
+    setInputEditor,
     locationPickerOpen,
     setLocationPickerOpen,
     panelRef,

@@ -1,118 +1,78 @@
-// The rail's Figure group (layers plan, Stage 9; docs/claude/plot-studio-vs-ggplot2.md):
-// "One figure per …", what happens inside each figure (colour, Individual /
-// Summary and shade are each layer's own since Stage 8, on its row), and the
-// axis lines' direction. Every edit is a
-// `plotSpecReducer` action (layers.ts); every sentence about what the figure
-// DOES (mark text, refusals) is the backend's, shown verbatim (NOTE 3).
+// Figure-level pieces of the rail: "One figure per …" (FigureSettings), the
+// parked "Colours by key", the role caption over the preview and the shelves.
+// Every edit is a `plotSpecReducer` action (layers.ts); every sentence about
+// what the figure DOES is the backend's, shown verbatim (NOTE 3). Axis lines
+// are layers: they are in the Layers list.
 import type { PlotStudioState } from './usePlotStudio'
-import { Group, Section } from '../Studio/RailGroup'
+import { Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
-import { automaticColourLabel, axisLines, figureLevelOptions, figureSummary, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import { automaticColourLabel, figureLevelOptions, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const NOT_SET = '__not_set__'
 
-export function FigureGroup({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, openGroups, toggleGroup, dispatchSpec, figures } = s
+/** "One figure per …": every key at or above the level gets its own figure
+ *  (`roles.figure_level_roles`). The first control of the Figure settings. */
+export function FigureLevelSection({ s }: { s: PlotStudioState }) {
+  const { spec, schemaKeys, dispatchSpec } = s
   if (!spec) return null
-  const keyNames = schemaKeys.map(f => f.name)
   const level = spec.figure_level ?? null
-  const inside = insideKeys(keyNames, level)
-  const layers = layerNames(spec)
-  const marks = capabilities?.marks ?? []
+  return (
+    <Section
+      title="One figure per…"
+      hint="Every key at or above this level gets its own figure; the keys below it are drawn inside each figure. Not set keeps choosing each key's role yourself (Not yet redesigned → Structure)."
+    >
+      <label style={styles.factorRow}>
+        <span style={styles.factorName}>Figure</span>
+        <select
+          data-testid="figure-level-select"
+          value={level ?? NOT_SET}
+          onChange={e => {
+            const value = e.target.value === NOT_SET ? null : e.target.value
+            console.info('[Plot Studio] figure_level', level, '->', value)
+            dispatchSpec({ type: 'setFigureLevel', level: value })
+          }}
+          style={styles.select}
+        >
+          {figureLevelOptions(schemaKeys.map(f => f.name)).map(o => (
+            <option key={o.value ?? NOT_SET} value={o.value ?? NOT_SET}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </Section>
+  )
+}
+
+/** "Colour by" a key inside the figure. Parked with the Grouping work (rail
+ *  plan, D7): it sits in "Not yet redesigned" until that is redesigned. */
+export function ColourByKeySection({ s }: { s: PlotStudioState }) {
+  const { spec, schemaKeys, dispatchSpec, figures } = s
+  if (!spec || !spec.figure_level) return null
+  const inside = insideKeys(schemaKeys.map(f => f.name), spec.figure_level)
   // What paints the marks, as the backend reports it (the Colours section's source).
   const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
-  const colourNote = layerColourNote(spec.color, layers.length)
-  // Axis lines are layers of kind `axis_line` (layers.ts).
-  const references = axisLines(spec)
-  const refReports = capabilities?.references ?? []
-
+  const colourNote = layerColourNote(spec.color, layerNames(spec).length)
   return (
-    <Group title="Figure" open={openGroups.figure} onToggle={() => toggleGroup('figure')} summary={figureSummary(spec)}>
-      <Section
-        title="One figure per…"
-        hint="Every key at or above this level gets its own figure; the keys below it are drawn inside each figure. Not set keeps choosing each key's role yourself."
-      >
-        <label style={styles.factorRow}>
-          <span style={styles.factorName}>Figure</span>
-          <select
-            data-testid="figure-level-select"
-            value={level ?? NOT_SET}
-            onChange={e => {
-              const value = e.target.value === NOT_SET ? null : e.target.value
-              console.info('[Plot Studio] figure_level', level, '->', value)
-              dispatchSpec({ type: 'setFigureLevel', level: value })
-            }}
-            style={styles.select}
-          >
-            {figureLevelOptions(keyNames).map(o => (
-              <option key={o.value ?? NOT_SET} value={o.value ?? NOT_SET}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </Section>
-
-      {level !== null && (
-        <Section
-          title="Inside each figure"
-          hint="Colour is your choice. Individual / Summary, panel and colour are each layer's own, on its row in Data → Layers."
+    <Section title="Colours by key" hint="Which key inside the figure paints the marks. Each layer's own colour is in its Layer settings.">
+      <label style={styles.factorRow}>
+        <span style={styles.factorName}>Colour by</span>
+        <select
+          value={spec.color ?? ''}
+          onChange={e => dispatchSpec({ type: 'setColor', factor: e.target.value || null })}
+          style={styles.select}
         >
-          <label style={styles.factorRow}>
-            <span style={styles.factorName}>Colour by</span>
-            <select
-              value={spec.color ?? ''}
-              onChange={e => dispatchSpec({ type: 'setColor', factor: e.target.value || null })}
-              style={styles.select}
-            >
-              <option value="">{automaticColourLabel(spec.color, colorable)}</option>
-              {inside.map(key => (
-                <option key={key} value={key}>
-                  {key}
-                </option>
-              ))}
-            </select>
-          </label>
-          {colourNote && <div style={styles.hint}>{colourNote}</div>}
-          {marks.map(mark => (
-            <div key={mark.variable} style={styles.hint}>
-              {layers.length > 1 ? `${mark.variable}: ` : ''}
-              {mark.text}
-            </div>
+          <option value="">{automaticColourLabel(spec.color, colorable)}</option>
+          {inside.map(key => (
+            <option key={key} value={key}>
+              {key}
+            </option>
           ))}
-        </Section>
-      )}
-
-      <Section
-        title="Axis lines"
-        hint="Lines across the axis, added from Data → Layers (+ Add layer → Event / axis lines). A one-number variable draws one line per trace (a mean and its spread when averaged); a list of numbers draws one line per event."
-      >
-        {references.map(ref => {
-          const variable = ref.slots?.value?.variable ?? ref.name
-          const problem = refReports.find(r => r.variable === variable)?.problem
-          return (
-            <div key={ref.name}>
-              <label style={styles.factorRow}>
-                <span style={styles.factorName}>{variable}</span>
-                <select
-                  value={ref.axis ?? 'x'}
-                  onChange={e => dispatchSpec({ type: 'setAxisLineAxis', layer: ref.name, axis: e.target.value as 'x' | 'y' })}
-                  style={styles.select}
-                >
-                  <option value="x">Vertical (x = value)</option>
-                  <option value="y">Horizontal (y = value)</option>
-                </select>
-                <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'removeLayer', name: ref.name })}>
-                  ✕
-                </button>
-              </label>
-              {problem && <div style={{ ...styles.hint, color: 'var(--ps-error)' }}>{problem}</div>}
-            </div>
-          )
-        })}
-      </Section>
-    </Group>
+        </select>
+      </label>
+      {colourNote && <div style={styles.hint}>{colourNote}</div>}
+    </Section>
   )
 }
 

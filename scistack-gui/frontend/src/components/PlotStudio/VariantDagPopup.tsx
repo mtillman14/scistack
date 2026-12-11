@@ -233,6 +233,10 @@ interface Props {
    *  they are two different questions — "what am I plotting" precedes "which
    *  version of it" — and the canvas is the right picture for both. */
   pick?: boolean
+  /** With `pick`: open on `variable`'s variants (step two), "← Variable"
+   *  still leading back to the pick. A layer's input: it has a variable
+   *  already, and the same popup changes it. */
+  startChosen?: boolean
   /** Variables that may be picked in step one, besides `variable` itself. */
   pickable?: string[]
   /** Why each other variable may not be picked, from `stackable_report`. */
@@ -272,6 +276,7 @@ export default function VariantDagPopup({
   subtitle,
   applyLabel = 'Apply',
   pick = false,
+  startChosen = false,
   pickable = [],
   refusals = {},
   oneChoice = false,
@@ -288,7 +293,7 @@ export default function VariantDagPopup({
   const [axesError, setAxesError] = useState('')
   // null while step one is still open. In edit mode there is no step one, so it
   // is the variable being edited from the start and nothing else can set it.
-  const [chosen, setChosen] = useState<string | null>(pick ? null : variable)
+  const [chosen, setChosen] = useState<string | null>(pick && !(startChosen && variable) ? null : variable)
   const error = canvasError || axesError
 
   // --- the chosen variable's axes -----------------------------------------

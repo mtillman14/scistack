@@ -33,6 +33,12 @@ import {
   VALUE_SLOT,
   addAxisLine,
   addLayer,
+  chooseLayerFunction,
+  duplicateLayer,
+  moveLayer,
+  setLayerLevel,
+  setLayerVisible,
+  type FunctionChoice,
   layersOf,
   leadLayer,
   removeLayer,
@@ -88,11 +94,17 @@ export type PlotSpecAction =
   // Data: layers (layers.ts)
   | { type: 'addLayer'; layer: Layer }
   | { type: 'removeLayer'; name: string }
+  | { type: 'setLayerVisible'; layer: string; visible: boolean }
+  | { type: 'moveLayer'; layer: string; index: number }
+  | { type: 'duplicateLayer'; layer: string }
   | { type: 'renameLayer'; from: string; to: string }
   | { type: 'setLayerKind'; layer: string; kind: PlotKind; slots: string[]; custom?: Layer['custom'] }
   | { type: 'setSlotVariable'; layer: string; slot: string; variable: string }
   | { type: 'setSlotVariant'; layer: string; slot: string; variant: Record<string, string> }
   | { type: 'setLayerColour'; layer: string; colour: string | null }
+  | { type: 'setLayerLevel'; layer: string; level: string | null }
+  | { type: 'setLayerFunction'; layer: string; entry: FunctionChoice }
+  | { type: 'setLayerStyle'; layer: string; field: 'alpha' | 'line_weight' | 'marker_size'; value: number | null }
   | ({ type: 'setXMeasure'; name: string | null } & OnLayer)
   | { type: 'setTimeZone'; mode: string }
   // Figure (layers.ts)
@@ -160,6 +172,12 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return addLayer(spec, action.layer)
     case 'removeLayer':
       return removeLayer(spec, action.name)
+    case 'setLayerVisible':
+      return setLayerVisible(spec, action.layer, action.visible)
+    case 'moveLayer':
+      return moveLayer(spec, action.layer, action.index)
+    case 'duplicateLayer':
+      return duplicateLayer(spec, action.layer).spec
     case 'renameLayer':
       return renameLayer(spec, action.from, action.to)
     case 'setLayerKind':
@@ -170,6 +188,12 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setSlotVariant(spec, action.layer, action.slot, action.variant)
     case 'setLayerColour':
       return setLayerSetting(spec, action.layer, 'colour', action.colour ?? undefined)
+    case 'setLayerLevel':
+      return setLayerLevel(spec, action.layer, action.level)
+    case 'setLayerFunction':
+      return chooseLayerFunction(spec, action.layer, action.entry)
+    case 'setLayerStyle':
+      return setLayerSetting(spec, action.layer, action.field, action.value ?? undefined)
     case 'setXMeasure':
       // With an x variable only the x–y kinds draw, so the kind follows
       // (continuousKinds.kindForXMeasure).

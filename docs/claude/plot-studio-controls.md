@@ -5,6 +5,59 @@ and the toolbar over the figure. This file answers "where does control X go,
 and which field does it write?" when a control is added or moved.
 The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
+## The three-section rail (2026-12-10)
+
+Plan and decisions: `.claude/plan-plot-studio-three-section-rail.md`. The
+rail of the full studio is three sections, top to bottom. Design-only mode
+(StatStudio's rail) is unchanged: Data, the caller's group, Structure.
+
+| Section | Component | What it holds |
+|---|---|---|
+| **Layers** (pinned; the rest scrolls) | `LayersList.tsx` | Every layer of the spec in list order = draw order (the last is on top). Per row: grip, checkbox (`Layer.visible`), name, `first` tag on the first shown layer, `no data`, the function's label, ✕. Under it: `+ Add layer…` (`AddLayerControl`, the type first, then the variable; axis lines too) and `Duplicate`. |
+| **Layer** (group `layer`) | `LayerSettings.tsx` | The selected layer: Name, Function, Call once per, Inputs, Placement, Style, then the type's own options (`ChartGroup bare`) for the first shown layer. An axis-line layer shows its direction only. |
+| **Figure** (group `figure`) | `FigureSettings.tsx` | `One figure per…` (`FigureLevelSection`), then the Appearance sections without their header (`AppearanceGroup bare`): X axis, Y axis, Panels, Colours, Text, Marks (sample weight), Labels, Size, Figure hooks. |
+| **Not yet redesigned** (group `parked`, closed) | `ParkedGroup` in `FigureSettings.tsx` | Colours by key, Data (location, filters, time zone; no Layers section), Structure, Statistics: exactly the old groups, nested. |
+
+| Control | Writes (reducer action) | Who decides what is offered |
+|---|---|---|
+| Row click / ↑ ↓ | `selectedLayer` (view state, `useStudioCore`; `layers.selectedLayerName` falls back to the first shown layer) | — |
+| Checkbox / Space | `Layer.visible` (`setLayerVisible`) | `slots.shown_layers` |
+| Drag / Alt+↑↓ | the order of `layers` (`moveLayer`) | `render.base.draw_units` |
+| ✕ / Delete | `removeLayer`; selection moves to `neighbourAfterRemoval` | — |
+| Duplicate | `duplicateLayer` (copy after its source, new unique name, selected) | — |
+| Name | `renameLayer` (a taken name is refused and logged) | — |
+| Function | `setLayerFunction` → `layers.chooseLayerFunction`: kind, slots, `summary` and, for a summary, `level`, all from the chosen entry | `capabilities.layers[].kinds[]` (`available`, `reason`, `on_top`, `summary`, `level`) |
+| Call once per | `Layer.level` (`setLayerLevel`) | `capabilities.layers[].levels` (`model/levels.py`) |
+| Inputs | `setSlotVariable` / `setXMeasure`, then `setSlotVariant`, from `VariantDagPopup` (`pick` + `startChosen` + `oneChoice`: opens on the variant, "← Variable" changes the variable). A CSV plot has no canvas: a plain select. | `plot_slot_candidates` |
+| Placement | `Layer.panel` (`setLayerPanel`) | `capabilities.panels` |
+| Colour / Opacity / Line thickness / Point size / Shade | `Layer.colour`, `alpha`, `line_weight`, `marker_size`, `shade` (`setLayerColour`, `setLayerStyle`, `setShade`) | `capabilities.layers[].style` (`slots.STYLE_SETTINGS`); empty for a `plot_` function |
+
+A layer called at a level above the figure's is allowed; `CoarserNotice`
+shows the backend's sentence (`coarser_than_figure`) in a popup once, when a
+choice makes it so, and the sentence stays in the Layer settings.
+
+Logs: `[Plot Studio] layer_select | layer_move | layer_visible | layer_remove |
+layer_duplicate | layer_rename | layer_function | layer_level | layer_input |
+coarser_than_figure`.
+
+Tests: `layers.test.ts`, `plotSpecReducer.test.ts`, `sidebarGroups.test.ts`
+(pure logic); `scistack-gui/tests/e2e/test_plot_layers_journey.py` drives the
+real GUI and asserts on the DOM itself (`rail_dom`, `FIGURE_DOM`: rows,
+selection, checkboxes, option lists, the popup, the drawn traces) with a
+screenshot per step.
+
+Known gaps (80/20, say no until needed):
+- The type's own options (bins, fit line, per-record value) and the mark
+  sentence under Call once per are reported for the first shown layer only.
+- Levels are offered for the numeric types (line, mean ± spread, x–y) only.
+- Layers that draw alike in one reduction group are one draw unit; plotly bars
+  stay under scatters; exported code does not set z-order and draws only the
+  lead reduction group (hidden layers are left out, with a comment).
+- An axis line's variable is fixed once added (remove and add to change it).
+
+The sections below describe each old group's controls; they are still right
+for what each control writes, wherever the group is now mounted.
+
 ## Principles
 
 1. **Workflow order.** The rail has six collapsible groups, in the order a figure

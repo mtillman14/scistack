@@ -1,7 +1,10 @@
 /**
- * The Plot Studio controls rail, grouped in the order a figure is built:
- * DATA → FIGURE → CHART → STRUCTURE → STATISTICS → APPEARANCE
- * (docs/claude/plot-studio-controls.md).
+ * The Plot Studio controls rail (docs/claude/plot-studio-controls.md): the
+ * Layers list, then LAYER (the selected layer's settings) → FIGURE → NOT YET
+ * REDESIGNED, which holds the groups the three-section rail has not taken in
+ * (DATA, STRUCTURE, STATISTICS). CHART's and APPEARANCE's sections are
+ * mounted inside LAYER and FIGURE; design-only mode (StatStudio's rail)
+ * still shows DATA and STRUCTURE as groups of their own.
  *
  * React-free, so `npm test` can run it. Three things live here:
  * - which groups exist and which start open, and the tolerant reader for the
@@ -12,18 +15,22 @@
  *   the spec; they never decide anything the backend decides.
  */
 
-export type GroupId = 'data' | 'figure' | 'chart' | 'structure' | 'statistics' | 'appearance'
+export type GroupId = 'layer' | 'data' | 'figure' | 'chart' | 'structure' | 'statistics' | 'appearance' | 'parked'
 
-export const GROUP_ORDER: GroupId[] = ['data', 'figure', 'chart', 'structure', 'statistics', 'appearance']
+export const GROUP_ORDER: GroupId[] = ['layer', 'figure', 'parked', 'data', 'chart', 'structure', 'statistics', 'appearance']
 
 /** Appearance is long and visited last, so it starts closed. */
 export const DEFAULT_OPEN: Record<GroupId, boolean> = {
+  layer: true,
   data: true,
   figure: true,
   chart: true,
   structure: true,
   statistics: true,
   appearance: false,
+  // "Not yet redesigned": the controls the three-section rail has not
+  // taken in yet (rail plan, D4). Closed until wanted.
+  parked: false,
 }
 
 export const OPEN_GROUPS_STORAGE_KEY = 'scistack.plotStudio.openGroups'

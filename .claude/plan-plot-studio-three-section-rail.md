@@ -159,3 +159,33 @@ targets.
 - D7. **"Colours by key" is parked with Grouping**: it stays in the "Not yet
   redesigned" group and is not part of Figure settings. A layer's own colour
   (Layer settings → Style) is unaffected. Stage 6 drops it from its list.
+
+## Changes made while implementing
+
+- **Stage 1 (done, 2026-12-10).** As planned. Draw order needed one more
+  thing than the plan said: matplotlib draws by artist type, so
+  `mpl._stack_above` sets z per layer. Exported code does not set z yet.
+- **Stage 2 (done, 2026-12-10).** `Layer.summary` is KEPT, not removed: the
+  rail no longer shows it as a switch (the Function choice sets it, from
+  `capabilities.layers[].kinds[].summary`), but x–y layers saved with Summary
+  still average and no saved plot is refused. The level rules live in the new
+  `scistackplot/model/levels.py`. The first shown layer cannot be coarser
+  than the figure (its fan-out is the figures): the rail explains instead.
+  Levels are offered for the numeric types only (line, mean ± spread, x–y);
+  categorical types keep summarising through their kind (parked).
+- **Stages 3–7 (done, 2026-12-10), committed together** (they were built
+  and checked in the running GUI as one rail). Differences from the plan:
+  - Figure settings mounts the old Appearance sections as they were
+    (`AppearanceGroup bare`) under "One figure per…", rather than regrouping
+    them into Titles / Font sizes / Tick labels / Axis limits / Legend. The
+    controls are all there; the regrouping is a later, purely visual move.
+  - The type's own options (bins, fit line…) show for the first shown layer
+    only: the backend reports them for that layer only.
+  - Axis lines are rows of the Layers list (their old Figure section is gone).
+  - Verification drives the real GUI and reads the DOM (user request,
+    2026-12-10): `tests/e2e/test_plot_layers_journey.py` (`rail_dom`,
+    `FIGURE_DOM`), a screenshot per step. Two things only the screen showed:
+    a mean on top of a line was refused as "the first shown layer" when it
+    was called once per record (now its own sentence), and the mean's hint
+    read "one line per trial" (the line's words; now shown for the first
+    shown layer only).

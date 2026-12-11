@@ -573,6 +573,61 @@ export interface LayerRowsProps {
 const AXIS_CHOICE = 'axis:'
 
 /**
+ * "+ Add layer": the TYPE first, then the variable (the picker `onAddKind`
+ * opens). A type that cannot go on top of the first layer is greyed with the
+ * backend's reason; axis lines are layers too. One control for the Layers
+ * list and for the design-only rail's rows.
+ */
+export function AddLayerControl({
+  addKinds = [], axisCandidates = [], onAddKind, onAddAxisLine, onAdd,
+}: Pick<LayerRowsProps, 'addKinds' | 'axisCandidates' | 'onAddKind' | 'onAddAxisLine' | 'onAdd'>) {
+  return addKinds.length > 0 && onAddKind ? (
+        // The TYPE first, then the variable (Stage 8). A type that cannot go
+        // on top of the first layer is greyed with the backend's reason (D1).
+        <select
+          data-testid="add-layer"
+          value=""
+          onChange={e => {
+            const value = e.target.value
+            if (value.startsWith(AXIS_CHOICE)) onAddAxisLine?.(value.slice(AXIS_CHOICE.length))
+            else {
+              const entry = addKinds.find(k => k.kind === value)
+              if (entry) onAddKind(entry)
+            }
+          }}
+          style={styles.variantAdd}
+          title="Add a layer: choose how it is drawn, then the variable it draws"
+        >
+          <option value="">+ Add layer…</option>
+          <optgroup label="Plot type">
+            {addKinds.map(k => (
+              <option key={k.kind} value={k.kind} disabled={!k.available} title={k.reason ?? undefined}>
+                {KIND_LABELS[k.kind] ?? k.kind}{k.available ? '' : ' (not on top of the first layer)'}
+              </option>
+            ))}
+          </optgroup>
+          {axisCandidates.length > 0 && onAddAxisLine && (
+            <optgroup label="Event / axis lines">
+              {axisCandidates.map(name => (
+                <option key={name} value={`${AXIS_CHOICE}${name}`}>{name}</option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      ) : (
+        <button
+          type="button"
+          style={styles.variantAdd}
+          onClick={onAdd}
+          title="Plot another variable, or another variant of one, as a new layer"
+        >
+          + Add layer
+        </button>
+      )
+}
+
+
+/**
  * The Layers section: per layer, its name, its variable (the value / y slot,
  * picked from `plot_slot_candidates`), its plot type (the kinds the backend
  * says THIS layer may use), its x when the type has one, and "⋔ Variant" to
@@ -755,49 +810,7 @@ export function LayerRows({
           </div>
         )
       })}
-      {addKinds.length > 0 && onAddKind ? (
-        // The TYPE first, then the variable (Stage 8). A type that cannot go
-        // on top of the first layer is greyed with the backend's reason (D1).
-        <select
-          data-testid="add-layer"
-          value=""
-          onChange={e => {
-            const value = e.target.value
-            if (value.startsWith(AXIS_CHOICE)) onAddAxisLine?.(value.slice(AXIS_CHOICE.length))
-            else {
-              const entry = addKinds.find(k => k.kind === value)
-              if (entry) onAddKind(entry)
-            }
-          }}
-          style={styles.variantAdd}
-          title="Add a layer: choose how it is drawn, then the variable it draws"
-        >
-          <option value="">+ Add layer…</option>
-          <optgroup label="Plot type">
-            {addKinds.map(k => (
-              <option key={k.kind} value={k.kind} disabled={!k.available} title={k.reason ?? undefined}>
-                {KIND_LABELS[k.kind] ?? k.kind}{k.available ? '' : ' (not on top of the first layer)'}
-              </option>
-            ))}
-          </optgroup>
-          {axisCandidates.length > 0 && onAddAxisLine && (
-            <optgroup label="Event / axis lines">
-              {axisCandidates.map(name => (
-                <option key={name} value={`${AXIS_CHOICE}${name}`}>{name}</option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      ) : (
-        <button
-          type="button"
-          style={styles.variantAdd}
-          onClick={onAdd}
-          title="Plot another variable, or another variant of one, as a new layer"
-        >
-          + Add layer
-        </button>
-      )}
+      <AddLayerControl addKinds={addKinds} axisCandidates={axisCandidates} onAddKind={onAddKind} onAddAxisLine={onAddAxisLine} onAdd={onAdd} />
     </div>
   )
 }

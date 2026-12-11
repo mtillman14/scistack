@@ -154,6 +154,47 @@ export const styles: Record<string, React.CSSProperties> = {
     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   },
   groupBody: { padding: '4px 0 4px 16px' },
+  // --- The three-section rail (LayersList / LayerSettings / FigureSettings) ---
+  // The Layers list is pinned: the settings below scroll, the list stays.
+  railPinned: { flexShrink: 0 },
+  railScroll: { flex: 1, minHeight: 0, overflowX: 'hidden', overflowY: 'auto' },
+  layersBlock: { borderBottom: '1px solid var(--ps-border)', paddingBottom: 6, marginBottom: 4 },
+  layersHead: { display: 'flex', alignItems: 'baseline', gap: 6, padding: '6px 0', minWidth: 0 },
+  layersList: {
+    maxHeight: 168, overflowY: 'auto', border: '1px solid var(--ps-border-strong)', borderRadius: 4,
+    background: 'var(--ps-control)', padding: 2, outlineOffset: 1,
+  },
+  layerRow: {
+    display: 'flex', alignItems: 'center', gap: 5, padding: '3px 4px', borderRadius: 3,
+    cursor: 'pointer', fontSize: 11, color: 'var(--ps-text-body)', minWidth: 0,
+    borderTop: '2px solid transparent', userSelect: 'none',
+  },
+  layerRowSelected: { background: 'var(--ps-accent-bg-strong)', color: 'var(--ps-text-strong)' },
+  layerRowDrop: { borderTop: '2px solid var(--ps-accent)' },
+  layerRowHidden: { opacity: 0.5 },
+  layerGrip: { cursor: 'grab', color: 'var(--ps-text-muted)', fontSize: 9, letterSpacing: -2, flexShrink: 0 },
+  layerRowName: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  layerRowKind: { fontSize: 9, color: 'var(--ps-text-muted)', flexShrink: 0, whiteSpace: 'nowrap' },
+  layersFoot: { display: 'flex', gap: 6, marginTop: 6, alignItems: 'center', flexWrap: 'wrap' },
+  // A layer input: the variable and the variant it draws, opening the canvas.
+  inputButton: {
+    flex: 1, minWidth: 0, textAlign: 'left', padding: '3px 8px', background: 'var(--ps-control)',
+    color: 'var(--ps-accent-text-light)', border: '1px solid var(--ps-accent-border)', borderRadius: 4,
+    cursor: 'pointer', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
+  wideSelect: {
+    background: 'var(--ps-control)', color: 'var(--ps-text-body)', border: '1px solid var(--ps-border-strong)',
+    borderRadius: 4, fontSize: 11, padding: '2px 4px', flex: 1, minWidth: 0, maxWidth: 190,
+  },
+  noticeBackdrop: {
+    position: 'fixed', inset: 0, background: 'var(--ps-shadow)', zIndex: 1000,
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+  },
+  noticeBox: {
+    background: 'var(--ps-bg)', color: 'var(--ps-text-body)', border: '1px solid var(--ps-border-strong)',
+    borderRadius: 6, padding: 16, maxWidth: 420, fontSize: 12, lineHeight: 1.5,
+    boxShadow: '0 8px 30px var(--ps-shadow)',
+  },
   section: { marginBottom: 14 },
   sectionTitleRow: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
@@ -265,7 +306,7 @@ export const styles: Record<string, React.CSSProperties> = {
     borderRadius: 3, padding: '0 3px', textTransform: 'uppercase',
   },
   variantAdd: {
-    alignSelf: 'flex-start', padding: '3px 10px', background: 'transparent',
+    alignSelf: 'flex-start', padding: '3px 10px', background: 'transparent', maxWidth: '100%', minWidth: 0,
     color: 'var(--ps-accent-text)', border: '1px dashed var(--ps-accent-border)', borderRadius: 4,
     cursor: 'pointer', fontSize: 11,
   },

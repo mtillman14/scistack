@@ -1,0 +1,362 @@
+// Section 2 of the three-section rail (.claude/plan-plot-studio-three-section-rail.md):
+// the settings of the layer selected in the Layers list. Its name, the
+// function that draws it, the level one call of that function gets ("Call
+// once per"), its inputs (each picked on the pipeline canvas), where it is
+// drawn, and its look.
+//
+// Nothing here decides what a function, level or style MEANS: which
+// functions and levels are offered, what choosing one sets, which style
+// settings a type has and every sentence shown are the backend's
+// (`capabilities.layers[]`: scistackplot model/capability.py, levels.py,
+// slots.py). Every edit is a `plotSpecReducer` action.
+import { useEffect, useRef, useState } from 'react'
+import type { PlotStudioState } from './usePlotStudio'
+import { Group, Section } from '../Studio/RailGroup'
+import { styles } from './plotStudioStyles'
+import { StepperInput, WeightInput } from './PlotStudioControls'
+import { KIND_LABELS, type LayerInfo } from './plotStudioTypes'
+import { WHOLE_DATASET, X_SLOT, isAxisLine, layersOf, leadLayer, selectedLayerName } from './layers'
+import { drawnLayerColour, type Colorable } from './colorEdit'
+import { ChartGroup } from './PlotStudioRail'
+import { functionLabel } from './LayersList'
+import { weightTitle } from './markWeights'
+
+const SLOT_LABELS: Record<string, string> = { value: 'Data', x: 'x', y: 'y' }
+/** `Layer` defaults (scistackplot.model.spec.Layer), shown as placeholders. */
+const DEFAULT_ALPHA = 0.85
+const DEFAULT_MARKER = 36
+
+export function LayerSettings({ s }: { s: PlotStudioState }) {
+  const {
+    spec, capabilities, csvPath, dispatchSpec, selectedLayer, setSelectedLayer, setInputEditor,
+    openGroups, toggleGroup, layerRows, figures, markWeights,
+  } = s
+  if (!spec) return null
+  const name = selectedLayerName(spec, selectedLayer)
+  const layer = layersOf(spec).find(l => l.name === name)
+  if (!layer || name === null) {
+    return (
+      <Group title="Layer" open={openGroups.layer} onToggle={() => toggleGroup('layer')} summary="none selected">
+        <div style={styles.hint}>Add a layer in the list above: a plot type, then the variable it draws.</div>
+      </Group>
+    )
+  }
+  const info: LayerInfo | undefined = capabilities?.layers?.find(e => e.name === name)
+  const row = layerRows.find(r => r.name === name)
+  const isLead = leadLayer(spec)?.name === name
+  const axisLine = isAxisLine(layer)
+  // An axis line is added from the list (+ Add layer), never chosen as a function.
+  const kinds = (info?.kinds ?? []).filter(k => k.kind !== 'axis_line')
+  const current = kinds.find(k => k.kind === layer.kind && (!k.function || k.selected))
+  const slotNames = current?.slots ?? Object.keys(layer.slots ?? {})
+  const style = info?.style ?? []
+  const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
+  const drawnColour = layer.colour ?? drawnLayerColour(colorable, name)
+  const others = layersOf(spec).filter(l => !isAxisLine(l)).map(l => l.name)
+  const first = others[0]
+  // What the layer draws, in the backend's words. The report is per VARIABLE,
+  // so it is shown for the first shown layer only: two layers of one variable
+  // (a line and its mean) would otherwise both read as the first.
+  const mark = isLead ? capabilities?.marks?.find(m => m.variable === row?.variable) : undefined
+
+  return (
+    <Group
+      title="Layer"
+      open={openGroups.layer}
+      onToggle={() => toggleGroup('layer')}
+      summary={`${name} · ${functionLabel(layer)}`}
+    >
+      <div data-testid="layer-settings" data-layer={name}>
+        <label style={styles.factorRow}>
+          <span style={styles.factorName}>Name</span>
+          <input
+            key={`name-${name}`}
+            defaultValue={name}
+            data-testid="layer-name"
+            onBlur={e => {
+              const to = e.target.value.trim()
+              if (!to || to === name) return
+              if (layersOf(spec).some(l => l.name === to)) {
+                console.warn('[Plot Studio] layer_rename refused: the name is taken', to)
+                e.target.value = name
+                return
+              }
+              console.info('[Plot Studio] layer_rename', name, '->', to)
+              dispatchSpec({ type: 'renameLayer', from: name, to })
+              setSelectedLayer(to)
+            }}
+            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+            style={styles.variantNameInput}
+            title="The layer's name: its legend entry"
+          />
+        </label>
+
+        {axisLine ? (
+          <label style={styles.factorRow}>
+            <span style={styles.factorName}>{layer.slots?.value?.variable ?? name}</span>
+            <select
+              value={layer.axis ?? 'x'}
+              onChange={e => dispatchSpec({ type: 'setAxisLineAxis', layer: name, axis: e.target.value as 'x' | 'y' })}
+              style={styles.wideSelect}
+              title="A one-number variable draws one line per trace, in the trace's colour"
+            >
+              <option value="x">Vertical (x = value)</option>
+              <option value="y">Horizontal (y = value)</option>
+            </select>
+          </label>
+        ) : (
+          <>
+            <label style={styles.factorRow}>
+              <span style={styles.factorName}>Function</span>
+              <select
+                data-testid="layer-function"
+                value={current ? current.id ?? current.kind : layer.kind}
+                onChange={e => {
+                  const entry = kinds.find(k => (k.id ?? k.kind) === e.target.value)
+                  if (!entry) return
+                  console.info('[Plot Studio] layer_function', name, layer.kind, '->', entry.kind, { summary: entry.summary, level: entry.level, slots: entry.slots })
+                  dispatchSpec({ type: 'setLayerFunction', layer: name, entry })
+                }}
+                style={styles.wideSelect}
+                title="What draws this layer: a built-in plot type, or a plot_ function of yours"
+              >
+                {!current && <option value={layer.kind}>{functionLabel(layer)}</option>}
+                {kinds.map(k => {
+                  // Greyed with the backend's reason: it cannot draw this
+                  // data, or cannot go on top of the layer it shares a panel with.
+                  const refused = (!k.available || Boolean(k.on_top)) && k !== current
+                  return (
+                    <option key={k.id ?? k.kind} value={k.id ?? k.kind} disabled={refused} title={(k.on_top || k.reason) ?? undefined}>
+                      {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+
+            {(info?.levels?.length ?? 0) > 0 && (
+              <label style={styles.factorRow}>
+                <span style={styles.factorName}>Call once per</span>
+                <select
+                  data-testid="layer-level"
+                  value={info?.level ?? ''}
+                  onChange={e => {
+                    console.info('[Plot Studio] layer_level', name, info?.level, '->', e.target.value)
+                    dispatchSpec({ type: 'setLayerLevel', layer: name, level: e.target.value || null })
+                  }}
+                  style={styles.wideSelect}
+                  title="The schema key one call of the function gets the data of: a line per trial, or one mean ± spread per session"
+                >
+                  {(info?.levels ?? []).map(l => (
+                    <option key={l.level} value={l.level} disabled={!l.available} title={l.reason ?? undefined}>
+                      {l.level === WHOLE_DATASET ? 'the whole dataset' : l.level}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {mark && <div style={styles.hint} data-testid="layer-mark-text">{mark.text}</div>}
+            {info?.coarser_than_figure && (
+              <div style={styles.customWarn} data-testid="layer-coarser">{info.coarser_than_figure}</div>
+            )}
+
+            <Section title="Inputs" hint="Each input is a variable and the one variant of it this layer draws (the latest code unless you choose). Click one to pick both on the pipeline canvas.">
+              {slotNames.map(slot => {
+                const filled = layer.slots?.[slot]
+                const label = info?.slots?.[slot]?.label
+                const offered = row?.candidates[slot] ?? []
+                return (
+                  <div key={slot} style={styles.factorRow}>
+                    <span style={styles.factorName}>{SLOT_LABELS[slot] ?? slot}</span>
+                    {csvPath ? (
+                      // A CSV has one table and no canvas: the column, from a list.
+                      <select
+                        value={filled?.variable ?? ''}
+                        onChange={e => {
+                          if (slot === X_SLOT) dispatchSpec({ type: 'setXMeasure', name: e.target.value || null, layer: name })
+                          else if (e.target.value) dispatchSpec({ type: 'setSlotVariable', layer: name, slot, variable: e.target.value })
+                        }}
+                        style={styles.wideSelect}
+                      >
+                        {!filled?.variable && <option value="">choose…</option>}
+                        {[...new Set([...(filled?.variable ? [filled.variable] : []), ...offered])].map(v => (
+                          <option key={v} value={v}>{v}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`layer-input-${slot}`}
+                        style={styles.inputButton}
+                        onClick={() => {
+                          console.info('[Plot Studio] layer_input open', name, slot)
+                          setInputEditor({ layer: name, slot })
+                        }}
+                        title="Choose the variable and its variant on the pipeline canvas"
+                      >
+                        ⋔ {filled?.variable ? `${filled.variable}${label ? ` · ${label}` : ''}` : 'choose…'}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+              {row && Object.keys(row.frozen).length > 0 && (
+                <div style={styles.hint}>
+                  This saved plot shows the code version it was saved with (
+                  {Object.entries(row.frozen).map(([column, level]) => `${column.replace(/^Code:/, '')} ${level}`).join(', ')}
+                  ). Choose a variant to change it.
+                </div>
+              )}
+              {row?.followLatest && <div style={styles.hint}>This saved plot always shows the latest code version.</div>}
+              {info?.rows === 0 && (
+                <div style={styles.customWarn}>{info.notes.join(' ') || 'This layer drew no records.'}</div>
+              )}
+              {info?.rows !== 0 && (info?.notes ?? []).map(note => <div key={note} style={styles.hint}>{note}</div>)}
+            </Section>
+
+            {Boolean(spec.figure_level) && others.length > 1 && (
+              <Section title="Placement" hint="Where this layer is drawn: on top of the first layer (the default), in a panel of its own, or in another layer's panel.">
+                <label style={styles.factorRow}>
+                  <span style={styles.factorName}>Panel</span>
+                  <select
+                    data-testid="layer-panel-select"
+                    value={layer.panel ?? ''}
+                    onChange={e => dispatchSpec({ type: 'setLayerPanel', layer: name, anchor: e.target.value || null })}
+                    style={styles.wideSelect}
+                  >
+                    <option value="">{name === first ? 'Own panel' : `On top of ${first}`}</option>
+                    {name !== first && <option value={name}>Own panel</option>}
+                    {others.filter(o => o !== name && o !== first).map(o => <option key={o} value={o}>With {o}</option>)}
+                  </select>
+                </label>
+                {row?.panelConflict && <div style={{ ...styles.hint, color: 'var(--ps-error)' }}>{row.panelConflict}</div>}
+              </Section>
+            )}
+
+            <Section title="Style">
+              {style.length === 0 && (
+                <div style={styles.hint}>
+                  {layer.kind === 'custom'
+                    ? 'A function of yours sets its own look, in its code.'
+                    : 'This type has no style settings of its own.'}
+                </div>
+              )}
+              {style.includes('colour') && (
+                <div style={styles.factorRow}>
+                  <span style={styles.factorName}>Colour</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="color"
+                      data-testid="layer-colour"
+                      value={drawnColour ?? undefined}
+                      onChange={e => dispatchSpec({ type: 'setLayerColour', layer: name, colour: e.target.value })}
+                      title={layer.colour ? `This layer's colour (${layer.colour})` : "This layer's colour (automatic until you pick one)"}
+                      style={{ width: 28, height: 20, padding: 0, border: 'none', background: 'none' }}
+                    />
+                    {layer.colour
+                      ? <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'setLayerColour', layer: name, colour: null })} title="Back to the automatic colour">auto</button>
+                      : <span style={styles.hint}>automatic</span>}
+                  </span>
+                </div>
+              )}
+              {style.includes('alpha') && (
+                <label style={styles.factorRow} title="How solid the marks are: 0 is invisible, 1 is solid">
+                  <span style={styles.factorName}>Opacity</span>
+                  <StepperInput
+                    value={layer.alpha ?? null}
+                    fallback={DEFAULT_ALPHA}
+                    step={0.05}
+                    min={0.05}
+                    decimals={2}
+                    allowBlank
+                    placeholder={String(DEFAULT_ALPHA)}
+                    onChange={value => dispatchSpec({ type: 'setLayerStyle', layer: name, field: 'alpha', value: value === null ? null : Math.min(1, value) })}
+                  />
+                </label>
+              )}
+              {style.includes('line_weight') && (
+                <WeightInput
+                  label="Line thickness"
+                  value={layer.line_weight ?? null}
+                  title={isLead ? weightTitle(markWeights?.lines, 'lines') : 'A multiplier on the line width the figure chose'}
+                  onChange={value => dispatchSpec({ type: 'setLayerStyle', layer: name, field: 'line_weight', value })}
+                />
+              )}
+              {style.includes('marker_size') && (
+                <label style={styles.factorRow} title="The points' area, in points squared (matplotlib's s)">
+                  <span style={styles.factorName}>Point size</span>
+                  <StepperInput
+                    value={layer.marker_size ?? null}
+                    fallback={DEFAULT_MARKER}
+                    step={4}
+                    min={1}
+                    allowBlank
+                    placeholder={String(DEFAULT_MARKER)}
+                    onChange={value => dispatchSpec({ type: 'setLayerStyle', layer: name, field: 'marker_size', value })}
+                  />
+                </label>
+              )}
+              {style.includes('shade') && (
+                <label style={styles.factorRow} title="One colour for every record, or light → dark through them">
+                  <span style={styles.factorName}>Shade</span>
+                  <select
+                    value={layer.shade ?? 'mono'}
+                    onChange={e => dispatchSpec({ type: 'setShade', shade: e.target.value as 'gradient' | 'mono', layer: name })}
+                    style={styles.wideSelect}
+                  >
+                    <option value="mono">One colour</option>
+                    <option value="gradient">Light → dark</option>
+                  </select>
+                </label>
+              )}
+            </Section>
+
+            {/* The type's own options (bins, fit line, a plot_ function's
+                options, a new function file). The backend reports them for
+                the first shown layer only, so they are shown for that one. */}
+            {isLead && <ChartGroup s={s} bare />}
+          </>
+        )}
+      </div>
+    </Group>
+  )
+}
+
+/**
+ * The popup for a layer called at a level ABOVE the figure's (rail plan, D6:
+ * allowed, with a popup). Shown once when a choice makes it so: the sentence
+ * is the backend's (`capabilities.layers[].coarser_than_figure`), and it stays
+ * in the Layer settings afterwards.
+ */
+export function CoarserNotice({ s }: { s: PlotStudioState }) {
+  const layers = s.capabilities?.layers
+  // What each layer said last time; null until the first report (a plot
+  // opened this way does not greet the user with a popup).
+  const seen = useRef<Record<string, string | null> | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  useEffect(() => {
+    if (!layers) return
+    const now: Record<string, string | null> = {}
+    for (const layer of layers) now[layer.name] = layer.coarser_than_figure ?? null
+    const before = seen.current
+    seen.current = now
+    if (before === null) return
+    const fresh = Object.entries(now).find(([name, said]) => said && name in before && !before[name])
+    if (fresh) {
+      console.info('[Plot Studio] coarser_than_figure', fresh[0], fresh[1])
+      setShown(fresh[1])
+    }
+  }, [layers])
+  if (!shown) return null
+  return (
+    <div style={styles.noticeBackdrop} onClick={() => setShown(null)} data-testid="coarser-notice">
+      <div style={styles.noticeBox} role="alertdialog" aria-label="This layer is coarser than the figure" onClick={e => e.stopPropagation()}>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>This layer covers more than one figure</div>
+        <div>{shown}</div>
+        <div style={{ textAlign: 'right', marginTop: 12 }}>
+          <button type="button" autoFocus style={styles.variantSelectButton} onClick={() => setShown(null)}>OK</button>
+        </div>
+      </div>
+    </div>
+  )
+}

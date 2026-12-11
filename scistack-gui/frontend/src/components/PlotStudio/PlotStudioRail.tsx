@@ -33,8 +33,14 @@ import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection } from './FigureGroup'
 
+/** A rail group, or just its sections (`bare`) when another group of the
+ *  three-section rail holds them (LayerSettings, FigureSettings). */
+function MaybeGroup({ bare, children, ...group }: { bare?: boolean } & Parameters<typeof Group>[0]) {
+  return bare ? <>{children}</> : <Group {...group}>{children}</Group>
+}
+
 /** The rail's Data group, moved verbatim out of PlotStudio's render. */
-export function DataGroup({ s }: { s: PlotStudioState }) {
+export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare?: boolean; layers?: boolean }) {
   const {
     csvPath,
     variable,
@@ -68,7 +74,8 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
   const lead = leadVariable(spec)
   const nameAt = (index: number) => layerRows[index]?.name
   return (
-    <Group
+    <MaybeGroup
+      bare={bare}
       title="Data"
       open={openGroups.data}
       onToggle={() => toggleGroup('data')}
@@ -106,7 +113,7 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
           </div>
         )
       })()}
-      {spec && (
+      {spec && layers && (
         <Section
           title="Layers"
           hint="Each layer is a plot type and the variable it draws, narrowed to one variant (latest code unless you choose). A new layer is drawn on top of the first; each sets its own Individual / Summary, panel and colour."
@@ -213,12 +220,12 @@ export function DataGroup({ s }: { s: PlotStudioState }) {
           />
         </Section>
       )}
-    </Group>
+    </MaybeGroup>
   )
 }
 
 /** The rail's Chart group, moved verbatim out of PlotStudio's render. */
-export function ChartGroup({ s }: { s: PlotStudioState }) {
+export function ChartGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) {
   const {
     csvPath,
     describe,
@@ -245,7 +252,8 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
     setSpec(prev => (prev ? { ...prev, kind: 'custom', custom: { function: fn } } : prev))
   }
   return (
-    <Group
+    <MaybeGroup
+      bare={bare}
       title="Chart"
       open={openGroups.chart}
       onToggle={() => toggleGroup('chart')}
@@ -400,7 +408,7 @@ export function ChartGroup({ s }: { s: PlotStudioState }) {
           />
         </Section>
       )}
-    </Group>
+    </MaybeGroup>
   )
 }
 
@@ -926,7 +934,7 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
 }
 
 /** The rail's Appearance group, moved verbatim out of PlotStudio's render. */
-export function AppearanceGroup({ s }: { s: PlotStudioState }) {
+export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) {
   const {
     csvPath,
     describe,
@@ -979,7 +987,8 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
     autoSummary(textMeta) ??
     (autosized && fontSize === autosized.reference ? autoSummary({ auto: autosized }) : null)
   return (
-    <Group
+    <MaybeGroup
+      bare={bare}
       title="Appearance"
       open={openGroups.appearance}
       onToggle={() => toggleGroup('appearance')}
@@ -1348,12 +1357,12 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
           (Layer.line_weight) and the sample overlay's
           (Layer.sample_weight), on the lead layer. Python says when each applies
           (layout.meta.mark_weights, capabilities.sample_overlay). */}
-      {(markWeights?.lines?.applies ||
+      {((!bare && markWeights?.lines?.applies) ||
         (capabilities?.sample_overlay?.available &&
           capabilities.sample_overlay.form !== 'rug' &&
           capabilities.sample_overlay.shown.length > 0)) && (
         <Section title="Marks">
-          {markWeights?.lines?.applies && (
+          {!bare && markWeights?.lines?.applies && (
             <WeightInput
               label="Line weight"
               value={leadLayer(spec)?.line_weight ?? null}
@@ -1433,7 +1442,7 @@ export function AppearanceGroup({ s }: { s: PlotStudioState }) {
           enabled={!csvPath}
         />
       </Section>
-    </Group>
+    </MaybeGroup>
   )
 }
 
