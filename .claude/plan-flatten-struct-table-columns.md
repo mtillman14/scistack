@@ -170,3 +170,11 @@ Seen in passing, not touched:
   column; the MATLAB run in the log saved such a table. Parity unchecked.
 - That refusal, and a column selection naming a column that does not exist,
   are reported as "SciStack internal error, not caused by your code".
+- 2026-12-11 stages 5-7: MATLAB tests added to `TestTableRoundTrip.m`
+  (`StructTableVar`; WRITTEN BUT NOT RUN, no MATLAB in the devcontainer);
+  `scistackplotdb/tests/test_struct_table_columns.py`; the dead
+  `_flatten_struct_columns` writer and its two helpers removed, the old reader
+  kept and documented; `docs/claude/struct-columns.md` written.
+
+Status: all seven stages done. Open: the user runs the MATLAB suite and the
+full scidb suite.

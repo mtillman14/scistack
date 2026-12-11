@@ -119,10 +119,12 @@ Rules:
 - [A node's recorded shape vs the edges you draw](hidden-path-input-identity.md) — `hidden-path-input-identity.md`
 - [A selection below the iterated level is a variant](selection-variant-axis.md) — `selection-variant-axis.md`
 - [A variable keeps the columns of its first save](variable-column-set.md) — `variable-column-set.md`
+- [Single vs batch save and load: what is duplicated, and what to merge](single-vs-batch-save-load.md) — `single-vs-batch-save-load.md`
 - [Alternate PathInput templates](alternate-pathinput-templates.md) — `alternate-pathinput-templates.md`
 - [Coarse-level inputs and unpopulated schema columns](coarse-level-inputs.md) — `coarse-level-inputs.md`
 - [Column Selection for BaseVariable](column-selection.md) — `column-selection.md`
 - [DuckDB Column Types for Table (DataFrame) Variables](duckdb-column-types.md) — `duckdb-column-types.md`
+- [Struct-valued table columns](struct-columns.md) — `struct-columns.md`
 - [EachOf — Generalized Variant Expansion](each-of-variant-expansion.md) — `each-of-variant-expansion.md`
 - [Expected locations](expected-locations.md) — `expected-locations.md`
 - [Pipeline status: did that step work? (GitHub #28)](pipeline-status.md) — `pipeline-status.md`

@@ -1,0 +1,117 @@
+# Struct-valued table columns
+
+Built 2026-12-11 from `.claude/plan-flatten-struct-table-columns.md`.
+
+## The rule
+
+A table (DataFrame) column that holds a struct (a dict) in every row is stored
+as one DuckDB column per leaf field, named `<column>.<dot.path>`:
+
+| table column `segmented_data` holds | stored columns |
+|---|---|
+| `{RHAM: vector, RRF: vector}` | `segmented_data.RHAM DOUBLE[]`, `segmented_data.RRF DOUBLE[]` |
+| `{left: {stance: 0.6}, label: "a"}` | `segmented_data.left.stance DOUBLE`, `segmented_data.label VARCHAR` |
+
+Each field column is typed like any other table column. Loading rebuilds the
+struct, so code sees the table it saved. A struct returned on its own (not in
+a table) was already stored this way (`multi_column` mode, `_flatten_dict`).
+
+Before this, such a column was `JSON`. The plot loader treats JSON as text, so
+`SegmentedEMG.segmented_data` was listed under "SegmentedEMG (text)" and no
+muscle could be plotted (scistack-debug.log 2026-12-11).
+
+## What stays JSON
+
+The column stays one JSON column, with one WARN per save naming the column and
+the reason, when:
+
+- the rows do not all have the same fields
+- a field is a struct array (a list of structs)
+- a struct, or a struct inside it, has no fields
+- some rows hold a struct and others hold something else
+- a field column's name is already a column of the table
+
+## Owner: `sciduckdb/codec.py`
+
+| function | does |
+|---|---|
+| `_find_struct_columns` (in `infer_data_columns`) | decides, over the whole batch; logs INFO (flattened) or WARN (stays JSON) |
+| `expand_struct_columns` (in `bulk_df_to_storage_rows`) | struct column -> field columns, for the values |
+| `nest_struct_columns` | field columns -> struct column, on load |
+
+`dtype_meta["struct_columns"]` is `{column: {stored column: [path, ...]}}`.
+`dtype_meta["df_columns"]` keeps the table's own names; `dtype_meta["columns"]`
+lists the stored ones.
+
+scidb's part is small:
+
+- **Save**: nothing. Both save paths type and convert through the codec. The
+  content hash is taken from the table as given, so record ids do not depend
+  on the expansion.
+- **Load**: `db_load.load()` is the one place that calls `nest_struct_columns`.
+  `load_all_as_df` routes these variables there
+  (`_bulk_load_fallback_reason`), like nested dicts. Cost: bulk loads of such a
+  variable go record by record.
+
+Readers of the data table itself (`RecordStore.long_frame` for plots, the GUI
+data view) see the field columns. That is what plotting needs: each is a level
+of the `ColName` field factor.
+
+## Numbers beside vectors
+
+`_numbers_among_vectors` (stage 3): a column, or a struct field, that holds a
+number in some rows and a 1-D numeric vector in others is a vector column. A
+lone number is stored, and loads back, as a vector of length 1. The element
+type holds every cell (an integer vector beside 2.5 is `DOUBLE[]`).
+
+Not covered: numbers beside length-1 arrays only (typed from the first cell,
+either type stores them), text beside vectors, numbers beside matrices.
+
+Once a column is stored as a scalar column with values, a later save of
+vectors is refused (`column_type_change`: scalar vs array).
+
+## Limits
+
+- The table's own column names are the interface. `Var["segmented_data"]`
+  selects the struct; `Var["segmented_data.RHAM"]` is not a column.
+- `data_column_names` answers `None` for these variables (as for nested
+  dicts), so `for_columns` has no metadata answer and loads to find out.
+- A row saved without a struct loads back as a struct of empty fields: NULL in
+  every field column is all that is stored.
+- A save whose struct column is missing in EVERY row is typed as an empty text
+  column and does not match the stored field columns (untested).
+- Variables that already hold a JSON struct column are not migrated. Their
+  next save is refused with `ColumnSetChangedError` (1 new
+  `segmented_data.RHAM`, 1 missing `segmented_data`; checked 2026-12-11),
+  which names the two ways out: a new variable, or delete the variable's
+  existing records and run again (`variable-column-set.md`).
+- `_flatten_dict` drops a field whose value is an empty struct in
+  `multi_column` mode; the table path refuses such a column instead.
+
+## The February 2026 format
+
+`_unflatten_struct_columns` (`scidb/store/db_helpers.py`) reads an older
+format: `custom` records whose `struct_columns` is
+`{column: {"paths", "array_leaves", "col_position"}}`, array leaves stored as
+JSON text. Its writer lost its caller in the DataFrame storage redesign
+(`4f85f5b8`) and was removed 2026-12-11. The reader stays for databases
+written before that. The two formats never meet: the old one is on `custom`
+records only.
+
+## Tests
+
+- `sciduckdb/tests/test_struct_table_columns.py`: the rule, round trip, what
+  stays JSON
+- `sciduckdb/tests/test_mixed_scalar_vector_cells.py`: numbers beside vectors
+- `sciduckdb/tests/test_table_storage_rows.py`: single and batch saves convert
+  a table the same way
+- `scidb/tests/test_struct_table_columns.py`: save, load, bulk load
+- `scidb/tests/test_struct_table_columns_foreach.py`: produced by a
+  `distribute` step, consumed by the next
+- `scidb/tests/test_bulk_load_fallback.py`: which variables load record by
+  record
+- `scistackplotdb/tests/test_struct_table_columns.py`: the fields are 1-D
+  fields of the plot catalog
+- `scimatlab/tests/matlab/scidb/TestTableRoundTrip.m`:
+  `test_save_struct_column_one_duckdb_column_per_field`,
+  `test_foreach_distribute_struct_column_with_one_sample_row`

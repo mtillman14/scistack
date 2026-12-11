@@ -109,6 +109,13 @@ exactly 1 DuckDB row with its own `record_id`.
 
 ---
 
+## Struct-valued columns
+
+A column holding a struct per row is stored as one column per field, not as
+JSON: see `struct-columns.md`.
+
+---
+
 ## Key files
 
 - `sciduck/src/sciduck/sciduck.py`: `infer_data_columns` (type inference),

@@ -392,30 +392,6 @@ def _filter_records_by_run_options(df, run_filter: dict, duck):
     return df
 
 
-def _get_leaf_paths(d, prefix=()):
-    """Recursively get all leaf paths in a nested dict.
-
-    A leaf is any value that is NOT a dict.  Returns a list of tuples,
-    each tuple being the sequence of keys from root to leaf.
-    """
-    paths = []
-    for key, value in d.items():
-        current = prefix + (key,)
-        if isinstance(value, dict):
-            paths.extend(_get_leaf_paths(value, current))
-        else:
-            paths.append(current)
-    return paths
-
-
-def _get_nested_value(d, path):
-    """Get a value from a nested dict following *path* (tuple of keys)."""
-    current = d
-    for key in path:
-        current = current[key]
-    return current
-
-
 def _set_nested_value(d, path, value):
     """Set a value in a nested dict by *path*, creating intermediate dicts."""
     for key in path[:-1]:
@@ -553,113 +529,22 @@ def _colliding_locations(
     return collisions, stats
 
 
-def _flatten_struct_columns(df):
-    """Flatten DataFrame columns that contain nested dicts into dot-separated columns.
-
-    For each object-dtype column whose first non-null value is a ``dict``,
-    recursively extract all leaf paths and create new columns named
-    ``"original_col.key1.key2.leaf"``.
-
-    **Leaf handling:**
-    - Scalar leaves (int, float, str, bool, None) are stored directly.
-    - Array leaves (numpy arrays, Python lists) are serialised to a JSON
-      string so every cell in the resulting column is a simple scalar type
-      that DuckDB can ingest.
-
-    Returns
-    -------
-    (flattened_df, struct_columns_info)
-        *struct_columns_info* maps each flattened original column name to
-        metadata needed by ``_unflatten_struct_columns`` on load.
-        Empty dict when no struct columns are found.
-    """
-    if len(df) == 0:
-        return df, {}
-
-    struct_info = {}
-    cols_to_drop = []
-    new_col_data = {}  # ordered: col_name -> list of values
-
-    for col_idx, col in enumerate(df.columns):
-        if df[col].dtype != object:
-            continue
-
-        # Find first non-null value
-        first_val = None
-        for v in df[col]:
-            if v is not None and not (isinstance(v, float) and np.isnan(v)):
-                first_val = v
-                break
-
-        if not isinstance(first_val, dict):
-            continue
-
-        # This column contains nested dicts — flatten it
-        leaf_paths = _get_leaf_paths(first_val)
-        if not leaf_paths:
-            continue
-
-        array_leaves = {}  # dot_path -> {"dtype": ..., "shape": ...}
-
-        for path in leaf_paths:
-            dot_path = ".".join(path)
-            flat_col_name = f"{col}.{dot_path}"
-            values = []
-            for row_val in df[col]:
-                if row_val is None or (
-                    isinstance(row_val, float) and np.isnan(row_val)
-                ):
-                    values.append(None)
-                    continue
-                try:
-                    leaf = _get_nested_value(row_val, path)
-                except (KeyError, TypeError):
-                    values.append(None)
-                    continue
-
-                if isinstance(leaf, np.ndarray):
-                    # Track array metadata from first occurrence
-                    if dot_path not in array_leaves:
-                        array_leaves[dot_path] = {
-                            "dtype": str(leaf.dtype),
-                            "shape": list(leaf.shape),
-                        }
-                    values.append(json.dumps(leaf.tolist()))
-                elif isinstance(leaf, list):
-                    if dot_path not in array_leaves:
-                        array_leaves[dot_path] = {"dtype": "list"}
-                    values.append(json.dumps(leaf))
-                else:
-                    values.append(leaf)
-
-            new_col_data[flat_col_name] = values
-
-        cols_to_drop.append(col)
-        struct_info[col] = {
-            "paths": [list(p) for p in leaf_paths],
-            "array_leaves": array_leaves,
-            "col_position": col_idx,
-        }
-
-    if not cols_to_drop:
-        return df, {}
-
-    result = df.drop(columns=cols_to_drop)
-    for name, values in new_col_data.items():
-        result[name] = values
-
-    return result, struct_info
-
-
 def _unflatten_struct_columns(df, struct_info):
     """Reconstruct nested-dict columns from dot-separated flat columns.
 
-    Inverse of ``_flatten_struct_columns``.
+    Reads the FEBRUARY 2026 format only: ``custom`` records whose
+    ``dtype_meta["struct_columns"]`` is ``{column: {"paths", "array_leaves",
+    "col_position"}}``, with array leaves stored as JSON text. Its writer
+    (``_flatten_struct_columns``) lost its only caller in the DataFrame
+    storage redesign (4f85f5b8) and was removed 2026-12-11; this reader stays
+    for databases written before that. Struct columns saved today are
+    sciduckdb's (``nest_struct_columns``, docs/claude/struct-columns.md), a
+    different ``struct_columns`` shape on non-custom records.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with dot-separated columns produced by ``_flatten_struct_columns``.
+        DataFrame with dot-separated columns, as stored.
     struct_info : dict
         The metadata dict that was stored alongside the data.
 
