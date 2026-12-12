@@ -243,12 +243,12 @@ Sub-stages, each a commit that leaves every suite green:
   refusal reasons: the variable's keys below the figure level, joined
   variables), `marks_text`. `levels`, `own_level`, `inherits_level`,
   `averages` and the figure's `mark_levels` go.
-- **4d-5. The rail.** `GroupByRow.tsx` in the Layer pane (chips, "+ …",
+- **4d-5 (DONE 2026-12-12). The rail.** `GroupByRow.tsx` in the Layer pane (chips, "+ …",
   "Every record", "One per figure"), the sentence, Spread when it says
   "the mean over". "One … per" and the figure's "One mark per" removed.
   Both bundles rebuilt; the levels-first journey rewritten against the new
   rows, read from the DOM.
-- **4d-6. Followers.** Presets, saved plots, exported code (`for_each`
+- **4d-6 (DONE 2026-12-12 with 4d-5). Followers.** Presets, saved plots, exported code (`for_each`
   keys, `groupby`), the Step by step view, docs
   (`plot-layers-and-levels.md`, `grouping-and-collapse.md`,
   `plot-studio-controls.md`, the walkthrough).
@@ -397,3 +397,23 @@ feature should land in those files until 4a is in.
   already joined by the figure's Group by). Adding one from the layer's
   row is 4a's "+ ..." (the same RPCs as Colour by).
 - Tests: 8 more in `scistackplot/tests/test_group_by.py` (41).
+
+### 4d-5 and 4d-6 (2026-12-12)
+
+- `GroupByRow.tsx` + pure `groupBy.ts`; `setLayerGroupBy` (drops `level`,
+  `summary`); "One … per" and the figure's "One mark per" removed with
+  `setLayerLevel` / `setMarkLevel`; capabilities fields removed (see the
+  doc). Both bundles rebuilt. Journeys rewritten against the chips.
+- **Changed: chips, not chips + picker.** Every offered key is a toggle
+  chip; there is no "+ …" picker in the row yet. A variable that is not
+  joined is still added from the figure's "+ Group by a variable…".
+- **Changed: a layer with nothing stored keeps its plot type's default**,
+  not "every record" (decision 4). For a line or scatter the default IS
+  every record. A bar defaults to one per outermost key inside the figure,
+  and a box cannot be drawn from one record per mark at all, so "every
+  record" for them would open on an unreadable or refused figure. To
+  revisit with the user.
+- **Behaviour change (intended by the rule):** with a stored set, moving a
+  Grouping order row re-nests without changing what is averaged. The
+  levels-first journey asserts it.
+- Step by step view: reads none of the removed fields; unchanged.

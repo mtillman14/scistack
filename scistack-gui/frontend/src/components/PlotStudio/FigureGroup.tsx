@@ -103,7 +103,6 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
     console.info('[Plot Studio] key_order (drag)', names, '->', next)
     dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
   }
-  const marks = capabilities?.mark_levels ?? []
   const lead = capabilities?.layers?.find(l => l.lead)
   const between = arrangedKeys(keys, spec.figure_level, lead?.level)
   // A table's columns are laid out the same way (one panel each by default).
@@ -113,28 +112,8 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
   return (
     <Section
       title="Inside each figure"
-      hint="What one mark is unless a layer says otherwise, and how the keys between a figure and its marks are laid out. The keys below the mark level are averaged."
+      hint="How the keys between a figure and its marks are laid out. What one mark is, and what is averaged, is each layer's Group by."
     >
-      <label style={styles.factorRow}>
-        <span style={styles.factorName}>One mark per</span>
-        <select
-          data-testid="mark-level-select"
-          value={spec.mark_level ?? ''}
-          onChange={e => {
-            console.info('[Plot Studio] mark_level', spec.mark_level ?? '(automatic)', '->', e.target.value || '(automatic)')
-            dispatchSpec({ type: 'setMarkLevel', level: e.target.value || null })
-          }}
-          style={styles.select}
-          title="The default for every layer: a layer can choose its own in its settings"
-        >
-          <option value="">Automatic</option>
-          {marks.map(l => (
-            <option key={l.level} value={l.level} disabled={!l.available}>
-              {levelName(l.level)}
-            </option>
-          ))}
-        </select>
-      </label>
       {arranged.map(key => (
         <label key={key} style={styles.factorRow} data-testid="arrange-row" data-key={key}>
           <span style={styles.factorName}>{key}</span>

@@ -18,15 +18,14 @@ unchanged in shape; this is what moved.
 | Layer › Data | Variable Variant button per input, always shown (axis lines too) | `fillSlot`; on a blank layer also its `kind` | `plot_layer_label` → `roles.default_layer_kind` |
 | Layer › Data | **Columns** fold under the button | `slots[..].columns` | `slots[..].all_columns` (`plot_service.with_slot_columns`); `reduce.layers.select_columns` |
 | Layer | **Plot type** | `kind` (+ slots re-keyed) | `capabilities.layers[].kinds`, incl. "Axis line (event marker)"; no "Mean ± spread" under a figure level |
-| Layer | **One <mark> per** | `layers[].level`; "" = the figure's | `layers[].levels`, `own_level`, `inherits_level`, `averages` |
+| Layer | **Group by** (`GroupByRow.tsx`): a chip per key, "Every record", "One per figure", the sentence | `layers[].group_by` (`setLayerGroupBy`; drops `level` and `summary`) | `layers[].group_by` (`levels.group_by_report`): `offers`, `keys`, `figure_keys`, `marks_text` |
 | Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
-| Figure › Inside each figure | **One mark per** (default) | `mark_level` | `capabilities.mark_levels` |
 | Figure › Inside each figure | **Arranged as**, per in-between key | `roles[key]`, `groups`, `color` | `layers.arrangedKeys` picks the rows; the role wins over the level's |
 | Figure › Inside each figure | **Grouping order** (drag or ↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (clears roles/groups); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |
 | Figure › Inside each figure | **+ Group by a variable…** / ✕ on a variable row | `factor_variables` (no role written under a figure level); ✕ = `removeGroupingVariable` | `describe.groupable_variables` / `groupable_refused`; the picker is `GroupingDagPopup` |
 | Not yet redesigned › Structure | "Roles key by key" fold: Shelves / Factors | as before | hidden under a figure level, not removed |
 
-The Layer pane's order is the workflow: Data → Plot type → One … per. A
+The Layer pane's order is the workflow: Data → Plot type → Group by. A
 blank layer shows only its Data button; Plot type reads "choose the data
 first" until then.
 
@@ -57,7 +56,7 @@ rail of the full studio is three sections, top to bottom. Design-only mode
 | Duplicate | `duplicateLayer` (copy after its source, new unique name, selected) | — |
 | Name | `renameLayer` (a taken name is refused and logged) | — |
 | Function | `setLayerFunction` → `layers.chooseLayerFunction`: kind, slots, `summary` and, for a summary, `level`, all from the chosen entry | `capabilities.layers[].kinds[]` (`available`, `reason`, `on_top`, `summary`, `level`) |
-| Call once per | `Layer.level` (`setLayerLevel`) | `capabilities.layers[].levels` (`model/levels.py`) |
+| Group by | `Layer.group_by` (`setLayerGroupBy`) | `capabilities.layers[].group_by` (`model/levels.py`, `model/partition.py`) |
 | Inputs | `setSlotVariable` / `setXMeasure`, then `setSlotVariant`, from `VariantDagPopup` (`pick` + `startChosen` + `oneChoice`: opens on the variant, "← Variable" changes the variable). A CSV plot has no canvas: a plain select. | `plot_slot_candidates` |
 | Placement | `Layer.panel` (`setLayerPanel`) | `capabilities.panels` |
 | Colour / Opacity / Line thickness / Point size / Shade | `Layer.colour`, `alpha`, `line_weight`, `marker_size`, `shade` (`setLayerColour`, `setLayerStyle`, `setShade`) | `capabilities.layers[].style` (`slots.STYLE_SETTINGS`); empty for a `plot_` function |
@@ -78,7 +77,7 @@ screenshot per step.
 
 Known gaps (80/20, say no until needed):
 - The type's own options (bins, fit line, per-record value) and the mark
-  sentence under Call once per are reported for the first shown layer only.
+  sentence under Group by are reported for the first shown layer only.
 - Levels are offered for the numeric types (line, mean ± spread, x–y) only.
 - Layers that draw alike in one reduction group are one draw unit; plotly bars
   stay under scatters; exported code does not set z-order and draws only the

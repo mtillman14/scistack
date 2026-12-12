@@ -14,7 +14,7 @@ Every schema key of your dataset (say `subject`, `session`, `trial`) does
 one of three things in a plot:
 
 1. it makes **separate figures** (the keys at or above "One figure per"),
-2. it is **averaged over** (the keys below a layer's "One … per"),
+2. it is **averaged over** (the keys left out of a layer's **Group by**),
 3. or it is **laid out inside the figure** (the keys in between: side by
    side, by colour, or in panels).
 
@@ -115,9 +115,13 @@ in each of that subject's figures.
 
 Open the **Figure** group.
 
-**One mark per** is the default level for every layer that has not chosen
-its own. Set it once and all layers follow; "Automatic" lets each plot type
-use its usual level.
+What one mark is belongs to each layer, not to the figure: select a layer
+and look at its **Group by** row. Each key is a chip. A lit chip splits the
+layer's marks (one bar per session); an unlit one is averaged over. The
+sentence underneath says the result ("Each bar is the mean over trial.").
+**Every record** lights them all; **One per figure** unlights them all.
+Order does not matter here: the chips are a set. The Grouping order list
+below only decides how the lit keys nest on the axis and in panels.
 
 **Arranged as.** Each key between the figure and the marks has a row:
 
@@ -143,8 +147,8 @@ onto another to put it in that place, or use ↑ ↓ to move it one step.
 - **+ Group by a variable…** adds a stored categorical variable (Side:
   Left / Right, Gender, a condition label) as a row. Pick it on the canvas,
   tick it, Apply. From then on it behaves exactly like a schema key: it is
-  offered in **One figure per** and in every **One … per**, the rows below
-  it are averaged under it, and it has an **Arranged as** row. It lands
+  offered in **One figure per** and as a chip in every layer's **Group
+  by**, and it has an **Arranged as** row. It lands
   just above the key it is recorded at (a label per subject above
   `subject`, a label per trial above `trial`). ✕ on its row stops grouping
   by it.
@@ -176,15 +180,16 @@ subjects and trials, by task and side.
    `subject › task › Side › trial`.
 4. Move **task** to the top, then **Side** above **subject**:
    `task › Side › subject › trial`.
-5. **One bar per**: Side. The rail says "Each bar is the mean over
+5. In the layer's **Group by**, light **task** and **Side** and leave
+   subject and trial unlit. The rail says "Each bar is the mean over
    subject, trial." You get a cluster per task with a Left and a Right bar
    in each.
-6. To group the other way, move **Side** above **task** and set **One bar
-   per** to task: a Left cluster and a Right cluster, a bar per task in
-   each. Same means, one row moved.
+6. To group the other way, move **Side** above **task**: a Left cluster
+   and a Right cluster, a bar per task in each. Same means, one row moved,
+   and the Group by is untouched.
 
 The same list works for a time series: with `JointAngles` drawn as a line
-and **One line per** set to Side, each line is the mean trace of that side,
+and **Group by** lit for Side only, each line is the mean trace of that side,
 and Side's **Arranged as** row puts the two on the same axes, in colour, or
 in separate panels.
 
@@ -197,8 +202,8 @@ underneath.
 1. Open Plot Studio on `JointAngles`, click **Advanced**.
 2. Figure › Grouping order: move **task** above **subject**.
 3. **One figure per**: task.
-4. Select the `JointAngles` layer. **One line per**: trial.
-5. **Duplicate**. On the copy, **One line per**: subject. It now reads
+4. Select the `JointAngles` layer. **Group by**: Every record.
+5. **Duplicate**. On the copy, unlight **trial** in Group by. It now reads
    "Each line is the mean over trial."
 6. On the first layer, lower **Opacity** under Style.
 

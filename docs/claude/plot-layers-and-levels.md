@@ -392,3 +392,26 @@ a plot level):
 
 The older `level`, `own_level`, `inherits_level`, `levels`, `averages`
 fields are still sent until the rail reads this one (4d-5).
+
+### The rail writes the set (2026-12-12, stages 4d-5 / 4d-6)
+
+- The Layer pane's "One … per" select and the figure's "One mark per" are
+  gone. `GroupByRow.tsx` shows `layers[].group_by` and writes
+  `Layer.group_by` (`setLayerGroupBy`, which drops the layer's `level` and
+  `summary`: one field says it). The first shown layer's stored set carries
+  the figure's keys in front.
+- `capabilities` no longer sends `mark_levels`, `layers[].levels`,
+  `own_level`, `inherits_level`. `layers[].level` stays: the cut the
+  "Arranged as" rows are picked from.
+- **Older plots are not converted.** `level`, `mark_level` and `summary`
+  are still read for a layer with no `group_by` (the sections above
+  describe them); the first click in Group by stores the set. A layer with
+  nothing stored uses its plot type's default (a line: every record; a
+  bar: the outermost key inside the figure).
+- Moving a row of the Grouping order no longer changes what a layer with a
+  stored set averages: it only re-nests the axis.
+- Exported code and presets follow: the code is the same as for the
+  equivalent level in a re-ordered figure; `layers[].group_by` is left
+  behind by a preset, like `level`.
+- Browser journeys: `tests/e2e/gui_e2e.group_down_to` clicks chips;
+  `test_plot_levels_first_journey.py`, `test_plot_layers_journey.py`.

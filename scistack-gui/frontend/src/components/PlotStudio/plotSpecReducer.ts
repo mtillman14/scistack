@@ -36,12 +36,11 @@ import {
   chooseLayerFunction,
   duplicateLayer,
   moveLayer,
-  setLayerLevel,
+  setLayerGroupBy,
   setLayerVisible,
   setArrangement,
   removeGroupingVariable,
   setKeyOrder,
-  setMarkLevel,
   setSlotColumns,
   type Arrangement,
   type FunctionChoice,
@@ -115,7 +114,7 @@ export type PlotSpecAction =
   | { type: 'addBlankLayer'; layer: Layer }
   | { type: 'setSlotVariant'; layer: string; slot: string; variant: Record<string, string> }
   | { type: 'setLayerColour'; layer: string; colour: string | null }
-  | { type: 'setLayerLevel'; layer: string; level: string | null }
+  | { type: 'setLayerGroupBy'; layer: string; keys: string[] }
   | { type: 'setLayerFunction'; layer: string; entry: FunctionChoice }
   | { type: 'setLayerStyle'; layer: string; field: 'alpha' | 'line_weight' | 'marker_size'; value: number | null }
   | ({ type: 'setXMeasure'; name: string | null } & OnLayer)
@@ -125,7 +124,6 @@ export type PlotSpecAction =
    *  new figure level is dropped (`layers.setFigureLevel`). */
   | { type: 'setFigureLevel'; level: string | null; keys?: string[] }
   // Levels first (layers.ts)
-  | { type: 'setMarkLevel'; level: string | null }
   | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
   | { type: 'removeGroupingVariable'; name: string }
   | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[] }
@@ -212,8 +210,8 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setSlotVariant(spec, action.layer, action.slot, action.variant)
     case 'setLayerColour':
       return setLayerSetting(spec, action.layer, 'colour', action.colour ?? undefined)
-    case 'setLayerLevel':
-      return setLayerLevel(spec, action.layer, action.level)
+    case 'setLayerGroupBy':
+      return setLayerGroupBy(spec, action.layer, action.keys)
     case 'setLayerFunction':
       return chooseLayerFunction(spec, action.layer, action.entry)
     case 'setLayerStyle':
@@ -226,8 +224,6 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return { ...spec, time_zone: action.mode }
     case 'setFigureLevel':
       return setFigureLevel(spec, action.level, action.keys)
-    case 'setMarkLevel':
-      return setMarkLevel(spec, action.level)
     case 'setKeyOrder':
       return setKeyOrder(spec, action.order, action.dataset)
     case 'removeGroupingVariable':

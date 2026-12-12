@@ -18,6 +18,7 @@ import { KIND_LABELS, MARK_WORDS, type LayerInfo } from './plotStudioTypes'
 import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
 import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
+import { GroupByRow } from './GroupByRow'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
 import { functionLabel } from './LayersList'
@@ -278,40 +279,15 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
 
         {!axisLine && !blank && (
           <>
-            {/* 3. One <mark> per: the level alone decides whether the layer
-                draws its records or their mean (levels.settle). */}
-            {(info?.levels?.length ?? 0) > 0 && (
-              <label style={styles.factorRow}>
-                <span style={styles.factorName} data-testid="layer-level-label">One {markWord} per</span>
-                <select
-                  data-testid="layer-level"
-                  value={info?.own_level ?? ''}
-                  onChange={e => {
-                    console.info('[Plot Studio] layer_level', name, info?.own_level ?? '(figure\'s)', '->', e.target.value || '(figure\'s)')
-                    dispatchSpec({ type: 'setLayerLevel', layer: name, level: e.target.value || null })
-                  }}
-                  style={styles.wideSelect}
-                  title={`What one ${markWord} is: a ${markWord} per trial draws every record; a ${markWord} per session draws the mean of each session's records`}
-                >
-                  <option value="">
-                    {info?.inherits_level
-                      ? `Same as the figure (${levelName(info.inherits_level)})`
-                      : `Automatic (${levelName(info?.level ?? '')})`}
-                  </option>
-                  {(info?.levels ?? []).map(l => (
-                    <option key={l.level} value={l.level} disabled={!l.available} title={l.reason ?? undefined} data-reason={l.reason ?? undefined}>
-                      {levelName(l.level)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {(info?.levels?.length ?? 0) > 0 && (
-              <div style={styles.hint} data-testid="layer-averages">
-                {(info?.averages?.length ?? 0) > 0
-                  ? `Each ${markWord} is the mean over ${info!.averages!.join(', ')}.`
-                  : `Each ${markWord} is one record: nothing is averaged.`}
-              </div>
+            {/* 3. Group by: the keys that split this layer's marks. What is
+                left out is averaged (model.partition, the owner). */}
+            {info?.group_by && (
+              <GroupByRow
+                layer={name}
+                info={info.group_by}
+                levelName={levelName}
+                onChange={keys => dispatchSpec({ type: 'setLayerGroupBy', layer: name, keys })}
+              />
             )}
             {(info?.averages?.length ?? 0) > 0 && (
               <label style={styles.factorRow}>

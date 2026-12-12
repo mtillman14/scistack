@@ -21,7 +21,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import GROUP_BY_JS, STEP_TIMEOUT_MS, group_down_to, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +124,7 @@ RAIL_DOM = """() => {
     settingsLayer: settings ? settings.dataset.layer : null,
     name: settings && settings.querySelector('[data-testid="layer-name"]') ? settings.querySelector('[data-testid="layer-name"]').value : null,
     fn: select('layer-function'),
-    level: select('layer-level'),
+    level: __GROUP_BY__,
     figureLevel: select('figure-level-select'),
     inputs: [...document.querySelectorAll('[data-testid^="layer-input-"]')].filter(visible).map(b => [b.dataset.testid, b.textContent.trim()]),
     labels: settings ? [...settings.querySelectorAll('label > span:first-child, div > span:first-child')].filter(visible).map(e => e.textContent.trim()) : [],
@@ -152,7 +152,7 @@ RAIL_DOM = """() => {
     coarser: (() => { const n = document.querySelector('[data-testid="coarser-notice"]'); return n ? n.textContent : null })(),
     warning: (() => { const n = document.querySelector('[data-testid="layer-coarser"]'); return n && visible(n) ? n.textContent : null })(),
   }
-}"""
+}""".replace("__GROUP_BY__", GROUP_BY_JS)
 
 
 def rail_dom(page, step: str) -> dict:
@@ -490,21 +490,25 @@ def test_the_three_section_rail_layers_list(page, server):
 
     # The copy becomes the mean ± spread, on top of the trials' lines: its
     # LEVEL says so (levels-first rail, L2: a line and its mean are one type).
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and '"level":"subject"' in (r.request.post_data or "").replace(" ", ""), timeout=STEP_TIMEOUT_MS) as resolved:
-        page.get_by_test_id("layer-level").select_option("subject")
-    body = _resolved(resolved.value)
-    layers = _sent(resolved.value)["layers"]
-    assert [(layer["kind"], layer.get("level")) for layer in layers] == [("line", None), ("line", "subject")]
-    log.info("[rail] line + mean: %d figure(s), the mean called once per %r", body["figure_count"], layers[1].get("level"))
-    log.info("[rail] sent spec: %s", json.dumps(_sent(resolved.value))[:3000])
+    resolved_response = group_down_to(page, "subject")
+    assert resolved_response is not None, "the copy drew every trial: taking trial away is a click"
+    body = _resolved(resolved_response)
+    layers = _sent(resolved_response)["layers"]
+    assert [(layer["kind"], layer.get("group_by"), layer.get("level")) for layer in layers] == [
+        ("line", None, None), ("line", ["subject"], None),
+    ]
+    log.info("[rail] line + mean: %d figure(s), the mean grouped by %r", body["figure_count"], layers[1].get("group_by"))
+    log.info("[rail] sent spec: %s", json.dumps(_sent(resolved_response))[:3000])
     assert body["figure_count"] == 2
-    page.wait_for_function("() => { const s = document.querySelector('[data-testid=layer-level]'); return s && s.value === 'subject' }", timeout=STEP_TIMEOUT_MS)
     dom = rail_dom(page, "the copy is a mean")
     screenshot(page, server, "rail-3-line-and-mean")
     assert [r["kind"] for r in dom["rows"]] == ["Line", "Line"]
     assert dom["fn"]["value"] == "line"
-    # One line per: the figure's own, then the backend's levels.
-    assert [(o["value"], o["disabled"]) for o in dom["level"]["options"]] == [("", False), ("*", False), ("subject", False), ("trial", False)], dom["level"]  # an overlay may also be coarser than the figure (D6)
+    # Group by: the backend's offers. A layer drawn over another is offered
+    # the figure's key too (leaving it out makes it coarser than the figure, D6).
+    assert [(o["value"], o["chosen"], o["disabled"]) for o in dom["level"]["options"]] == [
+        ("subject", True, False), ("trial", False, False),
+    ], dom["level"]
     assert "Line thickness" in dom["labels"] and dom["colourInput"], dom["labels"]
     assert dom["coarser"] is None and dom["warning"] is None
     # Seen in the screenshot (2026-12-10): the mean read "one line per trial", the line's words.
@@ -531,7 +535,7 @@ def test_the_three_section_rail_layers_list(page, server):
         rows.nth(1).get_by_test_id("layer-visible").uncheck()
     _resolved(resolved.value)
     hidden = _sent(resolved.value)["layers"][1]
-    assert hidden["visible"] is False and hidden["kind"] == "line" and hidden.get("level") == "subject"
+    assert hidden["visible"] is False and hidden["kind"] == "line" and hidden.get("group_by") == ["subject"]
     dom = rail_dom(page, "the mean is hidden")
     assert [(r["shown"], r["opacity"]) for r in dom["rows"]] == [(True, "1"), (False, "0.5")]
     assert dom["settingsLayer"] == copy and dom["fn"]["value"] == "line", "hidden, its settings still there"

@@ -849,11 +849,11 @@ def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = 
 
 
 def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequence[str] | None") -> dict:
-    """The two level lists of the Figure settings (``model.levels`` owns
-    both rules): ``figure_levels`` for "One figure per" and ``mark_levels``
-    for the figure's default "One mark per" (the keys at or below the figure
-    level; the whole dataset when the figure is of it). ``table`` is None
-    for a plot that draws nothing yet: every level is possible."""
+    """The level list of the Figure settings (``model.levels`` owns the
+    rule): ``figure_levels`` for "One figure per", with the plot's key order
+    and the Grouping order rows. What one mark is belongs to each layer
+    (``layers[].group_by``). ``table`` is None for a plot that draws nothing
+    yet: every level is possible."""
     from . import levels as layer_levels
     from .compiled import lead_variable
     from .roles import hierarchy_keys
@@ -872,17 +872,7 @@ def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequenc
         after = next((k for k in keys[keys.index(name) + 1:] if k in dataset), None)
         dataset.insert(dataset.index(after) if after is not None else len(dataset), name)
     figure = layer_levels.figure_level_report(dataset, keys, lead_variable(source) or None)
-    level = source.figure_level
-    if level is None:
-        marks: list[dict] = []
-    else:
-        at = dataset.index(level) if level in dataset else -1
-        below = dataset[at:] if at >= 0 else list(dataset)
-        marks = [
-            {"level": key, "available": keys is None or key in keys}
-            for key in ([WHOLE_DATASET] if level == WHOLE_DATASET else []) + below
-        ]
-    for entry in (*figure, *marks):
+    for entry in figure:
         entry["kind"] = "variable" if entry["level"] in variables else "key"
     # The rows of the rail's one "Grouping order" list: keys, grouping
     # variables and, when two or more layers share an axis, the layers
@@ -898,7 +888,7 @@ def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequenc
             above = [name for name in order[: order.index(LAYER_FACTOR)] if name in dataset]
             at = (dataset.index(above[-1]) + 1) if above else 0
         rows.insert(at, {"name": LAYER_FACTOR, "kind": "layers"})
-    return {"figure_levels": figure, "mark_levels": marks, "key_order": dataset, "nesting": rows}
+    return {"figure_levels": figure, "key_order": dataset, "nesting": rows}
 
 
 def _layers_share_an_axis(table: "LongTable") -> bool:
@@ -940,11 +930,8 @@ def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
                 "lead": False,
                 "summary": layer.summary,
                 "level": None,
-                "own_level": layer.level,
-                "inherits_level": None,
                 "group_by": None,
                 "averages": [],
-                "levels": [],
                 "coarser_than_figure": None,
                 "style": list(style_settings(layer.kind)),
                 "slots": {
@@ -1682,13 +1669,10 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 # Whether its marks are averages (the level's answer).
                 "summary": bool(level["averages"]) if level["level"] is not None else layer.summary,
                 "level": level["level"],
-                "own_level": level["own"],
-                "inherits_level": level["inherits"],
                 "averages": level["averages"],
-                "levels": level["levels"],
                 "coarser_than_figure": level["coarser_than_figure"],
-                # "Group by": the same choice as a set of keys (4d-4). The
-                # level fields above go when the rail reads this (4d-5).
+                # "Group by": what the rail shows and writes (4d-4, 4d-5).
+                # `level` above stays as the cut the arrangement rows read.
                 "group_by": layer_levels.group_by_report(
                     layer,
                     own_keys if levelled else [],

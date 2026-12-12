@@ -218,9 +218,9 @@ def test_the_first_layer_is_never_coarser_than_its_own_figures(table) -> None:
     caps = sp.capabilities(spec, sp.layer_table(table, spec))["layers"]
     assert "is the first shown layer, which sets the figures" in caps[0]["coarser_than_figure"]
     assert caps[0]["averages"] == [] and caps[0]["summary"] is False
-    by_level = {e["level"]: e for e in caps[0]["levels"]}
-    assert not by_level["session"]["available"] and "one mark cannot cover more than one figure" in by_level["session"]["reason"]
-    assert by_level["trial"]["available"]
+    # The first layer is always split by the figure's keys: none is offered.
+    assert caps[0]["group_by"]["figure_keys"] == ["subject", "session", "trial"]
+    assert caps[0]["group_by"]["offers"] == []
 
 
 # ---- marks on schema keys: bar, box, point ----------------------------------
@@ -294,9 +294,9 @@ def test_a_box_needs_several_records_per_mark_and_the_rail_says_so(speed) -> Non
     (panel,) = _figures(spec, speed)[0].panels
     assert len(panel.frame) == 8, "a box per session over its four trials"
     (layer,) = sp.capabilities(spec, sp.layer_table(speed, spec))["layers"]
-    by_level = {e["level"]: e for e in layer["levels"]}
-    assert not by_level["trial"]["available"] and "draws a distribution" in by_level["trial"]["reason"]
-    assert by_level["session"]["available"] and by_level["session"]["averages"] == ["trial"]
+    by_key = {o["key"]: o for o in layer["group_by"]["offers"]}
+    assert not by_key["trial"]["available"] and "draws a distribution" in by_key["trial"]["reason"]
+    assert by_key["session"]["chosen"] and layer["group_by"]["averages"] == ["trial"]
 
 
 def test_more_keys_than_fit_on_x_become_panels() -> None:
@@ -320,16 +320,16 @@ def test_more_keys_than_fit_on_x_become_panels() -> None:
 def test_capabilities_offer_the_levels_and_say_what_each_averages(table) -> None:
     spec = PlotSpec(layers=[LINE, _line("session", "Mean")], figure_level="subject", mark_level="trial")
     raw, mean = sp.capabilities(spec, sp.layer_table(table, spec))["layers"]
-    assert (raw["level"], raw["own_level"], raw["inherits_level"]) == ("trial", None, "trial")
+    assert raw["level"] == "trial"
     assert (raw["summary"], raw["averages"]) == (False, [])
-    assert [(e["level"], e["available"], e["averages"]) for e in raw["levels"]] == [
-        ("subject", True, ["session", "trial"]),
-        ("session", True, ["trial"]),
-        ("trial", True, []),
-    ], "the first layer: only the figure's level and below, no whole dataset"
-    assert (mean["level"], mean["own_level"], mean["inherits_level"]) == ("session", "session", "trial")
+    assert [(o["key"], o["chosen"]) for o in raw["group_by"]["offers"]] == [
+        ("session", True), ("trial", True),
+    ], "the first layer: only the keys inside the figure"
+    assert mean["level"] == "session"
     assert (mean["summary"], mean["averages"]) == (True, ["trial"])
-    assert mean["levels"][0]["level"] == "*", "a layer drawn over another may cover the whole dataset (D6)"
+    assert [(o["key"], o["chosen"]) for o in mean["group_by"]["offers"]] == [
+        ("subject", True), ("session", True), ("trial", False),
+    ], "a layer drawn over another may leave the figure's key out (D6)"
     assert raw["style"] == ["colour", "alpha", "line_weight", "shade"]
 
 
@@ -347,7 +347,7 @@ def test_line_and_mean_spread_are_one_plot_type(table) -> None:
 def test_a_layer_with_no_default_reports_the_types_own(table, speed) -> None:
     line = PlotSpec(layers=[LINE], figure_level="subject")
     (layer,) = sp.capabilities(line, sp.layer_table(table, line))["layers"]
-    assert (layer["level"], layer["inherits_level"], layer["own_level"]) == ("trial", "trial", None)
+    assert layer["level"] == "trial" and layer["group_by"]["stored"] is False
     bar = PlotSpec(layers=[_bar(None)], figure_level="subject")
     (layer,) = sp.capabilities(bar, sp.layer_table(speed, bar))["layers"]
     assert (layer["level"], layer["averages"]) == ("session", ["trial"])
@@ -359,7 +359,7 @@ def test_a_layer_with_no_default_reports_the_types_own(table, speed) -> None:
 def test_no_plot_level_no_layer_levels(table) -> None:
     spec = PlotSpec(layers=[_line("session")])
     (raw,) = sp.capabilities(spec, sp.layer_table(table, spec))["layers"]
-    assert raw["levels"] == [] and raw["level"] is None
+    assert raw["group_by"] is None and raw["level"] is None
     assert "band" in [k["kind"] for k in raw["kinds"]], "with roles set by hand the band is still a type"
 
 
@@ -386,11 +386,3 @@ def test_a_level_the_data_is_not_recorded_at_is_greyed_with_the_reason(caplog) -
         assert by_level[key]["reason"] == f"Mass is recorded per subject: it has no {key} to make one figure of."
     assert "[figure_level] offered ['*', 'subject'], refused ['session', 'trial']" in caplog.text
 
-
-def test_the_figures_default_mark_levels_are_the_figure_level_and_below(table) -> None:
-    spec = PlotSpec(layers=[LINE], figure_level="session")
-    caps = sp.capabilities(spec, sp.layer_table(table, spec), schema_keys=LEVELS)
-    assert [e["level"] for e in caps["mark_levels"]] == ["session", "trial"]
-    whole = PlotSpec(layers=[LINE], figure_level="*")
-    caps = sp.capabilities(whole, sp.layer_table(table, whole), schema_keys=LEVELS)
-    assert [e["level"] for e in caps["mark_levels"]] == ["*", "subject", "session", "trial"]

@@ -535,3 +535,53 @@ def db_values(project: Path, db_file: str, keys: list[str], names: list[str]) ->
     assert line, f"db_values failed:\n{out.stderr[-3000:]}"
     logger.info("db_values %s in %.1fs", names, time.monotonic() - t0)
     return json.loads(line[len("DBVALUES"):])
+
+
+# --- Plot Studio: a layer's "Group by" row ---------------------------------------
+
+#: JS expression: what the selected layer's Group by row shows, or null.
+#: ``value`` is the innermost chosen key ('' for one mark per figure), so a
+#: journey can still say "one bar per session".
+GROUP_BY_JS = """(() => {
+  const g = document.querySelector('[data-testid="layer-group-by"]');
+  if (!g) return null;
+  const keys = g.dataset.keys ? g.dataset.keys.split(',') : [];
+  return {
+    value: keys.length ? keys[keys.length - 1] : '',
+    keys,
+    stored: g.dataset.stored === '1',
+    options: [...g.querySelectorAll('[data-testid="group-by-key"]')].map(b => ({
+      value: b.dataset.key, chosen: b.dataset.chosen === '1', disabled: b.disabled, reason: b.dataset.reason || null,
+    })),
+  };
+})()"""
+
+
+def group_down_to(page, level: str):
+    """Click the selected layer's Group by chips until it is split by exactly
+    the offered keys down to and including ``level`` (what "one mark per
+    <level>" meant). Keys are taken away innermost first and added outermost
+    first, so every step on the way is a level too. Returns the last
+    ``/api/plot/resolve`` response, or None when nothing had to change."""
+    offers = page.evaluate(f"() => ({GROUP_BY_JS} || {{options: []}}).options.map(o => [o.value, o.chosen])")
+    keys = [key for key, _ in offers]
+    assert level in keys, f"{level!r} is not offered: {keys}"
+    want = set(keys[: keys.index(level) + 1])
+    steps = [key for key, chosen in reversed(offers) if chosen and key not in want]
+    steps += [key for key, chosen in offers if not chosen and key in want]
+    last = None
+    for key in steps:
+        with page.expect_response(
+            lambda r: "/api/plot/resolve" in r.url and '"group_by"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+        ) as resolved:
+            page.locator(f'[data-testid="group-by-key"][data-key="{key}"]').click()
+        last = resolved.value
+        page.wait_for_function(
+            """([key, chosen]) => {
+              const b = document.querySelector(`[data-testid="group-by-key"][data-key="${key}"]`);
+              return b && (b.dataset.chosen === '1') === chosen;
+            }""",
+            arg=[key, key in want],
+            timeout=STEP_TIMEOUT_MS,
+        )
+    return last

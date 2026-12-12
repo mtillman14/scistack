@@ -2,6 +2,8 @@
 // Moved verbatim out of PlotStudio.tsx (grug stage plotstudio_split,
 // docs/claude/grugbrain-principles.md); PlotStudio.tsx is the consumer.
 import type { PlotTypeSummary, SlotChoice } from './plotTypes'
+import type { GroupByInfo } from './groupBy'
+export type { GroupByInfo, GroupByOffer } from './groupBy'
 import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type PlotSpec } from '../../generated/api-types'
 import { type KindTile } from './kindTiles'
 import { type PlotInstance } from './plotInstance'
@@ -263,9 +265,10 @@ export interface LayerInfo {
   kind: string | null
   /** Levels first: the level the layer names itself (null: it uses the
    *  figure's), the one it would inherit, and what its marks average over. */
-  own_level?: string | null
-  inherits_level?: string | null
   averages?: string[]
+  /** "Group by": the keys that split this layer's marks, the offers and the
+   *  sentence (`model.levels.group_by_report`). Null without a plot level. */
+  group_by?: GroupByInfo | null
   /** Its reduction group's position (`compiled.reduction_groups`; 0 = the
    *  lead's): layers of one group are reduced together, other groups apart
    *  and overlaid. Null for an axis line. */
@@ -478,7 +481,6 @@ export interface Capabilities {
   /** "One figure per": every level, the impossible ones with a reason. */
   figure_levels?: FigureLevelChoice[]
   /** The figure's default "One mark per": the levels inside a figure. */
-  mark_levels?: FigureLevelChoice[]
   /** The schema keys in this plot's order (`PlotSpec.key_order` applied). */
   key_order?: string[]
   /** The rows of the rail's grouping order, outermost first. */

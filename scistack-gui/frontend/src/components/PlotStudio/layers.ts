@@ -54,14 +54,6 @@ export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null
 // What a level MEANS is the backend's (`scistackplot.model.levels`); these
 // only write the fields.
 
-/** The figure's default "One mark per" (`PlotSpec.mark_level`): what every
- *  layer that names no level of its own uses. Null = automatic, dropped. */
-export function setMarkLevel<S extends PlotSpec>(spec: S, level: string | null): S {
-  const next = { ...spec }
-  if (level) next.mark_level = level
-  else delete next.mark_level
-  return next
-}
 
 /** The plot's own key order (`PlotSpec.key_order`), outermost first. The
  *  dataset's own order (`dataset`) is the default and is dropped. Roles set
@@ -572,11 +564,12 @@ export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'
   return { ...spec, layers }
 }
 
-/** "Call once per": the schema key one call of the layer's function gets
- *  the data of (`scistackplot.model.levels`, the owner of what it means).
- *  Null = the function's default, and is dropped. */
-export function setLayerLevel<S extends PlotSpec>(spec: S, name: string, level: string | null): S {
-  return setLayerSetting(spec, name, 'level', level ?? undefined)
+/** "Group by": the keys that split a layer's records into marks
+ *  (`scistackplot.model.partition`, the owner of what a set means). The set
+ *  replaces the older level and Summary switch, which are dropped so one
+ *  field says it. */
+export function setLayerGroupBy<S extends PlotSpec>(spec: S, name: string, keys: string[]): S {
+  return mapLayer(spec, name, l => ({ ...withoutKey(withoutKey(l, 'level'), 'summary'), group_by: [...keys] }))
 }
 
 /** What the backend says about one function a layer may be drawn by

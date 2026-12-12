@@ -29,7 +29,6 @@ import {
   setFigureLevel,
   setKeyOrder,
   setLayerKind,
-  setMarkLevel,
   setSlotColumns,
   toggleColumn,
   BLANK_LAYER_NAME,
@@ -126,14 +125,7 @@ test('the reducer writes a slot\'s columns', () => {
   assert.deepEqual(next.layers![0].slots!.value.columns, ['RTA'])
 })
 
-// ---- the figure's default mark level ---------------------------------------------
-
-test('the default mark level is a field of the plot; automatic removes it', () => {
-  const spec: PlotSpec = { figure_level: 'subject', layers: [] }
-  const set = plotSpecReducer(spec, { type: 'setMarkLevel', level: 'session' })!
-  assert.equal(set.mark_level, 'session')
-  assert.equal('mark_level' in plotSpecReducer(set, { type: 'setMarkLevel', level: null })!, false)
-})
+// ---- the figure's default mark level (read from older plots only) ----------------
 
 test('a figure level below the default mark level drops that default; one above keeps it', () => {
   const spec: PlotSpec = { figure_level: 'subject', mark_level: 'session', layers: [] }

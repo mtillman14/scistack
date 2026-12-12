@@ -120,11 +120,12 @@ def test_the_rail_is_told_what_each_level_averages_and_which_figures_are_possibl
     spec = _bars(None, mark="session")
     caps = capabilities(spec, source.layer_table(spec), schema_keys=KEYS)
     (layer,) = caps["layers"]
-    assert (layer["level"], layer["own_level"], layer["inherits_level"]) == ("session", None, "session")
+    assert layer["level"] == "session" and layer["group_by"]["stored"] is False
     assert layer["averages"] == ["trial"]
-    assert [(e["level"], e["available"]) for e in layer["levels"]] == [
-        ("subject", True), ("session", True), ("trial", True),
+    assert [(o["key"], o["chosen"], o["available"]) for o in layer["group_by"]["offers"]] == [
+        ("session", True, True), ("trial", False, True),
     ]
+    assert layer["group_by"]["figure_keys"] == ["subject"]
     assert all(e["available"] for e in caps["figure_levels"])
     # Mass is recorded per subject: no figure per session or per trial.
     mass = PlotSpec(layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")})], figure_level="*")

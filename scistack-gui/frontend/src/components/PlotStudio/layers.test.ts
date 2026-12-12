@@ -4,6 +4,7 @@
  * test_reference_lines.py); these pin the edits the panel sends.
  */
 
+import { toggledGroupBy } from './groupBy.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -30,7 +31,7 @@ import {
   setFigureLevel,
   setLayerKind,
   setLayerVisible,
-  setLayerLevel,
+  setLayerGroupBy,
   moveLayer,
   duplicateLayer,
   chooseLayerFunction,
@@ -321,8 +322,27 @@ test('choosing a function sets the type, whether it summarises and its level as 
   assert.deepEqual(line.layers![0], { name: 'Raw', kind: 'line', level: 'session', slots: { value: { variable: 'Knee' } } })
   const mine = chooseLayerFunction(threeLayers, 'Raw', { kind: 'custom', slots: ['value'], function: 'plot_mine' })
   assert.deepEqual(mine.layers![0].custom, { function: 'plot_mine' })
-  assert.equal(setLayerLevel(mean, 'Raw', null).layers![0].level, undefined)
-  assert.equal(setLayerLevel(threeLayers, 'Hip', 'subject').layers![2].level, 'subject')
+})
+
+test('a Group by is one field: writing it drops the older level and Summary switch', () => {
+  const mean = chooseLayerFunction(threeLayers, 'Raw', { kind: 'band', slots: ['value'], summary: true, level: 'session' })
+  const grouped = setLayerGroupBy(mean, 'Raw', ['subject', 'trial'])
+  assert.deepEqual(grouped.layers![0], { name: 'Raw', kind: 'band', group_by: ['subject', 'trial'], slots: { value: { variable: 'Knee' } } })
+  // One mark per figure is the empty set, kept (absent means "not said").
+  assert.deepEqual(setLayerGroupBy(threeLayers, 'Hip', []).layers![2].group_by, [])
+  assert.equal(setLayerGroupBy(threeLayers, 'Hip', []).layers![0].group_by, undefined)
+})
+
+test('toggling a Group by key keeps the figure keys in front and the offers in order', () => {
+  const info = {
+    keys: ['session'], stored: false, figure_keys: ['subject'], averages: ['trial'], every_record: false,
+    marks_text: '', offers: [
+      { key: 'session', chosen: true, available: true, reason: null },
+      { key: 'trial', chosen: false, available: true, reason: null },
+    ],
+  }
+  assert.deepEqual(toggledGroupBy(info, 'trial'), ['subject', 'session', 'trial'])
+  assert.deepEqual(toggledGroupBy(info, 'session'), ['subject'])
 })
 
 

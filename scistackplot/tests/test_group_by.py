@@ -288,3 +288,31 @@ def test_two_bar_layers_with_different_sets_share_one_axis(table):
     per_session = [np.mean([_value(s, e, t) for s in SUBJECTS for t in TRIALS]) for e in SESSIONS]
     per_subject = [np.mean([_value(s, e, t) for e in SESSIONS for t in TRIALS]) for s in SUBJECTS]
     assert drawn == sorted(round(float(v), 6) for v in [*per_session, *per_subject])
+
+
+# --- Followers (4d-6): exported code and presets ------------------------------
+
+
+def test_exported_code_averages_by_the_set(table):
+    """The exported function is the one a level in a re-ordered figure gets:
+    the same groupby, the same x."""
+    by_set = PlotSpec(layers=[_layer(PlotKind.BAR, group_by=["session"])], figure_level=WHOLE_DATASET)
+    by_level = PlotSpec(
+        layers=[_layer(PlotKind.BAR, level="session")], figure_level=WHOLE_DATASET,
+        key_order=["session", "subject", "trial"],
+    )
+    def code(spec: PlotSpec) -> list[str]:
+        source = sp.generate_plot_function(spec, sp.layer_table(table, spec))
+        # Without the line that echoes the spec itself (it names the stored form).
+        return [line for line in source.splitlines() if '"layers"' not in line]
+
+    assert code(by_set) == code(by_level)
+    assert any("groupby" in line and "session" in line for line in code(by_set))
+
+
+def test_a_preset_does_not_carry_a_group_by(table):
+    """Group by names keys of the plot's own data, like the level it
+    replaces: a preset applied to another variable leaves it behind."""
+    from scistackplot.model import presets
+
+    assert presets.FIELD_CLASSES["layers[].group_by"] == presets.FIELD_CLASSES["layers[].level"]

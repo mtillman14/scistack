@@ -122,7 +122,7 @@ test('the Layers list and Layer settings edits are reducer actions', () => {
   assert.deepEqual(names(plotSpecReducer(spec, { type: 'moveLayer', layer: 'B', index: 0 })), ['B', 'A'])
   assert.equal(plotSpecReducer(spec, { type: 'setLayerVisible', layer: 'A', visible: false })?.layers?.[0].visible, false)
   assert.equal(names(plotSpecReducer(spec, { type: 'duplicateLayer', layer: 'A' })).length, 3)
-  assert.equal(plotSpecReducer(spec, { type: 'setLayerLevel', layer: 'B', level: 'session' })?.layers?.[1].level, 'session')
+  assert.deepEqual(plotSpecReducer(spec, { type: 'setLayerGroupBy', layer: 'B', keys: ['session'] })?.layers?.[1].group_by, ['session'])
   const styled = plotSpecReducer(spec, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: 0.4 })
   assert.equal(styled?.layers?.[0].alpha, 0.4)
   assert.equal('alpha' in (plotSpecReducer(styled, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: null })?.layers?.[0] ?? {}), false)

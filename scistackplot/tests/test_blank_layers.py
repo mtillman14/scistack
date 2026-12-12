@@ -95,7 +95,7 @@ def test_the_rail_is_told_about_a_blank_layer_beside_a_drawn_one(table) -> None:
     spec = PlotSpec(layers=[KNEE, Layer("Layer")], figure_level="subject")
     knee, blank = _caps(spec, table)["layers"]
     assert (blank["kind"], blank["filled"], blank["drawn"], blank["rows"]) == (None, False, False, 0)
-    assert blank["levels"] == [] and blank["style"] == []
+    assert blank["group_by"] is None and blank["style"] == []
     assert knee["drawn"] is True
 
 

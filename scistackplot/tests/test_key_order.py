@@ -121,11 +121,9 @@ def test_the_rail_lists_the_levels_in_the_plots_order(table) -> None:
     caps = sp.capabilities(spec, sp.layer_table(table, spec), schema_keys=KEYS)
     assert caps["key_order"] == ["task", "subject", "trial"]
     assert [e["level"] for e in caps["figure_levels"]] == ["*", "task", "subject", "trial"]
-    assert [e["level"] for e in caps["mark_levels"]] == ["task", "subject", "trial"]
     (layer,) = caps["layers"]
-    assert [(e["level"], e["averages"]) for e in layer["levels"]] == [
-        ("task", ["subject", "trial"]), ("subject", ["trial"]), ("trial", []),
-    ]
+    told = layer["group_by"]
+    assert [*told["figure_keys"], *(o["key"] for o in told["offers"])] == ["task", "subject", "trial"]
     # No order: the dataset's.
     plain = _spec()
     assert sp.capabilities(plain, sp.layer_table(table, plain), schema_keys=KEYS)["key_order"] == KEYS

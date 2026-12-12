@@ -213,11 +213,10 @@ def test_the_report_lists_variables_among_the_levels_in_the_plots_order(with_sid
         ("*", "key", True), ("session", "key", True), ("Side", "variable", True),
         ("subject", "key", True), ("trial", "key", True),
     ]
-    assert [e["level"] for e in caps["mark_levels"]] == ["*", "session", "Side", "subject", "trial"]
     (layer,) = caps["layers"]
-    assert [(e["level"], e["averages"]) for e in layer["levels"]] == [
-        ("*", ["session", "Side", "subject", "trial"]), ("session", ["Side", "subject", "trial"]),
-        ("Side", ["subject", "trial"]), ("subject", ["trial"]), ("trial", []),
+    # A joined variable is a key like any other in the layer's Group by.
+    assert [(o["key"], o["chosen"]) for o in layer["group_by"]["offers"]] == [
+        ("session", True), ("Side", True), ("subject", False), ("trial", False),
     ]
     assert (layer["level"], layer["averages"]) == ("Side", ["subject", "trial"])
 

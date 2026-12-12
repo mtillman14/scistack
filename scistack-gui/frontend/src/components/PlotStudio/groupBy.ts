@@ -1,0 +1,37 @@
+// Pure helpers of the "Group by" row (GroupByRow.tsx). What a set MEANS is
+// the backend's (`scistackplot.model.partition`); this only builds the set
+// a click writes.
+/** One key a layer may be split by (`group_by_report`'s offers). */
+export interface GroupByOffer {
+  key: string
+  chosen: boolean
+  available: boolean
+  reason: string | null
+}
+
+/** What the rail's "Group by" row shows for one layer. */
+export interface GroupByInfo {
+  /** The keys that split its marks, outermost first. */
+  keys: string[]
+  /** Whether the set is the layer's own, or still read from an older level. */
+  stored: boolean
+  /** The figure's keys: they always split the first shown layer. */
+  figure_keys: string[]
+  offers: GroupByOffer[]
+  averages: string[]
+  every_record: boolean
+  marks_text: string
+}
+
+
+/** The set after toggling `key`, in the offers' order, with the figure's
+ *  own keys kept in front (the first shown layer is always split by them). */
+export function toggledGroupBy(info: GroupByInfo, key: string): string[] {
+  const chosen = info.offers.filter(o => (o.key === key ? !o.chosen : o.chosen)).map(o => o.key)
+  return [...info.figure_keys, ...chosen]
+}
+
+/** Every key the layer can be split by: "Every record". */
+export function everyGroupByKey(info: GroupByInfo): string[] {
+  return [...info.figure_keys, ...info.offers.map(o => o.key)]
+}
