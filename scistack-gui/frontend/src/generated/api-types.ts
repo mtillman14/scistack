@@ -1178,6 +1178,7 @@ export interface Layer {
   colour_by?: FactorVariable | string | null
   comparison?: Comparison | null
   custom?: CustomPlot | null
+  group_by?: string[] | null
   histogram?: HistogramOptions | null
   index_column?: string | null
   join_sample?: boolean | null

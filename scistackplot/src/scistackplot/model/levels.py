@@ -151,6 +151,7 @@ def settle(spec, table):
     Untouched: a plot with no plot level, a layer with no level (the old
     ``summary`` switch keeps its meaning) and every kind that is not numeric
     (their level is read by ``roles.figure_level_roles``)."""
+    spec = _with_group_level(spec, table)
     if spec.figure_level is None or spec.is_empty or spec.level is None:
         return spec
     if spec.kind not in _NUMERIC_KINDS:
@@ -180,6 +181,33 @@ def settle(spec, table):
         layer=LAYER,
     )
     return replace(spec, summary=summary, kind=kind, layer_styles=styles)
+
+
+def _with_group_level(spec, table):
+    """``spec`` with a stored Group by (``Layer.group_by``) turned into the
+    level everything below reads: its innermost key on ``table``, which
+    ``reduce.layers`` nested for it (``partition.nesting_for``). The lead's
+    Group by likewise, on an overlay. The same object when the layers name
+    no Group by. THE one reader of ``CompiledSpec.group_by``."""
+    own, lead = getattr(spec, "group_by", None), getattr(spec, "lead_group_by", None)
+    if spec.figure_level is None or (own is None and lead is None):
+        return spec
+    from .roles import hierarchy_keys
+
+    keys = hierarchy_keys(table)
+    changes: dict = {}
+    if own is not None:
+        changes["level"] = partition.level_of(own, keys, spec.figure_level)
+        # An older Summary switch means nothing beside a set: the set says
+        # what is averaged (it is re-derived below for the numeric kinds).
+        changes["summary"] = False
+    if lead is not None:
+        changes["lead_level"] = partition.level_of(lead, keys, spec.figure_level)
+    Log.debug(
+        "[partition] %s: group by %s on keys %s -> level %s",
+        spec.drawn_layer_names, own, keys, changes.get("level", spec.level), layer=LAYER,
+    )
+    return replace(spec, group_by=None, lead_group_by=None, **changes)
 
 
 def tick_keys(spec, inside: list[str], depths: dict, cap: int) -> tuple[list[str], list[str]] | None:
@@ -360,6 +388,10 @@ def level_report(
             "group_by": [],
             "coarser_than_figure": None,
         }
+    if layer.group_by is not None:
+        # A stored Group by is the level it is drawn at (its innermost key,
+        # on keys nested for it: `partition.level_of`).
+        layer = replace(layer, level=partition.level_of(layer.group_by, keys, figure_level), summary=False)
     deepest = keys[-1]
     cut = 0 if figure_level == WHOLE_DATASET else depths.get(figure_level, math.inf)
     inside = [key for key in keys if depths[key] > cut]

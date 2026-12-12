@@ -310,6 +310,9 @@ class LayerWire(_Wire):
     comparison: ComparisonWire | None = _absent()
     summary: bool = _absent()
     level: str | None = _absent()
+    #: "Group by": the keys that split this layer's marks (absent: its
+    #: level says it).
+    group_by: list[str] | None = _absent()
     shade: str = _one_of(SHADES)
     histogram: HistogramOptionsWire | None = _absent()
     regression: RegressionOptionsWire | None = _absent()

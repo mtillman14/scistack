@@ -227,13 +227,13 @@ Sub-stages, each a commit that leaves every suite green:
   <layer>: marks per [...], averaged over [...]`. Tests: the set equals
   today's level for every kind, at every level, with and without a
   `key_order`.
-- **4d-2. The field and the migration.** `Layer.group_by: list[str] |
+- **4d-2 (field DONE 2026-12-12; migration moved to 4d-5, see below). The field and the migration.** `Layer.group_by: list[str] |
   None` (None = every record), wire model, design / presets
   classification. `PlotSpec.from_dict` converts `level`, `mark_level` and
   `summary` to it; `to_dict` writes `group_by` only. `group_keys` reads
   the field. Golden test: a set of saved specs resolves to the same marks
   before and after; `test_restore`, `test_spec_wire`.
-- **4d-3. Sets that are not a cut.** `lowered` re-nests per reduction
+- **4d-3 (DONE 2026-12-12 with 4d-2, except the categorical-x refusal). Sets that are not a cut.** `lowered` re-nests per reduction
   group, so "group by task, averaged over subject" works without touching
   the figure's Grouping order; `group_by` joins `REDUCTION_FIELDS`. A
   categorical x shared by layers with different sets is refused with the
@@ -342,3 +342,34 @@ feature should land in those files until 4a is in.
 - **Not moved yet:** the DEFAULT level per plot type (`level_report`:
   deepest key for numeric, outermost inside key for bars, the old
   `summary` switch). 4d-2 turns each into a default Group by at migration.
+
+### 4d-2 and 4d-3 (2026-12-12)
+
+- `Layer.group_by: list[str] | None`. `[]` = one mark per figure; **None =
+  not said**, and then `level` / `mark_level` / `summary` decide exactly as
+  before. Set, it wins over all three. Wire model, design and presets
+  classification, restore and wire fixtures, layer-table cache key.
+- Lowering: `partition.nesting_for` (figure keys stay outermost, grouped
+  keys next, averaged keys last) is applied per reduction group in
+  `reduce.layers._group_key_order`; `levels._with_group_level` (called by
+  `settle`, the one reader of `CompiledSpec.group_by`) turns the set into
+  the level everything below already reads. `group_by` is in
+  `REDUCTION_FIELDS`. Logs: `[partition] ... re-nests A -> B` (INFO),
+  `[partition] ... group by S on keys K -> level L` (DEBUG).
+- Tests `scistackplot/tests/test_group_by.py` (33): every level as its set
+  resolves to the identical figures for line, bar, point and box at six
+  figure/level pairs; bars per session over subjects with no key_order;
+  lines per trial over sessions; two line layers with different sets; a
+  layer coarser than the figure.
+- **Changed: no migration in `from_dict`.** A level becomes a set only
+  with the table's keys ("session" means [subject, session]), and a saved
+  spec is parsed without a table. Also the rail still writes `level` until
+  4d-5. So the old fields stay readable (None = "the level says it"), and
+  the conversion happens in 4d-5, when the rail writes `group_by` from the
+  set capabilities report (`level_report.group_by`) and clears the level.
+  Saved plots keep working unconverted. `to_dict` writes `group_by` only
+  when set.
+- **Not done:** the refusal for a categorical x shared by layers with
+  different sets (4d-3). Layers with different sets are separate reduction
+  groups, as layers with different levels already are; whether a refusal
+  is still needed is to be checked in 4d-4 with a bar + bar case.

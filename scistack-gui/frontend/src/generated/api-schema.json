@@ -3246,6 +3246,19 @@
             }
           ]
         },
+        "group_by": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "histogram": {
           "anyOf": [
             {

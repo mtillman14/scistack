@@ -140,6 +140,8 @@ LAYER_FIELDS: dict[str, SyncClass] = {
     "summary": _D,
     # What a summary averages over: it moves the numbers.
     "level": _D,
+    # Which records share a mark: what every number on the figure is.
+    "group_by": _D,
     "shade": _P,
     # How a histogram bins, a KDE smooths and a regression fits: drawing,
     # like the kind. Count vs proportion changes the numbers each mark is.

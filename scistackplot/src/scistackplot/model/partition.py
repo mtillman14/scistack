@@ -86,6 +86,30 @@ def lowered(group: list[str], inside: list[str]) -> tuple[list[str], str | None]
     return [*chosen, *rest], (chosen[-1] if chosen else None)
 
 
+def level_of(group_by: list[str], keys: list[str], figure_level: str | None) -> str | None:
+    """The level a stored Group by is drawn at, on a table already nested
+    for it (:func:`nesting_for`): its innermost key. With no key of the
+    table in it, one mark per figure: the figure's own level."""
+    named = set(group_by)
+    chosen = [key for key in keys if key in named]
+    if chosen:
+        return chosen[-1]
+    return figure_level if figure_level is not None else WHOLE_DATASET
+
+
+def nesting_for(group_by: "list[str] | None", nesting: list[str], figure_level: str | None) -> list[str]:
+    """``nesting`` (a plot's keys, outermost first, in its own order)
+    re-nested so that ``group_by`` is a cut: the keys that make the figures
+    stay outermost, then the grouped keys inside a figure, then the keys
+    averaged. ``nesting`` itself when nothing is said (None), and unchanged
+    whenever the set already is a cut (every level)."""
+    if group_by is None:
+        return nesting
+    at = nesting.index(figure_level) + 1 if figure_level in nesting else 0
+    inside, _ = lowered(group_by, nesting[at:])
+    return [*nesting[:at], *inside]
+
+
 def mark_sentence(mark: str, group: list[str], averaged: list[str]) -> str:
     """What one mark is, in the rail's words: ``"Each line is one record:
     nothing is averaged."`` / ``"Each line is the mean over trial."``"""

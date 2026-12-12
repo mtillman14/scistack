@@ -358,3 +358,20 @@ this, in both directions:
 is still `Layer.level` / `PlotSpec.mark_level`. Log (DEBUG): `[partition]
 <layers>: marks per [...], averaged over [...] (stored as level L)`. Tests:
 `scistackplot/tests/test_partition.py`.
+
+### `Layer.group_by` (2026-12-12, stages 4d-2 / 4d-3)
+
+A layer may now STORE the set: `Layer.group_by = ["session"]`. `[]` is one
+mark per figure; None means "not said", and the level decides as before.
+Set, it wins over `level`, `mark_level` and `summary`. Nothing in the rail
+writes it yet (4d-5).
+
+How a set is drawn: its group's table is re-nested so the set is a cut
+(`partition.nesting_for`, applied in `reduce.layers._group_key_order`), and
+`levels.settle` turns it into the level everything below reads
+(`levels._with_group_level`). So `group_by=["session"]` on keys
+[subject, session, trial] nests the table [session, subject, trial] and
+draws at level session: one bar per session, averaged over subjects and
+trials, without touching the figure's Grouping order. The figure's own keys
+always stay outermost. Layers with different sets are reduced apart
+(`REDUCTION_FIELDS`). Tests: `scistackplot/tests/test_group_by.py`.

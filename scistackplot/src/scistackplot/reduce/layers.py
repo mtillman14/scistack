@@ -169,7 +169,7 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         )
     table = _stack(spec, built, composed=composed)
     table = _attach_axis_lines(spec, table, table_for, notes)
-    table = reorder_keys(table, getattr(spec, "key_order", None))
+    table = reorder_keys(table, _group_key_order(spec, table, drawn))
     table.layer_notes = notes
     table.layer_selections = {one.layer.name: one.selections for one in built}
     Log.info(
@@ -181,6 +181,30 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         layer=LAYER,
     )
     return table
+
+
+def _group_key_order(spec: PlotSpec, table: LongTable, drawn: list[Layer]) -> "list[str] | None":
+    """The key order ONE reduction group's table is nested in: the plot's
+    own (``PlotSpec.key_order``), with the group's Group by keys nested
+    first inside a figure so that the set is a cut
+    (``model.partition.nesting_for``, the owner). The plot's order itself
+    when the group names no Group by. The layers of one group share their
+    Group by (``compiled.REDUCTION_FIELDS``), so the first one's is read."""
+    from ..model import partition
+    from ..model.levels import ordered_keys
+
+    order = getattr(spec, "key_order", None)
+    group_by = next((layer.group_by for layer in drawn if layer.group_by is not None), None)
+    if group_by is None:
+        return order
+    figure = ordered_keys(nesting(table), order)
+    nested = partition.nesting_for(group_by, figure, spec.figure_level)
+    if nested != figure:
+        Log.info(
+            "[partition] %s: group by %s re-nests %s -> %s",
+            [layer.name for layer in drawn], group_by, figure, nested, layer=LAYER,
+        )
+    return nested
 
 
 class _BuiltLayer:

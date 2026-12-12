@@ -206,6 +206,8 @@ class BaseSource:
                         {n: s.to_dict() for n, s in layer.slots.items()},
                         # An axis line's colour labels are loaded with it.
                         layer.to_dict().get("colour_by"),
+                        # A Group by re-nests its group's table.
+                        layer.group_by,
                     ]
                     for layer in spec.layers
                 ],

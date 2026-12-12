@@ -1331,6 +1331,16 @@ class Layer:
     #: 2026-12-10 (plan-plot-per-layer-reduction): a band averaged over trials
     #: and a scatter of every trial can share a figure.
     summary: bool = False
+    #: "Group by": the keys that split this layer's records into marks
+    #: (schema keys and joined grouping variables, by name). Records sharing
+    #: a value of every one are ONE mark: drawn as is when there is one,
+    #: averaged when there are several. ``[]`` is one mark per figure. None
+    #: = not said: the older :attr:`level` / ``PlotSpec.mark_level`` /
+    #: :attr:`summary` decide, as before (a level is the set of keys down to
+    #: it). ``model.partition`` is the one owner of what a set means and how
+    #: it is drawn; set, it wins over the three older fields
+    #: (plan-layer-group-by-and-colour-by, 4d-2).
+    group_by: list[str] | None = None
     #: The schema key ONE call of this layer's function gets the data of
     #: ("Call once per …"; ``model.levels`` is the owner). None = the
     #: function's default. Read only under a plot level, for numeric plots.
@@ -1396,6 +1406,8 @@ class Layer:
             out["level"] = self.level
         if self.shade != "mono":
             out["shade"] = self.shade
+        if self.group_by is not None:
+            out["group_by"] = list(self.group_by)
         if self.colour_by is not None:
             out["colour_by"] = (
                 self.colour_by.to_dict() if isinstance(self.colour_by, FactorVariable) else str(self.colour_by)
@@ -1419,6 +1431,7 @@ class Layer:
             axis=axis if axis in REFERENCE_AXES else "x",
             colour=raw.get("colour"),
             colour_by=_colour_by_from(raw.get("colour_by")),
+            group_by=[str(key) for key in raw["group_by"]] if raw.get("group_by") is not None else None,
             line_weight=float(raw.get("line_weight", 1.0)),
             sample_weight=float(raw.get("sample_weight", 1.0)),
             marker_size=float(raw.get("marker_size", 36.0)),

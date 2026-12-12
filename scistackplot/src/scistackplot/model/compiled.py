@@ -190,6 +190,13 @@ class CompiledSpec:
     shade: str = "mono"
     #: The lead layer's level (``Layer.level``; ``model.levels``).
     level: str | None = None
+    #: The lead layer's Group by (``Layer.group_by``), or None when its level
+    #: says it. ``levels.settle`` turns it into :attr:`level` where the table
+    #: is known, so everything below reads the level alone.
+    group_by: list[str] | None = None
+    #: On an overlay group: the first shown layer's Group by, for
+    #: :attr:`lead_level` (settled the same way).
+    lead_group_by: list[str] | None = None
     #: On an overlay group: the level of the plot's FIRST shown layer, whose
     #: marks share one set of axes. A key that layer puts in panels is a
     #: panel for every layer (``levels.inside_roles``).
@@ -425,6 +432,9 @@ REDUCTION_FIELDS: tuple[str, ...] = (
     # "Call once per": layers at different levels average different keys, or
     # fan out differently (model.levels), so they are reduced apart.
     "level",
+    # "Group by": the set of keys that split the marks (model.partition).
+    # Layers split differently are nested differently, so reduced apart.
+    "group_by",
 )
 
 
@@ -571,7 +581,13 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
             )
             for index in range(len(groups))
         ]
-        parts = [parts[0], *(replace(part, lead_level=parts[0].level) for part in parts[1:])]
+        parts = [
+            parts[0],
+            *(
+                replace(part, lead_level=parts[0].level, lead_group_by=parts[0].group_by)
+                for part in parts[1:]
+            ),
+        ]
         Log.debug(
             "[compose] %d reduction group(s): %s",
             len(groups),
