@@ -1287,6 +1287,14 @@ class Layer:
     #: palette's next colour); ``""`` = the palette even over the project's.
     #: Dormant while the figure is coloured by a key (``PlotSpec.color``).
     colour: str | None = None
+    #: "Colour by": what paints THIS layer's marks, level by level. A schema
+    #: key's name (``"cycle"``), or a :class:`FactorVariable`: a column of
+    #: the layer's own variable (``SegmentedEMG.Side``) or another variable
+    #: at one variant (``Gender``). None = the layer's own colour / the
+    #: figure's. Read through ``slots.colour_by_of`` only. Honoured by axis
+    #: lines (2026-12-12, plan-axis-line-columns-events-colour); drawn
+    #: layers are still painted by ``PlotSpec.color`` (stage 4).
+    colour_by: "FactorVariable | str | None" = None
     #: Multipliers on point diameter and line width: ``line_weight`` for this
     #: layer's own marks, ``sample_weight`` for its "Show sample" overlay.
     #: ``reduce.weights`` is the one reader.
@@ -1388,6 +1396,10 @@ class Layer:
             out["level"] = self.level
         if self.shade != "mono":
             out["shade"] = self.shade
+        if self.colour_by is not None:
+            out["colour_by"] = (
+                self.colour_by.to_dict() if isinstance(self.colour_by, FactorVariable) else str(self.colour_by)
+            )
         return out
 
     @classmethod
@@ -1406,6 +1418,7 @@ class Layer:
             visible=bool(raw.get("visible", True)),
             axis=axis if axis in REFERENCE_AXES else "x",
             colour=raw.get("colour"),
+            colour_by=_colour_by_from(raw.get("colour_by")),
             line_weight=float(raw.get("line_weight", 1.0)),
             sample_weight=float(raw.get("sample_weight", 1.0)),
             marker_size=float(raw.get("marker_size", 36.0)),
@@ -1433,6 +1446,15 @@ class Layer:
             categorical=CategoricalOptions.from_dict(raw.get("categorical")),
             bar=BarOptions.from_dict(raw.get("bar")),
         )
+
+
+def _colour_by_from(raw: Any) -> "FactorVariable | str | None":
+    """``Layer.colour_by`` off the wire: a key's name, or a grouping dict."""
+    if not raw:
+        return None
+    if isinstance(raw, dict):
+        return FactorVariable.from_dict(raw)
+    return str(raw)
 
 
 @dataclass

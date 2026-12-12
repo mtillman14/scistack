@@ -1175,6 +1175,7 @@ export interface Layer {
   categorical?: CategoricalOptions | null
   cell_statistic?: Statistic
   colour?: string | null
+  colour_by?: FactorVariable | string | null
   comparison?: Comparison | null
   custom?: CustomPlot | null
   histogram?: HistogramOptions | null

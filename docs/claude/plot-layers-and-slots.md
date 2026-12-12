@@ -294,19 +294,68 @@ accepted shapes are `slots.AXIS_LINE_SHAPES` (the one owner; the loader
 `plot_service.slot_candidates` read it). `reference.join_reference(vector=True)`
 puts each record's float array in its rows' cell (a `1d` measure);
 `reference.reference_marks` emits one `ReferenceMark` per element. **At most
-`slots.MAX_EVENT_LINES` = 100 values per record** (user, 2026-12-10): a TRACE
-picked as an axis line (RawEMG, ~13k samples) drew 130,120 lines and took
-535 s. Over the cap `_attach_axis_lines` draws nothing, with the layer note
-"… holds up to N values per record; event lines draw at most 100 per record.
-To draw it as a trace, add it as a Line layer." and the WARN `[layers] axis
-line <name> not drawn: …`. Separately, every render logs `[marks] <layer>: N
-line(s) in P panel(s)` (DEBUG) and WARNs a layer over
-`render.base.MANY_LINES_WARN` = 100 lines in one figure. Under a
-Summary there is no record trace to draw on, so `reference_problem` refuses
-with `reference.EVENTS_AVERAGED` (logged `[reference] <var> not drawn: …`,
-and in `capabilities.references[].problem`). Tests:
+`slots.MAX_EVENT_LINES` = 1000 values per record** (100 from 2026-12-10 to
+2026-12-12; raised because a 6-minute walk holds several hundred heel strikes
+per trial): a TRACE picked as an axis line (RawEMG, ~13k samples) drew
+130,120 lines and took 535 s. Over the cap `_attach_axis_lines` draws
+nothing, with the layer note "… holds up to N values per record; event lines
+draw at most 1000 per record. To draw it as a trace, add it as a Line
+layer." and the WARN `[layers] axis line <name> not drawn: …`. Separately,
+every render logs `[marks] <layer>: N line(s) in P panel(s)` (DEBUG) and
+WARNs a layer over `render.base.MANY_LINES_WARN` = 100 lines in one figure.
+Under a Summary there is no record trace to draw on, so `reference_problem`
+refuses with `reference.EVENTS_AVERAGED` (logged `[reference] <var> not
+drawn: …`, and in `capabilities.references[].problem`). Tests:
 `scistackplot/tests/test_event_lines.py`, workflow 2 of
 `scistackplotdb/tests/test_layers_compose.py`.
+
+## Axis lines: columns, finer variables, a colour of their own (2026-12-12)
+
+Plan `.claude/plan-axis-line-columns-events-colour.md`, stages 0-3. The
+user's figure: `FilteredEMG` per trial as a line, `SegmentedEMG.startHSidx`
+(one heel strike per CYCLE record, in a table that also holds traces and a
+text column `Side`) as vertical lines, L one colour and R another. All of it
+is `_attach_axis_lines`; tests `scistackplot/tests/
+test_axis_line_columns_events_colour.py`.
+
+- **Columns.** An axis line reads its slot's column selection
+  (`select_columns`, still the one reader of `Slot.columns`). Before, it
+  loaded every column and took the first. More than one column left is
+  refused by name: "… has N columns (…). Pick the one holding the line
+  positions under Columns."
+- **A finer variable.** When the variable has schema keys the rows it is
+  drawn on do not (`cycle` under `trial`), `_gather_events` collects every
+  record's value(s) into ONE float array per row, so each record draws a
+  line. It is then the 1-D event case: capped after the gather, refused
+  under a Summary. Before, `join_reference` kept the first record per row
+  without a word; it now WARNs `[reference] <var>: N of M record(s)
+  dropped, …` if a caller ever hands it more than one row per location.
+- **Colour by** (`Layer.colour_by`; `slots.colour_by_of` is the one
+  reader): a schema key's name, or a `FactorVariable` (a column of the
+  line's own variable, or another variable at one variant). The loader asks
+  the source for the variable WITH that grouping (`table_for(variable,
+  [grouping])`, the Group by join), and writes each event's label into
+  `reference.colour_column(variable)` (`<variable>__colour`, a tuple
+  parallel to the positions; not a factor, not a measure). A coloured line
+  is always gathered, so it is an event line even at one value per record.
+  `reference_marks` then gives each `ReferenceMark` its own `color_level`
+  and `color_factor`, once per location however many traces share the panel.
+- **Which colour.** `reference.reference_colours` decides once per resolve,
+  over the whole table: a pin under `Variable.Column` or the factor's name
+  (`PlotSpec.colors` over the project's `[colors]`) wins, else the palette
+  at the level's position, levels sorted as text.
+  `ResolvedPlot.reference_colors` carries it; `render.base.reference_color`
+  and `reference_legend` (entries "Side: L", "Side: R", which also turn the
+  legend on) are its readers, in both renderers.
+- **Not done:** drawn layers are still painted by `PlotSpec.color`
+  (`.claude/plan-layer-group-by-and-colour-by.md`); exported code still
+  omits axis lines.
+
+Log lines: `[layers] axis line <name>: columns=… -> N row(s) of <measure>,
+colour by …` (DEBUG), `[layers] axis line <name>: gathered N record(s) per
+[...] into up to K event(s) per [...]`, `[layers] axis line <name> not
+coloured by <label>: …` (WARN), `[reference] <var> coloured by <factor>:
+{level: colour}` (DEBUG).
 
 Log lines: `[compose] group <i> [...]: N figure(s), M panel(s), R row(s)`,
 `[compose] figure <label>: P panel(s) (A added), layers [...]`,

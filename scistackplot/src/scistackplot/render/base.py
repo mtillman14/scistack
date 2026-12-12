@@ -662,11 +662,28 @@ def reference_color(resolved: ResolvedPlot, mark) -> str:
     Both renderers call this."""
     from ..reduce.reference import NEUTRAL_COLOR
 
+    if getattr(mark, "color_factor", None):
+        # Coloured by the line's own factor, not by a trace's.
+        return resolved.reference_colors.get(mark.color_factor, {}).get(
+            str(mark.color_level), NEUTRAL_COLOR
+        )
     if mark.color_level is None and mark.dash_id is None:
         return NEUTRAL_COLOR
     color = palette_for(resolved, mark.color_level, 0)
     fraction = resolved.shade_styles.get(mark.dash_id) if mark.dash_id is not None else None
     return color if fraction is None else shade_mix(color, fraction)
+
+
+def reference_legend(resolved: ResolvedPlot) -> list[tuple[str, str]]:
+    """``(label, colour)`` per level of every factor an axis line is
+    coloured by (``ResolvedPlot.reference_colors``), ``"Side: L"``: the
+    factor is in each label because these entries share the legend with the
+    marks' own. Both renderers list exactly these."""
+    return [
+        (f"{factor}: {level}", colour)
+        for factor, levels in resolved.reference_colors.items()
+        for level, colour in levels.items()
+    ]
 
 
 def dash_style(resolved: ResolvedPlot, rows: pd.DataFrame) -> str:
@@ -693,6 +710,7 @@ def shows_legend(resolved: ResolvedPlot) -> bool:
         len(legend_levels(resolved)) > 1
         or len(dash_levels(resolved)) > 1
         or len(sample_legend_levels(resolved)) > 1
+        or bool(reference_legend(resolved))
     )
 
 

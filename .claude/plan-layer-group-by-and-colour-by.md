@@ -1,0 +1,307 @@
+# Plan: Group by and Colour by own what one mark is, per layer (stage 4)
+
+Status: APPROVED 2026-12-12 with a changed order (user): **4d first, then
+4a-4c, then 4e**. Exporting axis lines to code stays a separate piece of
+work. Follows `.claude/plan-axis-line-columns-events-colour.md` (stages 0-3,
+done: `Layer.colour_by` exists and axis lines read it). Nothing of stage 4
+is implemented yet.
+
+## The request (user, 2026-12-12)
+
+"The cleanest, most flexible, and most intuitive option would be that all
+plot types should be able to fully independently set group by and color by."
+Each choice narrows which records share a mark; once both are made, the
+number and kind of marks are fully defined. Colour comes from a column of
+the layer's own table, any other Variable Variant, or a schema key.
+
+## The decision (user, 2026-12-12)
+
+The first draft of this plan kept "One … per" (the layer's level) as a
+third, independent setting beside Group by and Colour by. The user pointed
+out that this contradicts "Group by and Colour by fully define the marks".
+It does: a level and a Group by set are two ways to state the same thing,
+which keys split the records into marks. Two owners of one concept
+(CLAUDE.md NOTE 4).
+
+Decided:
+
+1. **Group by and Colour by own the partition, per layer.**
+2. **Averaging is not a setting.** Records sharing a mark are averaged; a
+   mark holding one record is drawn as is.
+3. **"One … per" becomes a sentence**, derived by the backend from the
+   partition. It is no longer a control.
+4. **A new layer defaults to every record**: nothing is averaged until a
+   key is removed from its Group by.
+5. A Colour by key that is not in Group by still splits the marks
+   (ggplot2's rule). This amends "colour is paint" (2026-09-21): colouring
+   by a key already in the partition moves nothing, as before; colouring by
+   a key outside it adds that key to the partition.
+
+## The rule, stated once
+
+For one layer in a figure made per F ("One figure per"):
+
+    partition keys = F's keys  ∪  the layer's Group by  ∪  its Colour by
+    one mark       = the records sharing a value of every partition key
+    drawn as       = the record itself (one), or mean ± spread (several)
+
+Order never changes the marks. Order (the Grouping order list) only decides
+how Group by keys nest on the axis and in panels.
+
+## One flat list of keys (user, 2026-12-12)
+
+"By making the experience feel flat to the user, they'll best be able to
+impose whatever arbitrary order they want." Every thing that can split,
+order, colour or fan out a plot is a KEY: a name with levels. The rail shows
+one list of them and treats them alike: any key can be "One figure per", in
+any layer's Group by or Colour by, and anywhere in the Grouping order.
+
+Where a key's levels come from, per variable:
+
+| Kind | Example | A variable carries it when |
+|---|---|---|
+| schema key | `task` | it is recorded at it |
+| recorded variable | `Gender`, `WeightClass` | that variable joins onto it (recorded at or above it) |
+| own column | `SegmentedEMG.Side` | the column is in its table |
+| column names | `ColName` of `JointAngles` | it has several columns |
+| derived from column names | `Joint`, `Side` from `LHIP` … `RANKLE` | a mapping column → level is defined for it |
+
+The one rule that makes it flat: **a key is shared by NAME, and a layer
+either carries it or does not.** A layer that carries the figure's key is
+cut to that figure's level; one that does not is drawn in every figure
+(the rule a subject-level `Mass` on per-trial figures already follows).
+Layers never have to agree on where a key comes from, only on its name and
+its level text.
+
+### Derived keys from column names (replaces "at most one combine per source")
+
+`PlotSpec.column_keys: {variable: {key name: {column: level}}}`:
+
+    JointAngles:           Joint = {LHIP: HIP, RHIP: HIP, LKNEE: KNEE, …}
+                           Side  = {LHIP: L, RHIP: R, LKNEE: L, …}
+    JointAngles_SPMResults: Joint = {HIP: HIP, KNEE: KNEE, ANKLE: ANKLE}
+
+- Several keys may be derived from one variable's columns at once. Columns
+  sharing every derived level are one mark only if the layer's partition
+  says so; nothing is averaged by defining a key.
+- The source (`ColName`) stays a key of its own; a derived key does not
+  replace it. Today's Combine (`LevelGroup`, which replaces its source and
+  averages) is migrated to a derived key plus a Group by that omits the
+  source: the same marks.
+- The rail offers the identity mapping when a variable's column names are
+  already the levels of an existing key (the SPM case), so matching two
+  variables on `Joint` is one click.
+- Default place in the Grouping order: innermost (columns are inside a
+  record). Movable like any row.
+
+### The user's check case (2026-12-12)
+
+Schema `[subject, task, trial, cycle]`. `JointAngles`: fields `LHIP, RHIP,
+LKNEE, RKNEE, LANKLE, RANKLE`. `JointAngles_SPMResults`: fields `HIP, KNEE,
+ANKLE`, where L and R differ. Wanted: THREE figures, one per joint; in each
+a mean ± spread line per side (L blue, R red) and red shading where they
+differ.
+
+- Keys: `Joint`, `Side` derived for `JointAngles`; `Joint` (identity) for
+  the SPM variable.
+- One figure per: `Joint`.
+- Layer 1: `JointAngles`, Line, Group by `Side`, Colour by `Side` (pinned
+  L blue, R red). Averaged over subject, task, trial, cycle.
+- Layer 2: `JointAngles_SPMResults`, Shaded region. It carries `Joint`, so
+  each figure gets its own column; no "pick one column" question arises.
+- No schema change, no reshaping of the data.
+
+What this needs beyond 4a-4e: derived keys (4f), a column-name key as a
+figure level (4f), the Shaded region layer type (4g), and an axis line or
+region cut to the figure's level of a key it carries (4g; stage 1's "pick
+one column" then applies only when the figure does not already single one
+out).
+
+## What exists today, and what each becomes
+
+| Today | Owner today | Becomes |
+|---|---|---|
+| `Layer.level`, `PlotSpec.mark_level` ("One … per"): a cut-off in the ordered key list | `model/levels.py` | Removed as stored settings. Migrated to `group_by`. The sentence is derived. |
+| `PlotSpec.key_order`, `groups` (Grouping order) | `model/spec.py`, `roles.py` | Kept: nesting ORDER only. No longer decides what is averaged. |
+| `PlotSpec.factor_variables` (Group by a variable, figure-wide) | `model/spec.py` | Kept as the figure's list of joined variables (so each is loaded once); a layer's `group_by` names which of them it uses. |
+| "Arranged as": same axes / by colour / panels | `roles.py` | Kept for Group by keys. "by colour" writes the layer's `colour_by`. |
+| `PlotSpec.color` (figure-wide, must be a grouping) | `model/spec.py` | Removed as a stored setting. Migrated to each drawn layer's `colour_by`. |
+| `Layer.colour_by` (axis lines only) | `slots.colour_by_of` | Read by every layer. |
+| Layers reduced apart and overlaid | `compiled.reduction_groups`, `reduce.compose` | Reused: `group_by` and `colour_by` join `REDUCTION_FIELDS`. |
+
+## Design
+
+### Spec
+
+- `Layer.group_by: list[str]`: names of schema keys and of joined grouping
+  variables (their factor names, as `key_order` already names them).
+- `Layer.colour_by`: unchanged (a key's name or a `FactorVariable`).
+- One owner of the rule: `model/partition.py`, `partition_keys(spec, layer,
+  table) -> list[str]` (the union above, in nesting order) and
+  `mark_sentence(...)` ("Each line is one task: the mean over subject,
+  trial." / "Each line is one trial, because it is coloured by trial.").
+  Everything that today asks `levels.settle` / `layer.level` /
+  `spec.color` asks these instead.
+
+### Migration (exact, at load)
+
+A level is a particular set, so old specs convert without loss:
+
+- `level = L` (or the figure's `mark_level`) → `group_by` = every key from
+  the figure level down to and including L, in the spec's key order, plus
+  the joined variables nested above L.
+- `PlotSpec.color = C` → `colour_by = C` on every drawn layer.
+- `summary = True` (the older flag) → the level it meant, then as above.
+
+`PlotSpec.from_dict` does it (the reader of old shapes already:
+`OLD_SHAPE_KEYS`); `to_dict` writes only the new fields. A golden test
+holds a set of saved specs to the same resolved marks before and after.
+
+### Reduction
+
+Unchanged in kind: a layer is reduced by its partition keys. Today
+`levels.settle` turns a level into roles; `partition_keys` replaces that
+step. Layers whose partition or colour differ are separate reduction groups
+and are overlaid (`reduce.compose`), which exists.
+
+A categorical x axis shared by layers with different Group by sets is
+refused with the reason (their ticks would not line up). On a numeric x
+(lines, scatter, axis lines) any combination is drawn.
+
+### The rail (Layer pane)
+
+Replacing "One … per" and its hint:
+
+- **Group by**: the keys and variables this layer's marks are split by, as
+  removable chips, with "+ …" opening the existing picker (keys, columns of
+  this variable, other variables). A new layer starts with every key of its
+  variable below the figure level ("every record").
+- **Colour by**: None / a key / a column of this variable / a variable
+  (`ColourByRow.tsx`, on every layer).
+- The backend's sentence under them (`capabilities.layers[].marks_text`),
+  and **Spread** when it says "the mean over …".
+- Shortcuts, since a chip list is more clicks than one select: "Every
+  record" and "One per figure" buttons.
+
+Figure pane: **Grouping order** stays, titled for what it now does (the
+nesting order). "One mark per" (the figure's default level) goes; a new
+layer's default is "every record".
+
+## Stages
+
+Order decided by the user 2026-12-12: 4d, then 4a, 4b, 4c, then 4e; 4f and
+4g (added the same day for the joint-angle check case) follow, order open. One
+stage = one commit, the suites run between them (grugbrain-principles.md).
+Each: logging first, tests, then code. All in scistackplot / scistackplotdb
+except the rail bullets.
+
+### 4d. `Layer.group_by` replaces the level (first)
+
+How it is built without rewriting the reduction: today a level is a CUT in
+the nested key order (keys down to the level split the marks, keys below
+are averaged), and a plot may re-nest its keys (`key_order`,
+`reduce.layers.reorder_keys`, applied per reduction group). So any SET of
+keys can be lowered exactly onto that machinery:
+
+    nesting for this layer = [its Group by keys, in the figure's order]
+                           + [every other key]
+    its level              = the last of its Group by keys
+
+`model/partition.py` owns that lowering and nothing else knows a level
+exists. `levels.settle`, `roles.figure_level_roles`, `resolve` and the
+renderers keep reading a nested table and a cut, unchanged.
+
+Sub-stages, each a commit that leaves every suite green:
+
+- **4d-1. The owner, reading today's fields.** `model/partition.py`:
+  `group_keys(spec, layer, table)` (the set, from `layer.level` /
+  `mark_level` / `summary` as they are today), `lowered(spec, layer,
+  table)` (nesting + cut) and `mark_sentence`. `levels.inherit`, `settle`
+  and `level_report` ask it. No behaviour change. Log: `[partition]
+  <layer>: marks per [...], averaged over [...]`. Tests: the set equals
+  today's level for every kind, at every level, with and without a
+  `key_order`.
+- **4d-2. The field and the migration.** `Layer.group_by: list[str] |
+  None` (None = every record), wire model, design / presets
+  classification. `PlotSpec.from_dict` converts `level`, `mark_level` and
+  `summary` to it; `to_dict` writes `group_by` only. `group_keys` reads
+  the field. Golden test: a set of saved specs resolves to the same marks
+  before and after; `test_restore`, `test_spec_wire`.
+- **4d-3. Sets that are not a cut.** `lowered` re-nests per reduction
+  group, so "group by task, averaged over subject" works without touching
+  the figure's Grouping order; `group_by` joins `REDUCTION_FIELDS`. A
+  categorical x shared by layers with different sets is refused with the
+  reason. Tests: bars per task over subjects; two line layers with
+  different sets in one figure.
+- **4d-4. Capabilities.** `layers[].group_by` (chosen, and the offers with
+  refusal reasons: the variable's keys below the figure level, joined
+  variables), `marks_text`. `levels`, `own_level`, `inherits_level`,
+  `averages` and the figure's `mark_levels` go.
+- **4d-5. The rail.** `GroupByRow.tsx` in the Layer pane (chips, "+ …",
+  "Every record", "One per figure"), the sentence, Spread when it says
+  "the mean over". "One … per" and the figure's "One mark per" removed.
+  Both bundles rebuilt; the levels-first journey rewritten against the new
+  rows, read from the DOM.
+- **4d-6. Followers.** Presets, saved plots, exported code (`for_each`
+  keys, `groupby`), the Step by step view, docs
+  (`plot-layers-and-levels.md`, `grouping-and-collapse.md`,
+  `plot-studio-controls.md`, the walkthrough).
+
+### 4a. Colour through the same owner
+
+`partition.colour_of(spec, layer)`: its `colour_by`, else `PlotSpec.color`.
+Every reader of `spec.color` (15 in `roles.py`) goes through it. No
+behaviour change. Log: `[partition] <layer>: coloured by <factor> (its own |
+the figure's | nothing)`.
+
+### 4b. Colour by on line and scatter layers
+
+`colour_by` in `REDUCTION_FIELDS`; the loader loads the colour factor with
+the layer's variable (as the axis line does); a colour key outside the
+partition is added to it; one legend block per factor; both renderers;
+codegen (`hue=` per layer). Rail: the Colour by row on those layers.
+Delivers: one layer by muscle, another by Gender, in one figure.
+
+### 4c. Colour by on categorical layers
+
+Point, strip, bar, box, violin. The tick geometry of
+`test_colour_is_paint.py` is extended first: a colour key outside the
+partition adds a tick level.
+
+### 4e. Fold-in and removal
+
+`PlotSpec.color` migrated to each layer's `colour_by` and no longer
+written; axis lines use the common legend block and colour lookup
+(`reference_colours` goes). Docs.
+
+### 4f. Keys from column names
+
+`PlotSpec.column_keys`, applied where a variable's table is loaded
+(`reduce.layers`, beside `select_columns`): each derived key is a factor
+column of that variable's rows. `ColName` and derived keys are rows of the
+Grouping order, entries of `figure_levels`, and offers for Group by and
+Colour by. `LevelGroup` migrated. Rail: "Keys from columns…" editor (a
+table: column, then one cell per key), the identity offer. Fan-out over a
+key that is not a schema key cannot be `for_each` keys: "Add to pipeline"
+refuses with the reason, as it already does for a recorded variable.
+
+### 4g. Shaded region layer
+
+`PlotKind.AXIS_SPAN`, on the axis-line code path (`reduce.reference`):
+per record a true/false vector along the axis (runs of true become spans)
+or a list of `[start, end]` pairs. Direction, colour, opacity. An axis line
+or region whose variable carries a key the figure fans out or panels by is
+cut to that level first. Both renderers; tests on the check case above.
+
+## Hot spots (grugbrain note)
+
+`PlotStudio.tsx` is not touched (rows live in `LayerSettings.tsx`,
+`ColourByRow.tsx`, a new `GroupByRow.tsx`). `reduce/resolve.py` and
+`model/roles.py` are: 4a is a consolidation stage for them, so no other
+feature should land in those files until 4a is in.
+
+## Answered (user, 2026-12-12)
+
+- Order: 4d first, then 4a-4c, then 4e. "One … per" is therefore replaced
+  before any new colour control is added to drawn layers.
+- Exporting axis lines to code: separate from this plan.

@@ -64,12 +64,17 @@ class ReferenceMark:
     color_level: Any = None
     #: The uncoloured series id (``__dash``) it is shaded by, or None.
     dash_id: str | None = None
+    #: The factor ``color_level`` is a level of when the LINE is coloured by
+    #: its own factor (``Layer.colour_by``; ``render.base.reference_color``
+    #: then reads ``ResolvedPlot.reference_colors``). None: ``color_level``
+    #: is the level of the trace it sits on.
+    color_factor: str | None = None
     low: float | None = None
     high: float | None = None
     n: int = 1
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "variable": self.variable,
             "axis": self.axis,
             "value": self.value,
@@ -79,6 +84,18 @@ class ReferenceMark:
             "high": self.high,
             "n": self.n,
         }
+        # Written only when set, so a line in its trace's colour reads as
+        # it always did (the one-layer golden snapshots).
+        if self.color_factor is not None:
+            out["color_factor"] = self.color_factor
+        return out
+
+
+def colour_column(variable: str) -> str:
+    """The frame column holding an axis line's own colour labels: one tuple
+    per row, parallel to that row's event positions (``Layer.colour_by``).
+    The one owner of the name; never a factor or a measure."""
+    return f"{variable}__colour"
 
 
 def join_reference(
@@ -88,12 +105,21 @@ def join_reference(
     values: pd.DataFrame,
     *,
     vector: bool = False,
+    labels: str | None = None,
 ) -> LongTable:
     """``table`` with ``variable`` broadcast onto its rows on ``keys``, as a
     scalar measure, or (``vector``) a 1-D one: each row's cell the record's
     event positions as a float array. ``values`` has ``[*keys, variable]``
     (a covariate's frame). Keys are matched as text, as every level is. Rows
-    with no value get NaN, counted in the log."""
+    with no value get NaN, counted in the log.
+
+    ``labels`` names a column of ``values`` holding, per row, the colour
+    label of each event (a tuple parallel to the positions): it is joined
+    the same way into :func:`colour_column`.
+
+    ``values`` is expected to hold one row per location of ``keys``. More
+    (a variable recorded FINER than these rows that the caller did not
+    gather) keeps the first and says how many were dropped."""
     frame = table.frame
     on = [k for k in keys if k in frame.columns]
     if not on:
@@ -102,12 +128,21 @@ def join_reference(
             variable, keys, layer=LAYER,
         )
         return table
-    lookup = {
-        tuple(str(row[k]) for k in on): row[variable]
-        for _, row in values.drop_duplicates(subset=on).iterrows()
-    }
+    one_per = values.drop_duplicates(subset=on)
+    if len(one_per) < len(values):
+        Log.warn(
+            "[reference] %r: %d of %d record(s) dropped, it is recorded per %s and "
+            "this figure's rows per %s (the first of each is kept)",
+            variable, len(values) - len(one_per), len(values), list(keys), on, layer=LAYER,
+        )
+    lookup = {tuple(str(row[k]) for k in on): row[variable] for _, row in one_per.iterrows()}
     composed = list(zip(*(frame[k].astype(str) for k in on)))
     joined = frame.copy()
+    if labels is not None:
+        label_of = {tuple(str(row[k]) for k in on): row[labels] for _, row in one_per.iterrows()}
+        joined[colour_column(variable)] = pd.Series(
+            [label_of.get(t) for t in composed], index=frame.index, dtype=object
+        )
     if vector:
         cells = [_events(lookup.get(t)) for t in composed]
         joined[variable] = pd.Series(cells, index=frame.index, dtype=object)
@@ -173,6 +208,60 @@ def reference_problem(spec: PlotSpec, table: LongTable, ref: AxisLine) -> str | 
     return None
 
 
+def _own_coloured_marks(
+    rows: pd.DataFrame, ref: AxisLine, own_colour: str, keys: list[str]
+) -> list[ReferenceMark]:
+    """The lines of an axis line coloured by ITS OWN factor
+    (``Layer.colour_by``): one per event, once per location of ``keys``
+    however many traces the events were broadcast onto, each in its label's
+    colour rather than a trace's. Never averaged."""
+    own = [k for k in keys if k in rows.columns]
+    located = rows.drop_duplicates(subset=own) if own else rows.iloc[:1]
+    marks: list[ReferenceMark] = []
+    for cell, labels in zip(located[ref.variable], located[own_colour]):
+        if not isinstance(cell, np.ndarray):
+            continue
+        labels = tuple(labels) if labels is not None else ()
+        for index, value in enumerate(cell):
+            label = labels[index] if index < len(labels) else None
+            marks.append(
+                ReferenceMark(
+                    variable=ref.variable, axis=ref.axis, value=float(value),
+                    color_level=label, color_factor=ref.colour_by if label is not None else None,
+                )
+            )
+    return marks
+
+
+def reference_colours(spec: PlotSpec, table: LongTable, colors) -> dict[str, dict[str, str]]:
+    """``{factor: {level text: #rrggbb}}`` for every axis line coloured by
+    its own factor, over the WHOLE table (so a level keeps its colour in
+    every figure). A pinned colour wins (``colors``: the plot's ``colors``
+    over the project's ``[colors]``, looked up under ``Variable.Column``
+    then the factor's name); every other level takes the palette's colour
+    at its position among the levels, sorted as text."""
+    from ..render.base import mark_palette, palette_color
+
+    out: dict[str, dict[str, str]] = {}
+    for ref in spec.references:
+        column = colour_column(ref.variable)
+        factor = getattr(ref, "colour_by", None)
+        if not factor or column not in table.frame.columns:
+            continue
+        levels = sorted({str(label) for cell in table.frame[column] if cell for label in cell if label is not None})
+        palette = mark_palette(spec.style.palette, len(levels))
+        things = [key for key in (getattr(ref, "colour_label", None), factor) if key]
+        painted: dict[str, str] = {}
+        for position, level in enumerate(levels):
+            pinned = next(
+                (colors.levels[t][level][0] for t in things if level in colors.levels.get(t, {})), None
+            ) if colors is not None else None
+            painted[level] = pinned or palette_color(position, palette)
+        out[factor] = painted
+        Log.debug("[reference] %s coloured by %s: %s", ref.variable, factor, painted, layer=LAYER)
+    return out
+
+
 def _error(values: np.ndarray, spec: PlotSpec) -> tuple[float, float, float]:
     from .series_stats import position_stats
 
@@ -203,6 +292,9 @@ def reference_marks(
     """
     if ref.variable not in rows.columns or rows.empty:
         return []
+    own_colour = colour_column(ref.variable)
+    if getattr(ref, "colour_by", None) and own_colour in rows.columns:
+        return _own_coloured_marks(rows, ref, own_colour, keys)
     by = [c for c in ([color] if color else []) + list(uncoloured) if c in rows.columns]
     marks: list[ReferenceMark] = []
     groups = rows.groupby(by, sort=False, dropna=False) if by else [((), rows)]

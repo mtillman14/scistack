@@ -50,6 +50,7 @@ import {
   removeLayer,
   renameLayer,
   setAxisLineAxis,
+  setLayerColourBy,
   setFigureLevel,
   setLayerKind,
   setLayerPanel,
@@ -134,6 +135,7 @@ export type PlotSpecAction =
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
   | { type: 'addAxisLine'; variable: string; axis?: 'x' | 'y' }
   | { type: 'setAxisLineAxis'; layer: string; axis: 'x' | 'y' }
+  | { type: 'setLayerColourBy'; layer: string; choice: Layer['colour_by'] | null }
   // Chart
   | ({ type: 'setCategorical'; patch: CategoricalOptions } & OnLayer)
   | ({ type: 'setBarStack'; stack: boolean } & OnLayer)
@@ -246,6 +248,8 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return addAxisLine(spec, action.variable, action.axis)
     case 'setAxisLineAxis':
       return setAxisLineAxis(spec, action.layer, action.axis)
+    case 'setLayerColourBy':
+      return setLayerColourBy(spec, action.layer, action.choice)
     case 'setCategorical':
       return onLayer(spec, action.layer, l => ({ ...l, categorical: { ...(l.categorical ?? {}), ...action.patch } }))
     case 'setBarStack':

@@ -2159,8 +2159,9 @@ def _attach_references(figure: ResolvedPlot, group: pd.DataFrame, plan: "_Plan")
     spec, table = plan.spec, plan.table
     if not spec.references:
         return
-    from .reference import reference_marks, reference_problem
+    from .reference import reference_colours, reference_marks, reference_problem
 
+    figure.reference_colors = reference_colours(spec, table, figure.colors)
     layers = grouping_layers(spec, table, plan.roles, spec.kind)
     color = layers.color if layers.color in group.columns else None
     # Outermost first: how the marks' `__dash` id is composed (`_series_key`).

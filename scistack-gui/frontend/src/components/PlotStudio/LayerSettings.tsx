@@ -17,6 +17,7 @@ import { StepperInput, WeightInput } from './PlotStudioControls'
 import { KIND_LABELS, MARK_WORDS, type LayerInfo } from './plotStudioTypes'
 import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
 import type { ErrorBand } from '../../generated/api-types'
+import { ColourByRow } from './ColourByRow'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
 import { functionLabel } from './LayersList'
@@ -68,6 +69,9 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   const colorable = (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)?.colorable ?? []
   const drawnColour = layer.colour ?? drawnLayerColour(colorable, name)
   const others = layersOf(spec).filter(l => !isAxisLine(l)).map(l => l.name)
+  const datasetKeys = (capabilities?.figure_levels ?? [])
+    .filter(l => l.kind === 'key' && l.level !== WHOLE_DATASET)
+    .map(l => l.level)
   const first = others[0]
   // What the layer draws, in the backend's words. The report is per VARIABLE,
   // so it is shown for the first shown layer only: two layers of one variable
@@ -257,6 +261,19 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
               <option value="y">Horizontal (y = value)</option>
             </select>
           </label>
+        )}
+        {axisLine && !csvPath && layer.slots?.[VALUE_SLOT]?.variable && (
+          <ColourByRow
+            layer={name}
+            variable={layer.slots[VALUE_SLOT].variable}
+            value={layer.colour_by}
+            // The DATASET's keys (`capabilities.figure_levels`), not the
+            // first layer's: a line recorded per cycle on a per-trial trace
+            // is coloured by cycle.
+            schemaKeys={datasetKeys.length > 0 ? datasetKeys : s.schemaKeyNames ?? []}
+            sourceParams={s.sourceParams ?? {}}
+            onChange={choice => dispatchSpec({ type: 'setLayerColourBy', layer: name, choice })}
+          />
         )}
 
         {!axisLine && !blank && (

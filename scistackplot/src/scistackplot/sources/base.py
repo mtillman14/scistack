@@ -204,6 +204,8 @@ class BaseSource:
                         slot_rules.stack_group(layer.kind),
                         group_of.get(layer.name),
                         {n: s.to_dict() for n, s in layer.slots.items()},
+                        # An axis line's colour labels are loaded with it.
+                        layer.to_dict().get("colour_by"),
                     ]
                     for layer in spec.layers
                 ],

@@ -635,6 +635,15 @@ export function setAxisLineAxis<S extends PlotSpec>(spec: S, name: string, axis:
   return setLayerSetting(spec, name, 'axis', axis)
 }
 
+/** "Colour by" on one layer (`Layer.colour_by`): a schema key's name, a
+ *  grouping, or null for none (the key is then absent, as the backend
+ *  writes it). */
+export function setLayerColourBy<S extends PlotSpec>(
+  spec: S, name: string, choice: Layer['colour_by'] | null
+): S {
+  return setLayerSetting(spec, name, 'colour_by', choice === null ? undefined : choice)
+}
+
 /** One line for the collapsed Figure group. Displays the spec only. */
 export function figureSummary(spec: PlotSpec | null): string {
   if (!spec?.figure_level) return 'Per-key roles'

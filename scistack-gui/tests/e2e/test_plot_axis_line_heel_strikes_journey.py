@@ -1,0 +1,260 @@
+"""Heel strikes on a trial's trace, in a real browser
+(.claude/plan-axis-line-columns-events-colour.md, stages 1-3).
+
+The user's figure (2026-12-12), clicked through and read back from the DOM:
+
+  FilteredEmg, one figure per trial  →  "+ Add layer" → Segmented (a table
+  per CYCLE: a segment trace, the heel strike's sample index, a Side label)
+  →  plot type "Axis line (event marker)"  →  Columns: startHSidx only  →
+  one vertical line per cycle  →  Colour by: Segmented.Side  →  the L lines
+  one colour, the R lines another, both in the legend.
+
+Opt-in like every e2e test (gui_e2e.py). Run only this:
+
+    cd scistack-gui && ../.venv-linux/bin/python -m pytest tests/e2e/test_plot_axis_line_heel_strikes_journey.py -o log_cli=true --log-cli-level=INFO
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import textwrap
+
+import pytest
+
+from gui_e2e import require_playwright  # noqa: E402
+
+require_playwright()
+
+from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+
+log = logging.getLogger(__name__)
+
+#: cycle -> (heel strike sample index, side), the same in every trial.
+CYCLES = {"1": (3.0, "L"), "2": (9.0, "R"), "3": (15.0, "L"), "4": (21.0, "R")}
+
+MODULE = textwrap.dedent(
+    '''
+    from scidb import BaseVariable
+
+
+    class FilteredEmg(BaseVariable):
+        pass
+
+
+    class Segmented(BaseVariable):
+        pass
+
+
+    class EmgLength(BaseVariable):
+        pass
+
+
+    class StrikeCopy(BaseVariable):
+        pass
+
+
+    # One step per variable, so each is a node of the pipeline canvas.
+    def emg_length(emg):
+        return float(len(emg))
+
+
+    def strike_copy(segmented):
+        return float(segmented["startHSidx"])
+    '''
+)
+
+SEED = textwrap.dedent(
+    '''
+    import sys
+
+    import numpy as np
+
+    sys.path.insert(0, {project!r})
+    from scidb import configure_database, for_each
+    from strike_steps import EmgLength, FilteredEmg, Segmented, StrikeCopy, emg_length, strike_copy
+
+    db = configure_database({db!r}, ["subject", "trial", "cycle"])
+    cycles = {cycles!r}
+    for s in ("1", "2"):
+        for t in ("1", "2"):
+            FilteredEmg.save(np.sin(np.linspace(0, 6, 30)) + int(t), subject=s, trial=t)
+            for c, (strike, side) in cycles.items():
+                Segmented.save(
+                    {{"segment": np.arange(6.0) + int(c), "startHSidx": strike, "Side": side}},
+                    subject=s, trial=t, cycle=c,
+                )
+    for_each(emg_length, {{"emg": FilteredEmg}}, [EmgLength], subject=[], trial=[])
+    for_each(strike_copy, {{"segmented": Segmented}}, [StrikeCopy], subject=[], trial=[], cycle=[])
+    db.close()
+    print("SEEDED")
+    '''
+)
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    project = tmp_path_factory.mktemp("strikes")
+    (project / "strike_steps.py").write_text(MODULE)
+    db = project / "strikes.duckdb"
+    seed(project, SEED.format(project=str(project), db=str(db), cycles=CYCLES))
+    with gui_server(project, [str(db), "--module", str(project / "strike_steps.py")]) as srv:
+        yield srv
+
+
+#: The Layer pane and the figure, as the browser has them.
+DOM = """() => {
+  const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
+  const q = id => document.querySelector(`[data-testid="${id}"]`)
+  const select = id => {
+    const el = q(id)
+    return el && visible(el) ? {
+      value: el.value,
+      text: el.selectedOptions[0] ? el.selectedOptions[0].textContent.trim() : null,
+      options: [...el.options].map(o => ({ value: o.value, text: o.textContent.trim(), group: o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : null })),
+    } : null
+  }
+  const settings = q('layer-settings')
+  const plot = [...document.querySelectorAll('.js-plotly-plot')].filter(p => p.clientWidth > 400)[0]
+  const lines = plot ? (plot.layout.shapes || []).filter(s => (s.name || '').startsWith('reference:')) : []
+  return {
+    rows: [...document.querySelectorAll('[data-testid="layers-list"] [data-testid="layer-row"]')].map(r => ({
+      name: r.dataset.layer, kind: r.querySelector('[data-testid="layer-kind"]').textContent.trim(),
+      note: Boolean(r.querySelector('[data-testid="layer-note-tag"]')), noData: r.textContent.includes('no data'),
+    })),
+    settingsLayer: settings ? settings.dataset.layer : null,
+    plotType: select('layer-function'),
+    axis: select('layer-axis'),
+    colourBy: select('layer-colour-by'),
+    colourByError: q('layer-colour-by-error') ? q('layer-colour-by-error').textContent : null,
+    notes: [...document.querySelectorAll('[data-testid="layer-notes"]')].filter(visible).map(n => n.textContent.trim()),
+    columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.column, el.checked]),
+    columnsSummary: q('layer-columns-summary-value') ? q('layer-columns-summary-value').textContent.trim() : null,
+    picker: Boolean(q('dag-picker')),
+    figure: plot ? {
+      lines: lines.map(s => ({ x: s.x0, colour: s.line.color })).sort((a, b) => a.x - b.x),
+      // What is PAINTED: the SVG paths Plotly drew for the shapes.
+      drawnLines: plot.querySelectorAll('.shapelayer path').length,
+      legend: [...plot.querySelectorAll('.legend .legendtext')].map(t => t.textContent.trim()),
+      traces: plot.data.filter(t => (t.y || []).length > 1).length,
+    } : null,
+  }
+}"""
+
+
+def dom(page, server, step: str) -> dict:
+    seen = page.evaluate(DOM)
+    screenshot(page, server, f"strikes-{step}")
+    log.info("[strikes dom] %s: %s", step, json.dumps(seen))
+    return seen
+
+
+def wait(page, condition: str) -> None:
+    try:
+        page.wait_for_function(f"(js) => {{ const d = eval(js)(); return {condition} }}", arg=DOM, timeout=30_000)
+    except Exception as exc:
+        raise AssertionError(f"never true: {condition}\ndom: {json.dumps(page.evaluate(DOM))}") from exc
+
+
+def _body(response) -> dict:
+    assert response.status == 200, response.text()[:2000]
+    body = response.json()
+    assert body.get("ok") is True, body.get("error")
+    return body
+
+
+def _sent(response) -> dict:
+    return json.loads(response.request.post_data or "{}").get("spec", {})
+
+
+def _resolving(page, needle: str = ""):
+    return page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+    )
+
+
+def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server):
+    page.on("console", lambda m: ("[layers]" in m.text or "[Plot Studio]" in m.text) and log.info("[browser] %s", m.text))
+    open_canvas(page, server)
+    node(page, "variable", "FilteredEmg").click()
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url):
+        page.get_by_test_id("open-plot-studio").click()
+    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    with _resolving(page, '"figure_level":"trial"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("trial")
+    assert _body(resolved.value)["figure_count"] == 4, "one figure per subject x trial"
+
+    # A second layer: Segmented, drawn as an axis line.
+    page.get_by_test_id("add-layer").click()
+    wait(page, "d.settingsLayer === 'Layer'")
+    page.get_by_test_id("layer-input-value").click()
+    picker = page.get_by_test_id("dag-picker")
+    picker.wait_for(timeout=STEP_TIMEOUT_MS)
+    picker.locator(".react-flow__node-variableNode").filter(has_text="Segmented").click()
+    picker.get_by_role("button", name="Apply").click()
+    picker.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
+    wait(page, "d.settingsLayer === 'Segmented' && d.plotType && d.plotType.options.some(o => o.value === 'axis_line')")
+    dom(page, server, "1-segmented-added")
+    with _resolving(page, '"kind":"axis_line"') as resolved:
+        page.get_by_test_id("layer-function").select_option("axis_line")
+    _body(resolved.value)
+
+    # Stage 1. Two columns and none picked: no line, and the layer says what to do.
+    wait(page, "d.axis && d.notes.some(n => n.includes('under Columns'))")
+    seen = dom(page, server, "2-axis-line-needs-a-column")
+    assert seen["rows"][1] == {"name": "Segmented", "kind": "Axis line", "note": True, "noData": False}
+    assert seen["figure"]["lines"] == []
+    assert any("2 columns (segment, startHSidx)" in n for n in seen["notes"]), seen["notes"]
+
+    # The Columns fold is on an axis line too: keep startHSidx only.
+    page.get_by_test_id("layer-columns-summary-value").click()
+    with _resolving(page, '"columns":["startHSidx"]') as resolved:
+        page.locator('[data-testid="layer-column"][data-column="segment"]').uncheck()
+    _body(resolved.value)
+
+    # Stage 2. Every cycle of the trial draws its line (4, not the first one).
+    strikes = sorted(v for v, _ in CYCLES.values())
+    wait(page, f"d.figure && d.figure.lines.length === {len(strikes)}")
+    seen = dom(page, server, "3-one-line-per-cycle")
+    assert [line["x"] for line in seen["figure"]["lines"]] == strikes
+    assert len({line["colour"] for line in seen["figure"]["lines"]}) == 1, "uncoloured: the trace's colour"
+    assert seen["figure"]["drawnLines"] >= len(strikes), "the lines are painted, not only in the layout"
+    assert not any("under Columns" in n for n in seen["notes"])
+    assert seen["columnsSummary"] == "Columns: 1 of 2 (startHSidx)"
+    # An axis line that draws is not tagged "no data" (it has no rows of its own).
+    assert seen["rows"][1] == {"name": "Segmented", "kind": "Axis line", "note": False, "noData": False}
+
+    # Stage 3. Colour by: the table's own Side column is offered, with the keys.
+    wait(page, "d.colourBy && d.colourBy.options.some(o => o.text.startsWith('Segmented.Side'))")
+    seen = dom(page, server, "4-colour-by-offers")
+    assert seen["colourBy"]["value"] == "" and seen["colourBy"]["text"] == "The trace it sits on"
+    keys = [o["text"] for o in seen["colourBy"]["options"] if o["group"] == "Schema keys"]
+    assert keys == ["subject", "trial", "cycle"], keys
+    own = [o for o in seen["colourBy"]["options"] if o["group"] == "Columns of Segmented"]
+    assert [o["text"] for o in own] == ["Segmented.Side (2)"], own
+    with _resolving(page, '"colour_by"') as resolved:
+        page.get_by_test_id("layer-colour-by").select_option(own[0]["value"])
+    sent = _sent(resolved.value)
+    line = next(layer for layer in sent["layers"] if layer["kind"] == "axis_line")
+    assert line["colour_by"]["variable"] == "Segmented" and line["colour_by"]["column"] == "Side", line
+    _body(resolved.value)
+
+    wait(page, "d.figure && new Set(d.figure.lines.map(l => l.colour)).size === 2 && d.figure.legend.length === 2")
+    seen = dom(page, server, "5-coloured-by-side")
+    colour_of = {line["x"]: line["colour"] for line in seen["figure"]["lines"]}
+    by_side: dict[str, set] = {}
+    for strike, side in CYCLES.values():
+        by_side.setdefault(side, set()).add(colour_of[strike])
+    assert all(len(colours) == 1 for colours in by_side.values()), by_side
+    assert by_side["L"] != by_side["R"], "L and R are told apart"
+    assert seen["figure"]["legend"] == ["Side: L", "Side: R"]
+    assert seen["colourBy"]["text"] == "Segmented.Side (2)"
+    assert seen["colourByError"] is None
+
+    # Back to the trace's colour: one colour again, no legend entry left.
+    with _resolving(page) as resolved:
+        page.get_by_test_id("layer-colour-by").select_option("")
+    assert "colour_by" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
+    wait(page, "d.figure && new Set(d.figure.lines.map(l => l.colour)).size === 1 && d.figure.legend.length === 0")
+    assert page.smoke_errors == [], page.smoke_errors

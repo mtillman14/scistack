@@ -156,8 +156,14 @@ export function LayersList({ s }: { s: PlotStudioState }) {
                   no variable
                 </span>
               )}
-              {shown && isFilled(layer) && info?.rows === 0 && (
+              {/* An axis line has no rows of its own (it is joined onto the
+                  other layers' rows), so "no data" would sit on every one
+                  that draws. Its row says when it has something to tell. */}
+              {shown && isFilled(layer) && !isAxisLine(layer) && info?.rows === 0 && (
                 <span style={styles.variantEmptyTag} title={info.notes.join('\n') || 'This layer drew no records'}>no data</span>
+              )}
+              {shown && isAxisLine(layer) && (info?.notes?.length ?? 0) > 0 && (
+                <span style={styles.variantEmptyTag} data-testid="layer-note-tag" title={info!.notes.join('\n')}>note</span>
               )}
               <span style={styles.layerRowKind} data-testid="layer-kind">
                 {/* The backend's name for it: a line and its mean are one type. */}

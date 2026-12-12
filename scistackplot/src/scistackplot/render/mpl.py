@@ -66,6 +66,7 @@ from .base import (
     dash_style,
     shaded_color,
     reference_color,
+    reference_legend,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -643,6 +644,11 @@ def _draw_references(ax, panel, resolved: ResolvedPlot) -> None:
             span(mark.low, mark.high, color=color, alpha=BAND_ALPHA, linewidth=0, zorder=1.5)
         line = ax.axvline if vertical else ax.axhline
         line(mark.value, color=color, linewidth=1.2, linestyle="--", gid="reference", zorder=2.5)
+    if panel.references:
+        # One entry per colour level of the lines' own factor; the legend
+        # de-duplicates by label across panels (`_legend_entries`).
+        for label, color in reference_legend(resolved):
+            ax.plot([], [], color=color, linewidth=1.2, linestyle="--", label=label)
 
 
 def _draw_fits(ax, panel, resolved: ResolvedPlot) -> None:

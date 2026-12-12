@@ -67,8 +67,10 @@ AXIS_LINE_SHAPES: tuple[str, ...] = ("scalar", "1d")
 #: record and take minutes to lay out (scistack-debug.log 2026-12-10: 130,120
 #: lines, 535 s). Over the cap the loader draws nothing and says why
 #: (``reduce.layers._attach_axis_lines``, the one check). Decided by the user
-#: 2026-12-10.
-MAX_EVENT_LINES: int = 100
+#: 2026-12-10 at 100; raised to 1000 on 2026-12-12 (a 6-minute walk holds
+#: several hundred heel strikes per trial), counted per record of the layer
+#: the lines are drawn on, after a finer variable's records are gathered.
+MAX_EVENT_LINES: int = 1000
 #: Types with two slots, x and y.
 XY_KINDS: tuple[PlotKind, ...] = STACK_GROUPS[XY]
 
@@ -180,6 +182,23 @@ def is_axis_line(layer: "Layer") -> bool:
     """Whether ``layer`` is drawn as lines across another layer's panel
     rather than as marks of its own (module docstring)."""
     return layer.kind is PlotKind.AXIS_LINE
+
+
+def colour_by_of(layer: "Layer") -> "tuple[str, str, FactorVariable | None] | None":
+    """What paints ``layer``'s marks level by level (``Layer.colour_by``,
+    THE one reader), or None: ``(factor, label, grouping)``. ``factor`` is
+    the column the labels are in once the layer's variable is loaded,
+    ``label`` how the rail and the colour pins name it (``Variable.Column``
+    for a column), and ``grouping`` what must be loaded WITH the variable to
+    have that column (None for a schema key, which every table carries)."""
+    from .spec import FactorVariable
+
+    chosen = getattr(layer, "colour_by", None)
+    if not chosen:
+        return None
+    if isinstance(chosen, FactorVariable):
+        return chosen.factor_name, chosen.label, chosen
+    return str(chosen), str(chosen), None
 
 
 def is_filled(layer: "Layer") -> bool:

@@ -86,6 +86,7 @@ def full_layer() -> Layer:
         level="session",
         axis="y",
         colour="#123456",
+        colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}),
         line_weight=0.5,
         sample_weight=2.5,
         marker_size=12.0,

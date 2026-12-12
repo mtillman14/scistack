@@ -69,6 +69,7 @@ from .base import (
     dash_style,
     shaded_color,
     reference_color,
+    reference_legend,
     grid_shape,
     univariate_x_range,
     histogram_ticks,
@@ -399,6 +400,16 @@ def render(
 
         if legend_on and len(dash_levels(resolved)) > 1:
             traces.extend(_dash_legend_traces(resolved))
+        if legend_on:
+            # Axis lines coloured by their own factor: one entry per level.
+            traces.extend(
+                {
+                    "type": "scatter", "mode": "lines", "x": [None], "y": [None],
+                    "name": label, "legendgroup": "reference",
+                    "showlegend": True, "line": {"color": color, "width": 1.6, "dash": "dash"},
+                }
+                for label, color in reference_legend(resolved)
+            )
         if legend_on and resolved.shade_label:
             # The gradient shade's one entry ("trial 1 → 5"), after the colours.
             traces.append(

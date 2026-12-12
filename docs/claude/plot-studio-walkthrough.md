@@ -75,6 +75,16 @@ list of event times). It is offered for a layer that is not the first one,
 when the first layer has a numeric axis to cross. Its **Direction** control
 appears below.
 
+An axis line draws ONE column: for a table-valued variable, open
+**Columns** and keep the one holding the positions (the layer asks for this
+until one is left). A variable recorded below the trace it is drawn on (a
+heel strike per cycle on a per-trial trace) draws one line per record.
+**Colour by** paints each line by a level of something recorded with it: a
+schema key, a column of the same table (`SegmentedEMG.Side`), or another
+variable (`Gender`). "The trace it sits on" is the default. The levels are
+listed in the legend ("Side: L"), and a colour pinned for that key or
+column in the project's `[colors]` is used.
+
 ### 5. One bar / line / point per
 
 This is the layer's level: what one mark is.

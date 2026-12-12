@@ -26,6 +26,7 @@ import {
   removeLayer,
   renameLayer,
   setAxisLineAxis,
+  setLayerColourBy,
   setFigureLevel,
   setLayerKind,
   setLayerVisible,
@@ -47,6 +48,7 @@ import {
   isFilled,
   leadLayer,
 } from './layers.js'
+import { colourByLabel, colourByValue } from './colourBy.js'
 
 const base: PlotSpec = {
   layers: [{ name: 'Knee', kind: 'line', slots: { value: { variable: 'Knee' } } }],
@@ -378,4 +380,23 @@ test('an x chosen first does not name an x-y layer; its y does', () => {
   const withX = fillSlot(spec, 'Scatter', 'x', 'Mass', {}, 'Scatter')
   assert.equal(withX.layers![0].name, 'Scatter')
   assert.equal(fillSlot(withX, 'Scatter', 'y', 'Height', {}, 'Scatter').layers![0].name, 'Height')
+})
+
+// --- Colour by on a layer (plan-axis-line-columns-events-colour, stage 3) ---
+
+test('colour by is set on one layer and removed with null', () => {
+  const base = addAxisLine(
+    { layers: [{ name: 'Emg', kind: 'line', slots: { value: { variable: 'Emg' } } }] } as never,
+    'Segmented',
+  )
+  const side = { variable: 'Segmented', column: 'Side' }
+  const coloured = setLayerColourBy(base, 'Segmented', side)
+  const line = (coloured as { layers: { name: string; colour_by?: unknown }[] }).layers.find(l => l.name === 'Segmented')!
+  assert.deepEqual(line.colour_by, side)
+  assert.equal(colourByLabel(side), 'Segmented.Side')
+  assert.equal(colourByLabel('cycle'), 'cycle')
+  assert.notEqual(colourByValue(side), colourByValue({ variable: 'Segmented', column: null }))
+  assert.equal(colourByValue(null), '')
+  const cleared = setLayerColourBy(coloured, 'Segmented', null)
+  assert.ok(!('colour_by' in (cleared as { layers: object[] }).layers[1]))
 })

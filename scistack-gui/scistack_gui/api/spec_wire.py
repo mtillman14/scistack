@@ -293,6 +293,9 @@ class LayerWire(_Wire):
     visible: bool = _absent()
     axis: str = _one_of(REFERENCE_AXES)
     colour: str | None = _absent()
+    #: "Colour by": a schema key's name, or a grouping (a column of the
+    #: layer's own variable, or another variable at one variant).
+    colour_by: FactorVariableWire | str | None = _absent()
     line_weight: float = _absent()
     sample_weight: float = _absent()
     marker_size: float = _absent()

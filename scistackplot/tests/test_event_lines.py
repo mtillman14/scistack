@@ -127,26 +127,28 @@ def _table_with_events(count: int) -> LongTable:
     )
 
 
-def test_the_cap_is_one_hundred():
+def test_the_cap_is_one_thousand():
+    """100 until 2026-12-12; a 6-minute walk holds several hundred heel
+    strikes per trial (plan-axis-line-columns-events-colour, Q2)."""
     from scistackplot.model.slots import MAX_EVENT_LINES
 
-    assert MAX_EVENT_LINES == 100
+    assert MAX_EVENT_LINES == 1000
 
 
-def test_one_hundred_events_per_record_are_all_drawn():
+def test_one_thousand_events_per_record_are_all_drawn():
     spec = _spec(level="trial")
-    stacked = sp.layer_table(_table_with_events(100), spec)
+    stacked = sp.layer_table(_table_with_events(1000), spec)
     assert not stacked.layer_notes.get("Steps"), stacked.layer_notes
     figures = resolve(spec, stacked)
-    assert [len([m for p in f.panels for m in p.references]) for f in figures] == [100, 100]
+    assert [len([m for p in f.panels for m in p.references]) for f in figures] == [1000, 1000]
 
 
-def test_over_one_hundred_events_draws_nothing_and_says_why(caplog):
+def test_over_one_thousand_events_draws_nothing_and_says_why(caplog):
     spec = _spec(level="trial")
     with caplog.at_level(logging.WARNING):
-        stacked = sp.layer_table(_table_with_events(101), spec)
+        stacked = sp.layer_table(_table_with_events(1001), spec)
     notes = stacked.layer_notes.get("Steps") or []
-    assert any("up to 101 values per record" in n and "Line layer" in n for n in notes), notes
+    assert any("up to 1001 values per record" in n and "Line layer" in n for n in notes), notes
     assert "axis line Steps not drawn" in caplog.text
     figures = resolve(spec, stacked)
     assert all(not p.references for f in figures for p in f.panels)

@@ -3213,6 +3213,19 @@
             }
           ]
         },
+        "colour_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FactorVariableWire"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "comparison": {
           "anyOf": [
             {

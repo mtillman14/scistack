@@ -158,6 +158,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # A layer's own colour belongs to that layer; one template colour given
     # to every layer would paint them all alike.
     "layers[].colour": _D,
+    # Names a key or variable of the TARGET's own data.
+    "layers[].colour_by": _D,
     "layers[].kind": _T,
     # The plot type and its options are a way of DRAWING, like the kind
     # (.claude/plan-plot-types-first-class.md); `_fit_plot_type` checks the

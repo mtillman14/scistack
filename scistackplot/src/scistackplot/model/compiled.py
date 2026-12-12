@@ -106,6 +106,10 @@ class AxisLine:
     variable: str
     axis: str = "x"
     variant: dict[str, str] = field(default_factory=dict)
+    #: The factor its lines are coloured by and that factor's label
+    #: (``slots.colour_by_of``), or None: the colour of the trace under it.
+    colour_by: str | None = None
+    colour_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -593,6 +597,8 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
             variable=layer.slots[slot_rules.VALUE_SLOT].variable,
             axis=layer.axis,
             variant=dict(layer.slots[slot_rules.VALUE_SLOT].variant),
+            colour_by=(slot_rules.colour_by_of(layer) or (None, None))[0],
+            colour_label=(slot_rules.colour_by_of(layer) or (None, None))[1],
         )
         for layer in spec.layers
         if slot_rules.is_axis_line(layer) and slot_rules.VALUE_SLOT in layer.slots

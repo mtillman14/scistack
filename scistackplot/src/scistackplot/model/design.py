@@ -117,6 +117,8 @@ LAYER_FIELDS: dict[str, SyncClass] = {
     "visible": _P,
     "axis": _P,
     "colour": _P,
+    # What paints an axis line's lines, level by level: no number moves.
+    "colour_by": _P,
     "line_weight": _P,
     "sample_weight": _P,
     "marker_size": _P,

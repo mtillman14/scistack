@@ -487,7 +487,19 @@ def _attach_axis_lines(
     spec: PlotSpec, table: LongTable, table_for: TableFor, notes: dict[str, list[str]]
 ) -> LongTable:
     """``table`` with every axis-line layer's variable joined on (module
-    docstring). A layer that cannot be loaded is noted, never fatal."""
+    docstring). A layer that cannot be loaded is noted, never fatal.
+
+    What one layer's lines are (plan-axis-line-columns-events-colour):
+
+    * the ONE column its slot selects of a table-valued variable
+      (``select_columns``; several columns left is refused, naming them);
+    * one value per record, or a 1-D list of event positions per record;
+    * a variable recorded FINER than the rows it is drawn on (a per-cycle
+      heel strike on a per-trial trace) is gathered into one list of events
+      per row, so every record draws a line;
+    * each event carries a colour label when the layer is coloured by a
+      factor of its own (``slots.colour_by_of``; ``reference.colour_column``).
+    """
 
     from ..model.shape import Shape
     from .reference import join_reference
@@ -499,15 +511,34 @@ def _attach_axis_lines(
         if slot is None:
             notes.setdefault(layer.name, []).append(f"{layer.name!r} has no variable yet.")
             continue
+        own_notes: list[str] = []
         try:
-            own = table_for(slot.variable, [])
+            loaded, colour = _load_axis_line(layer, slot, table_for, own_notes)
+            own, column_notes = select_columns(loaded, slot)
             narrowed = narrow_slot(own, slot)
         except ValueError as exc:
             notes.setdefault(layer.name, []).append(str(exc))
             Log.warn("[layers] axis line %s not loaded: %s", layer.name, exc, layer=LAYER)
             continue
-        if narrowed.notes:
-            notes.setdefault(layer.name, []).extend(narrowed.notes)
+        own_notes += [*column_notes, *narrowed.notes]
+        if own_notes:
+            notes.setdefault(layer.name, []).extend(own_notes)
+        value = own.measure_names[0]
+        frame = narrowed.frame
+        Log.debug(
+            "[layers] axis line %s: columns=%s -> %d row(s) of %s, colour by %s",
+            layer.name, list(slot.columns or []) or "all", len(frame), value, colour, layer=LAYER,
+        )
+        several = _several_columns(own, frame)
+        if several:
+            reason = (
+                f"{slot.variable} has {len(several)} columns ({', '.join(several[:6])}"
+                f"{'…' if len(several) > 6 else ''}). Pick the one holding the line "
+                f"positions under Columns."
+            )
+            notes.setdefault(layer.name, []).append(reason)
+            Log.warn("[layers] axis line %s not drawn: %s", layer.name, reason, layer=LAYER)
+            continue
         shape = own.measures[0].shape if own.measures else Shape.SCALAR
         if shape.value not in slot_rules.AXIS_LINE_SHAPES:
             notes.setdefault(layer.name, []).append(
@@ -515,34 +546,139 @@ def _attach_axis_lines(
                 f"record, so it has no lines to draw."
             )
             continue
-        value = own.measure_names[0]
-        if shape is Shape.SERIES_1D:
-            too_many = _too_many_events(narrowed.frame[value], slot.variable)
-            if too_many:
-                notes.setdefault(layer.name, []).append(too_many)
-                Log.warn("[layers] axis line %s not drawn: %s", layer.name, too_many, layer=LAYER)
-                continue
-        keys = [key for key in own.schema_levels if key in narrowed.frame.columns]
+        keys = [key for key in own.schema_levels if key in frame.columns]
         if not keys:
             # A flat table (CSV / DataFrame) declares no schema keys: its own
             # factor columns that the stacked rows also carry place the lines.
             keys = [
                 name for name in own.factor_names
-                if name in narrowed.frame.columns and name in table.frame.columns
+                if name in frame.columns and name in table.frame.columns
             ]
-        if not keys:
+        # The keys the rows it is drawn on are RECORDED at, not every key
+        # column they carry: a scidb table has a column for each schema key
+        # of the dataset, empty below the variable's own level (a per-trial
+        # trace has an all-null `cycle`), and joining on that matches nothing.
+        drawn_on = [key for key in table.schema_levels if key in table.frame.columns]
+        shared = [key for key in keys if key in (drawn_on or list(table.frame.columns))]
+        if not shared:
             notes.setdefault(layer.name, []).append(
                 f"{slot.variable} shares no key with the other layers to place its lines by."
             )
             continue
-        values = narrowed.frame[[*keys, value]].rename(columns={value: slot.variable})
+        finer = [key for key in keys if key not in shared]
+        if colour is not None and colour not in frame.columns:
+            have = [name for name in own.factor_names if name in frame.columns]
+            notes.setdefault(layer.name, []).append(
+                f"{slot.variable} has no {colour!r} to colour its lines by (it has "
+                f"{', '.join(have)}): drawn uncoloured."
+            )
+            Log.warn("[layers] axis line %s: no %r column, drawn uncoloured", layer.name, colour, layer=LAYER)
+            colour = None
+        if colour is not None and frame[colour].isna().all():
+            # A schema key below the variable's own level: the column is
+            # there (every key of the dataset is) and holds nothing.
+            notes.setdefault(layer.name, []).append(
+                f"{slot.variable} is not recorded per {colour}, so its lines have no "
+                f"{colour} to be coloured by: drawn uncoloured."
+            )
+            Log.warn("[layers] axis line %s: %r is empty, drawn uncoloured", layer.name, colour, layer=LAYER)
+            colour = None
+        labels = None
+        vector = shape is Shape.SERIES_1D
+        if finer or colour is not None:
+            # One list of events per row the lines are drawn on: every finer
+            # record's value(s), each with its colour label.
+            values = _gather_events(frame, shared, value, colour)
+            labels = _LABELS if colour is not None else None
+            vector = True
+            Log.info(
+                "[layers] axis line %s: gathered %d record(s) per %s into up to %d event(s) per %s%s",
+                layer.name, len(frame), keys, max((len(c) for c in values[value]), default=0), shared,
+                f", coloured by {colour}" if colour is not None else "", layer=LAYER,
+            )
+        else:
+            values = frame[[*shared, value]]
+        if vector:
+            too_many = _too_many_events(values[value], slot.variable)
+            if too_many:
+                notes.setdefault(layer.name, []).append(too_many)
+                Log.warn("[layers] axis line %s not drawn: %s", layer.name, too_many, layer=LAYER)
+                continue
+        values = values.rename(columns={value: slot.variable})
         # A 1-D variable is a list of event positions per record: one line
         # each (plan-plot-per-layer-reduction, Stage 5; reduce.reference).
-        table = join_reference(
-            table, slot.variable, keys, values, vector=shape is Shape.SERIES_1D
-        )
+        table = join_reference(table, slot.variable, shared, values, vector=vector, labels=labels)
         Log.info("[layers] axis line %s: %s joined", layer.name, slot.variable, layer=LAYER)
     return table
+
+
+#: The gathered frame's colour-label column (:func:`_gather_events`).
+_LABELS = "__labels"
+
+
+def _load_axis_line(
+    layer: Layer, slot, table_for: TableFor, notes: list[str]
+) -> "tuple[LongTable, str | None]":
+    """An axis line's variable, loaded with what colours it, and the colour
+    column's name (None: not coloured by a factor of its own). A colour
+    variable that cannot be attached is a note; the lines still load."""
+    chosen = slot_rules.colour_by_of(layer)
+    if chosen is None:
+        return table_for(slot.variable, []), None
+    factor, label, grouping = chosen
+    if grouping is None:
+        return table_for(slot.variable, []), factor
+    try:
+        return table_for(slot.variable, [grouping]), factor
+    except ValueError as exc:
+        notes.append(f"Not coloured by {label}: {exc}")
+        Log.warn("[layers] axis line %s not coloured by %s: %s", layer.name, label, exc, layer=LAYER)
+        return table_for(slot.variable, []), None
+
+
+def _several_columns(own: LongTable, frame: pd.DataFrame) -> list[str]:
+    """The columns of a table-valued variable still in ``frame`` when there
+    is more than one (an axis line draws ONE column's values), else []."""
+    for field in own.field_factors:
+        if field.name in frame.columns:
+            present = list(dict.fromkeys(frame[field.name].astype(str)))
+            if len(present) > 1:
+                return present
+    return []
+
+
+def _gather_events(
+    frame: pd.DataFrame, shared: list[str], value: str, colour: str | None
+) -> pd.DataFrame:
+    """One row per location of ``shared``: ``value`` a float array of every
+    record's value(s) there, in the frame's order, and (``colour``)
+    :data:`_LABELS` a tuple of each event's colour label, parallel to it."""
+    import numpy as np
+
+    rows: list[dict] = []
+    for key, group in frame.groupby([frame[k].astype(str) for k in shared], sort=False, dropna=False):
+        key = key if isinstance(key, tuple) else (key,)
+        positions: list[float] = []
+        labels: list[str | None] = []
+        cells = group[value]
+        names = group[colour] if colour is not None else [None] * len(group)
+        for cell, name in zip(cells, names):
+            try:
+                found = np.atleast_1d(np.asarray(cell, dtype=float)).ravel()
+            except (TypeError, ValueError):
+                continue
+            found = found[~np.isnan(found)]
+            positions.extend(float(v) for v in found)
+            labels.extend([None if pd.isna(name) else str(name)] * len(found))
+        row = dict(zip(shared, key))
+        row[value] = np.asarray(positions, dtype=float)
+        if colour is not None:
+            row[_LABELS] = tuple(labels)
+        rows.append(row)
+    columns = [*shared, value, *([_LABELS] if colour is not None else [])]
+    out = pd.DataFrame(rows, columns=columns)
+    out[value] = out[value].astype(object)
+    return out
 
 
 def _too_many_events(cells: pd.Series, variable: str) -> str | None:

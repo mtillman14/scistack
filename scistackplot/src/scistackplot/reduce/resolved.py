@@ -424,6 +424,11 @@ class ResolvedPlot:
     #: overlay. ``render.base.palette_for`` / ``sample_palette_for`` read it
     #: before the palette; empty pins nothing.
     colors: MarkColors = field(default_factory=MarkColors)
+    #: ``{factor: {level text: #rrggbb}}`` for axis lines coloured by a
+    #: factor of their own (``Layer.colour_by``), decided once in ``reduce``
+    #: (``reference.reference_colours``). ``render.base.reference_color`` and
+    #: ``reference_legend`` are the readers.
+    reference_colors: dict[str, dict[str, str]] = field(default_factory=dict)
     #: What the GUI's Labels section offers for this figure (``aliases.labelable``):
     #: the measure and every factor drawn as text, each with its alias key,
     #: name and levels as ``{raw, text, origin}``. Shipped as
