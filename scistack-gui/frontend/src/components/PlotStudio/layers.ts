@@ -84,6 +84,43 @@ export function moveKey(order: string[], key: string, delta: -1 | 1): string[] {
   return next
 }
 
+/** `scistackplot.model.spec.LAYER_FACTOR`: the row of the grouping order
+ *  that stands for the layers themselves (two or more drawn together). */
+export const LAYER_ROW = 'Layer'
+
+/** The name a grouping variable has in the plot (`FactorVariable.factor_name`:
+ *  its column, else the variable). */
+export function groupingName(group: { variable: string; column?: string | null }): string {
+  return group.column ?? group.variable
+}
+
+/** Stop grouping by the recorded variable `name` (the ✕ of its row in the
+ *  grouping order). Everything that named it goes with it: its role, its
+ *  place in the order, the colour. A level that was AT it falls back: the
+ *  figure to the whole dataset, a mark level to the default. */
+export function removeGroupingVariable<S extends PlotSpec>(spec: S, name: string): S {
+  const kept = (spec.factor_variables ?? []).filter(group => groupingName(group) !== name)
+  if (kept.length === (spec.factor_variables ?? []).length) return spec
+  const roles = { ...(spec.roles ?? {}) }
+  delete roles[name]
+  const next = {
+    ...spec,
+    factor_variables: kept,
+    roles,
+    groups: (spec.groups ?? []).filter(group => group !== name),
+    color: spec.color === name ? null : spec.color,
+    layers: layersOf(spec).map(l => (l.level === name ? withoutKey(l, 'level') : l)),
+  }
+  if (spec.key_order) {
+    const order = spec.key_order.filter(key => key !== name)
+    if (order.length > 0) next.key_order = order
+    else delete next.key_order
+  }
+  if (spec.figure_level === name) next.figure_level = WHOLE_DATASET
+  if (spec.mark_level === name) delete next.mark_level
+  return next
+}
+
 /** How a key inside the figure is laid out ("Arranged as"). */
 export type Arrangement = 'auto' | 'axes' | 'colour' | 'panels'
 

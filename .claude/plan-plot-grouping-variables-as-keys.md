@@ -1,7 +1,8 @@
 # Plan: recorded categorical variables group a plot exactly like schema keys
 
 Status: APPROVED 2026-12-12 (Q1: include the Layers row; Q2: the export
-limit is acceptable for now). Being implemented. Follows
+limit is acceptable for now). Implemented 2026-12-12; see "Changes made while
+implementing" at the end. Follows
 `plan-plot-studio-levels-first-rail.md`. Replaces
 `plan-plot-layers-outside.md`, which answered a misread question (it took
 "Side" for a pipeline variant axis; it is a categorical variable stored in
@@ -128,3 +129,32 @@ That is where it is meaningful without moving anything.
    fixed innermost for now?
 2. A figure per value of a variable cannot be exported as a pipeline step
    (preview and image export only). Acceptable, with the reason shown?
+
+## Changes made while implementing (2026-12-12)
+
+- **Stage 0 finding.** The explicit grouping list (roles + `groups`)
+  already ordered a key and a variable both ways. Under levels the variable
+  was stuck below the key it was recorded at and `key_order` ignored it.
+- **Two same-level bar layers side by side** (the case I had described to
+  the user without testing) works and is now pinned
+  (`test_layers_in_the_order.py`, and in the browser).
+- **Layer placement lives in `PlotSpec.ordered_groups`**, not in
+  `roles.complete_assignment` as first written: three readers call
+  `ordered_groups` directly, so placing it anywhere else was ignored.
+- **Colour with layers outside** stays one colour per layer (colour is
+  paint, it does not need to be innermost). No new default.
+- **No "constant inside that key" sentence** for a coarse variable placed
+  below its key. It is allowed and harmless; not reported.
+- **`figure_level_report` was not changed**: a variable that cannot be
+  joined is refused earlier, by `groupable_variables`, with its reason
+  (shown in the list's "cannot group this plot" fold).
+- **Export of a fan-out over a variable** used to emit `Variable=[]` in
+  `for_each`. Four tests in `test_factor_variables.py` exported such a spec
+  by accident; they now draw the variable inside the figure.
+- **The old Grouping section is unchanged and still visible**; its
+  "Group by…" button opens the same picker.
+- **`levelsFirst.test.ts` was not in `tsconfig.test.json`** until this
+  work, so the frontend tests added with the levels-first rail had never
+  run. They are registered now and pass.
+- Not done: drag to reorder (↑ ↓ only); numeric-variable grouping was not
+  exercised by the new tests.

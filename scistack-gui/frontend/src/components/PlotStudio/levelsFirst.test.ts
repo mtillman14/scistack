@@ -21,6 +21,9 @@ import {
   isFilled,
   leadLayer,
   moveKey,
+  removeGroupingVariable,
+  groupingName,
+  LAYER_ROW,
   setArrangement,
   setFigureLevel,
   setKeyOrder,
@@ -205,4 +208,47 @@ test('the plot\'s own key order is written only when it differs from the dataset
   assert.equal('key_order' in setKeyOrder(own, [], KEYS), false)
   const viaReducer = plotSpecReducer(spec, { type: 'setKeyOrder', order: moveKey(KEYS, 'session', -1), dataset: KEYS })!
   assert.deepEqual(viaReducer.key_order, ['session', 'subject', 'trial'])
+})
+
+// ---- grouping variables and layers in the one order -----------------------------
+
+test('a grouping variable and the layers move through the order like any key', () => {
+  const rows = ['subject', 'task', 'Side', 'trial', LAYER_ROW]
+  assert.deepEqual(moveKey(rows, 'Side', -1), ['subject', 'Side', 'task', 'trial', LAYER_ROW])
+  assert.deepEqual(moveKey(rows, LAYER_ROW, -1), ['subject', 'task', 'Side', LAYER_ROW, 'trial'])
+  const spec: PlotSpec = { figure_level: '*', layers: [], factor_variables: [{ variable: 'Side' }] }
+  const own = setKeyOrder(spec, ['Side', 'task', 'subject', 'trial'], ['subject', 'task', 'trial'])
+  assert.deepEqual(own.key_order, ['Side', 'task', 'subject', 'trial'])
+})
+
+test('a grouping variable is named by its column, else by the variable', () => {
+  assert.equal(groupingName({ variable: 'Side' }), 'Side')
+  assert.equal(groupingName({ variable: 'Demographics', column: 'Sex' }), 'Sex')
+})
+
+test('removing a grouping variable takes everything that named it', () => {
+  const spec: PlotSpec = {
+    figure_level: 'Side',
+    mark_level: 'Side',
+    key_order: ['Side', 'task', 'subject', 'trial'],
+    roles: { Side: 'group', task: 'facet' },
+    groups: ['Side'],
+    color: 'Side',
+    factor_variables: [{ variable: 'Side' }, { variable: 'Demographics', column: 'Sex' }],
+    layers: [
+      { name: 'A', kind: 'bar', level: 'Side', slots: { value: { variable: 'StepLength' } } },
+      { name: 'B', kind: 'bar', level: 'task', slots: { value: { variable: 'StepLength' } } },
+    ],
+  }
+  const next = plotSpecReducer(spec, { type: 'removeGroupingVariable', name: 'Side' })!
+  assert.deepEqual(next.factor_variables, [{ variable: 'Demographics', column: 'Sex' }])
+  assert.deepEqual(next.key_order, ['task', 'subject', 'trial'])
+  assert.deepEqual([next.roles, next.groups, next.color], [{ task: 'facet' }, [], null])
+  assert.equal(next.figure_level, WHOLE_DATASET, 'a figure per Side falls back to the whole dataset')
+  assert.equal('mark_level' in next, false)
+  assert.deepEqual(next.layers!.map(l => l.level ?? null), [null, 'task'])
+  // The other variable, by its column name.
+  assert.deepEqual(removeGroupingVariable(next, 'Sex').factor_variables, [])
+  // Not a grouping variable: unchanged.
+  assert.equal(removeGroupingVariable(spec, 'task'), spec)
 })

@@ -68,6 +68,14 @@ MODULE = textwrap.dedent(
         pass
 
 
+    class Side(BaseVariable):
+        """Which side each trial was recorded on: a label per trial."""
+
+
+    class SideCopy(BaseVariable):
+        pass
+
+
     # One step per variable, so each is a node of the pipeline canvas (the
     # picker and "Open Plot Studio" work from the canvas).
     def peak_time(angle):
@@ -86,6 +94,10 @@ MODULE = textwrap.dedent(
 
     def emg_count(emg):
         return float(len(emg))
+
+
+    def side_copy(side):
+        return str(side)
     '''
 )
 
@@ -98,8 +110,8 @@ SEED = textwrap.dedent(
     sys.path.insert(0, {project!r})
     from scidb import configure_database, for_each
     from levels_steps import (
-        BodyMass, Emg, EmgCount, KneeAngle, MassTwice, PeakTime, StepLength, StepTwice,
-        emg_count, mass_twice, peak_time, step_twice,
+        BodyMass, Emg, EmgCount, KneeAngle, MassTwice, PeakTime, Side, SideCopy, StepLength, StepTwice,
+        emg_count, mass_twice, peak_time, side_copy, step_twice,
     )
 
     db = configure_database({db!r}, ["subject", "session", "trial"])
@@ -110,11 +122,14 @@ SEED = textwrap.dedent(
                 where = dict(subject=s, session=e, trial=t)
                 StepLength.save(10.0 * i + j + 0.1 * k, **where)
                 KneeAngle.save(np.sin(np.linspace(0, 3, 20)) + 10.0 * i + j + 0.1 * k, **where)
+                # Trial 1 is a Left trial; trials 2 and 3 are Right.
+                Side.save("Left" if k == 0 else "Right", **where)
                 Emg.save({{"RHAM": np.arange(8.0) + k, "RTA": np.arange(8.0) * 2 + k, "LMG": np.arange(8.0) * 3 + k}}, **where)
     every = dict(subject=[], session=[], trial=[])
     for_each(peak_time, {{"angle": KneeAngle}}, [PeakTime], **every)
     for_each(step_twice, {{"step": StepLength}}, [StepTwice], **every)
     for_each(emg_count, {{"emg": Emg}}, [EmgCount], **every)
+    for_each(side_copy, {{"side": Side}}, [SideCopy], **every)
     for_each(mass_twice, {{"mass": BodyMass}}, [MassTwice], subject=[])
     db.close()
     print("SEEDED")
@@ -177,12 +192,17 @@ DOM = """() => {
     markLevel: select('mark-level-select'),
     arrange: [...document.querySelectorAll('[data-testid="arrange-select"]')].map(el => [el.dataset.key, el.value]),
     keyOrder: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.key),
+    keyKinds: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.kind),
+    groupPicker: [...document.querySelectorAll('div, h2, h3, span')].some(e => e.children.length === 0 && /^Group by which variable\?$/.test(e.textContent.trim())),
+    ticks: plot ? [...plot.querySelectorAll('.xtick text, .xaxislayer-above text')].map(t => t.textContent.trim()) : [],
     columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.column, el.checked]),
     columnsSummary: text('layer-columns-summary-value'),
     olderRolesOpen: q('older-key-roles') ? q('older-key-roles').open : null,
     picker: Boolean(q('dag-picker')),
     figure: plot ? {
-      traces: plot.data.map(t => ({ type: t.type, mode: t.mode || null, name: t.name || null, fill: t.fill || null, n: (t.y || []).length, x: nums(t.x).slice(0, 12), y: nums(t.y).slice(0, 12) })),
+      traces: plot.data.map(t => ({ type: t.type, mode: t.mode || null, name: t.name || null, fill: t.fill || null, n: (t.y || []).length, x: nums(t.x).slice(0, 12), y: nums(t.y).slice(0, 12), custom: Array.from(t.customdata || []).slice(0, 12), text: Array.from(t.hovertext || t.text || []).slice(0, 12) })),
+      xaxis: { ticktext: Array.from((plot.layout.xaxis || {}).ticktext || []), tickvals: nums((plot.layout.xaxis || {}).tickvals) },
+      annotations: (plot.layout.annotations || []).map(a => a.text),
       panels: Object.keys(plot.layout).filter(k => /^xaxis\\d*$/.test(k)).length,
       shapes: (plot.layout.shapes || []).map(s => s.name || ''),
     } : null,
@@ -424,7 +444,7 @@ def test_the_plots_own_key_order_puts_session_above_subject(page, server):
     if not page.get_by_test_id("key-order").is_visible():
         page.get_by_test_id("rail-group-Figure").locator("button").first.click()
     page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
-    page.get_by_test_id("key-order").locator("summary").click()
+    page.get_by_test_id("key-order").locator("summary").first.click()
     wait(page, "d.keyOrder.join() === 'subject,session,trial'")
 
     with _resolving(page, '"key_order":["session","subject","trial"]') as resolved:
@@ -488,4 +508,169 @@ def test_a_figure_level_the_plotted_variable_does_not_have_is_greyed_with_the_re
         assert levels[key]["disabled"], levels[key]
         assert levels[key]["reason"] == f"BodyMass is recorded per subject: it has no {key} to make one figure of."
     assert "session, trial" in seen["figureRefused"] and "BodyMass is recorded per subject" in seen["figureRefused"]
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def _move(page, key: str, direction: str) -> None:
+    page.locator(f'[data-testid="key-order-row"][data-key="{key}"] [data-testid="key-{direction}"]').click()
+
+
+def test_a_stored_variable_groups_like_a_schema_key_in_one_reorderable_list(page, server):
+    """The user's example (2026-12-12): StepLength averaged over subjects and
+    trials, grouped by session (their "task") and Side, both ways, by moving
+    one row. Side is a variable stored in the database, a label per trial.
+
+    Left = trial 1, Right = trials 2 and 3, so with StepLength = 10*subject +
+    session + 0.1*trial the means are Left 5.0 / 6.0 and Right 5.15 / 6.15
+    (post / pre)."""
+    _open(page, server, "StepLength")
+    with _resolving(page, '"figure_level":"*"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("*")
+    assert _body(resolved.value)["figure_count"] == 1
+    wait(page, "d.plotType")
+    if page.evaluate(DOM)["plotType"]["value"] != "bar":
+        with _resolving(page, '"kind":"bar"'):
+            page.get_by_test_id("layer-function").select_option("bar")
+    if not page.get_by_test_id("key-order").is_visible():
+        page.get_by_test_id("rail-group-Figure").locator("button").first.click()
+    page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
+    if not page.get_by_test_id("grouping-add").is_visible():
+        page.get_by_test_id("key-order").locator("summary").first.click()
+    seen = dom(page, server, "group-1-before")
+    assert (seen["keyOrder"], seen["keyKinds"]) == (["subject", "session", "trial"], ["key", "key", "key"])
+
+    # "+ Group by a variable…": pick Side on the canvas.
+    page.get_by_test_id("grouping-add").click()
+    wait(page, "d.groupPicker")
+    picker = page.get_by_test_id("dag-picker")
+    picker.locator(".react-flow__node-variableNode").filter(has_text="Side").filter(has_not_text="SideCopy").first.click()
+    # Step two: tick what to group by (a single-column variable has one box).
+    picker.locator('input[type="checkbox"]').first.check()
+    try:
+        picker.get_by_role("button", name="Apply (1)").wait_for(timeout=15_000)
+    except Exception as exc:
+        shot = screenshot(page, server, "group-picker-stuck")
+        raise AssertionError(f"the Group by picker never offered Apply (1): {picker.inner_text()[:1500]!r}; screenshot {shot}") from exc
+    with _resolving(page, '"factor_variables":[{') as resolved:
+        picker.get_by_role("button", name="Apply (1)").click()
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert [g["variable"] for g in sent["factor_variables"]] == ["Side"]
+    assert "Side" not in (sent.get("roles") or {}), "no role of its own: the levels decide"
+    # It is a row of the one list, just above the key it is recorded at.
+    wait(page, "d.keyOrder.join() === 'subject,session,Side,trial'")
+    seen = dom(page, server, "group-2-side-added")
+    assert seen["keyKinds"] == ["key", "key", "variable", "key"]
+    assert [o["value"] for o in seen["figureLevel"]["options"]] == ["*", "subject", "session", "Side", "trial"]
+    assert "Side" in [o["value"] for o in seen["level"]["options"]], "a level like any key"
+
+    # session > Side > subject > trial, one bar per Side.
+    with _resolving(page, '"key_order":["session","subject","Side","trial"]'):
+        _move(page, "session", "up")
+    wait(page, "d.keyOrder.join() === 'session,subject,Side,trial'")
+    with _resolving(page, '"key_order":["session","Side","subject","trial"]') as resolved:
+        _move(page, "Side", "up")
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'session,Side,subject,trial'")
+    with _resolving(page, '"level":"Side"') as resolved:
+        page.get_by_test_id("layer-level").select_option("Side")
+    body = _body(resolved.value)
+    wait(page, "d.level.value === 'Side' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
+    seen = dom(page, server, "group-3-session-then-side")
+    assert seen["averages"] == "Each bar is the mean over subject, trial."
+    assert _bars(seen) == [5.0, 5.15, 6.0, 6.15]
+    # On screen: a cluster per session (the brackets), a Left and a Right
+    # bar in each (the ticks), each bar's height by its place.
+    assert seen["figure"]["annotations"] == ["post", "pre"], "the outer grouping: session"
+    assert seen["ticks"] == ["Left", "Right", "Left", "Right"], "the inner grouping: Side"
+    assert _bar_at(seen) == {"post|Left": 5.0, "post|Right": 5.15, "pre|Left": 6.0, "pre|Right": 6.15}
+    assert body["figures"][0]["figure"]["layout"]["meta"]["caption"] == [{"key": "Average over", "value": "subject, trial"}]
+
+    # Move ONE row: Side above session, one bar per session. Same means,
+    # grouped the other way.
+    with _resolving(page, '"key_order":["Side","session","subject","trial"]') as resolved:
+        _move(page, "Side", "up")
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'Side,session,subject,trial'")
+    with _resolving(page, '"level":"session"') as resolved:
+        page.get_by_test_id("layer-level").select_option("session")
+    body = _body(resolved.value)
+    wait(page, "d.level.value === 'session' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
+    seen = dom(page, server, "group-4-side-then-session")
+    assert _bars(seen) == [5.0, 5.15, 6.0, 6.15]
+    assert seen["averages"] == "Each bar is the mean over subject, trial."
+    assert seen["figure"]["annotations"] == ["Left", "Right"], "the outer grouping is now Side"
+    assert seen["ticks"] == ["post", "pre", "post", "pre"], "a bar per session inside each"
+    assert _bar_at(seen) == {"Left|post": 5.0, "Left|pre": 6.0, "Right|post": 5.15, "Right|pre": 6.15}
+
+    # One figure per Side: a variable is a figure level too.
+    with _resolving(page, '"figure_level":"Side"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("Side")
+    assert _body(resolved.value)["figure_count"] == 2
+    wait(page, "d.figureLevel.value === 'Side' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 2")
+    assert _bars(dom(page, server, "group-5-figure-per-side")) == [5.0, 6.0], "the Left figure"
+
+    # ✕ stops grouping by it: the row, the level and the figure level go.
+    with _resolving(page, '"factor_variables":[]') as resolved:
+        page.get_by_test_id("grouping-remove").click()
+    sent = _sent(resolved.value)
+    assert sent["figure_level"] == "*" and "Side" not in sent.get("key_order", [])
+    wait(page, "!d.keyOrder.includes('Side') && d.figureLevel.value === '*'")
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def _bar_at(seen: dict) -> dict[str, float]:
+    """Each bar's height by its place on the x axis ("outer|inner"), read
+    from the Plotly figure the page holds."""
+    return {
+        str(x).replace("\u241f", "|"): y
+        for trace in seen["figure"]["traces"] if trace["type"] == "bar"
+        for x, y in zip(trace["x"], trace["y"])
+    }
+
+
+def test_the_layers_are_a_row_of_the_same_list(page, server):
+    """Two layers drawn together are a grouping too: innermost by default
+    (every tick holds one bar per layer), and moved up the list each layer
+    is its own cluster. Mean of a session over subjects and trials:
+    5.1 (post), 6.1 (pre)."""
+    _open(page, server, "StepLength")
+    with _resolving(page, '"figure_level":"*"'):
+        page.get_by_test_id("figure-level-select").select_option("*")
+    wait(page, "d.plotType")
+    if page.evaluate(DOM)["plotType"]["value"] != "bar":
+        with _resolving(page, '"kind":"bar"'):
+            page.get_by_test_id("layer-function").select_option("bar")
+    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and len(_sent(r).get("layers", [])) == 2, timeout=STEP_TIMEOUT_MS) as resolved:
+        page.get_by_test_id("layer-duplicate").click()
+    _body(resolved.value)
+    copy = _sent(resolved.value)["layers"][1]["name"]
+    if not page.get_by_test_id("key-order").is_visible():
+        page.get_by_test_id("rail-group-Figure").locator("button").first.click()
+    page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
+    if not page.get_by_test_id("grouping-add").is_visible():
+        page.get_by_test_id("key-order").locator("summary").first.click()
+    with _resolving(page, '"key_order":["session","subject","trial"'):
+        _move(page, "session", "up")
+    with _resolving(page, '"mark_level":"session"') as resolved:
+        page.get_by_test_id("mark-level-select").select_option("session")
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'session,subject,trial,Layer' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
+    seen = dom(page, server, "layers-1-inside")
+    assert seen["keyKinds"] == ["key", "key", "key", "layers"]
+    assert seen["figure"]["annotations"] == ["post", "pre"]
+    assert seen["ticks"] == ["StepLength", copy, "StepLength", copy], "one bar per layer inside each session"
+    assert _bar_at(seen) == {f"post|StepLength": 5.1, f"post|{copy}": 5.1, f"pre|StepLength": 6.1, f"pre|{copy}": 6.1}
+
+    # Move the Layers row to the top: a cluster per layer.
+    for expected in ("session,subject,Layer,trial", "session,Layer,subject,trial", "Layer,session,subject,trial"):
+        with _resolving(page, '"Layer"') as resolved:
+            _move(page, "Layer", "up")
+        _body(resolved.value)
+        wait(page, f"d.keyOrder.join() === '{expected}'")
+    wait(page, "d.figure.annotations.length === 2 && d.figure.annotations[0] === 'StepLength'")
+    seen = dom(page, server, "layers-2-outside")
+    assert seen["figure"]["annotations"] == ["StepLength", copy], "the outer grouping is now the layers"
+    assert seen["ticks"] == ["post", "pre", "post", "pre"]
+    assert _bar_at(seen) == {"StepLength|post": 5.1, "StepLength|pre": 6.1, f"{copy}|post": 5.1, f"{copy}|pre": 6.1}
     assert page.smoke_errors == [], page.smoke_errors

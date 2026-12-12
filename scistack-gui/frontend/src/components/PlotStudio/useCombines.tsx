@@ -469,13 +469,27 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
         for (const name of gone) delete roles[name]
         let layers = (prev.groups ?? []).filter(name => !gone.includes(name))
         const color = prev.color && gone.includes(prev.color) ? null : prev.color
+        // Under a figure level a grouping variable is a row of the grouping
+        // order like any key: the levels decide what it does, so it gets no
+        // role of its own (an explicit one would win over them). Its place
+        // in the order is the backend's default until the user moves it.
+        const levelled = Boolean(prev.figure_level)
         for (const group of groups) {
           const name = group.column ?? group.variable
-          if (roles[name]) continue // a decision already made is never overwritten
+          if (roles[name] || levelled) continue // a decision already made is never overwritten
           roles[name] = fresh
           if (fresh === 'group') layers = placeGroupLayer(layers, name, factorDepths)
         }
-        return { ...prev, factor_variables: groups, roles, groups: layers, color }
+        const next = { ...prev, factor_variables: groups, roles, groups: layers, color }
+        if (gone.length > 0 && prev.key_order) {
+          const order = prev.key_order.filter(key => !gone.includes(key))
+          if (order.length > 0) next.key_order = order
+          else delete next.key_order
+        }
+        if (prev.figure_level && gone.includes(prev.figure_level)) next.figure_level = '*'
+        if (prev.mark_level && gone.includes(prev.mark_level)) delete next.mark_level
+        console.info('[grouping] group by', groups.map(g => g.column ?? g.variable), levelled ? '(rows of the grouping order)' : '(roles set)', 'removed', gone)
+        return next
       })
     },
     [factorDepths, grouping?.new_grouping_role, specKey]

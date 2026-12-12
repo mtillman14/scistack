@@ -39,6 +39,7 @@ import {
   setLayerLevel,
   setLayerVisible,
   setArrangement,
+  removeGroupingVariable,
   setKeyOrder,
   setMarkLevel,
   setSlotColumns,
@@ -125,6 +126,7 @@ export type PlotSpecAction =
   // Levels first (layers.ts)
   | { type: 'setMarkLevel'; level: string | null }
   | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
+  | { type: 'removeGroupingVariable'; name: string }
   | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[] }
   | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
   | { type: 'setSummary'; summary: boolean; layer?: string }
@@ -226,6 +228,8 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setMarkLevel(spec, action.level)
     case 'setKeyOrder':
       return setKeyOrder(spec, action.order, action.dataset)
+    case 'removeGroupingVariable':
+      return removeGroupingVariable(spec, action.name)
     case 'setArrangement':
       return setArrangement(spec, action.key, action.how, action.keys)
     case 'setSlotColumns':

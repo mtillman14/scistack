@@ -218,6 +218,31 @@ table's cache key. Log: `[key_order] plot uses [...] (default [...])`.
 Tests: `scistackplot/tests/test_key_order.py`,
 `scistackplotdb/tests/test_levels_first.py` (export parity).
 
+**Grouping variables and layers in the same order (2026-12-12,
+`.claude/plan-plot-grouping-variables-as-keys.md`).** `key_order` may name
+a recorded variable joined in to group by (`PlotSpec.factor_variables`, by
+its factor name) and `Layer`.
+
+- `reduce.layers.nesting(table)` is the default order: schema keys as the
+  dataset has them, each joined variable just above the deepest key it is
+  recorded at. `reorder_keys` gives every nesting factor a depth equal to
+  its position, so a variable is a level, a figure level and something to
+  average under, exactly like a key. `schema_levels` stays schema keys only.
+- `capability.level_lists` lists variables in `figure_levels`,
+  `mark_levels`, `key_order` (each entry has `kind`) and returns `nesting`,
+  the rail's rows: key / variable / layers.
+- The `Layer` factor (2+ layers in one reduction group) is innermost unless
+  `key_order` names it: then `spec._with_layers_placed` (called by
+  `PlotSpec.ordered_groups`, the one owner of grouping order) puts the
+  groupings listed after it inside each layer's cluster. `LAYER_FACTOR` is
+  owned by `model.spec`.
+- `endpoint_iterate_keys` refuses a fan-out over a joined variable with the
+  reason (`for_each` iterates schema keys only). Before 2026-12-12 it wrote
+  `Variable=[]` into the call.
+- Tests: `scistackplotdb/tests/test_grouping_variables_as_keys.py`,
+  `scistackplot/tests/test_layers_in_the_order.py`, and the last two
+  journeys of `scistack-gui/tests/e2e/test_plot_levels_first_journey.py`.
+
 ## Hidden layers and draw order (2026-12-10)
 
 Plan: `.claude/plan-plot-studio-three-section-rail.md`, Stage 1.

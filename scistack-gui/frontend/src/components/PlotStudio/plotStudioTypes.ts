@@ -210,6 +210,15 @@ export interface FigureLevelChoice {
   level: string
   available: boolean
   reason?: string | null
+  /** A schema key, or a recorded variable joined in to group by. */
+  kind?: 'key' | 'variable'
+}
+
+/** One row of the grouping order (`capability.level_lists` → `nesting`):
+ *  a schema key, a grouping variable, or the layers themselves. */
+export interface NestingRow {
+  name: string
+  kind: 'key' | 'variable' | 'layers'
 }
 
 /** What one mark of a plot type is called, for "One … per". */
@@ -472,6 +481,8 @@ export interface Capabilities {
   mark_levels?: FigureLevelChoice[]
   /** The schema keys in this plot's order (`PlotSpec.key_order` applied). */
   key_order?: string[]
+  /** The rows of the rail's grouping order, outermost first. */
+  nesting?: NestingRow[]
   /** Set on an empty spec (no variable plotted): the blank studio. */
   empty?: boolean
   /** How each layer draws under a plot level (`capability.mark_plan`); `text`

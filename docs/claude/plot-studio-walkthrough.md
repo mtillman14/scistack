@@ -120,26 +120,72 @@ use its usual level.
 
 A table's columns have a row here too.
 
-**Key order.** Levels read the keys top to bottom. If two keys are crossed
-rather than nested (every subject did every task), the order decides what
-"one figure per task" means:
+**Grouping order.** One list, outermost first, of everything that can
+group the plot: the dataset's schema keys, any variable stored in the
+database that you group by, and (when two or more layers are drawn
+together) the layers themselves. Levels read it top to bottom. Use ↑ ↓ to
+move any row past any other.
 
-- with `subject › task › trial`, it is one figure per subject **and** task;
-- move **task** above **subject** (the ↑ button) and it is one figure per
-  task holding every subject.
+- **Crossed keys.** If every subject did every task, the order decides
+  what "one figure per task" means. With `subject › task › trial` it is
+  one figure per subject **and** task; move **task** above **subject** and
+  it is one figure per task holding every subject.
+- **+ Group by a variable…** adds a stored categorical variable (Side:
+  Left / Right, Gender, a condition label) as a row. Pick it on the canvas,
+  tick it, Apply. From then on it behaves exactly like a schema key: it is
+  offered in **One figure per** and in every **One … per**, the rows below
+  it are averaged under it, and it has an **Arranged as** row. It lands
+  just above the key it is recorded at (a label per subject above
+  `subject`, a label per trial above `trial`). ✕ on its row stops grouping
+  by it.
+- **Layers.** With two or more layers of the same type and level, a
+  **Layers** row appears at the bottom: every tick holds one mark per
+  layer. Move it up past a key and each layer becomes its own cluster with
+  that key inside it.
 
-The order belongs to this plot only. "use the dataset's order" resets it.
-Changing the order clears any "Arranged as" choices, since they depend on
-which key is above which.
+The order belongs to this plot only. "use the default order" resets it.
+Moving a row clears any "Arranged as" choices, since they depend on which
+row is above which.
 
-## Worked example
+One limit: a figure level AT a variable (one figure per Side) previews and
+saves as images, but cannot be added to the pipeline as a step, because a
+step runs once per schema location. Grouping by a variable inside a figure
+exports normally.
+
+## Worked example: grouping by a key and a stored variable
+
+Keys `subject › task › trial`; `StepLength` (a number per trial); `Side`
+(Left or Right, a label per trial). Goal: bars of the mean ± SD over all
+subjects and trials, by task and side.
+
+1. Open Plot Studio on `StepLength`, click **Advanced**. **Plot type**:
+   Bar + error.
+2. **One figure per**: the whole dataset.
+3. Figure › Inside each figure › Grouping order: **+ Group by a
+   variable…**, pick `Side`, tick it, Apply. The list reads
+   `subject › task › Side › trial`.
+4. Move **task** to the top, then **Side** above **subject**:
+   `task › Side › subject › trial`.
+5. **One bar per**: Side. The rail says "Each bar is the mean over
+   subject, trial." You get a cluster per task with a Left and a Right bar
+   in each.
+6. To group the other way, move **Side** above **task** and set **One bar
+   per** to task: a Left cluster and a Right cluster, a bar per task in
+   each. Same means, one row moved.
+
+The same list works for a time series: with `JointAngles` drawn as a line
+and **One line per** set to Side, each line is the mean trace of that side,
+and Side's **Arranged as** row puts the two on the same axes, in colour, or
+in separate panels.
+
+## Worked example: a mean over faint trials
 
 Keys `subject › task › trial`, variable `JointAngles` (a trace per trial).
 Goal: one figure per task, one mean line per subject, each trial faint
 underneath.
 
 1. Open Plot Studio on `JointAngles`, click **Advanced**.
-2. Figure › Key order: move **task** above **subject**.
+2. Figure › Grouping order: move **task** above **subject**.
 3. **One figure per**: task.
 4. Select the `JointAngles` layer. **One line per**: trial.
 5. **Duplicate**. On the copy, **One line per**: subject. It now reads
@@ -155,8 +201,8 @@ underneath.
   averaged, and do not have a level yet.
 - **Showing the individual records under a mean** on a bar or box is still
   in Not yet redesigned › Statistics.
-- **Grouping by a recorded variable** ("Group by…") is still in Not yet
-  redesigned › Structure › Grouping.
+- **The older "Group by…" button** in Not yet redesigned › Structure ›
+  Grouping opens the same picker and still works.
 - **Roles key by key** (the old Factors and Shelves) are folded away in
   Not yet redesigned › Structure. They still work, and an explicit role set
   there wins over the levels.

@@ -7,7 +7,18 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
+import type { NestingRow } from './plotStudioTypes'
 import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
+
+const ROW_TITLES: Record<NestingRow['kind'], string> = {
+  key: 'A schema key of the dataset',
+  variable: 'A variable stored in the database, grouped by like a key',
+  layers: 'The layers drawn together: above a key, each layer is its own cluster; below, every tick holds one mark per layer',
+}
+
+function rowLabel(row: NestingRow): string {
+  return row.kind === 'layers' ? 'Layers' : row.name
+}
 
 /** A level in the rail's words. */
 function levelName(level: string): string {
@@ -66,10 +77,21 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
  *  figure and the marks is laid out, and the plot's own key order. What a
  *  level, a role and an order MEAN is the backend's; these write the fields. */
 export function InsideFigureSection({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, dispatchSpec, listedFactors } = s
+  const { spec, capabilities, schemaKeys, dispatchSpec, listedFactors, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
   if (!spec || !spec.figure_level) return null
   const dataset = schemaKeys.map(f => f.name)
   const keys = capabilities?.key_order ?? dataset
+  // The one grouping order: schema keys, the variables grouped by, and the
+  // layers when two or more are drawn together (the backend's rows).
+  const rows: NestingRow[] = capabilities?.nesting ?? keys.map(name => ({ name, kind: 'key' as const }))
+  const variables = rows.filter(row => row.kind === 'variable')
+  const refused = Object.entries(describe?.groupable_refused ?? {})
+  const move = (name: string, delta: -1 | 1) => {
+    const names = rows.map(row => row.name)
+    const next = moveKey(names, name, delta)
+    console.info('[Plot Studio] key_order', names, '->', next)
+    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
+  }
   const marks = capabilities?.mark_levels ?? []
   const lead = capabilities?.layers?.find(l => l.lead)
   const between = arrangedKeys(keys, spec.figure_level, lead?.level)
@@ -122,62 +144,91 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
           </select>
         </label>
       ))}
-      {keys.length > 1 && (
-        <details data-testid="key-order" open={Boolean(order)}>
-          <summary style={styles.hint}>
-            Key order: {keys.join(' › ')}{order ? ' (this plot’s own)' : ''}
-          </summary>
-          <div style={styles.hint}>
-            Levels read the keys top to bottom. Move a key up to put it above another: with task above subject, one figure per task holds every subject.
+      <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
+        <summary style={styles.hint}>
+          Grouping order: {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
+        </summary>
+        <div style={styles.hint}>
+          Levels read this list top to bottom: keys and the variables you group by alike. Move a row up to put it above another: with task above subject, one figure per task holds every subject.
+        </div>
+        {rows.map((row, index) => (
+          <div key={row.name} style={styles.factorRow} data-testid="key-order-row" data-key={row.name} data-kind={row.kind}>
+            <span style={styles.factorName} title={ROW_TITLES[row.kind]}>
+              {index + 1}. {rowLabel(row)}
+              {row.kind === 'variable' && <span style={styles.variantTag}>variable</span>}
+            </span>
+            <span>
+              <button
+                type="button"
+                style={styles.linkButton}
+                data-testid="key-up"
+                disabled={index === 0}
+                onClick={() => move(row.name, -1)}
+                title={`Move ${rowLabel(row)} above ${rows[index - 1] ? rowLabel(rows[index - 1]) : ''}`}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                style={styles.linkButton}
+                data-testid="key-down"
+                disabled={index === rows.length - 1}
+                onClick={() => move(row.name, 1)}
+                title={`Move ${rowLabel(row)} below ${rows[index + 1] ? rowLabel(rows[index + 1]) : ''}`}
+              >
+                ↓
+              </button>
+              {row.kind === 'variable' && (
+                <button
+                  type="button"
+                  style={styles.variantRemove}
+                  data-testid="grouping-remove"
+                  onClick={() => {
+                    console.info('[Plot Studio] grouping_remove', row.name)
+                    dispatchSpec({ type: 'removeGroupingVariable', name: row.name })
+                  }}
+                  title={`Stop grouping by ${row.name}`}
+                >
+                  ✕
+                </button>
+              )}
+            </span>
           </div>
-          {keys.map((key, index) => (
-            <div key={key} style={styles.factorRow} data-testid="key-order-row" data-key={key}>
-              <span style={styles.factorName}>{index + 1}. {key}</span>
-              <span>
-                <button
-                  type="button"
-                  style={styles.linkButton}
-                  data-testid="key-up"
-                  disabled={index === 0}
-                  onClick={() => {
-                    const next = moveKey(keys, key, -1)
-                    console.info('[Plot Studio] key_order', keys, '->', next)
-                    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
-                  }}
-                  title={`Move ${key} above ${keys[index - 1] ?? ''}`}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  style={styles.linkButton}
-                  data-testid="key-down"
-                  disabled={index === keys.length - 1}
-                  onClick={() => {
-                    const next = moveKey(keys, key, 1)
-                    console.info('[Plot Studio] key_order', keys, '->', next)
-                    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
-                  }}
-                  title={`Move ${key} below ${keys[index + 1] ?? ''}`}
-                >
-                  ↓
-                </button>
-              </span>
-            </div>
-          ))}
-          {order && (
-            <button
-              type="button"
-              style={styles.linkButton}
-              data-testid="key-order-reset"
-              onClick={() => dispatchSpec({ type: 'setKeyOrder', order: [], dataset })}
-              title={`Back to the dataset's order: ${dataset.join(' › ')}`}
-            >
-              use the dataset’s order
-            </button>
-          )}
-        </details>
-      )}
+        ))}
+        {!csvPath && (
+          <button
+            type="button"
+            style={styles.variantAdd}
+            data-testid="grouping-add"
+            onClick={() => setGroupPickerOpen(true)}
+            disabled={groupableVariables.length === 0}
+            title={groupableVariables.length === 0
+              ? 'No variable is recorded at keys this data’s records also name.'
+              : 'Group by a variable stored in the database (a label per subject, per trial…). It becomes a row of this list, like a schema key.'}
+          >
+            + Group by a variable…
+          </button>
+        )}
+        {refused.length > 0 && (
+          <details data-testid="grouping-refused">
+            <summary style={styles.hint}>{refused.length} variable(s) cannot group this plot</summary>
+            {refused.map(([label, reason]) => (
+              <div key={label} style={styles.refusedRow} title={reason}>{label}: {reason}</div>
+            ))}
+          </details>
+        )}
+        {order && (
+          <button
+            type="button"
+            style={styles.linkButton}
+            data-testid="key-order-reset"
+            onClick={() => dispatchSpec({ type: 'setKeyOrder', order: [], dataset })}
+            title="Back to the default order: the dataset's keys, each variable just above the key it is recorded at, the layers innermost"
+          >
+            use the default order
+          </button>
+        )}
+      </details>
     </Section>
   )
 }
