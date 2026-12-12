@@ -123,8 +123,8 @@ A table's columns have a row here too.
 **Grouping order.** One list, outermost first, of everything that can
 group the plot: the dataset's schema keys, any variable stored in the
 database that you group by, and (when two or more layers are drawn
-together) the layers themselves. Levels read it top to bottom. Use ↑ ↓ to
-move any row past any other.
+together) the layers themselves. Levels read it top to bottom. Drag a row
+onto another to put it in that place, or use ↑ ↓ to move it one step.
 
 - **Crossed keys.** If every subject did every task, the order decides
   what "one figure per task" means. With `subject › task › trial` it is

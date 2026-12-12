@@ -22,7 +22,7 @@ unchanged in shape; this is what moved.
 | Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
 | Figure › Inside each figure | **One mark per** (default) | `mark_level` | `capabilities.mark_levels` |
 | Figure › Inside each figure | **Arranged as**, per in-between key | `roles[key]`, `groups`, `color` | `layers.arrangedKeys` picks the rows; the role wins over the level's |
-| Figure › Inside each figure | **Grouping order** (↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (clears roles/groups); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |
+| Figure › Inside each figure | **Grouping order** (drag or ↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (clears roles/groups); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |
 | Figure › Inside each figure | **+ Group by a variable…** / ✕ on a variable row | `factor_variables` (no role written under a figure level); ✕ = `removeGroupingVariable` | `describe.groupable_variables` / `groupable_refused`; the picker is `GroupingDagPopup` |
 | Not yet redesigned › Structure | "Roles key by key" fold: Shelves / Factors | as before | hidden under a figure level, not removed |
 

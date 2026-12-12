@@ -121,6 +121,18 @@ export function removeGroupingVariable<S extends PlotSpec>(spec: S, name: string
   return next
 }
 
+/** `order` with `key` moved to position `index` (dragging its row onto the
+ *  row at `index`, as the Layers list does). Unchanged for no such key, an
+ *  index out of range, or its own place. */
+export function moveKeyTo(order: string[], key: string, index: number): string[] {
+  const from = order.indexOf(key)
+  if (from < 0 || index < 0 || index >= order.length || index === from) return order
+  const next = [...order]
+  next.splice(from, 1)
+  next.splice(index, 0, key)
+  return next
+}
+
 /** How a key inside the figure is laid out ("Arranged as"). */
 export type Arrangement = 'auto' | 'axes' | 'colour' | 'panels'
 

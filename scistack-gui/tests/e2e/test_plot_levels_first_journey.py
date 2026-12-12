@@ -674,3 +674,38 @@ def test_the_layers_are_a_row_of_the_same_list(page, server):
     assert seen["ticks"] == ["post", "pre", "post", "pre"]
     assert _bar_at(seen) == {"StepLength|post": 5.1, "StepLength|pre": 6.1, f"{copy}|post": 5.1, f"{copy}|pre": 6.1}
     assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_dragging_a_row_reorders_the_grouping_order(page, server):
+    """A row dragged onto another takes its place, the same change the
+    arrows make: session dragged onto subject puts session on top, and one
+    figure per session then holds every subject (2 figures, not 4)."""
+    _open(page, server, "StepLength")
+    with _resolving(page, '"figure_level":"*"'):
+        page.get_by_test_id("figure-level-select").select_option("*")
+    if not page.get_by_test_id("key-order").is_visible():
+        page.get_by_test_id("rail-group-Figure").locator("button").first.click()
+    page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
+    if not page.get_by_test_id("grouping-add").is_visible():
+        page.get_by_test_id("key-order").locator("summary").first.click()
+    rows = page.get_by_test_id("key-order-row")
+    assert page.evaluate(DOM)["keyOrder"] == ["subject", "session", "trial"]
+    assert rows.evaluate_all("els => els.map(el => el.draggable)") == [True, True, True]
+
+    # Up: session onto subject.
+    with _resolving(page, '"key_order":["session","subject","trial"]') as resolved:
+        rows.nth(1).drag_to(rows.nth(0))
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'session,subject,trial'")
+    with _resolving(page, '"figure_level":"session"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("session")
+    assert _body(resolved.value)["figure_count"] == 2, "session is outermost: a figure per session"
+
+    # Down: session onto trial lands in trial's place.
+    with _resolving(page, '"key_order":["subject","trial","session"]') as resolved:
+        rows.nth(0).drag_to(rows.nth(2))
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'subject,trial,session'")
+    seen = dom(page, server, "drag-down")
+    assert seen["keyOrder"] == ["subject", "trial", "session"]
+    assert page.smoke_errors == [], page.smoke_errors

@@ -156,5 +156,6 @@ That is where it is meaningful without moving anything.
 - **`levelsFirst.test.ts` was not in `tsconfig.test.json`** until this
   work, so the frontend tests added with the levels-first rail had never
   run. They are registered now and pass.
-- Not done: drag to reorder (↑ ↓ only); numeric-variable grouping was not
-  exercised by the new tests.
+- Drag to reorder added afterwards at the user's request (`moveKeyTo`,
+  HTML5 drag like the Layers list; ↑ ↓ kept).
+- Not done: numeric-variable grouping was not exercised by the new tests.

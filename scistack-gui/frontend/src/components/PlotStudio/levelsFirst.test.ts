@@ -21,6 +21,7 @@ import {
   isFilled,
   leadLayer,
   moveKey,
+  moveKeyTo,
   removeGroupingVariable,
   groupingName,
   LAYER_ROW,
@@ -251,4 +252,20 @@ test('removing a grouping variable takes everything that named it', () => {
   assert.deepEqual(removeGroupingVariable(next, 'Sex').factor_variables, [])
   // Not a grouping variable: unchanged.
   assert.equal(removeGroupingVariable(spec, 'task'), spec)
+})
+
+test('dragging a row onto another puts it in that place', () => {
+  const rows = ['subject', 'task', 'Side', 'trial', LAYER_ROW]
+  // Up: it takes the target's place and the rest shift down.
+  assert.deepEqual(moveKeyTo(rows, 'Side', 0), ['Side', 'subject', 'task', 'trial', LAYER_ROW])
+  // Down: likewise, the rows in between shift up.
+  assert.deepEqual(moveKeyTo(rows, 'subject', 3), ['task', 'Side', 'trial', 'subject', LAYER_ROW])
+  assert.deepEqual(moveKeyTo(rows, LAYER_ROW, 1), ['subject', LAYER_ROW, 'task', 'Side', 'trial'])
+  // Onto itself, out of range, or no such row: the same list.
+  assert.equal(moveKeyTo(rows, 'task', 1), rows)
+  assert.equal(moveKeyTo(rows, 'task', 5), rows)
+  assert.equal(moveKeyTo(rows, 'task', -1), rows)
+  assert.equal(moveKeyTo(rows, 'nope', 0), rows)
+  // One step agrees with the arrows.
+  assert.deepEqual(moveKeyTo(rows, 'Side', 1), moveKey(rows, 'Side', -1))
 })

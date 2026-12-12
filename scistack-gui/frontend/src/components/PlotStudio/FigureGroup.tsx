@@ -3,12 +3,13 @@
 // Every edit is a `plotSpecReducer` action (layers.ts); every sentence about
 // what the figure DOES is the backend's, shown verbatim (NOTE 3). Axis lines
 // are layers: they are in the Layers list.
+import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
 import type { NestingRow } from './plotStudioTypes'
-import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
+import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
 
 const ROW_TITLES: Record<NestingRow['kind'], string> = {
   key: 'A schema key of the dataset',
@@ -78,6 +79,9 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
  *  level, a role and an order MEAN is the backend's; these write the fields. */
 export function InsideFigureSection({ s }: { s: PlotStudioState }) {
   const { spec, capabilities, schemaKeys, dispatchSpec, listedFactors, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
+  // The row being dragged and the row it would land on, for the drop line.
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [over, setOver] = useState<number | null>(null)
   if (!spec || !spec.figure_level) return null
   const dataset = schemaKeys.map(f => f.name)
   const keys = capabilities?.key_order ?? dataset
@@ -90,6 +94,13 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
     const names = rows.map(row => row.name)
     const next = moveKey(names, name, delta)
     console.info('[Plot Studio] key_order', names, '->', next)
+    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
+  }
+  const drop = (name: string, index: number) => {
+    const names = rows.map(row => row.name)
+    const next = moveKeyTo(names, name, index)
+    if (next === names) return
+    console.info('[Plot Studio] key_order (drag)', names, '->', next)
     dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
   }
   const marks = capabilities?.mark_levels ?? []
@@ -149,11 +160,43 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
           Grouping order: {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
         </summary>
         <div style={styles.hint}>
-          Levels read this list top to bottom: keys and the variables you group by alike. Move a row up to put it above another: with task above subject, one figure per task holds every subject.
+          Levels read this list top to bottom: keys and the variables you group by alike. Drag a row, or use ↑ ↓, to put it above another: with task above subject, one figure per task holds every subject.
         </div>
         {rows.map((row, index) => (
-          <div key={row.name} style={styles.factorRow} data-testid="key-order-row" data-key={row.name} data-kind={row.kind}>
-            <span style={styles.factorName} title={ROW_TITLES[row.kind]}>
+          <div
+            key={row.name}
+            style={{
+              ...styles.factorRow,
+              ...(over === index && dragged !== null && dragged !== row.name ? styles.layerRowDrop : null),
+              ...(dragged === row.name ? { opacity: 0.5 } : null),
+            }}
+            data-testid="key-order-row"
+            data-key={row.name}
+            data-kind={row.kind}
+            draggable
+            onDragStart={e => {
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', row.name)
+              setDragged(row.name)
+            }}
+            onDragOver={e => {
+              if (dragged === null) return
+              e.preventDefault()
+              setOver(index)
+            }}
+            onDrop={e => {
+              e.preventDefault()
+              if (dragged !== null) drop(dragged, index)
+              setDragged(null)
+              setOver(null)
+            }}
+            onDragEnd={() => {
+              setDragged(null)
+              setOver(null)
+            }}
+          >
+            <span style={styles.factorName} title={`${ROW_TITLES[row.kind]}. Drag to reorder.`}>
+              <span style={styles.layerGrip} aria-hidden="true">⋮⋮</span>{' '}
               {index + 1}. {rowLabel(row)}
               {row.kind === 'variable' && <span style={styles.variantTag}>variable</span>}
             </span>
