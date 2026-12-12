@@ -46,11 +46,17 @@ def test_bad_settings_become_notes_and_defaults():
 
 
 def test_a_broken_design_is_salvaged_by_the_plot_layer():
+    from scistackplot.model.slots import drawn_layers
+
     raw = _spec().to_dict()
     raw["design"]["layers"][0]["kind"] = "hologram"
     restored = restore_stats_spec(raw)
-    assert any(n.path.startswith("design.layers") for n in restored.notes), "the dropped layer is named"
-    assert restored.spec.design.layers == [], "an unreadable layer is dropped, never guessed"
+    # Since blank layers (2026-12-11, a layer's kind is optional): only the
+    # unreadable plot type is dropped. The layer keeps its data and comes
+    # back blank, drawing nothing until a plot type is picked. Never guessed.
+    assert [n.path for n in restored.notes] == ["design.layers[0].kind"], "the dropped plot type is named"
+    assert [(layer.name, layer.kind) for layer in restored.spec.design.layers] == [("Ratings", None)]
+    assert drawn_layers(restored.spec.design.layers) == [], "a blank layer draws nothing"
     assert restored.spec.dvs == (DV("Ratings"),), "the table still analyses its DV"
 
 

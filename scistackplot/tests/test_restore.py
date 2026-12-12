@@ -233,6 +233,8 @@ def full_spec() -> PlotSpec:
             )
         ],
         figure_level="subject",
+        mark_level="trial",
+        key_order=["session", "subject", "trial"],
     )
 
 
