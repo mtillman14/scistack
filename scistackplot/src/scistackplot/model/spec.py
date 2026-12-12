@@ -1147,6 +1147,14 @@ class Slot:
     #: True: this slot always draws the latest code and a saved plot never
     #: freezes it ("switch to latest" on a saved plot with newer data).
     follow_latest: bool = False
+    #: Which COLUMNS of a table-valued variable this slot draws (the
+    #: variable's field names, as the plot catalog lists them:
+    #: ``describe()["measures"][].columns``, a struct column's fields under
+    #: ``<column>.<field>``). None = every plottable column. Per slot, so two
+    #: layers can draw different columns of one table. Applied as the slot
+    #: loads (``reduce.layers.select_columns``, the one reader); inert on a
+    #: single-column variable. The plot's twin of scidb's ``Var[[...]]``.
+    columns: tuple[str, ...] | None = None
 
     @property
     def pinned(self) -> dict[str, str]:
@@ -1166,6 +1174,8 @@ class Slot:
             out["frozen"] = dict(self.frozen)
         if self.follow_latest:
             out["follow_latest"] = True
+        if self.columns:
+            out["columns"] = list(self.columns)
         return out
 
     @classmethod
@@ -1178,6 +1188,7 @@ class Slot:
             variant=_one_variant(raw.get("variant") or {}, f"slot {variable!r}"),
             frozen=_one_variant(raw.get("frozen") or {}, f"slot {variable!r} frozen"),
             follow_latest=bool(raw.get("follow_latest", False)),
+            columns=tuple(str(c) for c in raw["columns"]) if raw.get("columns") else None,
         )
 
 
@@ -1223,7 +1234,11 @@ class Layer:
     """
 
     name: str
-    kind: PlotKind
+    #: The plot type, or None for a layer just added ("+ Add layer" makes a
+    #: blank layer: the variable is chosen first, and it brings its default
+    #: type; levels-first plan, Stage 2). A layer with no type is not part of
+    #: the figure (``slots.is_filled``).
+    kind: PlotKind | None = None
     slots: dict[str, Slot] = field(default_factory=dict)
     #: The ``plot_`` function of a :attr:`PlotKind.CUSTOM` layer; None for
     #: every built-in kind.
@@ -1306,7 +1321,8 @@ class Layer:
     def to_dict(self) -> dict:
         out: dict[str, Any] = {
             "name": self.name,
-            "kind": str(self.kind),
+            # None (no type chosen yet) is dropped with the other nulls.
+            "kind": str(self.kind) if self.kind is not None else None,
             "slots": {name: slot.to_dict() for name, slot in self.slots.items()},
             "custom": self.custom.to_dict() if self.custom else None,
             "panel": self.panel,
@@ -1353,13 +1369,11 @@ class Layer:
         name = raw.get("name")
         if not name:
             raise ValueError(f"A layer has no name: {raw!r}.")
-        if not raw.get("kind"):
-            raise ValueError(f"Layer {name!r} has no plot type (kind).")
         agg = raw.get("aggregate") or {}
         axis = str(raw.get("axis") or "x")
         return cls(
             name=str(name),
-            kind=PlotKind(raw["kind"]),
+            kind=PlotKind(raw["kind"]) if raw.get("kind") else None,
             slots={str(slot): Slot.from_dict(entry) for slot, entry in (raw.get("slots") or {}).items()},
             custom=CustomPlot.from_dict(raw["custom"]) if raw.get("custom") else None,
             panel=raw.get("panel"),
@@ -1749,6 +1763,21 @@ class PlotSpec:
     #: plot-studio-vs-ggplot2.md, decisions 1, 5, 11). An explicit role in
     #: ``roles`` always wins (the Advanced override).
     figure_level: str | None = None
+    #: "One mark per …" for every layer that names no level of its own
+    #: (``Layer.level`` None): the schema key each mark stands for. Keys
+    #: below it are averaged. None = each plot type's default (a 1-D variable
+    #: one line per record; a value per record the outermost key inside the
+    #: figure). ``model.levels`` is the owner (levels-first plan, L1).
+    mark_level: str | None = None
+    #: This plot's own order of the schema keys, outermost first, or empty
+    #: for the dataset's. Levels sort keys by this order, so it is how a
+    #: crossed key is put on top: with keys [subject, task, trial], the order
+    #: [task, subject] makes "one figure per task" hold every subject (user
+    #: decision L4, 2026-12-12: this replaces the per-key roles of Factors).
+    #: Keys it does not name follow in the dataset's order; a name the data
+    #: lacks is ignored. ``model.levels.ordered_keys`` is the one rule,
+    #: ``reduce.layers.reorder_keys`` applies it to a plot's table.
+    key_order: list[str] = field(default_factory=list)
 
     # ---- convenience accessors ------------------------------------------
 
@@ -2008,6 +2037,8 @@ class PlotSpec:
             "factor_variables": [f.to_dict() for f in self.factor_variables],
             "level_groups": [g.to_dict() for g in self.level_groups],
             "figure_level": self.figure_level,
+            "mark_level": self.mark_level,
+            "key_order": list(self.key_order) or None,
         }
         # Only a spec handed facts for one resolve (`diffbars.with_derived`)
         # carries them: the request payload is how they reach the resolve.
@@ -2072,6 +2103,8 @@ class PlotSpec:
                 LevelGroup.from_dict(g) for g in (raw.get("level_groups") or [])
             ],
             figure_level=raw.get("figure_level"),
+            mark_level=raw.get("mark_level") or None,
+            key_order=[str(key) for key in (raw.get("key_order") or [])],
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

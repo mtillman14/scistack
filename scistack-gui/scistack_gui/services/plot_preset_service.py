@@ -109,7 +109,7 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
         table = None
     if table is not None:
         try:
-            caps = plot_service.capability_report(result.spec, table)
+            caps = plot_service.capability_report(result.spec, table, db=db)
         except Exception:
             # The panel re-asks on its first resolve; the figure says why.
             logger.warning(

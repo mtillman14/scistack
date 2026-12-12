@@ -187,7 +187,7 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
         table = None
     if table is not None:
         try:
-            caps = plot_service.capability_report(spec, table)
+            caps = plot_service.capability_report(spec, table, db=db)
         except Exception:
             # The panel re-asks for capabilities on its first resolve anyway.
             # A spec that cannot be reported on here will say why there, on

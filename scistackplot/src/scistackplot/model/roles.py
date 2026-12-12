@@ -520,10 +520,19 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
         panels = [k for k in inside if derived[k] is Role.FACET]
     elif inside:
         x_keys = [k for k in inside if spec.roles.get(k) is Role.GROUP]
-        if not x_keys and effective_shape(spec, table) in (Shape.SCALAR, Shape.CATEGORICAL):
+        # "One mark per <key>" (model.levels, levels-first plan): every key
+        # from below the figure level down to the layer's level is a nested
+        # x tick, the keys below it are averaged into each mark.
+        on_keys = effective_shape(spec, table) in (Shape.SCALAR, Shape.CATEGORICAL)
+        ticks = layer_levels.tick_keys(spec, inside, depths, MAX_X_LAYERS) if on_keys and not x_keys else None
+        if ticks is not None:
+            x_keys, panels = ticks
+        elif not x_keys and on_keys:
             x_keys = [inside[0]]
         for key in inside:
-            derived[key] = Role.GROUP if key in x_keys else Role.COLLAPSE
+            derived[key] = (
+                Role.GROUP if key in x_keys else Role.FACET if key in panels else Role.COLLAPSE
+            )
         average = [k for k in inside if derived[k] is Role.COLLAPSE]
 
     Log.debug(
@@ -1843,6 +1852,35 @@ def role_for_new_grouping(
     if layers.ticks and len(layers.labelled_ticks) >= MAX_X_LAYERS:
         return Role.FACET
     return Role.GROUP
+
+
+def default_layer_kind(table: LongTable, measure: str, lead_kind: "PlotKind | None" = None) -> "PlotKind":
+    """The plot type a layer takes when its variable is chosen (a blank
+    layer has none; levels-first plan, Stage 2). The one owner:
+
+    * on a plot that draws nothing yet, the type the variable opens on
+      (:func:`default_spec`);
+    * otherwise the first shown layer's type when it can draw this
+      variable's shape (two layers of one type stack and compare), else the
+      variable's own default. An axis line is never a default.
+
+    ``table`` is the variable's own table."""
+    from .capability import kinds_for_shape
+    from .spec import PlotKind
+
+    own = default_spec(table, measure).layers[0].kind
+    chosen = own
+    if lead_kind is not None and lead_kind not in (PlotKind.CUSTOM, PlotKind.AXIS_LINE):
+        if lead_kind is PlotKind.BAND:
+            lead_kind = PlotKind.LINE  # one type; the level says which (levels.settle)
+        possible = kinds_for_shape(table.shape_of(measure))
+        if possible is not None and lead_kind in possible:
+            chosen = lead_kind
+    Log.info(
+        "[layers] default type for %s: %s (its own: %s, the first layer's: %s)",
+        measure, chosen, own, lead_kind, layer=LAYER,
+    )
+    return chosen
 
 
 def default_spec(table: LongTable, measure: str | None = None) -> PlotSpec:

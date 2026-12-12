@@ -176,10 +176,20 @@ class CompiledSpec:
     #: The axis-line layers (``reduce.reference``).
     references: list[AxisLine] = field(default_factory=list)
     figure_level: str | None = None
+    #: The plot's default "one mark per" (``PlotSpec.mark_level``). Each
+    #: layer's ``level`` already holds it here (``levels.inherit``).
+    mark_level: str | None = None
+    #: The plot's own key order (``PlotSpec.key_order``); already applied to
+    #: the stacked table this spec is read with.
+    key_order: list[str] = field(default_factory=list)
     summary: bool = False
     shade: str = "mono"
     #: The lead layer's level (``Layer.level``; ``model.levels``).
     level: str | None = None
+    #: On an overlay group: the level of the plot's FIRST shown layer, whose
+    #: marks share one set of axes. A key that layer puts in panels is a
+    #: panel for every layer (``levels.inside_roles``).
+    lead_level: str | None = None
     # ---- the layers this was compiled from ---------------------------------
     #: The plot's name (display only).
     name: str | None = None
@@ -424,6 +434,9 @@ def reduction_groups(spec: PlotSpec) -> list[list[Layer]]:
     Stacking is kept wherever it can be, because it is a feature as well as a
     limit: two box layers on one categorical axis dodge side by side, and a
     comparison can be "Filtered relative to Raw", only in one table."""
+    from . import levels as layer_levels
+
+    spec = layer_levels.inherit(spec)
     groups: list[list[Layer]] = []
     for layer in slot_rules.drawn_layers(spec.layers):
         for group in groups:
@@ -524,7 +537,11 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
         return spec
     # Hidden layers leave here, once: everything compiled below is the plot
     # without them. Only ``source`` (saving, the rail's rows) keeps them.
-    original, spec = spec, shown_spec(spec)
+    from . import levels as layer_levels
+
+    # Every layer's level made explicit (its own, else the plot's
+    # ``mark_level``), once: everything compiled reads ``Layer.level`` only.
+    original, spec = spec, layer_levels.inherit(shown_spec(spec))
     hidden = [layer.name for layer in slot_rules.hidden_layers(original.layers)]
     if hidden:
         lead_before, lead_after = _first_drawn_any(original.layers), lead_layer(spec)
@@ -550,6 +567,7 @@ def compile_spec(spec: PlotSpec | CompiledSpec) -> CompiledSpec:
             )
             for index in range(len(groups))
         ]
+        parts = [parts[0], *(replace(part, lead_level=parts[0].level) for part in parts[1:])]
         Log.debug(
             "[compose] %d reduction group(s): %s",
             len(groups),
@@ -628,6 +646,8 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
         level_groups=list(spec.level_groups),
         references=axis_lines,
         figure_level=spec.figure_level,
+        mark_level=spec.mark_level,
+        key_order=list(spec.key_order),
         name=spec.name,
         layers=list(spec.layers),
         layer_styles={

@@ -169,7 +169,7 @@ STYLE_SETTINGS: dict[PlotKind, tuple[str, ...]] = {
 }
 
 
-def style_settings(kind: PlotKind) -> tuple[str, ...]:
+def style_settings(kind: "PlotKind | None") -> tuple[str, ...]:
     """The ``Layer`` style fields a layer of ``kind`` has, for the rail's
     Layer settings (:data:`STYLE_SETTINGS`, the one owner): the GUI shows
     exactly these and decides nothing."""
@@ -194,6 +194,9 @@ def is_filled(layer: "Layer") -> bool:
     nothing to load. An x-y layer with only its y keeps saying it needs an x
     (``roles.XY_NEEDS_X``); one with only its x is not filled.
     """
+    if layer.kind is None:
+        # A blank layer: no plot type yet (it comes with its first variable).
+        return False
     if layer.kind is PlotKind.CUSTOM:
         return True
     return bool(layer.slots.get(Y_SLOT) or layer.slots.get(VALUE_SLOT))

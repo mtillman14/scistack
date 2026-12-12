@@ -404,9 +404,15 @@ def capabilities(
     table: LongTable,
     *,
     plot_types: "Sequence[CustomSignature]" = (),
+    schema_keys: "Sequence[str] | None" = None,
 ) -> dict:
     """
     The full JSON-serializable capability report for the GUI.
+
+    ``schema_keys`` are the DATASET's schema keys, outermost first, for the
+    "One figure per" list (``figure_levels``): a key the plotted data is not
+    recorded at is offered greyed, with the reason. Omitted, the table's own
+    are used (nothing can then be greyed).
 
     ``plot_types`` are the user's plot types (`custom.inspect_function` of
     each discovered panel-level `plot_` function). They join the kind list
@@ -418,7 +424,7 @@ def capabilities(
     would be for the current role assignment.
     """
     if spec.is_empty:
-        return empty_capabilities(spec)
+        return empty_capabilities(spec, schema_keys=schema_keys)
 
     from ..reduce.cell import apply_cell_collapse, cell_collapses
     from ..reduce.categorical import apply_categorical
@@ -642,6 +648,7 @@ def capabilities(
         # (`layer_summary`, the one owner).
         "layers": layer_summary(spec, table, entries),
         "add_layer": add_layer_kinds(spec),
+        **level_lists(spec, table, schema_keys),
         # The Time zone control: whether a datetime is in play, the mode, and
         # the zones the data holds (temporal.time_zone_summary).
         "time_zone": time_zone_summary(spec, derived),
@@ -790,7 +797,7 @@ def mark_plan(
 
 
 @takes_compiled
-def empty_capabilities(spec: PlotSpec) -> dict:
+def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = None) -> dict:
     """The capability report of a figure with no data (``PlotSpec.empty``).
 
     The SAME keys as :func:`capabilities`, so the panel renders one shape
@@ -830,6 +837,7 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "layers": _undrawn_layer_entries(spec),
         # Every type: the first layer goes on top of nothing (D1).
         "add_layer": add_layer_kinds(spec),
+        **level_lists(spec, None, schema_keys),
         "time_zone": None,
         "histogram": None,
         "regression": None,
@@ -838,6 +846,36 @@ def empty_capabilities(spec: PlotSpec) -> dict:
         "bar": bar_summary(spec),
         "x_measure": {"current": spec.x_measure, "temporal": False},
     }
+
+
+def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequence[str] | None") -> dict:
+    """The two level lists of the Figure settings (``model.levels`` owns
+    both rules): ``figure_levels`` for "One figure per" and ``mark_levels``
+    for the figure's default "One mark per" (the keys at or below the figure
+    level; the whole dataset when the figure is of it). ``table`` is None
+    for a plot that draws nothing yet: every level is possible."""
+    from . import levels as layer_levels
+    from .compiled import lead_variable
+    from .roles import hierarchy_keys
+    from .spec import WHOLE_DATASET
+
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    keys = hierarchy_keys(table) if table is not None else None
+    dataset = list(schema_keys) if schema_keys is not None else list(keys or [])
+    # In the plot's own key order, like the table the levels are read from.
+    dataset = layer_levels.ordered_keys(dataset, getattr(source, "key_order", None))
+    figure = layer_levels.figure_level_report(dataset, keys, lead_variable(source) or None)
+    level = source.figure_level
+    if level is None:
+        marks: list[dict] = []
+    else:
+        at = dataset.index(level) if level in dataset else -1
+        below = dataset[at:] if at >= 0 else list(dataset)
+        marks = [
+            {"level": key, "available": keys is None or key in keys}
+            for key in ([WHOLE_DATASET] if level == WHOLE_DATASET else []) + below
+        ]
+    return {"figure_levels": figure, "mark_levels": marks, "key_order": dataset}
 
 
 def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
@@ -861,7 +899,7 @@ def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
         out.append(
             {
                 "name": layer.name,
-                "kind": str(layer.kind),
+                "kind": str(layer.kind) if layer.kind is not None else None,
                 "group": None,
                 "axis_line": is_axis_line(layer),
                 "visible": layer.visible,
@@ -869,11 +907,17 @@ def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
                 "lead": False,
                 "summary": layer.summary,
                 "level": None,
+                "own_level": layer.level,
+                "inherits_level": None,
+                "averages": [],
                 "levels": [],
                 "coarser_than_figure": None,
                 "style": list(style_settings(layer.kind)),
                 "slots": {
-                    name: {"variable": slot.variable, "variant": dict(slot.variant), "resolved": {}, "label": ""}
+                    name: {
+                        "variable": slot.variable, "variant": dict(slot.variant), "resolved": {}, "label": "",
+                        "columns": list(slot.columns) if slot.columns else None,
+                    }
                     for name, slot in layer.slots.items()
                 },
                 "drawn": False,
@@ -1352,7 +1396,63 @@ def add_layer_kinds(spec: PlotSpec) -> list[dict]:
 
 #: The note of a layer with no variable on its value input yet
 #: (``slots.is_filled``): it is not part of the figure until one is chosen.
-NO_VARIABLE_YET = "No variable yet: choose one under Inputs. Until then this layer is not drawn."
+NO_VARIABLE_YET = "No variable yet: choose one under Data. Until then this layer is not drawn."
+
+
+def kinds_for_shape(shape: Shape) -> "set[PlotKind] | None":
+    """The built-in types that can draw a variable of ``shape`` at all,
+    whatever the roles: what a layer's "Plot type" list is cut down to when
+    its variable is not shaped like the first layer's (the figure's kind list
+    is judged on that one). None = no cut (a text variable's own tiles).
+
+    A value per record cannot be a line over samples or a heatmap; a 1-D
+    variable can be anything but a heatmap (a scalar type takes one value per
+    record, ``reduce.cell``); a 2-D one is a heatmap only."""
+    drawn = [kind for kind in BUILTIN_KINDS if kind is not PlotKind.AXIS_LINE]
+    if shape is Shape.MATRIX_2D:
+        return {PlotKind.HEATMAP}
+    if shape is Shape.SERIES_1D:
+        return {kind for kind in drawn if kind is not PlotKind.HEATMAP}
+    if shape is Shape.SCALAR:
+        return {kind for kind in drawn if kind not in (PlotKind.LINE, PlotKind.BAND, PlotKind.HEATMAP)}
+    return None
+
+
+_SHAPE_WORDS = {
+    Shape.SCALAR: "one value per record",
+    Shape.SERIES_1D: "a series per record",
+    Shape.MATRIX_2D: "a matrix per record",
+}
+
+
+def axis_line_entry(layer, lead, shape: "Shape | None") -> dict:
+    """The "Axis line" entry of a layer's plot types (levels-first plan,
+    Stage 2: an axis / event line is a plot type like any other, so its
+    variable can be changed and a layer switched to and from it). Available
+    for a layer that is not the first shown one, when that one has a numeric
+    axis to cross (``slots.AXIS_LINE_GROUPS``) and the variable is one number
+    or a short list per record (``slots.AXIS_LINE_SHAPES``)."""
+    from .slots import AXIS_LINE_GROUPS, AXIS_LINE_SHAPES, VALUE_SLOT, is_axis_line, stack_group
+
+    reason = None
+    if lead is None or lead.name == layer.name:
+        reason = "An axis line is drawn across another layer's axis: it cannot be the first shown layer."
+    elif stack_group(lead.kind) not in AXIS_LINE_GROUPS:
+        reason = f"An axis line is drawn across a numeric axis; {lead.name!r} ({lead.kind}) has none."
+    elif shape is not None and shape.value not in AXIS_LINE_SHAPES and not is_axis_line(layer):
+        reason = "An axis line needs one number per record, or a short list of event positions."
+    return {
+        "kind": PlotKind.AXIS_LINE.value,
+        "label": "Axis line (event marker)",
+        "slots": [VALUE_SLOT],
+        "available": reason is None,
+        "reason": reason,
+        "summary": False,
+        "level": None,
+        "needs_x": False,
+        "drops_x": "x" in layer.slots,
+        "on_top": None,
+    }
 
 
 def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None) -> list[dict]:
@@ -1405,6 +1505,11 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
 
     source = spec.source if getattr(spec, "source", None) is not None else spec
     lead = lead_layer(source)
+    text_measure = (
+        not spec.is_empty
+        and spec.y_measure in table.measure_names
+        and table.shape_of(spec.y_measure) is Shape.CATEGORICAL
+    )
     level_keys = hierarchy_keys(table)
     level_depths = table.factor_depths
     problems = group_problem(source.layers)
@@ -1413,6 +1518,14 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         for index, group in enumerate(reduction_groups(source))
         for layer in group
     }
+    # What each reduction group's variable holds (its own table's value
+    # column): a layer's plot types are cut to what can draw THAT shape.
+    lead_shape = table.shape_of(spec.y_measure) if not spec.is_empty and spec.y_measure in table.measure_names else None
+    group_shapes: dict[int, Shape | None] = {0: lead_shape}
+    for index, part in enumerate(table.overlays, start=1):
+        group_shapes[index] = (
+            part.shape_of(spec.y_measure) if part is not None and spec.y_measure in part.measure_names else None
+        )
     counts: dict[str, int] = {}
     for part in (table, *table.overlays):
         if part is not None and LAYER_FACTOR in part.frame.columns:
@@ -1431,6 +1544,8 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 "variant": dict(slot.variant),
                 "resolved": dict(resolved.get(name, {})),
                 "label": short_label(resolved.get(name, {})),
+                # The columns it draws of a table-valued variable (None: all).
+                "columns": list(slot.columns) if slot.columns else None,
             }
             for name, slot in layer.slots.items()
         }
@@ -1443,11 +1558,38 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         axis = is_axis_line(layer)
         rows = int(counts.get(layer.name, 0))
         is_lead = lead is not None and layer.name == lead.name
-        # "Call once per" applies to the numeric groups (a categorical type
-        # summarises through its kind; that part of the rail is parked).
-        levelled = not axis and stack_group(layer.kind) in (XY, SERIES)
+        # "One mark per" (model.levels): a numeric layer's level decides
+        # lines vs a mean ± spread, a schema-key one's its x ticks. A text
+        # variable's count figure and a plot_ function keep their own rules.
+        numeric = stack_group(layer.kind) in (XY, SERIES)
+        levelled = (
+            not axis
+            and filled
+            and layer.kind not in (PlotKind.CUSTOM, PlotKind.HEATMAP)
+            and not text_measure
+        )
         level = layer_levels.level_report(
-            layer, level_keys if levelled else [], level_depths, source.figure_level, lead=is_lead
+            layer,
+            level_keys if levelled else [],
+            level_depths,
+            source.figure_level,
+            lead=is_lead,
+            mark_level=source.mark_level,
+            numeric=numeric,
+            needs_sample=layer.kind in SAMPLE_NEEDING_KINDS and layer.kind is not PlotKind.BAND,
+        )
+        # Line and "Mean ± spread" are ONE plot type under a plot level (L2):
+        # the level says which is drawn (`levels.settle`), so the band is
+        # never offered and a layer stored as one reads as a line.
+        merged = source.figure_level is not None
+        shown_kind = PlotKind.LINE if merged and layer.kind is PlotKind.BAND else layer.kind
+        # Its own variable's shape, when it is not the first layer's (whose
+        # shape the figure's kind list was judged on).
+        own_shape = group_shapes.get(group_of.get(layer.name, -1))
+        possible = (
+            kinds_for_shape(own_shape)
+            if own_shape is not None and own_shape is not lead_shape and not axis
+            else None
         )
         kinds = []
         for entry in kind_entries or []:
@@ -1457,22 +1599,23 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 as_kind = PlotKind(kind)
             except ValueError:
                 as_kind = None
-            summarising = as_kind is not None and layer_levels.summarises(as_kind)
-            if summarising and levelled and source.figure_level is not None:
-                # Whether a summary can be drawn is the LEVEL's question
-                # (model.levels), not whether this layer summarises already.
-                line = next((e for e in kind_entries or [] if e.get("kind") == PlotKind.LINE.value), None)
-                if line is not None and line.get("available"):
-                    available, reason = level["summary_reason"] is None, level["summary_reason"]
+            if merged and as_kind is PlotKind.BAND:
+                continue
+            if as_kind in BUILTIN_KINDS and possible is not None and as_kind not in possible:
+                available = False
+                reason = (
+                    f"{layer.variables[0] if layer.variables else layer.name} holds "
+                    f"{_SHAPE_WORDS.get(own_shape, str(own_shape))}: a {as_kind.label} cannot draw that."
+                )
             kinds.append(
                 {
                     **entry,
                     "available": available,
                     "reason": reason,
-                    # What choosing this type sets on the layer
-                    # (``Layer.summary``, and its level when it has none).
-                    "summary": summarising,
-                    "level": level["summary_level"] if summarising and levelled else None,
+                    # Kept for the wire shape: choosing a type no longer sets
+                    # Summary or a level (the level alone decides, L2).
+                    "summary": False,
+                    "level": None,
                     "needs_x": as_kind in XY_KINDS and "x" not in layer.slots,
                     "drops_x": as_kind is not None and as_kind not in XY_KINDS and "x" in layer.slots,
                     "on_top": (
@@ -1482,22 +1625,28 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                     ),
                 }
             )
+        if kind_entries and layer.kind is not PlotKind.CUSTOM:
+            kinds.append(axis_line_entry(layer, lead, own_shape))
         out.append(
             {
                 "name": layer.name,
-                "kind": str(layer.kind),
+                "kind": str(shown_kind) if shown_kind is not None else None,
                 "group": group_of.get(layer.name),
                 "axis_line": axis,
                 "visible": layer.visible,
                 # False: added, its value input not chosen yet (slots.is_filled).
                 "filled": filled,
                 "lead": is_lead,
-                "summary": layer.summary,
+                # Whether its marks are averages (the level's answer).
+                "summary": bool(level["averages"]) if level["level"] is not None else layer.summary,
                 "level": level["level"],
+                "own_level": level["own"],
+                "inherits_level": level["inherits"],
+                "averages": level["averages"],
                 "levels": level["levels"],
                 "coarser_than_figure": level["coarser_than_figure"],
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
-                "style": list(style_settings(layer.kind)),
+                "style": list(style_settings(shown_kind)),
                 "slots": slots,
                 "drawn": layer.visible and filled and (rows > 0 or (axis and layer.name not in problems)),
                 "rows": rows,

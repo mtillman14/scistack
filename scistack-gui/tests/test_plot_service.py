@@ -3248,9 +3248,27 @@ def test_another_layer_of_a_variable_is_labelled_by_what_differs(populated_db):
     same = plot_service.layer_label(populated_db, spec, "FilteredSignal", {})
     first = plot_service.layer_label(populated_db, {"layers": []}, "FilteredSignal", {axis: "50"})
 
-    assert other == {"label": "low_hz=50"}
-    assert same == {"label": ""}, "the default variant again: no words, the name gets (2)"
-    assert first == {"label": ""}, "no layer draws it yet"
+    assert other["label"] == "low_hz=50"
+    assert same["label"] == "", "the default variant again: no words, the name gets (2)"
+    assert first["label"] == "", "no layer draws it yet"
+
+
+def test_choosing_a_variable_tells_a_blank_layer_its_plot_type(populated_db):
+    """"+ Add layer" makes a layer with no type; its variable brings one
+    (`roles.default_layer_kind`), with that type's inputs
+    (levels-first plan, Stage 2)."""
+    from scistackplot.model.roles import default_spec
+
+    source = plot_service.get_source(populated_db)
+    own = str(default_spec(source.get_table(["FilteredSignal"]), "FilteredSignal").layers[0].kind)
+
+    first = plot_service.layer_label(populated_db, {"layers": [{"name": "Layer"}]}, "FilteredSignal", {})
+    assert (first["kind"], first["slots"], first["label"]) == (own, ["value"], "")
+
+    # Beside a layer already drawn as a violin, it is a violin too.
+    spec = {"layers": [{**_layer("RawSignal", "RawSignal"), "kind": "violin"}, {"name": "Layer"}]}
+    later = plot_service.layer_label(populated_db, spec, "FilteredSignal", {})
+    assert (later["kind"], later["slots"]) == ("violin", ["value"])
 
 
 def test_the_variant_graph_lists_the_combinations_that_have_records(populated_db):

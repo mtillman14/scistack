@@ -20,6 +20,23 @@ This module owns what a level MEANS for the keys inside a figure
 (:func:`level_report`, ``capabilities.layers[]``). Layers at different
 levels are reduced apart (``compiled.REDUCTION_FIELDS`` names ``level``).
 
+**Levels first (plan ``.claude/plan-plot-studio-levels-first-rail.md``, user
+decisions L1-L3, 2026-12-12).** The level is now the ONE owner of "is this
+layer averaged":
+
+* a layer with no level of its own takes the plot's ``mark_level``
+  (:func:`inherit`), so the figure sets one default and a layer overrides it;
+* a 1-D or x-y layer whose level leaves keys below it inside the figure is
+  averaged over them, and one whose level is the deepest key draws its
+  records (:func:`settle`). Line and "Mean ± spread" are one plot type: the
+  rail offers Line, and the compiled kind is the band exactly when the layer
+  averages. ``Layer.summary`` is no longer something the rail writes; a
+  stored ``summary`` with NO level keeps its old meaning (the deepest key
+  averaged), so plots saved before this still draw the same;
+* a layer whose marks sit on schema keys (bar, box, point …) puts every key
+  from below the figure level down to its level on x, nested, and averages
+  the keys below (``roles.figure_level_roles``, reading :func:`tick_keys`).
+
 A layer COARSER than the figure (one call per session, one figure per trial)
 is allowed (decision D6): its reduction group fans out at its own level and
 ``reduce.compose`` draws it in every figure it covers. The FIRST shown layer
@@ -30,6 +47,7 @@ figure's own records and the report says so.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from scistacklog import Log
@@ -65,10 +83,11 @@ def level_depth(level: str | None, depths: dict) -> float | None:
     return None if depth is None else depth
 
 
-def figure_cut(spec, depths: dict) -> float:
+def figure_cut(spec, depths: dict, *, quiet: bool = False) -> float:
     """The depth at or above which keys are separate figures for ``spec``'s
     reduction group: the plot level's, or the layer level's when this group
-    is an overlay COARSER than the figure (module docstring)."""
+    is an overlay COARSER than the figure (module docstring). ``quiet``
+    skips the log line (a caller asking only to decide something else)."""
     figure = spec.figure_level
     if figure == WHOLE_DATASET:
         cut: float = 0
@@ -80,6 +99,8 @@ def figure_cut(spec, depths: dict) -> float:
         cut = math.inf
     own = level_depth(getattr(spec, "level", None), depths)
     if own is not None and own < cut and getattr(spec, "overlay", False):
+        if quiet:
+            return own
         Log.info(
             "[level] %s (per %s) is coarser than the figure (per %s): drawn in every figure it covers",
             getattr(spec, "drawn_layer_names", None) or "layer",
@@ -89,6 +110,110 @@ def figure_cut(spec, depths: dict) -> float:
         )
         return own
     return cut
+
+
+def ordered_keys(keys: list[str], order: "list[str] | None") -> list[str]:
+    """``keys`` (outermost first) in a plot's own ``order``: the keys the
+    order names come first, as it lists them, and the rest follow as they
+    were. A name that is no key is ignored. The one rule of
+    ``PlotSpec.key_order`` (L4), the same completion a stored key order gets
+    (``scidb.store.key_orders.complete``)."""
+    named = [key for key in dict.fromkeys(order or []) if key in keys]
+    return [*named, *(key for key in keys if key not in named)]
+
+
+def inherit(spec):
+    """``spec`` with every layer's level made explicit: its own, else the
+    plot's ``mark_level`` ("One mark per", the figure's default; L1). The
+    same object when nothing changes, and idempotent. Axis lines and
+    ``plot_`` functions are left alone: neither draws marks per key.
+
+    THE one reader of ``PlotSpec.mark_level``: ``compiled.compile_spec`` and
+    ``compiled.reduction_groups`` call it first, so everything below them
+    reads ``Layer.level`` alone."""
+    mark = getattr(spec, "mark_level", None)
+    if mark is None or spec.figure_level is None:
+        return spec
+    layers = [
+        replace(layer, level=mark)
+        if layer.level is None and layer.kind not in (PlotKind.AXIS_LINE, PlotKind.CUSTOM)
+        else layer
+        for layer in spec.layers
+    ]
+    if all(a is b for a, b in zip(layers, spec.layers)):
+        return spec
+    return replace(spec, layers=layers)
+
+
+#: The kinds whose marks run along a NUMBER line (a 1-D variable's samples,
+#: or an x variable): for these the level decides lines vs a mean ± spread.
+_NUMERIC_KINDS = (PlotKind.LINE, PlotKind.BAND, PlotKind.SCATTER, PlotKind.CONNECTED, PlotKind.REGRESSION)
+
+
+def averaged_keys(level: str | None, keys: list[str], depths: dict, cut: float) -> list[str]:
+    """The keys INSIDE a figure that a layer at ``level`` averages: every
+    key below the level. ``[]`` for no level, or one this table lacks."""
+    own = level_depth(level, depths)
+    if own is None:
+        return []
+    return [key for key in keys if depths[key] > cut and depths[key] > own]
+
+
+def settle(spec, table):
+    """``spec`` (a ``CompiledSpec``) with ``summary`` and the line/band kind
+    DERIVED from its level and ``table``'s keys (module docstring, "Levels
+    first"): averaged when the level leaves a key below it inside the
+    figure, drawn record by record otherwise. The same object when nothing
+    changes. Called at the one spec/table boundary (``boundary.takes_compiled``).
+
+    Untouched: a plot with no plot level, a layer with no level (the old
+    ``summary`` switch keeps its meaning) and every kind that is not numeric
+    (their level is read by ``roles.figure_level_roles``)."""
+    if spec.figure_level is None or spec.is_empty or spec.level is None:
+        return spec
+    if spec.kind not in _NUMERIC_KINDS:
+        return spec
+    from .roles import hierarchy_keys
+
+    keys = hierarchy_keys(table)
+    depths = table.factor_depths
+    cut = figure_cut(spec, depths, quiet=True)
+    averaged = averaged_keys(spec.level, keys, depths, cut)
+    summary = bool(averaged)
+    swap = {PlotKind.LINE: PlotKind.BAND} if summary else {PlotKind.BAND: PlotKind.LINE}
+    kind = swap.get(spec.kind, spec.kind)
+    styles = {
+        name: replace(style, kind=swap[style.kind]) if style.kind in swap else style
+        for name, style in spec.layer_styles.items()
+    }
+    if summary == spec.summary and kind is spec.kind and all(styles[n] is spec.layer_styles[n] for n in styles):
+        return spec
+    Log.debug(
+        "[level] %s: one mark per %s, averages %s -> %s",
+        spec.drawn_layer_names,
+        spec.level,
+        averaged or "nothing",
+        kind,
+        layer=LAYER,
+    )
+    return replace(spec, summary=summary, kind=kind, layer_styles=styles)
+
+
+def tick_keys(spec, inside: list[str], depths: dict, cap: int) -> tuple[list[str], list[str]] | None:
+    """For a layer whose marks sit on schema keys (bar, box, point …):
+    ``(x keys, panel keys)`` its level puts inside a figure, outermost
+    first, or None when it has no level (the old default applies: the
+    outermost key inside the figure on x).
+
+    Every key from below the figure level down to the layer's level is a
+    nested x tick; at most ``cap`` nest (``spec.MAX_X_LAYERS``), so the
+    outermost extra ones are panels. Keys below the level are averaged
+    (the caller's default for every key not returned here)."""
+    own = level_depth(getattr(spec, "level", None), depths)
+    if own is None:
+        return None
+    shown = [key for key in inside if depths[key] <= own]
+    return shown[-cap:] if cap else [], shown[:-cap] if cap else shown
 
 
 def inside_roles(spec, inside: list[str], depths: dict, colour: str | None) -> dict[str, Role]:
@@ -103,6 +228,11 @@ def inside_roles(spec, inside: list[str], depths: dict, colour: str | None) -> d
       deepest key for a drawing function, the level itself for a summarising
       one (one band per session);
     * every other key is a panel (FACET).
+
+    One figure has one set of panels: a layer drawn over the first shown one
+    (an overlay group) keeps its mark key on the same axes only when the
+    first layer does too. Session means over per-trial lines, whose sessions
+    are panels, are one mean in each session's panel.
     """
     if not inside:
         return {}
@@ -116,6 +246,10 @@ def inside_roles(spec, inside: list[str], depths: dict, colour: str | None) -> d
     else:
         averaged = [key for key in inside if depths[key] > own]
         mark = spec.level if spec.level in inside else None
+        if getattr(spec, "overlay", False) and mark is not None:
+            shared = getattr(spec, "lead_level", None) or deepest
+            if mark != shared:
+                mark = None
     roles: dict[str, Role] = {}
     for key in inside:
         if key == colour:
@@ -181,59 +315,143 @@ def coarser_than_figure(layer: "Layer", figure_level: str | None, depths: dict, 
     )
 
 
-def level_report(layer: "Layer", keys: list[str], depths: dict, figure_level: str | None, *, lead: bool) -> dict:
-    """What the rail's "Call once per" shows for ``layer``:
+def _per(level: str | None) -> str:
+    return "the whole dataset" if level == WHOLE_DATASET else str(level)
+
+
+def level_report(
+    layer: "Layer",
+    keys: list[str],
+    depths: dict,
+    figure_level: str | None,
+    *,
+    lead: bool,
+    mark_level: str | None = None,
+    numeric: bool = True,
+    needs_sample: bool = False,
+) -> dict:
+    """What the rail's "One mark per" shows for ``layer`` (levels-first plan):
 
     ``level``
-        The level in effect: the layer's own, else the function's default
-        (the deepest key; its parent for a summarising function).
+        The level in effect: the layer's own, else the plot's ``mark_level``
+        (:func:`inherit`), else the plot type's default (``default``).
+    ``own``
+        The layer's own level, or None while it follows the figure's.
+    ``inherits``
+        The level it has with none of its own: what "Same as figure (…)"
+        names.
     ``levels``
-        ``[{level, available, reason}]`` for every key, outermost first.
+        ``[{level, available, reason, averages}]``, outermost first:
+        ``averages`` are the keys one mark of that level averages. The whole
+        dataset is offered when the figure is of the whole dataset, or to a
+        layer drawn over another (D6). A level ABOVE the figure's is greyed
+        for the first shown layer, which sets the figures; a type that needs
+        several records per mark (box, violin, histogram, density) greys
+        the deepest key.
+    ``averages``
+        The keys the level in effect averages; empty = every record drawn.
     ``coarser_than_figure``
         :func:`coarser_than_figure`'s sentence, or None.
-    ``summary_reason``
-        Why a summarising function cannot be drawn by this layer as things
-        stand, or None.
-    ``summary_level``
-        The level choosing a summarising function sets on this layer: its
-        own when that leaves something to average, else the deepest key's
-        parent. None when there is nothing to choose.
 
-    All empty without a plot level: a layer's level is read only under one.
+    ``numeric`` is whether the layer's marks run along a number line (1-D,
+    x-y) or sit on schema keys; ``needs_sample`` whether its type draws a
+    distribution. All empty without a plot level: a layer's level is read
+    only under one.
     """
     if figure_level is None or not keys:
         return {
             "level": None,
+            "own": None,
+            "inherits": None,
             "levels": [],
+            "averages": [],
             "coarser_than_figure": None,
-            "summary_reason": None,
-            "summary_level": None,
         }
     deepest = keys[-1]
-    summarising = layer.summary or summarises(layer.kind)
-    levels = []
-    for key in keys:
-        reason = None
-        if summarising and key == deepest:
-            reason = f"One call per {key} gets one record: there is nothing to average. Choose Line, or a higher level."
-        levels.append({"level": key, "available": reason is None, "reason": reason})
-    parent = keys[-2] if len(keys) > 1 else None
-    default = parent if summarising else deepest
     cut = 0 if figure_level == WHOLE_DATASET else depths.get(figure_level, math.inf)
     inside = [key for key in keys if depths[key] > cut]
-    summary_reason = None
-    if len(keys) < 2:
-        summary_reason = f"With {deepest} as the only key there is nothing to average over."
-    elif lead and not inside:
-        summary_reason = (
-            f"This is the first shown layer, which sets the figures: with one figure per "
-            f"{figure_level} each figure has one record, so there is nothing to average. "
-            f"Choose a higher \"One figure per\", or drag another layer to the top."
+    if numeric:
+        default = deepest
+    elif needs_sample:
+        # x needs a key and each mark a sample below it.
+        default = inside[0] if len(inside) > 1 else figure_level
+    else:
+        default = inside[0] if inside else figure_level
+    if default not in keys and default != WHOLE_DATASET:
+        default = deepest
+    # A stored Summary with no level is the old switch: the deepest key
+    # averaged, so the mark is its parent (unchanged for a saved plot).
+    if layer.summary and layer.level is None and mark_level is None and len(keys) > 1:
+        default = keys[-2]
+    inherits = mark_level if mark_level is not None else default
+    effective = layer.level if layer.level is not None else inherits
+    offered = ([WHOLE_DATASET] if figure_level == WHOLE_DATASET or not lead else []) + list(keys)
+    levels = []
+    for key in offered:
+        own = level_depth(key, depths)
+        reason = None
+        if lead and own is not None and own < cut:
+            reason = (
+                f"There is one figure per {_per(figure_level)}, and this is the first shown layer, "
+                f"which sets the figures: one mark cannot cover more than one figure. "
+                f"Choose a higher \"One figure per\" first."
+            )
+        elif needs_sample and key == deepest:
+            reason = f"One mark per {key} is one record, and this plot type draws a distribution of several. Choose a higher level."
+        levels.append(
+            {
+                "level": key,
+                "available": reason is None,
+                "reason": reason,
+                "averages": averaged_keys(key, keys, depths, min(cut, own) if own is not None and not lead else cut),
+            }
         )
+    own_depth = level_depth(effective, depths)
     return {
-        "level": layer.level if layer.level is not None else default,
+        "level": effective,
+        "own": layer.level,
+        "inherits": inherits,
         "levels": levels,
-        "coarser_than_figure": coarser_than_figure(layer, figure_level, depths, lead=lead),
-        "summary_reason": summary_reason,
-        "summary_level": layer.level if layer.level not in (None, deepest) else parent,
+        "averages": averaged_keys(
+            effective, keys, depths, min(cut, own_depth) if own_depth is not None and not lead else cut
+        ),
+        "coarser_than_figure": coarser_than_figure(
+            replace(layer, level=effective), figure_level, depths, lead=lead
+        ),
     }
+
+
+def figure_level_report(
+    schema_keys: list[str], keys: list[str] | None, variable: str | None = None
+) -> list[dict]:
+    """What the rail's "One figure per" offers: ``[{level, available,
+    reason}]``, the whole dataset first, then every schema key of the
+    dataset, outermost first.
+
+    ``keys`` are the keys the FIRST shown layer's data has (its fan-out is
+    the plot's figures), or None for a plot with no data yet, when every
+    level is possible. A key the data is not recorded at is greyed with the
+    reason (L3): one figure per trial of a per-subject variable would be one
+    figure per subject. The one owner of that list; the GUI builds none."""
+    out = [{"level": WHOLE_DATASET, "available": True, "reason": None}]
+    named = variable or "The first shown layer's variable"
+    recorded = (
+        "the whole dataset"
+        if keys is not None and not [k for k in keys if k in schema_keys]
+        else " × ".join(k for k in (keys or []) if k in schema_keys)
+    )
+    refused = []
+    for key in schema_keys:
+        reason = None
+        if keys is not None and key not in keys:
+            reason = f"{named} is recorded per {recorded}: it has no {key} to make one figure of."
+            refused.append(key)
+        out.append({"level": key, "available": reason is None, "reason": reason})
+    Log.debug(
+        "[figure_level] offered %s, refused %s%s",
+        [e["level"] for e in out if e["available"]],
+        refused,
+        f": {named} is recorded per {recorded}" if refused else "",
+        layer=LAYER,
+    )
+    return out

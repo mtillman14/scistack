@@ -210,6 +210,8 @@ class BaseSource:
                 sort_keys=True,
             ),
             tuple(spec.factor_variables),
+            # The plot's own key order re-nests the stacked table.
+            tuple(getattr(spec, "key_order", None) or ()),
         )
         variables = [
             slot.variable for layer in spec.layers for slot in layer.slots.values() if slot.variable

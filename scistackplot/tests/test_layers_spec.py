@@ -103,11 +103,13 @@ def test_layer_names_are_unique() -> None:
         PlotSpec.from_dict(raw)
 
 
-def test_a_layer_needs_a_name_and_a_kind() -> None:
+def test_a_layer_needs_a_name_but_not_yet_a_kind() -> None:
     with pytest.raises(ValueError, match="no name"):
         PlotSpec.from_dict({"layers": [{"kind": "line"}]})
-    with pytest.raises(ValueError, match="no plot type"):
-        PlotSpec.from_dict({"layers": [{"name": "a"}]})
+    # A blank layer ("+ Add layer"): its type comes with its first variable
+    # (levels-first plan, Stage 2; tests/test_blank_layers.py).
+    (blank,) = PlotSpec.from_dict({"layers": [{"name": "a"}]}).layers
+    assert blank.kind is None
 
 
 def test_the_empty_plot() -> None:

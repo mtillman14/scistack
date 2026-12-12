@@ -1069,9 +1069,11 @@ export interface PlotSpec {
   filters?: Filter[]
   groups?: string[]
   hooks?: boolean
+  key_order?: string[] | null
   layers?: Layer[]
   level_groups?: LevelGroup[]
   location_filter?: LocationFilter
+  mark_level?: string | null
   name?: string | null
   panel_overrides?: PanelOverride[]
   roles?: {
@@ -1179,7 +1181,7 @@ export interface Layer {
   index_column?: string | null
   join_sample?: boolean | null
   kde?: KdeOptions | null
-  kind: PlotKind
+  kind?: PlotKind | null
   level?: string | null
   line_weight?: number
   marker_size?: number
@@ -1304,6 +1306,7 @@ export interface RegressionOptions {
  * via the `definition` "SlotWire".
  */
 export interface Slot {
+  columns?: string[] | null
   follow_latest?: boolean
   frozen?: {
     [k: string]: string

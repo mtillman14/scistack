@@ -122,6 +122,7 @@ def _maximal_layer() -> Layer:
                 variant={"Code:f": "v2"},
                 frozen={"Code:f": "v1"},
                 follow_latest=True,
+                columns=("a", "b"),
             )
         },
         custom=CustomPlot(function="plot_x", as_table=["a"], node="n1", options={"size": 2}),
@@ -262,6 +263,8 @@ def _maximal_plot_spec() -> PlotSpec:
             )
         ],
         figure_level="subject",
+        mark_level="session",
+        key_order=["session", "subject"],
     )
 
 

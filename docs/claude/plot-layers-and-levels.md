@@ -41,60 +41,91 @@ bar), none of this applies and roles are set by hand. The data model behind
 the layers (slots, variants, the lead layer) is in
 [plot-layers-and-slots.md](plot-layers-and-slots.md).
 
-## A layer's own level: "Call once per" (2026-12-10)
+## Levels first: "One figure per" and "One mark per" (2026-12-12)
 
-Plan: `.claude/plan-plot-studio-three-section-rail.md`, decisions D1 and D6.
-Owner: `scistackplot/model/levels.py` (read by `roles.figure_level_roles`,
-which stays the owner of "one figure per …").
+Plan: `.claude/plan-plot-studio-levels-first-rail.md` (user decisions L1–L4).
+It replaces the "function decides" half of D1 (2026-12-10). Owner:
+`scistackplot/model/levels.py` (read by `roles.figure_level_roles`, which
+stays the owner of "one figure per …").
 
-`Layer.level` is the schema key ONE call of the layer's function gets the
-data of. None = the function's default. It is read only under a plot level,
-for the numeric stack groups (1-D over time, x–y); categorical types
-summarise through their kind (that part of the rail is parked).
+Every schema key does one of three things, and two questions settle them:
 
-| The function | Its level L | Inside the figure |
+| Question | Field | Keys it settles |
 |---|---|---|
-| draws its records (Line, Scatter…; `summary` False) | any | unchanged: every record is drawn; the deepest key one mark each (GROUP), other keys panels (FACET) |
-| summarises (`levels.summarises`: the band, "Mean ± spread"; `summary` True) | None | the deepest key averaged (COLLAPSE), other keys panels: what Summary always was |
-| | a key inside the figure | every key BELOW L averaged; L itself one band each on the same axes (GROUP); keys above L panels |
-| | the figure's level, or above | every key inside the figure averaged: one band |
+| One figure per … | `PlotSpec.figure_level` | at or above → separate figures (ITERATE) |
+| One mark per … | `Layer.level`, else `PlotSpec.mark_level` (`levels.inherit`), else the type's default | below → averaged (COLLAPSE) |
+| the keys in between | derived (table below); an explicit `spec.roles` entry wins | GROUP / FACET |
 
-The colour key (`spec.color`) is a GROUP layer whatever else it is.
-Individual / Summary is no longer a switch in the rail: it is the choice of
-function. `capabilities.layers[].kinds[].summary` says what choosing a type
-sets (`Layer.summary`); `Layer.summary` stays the stored fact the roles read.
-(The plan first said to remove the field; it stays because x–y layers saved
-with Summary still average, and no saved plot is refused.)
+**The level alone decides averaging (L2).** Line and "Mean ± spread" are one
+plot type. `levels.settle(compiled, table)`, called at the one spec/table
+boundary (`boundary.takes_compiled`), derives `summary` and the line/band
+kind: a numeric layer whose level leaves a key below it inside the figure is
+the band, any other draws its records. `Layer.summary` is no longer written
+by the rail; a stored `summary` with NO level keeps its old meaning (the
+deepest key averaged, other keys panels), so saved plots draw the same.
 
-**Coarser than the figure (D6).** One figure per trial, a mean called once
-per session: allowed. `levels.figure_cut` makes that layer's reduction group
-fan out at ITS level, and `reduce.compose` draws its figure in every lead
-figure that agrees on the shared keys, so each trial's figure shows its
-session's mean. Only an OVERLAY group may do this (`CompiledSpec.overlay`):
-the first shown layer's fan-out IS the plot's figures, so its level cannot
-widen them. `capabilities.layers[].coarser_than_figure` holds the sentence
-the rail shows in a popup (one wording for an overlay, one for the lead). A
-summarising FIRST layer with one figure per record has nothing to average:
-its band entry is unavailable with the reason, and resolving one anyway
-raises `RoleError` in the same words (`levels.nothing_to_average`).
+| The layer | Its level L | Inside the figure |
+|---|---|---|
+| numeric (1-D line, x–y) | none, or the deepest key | every record drawn; the deepest key one mark each (GROUP), other keys panels (FACET) |
+| | a key above the deepest | keys below L averaged (COLLAPSE); L one mean ± spread each on the same axes (GROUP); keys above L panels |
+| | the figure's level, or above | every key inside the figure averaged: one mean ± spread |
+| on schema keys (bar, box, violin, point, strip…) | none | the outermost key inside the figure on x, the rest averaged (the old default) |
+| | a key | every key from below the figure level down to L is a nested x tick (GROUP), at most `MAX_X_LAYERS` (the outermost extra ones are panels); keys below L averaged (`levels.tick_keys`) |
+| | the figure's level | one mark per figure |
+| a text variable (count figure), heatmap, `plot_` function | — | not levelled: their own rules |
 
-`capabilities.layers[]` also carries `level` (the level in effect: the
-layer's own, else the deepest key, or its parent for a summary) and `levels`
-(`[{level, available, reason}]`; the deepest key is refused for a summary:
-one record, nothing to average).
+A box, violin, histogram or density needs several records per mark, so the
+deepest key is greyed for them with the reason.
+
+**One figure has one set of panels.** A layer drawn over the first shown one
+keeps its mark key on the same axes only when the first layer does: session
+means over per-trial lines (whose sessions are panels) are one mean in each
+session's panel (`CompiledSpec.lead_level`, `levels.inside_roles`).
+
+**Coarser than the figure (D6, unchanged).** One figure per trial, a mean
+per session: allowed for a layer drawn over another. `levels.figure_cut`
+fans its reduction group out at ITS level and `reduce.compose` draws it in
+every figure it covers. The first shown layer cannot be (its fan-out IS the
+figures): levels above the figure's are greyed for it, and a stored one
+draws the figure's own records.
+
+**What the rail is told** (the GUI builds none of this):
+
+- `capabilities.layers[]`: `level` (in effect), `own_level` (None while it
+  follows the figure), `inherits_level` (what "Same as figure (…)" names),
+  `averages`, `levels: [{level, available, reason, averages}]`,
+  `coarser_than_figure`, `summary` (whether its marks are averages). `kind`
+  reads `line` for a stored band, and `kinds` has no band under a plot level.
+- `capabilities.figure_levels: [{level, available, reason}]`
+  (`levels.figure_level_report`): the whole dataset and every schema key of
+  the DATASET; a key the first shown layer's data is not recorded at is
+  greyed ("Mass is recorded per subject: it has no trial to make one figure
+  of."); a blank plot is offered every key. The dataset's keys reach the
+  report through `capabilities(schema_keys=)`, which the GUI fills from the
+  catalog (`plot_service.dataset_keys`).
+- `capabilities.mark_levels`: the keys at or below the figure level, for the
+  figure's default "One mark per".
 
 Layers at different levels are reduced apart (`level` is in
-`compiled.REDUCTION_FIELDS`). Log lines: `[figure_level] … call_once_per=<L>`
-(DEBUG), `[level] [...] (per <L>) is coarser than the figure (per <F>): drawn
-in every figure it covers` (INFO), `[level] <name> is a mean ± spread, and it
-is the first shown layer…` (WARN). Tests: `scistackplot/tests/
-test_layer_level.py`.
+`compiled.REDUCTION_FIELDS`, read after `levels.inherit`). Log lines:
+`[level] [...]: one mark per <L>, averages [...] -> band|line` (DEBUG),
+`[figure_level] offered [...], refused [...]` (DEBUG), `[figure_level] …
+call_once_per=<L>` (DEBUG), `[level] [...] (per <L>) is coarser than the
+figure (per <F>): drawn in every figure it covers` (INFO). Tests:
+`scistackplot/tests/test_layer_level.py` (hand-worked numbers),
+`scistackplotdb/tests/test_levels_first.py` (real DuckDB; the exported code
+is run and its bars compared with the preview's).
+
+Known gap: a text variable still opens with no plot level (its count bar);
+it is not levelled.
 
 ## The spec fields
 
 | Field | Values | Owner of its meaning |
 |---|---|---|
 | `figure_level` | `None`, a schema key, or `WHOLE_DATASET` (`"*"`, in `model/spec.py`, mirrored in `layers.ts`) | `roles.figure_level_roles` |
+| `mark_level` | `None` (each type's default), a schema key, or `WHOLE_DATASET` | `levels.inherit` (the one reader) |
+| `layers[].level` | `None` (the figure's `mark_level`), a schema key, or `WHOLE_DATASET` | `model/levels.py` |
 | `layers[].summary` | bool: Individual (one mark per sample) or Summary (averaged into a band). **The layer's own** since 2026-12-10 (`.claude/plan-plot-per-layer-reduction.md`); a plot-level `summary` is refused (`OLD_SHAPE_KEYS`), not migrated | `figure_level_roles` (COLLAPSE vs GROUP for the deepest key), reading the compiled spec |
 | `layers[].shade` | `"mono"` (default, dropped from `to_dict`) or `"gradient"`; the layer's own, like `summary` | `resolve._shade_styles`, `render/base.shaded_color` |
 | `layers[]` | `Layer(name, kind, slots={slot: Slot(variable, variant)}, …)`; names unique | `model/spec.py`, `model/compiled.compile_spec` |

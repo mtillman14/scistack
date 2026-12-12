@@ -418,6 +418,7 @@ def _describe(
         source = get_source(db, refresh=refresh, csv_path=csv_path)
     with phase("catalog"):
         catalog = source.describe()
+    _remember_dataset_keys(db, csv_path, catalog.get("schema_keys") or [])
 
     if empty:
         from scistackplot import PlotSpec, capabilities
@@ -427,7 +428,8 @@ def _describe(
         logger.info("[empty_spec] describe: the studio opens with no variable")
         return {
             "catalog": catalog, "variable": None, "eligible": True, "reason": None,
-            "table": None, "spec": spec.to_dict(), "capabilities": capabilities(spec, None),
+            "table": None, "spec": spec.to_dict(),
+            "capabilities": capabilities(spec, None, schema_keys=dataset_keys(db, csv_path)),
             "design_fields": design_paths(), "joinable_with": [], "stackable_with": [],
             "stackable_refused": {}, "groupable_variables": [], "groupable_refused": {},
             "image_formats": supported_formats(), "figure_presets": presets_payload(),
@@ -477,7 +479,7 @@ def _describe(
     with phase("joinable"):
         joinable = source.joinable_with(variable)
     with phase("capabilities"):
-        report = capability_report(spec, table)
+        report = capability_report(spec, table, db=db, csv_path=csv_path)
     # Which optional sections the panel can show, and why. Each of these gates a
     # control that is simply absent when the list is empty, so an empty list has
     # to be visible somewhere — otherwise "no other variable qualifies" and "the
@@ -568,19 +570,48 @@ def capabilities_for(db, spec_payload: dict, *, csv_path: str | None = None) -> 
     _, spec, table = _load(
         db, spec_payload, csv_path=csv_path, label="plot_capabilities"
     )
-    return capability_report(spec, table)
+    return capability_report(spec, table, db=db, csv_path=csv_path)
 
 
-def capability_report(spec, table) -> dict:
+#: ``{source key: the dataset's schema keys, outermost first}``, as the
+#: catalog last listed them (``_describe``). The capability report needs them
+#: for "One figure per" (a key the plotted data lacks is offered greyed, a
+#: blank plot is offered every key), and a blank plot has no table and takes
+#: no connection, so they cannot be read where the report is built.
+_DATASET_KEYS: dict[tuple, list[str]] = {}
+
+
+def _keys_key(db, csv_path: str | None) -> tuple:
+    return ("csv", csv_path) if csv_path else ("db", _database_path(db))
+
+
+def _remember_dataset_keys(db, csv_path: str | None, keys: list[str]) -> None:
+    _DATASET_KEYS[_keys_key(db, csv_path)] = [str(k) for k in keys]
+
+
+def dataset_keys(db, csv_path: str | None = None) -> list[str] | None:
+    """The dataset's schema keys as the catalog last listed them, or None
+    before any catalog was read (the report then falls back to the keys of
+    the plotted table)."""
+    try:
+        return _DATASET_KEYS.get(_keys_key(db, csv_path))
+    except Exception:  # no database open: nothing remembered either
+        return None
+
+
+def capability_report(spec, table, *, db=None, csv_path: str | None = None) -> dict:
     """``scistackplot.capabilities`` with the project's plot types in the kind
     list: the ONE way the GUI builds a built-in figure's report (the panel's
     request, describe, a saved plot opening, a preset applied), so the Chart
-    grid never shows the plot types on one path and not another."""
+    grid never shows the plot types on one path and not another. ``db`` /
+    ``csv_path`` name the dataset whose schema keys "One figure per" lists
+    (:func:`dataset_keys`)."""
     from scistackplot import capabilities
 
     from scistack_gui.project.plot_types import plot_type_signatures
 
-    return capabilities(spec, table, plot_types=plot_type_signatures())
+    keys = dataset_keys(db, csv_path) if (db is not None or csv_path) else None
+    return capabilities(spec, table, plot_types=plot_type_signatures(), schema_keys=keys)
 
 
 def variant_graph(
@@ -2397,12 +2428,22 @@ def slot_candidates(db, spec_payload: dict | None, layer: str | None, slot: str)
 
 
 def layer_label(db, spec_payload: dict | None, variable: str, variant: dict | None) -> dict:
-    """``{"label": str}``: the words telling a new layer drawing *variable* at
-    *variant* apart from the plot's layers already drawing that variable
-    (``variants.distinguishing_label``, its one owner). Empty when no layer
-    draws it yet or the variants resolve the same. The panel composes it into
-    the default name, ``"<variable> · <label>"`` (``layers.ts
-    uniqueLayerName``), once, at creation."""
+    """What a layer needs when *variable* at *variant* is chosen for it:
+
+    ``label``
+        The words telling it apart from the plot's layers already drawing
+        that variable (``variants.distinguishing_label``, its one owner).
+        Empty when no layer draws it yet or the variants resolve the same.
+        The panel composes it into the default name, ``"<variable> ·
+        <label>"`` (``layers.ts uniqueLayerName``), once, at creation.
+    ``kind`` / ``slots``
+        The plot type a layer with none yet takes, and that type's inputs
+        (``roles.default_layer_kind``, the one owner; ``slots.slots_of``). A
+        blank layer ("+ Add layer") has no type until its variable is chosen.
+    """
+    from scistackplot.model.compiled import lead_layer
+    from scistackplot.model.roles import default_layer_kind
+    from scistackplot.model.slots import slots_of
     from scistackplot.model.spec import Slot
     from scistackplot.reduce.variants import distinguishing_label
 
@@ -2412,16 +2453,19 @@ def layer_label(db, spec_payload: dict | None, variable: str, variant: dict | No
     others = [
         slot for layer in spec.layers for slot in layer.slots.values() if slot.variable == variable
     ]
-    if not others:
-        return {"label": ""}
+    lead = lead_layer(spec)
     with db_connection("plot_layer_label"):
         table = get_source(db).get_table([variable])
-        label = distinguishing_label(table, Slot(variable, variant=dict(variant or {})), others)
+        label = (
+            distinguishing_label(table, Slot(variable, variant=dict(variant or {})), others)
+            if others else ""
+        )
+        kind = default_layer_kind(table, variable, lead.kind if lead is not None else None)
     logger.info(
-        "[layers] label for another %s at %s: %r (%d layer(s) already draw it)",
-        variable, variant or "(default)", label, len(others),
+        "[layers] label for another %s at %s: %r (%d layer(s) already draw it); default type %s",
+        variable, variant or "(default)", label, len(others), kind,
     )
-    return {"label": label}
+    return {"label": label, "kind": str(kind), "slots": list(slots_of(kind))}
 
 
 def _not_plotted_total(resolved: list) -> dict:

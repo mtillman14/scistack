@@ -70,6 +70,10 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     # The plot level and Individual/Summary write roles (roles.figure_level_roles),
     # so they change which rows a figure averages: design.
     "figure_level": _D,
+    # The default "one mark per": what every layer without its own averages.
+    "mark_level": _D,
+    # Which key is above which decides what a level averages: design.
+    "key_order": _D,
     "roles": _D,
     "groups": _D,
     # Which key paints the marks. The key itself is in `groups`.
@@ -149,6 +153,8 @@ LABELS: dict[str, str] = {
     LAYERS: "Layers (variables, variants, cell statistic, compare)",
     "roles": "Roles",
     "figure_level": "One figure per",
+    "mark_level": "One mark per",
+    "key_order": "Key order",
     "groups": "Grouping order",
     "time_zone": "Time zone",
     "filters": "Filters",

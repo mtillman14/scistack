@@ -96,6 +96,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # Like `roles`: a way of laying out the keys, applied to any data and
     # checked against its keys (a level it lacks iterates everything).
     "figure_level": _T,
+    "mark_level": _T,
+    "key_order": _T,
     "roles": _T,
     "groups": _T,
     "color": _T,

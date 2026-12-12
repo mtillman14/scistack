@@ -169,6 +169,7 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         )
     table = _stack(spec, built, composed=composed)
     table = _attach_axis_lines(spec, table, table_for, notes)
+    table = reorder_keys(table, getattr(spec, "key_order", None))
     table.layer_notes = notes
     table.layer_selections = {one.layer.name: one.selections for one in built}
     Log.info(
@@ -220,19 +221,116 @@ def plotted_variables(spec) -> set[str]:
     }
 
 
+def reorder_keys(table: LongTable, order: "list[str] | None") -> LongTable:
+    """``table`` with its schema keys nested in a plot's own ``order``
+    (``PlotSpec.key_order``; ``levels.ordered_keys`` is the rule). The same
+    object for no order, or one that changes nothing.
+
+    Everything that sorts keys reads the table (each key's depth, the factor
+    order a fan-out runs in), so re-nesting it here, once, as the stack is
+    built, re-nests levels, roles, the collapse chain, the figures' order
+    and the exported code together. A joined grouping keeps hanging off its
+    key: it takes that key's new depth."""
+    from ..model.levels import ordered_keys
+
+    if not order:
+        return table
+    before = list(table.schema_levels)
+    after = ordered_keys(before, order)
+    if after == before:
+        return table
+    old_depth = {key: index + 1 for index, key in enumerate(before)}
+    new_depth = {key: index + 1 for index, key in enumerate(after)}
+    moved = {old_depth[key]: new_depth[key] for key in before}
+    infos = []
+    for info in table.factors:
+        if info.name in new_depth:
+            infos.append(replace(info, depth=new_depth[info.name]))
+        elif info.depth in moved:
+            infos.append(replace(info, depth=moved[info.depth]))
+        else:
+            infos.append(info)
+    # The factor order is the order a fan-out runs in: the keys in their
+    # new order, in the places the keys held.
+    by_name = {info.name: info for info in infos}
+    keys_in_order = iter(after)
+    factors = [by_name[next(keys_in_order)] if info.name in new_depth else info for info in infos]
+    Log.info("[key_order] plot uses %s (default %s)", after, before, layer=LAYER)
+    return replace(table, factors=factors, schema_levels=after)
+
+
+def select_columns(table: LongTable, slot) -> tuple[LongTable, list[str]]:
+    """``table`` (one variable's) cut to the columns ``slot`` draws
+    (``Slot.columns``; levels-first plan, Stage 3), and the notes for the
+    layer's row. THE one reader of ``Slot.columns``.
+
+    A table-valued variable is one row per column under its field factor
+    (``ColName``), so a column selection keeps those rows. The field
+    factor's levels become the selected ones (no empty panel for a column
+    left out) and the value's shape is re-read from the rows kept: a table
+    holding a number in one column and a trace in another is whichever was
+    chosen. The same object when the slot names no columns.
+
+    A selected name the variable lacks is left out with a note; none left
+    raises, naming the columns it does have. A single-column variable has
+    nothing to select from: the selection is ignored, with a note.
+
+    Rows are filtered after the load (no pushdown into the query yet: the
+    whole variable is read once and cached, as before)."""
+    from ..model.shape import classify_column
+
+    columns = list(getattr(slot, "columns", None) or [])
+    if not columns:
+        return table, []
+    fields = table.field_factors
+    if not fields:
+        Log.info(
+            "[columns] %s has one column: the selection %s changes nothing",
+            table.name, columns, layer=LAYER,
+        )
+        return table, [f"{table.name} has a single column, so its column selection is ignored."]
+    field = fields[0]
+    have = [str(level) for level in field.levels]
+    kept = [column for column in columns if column in have]
+    missing = [column for column in columns if column not in have]
+    if not kept:
+        raise ValueError(
+            f"{table.name} has none of the selected column(s) {columns}. "
+            f"Its columns: {', '.join(have[:12])}{'…' if len(have) > 12 else ''}."
+        )
+    frame = table.frame[table.frame[field.name].astype(str).isin(kept)]
+    factors = [
+        replace(info, levels=[lv for lv in info.levels if str(lv) in kept]) if info.name == field.name else info
+        for info in table.factors
+    ]
+    measures = [
+        replace(info, shape=classify_column(frame[info.name])) if info.name in frame.columns else info
+        for info in table.measures
+    ]
+    notes = [f"{table.name} has no column {name!r}: left out." for name in missing]
+    Log.info(
+        "[columns] %s: %d of %d column(s) %s -> %d row(s), %s%s",
+        table.name, len(kept), len(have), kept[:8], len(frame),
+        [str(m.shape) for m in measures],
+        f"; not in the variable: {missing}" if missing else "",
+        layer=LAYER,
+    )
+    return replace(table, frame=frame, factors=factors, measures=measures), notes
+
+
 def _build_layer(
     layer: Layer, table_for: TableFor, groupings: list[FactorVariable]
 ) -> _BuiltLayer:
     y_slot = slot_of(layer, "y")
     if y_slot is None:
         raise ValueError(f"{layer.name!r} has no variable on its value slot yet.")
-    y_table = table_for(y_slot.variable, groupings)
+    y_table, column_notes = select_columns(table_for(y_slot.variable, groupings), y_slot)
     y = narrow_slot(y_table, y_slot)
     y_value = y_table.measure_names[0]
     _refuse_reserved(y.frame, y_value, y_slot.variable)
     frame = y.frame.rename(columns={y_value: Y_MEASURE})
     keys = [key for key in y_table.schema_levels if key in frame.columns]
-    notes = list(y.notes)
+    notes = [*column_notes, *y.notes]
     y_name = "y" if slot_of(layer, "x") is not None else slot_rules.VALUE_SLOT
     selections = {y_name: y.selection}
     absent_parts = [

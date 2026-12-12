@@ -276,6 +276,7 @@ class SlotWire(_Wire):
     variant: dict[str, str] = _absent()
     frozen: dict[str, str] = _absent()
     follow_latest: bool = _absent()
+    columns: list[str] | None = _absent()
 
 
 class LayerWire(_Wire):
@@ -284,7 +285,8 @@ class LayerWire(_Wire):
 
     model_config = ConfigDict(title="Layer")
     name: str
-    kind: PlotKind
+    #: Absent for a layer just added: its type comes with its first variable.
+    kind: PlotKind | None = _absent()
     slots: dict[str, SlotWire] = _absent()
     custom: CustomPlotWire | None = _absent()
     panel: str | None = _absent()
@@ -441,6 +443,8 @@ class PlotSpecWire(_Wire):
     factor_variables: list[FactorVariableWire] = _absent()
     level_groups: list[LevelGroupWire] = _absent()
     figure_level: str | None = _absent()
+    mark_level: str | None = _absent()
+    key_order: list[str] | None = _absent()
 
 
 # --- StatsSpec parts (scistackstats.spec) ------------------------------------

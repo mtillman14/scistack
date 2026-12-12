@@ -3274,7 +3274,14 @@
           ]
         },
         "kind": {
-          "$ref": "#/$defs/PlotKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlotKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "level": {
           "anyOf": [
@@ -3358,8 +3365,7 @@
         }
       },
       "required": [
-        "name",
-        "kind"
+        "name"
       ],
       "title": "Layer",
       "type": "object"
@@ -4665,6 +4671,19 @@
         "hooks": {
           "type": "boolean"
         },
+        "key_order": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "layers": {
           "items": {
             "$ref": "#/$defs/LayerWire"
@@ -4679,6 +4698,16 @@
         },
         "location_filter": {
           "$ref": "#/$defs/LocationFilterWire"
+        },
+        "mark_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "anyOf": [
@@ -5940,6 +5969,19 @@
       "additionalProperties": false,
       "description": "``scistackplot.Slot``: one input of a layer, a variable and exactly\none variant of it (one level per variant axis).",
       "properties": {
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "follow_latest": {
           "type": "boolean"
         },
