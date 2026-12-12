@@ -141,7 +141,7 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
     for name, reason in slot_rules.group_problem(spec.layers).items():
         notes.setdefault(name, []).append(reason)
 
-    groupings = list(spec.factor_variables)
+    groupings = _with_colour_grouping(list(spec.factor_variables), drawn)
     built: list[_BuiltLayer] = []
     for layer in drawn:
         if layer.name in notes:
@@ -181,6 +181,26 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         layer=LAYER,
     )
     return table
+
+
+def _with_colour_grouping(groupings: list[FactorVariable], drawn: list[Layer]) -> list[FactorVariable]:
+    """``groupings`` (the figure's joined variables) plus what ONE reduction
+    group's layers are coloured by, when that is a variable or a column
+    rather than a schema key: it has to be loaded with the layer's variable
+    to be a column of its table (``slots.colour_by_of``, the one reader).
+    The layers of one group share their Colour by
+    (``compiled.REDUCTION_FIELDS``)."""
+    for layer in drawn:
+        chosen = slot_rules.colour_by_of(layer)
+        if chosen is None or chosen[2] is None:
+            continue
+        if not any(g.factor_name == chosen[0] for g in groupings):
+            Log.info(
+                "[partition] %s: colour by %s loaded with the layer's variable",
+                layer.name, chosen[1], layer=LAYER,
+            )
+            return [*groupings, chosen[2]]
+    return groupings
 
 
 def _group_key_order(spec: PlotSpec, table: LongTable, drawn: list[Layer]) -> "list[str] | None":

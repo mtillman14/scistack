@@ -1,7 +1,7 @@
 {
- "hash": "2de7f6e8711ecf75c02ac6d0d90fd64f8d437fc03bee973a81c0b2c58937bc49",
+ "hash": "768efb71886de4f046c5e16936b44d0a33a6f27133d512b2c2a52524a5119b4d",
  "target": "webview",
- "commit": "3f0dc49e-dirty",
+ "commit": "e622f96d-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -61,7 +61,7 @@
   "src/components/PathsPopup.tsx": "3b1dcf5866fbe2684cd83144548d1de415550b9e77f6624f64581712df4f995d",
   "src/components/PipelineRunController.tsx": "c6b05b3da5c2a5f242fe01a51def873cd2b3d004e54898cc5e86f2b544899af2",
   "src/components/PlotStudio/ColorsSection.tsx": "d8c538c790d47aa835f7a3fd0e57afbe03b895ccd1345dbef7a1daa53d245022",
-  "src/components/PlotStudio/ColourByRow.tsx": "42b16c43b1b4537882df8e63723f029f1df32e7acfae826060279790a7a25636",
+  "src/components/PlotStudio/ColourByRow.tsx": "1e9720aba069dd86877764bf526c0bbe412f41f674218e2e57584c4f7c4f8907",
   "src/components/PlotStudio/CompareSection.tsx": "295e4ca80826efa27031c5d2a8bb524e6369681b686996f477c8fd606addf9dc",
   "src/components/PlotStudio/ContinuousSections.tsx": "1cde2cbb1955a343b2caeff92caf2912b5df1943b4937590af7270c1f2d6bf77",
   "src/components/PlotStudio/CustomFigure.tsx": "345beb3b1fe066cb824e248292dd785a6a614456827724e7272a43c32da0e5c4",
@@ -74,7 +74,7 @@
   "src/components/PlotStudio/GroupingDagPopup.tsx": "205629c0ac7652a3d8e25bdab26ce267578cf9510def24456c441037613ed4b5",
   "src/components/PlotStudio/InstanceBar.tsx": "0db67e3246eb3d12288f0815f40834e9f22e9bbcbeb2e7b6c24e0c007291fb53",
   "src/components/PlotStudio/LabelsSection.tsx": "3cd5848853a1f5ea27441efb907a4fe59a39d8e1b1897fb40193970397c9fff8",
-  "src/components/PlotStudio/LayerSettings.tsx": "9b1dbcf1a6988f46013beae815caaa8417980b1dc28b8db704b1e9899313e4be",
+  "src/components/PlotStudio/LayerSettings.tsx": "787d4b310811d02ce63108910dc1278c9efac4a4fa8e4a442995dcda2ec83c75",
   "src/components/PlotStudio/LayersList.tsx": "55e3f6ad91965decebd7b45bcd8583d5022d6e2508315afd6e10016c192a7d73",
   "src/components/PlotStudio/NotPlottedPopup.tsx": "a0cc2549cc0bba341651b579ca3fb36bab8d18f24de67ff24674bda5dd1dd48c",
   "src/components/PlotStudio/PanelsSection.tsx": "3678c6d80e95b696f229743842ed7ce5f182115ca509f2baf6f2a2595fa0f247",

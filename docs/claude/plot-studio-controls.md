@@ -19,6 +19,7 @@ unchanged in shape; this is what moved.
 | Layer › Data | **Columns** fold under the button | `slots[..].columns` | `slots[..].all_columns` (`plot_service.with_slot_columns`); `reduce.layers.select_columns` |
 | Layer | **Plot type** | `kind` (+ slots re-keyed) | `capabilities.layers[].kinds`, incl. "Axis line (event marker)"; no "Mean ± spread" under a figure level |
 | Layer | **Group by** (`GroupByRow.tsx`): a chip per key, "Every record", "One per figure", the sentence | `layers[].group_by` (`setLayerGroupBy`; drops `level` and `summary`) | `layers[].group_by` (`levels.group_by_report`): `offers`, `keys`, `figure_keys`, `marks_text` |
+| Layer | **Colour by** (`ColourByRow.tsx`), on every drawn layer and on axis lines | `layers[].colour_by` (`setLayerColourBy`) | offers from `plot_grouping_graph` / `plot_grouping_columns`; `layers[].group_by.coloured` |
 | Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
 | Figure › Inside each figure | **Arranged as**, per in-between key | `roles[key]`, `groups`, `color` | `layers.arrangedKeys` picks the rows; the role wins over the level's |
 | Figure › Inside each figure | **Grouping order** (drag or ↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (clears roles/groups); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |

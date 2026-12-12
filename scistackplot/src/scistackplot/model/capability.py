@@ -14,6 +14,7 @@ here, not in TypeScript (CLAUDE.md NOTE 3).
 """
 
 from __future__ import annotations
+from . import partition
 from .boundary import takes_compiled
 
 from dataclasses import dataclass, replace
@@ -1681,6 +1682,7 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                     level["level"],
                     lead=is_lead,
                     needs_sample=layer.kind in SAMPLE_NEEDING_KINDS and layer.kind is not PlotKind.BAND,
+                    colour=partition.colour_of(source, layer),
                 ),
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
                 "style": list(style_settings(shown_kind)),

@@ -795,12 +795,15 @@ def palette_for(resolved: ResolvedPlot, level: Any, fallback: int) -> str:
         return pinned
     order = resolved.color_order or []
     # Over the declared levels: a colormap is sampled per level, as the
-    # export's `hue_order` samples it (mark_palette).
-    palette = mark_palette(resolved.spec.style.palette, len(order))
+    # export's `hue_order` samples it (mark_palette). A figure whose layers
+    # are coloured by different keys samples it over all of them, each key's
+    # levels after the last's (reduce.compose sets the offset and total).
+    offset = getattr(resolved, "color_offset", 0) or 0
+    palette = mark_palette(resolved.spec.style.palette, getattr(resolved, "color_total", None) or len(order))
     for position, candidate in enumerate(order):
         if str(candidate) == str(level):
-            return palette_color(position, palette)
-    return palette_color(fallback, palette)
+            return palette_color(offset + position, palette)
+    return palette_color(offset + fallback, palette)
 
 
 # ---------------------------------------------------------------------------

@@ -186,6 +186,7 @@ DOM = """() => {
     plotType: select('layer-function'),
     level: __GROUP_BY__,
     averages: text('layer-averages'),
+    colourBy: select('layer-colour-by'),
     spread: select('layer-spread'),
     axis: select('layer-axis'),
     onePerFigure: q('group-by-one-per-figure') ? !q('group-by-one-per-figure').disabled : null,
@@ -200,7 +201,7 @@ DOM = """() => {
     olderRolesOpen: q('older-key-roles') ? q('older-key-roles').open : null,
     picker: Boolean(q('dag-picker')),
     figure: plot ? {
-      traces: plot.data.map(t => ({ type: t.type, mode: t.mode || null, name: t.name || null, fill: t.fill || null, n: (t.y || []).length, x: nums(t.x).slice(0, 12), y: nums(t.y).slice(0, 12), custom: Array.from(t.customdata || []).slice(0, 12), text: Array.from(t.hovertext || t.text || []).slice(0, 12) })),
+      traces: plot.data.map(t => ({ type: t.type, mode: t.mode || null, name: t.name || null, colour: (t.marker && typeof t.marker.color === 'string' ? t.marker.color : (t.line || {}).color) || null, legend: t.showlegend !== false, fill: t.fill || null, n: (t.y || []).length, x: nums(t.x).slice(0, 12), y: nums(t.y).slice(0, 12), custom: Array.from(t.customdata || []).slice(0, 12), text: Array.from(t.hovertext || t.text || []).slice(0, 12) })),
       xaxis: { ticktext: Array.from((plot.layout.xaxis || {}).ticktext || []), tickvals: nums((plot.layout.xaxis || {}).tickvals) },
       annotations: (plot.layout.annotations || []).map(a => a.text),
       panels: Object.keys(plot.layout).filter(k => /^xaxis\\d*$/.test(k)).length,
@@ -708,4 +709,56 @@ def test_dragging_a_row_reorders_the_grouping_order(page, server):
     wait(page, "d.keyOrder.join() === 'subject,trial,session'")
     seen = dom(page, server, "drag-down")
     assert seen["keyOrder"] == ["subject", "trial", "session"]
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
+    """Plan-layer-group-by-and-colour-by, 4b/4c: Colour by is the layer's
+    own, on any plot type, and a colour key outside the Group by still
+    splits the marks. Bars per subject (0.6, 10.6), coloured by session: a
+    bar per subject and session (0.1, 1.1, 10.1, 11.1), two colours, a
+    legend, and the sentence says why."""
+    _open(page, server, "StepLength")
+    with _resolving(page, '"figure_level":"*"'):
+        page.get_by_test_id("figure-level-select").select_option("*")
+    wait(page, "d.plotType")
+    if page.evaluate(DOM)["plotType"]["value"] != "bar":
+        with _resolving(page, '"kind":"bar"'):
+            page.get_by_test_id("layer-function").select_option("bar")
+    wait(page, "d.level && d.colourBy")
+    resolved = group_down_to(page, "subject")
+    if resolved is not None:
+        _body(resolved)
+    wait(page, "d.level.value === 'subject' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 2")
+    seen = dom(page, server, "colour-1-per-subject")
+    assert _bars(seen) == [0.6, 10.6]
+    assert seen["colourBy"]["value"] == "" and seen["colourBy"]["text"] == "The figure's colour"
+    keys = [o["value"] for o in seen["colourBy"]["options"] if o["value"].startswith("key:")]
+    assert keys == ["key:subject", "key:session", "key:trial"], seen["colourBy"]["options"]
+
+    with _resolving(page, '"colour_by":"session"') as resolved:
+        page.get_by_test_id("layer-colour-by").select_option("key:session")
+    log.info("[levels] colour by sent: %s", json.dumps(_sent(resolved.value)))
+    _body(resolved.value)
+    sent = _sent(resolved.value)["layers"][0]
+    assert sent["colour_by"] == "session" and "group_by" not in sent, "Group by is untouched (the type's default)"
+    wait(page, "d.colourBy.value === 'key:session' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
+    seen = dom(page, server, "colour-2-by-session")
+    assert _bars(seen) == [0.1, 1.1, 10.1, 11.1], "a bar per subject and session"
+    bars = [t for t in seen["figure"]["traces"] if t["type"] == "bar"]
+    assert {t["name"] for t in bars} == {"post", "pre"}
+    assert len({t["colour"] for t in bars}) == 2, bars
+    assert seen["averages"] == (
+        "Each bar is the mean over trial. It is split by session too, because it is coloured by it."
+    )
+    # The Group by chips did not move: session is still unlit.
+    assert [(o["value"], o["chosen"]) for o in seen["level"]["options"]] == [
+        ("subject", True), ("session", False), ("trial", False),
+    ]
+
+    # Back to nothing of its own: two bars again.
+    with _resolving(page) as resolved:
+        page.get_by_test_id("layer-colour-by").select_option("")
+    assert "colour_by" not in _sent(resolved.value)["layers"][0]
+    wait(page, "d.colourBy.value === '' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 2")
     assert page.smoke_errors == [], page.smoke_errors

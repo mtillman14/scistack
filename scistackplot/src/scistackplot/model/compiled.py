@@ -42,6 +42,7 @@ from scistacklog import Log
 from ..reduce.compare import Comparison
 from ..reduce.diffbars import Derived, DifferenceBar, StatMarks
 from ..reduce.panels import PanelOverride
+from . import partition
 from . import slots as slot_rules
 from .spec import (
     Aggregation,
@@ -194,6 +195,9 @@ class CompiledSpec:
     #: says it. ``levels.settle`` turns it into :attr:`level` where the table
     #: is known, so everything below reads the level alone.
     group_by: list[str] | None = None
+    #: The lead layer's Colour by as stored (``Layer.colour_by``). Read
+    #: :attr:`color` instead: it is this, resolved (``partition.colour_of``).
+    colour_by: object | None = None
     #: On an overlay group: the first shown layer's Group by, for
     #: :attr:`lead_level` (settled the same way).
     lead_group_by: list[str] | None = None
@@ -435,6 +439,9 @@ REDUCTION_FIELDS: tuple[str, ...] = (
     # "Group by": the set of keys that split the marks (model.partition).
     # Layers split differently are nested differently, so reduced apart.
     "group_by",
+    # "Colour by": layers painted by different keys are split by different
+    # keys (a colour key always splits the marks), so reduced apart.
+    "colour_by",
 )
 
 
@@ -646,7 +653,8 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
         x_measure=X_MEASURE if lead is not None and lead.kind in slot_rules.XY_KINDS else None,
         roles=dict(spec.roles),
         groups=list(spec.groups),
-        color=spec.color,
+        # The group's own Colour by, else the figure's (the one owner).
+        color=partition.colour_of(spec, lead),
         kind=lead.kind if lead is not None else PlotKind.POINT,
         hooks=spec.hooks,
         show_missing_levels=spec.show_missing_levels,

@@ -253,14 +253,14 @@ Sub-stages, each a commit that leaves every suite green:
   (`plot-layers-and-levels.md`, `grouping-and-collapse.md`,
   `plot-studio-controls.md`, the walkthrough).
 
-### 4a. Colour through the same owner
+### 4a (DONE 2026-12-12). Colour through the same owner
 
 `partition.colour_of(spec, layer)`: its `colour_by`, else `PlotSpec.color`.
 Every reader of `spec.color` (15 in `roles.py`) goes through it. No
 behaviour change. Log: `[partition] <layer>: coloured by <factor> (its own |
 the figure's | nothing)`.
 
-### 4b. Colour by on line and scatter layers
+### 4b (DONE 2026-12-12). Colour by on line and scatter layers
 
 `colour_by` in `REDUCTION_FIELDS`; the loader loads the colour factor with
 the layer's variable (as the axis line does); a colour key outside the
@@ -268,7 +268,7 @@ partition is added to it; one legend block per factor; both renderers;
 codegen (`hue=` per layer). Rail: the Colour by row on those layers.
 Delivers: one layer by muscle, another by Gender, in one figure.
 
-### 4c. Colour by on categorical layers
+### 4c (DONE 2026-12-12). Colour by on categorical layers
 
 Point, strip, bar, box, violin. The tick geometry of
 `test_colour_is_paint.py` is extended first: a colour key outside the
@@ -417,3 +417,41 @@ feature should land in those files until 4a is in.
   Grouping order row re-nests without changing what is averaged. The
   levels-first journey asserts it.
 - Step by step view: reads none of the removed fields; unchanged.
+
+### 4a, 4b, 4c (2026-12-12, one commit)
+
+- **One owner, at the compile boundary.** `partition.colour_of(spec,
+  layer)`: the layer's own Colour by, else `PlotSpec.color`.
+  `compiled._compile_one` writes it to `CompiledSpec.color` once per
+  reduction group, so the 15 readers in `roles.py` (and `capability`,
+  `categorical`, `codegen`) were not touched: they already read the
+  compiled colour. `colour_by` is in `REDUCTION_FIELDS`.
+- **A colour key always splits the marks** (decision 5), in three places
+  that each ask the same question of their own data: `levels.settle`
+  (`partition.without_colour`: not averaged, so a line stays a line),
+  `levels.tick_keys` and the no-level default in
+  `roles.figure_level_roles` (an extra innermost tick level),
+  `levels.group_by_report` (`coloured`, and the sentence "It is split by
+  session too, because it is coloured by it.").
+- **A variable or column as the colour** is loaded with the layer's
+  variable: `reduce.layers._with_colour_grouping` adds it to that
+  reduction group's joined variables.
+- **Layers coloured by different keys** (`reduce.compose`): each keeps its
+  own levels, placed after the previous key's in the palette
+  (`ResolvedPlot.color_offset` / `color_total`, read by
+  `render.base.palette_for`), and the legend's title names every key
+  ("session / Condition"), the convention its other blocks already use.
+  **Changed from "one legend block per factor":** one list, one joint
+  title; no renderer-specific legend code was added.
+- Exported code: a layer's key gives the same code as the figure's colour
+  (`hue=`), tested for one coloured layer. Layers of several reduction
+  groups export as they did before this stage.
+- Rail: `ColourByRow` on every drawn layer under a figure level ("The
+  figure's colour" when nothing is chosen).
+- **Found in the browser:** a bar layer with nothing stored, coloured by a
+  key, was refused ("not a grouping layer"). Fixed in the no-level default
+  and pinned by a unit test.
+- Tests: `scistackplot/tests/test_colour_by_layers.py` (14),
+  `scistackplotdb/tests/test_layer_colour_by.py` (5, a recorded variable
+  as the colour), the journey
+  `test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out`.

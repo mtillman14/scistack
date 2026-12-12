@@ -328,6 +328,13 @@ class ResolvedPlot:
     #: The factor the marks are painted by, as resolved, or None.
     color_factor: str | None = None
     color_order: list[Any] | None = None
+    #: In a figure whose layers are coloured by DIFFERENT keys
+    #: (``reduce.compose``): where this part's levels start in the palette,
+    #: and how many levels the figure paints in all, so two keys never share
+    #: a colour. 0 / None for every other figure. Read by
+    #: ``render.base.palette_for`` alone.
+    color_offset: int = 0
+    color_total: int | None = None
     #: Subplot grid shape, decided in ``reduce`` from FacetOptions.
     grid_rows: int = 1
     grid_cols: int = 1

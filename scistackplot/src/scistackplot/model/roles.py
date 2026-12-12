@@ -531,6 +531,10 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
             x_keys, panels = ticks
         elif not x_keys and on_keys:
             x_keys = [inside[0]]
+            # A colour key always splits the marks (decision 5; the same
+            # rule `levels.tick_keys` applies under a level).
+            if colour is not None and colour not in x_keys:
+                x_keys.append(colour)
         for key in inside:
             derived[key] = (
                 Role.GROUP if key in x_keys else Role.FACET if key in panels else Role.COLLAPSE

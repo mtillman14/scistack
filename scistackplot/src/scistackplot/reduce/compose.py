@@ -153,10 +153,33 @@ def compose_figure(lead: ResolvedPlot, others: list[list[ResolvedPlot]], spec) -
         # drawing their first layer would otherwise share a colour.
         for figure in distinct:
             figure.color_order = list(composed.color_order or [])
+    else:
+        # Layers coloured by different keys (a layer's own Colour by): each
+        # part keeps its own levels, placed after the last key's in the
+        # palette so two keys never share a colour, and the legend's title
+        # names every key, like its other blocks ("a / b").
+        factors: dict[str, list] = {}
+        for figure in distinct:
+            if figure.color_factor is not None:
+                levels = factors.setdefault(figure.color_factor, [])
+                levels.extend(v for v in (figure.color_order or []) if v not in levels)
+        total = sum(len(levels) for levels in factors.values())
+        starts, at = {}, 0
+        for factor, levels in factors.items():
+            starts[factor], at = at, at + len(levels)
+        for figure in distinct:
+            if figure.color_factor is not None:
+                figure.color_order = list(factors[figure.color_factor])
+                figure.color_offset, figure.color_total = starts[figure.color_factor], total
+        Log.info(
+            "[compose] figure %s: coloured by %s, palette positions start at %s of %d",
+            lead.figure_label or "-", list(factors), starts, total, layer=LAYER,
+        )
     composed.labels = replace(
         lead.labels,
         x=_join_titles([f.labels.x for f in distinct]),
         y=_join_titles([f.labels.y for f in distinct]),
+        color=_join_titles([f.labels.color for f in distinct]) or lead.labels.color,
     )
     composed.fanout_notes = list(dict.fromkeys(n for f in distinct for n in f.fanout_notes))
     composed.data_warnings = list(dict.fromkeys(w for f in distinct for w in f.data_warnings))

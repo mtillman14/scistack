@@ -289,6 +289,21 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                 onChange={keys => dispatchSpec({ type: 'setLayerGroupBy', layer: name, keys })}
               />
             )}
+            {/* 4. Colour by: this layer's own, independent of the others. A
+                key its Group by leaves out still splits the marks (the
+                sentence above says so; model.partition, the owner). */}
+            {info?.group_by && !csvPath && (layer.slots?.[VALUE_SLOT]?.variable ?? layer.slots?.y?.variable) && (
+              <ColourByRow
+                layer={name}
+                variable={(layer.slots?.[VALUE_SLOT]?.variable ?? layer.slots?.y?.variable) as string}
+                value={layer.colour_by}
+                schemaKeys={datasetKeys.length > 0 ? datasetKeys : s.schemaKeyNames ?? []}
+                sourceParams={s.sourceParams ?? {}}
+                onChange={choice => dispatchSpec({ type: 'setLayerColourBy', layer: name, choice })}
+                noneLabel="The figure's colour"
+                hint="What paints this layer's marks, whatever the other layers are painted by: a schema key, a column of its own table, or another recorded variable"
+              />
+            )}
             {(info?.averages?.length ?? 0) > 0 && (
               <label style={styles.factorRow}>
                 <span style={styles.factorName}>Spread</span>

@@ -415,3 +415,27 @@ fields are still sent until the rail reads this one (4d-5).
   behind by a preset, like `level`.
 - Browser journeys: `tests/e2e/gui_e2e.group_down_to` clicks chips;
   `test_plot_levels_first_journey.py`, `test_plot_layers_journey.py`.
+
+## Colour by is the layer's own (2026-12-12, stages 4a-4c)
+
+`Layer.colour_by` (a key's name, or a `FactorVariable` for a recorded
+variable / a column) paints that layer's marks, on every plot type, whatever
+the other layers are painted by. `PlotSpec.color` remains the figure's
+colour: what a layer with no Colour by of its own uses.
+
+| Question | Owner |
+|---|---|
+| what paints a layer | `partition.colour_of(spec, layer)`, written once to `CompiledSpec.color` by `compiled._compile_one` |
+| loading a variable / column to colour by | `reduce.layers._with_colour_grouping` (per reduction group) |
+| a colour key the Group by leaves out | still splits the marks: `partition.without_colour` (lines), `levels.tick_keys` and `roles.figure_level_roles` (an extra tick level) |
+| two layers, two colour keys | `reduce.compose`: palette positions continue from one key to the next (`color_offset`, `color_total`), legend title "a / b" |
+| the rail | `ColourByRow.tsx` on every drawn layer; `layers[].group_by.coloured` and the sentence |
+
+Logs: `[partition] <layer>: coloured by <factor> (its own | the figure's |
+nothing)` (DEBUG), `[partition] ... coloured by K, which its Group by leaves
+out: split by it too` (INFO), `[partition] ... colour by V loaded with the
+layer's variable` (INFO), `[compose] figure F: coloured by [...], palette
+positions start at {...} of N` (INFO).
+
+Layers with different Colour by are separate reduction groups
+(`REDUCTION_FIELDS`), like layers with different Group by.

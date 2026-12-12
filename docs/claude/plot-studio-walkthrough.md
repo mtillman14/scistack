@@ -193,6 +193,17 @@ and **Group by** lit for Side only, each line is the mean trace of that side,
 and Side's **Arranged as** row puts the two on the same axes, in colour, or
 in separate panels.
 
+## Colour by, per layer
+
+Under Group by, every layer has **Colour by**: a schema key, a column of
+its own table, or another recorded variable (Gender, a condition label).
+It is that layer's alone, so one layer can be coloured by muscle and
+another by Gender in the same figure; the legend lists both and no two
+levels share a colour. A key you colour by always splits the marks, even
+when its Group by chip is unlit: bars per subject coloured by session are
+one bar per subject and session, and the sentence under Group by says so.
+"The figure's colour" means nothing of its own.
+
 ## Worked example: a mean over faint trials
 
 Keys `subject › task › trial`, variable `JointAngles` (a trace per trial).

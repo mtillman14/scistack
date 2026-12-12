@@ -163,6 +163,9 @@ def settle(spec, table):
     cut = figure_cut(spec, depths, quiet=True)
     # What the level MEANS is the partition's (model.partition, the one owner).
     _, averaged = partition.describe(spec.drawn_layer_names, spec.level, keys, depths, cut)
+    # A colour key always splits the marks (plan decision 5): it is not
+    # averaged, whatever the level says.
+    averaged = partition.without_colour(averaged, getattr(spec, "color", None), spec.drawn_layer_names)
     summary = bool(averaged)
     swap = {PlotKind.LINE: PlotKind.BAND} if summary else {PlotKind.BAND: PlotKind.LINE}
     kind = swap.get(spec.kind, spec.kind)
@@ -223,7 +226,10 @@ def tick_keys(spec, inside: list[str], depths: dict, cap: int) -> tuple[list[str
     own = level_depth(getattr(spec, "level", None), depths)
     if own is None:
         return None
-    shown = [key for key in inside if depths[key] <= own]
+    # A colour key always splits the marks (decision 5): one left out of the
+    # level is a tick level too, innermost.
+    colour = getattr(spec, "color", None)
+    shown = [key for key in inside if depths[key] <= own or key == colour]
     return shown[-cap:] if cap else [], shown[:-cap] if cap else shown
 
 
@@ -457,6 +463,7 @@ def group_by_report(
     *,
     lead: bool,
     needs_sample: bool = False,
+    colour: str | None = None,
 ) -> dict | None:
     """What the rail's "Group by" shows for ``layer``
     (plan-layer-group-by-and-colour-by, 4d-4), or None without a plot level:
@@ -483,6 +490,10 @@ def group_by_report(
         Whether nothing is averaged.
     ``marks_text``
         ``partition.mark_sentence``: "Each line is the mean over trial."
+    ``coloured``
+        The key the layer is coloured by (``colour``) when its Group by
+        leaves it out: it splits the marks all the same (decision 5), so it
+        is not in ``averages``. None otherwise.
 
     ``keys`` and ``depths`` are the layer's OWN reduction group's (its table
     is nested for its set)."""
@@ -500,6 +511,8 @@ def group_by_report(
             named |= set(figure_keys)
     chosen = [key for key in offered if key in named]
     averages = [key for key in offered if key not in named]
+    coloured = colour if colour in averages else None
+    averages = [key for key in averages if key != coloured]
     offers = []
     for key in offered:
         after = set(chosen) ^ {key}
@@ -517,10 +530,12 @@ def group_by_report(
         "offers": offers,
         "averages": averages,
         "every_record": not averages,
+        "coloured": coloured,
         # Line and mean ± spread are one plot type under a plot level (L2).
         "marks_text": partition.mark_sentence(
             "line" if layer.kind is PlotKind.BAND else layer.kind.label, chosen, averages
-        ),
+        )
+        + (f" It is split by {coloured} too, because it is coloured by it." if coloured else ""),
     }
     Log.debug(
         "[partition] %s offers: group by %s of %s (figure keys %s, stored=%s)",

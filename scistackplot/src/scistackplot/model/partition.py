@@ -110,6 +110,39 @@ def nesting_for(group_by: "list[str] | None", nesting: list[str], figure_level: 
     return [*nesting[:at], *inside]
 
 
+def colour_of(spec, layer) -> "str | None":
+    """The factor whose levels paint ``layer``'s marks: its own Colour by
+    (``Layer.colour_by``, read through ``slots.colour_by_of``), else the
+    figure's (``PlotSpec.color``). THE one place the two are weighed:
+    ``compiled.compile_spec`` asks it once per reduction group and writes the
+    answer to ``CompiledSpec.color``, which every reader below reads."""
+    from .slots import colour_by_of
+
+    own = colour_by_of(layer) if layer is not None else None
+    factor = own[0] if own is not None else spec.color
+    Log.debug(
+        "[partition] %s: coloured by %s (%s)",
+        getattr(layer, "name", None),
+        factor,
+        "its own" if own is not None else "the figure's" if factor is not None else "nothing",
+        layer=LAYER,
+    )
+    return factor
+
+
+def without_colour(averaged: list[str], colour: "str | None", name: object = None) -> list[str]:
+    """``averaged`` without the key the layer is coloured by: a Colour by
+    key outside the Group by still splits the marks (decision 5, ggplot2's
+    rule). Colouring by a key already in the Group by changes nothing."""
+    if colour is None or colour not in averaged:
+        return averaged
+    Log.info(
+        "[partition] %s: coloured by %s, which its Group by leaves out: split by it too",
+        name, colour, layer=LAYER,
+    )
+    return [key for key in averaged if key != colour]
+
+
 def mark_sentence(mark: str, group: list[str], averaged: list[str]) -> str:
     """What one mark is, in the rail's words: ``"Each line is one record:
     nothing is averaged."`` / ``"Each line is the mean over trial."``"""

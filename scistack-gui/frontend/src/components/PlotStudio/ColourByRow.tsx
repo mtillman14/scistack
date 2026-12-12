@@ -26,9 +26,13 @@ interface Props {
   schemaKeys: string[]
   sourceParams: Record<string, unknown>
   onChange: (choice: string | FactorVariable | null) => void
+  /** What choosing nothing means for this layer: an axis line takes the
+   *  colour of the trace it sits on; a drawn layer the figure's. */
+  noneLabel?: string
+  hint?: string
 }
 
-export function ColourByRow({ layer, variable, value, schemaKeys, sourceParams, onChange }: Props) {
+export function ColourByRow({ layer, variable, value, schemaKeys, sourceParams, onChange, noneLabel, hint }: Props) {
   const [candidates, setCandidates] = useState<GroupingCandidate[]>([])
   // Columns per wide variable, fetched for the line's own table at once and
   // for another variable when it is opened.
@@ -113,9 +117,9 @@ export function ColourByRow({ layer, variable, value, schemaKeys, sourceParams, 
             void choose(e.target.value)
           }}
           style={styles.wideSelect}
-          title="What paints each line: the trace it sits on, or a level of something recorded with the line itself"
+          title={hint ?? 'What paints each line: the trace it sits on, or a level of something recorded with the line itself'}
         >
-          <option value="">The trace it sits on</option>
+          <option value="">{noneLabel ?? 'The trace it sits on'}</option>
           {!listed.has(current) && value && <option value={current}>{colourByLabel(value)}</option>}
           {schemaKeys.length > 0 && (
             <optgroup label="Schema keys">
