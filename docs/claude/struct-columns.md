@@ -65,7 +65,8 @@ of the `ColName` field factor.
 A `ColumnSelection` selects the whole struct, by the table's own column name.
 There is no selection of one field; the function reads the field.
 
-`table_data_columns(dtype_meta)` (`scidb/store/db_load.py`) owns "which
+`table_data_columns(dtype_meta)` (`scidb/store/db_load.py`, exported as
+`scidb.table_data_columns` for the GUI) owns "which
 columns does this variable's table have". It answers `df_columns` for these
 variables. Its readers:
 

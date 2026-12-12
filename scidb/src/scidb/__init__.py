@@ -74,6 +74,9 @@ from scidb.model.merge import (
 from scidb.run.merge_lineage import merge_refusals_at
 from scidb.model.parameter import Parameter
 from scidb.store.database import configure_database, get_database, is_empty, using_db
+# Which columns a variable's table has: the GUI's column picker reads it
+# (scidb.store.db_load is not in SUPPORTED_MODULES).
+from scidb.store.db_load import table_data_columns
 from scidb.project.discover import (
     DiscoveryResult,
     ModuleError,
@@ -262,6 +265,7 @@ SUPPORTED_MODULES: tuple[str, ...] = (
 )
 
 __all__ = [
+    "table_data_columns",
     "RenameReport",
     "rename_functions",
     # Core classes

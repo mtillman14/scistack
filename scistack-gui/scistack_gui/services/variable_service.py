@@ -614,7 +614,7 @@ def input_columns(variable_type: str, db=None) -> dict:
     # Which columns a table has is scidb's answer (table_data_columns), not
     # this module's reading of dtype: a struct-valued column is one column
     # here, as it is in the table the function receives.
-    from scidb.store.db_load import table_data_columns
+    from scidb import table_data_columns
 
     dtype = dtype if isinstance(dtype, dict) else None
     mode = (dtype or {}).get("mode")
