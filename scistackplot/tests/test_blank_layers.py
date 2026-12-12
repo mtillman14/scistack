@@ -188,3 +188,10 @@ def test_an_axis_line_layer_can_be_switched_back_to_another_type(table) -> None:
     kinds = _kinds(peak)
     assert kinds["axis_line"]["available"]
     assert {"point", "bar", "line"} <= set(kinds)
+
+
+def test_a_layers_plot_types_list_the_axis_line_once(table) -> None:
+    spec = PlotSpec(layers=[KNEE, Layer("Layer", None, {})], figure_level="subject")
+    caps = sp.capabilities(spec, sp.layer_table(table, spec), schema_keys=LEVELS)
+    for layer in caps["layers"]:
+        assert [k["kind"] for k in layer["kinds"]].count("axis_line") == 1, layer["name"]

@@ -7,40 +7,177 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
-import { automaticColourLabel, figureLevelOptions, insideKeys, layerColourNote, layerNames, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
+import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
 
-const NOT_SET = '__not_set__'
+/** A level in the rail's words. */
+function levelName(level: string): string {
+  return level === WHOLE_DATASET ? 'the whole dataset' : level
+}
 
-/** "One figure per …": every key at or above the level gets its own figure
- *  (`roles.figure_level_roles`). The first control of the Figure settings. */
-export function FigureLevelSection({ s }: { s: PlotStudioState }) {
-  const { spec, schemaKeys, dispatchSpec } = s
+/** "One figure per": the FIRST choice of a plot, pinned above the Layers
+ *  list (levels-first plan, Stage 4). Every key at or above the level gets
+ *  its own figure (`roles.figure_level_roles`). The levels and the reason a
+ *  level is greyed are the backend's (`capabilities.figure_levels`,
+ *  `levels.figure_level_report`): a level the plotted data does not have
+ *  cannot make a figure. */
+export function OneFigurePer({ s }: { s: PlotStudioState }) {
+  const { spec, capabilities, schemaKeys, dispatchSpec } = s
   if (!spec) return null
   const level = spec.figure_level ?? null
+  const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
+  const levels = capabilities?.figure_levels
+    ?? [WHOLE_DATASET, ...keys].map(key => ({ level: key, available: true, reason: null }))
+  const refused = levels.filter(l => !l.available && l.reason)
   return (
-    <Section
-      title="One figure per…"
-      hint="Every key at or above this level gets its own figure; the keys below it are drawn inside each figure. Not set keeps choosing each key's role yourself (Not yet redesigned → Structure)."
-    >
+    <div style={{ padding: '6px 0 2px' }} data-testid="one-figure-per">
       <label style={styles.factorRow}>
-        <span style={styles.factorName}>Figure</span>
+        <span style={{ ...styles.factorName, fontWeight: 700 }}>One figure per</span>
         <select
           data-testid="figure-level-select"
-          value={level ?? NOT_SET}
+          value={level ?? ''}
           onChange={e => {
-            const value = e.target.value === NOT_SET ? null : e.target.value
-            console.info('[Plot Studio] figure_level', level, '->', value)
-            dispatchSpec({ type: 'setFigureLevel', level: value })
+            if (!e.target.value) return
+            console.info('[Plot Studio] figure_level', level, '->', e.target.value)
+            dispatchSpec({ type: 'setFigureLevel', level: e.target.value, keys })
           }}
-          style={styles.select}
+          style={styles.wideSelect}
+          title="What one figure is. Every key at or above this level gets its own figure; the keys below it are drawn inside each figure."
         >
-          {figureLevelOptions(schemaKeys.map(f => f.name)).map(o => (
-            <option key={o.value ?? NOT_SET} value={o.value ?? NOT_SET}>
-              {o.label}
+          {/* Only for a plot saved before levels: its keys have roles set one by one. */}
+          {level === null && <option value="">choose…</option>}
+          {levels.map(l => (
+            <option key={l.level} value={l.level} disabled={!l.available && l.level !== level} title={l.reason ?? undefined} data-reason={l.reason ?? undefined}>
+              {levelName(l.level)}
             </option>
           ))}
         </select>
       </label>
+      {refused.length > 0 && (
+        <div style={styles.hint} data-testid="figure-level-refused" title={refused.map(l => l.reason).join('\n')}>
+          Greyed: {refused.map(l => levelName(l.level)).join(', ')}. {refused[0].reason}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** "Inside each figure" (Figure settings): the figure's default mark level
+ *  (each layer uses it unless it names its own), how each key between the
+ *  figure and the marks is laid out, and the plot's own key order. What a
+ *  level, a role and an order MEAN is the backend's; these write the fields. */
+export function InsideFigureSection({ s }: { s: PlotStudioState }) {
+  const { spec, capabilities, schemaKeys, dispatchSpec, listedFactors } = s
+  if (!spec || !spec.figure_level) return null
+  const dataset = schemaKeys.map(f => f.name)
+  const keys = capabilities?.key_order ?? dataset
+  const marks = capabilities?.mark_levels ?? []
+  const lead = capabilities?.layers?.find(l => l.lead)
+  const between = arrangedKeys(keys, spec.figure_level, lead?.level)
+  // A table's columns are laid out the same way (one panel each by default).
+  const fields = listedFactors.filter(f => f.is_field).map(f => f.name)
+  const arranged = [...between, ...fields.filter(name => !between.includes(name))]
+  const order = spec.key_order?.length ? keys : null
+  return (
+    <Section
+      title="Inside each figure"
+      hint="What one mark is unless a layer says otherwise, and how the keys between a figure and its marks are laid out. The keys below the mark level are averaged."
+    >
+      <label style={styles.factorRow}>
+        <span style={styles.factorName}>One mark per</span>
+        <select
+          data-testid="mark-level-select"
+          value={spec.mark_level ?? ''}
+          onChange={e => {
+            console.info('[Plot Studio] mark_level', spec.mark_level ?? '(automatic)', '->', e.target.value || '(automatic)')
+            dispatchSpec({ type: 'setMarkLevel', level: e.target.value || null })
+          }}
+          style={styles.select}
+          title="The default for every layer: a layer can choose its own in its settings"
+        >
+          <option value="">Automatic</option>
+          {marks.map(l => (
+            <option key={l.level} value={l.level} disabled={!l.available}>
+              {levelName(l.level)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {arranged.map(key => (
+        <label key={key} style={styles.factorRow} data-testid="arrange-row" data-key={key}>
+          <span style={styles.factorName}>{key}</span>
+          <select
+            data-testid="arrange-select"
+            data-key={key}
+            value={arrangementOf(spec, key)}
+            onChange={e => {
+              console.info('[Plot Studio] arrange', key, arrangementOf(spec, key), '->', e.target.value)
+              dispatchSpec({ type: 'setArrangement', key, how: e.target.value as Arrangement, keys: [...keys, ...fields] })
+            }}
+            style={styles.select}
+            title={`How the ${key}s of one figure are laid out`}
+          >
+            {(Object.keys(ARRANGEMENT_LABELS) as Arrangement[]).map(how => (
+              <option key={how} value={how}>{ARRANGEMENT_LABELS[how]}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+      {keys.length > 1 && (
+        <details data-testid="key-order" open={Boolean(order)}>
+          <summary style={styles.hint}>
+            Key order: {keys.join(' › ')}{order ? ' (this plot’s own)' : ''}
+          </summary>
+          <div style={styles.hint}>
+            Levels read the keys top to bottom. Move a key up to put it above another: with task above subject, one figure per task holds every subject.
+          </div>
+          {keys.map((key, index) => (
+            <div key={key} style={styles.factorRow} data-testid="key-order-row" data-key={key}>
+              <span style={styles.factorName}>{index + 1}. {key}</span>
+              <span>
+                <button
+                  type="button"
+                  style={styles.linkButton}
+                  data-testid="key-up"
+                  disabled={index === 0}
+                  onClick={() => {
+                    const next = moveKey(keys, key, -1)
+                    console.info('[Plot Studio] key_order', keys, '->', next)
+                    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
+                  }}
+                  title={`Move ${key} above ${keys[index - 1] ?? ''}`}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  style={styles.linkButton}
+                  data-testid="key-down"
+                  disabled={index === keys.length - 1}
+                  onClick={() => {
+                    const next = moveKey(keys, key, 1)
+                    console.info('[Plot Studio] key_order', keys, '->', next)
+                    dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
+                  }}
+                  title={`Move ${key} below ${keys[index + 1] ?? ''}`}
+                >
+                  ↓
+                </button>
+              </span>
+            </div>
+          ))}
+          {order && (
+            <button
+              type="button"
+              style={styles.linkButton}
+              data-testid="key-order-reset"
+              onClick={() => dispatchSpec({ type: 'setKeyOrder', order: [], dataset })}
+              title={`Back to the dataset's order: ${dataset.join(' › ')}`}
+            >
+              use the dataset’s order
+            </button>
+          )}
+        </details>
+      )}
     </Section>
   )
 }

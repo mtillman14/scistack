@@ -119,6 +119,11 @@ is run and its bars compared with the preview's).
 Known gap: a text variable still opens with no plot level (its count bar);
 it is not levelled.
 
+The GUI side of this section is `plot-studio-controls.md` › "The
+levels-first rail". A plot's own key order (`key_order`) changes which key
+is above which before any of the rules above run:
+`plot-layers-and-slots.md` › "Blank layers, column selection, key order".
+
 ## The spec fields
 
 | Field | Values | Owner of its meaning |

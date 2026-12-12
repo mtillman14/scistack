@@ -3292,3 +3292,37 @@ def test_the_variant_graph_lists_the_combinations_that_have_records(populated_db
     axis = next(a["column"] for a in graph["axes"] if a["kind"] == "param")
     assert sorted(c[axis] for c in graph["combinations"]) == ["20", "50"]
     assert graph["default_selection"] in graph["combinations"]
+
+
+def test_the_report_lists_the_columns_a_table_valued_variable_has_to_choose_from(populated_db):
+    """The Layer pane picks columns beside the Variable Variant
+    (levels-first plan, Stage 3/4): the choices come with the report
+    (`with_slot_columns`, from the catalog), the choice is the slot's
+    `columns`. A single-column variable has nothing to choose."""
+    import numpy as np
+    from scidb import BaseVariable
+
+    class MuscleTraces(BaseVariable):
+        pass
+
+    for subject in ("1", "2"):
+        for session in ("pre", "post"):
+            MuscleTraces.save(
+                {"RHAM": np.arange(6.0), "RTA": np.arange(6.0) + 1, "LMG": np.arange(6.0) + 2},
+                subject=int(subject), session=session,
+            )
+    opened = plot_service.describe(populated_db, "MuscleTraces", refresh=True)
+    (layer,) = opened["capabilities"]["layers"]
+    slot = next(iter(layer["slots"].values()))
+    assert slot["all_columns"] == ["RHAM", "RTA", "LMG"]
+    assert slot["columns"] is None, "nothing chosen: every column is drawn"
+
+    spec = opened["spec"]
+    name = next(iter(spec["layers"][0]["slots"]))
+    spec["layers"][0]["slots"][name]["columns"] = ["RHAM", "LMG"]
+    (layer,) = plot_service.capabilities_for(populated_db, spec)["layers"]
+    assert layer["slots"][name]["columns"] == ["RHAM", "LMG"]
+    assert layer["slots"][name]["all_columns"] == ["RHAM", "RTA", "LMG"], "still all three to choose from"
+
+    single = plot_service.describe(populated_db, "RawSignal")
+    assert next(iter(single["capabilities"]["layers"][0]["slots"].values()))["all_columns"] == []

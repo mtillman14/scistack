@@ -9,6 +9,8 @@ import {
   X_SLOT,
   addAxisLine,
   addLayer,
+  BLANK_LAYER_NAME,
+  blankLayer,
   emptyLayer,
   fillSlot,
   isAxisLine,
@@ -117,8 +119,19 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   const startAddLayer = useCallback((entry: AddLayerKind) => {
     console.info('[layers] add: type', entry.kind, entry.available ? '' : `(refused: ${entry.reason})`)
     if (!entry.available || !spec) return
-    const layer = emptyLayer(spec, entry.kind as Layer['kind'], KIND_LABELS[entry.kind] ?? entry.kind)
+    const layer = emptyLayer(spec, entry.kind as NonNullable<Layer['kind']>, KIND_LABELS[entry.kind] ?? entry.kind)
     console.info('[layers] added empty', layer.name, 'inputs', entry.slots)
+    setSpec(prev => (prev ? addLayer(prev, layer) : prev))
+    setSelectedLayer(layer.name)
+  }, [spec, setSelectedLayer])
+
+  /** "+ Add layer" (levels-first plan, Stage 2): a BLANK layer, added at
+   *  once and selected. It has no plot type: its variable brings one
+   *  (`fillLayerInput`), and the type can be changed afterwards. */
+  const addBlankLayer = useCallback(() => {
+    if (!spec) return
+    const layer = blankLayer(spec)
+    console.info('[layers] added blank', layer.name)
     setSpec(prev => (prev ? addLayer(prev, layer) : prev))
     setSelectedLayer(layer.name)
   }, [spec, setSelectedLayer])
@@ -132,7 +145,39 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     (layerName: string, slot: string, variable: string, variant: Record<string, string>) => {
       const layer = layersOf(spec).find(l => l.name === layerName)
       if (!spec || !layer) return
-      const typeLabel = KIND_LABELS[layer.kind] ?? layer.kind
+      // A blank layer has no type yet: the backend names one for its variable.
+      const blank = !layer.kind
+      const typeLabel = blank ? BLANK_LAYER_NAME : KIND_LABELS[layer.kind!] ?? layer.kind!
+      if (blank) {
+        const first = !leadLayer(spec)
+        console.info('[layers] input', layerName, slot, '=', variable, '(a blank layer: asking its plot type)',
+          first ? '(the plot\'s first variable: with its default figure)' : '')
+        const position = layersOf(spec).findIndex(l => l.name === layerName)
+        Promise.all([
+          callBackend('plot_layer_label', { spec, variable, variant }),
+          first ? callBackend('plot_describe', { variable, ...sourceParams }) : Promise.resolve(null),
+        ])
+          .then(([labelled, described]) => {
+            const { label = '', kind, slots = [slot] } = labelled as { label?: string; kind?: string; slots?: string[] }
+            const opened = (described as { spec?: Spec } | null)?.spec
+            const target = slots.includes('y') ? 'y' : slots.includes('value') ? 'value' : slots[0] ?? slot
+            console.info('[layers] blank layer', layerName, 'is a', kind, 'of', variable, 'in slot', target)
+            const edit = (prev: Spec): Spec => {
+              // The plot's first variable brings its default figure (levels,
+              // roles, colour); the layers and the plot's own name and look stay.
+              const base: Spec = opened
+                ? { ...opened, ...(prev.name ? { name: prev.name } : {}), ...(prev.style ? { style: prev.style } : {}), layers: prev.layers }
+                : prev
+              const typed = kind ? setLayerKind(base, layerName, kind as NonNullable<Layer['kind']>, slots) : base
+              return fillSlot(typed, layerName, target, variable, variant, BLANK_LAYER_NAME, label)
+            }
+            setSpec(prev => (prev ? edit(prev) : prev))
+            const named = layersOf(edit(spec))[position]?.name
+            if (named && named !== layerName) setSelectedLayer(current => (current === layerName ? named : current))
+          })
+          .catch(err => console.error('[layers] could not fill the blank layer', layerName, 'with', variable, err))
+        return
+      }
       const filling = !isFilled(layer) && isFilled({ ...layer, slots: { ...layer.slots, [slot]: { variable } } })
       console.info('[layers] input', layerName, slot, '=', variable, Object.keys(variant).length ? variant : '(default variant)',
         filling ? '(its first variable)' : '')
@@ -160,7 +205,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
               // type draws them (a type change re-keys the slots the same way).
               const typed = first.kind === layer.kind
                 ? first
-                : setLayerKind({ layers: [first] } as Spec, first.name, layer.kind, [slot]).layers![0]
+                : setLayerKind({ layers: [first] } as Spec, first.name, layer.kind!, [slot]).layers![0]
               const merged = layersOf(prev).map(l => (l.name === layerName ? { ...typed, ...l } : l))
               return fill({
                 ...opened,
@@ -235,7 +280,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
             // (its slots re-keyed as a type change re-keys them).
             if (chosen && chosen.kind !== first.kind) {
               console.info('[layers] first layer drawn as', chosen.kind, 'not', first.kind)
-              layer = setLayerKind({ layers: [layer] } as Spec, layer.name, chosen.kind as Layer['kind'], chosen.slots).layers![0]
+              layer = setLayerKind({ layers: [layer] } as Spec, layer.name, chosen.kind as NonNullable<Layer['kind']>, chosen.slots).layers![0]
             }
             // The variable's default figure (roles, groups, colour) with the
             // empty plot's own name and look kept.
@@ -250,7 +295,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
         return
       }
       // The type chosen first; without one (an older caller), the lead's.
-      const kind = (chosen?.kind ?? (lead.kind === 'custom' ? 'point' : lead.kind)) as Layer['kind']
+      const kind = (chosen?.kind ?? (lead.kind === 'custom' ? 'point' : lead.kind)) as NonNullable<Layer['kind']>
       const slotNames = chosen?.slots ?? Object.keys(lead.slots ?? { value: null })
       console.info('[layers] add', variable, 'as', kind, Object.keys(variant).length ? variant : '(default variant)')
       const layer = newLayer(lead, kind, slotNames, variable, variant, next.name || variable)
@@ -307,7 +352,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     if (!layer) return
     const custom = entry.function ? { function: entry.function } : undefined
     console.info('[layers] kind', layer.name, layer.kind, '->', entry.kind, entry.slots)
-    setSpec(prev => (prev ? setLayerKind(prev, layer.name, entry.kind as Layer['kind'], entry.slots ?? ['value'], custom) : prev))
+    setSpec(prev => (prev ? setLayerKind(prev, layer.name, entry.kind as NonNullable<Layer['kind']>, entry.slots ?? ['value'], custom) : prev))
   }, [drawn])
 
   // Which variables each row's slots may take (`plot_slot_candidates`, the
@@ -514,6 +559,7 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     addLayerFromPicker,
     fillLayerInput,
     startAddLayer,
+    addBlankLayer,
     addAxisLineLayer,
     axisCandidates,
     addKinds,

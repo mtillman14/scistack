@@ -115,3 +115,44 @@ Not yet redesigned   Filters, Combine, Group by…, Compare, Difference bars
   that would be Factors again. Stage 5.
 
 No open questions.
+
+## Changes made while implementing (2026-12-12)
+
+All six stages are built. What differs from the plan above:
+
+- **Columns are picked in the Layer pane, not in the canvas popup.** A
+  "Columns" fold sits directly under the Variable Variant button (ticks per
+  column, "all columns"). `VariantDagPopup` is unchanged. The list of
+  columns comes with the capability report (`plot_service.with_slot_columns`,
+  from the catalog).
+- **No load pushdown for `Slot.columns`.** The whole variable is still read
+  once and cached; `reduce.layers.select_columns` filters the rows. Pushdown
+  can be added behind the same function if a wide table is slow.
+- **Mixed shapes are not refused.** The value's shape is re-read from the
+  columns kept, so a table with a number column and a trace column is
+  whichever was chosen. Choosing both at once keeps today's behaviour.
+- **`key_order` is a list on the plot only** (not a stored order's name),
+  applied by `reduce.layers.reorder_keys` to the stacked table rather than
+  inside `hierarchy_keys`, so every reader of the table agrees.
+- **Hidden, not removed:** Shelves and Factors are folded into "Roles key by
+  key" inside Not yet redesigned › Structure when the plot has a figure
+  level. The **Grouping** section stays visible: "Group by…" (grouping by a
+  recorded variable) lives there and has no replacement yet.
+- **"Arranged as"** (Figure › Inside each figure) offers Automatic / On the
+  same axes / by colour / In separate panels for the keys between the figure
+  and the first layer's marks, and for a table's columns. It writes the
+  explicit role, `groups` and `color`.
+- **Overlay rule added:** `CompiledSpec.lead_level`. An overlay's mark key
+  is a panel unless the first layer also puts it on the same axes
+  (otherwise the overlay was drawn twice, once per panel).
+- **Dataset keys and columns** reach the report through two small caches in
+  `plot_service` filled when the catalog is read, because a blank plot has
+  no table.
+- **Known gap:** a text (categorical) variable is not levelled; it keeps its
+  count bars and may have no figure level.
+- **e2e:** the new flow is a new file,
+  `scistack-gui/tests/e2e/test_plot_levels_first_journey.py` (5 journeys).
+  Three tests of the old type-first flow in `test_plot_layers_journey.py`
+  are skipped with a pointer, not deleted.
+- **Spread** for an averaged layer is in the Layer pane; "show the records
+  under the mean" is still in Not yet redesigned › Statistics.

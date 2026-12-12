@@ -1,6 +1,8 @@
 // Section 3 of the three-section rail (.claude/plan-plot-studio-three-section-rail.md):
-// what belongs to the whole figure and to no one layer. "One figure per …"
-// first (it decides what a figure is), then how the figure reads: axes and
+// what belongs to the whole figure and to no one layer. "One figure per" is
+// pinned above the Layers list (levels-first plan); here: what is inside
+// each figure (the default mark level, how the keys in between are laid
+// out, the key order), then how the figure reads: axes and
 // their limits, tick labels, colours, text sizes, titles and labels, size.
 //
 // The sections are the ones the Appearance group always had, mounted here
@@ -8,7 +10,7 @@
 import type { PlotStudioState } from './usePlotStudio'
 import { Group } from '../Studio/RailGroup'
 import { AppearanceGroup, DataGroup, StructureGroup, StatisticsGroup } from './PlotStudioRail'
-import { ColourByKeySection, FigureLevelSection } from './FigureGroup'
+import { ColourByKeySection, InsideFigureSection } from './FigureGroup'
 import { WHOLE_DATASET } from './layers'
 
 export function FigureSettings({ s }: { s: PlotStudioState }) {
@@ -23,7 +25,7 @@ export function FigureSettings({ s }: { s: PlotStudioState }) {
       onToggle={() => toggleGroup('figure')}
       summary={`${per} · ${figWidth}×${figHeight}`}
     >
-      <FigureLevelSection s={s} />
+      <InsideFigureSection s={s} />
       <AppearanceGroup s={s} bare />
     </Group>
   )

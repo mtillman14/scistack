@@ -163,6 +163,7 @@ def rail_dom(page, step: str) -> dict:
     return dom
 
 
+@pytest.mark.skip(reason="The type-first '+ Add layer' and the 'Mean ± spread' type were replaced by the levels-first rail (2026-12-12): tests/e2e/test_plot_levels_first_journey.py walks the new flow. Kept for the record.")
 def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
     open_canvas(page, server)
     node(page, "variable", "KneeAngle").click()
@@ -223,6 +224,7 @@ def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
     assert page.smoke_errors == [], page.smoke_errors
 
 
+@pytest.mark.skip(reason="The type-first '+ Add layer' and the 'Mean ± spread' type were replaced by the levels-first rail (2026-12-12): tests/e2e/test_plot_levels_first_journey.py walks the new flow. Kept for the record.")
 def test_event_lines_and_the_type_first_add_layer(page, server):
     """plan-plot-per-layer-reduction, Stage 8, both workflows of 2026-12-10:
 
@@ -313,6 +315,7 @@ def _wait_dom(page, condition: str) -> None:
         ) from exc
 
 
+@pytest.mark.skip(reason="The type-first '+ Add layer' and the 'Mean ± spread' type were replaced by the levels-first rail (2026-12-12): tests/e2e/test_plot_levels_first_journey.py walks the new flow. Kept for the record.")
 def test_add_layer_adds_an_empty_layer_at_once(page, server):
     """User, 2026-12-10: "+ Add layer" adds the layer immediately, with every
     setting at its default in the Layer pane. Its input is empty, drawn as a
@@ -433,7 +436,7 @@ def _sent(response) -> dict:
 def test_the_three_section_rail_layers_list(page, server):
     """The rail's first two sections (plan-plot-studio-three-section-rail):
     the Layers list (select, duplicate, hide, reorder, delete) and the
-    selected layer's settings (function, call once per)."""
+    selected layer's settings (plot type, one line per)."""
     open_canvas(page, server)
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
@@ -485,23 +488,24 @@ def test_the_three_section_rail_layers_list(page, server):
     page.get_by_role("button", name="Cancel").click()
     page.wait_for_function("() => ![...document.querySelectorAll('div, h2, h3, span')].some(e => e.children.length === 0 && /^Data of layer /.test(e.textContent))", timeout=STEP_TIMEOUT_MS)
 
-    # The copy becomes the mean ± spread, on top of the trials' lines.
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and "band" in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS) as resolved:
-        page.get_by_test_id("layer-function").select_option("band")
+    # The copy becomes the mean ± spread, on top of the trials' lines: its
+    # LEVEL says so (levels-first rail, L2: a line and its mean are one type).
+    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and '"level":"subject"' in (r.request.post_data or "").replace(" ", ""), timeout=STEP_TIMEOUT_MS) as resolved:
+        page.get_by_test_id("layer-level").select_option("subject")
     body = _resolved(resolved.value)
     layers = _sent(resolved.value)["layers"]
-    assert [(layer["kind"], bool(layer.get("summary"))) for layer in layers] == [("line", False), ("band", True)]
+    assert [(layer["kind"], layer.get("level")) for layer in layers] == [("line", None), ("line", "subject")]
     log.info("[rail] line + mean: %d figure(s), the mean called once per %r", body["figure_count"], layers[1].get("level"))
     log.info("[rail] sent spec: %s", json.dumps(_sent(resolved.value))[:3000])
     assert body["figure_count"] == 2
     page.wait_for_function("() => { const s = document.querySelector('[data-testid=layer-level]'); return s && s.value === 'subject' }", timeout=STEP_TIMEOUT_MS)
     dom = rail_dom(page, "the copy is a mean")
     screenshot(page, server, "rail-3-line-and-mean")
-    assert [r["kind"] for r in dom["rows"]] == ["Line", "Mean ± spread"]
-    assert dom["fn"]["value"] == "band"
-    # Call once per: the backend's levels; the deepest is refused for a mean.
-    assert [(o["value"], o["disabled"]) for o in dom["level"]["options"]] == [("subject", False), ("trial", True)], dom["level"]
-    assert "Shade" not in dom["labels"] and "Line thickness" in dom["labels"] and dom["colourInput"], dom["labels"]
+    assert [r["kind"] for r in dom["rows"]] == ["Line", "Line"]
+    assert dom["fn"]["value"] == "line"
+    # One line per: the figure's own, then the backend's levels.
+    assert [(o["value"], o["disabled"]) for o in dom["level"]["options"]] == [("", False), ("*", False), ("subject", False), ("trial", False)], dom["level"]  # an overlay may also be coarser than the figure (D6)
+    assert "Line thickness" in dom["labels"] and dom["colourInput"], dom["labels"]
     assert dom["coarser"] is None and dom["warning"] is None
     # Seen in the screenshot (2026-12-10): the mean read "one line per trial", the line's words.
     assert dom["markText"] is None, dom["markText"]
@@ -527,10 +531,10 @@ def test_the_three_section_rail_layers_list(page, server):
         rows.nth(1).get_by_test_id("layer-visible").uncheck()
     _resolved(resolved.value)
     hidden = _sent(resolved.value)["layers"][1]
-    assert hidden["visible"] is False and hidden["kind"] == "band" and hidden.get("summary") is True
+    assert hidden["visible"] is False and hidden["kind"] == "line" and hidden.get("level") == "subject"
     dom = rail_dom(page, "the mean is hidden")
     assert [(r["shown"], r["opacity"]) for r in dom["rows"]] == [(True, "1"), (False, "0.5")]
-    assert dom["settingsLayer"] == copy and dom["fn"]["value"] == "band", "hidden, its settings still there"
+    assert dom["settingsLayer"] == copy and dom["fn"]["value"] == "line", "hidden, its settings still there"
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url and "visible" not in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS) as resolved:
         rows.nth(1).get_by_test_id("layer-visible").check()
     _resolved(resolved.value)

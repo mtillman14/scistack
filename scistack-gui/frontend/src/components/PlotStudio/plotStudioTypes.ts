@@ -61,6 +61,7 @@ export const KIND_LABELS: Record<string, string> = {
   strip: 'Strip (jittered)',
   spaghetti: 'Spaghetti (paired lines)',
   line: 'Line',
+  axis_line: 'Axis line',
   box: 'Box',
   violin: 'Violin',
   bar: 'Bar + error',
@@ -199,6 +200,23 @@ export interface LayerLevelChoice {
   level: string
   available: boolean
   reason: string | null
+  /** The keys a mark at this level averages over (`levels.averaged_keys`). */
+  averages?: string[]
+}
+
+/** One level of "One figure per" / the figure's default "One mark per"
+ *  (`capability.level_lists`): greyed with the backend's reason. */
+export interface FigureLevelChoice {
+  level: string
+  available: boolean
+  reason?: string | null
+}
+
+/** What one mark of a plot type is called, for "One … per". */
+export const MARK_WORDS: Record<string, string> = {
+  line: 'line', band: 'line', bar: 'bar', hbar: 'bar', box: 'box', violin: 'violin',
+  point: 'point', strip: 'point', scatter: 'point', connected: 'point', spaghetti: 'line',
+  regression: 'point',
 }
 
 /** A type a NEW layer may take on top of the first layer
@@ -221,12 +239,24 @@ export interface LayerSlotInfo {
   variant: Record<string, string>
   resolved: Record<string, string>
   label: string
+  /** The columns it draws of a table-valued variable (null: every one),
+   *  and the ones there are to choose from (`plot_service.with_slot_columns`;
+   *  empty for a single-column variable). */
+  columns?: string[] | null
+  all_columns?: string[]
 }
 
 /** One layer of the figure (`capability.layer_summary`, the one owner). */
 export interface LayerInfo {
   name: string
-  kind: string
+  /** The plot type as the rail names it: `line` for a stored band under a
+   *  figure level, null for a blank layer. */
+  kind: string | null
+  /** Levels first: the level the layer names itself (null: it uses the
+   *  figure's), the one it would inherit, and what its marks average over. */
+  own_level?: string | null
+  inherits_level?: string | null
+  averages?: string[]
   /** Its reduction group's position (`compiled.reduction_groups`; 0 = the
    *  lead's): layers of one group are reduced together, other groups apart
    *  and overlaid. Null for an axis line. */
@@ -436,6 +466,12 @@ export interface Capabilities {
   /** The types "+ Add layer" offers, each refused with its reason when it
    *  cannot go on top of the first layer (`capability.add_layer_kinds`). */
   add_layer?: AddLayerKind[]
+  /** "One figure per": every level, the impossible ones with a reason. */
+  figure_levels?: FigureLevelChoice[]
+  /** The figure's default "One mark per": the levels inside a figure. */
+  mark_levels?: FigureLevelChoice[]
+  /** The schema keys in this plot's order (`PlotSpec.key_order` applied). */
+  key_order?: string[]
   /** Set on an empty spec (no variable plotted): the blank studio. */
   empty?: boolean
   /** How each layer draws under a plot level (`capability.mark_plan`); `text`

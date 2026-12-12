@@ -34,13 +34,98 @@ export function figureLevelOptions(schemaKeys: string[]): LevelOption[] {
  *  per-key roles are cleared (an explicit role would win over the level, which
  *  is the opposite of what picking a level asks for). Clearing the level keeps
  *  whatever roles the backend reports next. */
-export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null): S {
+export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null, keys?: string[]): S {
   if (level === null) {
     const next = { ...spec }
     delete next.figure_level
     return next
   }
-  return { ...spec, figure_level: level, roles: {}, groups: [] }
+  const next = { ...spec, figure_level: level, roles: {}, groups: [] }
+  // The figure's default mark level cannot be above the figure: it goes
+  // back to automatic (`keys`: the plot's key order, outermost first).
+  const mark = spec.mark_level
+  if (mark && keys && level !== WHOLE_DATASET && (mark === WHOLE_DATASET || keys.indexOf(mark) < keys.indexOf(level))) {
+    delete next.mark_level
+  }
+  return next
+}
+
+// --- Levels first (.claude/plan-plot-studio-levels-first-rail.md) -------------
+// What a level MEANS is the backend's (`scistackplot.model.levels`); these
+// only write the fields.
+
+/** The figure's default "One mark per" (`PlotSpec.mark_level`): what every
+ *  layer that names no level of its own uses. Null = automatic, dropped. */
+export function setMarkLevel<S extends PlotSpec>(spec: S, level: string | null): S {
+  const next = { ...spec }
+  if (level) next.mark_level = level
+  else delete next.mark_level
+  return next
+}
+
+/** The plot's own key order (`PlotSpec.key_order`), outermost first. The
+ *  dataset's own order (`dataset`) is the default and is dropped. Roles set
+ *  per key are cleared: which key is above which decides them again. */
+export function setKeyOrder<S extends PlotSpec>(spec: S, order: string[], dataset: string[]): S {
+  const next = { ...spec, roles: {}, groups: [] }
+  if (order.length === 0 || order.join('\u0000') === dataset.join('\u0000')) delete next.key_order
+  else next.key_order = order
+  return next
+}
+
+/** `order` with `key` moved one place up (-1) or down (+1); unchanged at an end. */
+export function moveKey(order: string[], key: string, delta: -1 | 1): string[] {
+  const from = order.indexOf(key)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= order.length) return order
+  const next = [...order]
+  next.splice(from, 1)
+  next.splice(to, 0, key)
+  return next
+}
+
+/** How a key inside the figure is laid out ("Arranged as"). */
+export type Arrangement = 'auto' | 'axes' | 'colour' | 'panels'
+
+export const ARRANGEMENT_LABELS: Record<Arrangement, string> = {
+  auto: 'Automatic',
+  axes: 'On the same axes',
+  colour: 'On the same axes, by colour',
+  panels: 'In separate panels',
+}
+
+/** What the spec says about `key`'s arrangement: its explicit role, else automatic. */
+export function arrangementOf(spec: PlotSpec, key: string): Arrangement {
+  const role = spec.roles?.[key]
+  if (role === 'facet') return 'panels'
+  if (role === 'group') return spec.color === key ? 'colour' : 'axes'
+  return 'auto'
+}
+
+/** Arrange `key` inside the figure: an explicit role (it wins over the
+ *  level's own choice, `roles.figure_level_roles`), the grouping order kept
+ *  in the keys' order (`keys`, outermost first), and the colour. Automatic
+ *  removes the role and hands the key back to the level. */
+export function setArrangement<S extends PlotSpec>(spec: S, key: string, how: Arrangement, keys: string[]): S {
+  const roles: Record<string, string> = { ...(spec.roles ?? {}) }
+  if (how === 'auto') delete roles[key]
+  else roles[key] = how === 'panels' ? 'facet' : 'group'
+  const grouped = new Set((spec.groups ?? []).filter(name => name !== key))
+  if (how === 'axes' || how === 'colour') grouped.add(key)
+  const ordered = [...keys.filter(name => grouped.has(name)), ...[...grouped].filter(name => !keys.includes(name))]
+  const color = how === 'colour' ? key : spec.color === key ? null : spec.color
+  return { ...spec, roles: roles as S['roles'], groups: ordered, color }
+}
+
+/** The keys "Arranged as" is asked for: below the figure's level, down to
+ *  the first shown layer's mark level (`markLevel`; the keys below that are
+ *  averaged, the ones at or above the figure's make figures). */
+export function arrangedKeys(keys: string[], figureLevel: string | null | undefined, markLevel: string | null | undefined): string[] {
+  if (!figureLevel) return []
+  const from = figureLevel === WHOLE_DATASET ? 0 : keys.indexOf(figureLevel) + 1
+  if (figureLevel !== WHOLE_DATASET && from === 0) return []
+  const to = markLevel && keys.includes(markLevel) ? keys.indexOf(markLevel) + 1 : keys.length
+  return keys.slice(from, Math.max(from, to))
 }
 
 /** One `[key, value]` step: a location the Data view opened Plot Studio ON. */
@@ -97,6 +182,7 @@ export function isShown(layer: Layer): boolean {
  *  owner: a layer added from "+ Add layer" starts with every input empty and
  *  is not part of the figure until this is true. */
 export function isFilled(layer: Layer): boolean {
+  if (!layer.kind) return false
   if (layer.kind === 'custom') return true
   const slots = layer.slots ?? {}
   return Boolean(slots[Y_SLOT]?.variable || slots[VALUE_SLOT]?.variable)
@@ -213,6 +299,41 @@ export function emptyLayer(spec: PlotSpec, kind: PlotKind, typeLabel: string): L
   return { name: uniqueLayerName(spec, typeLabel), kind, slots: {} }
 }
 
+/** The name a blank layer has until its variable names it. */
+export const BLANK_LAYER_NAME = 'Layer'
+
+/** A BLANK layer ("+ Add layer", levels-first plan Stage 2): no plot type
+ *  and no variable. Choosing its variable gives it both a name and a type
+ *  (`plot_layer_label` → `roles.default_layer_kind`, the backend's). */
+export function blankLayer(spec: PlotSpec): Layer {
+  return { name: uniqueLayerName(spec, BLANK_LAYER_NAME), slots: {} }
+}
+
+/** The columns one slot draws of a table-valued variable (`Slot.columns`;
+ *  `reduce.layers.select_columns` owns what it means). Null, none, or every
+ *  one of `all` = every column, and the field is dropped. */
+export function setSlotColumns<S extends PlotSpec>(
+  spec: S, layer: string, slot: string, columns: string[] | null, all: string[] = [],
+): S {
+  return mapLayer(spec, layer, l => {
+    const current = l.slots?.[slot]
+    if (!current) return l
+    const next: Slot = { ...current }
+    const every = !columns || columns.length === 0 || (all.length > 0 && all.every(c => columns.includes(c)))
+    if (every) delete next.columns
+    else next.columns = all.length > 0 ? all.filter(c => columns.includes(c)) : columns
+    return { ...l, slots: { ...l.slots, [slot]: next } }
+  })
+}
+
+/** One column ticked or unticked. The last ticked column stays ticked: a
+ *  slot that draws no column draws nothing. */
+export function toggleColumn(chosen: string[] | null | undefined, all: string[], column: string, on: boolean): string[] {
+  const current = chosen && chosen.length > 0 ? chosen : all
+  const next = on ? all.filter(c => c === column || current.includes(c)) : current.filter(c => c !== column)
+  return next.length > 0 ? next : current
+}
+
 /** Whether `layer` still has the name `emptyLayer` gave it ("Line",
  *  "Line (2)"), so choosing the variable may rename the layer after it. */
 function hasTypeName(layer: Layer, typeLabel: string): boolean {
@@ -231,7 +352,9 @@ export function fillSlot<S extends PlotSpec>(
 ): S {
   const before = layersOf(spec).find(l => l.name === layer)
   if (!before) return spec
-  const next = setSlot(spec, layer, slot, { variable, variant })
+  // Another variant of the same variable keeps the columns chosen of it.
+  const kept = before.slots?.[slot]?.variable === variable ? before.slots?.[slot]?.columns : undefined
+  const next = setSlot(spec, layer, slot, kept ? { variable, variant, columns: kept } : { variable, variant })
   const after = layersOf(next).find(l => l.name === layer)!
   if (isFilled(before) || !isFilled(after) || !hasTypeName(before, typeLabel)) return next
   return renameLayer(next, layer, uniqueLayerName(next, variable, label))
@@ -348,6 +471,8 @@ export function setLayerKind<S extends PlotSpec>(
     const edited: Layer = { ...l, kind, slots: next }
     if (kind === 'custom' && custom) edited.custom = custom
     else if (kind !== 'custom') delete edited.custom
+    // An axis line's direction is that type's alone.
+    if (kind !== AXIS_LINE) delete edited.axis
     return edited
   })
 }
@@ -381,7 +506,7 @@ function withoutKey<T extends object, K extends keyof T>(obj: T, key: K): T {
 export function setSummary<S extends PlotSpec>(spec: S, summary: boolean, layer?: string): S {
   const layers = layersOf(spec).map(l => {
     if (isAxisLine(l) || (layer !== undefined && l.name !== layer)) return l
-    const kind: PlotKind = l.kind === 'line' && summary ? 'band' : l.kind === 'band' && !summary ? 'line' : l.kind
+    const kind: Layer['kind'] = l.kind === 'line' && summary ? 'band' : l.kind === 'band' && !summary ? 'line' : l.kind
     const next: Layer = summary ? { ...l, kind, summary: true } : withoutKey({ ...l, kind }, 'summary')
     return next
   })

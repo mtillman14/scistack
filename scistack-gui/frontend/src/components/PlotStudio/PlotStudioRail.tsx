@@ -592,6 +592,11 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         </Section>
       )}
 
+      {/* Hidden, not removed (levels-first plan, Stage 5): with a figure
+          level, "One figure per", each layer's level and Figure › Inside
+          each figure say what these said key by key. Folded away here. */}
+      <details data-testid="older-key-roles" open={!spec?.figure_level}>
+      <summary style={styles.hint}>{spec?.figure_level ? 'Roles key by key (replaced by the levels)' : 'Roles key by key'}</summary>
       {spec?.figure_level && (capabilities?.raw_shape ?? capabilities?.shape) !== '1d' && !leadLayer(spec)?.slots?.x?.variable ? (
         <ShelvesSection s={s} />
       ) : (
@@ -635,6 +640,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         ))}
       </Section>
       )}
+      </details>
 
       {faceted && (
         <Section

@@ -892,6 +892,8 @@ def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
             "summary": False, "level": None, "needs_x": False, "drops_x": False, "on_top": None,
         }
         for entry in add_layer_kinds(spec)
+        # Under a figure level a line and its mean are one type (L2).
+        if not (source.figure_level and entry["kind"] == PlotKind.BAND.value)
     ]
     out = []
     for layer in source.layers:
@@ -1601,6 +1603,8 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 as_kind = None
             if merged and as_kind is PlotKind.BAND:
                 continue
+            if as_kind is PlotKind.AXIS_LINE:
+                continue  # one entry, by its own rule (axis_line_entry below)
             if as_kind in BUILTIN_KINDS and possible is not None and as_kind not in possible:
                 available = False
                 reason = (

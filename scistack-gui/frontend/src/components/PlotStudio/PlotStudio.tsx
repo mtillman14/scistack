@@ -236,6 +236,7 @@ import { DataGroup, StructureGroup } from './PlotStudioRail'
 import { LayersList } from './LayersList'
 import { LayerSettings, CoarserNotice } from './LayerSettings'
 import { FigureSettings, ParkedGroup } from './FigureSettings'
+import { OneFigurePer } from './FigureGroup'
 import { RoleCaption, type CaptionItem } from './FigureGroup'
 
 // A difference bar or panel that arrives without one of its dicts goes to
@@ -744,6 +745,8 @@ export default function PlotStudio(props: Props) {
               input mid-edit keeps its text. */}
           <div style={styles.railPinned}>
             {viewSwitch}
+            {/* The first choice of a plot: what one figure is. */}
+            <OneFigurePer s={s} />
             <LayersList s={s} />
           </div>
           <div style={styles.railScroll}>

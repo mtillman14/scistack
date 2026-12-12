@@ -671,7 +671,7 @@ export function LayerRows({
             {kinds.length > 0 && (
               <select
                 data-testid="layer-kind-select"
-                value={row.kinds.find(k => k.kind === row.kind && (!k.function || k.selected))?.id ?? row.kind}
+                value={row.kinds.find(k => k.kind === row.kind && (!k.function || k.selected))?.id ?? row.kind ?? ''}
                 onChange={e => {
                   const entry = row.kinds.find(k => (k.id ?? k.kind) === e.target.value)
                   if (entry) onSetKind(index, entry)

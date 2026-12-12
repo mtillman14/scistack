@@ -5,6 +5,35 @@ and the toolbar over the figure. This file answers "where does control X go,
 and which field does it write?" when a control is added or moved.
 The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
+## The levels-first rail (2026-12-12)
+
+Plan: `.claude/plan-plot-studio-levels-first-rail.md`. What the levels mean:
+`plot-layers-and-levels.md` › "Levels first". The three sections below are
+unchanged in shape; this is what moved.
+
+| Where | Control | Writes | Backend owner of the choices |
+|---|---|---|---|
+| Pinned, above Layers | **One figure per** (`OneFigurePer`, FigureGroup.tsx) | `figure_level` (clears roles/groups; drops a `mark_level` left above it) | `capabilities.figure_levels`: every level, greyed with a reason. No "Not set" (shown only for a plot saved without a level) |
+| Layers list | **+ Add layer** (a button) | a blank layer `{name: "Layer", slots: {}}` | `slots.is_filled`: no type, not drawn |
+| Layer › Data | Variable Variant button per input, always shown (axis lines too) | `fillSlot`; on a blank layer also its `kind` | `plot_layer_label` → `roles.default_layer_kind` |
+| Layer › Data | **Columns** fold under the button | `slots[..].columns` | `slots[..].all_columns` (`plot_service.with_slot_columns`); `reduce.layers.select_columns` |
+| Layer | **Plot type** | `kind` (+ slots re-keyed) | `capabilities.layers[].kinds`, incl. "Axis line (event marker)"; no "Mean ± spread" under a figure level |
+| Layer | **One <mark> per** | `layers[].level`; "" = the figure's | `layers[].levels`, `own_level`, `inherits_level`, `averages` |
+| Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
+| Figure › Inside each figure | **One mark per** (default) | `mark_level` | `capabilities.mark_levels` |
+| Figure › Inside each figure | **Arranged as**, per in-between key | `roles[key]`, `groups`, `color` | `layers.arrangedKeys` picks the rows; the role wins over the level's |
+| Figure › Inside each figure | **Key order** (↑ ↓, reset) | `key_order` (clears roles/groups) | `capabilities.key_order`; `reduce.layers.reorder_keys` |
+| Not yet redesigned › Structure | "Roles key by key" fold: Shelves / Factors | as before | hidden under a figure level, not removed |
+
+The Layer pane's order is the workflow: Data → Plot type → One … per. A
+blank layer shows only its Data button; Plot type reads "choose the data
+first" until then.
+
+Pure edits: `layers.ts` (`blankLayer`, `setSlotColumns`, `toggleColumn`,
+`setMarkLevel`, `setKeyOrder`, `moveKey`, `setArrangement`, `arrangedKeys`),
+tested in `levelsFirst.test.ts`. In the browser:
+`tests/e2e/test_plot_levels_first_journey.py`.
+
 ## The three-section rail (2026-12-10)
 
 Plan and decisions: `.claude/plan-plot-studio-three-section-rail.md`. The

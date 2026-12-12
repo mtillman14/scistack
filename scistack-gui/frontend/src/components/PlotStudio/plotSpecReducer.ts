@@ -38,6 +38,11 @@ import {
   moveLayer,
   setLayerLevel,
   setLayerVisible,
+  setArrangement,
+  setKeyOrder,
+  setMarkLevel,
+  setSlotColumns,
+  type Arrangement,
   type FunctionChoice,
   layersOf,
   leadLayer,
@@ -104,6 +109,8 @@ export type PlotSpecAction =
   /** An input chosen on the canvas: variable and variant at once
    *  (`layers.fillSlot`: a layer's first variable also names it). */
   | { type: 'fillSlot'; layer: string; slot: string; variable: string; variant: Record<string, string>; typeLabel?: string }
+  /** "+ Add layer": a blank layer, already named (`layers.blankLayer`). */
+  | { type: 'addBlankLayer'; layer: Layer }
   | { type: 'setSlotVariant'; layer: string; slot: string; variant: Record<string, string> }
   | { type: 'setLayerColour'; layer: string; colour: string | null }
   | { type: 'setLayerLevel'; layer: string; level: string | null }
@@ -112,7 +119,14 @@ export type PlotSpecAction =
   | ({ type: 'setXMeasure'; name: string | null } & OnLayer)
   | { type: 'setTimeZone'; mode: string }
   // Figure (layers.ts)
-  | { type: 'setFigureLevel'; level: string | null }
+  /** `keys`: the plot's key order, so a default mark level left above the
+   *  new figure level is dropped (`layers.setFigureLevel`). */
+  | { type: 'setFigureLevel'; level: string | null; keys?: string[] }
+  // Levels first (layers.ts)
+  | { type: 'setMarkLevel'; level: string | null }
+  | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
+  | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[] }
+  | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
   | { type: 'setSummary'; summary: boolean; layer?: string }
   | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
@@ -159,7 +173,7 @@ function onLayer<S extends PlotSpecFields>(spec: S, name: string | undefined, ed
  *  (`kindForXMeasure`), the y variable keeps its slot object (variant and
  *  all) under the x–y name `y`, or `value` without an x. */
 function withX(layer: Layer, x: string | null): Layer {
-  const kind = kindForXMeasure(layer.kind, x)
+  const kind = kindForXMeasure(layer.kind ?? undefined, x)
   const valueName = valueSlotName(layer)
   const y = valueName ? layer.slots?.[valueName] : undefined
   const slots: Record<string, NonNullable<Layer['slots']>[string]> = {}
@@ -203,11 +217,21 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     case 'setXMeasure':
       // With an x variable only the x–y kinds draw, so the kind follows
       // (continuousKinds.kindForXMeasure).
-      return onLayer(spec, action.layer, l => withX(l, action.name))
+      return onLayer(spec, action.layer, l => (l.kind ? withX(l, action.name) : l))
     case 'setTimeZone':
       return { ...spec, time_zone: action.mode }
     case 'setFigureLevel':
-      return setFigureLevel(spec, action.level)
+      return setFigureLevel(spec, action.level, action.keys)
+    case 'setMarkLevel':
+      return setMarkLevel(spec, action.level)
+    case 'setKeyOrder':
+      return setKeyOrder(spec, action.order, action.dataset)
+    case 'setArrangement':
+      return setArrangement(spec, action.key, action.how, action.keys)
+    case 'setSlotColumns':
+      return setSlotColumns(spec, action.layer, action.slot, action.columns, action.all)
+    case 'addBlankLayer':
+      return addLayer(spec, action.layer)
     case 'setSummary':
       return setSummary(spec, action.summary, action.layer)
     case 'setShade':

@@ -9,13 +9,13 @@
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
-import { AddLayerControl } from './PlotStudioControls'
 import { KIND_LABELS } from './plotStudioTypes'
 import { duplicateLayer, isAxisLine, isFilled, isShown, layersOf, leadLayer, neighbourAfterRemoval, selectedLayerName } from './layers'
 import type { Layer } from '../../generated/api-types'
 
 /** What draws a layer, in the list's words. */
 export function functionLabel(layer: Layer): string {
+  if (!layer.kind) return 'no type yet'
   if (isAxisLine(layer)) return 'Axis line'
   if (layer.kind === 'custom') return layer.custom?.function ?? 'Your function'
   return KIND_LABELS[layer.kind] ?? layer.kind
@@ -23,8 +23,7 @@ export function functionLabel(layer: Layer): string {
 
 export function LayersList({ s }: { s: PlotStudioState }) {
   const {
-    spec, capabilities, dispatchSpec, selectedLayer, setSelectedLayer, setAddingVariant,
-    addKinds, axisCandidates, startAddLayer, addAxisLineLayer,
+    spec, capabilities, dispatchSpec, selectedLayer, setSelectedLayer, addBlankLayer,
   } = s
   // The row a dragged layer would land on, for the drop line.
   const [dragged, setDragged] = useState<string | null>(null)
@@ -152,7 +151,7 @@ export function LayersList({ s }: { s: PlotStudioState }) {
                 <span
                   style={styles.variantUnsetTag}
                   data-testid="layer-no-variable"
-                  title="No variable yet: choose one under Inputs. Until then this layer is not drawn."
+                  title="No variable yet: choose one under Data. Until then this layer is not drawn."
                 >
                   no variable
                 </span>
@@ -160,7 +159,10 @@ export function LayersList({ s }: { s: PlotStudioState }) {
               {shown && isFilled(layer) && info?.rows === 0 && (
                 <span style={styles.variantEmptyTag} title={info.notes.join('\n') || 'This layer drew no records'}>no data</span>
               )}
-              <span style={styles.layerRowKind} data-testid="layer-kind">{functionLabel(layer)}</span>
+              <span style={styles.layerRowKind} data-testid="layer-kind">
+                {/* The backend's name for it: a line and its mean are one type. */}
+                {info?.kind && !isAxisLine(layer) && layer.kind !== 'custom' ? KIND_LABELS[info.kind] ?? info.kind : functionLabel(layer)}
+              </span>
               <button
                 type="button"
                 style={styles.variantRemove}
@@ -178,13 +180,17 @@ export function LayersList({ s }: { s: PlotStudioState }) {
         })}
       </div>
       <div style={styles.layersFoot}>
-        <AddLayerControl
-          addKinds={addKinds}
-          axisCandidates={axisCandidates}
-          onAddKind={startAddLayer}
-          onAddAxisLine={addAxisLineLayer}
-          onAdd={() => setAddingVariant(true)}
-        />
+        {/* A blank layer: what it draws and how are chosen in its settings
+            below, in that order (levels-first plan, Stage 2). */}
+        <button
+          type="button"
+          style={styles.variantAdd}
+          data-testid="add-layer"
+          onClick={addBlankLayer}
+          title="Add a blank layer. Then choose its data, its plot type and its level in the Layer settings below."
+        >
+          + Add layer
+        </button>
         <button
           type="button"
           style={styles.variantAdd}

@@ -419,6 +419,7 @@ def _describe(
     with phase("catalog"):
         catalog = source.describe()
     _remember_dataset_keys(db, csv_path, catalog.get("schema_keys") or [])
+    _remember_dataset_columns(db, csv_path, catalog.get("measures") or [])
 
     if empty:
         from scistackplot import PlotSpec, capabilities
@@ -589,6 +590,37 @@ def _remember_dataset_keys(db, csv_path: str | None, keys: list[str]) -> None:
     _DATASET_KEYS[_keys_key(db, csv_path)] = [str(k) for k in keys]
 
 
+#: ``{dataset: {variable: [column]}}``: the columns of each table-valued
+#: variable as the catalog last listed them (``describe()["measures"][]
+#: .columns``, the owner), for the Layer pane's column picker. Remembered
+#: beside the schema keys for the same reason: the report is built where no
+#: catalog is at hand.
+_DATASET_COLUMNS: dict[tuple, dict[str, list[str]]] = {}
+
+
+def _remember_dataset_columns(db, csv_path: str | None, measures: list[dict]) -> None:
+    _DATASET_COLUMNS[_keys_key(db, csv_path)] = {
+        str(m["name"]): [str(c) for c in m.get("columns") or []] for m in measures if m.get("name")
+    }
+
+
+def with_slot_columns(report: dict, db, csv_path: str | None = None) -> dict:
+    """``report`` with every layer slot's ``all_columns``: the columns its
+    variable has to choose from (empty for a single-column variable, or
+    before any catalog was read). The slot's own choice is ``columns``
+    (``Slot.columns``); what choosing means is ``reduce.layers
+    .select_columns``."""
+    try:
+        known = _DATASET_COLUMNS.get(_keys_key(db, csv_path), {})
+    except Exception:  # no database open: nothing remembered either
+        known = {}
+    for layer in report.get("layers") or []:
+        for slot in (layer.get("slots") or {}).values():
+            columns = known.get(str(slot.get("variable")), [])
+            slot["all_columns"] = columns if len(columns) > 1 else []
+    return report
+
+
 def dataset_keys(db, csv_path: str | None = None) -> list[str] | None:
     """The dataset's schema keys as the catalog last listed them, or None
     before any catalog was read (the report then falls back to the keys of
@@ -611,7 +643,8 @@ def capability_report(spec, table, *, db=None, csv_path: str | None = None) -> d
     from scistack_gui.project.plot_types import plot_type_signatures
 
     keys = dataset_keys(db, csv_path) if (db is not None or csv_path) else None
-    return capabilities(spec, table, plot_types=plot_type_signatures(), schema_keys=keys)
+    report = capabilities(spec, table, plot_types=plot_type_signatures(), schema_keys=keys)
+    return with_slot_columns(report, db, csv_path) if (db is not None or csv_path) else report
 
 
 def variant_graph(

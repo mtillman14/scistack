@@ -182,6 +182,42 @@ Tests: `scistackplot/tests/test_layer_visibility.py` (the last section),
 `tests/e2e/test_plot_layers_journey.py::test_add_layer_adds_an_empty_layer_at_once`
 (reads the DOM at each step).
 
+## Blank layers, column selection, key order (2026-12-12)
+
+Levels-first plan (`.claude/plan-plot-studio-levels-first-rail.md`).
+
+**A blank layer** has no `kind` (`Layer.kind is None`). It is in the list,
+is never filled (`slots.is_filled`), and draws nothing. Its first variable
+brings a type: `roles.default_layer_kind(table, measure, lead_kind)` gives
+the first shown layer's type when the variable's shape can be drawn by it
+(`capability.kinds_for_shape`), else the variable's own default; never a
+band, an axis line or a `plot_` function. The GUI asks through
+`plot_layer_label`, which returns `{label, kind, slots}`.
+
+**An axis line is a plot type.** `capability.axis_line_entry` adds one
+"Axis line (event marker)" entry to every layer's `kinds`, available when
+the layer is not the first shown one, the first has a numeric axis, and the
+variable is one number or a short list per record.
+
+**`Slot.columns`** (a tuple of names, None = all) is which columns of a
+table-valued variable the slot draws: the plot's twin of `Var[[...]]`.
+`reduce.layers.select_columns` is its one reader. It keeps the rows of the
+selected field-factor levels, narrows that factor's levels (no empty panel)
+and re-reads the value's shape from the rows kept. A missing name is left
+out with a note; none left raises, listing the columns; a single-column
+variable ignores it with a note. Struct fields are named `column.field`,
+as the catalog lists them. Log: `[columns] Var: 2 of 3 column(s) [...]`.
+Tests: `scistackplotdb/tests/test_slot_columns.py`.
+
+**`PlotSpec.key_order`** is the plot's own order of the schema keys.
+`levels.ordered_keys` is the rule (named keys first, the rest as they
+were); `reduce.layers.reorder_keys` applies it once to the stacked table
+(schema levels, each key's depth, the factor order), so levels, roles, the
+fan-out and the exported `for_each` keys all follow. It is in the layer
+table's cache key. Log: `[key_order] plot uses [...] (default [...])`.
+Tests: `scistackplot/tests/test_key_order.py`,
+`scistackplotdb/tests/test_levels_first.py` (export parity).
+
 ## Hidden layers and draw order (2026-12-10)
 
 Plan: `.claude/plan-plot-studio-three-section-rail.md`, Stage 1.
