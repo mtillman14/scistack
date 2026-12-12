@@ -1,0 +1,106 @@
+"""Which records share ONE mark: the partition of a layer's records.
+
+Plan ``.claude/plan-layer-group-by-and-colour-by.md`` (user decisions,
+2026-12-12). The one idea:
+
+* a layer's marks are its records split by a SET of keys (its Group by,
+  and what it is coloured by);
+* records sharing a mark are averaged, and a mark holding one record is
+  drawn as is. Averaging is never a setting: it is what is left over.
+
+Until stage 4d-2 the set is still STORED as a level ("One line per
+session": ``Layer.level``, ``PlotSpec.mark_level``), which is a cut in the
+nested key order: the keys down to the level split the marks and the keys
+below it are averaged. This module is the one place that knows a level and
+a set are the same thing, in both directions:
+
+* :func:`group_keys` / :func:`averaged_keys`: a level, as the set it means;
+* :func:`lowered`: a set, as the nesting and the cut that draw it. Any set
+  is a cut once its keys are nested first, which a plot may already do
+  (``PlotSpec.key_order``, ``reduce.layers.reorder_keys``), so the
+  reduction never needs to know a set from a level.
+
+``model.levels`` (what a level means for roles, what the rail offers) asks
+here for the set; nothing else works it out.
+"""
+
+from __future__ import annotations
+
+from scistacklog import Log
+
+from .spec import WHOLE_DATASET
+
+LAYER = "scistackplot"
+
+
+def level_depth(level: str | None, depths: dict) -> float | None:
+    """The depth of a level: 0 for the whole dataset, None for no level or
+    one this table does not have."""
+    if level is None:
+        return None
+    if level == WHOLE_DATASET:
+        return 0
+    return depths.get(level)
+
+
+def inside_keys(keys: list[str], depths: dict, cut: float) -> list[str]:
+    """The keys drawn INSIDE a figure, outermost first: those below the
+    figure's cut (``levels.figure_cut``). The keys at or above it are the
+    figure itself."""
+    return [key for key in keys if depths[key] > cut]
+
+
+def averaged_keys(level: str | None, keys: list[str], depths: dict, cut: float) -> list[str]:
+    """The keys inside a figure that a layer at ``level`` averages: every
+    key below the level. ``[]`` for no level, or one this table lacks."""
+    own = level_depth(level, depths)
+    if own is None:
+        return []
+    return [key for key in inside_keys(keys, depths, cut) if depths[key] > own]
+
+
+def group_keys(level: str | None, keys: list[str], depths: dict, cut: float) -> list[str]:
+    """The SET a level means: the keys inside a figure that split a layer's
+    marks, outermost first. Everything inside the figure that
+    :func:`averaged_keys` does not average, so the two always partition
+    :func:`inside_keys`. No level (or one this table lacks) is every key:
+    every record is a mark."""
+    averaged = set(averaged_keys(level, keys, depths, cut))
+    return [key for key in inside_keys(keys, depths, cut) if key not in averaged]
+
+
+def lowered(group: list[str], inside: list[str]) -> tuple[list[str], str | None]:
+    """A set of keys as the machinery draws it: ``(nesting, level)``.
+
+    ``nesting`` is ``inside`` with the grouped keys first (each side in the
+    order it had), and ``level`` the last grouped key: cut there, the keys
+    above are exactly ``group`` and the keys below are averaged. An empty
+    group has no key to cut at: ``level`` is None and the caller names the
+    figure's own level (one mark per figure).
+
+    A group that is already a prefix of ``inside`` returns ``inside``
+    unchanged: a level is the special case that needs no re-nesting.
+    A name that is not in ``inside`` is ignored."""
+    chosen = [key for key in inside if key in set(group)]
+    rest = [key for key in inside if key not in set(group)]
+    return [*chosen, *rest], (chosen[-1] if chosen else None)
+
+
+def mark_sentence(mark: str, group: list[str], averaged: list[str]) -> str:
+    """What one mark is, in the rail's words: ``"Each line is one record:
+    nothing is averaged."`` / ``"Each line is the mean over trial."``"""
+    if not averaged:
+        return f"Each {mark} is one record: nothing is averaged."
+    return f"Each {mark} is the mean over {', '.join(averaged)}."
+
+
+def describe(name: object, level: str | None, keys: list[str], depths: dict, cut: float) -> tuple[list[str], list[str]]:
+    """``(group, averaged)`` for a layer at ``level``, logged: the one line
+    that says what partitions a layer's records, apart from what paints it."""
+    group = group_keys(level, keys, depths, cut)
+    averaged = averaged_keys(level, keys, depths, cut)
+    Log.debug(
+        "[partition] %s: marks per %s, averaged over %s (stored as level %s)",
+        name, group or "figure", averaged or "nothing", level, layer=LAYER,
+    )
+    return group, averaged

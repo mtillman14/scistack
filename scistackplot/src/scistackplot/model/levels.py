@@ -52,6 +52,8 @@ from typing import TYPE_CHECKING
 
 from scistacklog import Log
 
+from . import partition
+from .partition import averaged_keys, level_depth  # noqa: F401 (the owner; read here by name)
 from .spec import WHOLE_DATASET, PlotKind, Role
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -70,17 +72,6 @@ def summarises(kind: PlotKind) -> bool:
     """Whether a layer of ``kind`` draws one summary per call (module
     docstring). The one owner of "is this function a summary"."""
     return kind in SUMMARISING_KINDS
-
-
-def level_depth(level: str | None, depths: dict) -> float | None:
-    """The schema depth of a level: 0 for the whole dataset, None for no
-    level or one this table does not have."""
-    if level is None:
-        return None
-    if level == WHOLE_DATASET:
-        return 0
-    depth = depths.get(level)
-    return None if depth is None else depth
 
 
 def figure_cut(spec, depths: dict, *, quiet: bool = False) -> float:
@@ -150,15 +141,6 @@ def inherit(spec):
 _NUMERIC_KINDS = (PlotKind.LINE, PlotKind.BAND, PlotKind.SCATTER, PlotKind.CONNECTED, PlotKind.REGRESSION)
 
 
-def averaged_keys(level: str | None, keys: list[str], depths: dict, cut: float) -> list[str]:
-    """The keys INSIDE a figure that a layer at ``level`` averages: every
-    key below the level. ``[]`` for no level, or one this table lacks."""
-    own = level_depth(level, depths)
-    if own is None:
-        return []
-    return [key for key in keys if depths[key] > cut and depths[key] > own]
-
-
 def settle(spec, table):
     """``spec`` (a ``CompiledSpec``) with ``summary`` and the line/band kind
     DERIVED from its level and ``table``'s keys (module docstring, "Levels
@@ -178,7 +160,8 @@ def settle(spec, table):
     keys = hierarchy_keys(table)
     depths = table.factor_depths
     cut = figure_cut(spec, depths, quiet=True)
-    averaged = averaged_keys(spec.level, keys, depths, cut)
+    # What the level MEANS is the partition's (model.partition, the one owner).
+    _, averaged = partition.describe(spec.drawn_layer_names, spec.level, keys, depths, cut)
     summary = bool(averaged)
     swap = {PlotKind.LINE: PlotKind.BAND} if summary else {PlotKind.BAND: PlotKind.LINE}
     kind = swap.get(spec.kind, spec.kind)
@@ -315,6 +298,13 @@ def coarser_than_figure(layer: "Layer", figure_level: str | None, depths: dict, 
     )
 
 
+def _cut_for(cut: float, own: float | None, lead: bool) -> float:
+    """The figure cut a layer's averaging is counted from: the figure's, or
+    the layer's own level when it is drawn over another layer and COARSER
+    than the figure (D6: it then covers several figures)."""
+    return min(cut, own) if own is not None and not lead else cut
+
+
 def _per(level: str | None) -> str:
     return "the whole dataset" if level == WHOLE_DATASET else str(level)
 
@@ -342,7 +332,9 @@ def level_report(
         names.
     ``levels``
         ``[{level, available, reason, averages}]``, outermost first:
-        ``averages`` are the keys one mark of that level averages. The whole
+        ``averages`` are the keys one mark of that level averages and
+        ``group_by`` the keys that split its marks (``model.partition``:
+        the two partition the keys inside the figure). The whole
         dataset is offered when the figure is of the whole dataset, or to a
         layer drawn over another (D6). A level ABOVE the figure's is greyed
         for the first shown layer, which sets the figures; a type that needs
@@ -365,6 +357,7 @@ def level_report(
             "inherits": None,
             "levels": [],
             "averages": [],
+            "group_by": [],
             "coarser_than_figure": None,
         }
     deepest = keys[-1]
@@ -403,7 +396,8 @@ def level_report(
                 "level": key,
                 "available": reason is None,
                 "reason": reason,
-                "averages": averaged_keys(key, keys, depths, min(cut, own) if own is not None and not lead else cut),
+                "averages": averaged_keys(key, keys, depths, _cut_for(cut, own, lead)),
+                "group_by": partition.group_keys(key, keys, depths, _cut_for(cut, own, lead)),
             }
         )
     own_depth = level_depth(effective, depths)
@@ -412,9 +406,10 @@ def level_report(
         "own": layer.level,
         "inherits": inherits,
         "levels": levels,
-        "averages": averaged_keys(
-            effective, keys, depths, min(cut, own_depth) if own_depth is not None and not lead else cut
-        ),
+        "averages": averaged_keys(effective, keys, depths, _cut_for(cut, own_depth, lead)),
+        # The same choice as a SET (plan-layer-group-by-and-colour-by, 4d-1):
+        # the keys that split this layer's marks.
+        "group_by": partition.group_keys(effective, keys, depths, _cut_for(cut, own_depth, lead)),
         "coarser_than_figure": coarser_than_figure(
             replace(layer, level=effective), figure_level, depths, lead=lead
         ),

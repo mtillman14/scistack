@@ -337,3 +337,24 @@ A spec with no layers is valid (`PlotSpec.empty()`, `is_empty`):
   cases in `test_figure_level.py`, `test_plot_service.py` (`figure_at`),
   frontend `dataView.test.ts` / `layers.test.ts`, and
   `scistack-gui/tests/e2e/test_data_view_plot_journey.py`.
+
+## A level is a set of keys: `model.partition` (2026-12-12)
+
+Plan `.claude/plan-layer-group-by-and-colour-by.md`, stage 4d-1. "One line
+per session" (a level) and "Group by subject, session" (a set) are the same
+statement: the keys down to the level split a layer's marks, the keys below
+are averaged. `scistackplot/model/partition.py` is the one place that knows
+this, in both directions:
+
+| Function | Answers |
+|---|---|
+| `group_keys(level, keys, depths, cut)` | the keys inside a figure that split the marks |
+| `averaged_keys(level, keys, depths, cut)` | the keys averaged (the rest of the keys inside the figure) |
+| `lowered(group, inside)` | a set as `(nesting, level)`: its keys nested first, cut after the last |
+| `mark_sentence(mark, group, averaged)` | "Each line is the mean over trial." |
+
+`levels.settle` and `levels.level_report` ask it; `level_report` returns
+`group_by` beside `averages`. Nothing is stored differently yet: the level
+is still `Layer.level` / `PlotSpec.mark_level`. Log (DEBUG): `[partition]
+<layers>: marks per [...], averaged over [...] (stored as level L)`. Tests:
+`scistackplot/tests/test_partition.py`.

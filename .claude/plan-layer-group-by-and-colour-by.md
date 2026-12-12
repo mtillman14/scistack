@@ -41,9 +41,15 @@ Decided:
 
 For one layer in a figure made per F ("One figure per"):
 
-    partition keys = F's keys  ∪  the layer's Group by  ∪  its Colour by
+    partition keys = the layer's Group by  ∪  its Colour by
     one mark       = the records sharing a value of every partition key
     drawn as       = the record itself (one), or mean ± spread (several)
+    a figure shows = every mark consistent with it
+
+(Restated 2026-12-12, user-confirmed: the figure's keys are NOT forced into
+every layer's partition, so a layer may be coarser than the figure, e.g. a
+session mean shown in each trial's figure. The first shown layer sets the
+figures, so its Group by always contains the figure's keys.)
 
 Order never changes the marks. Order (the Grouping order list) only decides
 how Group by keys nest on the axis and in panels.
@@ -213,7 +219,7 @@ renderers keep reading a nested table and a cut, unchanged.
 
 Sub-stages, each a commit that leaves every suite green:
 
-- **4d-1. The owner, reading today's fields.** `model/partition.py`:
+- **4d-1 (DONE 2026-12-12). The owner, reading today's fields.** `model/partition.py`:
   `group_keys(spec, layer, table)` (the set, from `layer.level` /
   `mark_level` / `summary` as they are today), `lowered(spec, layer,
   table)` (nesting + cut) and `mark_sentence`. `levels.inherit`, `settle`
@@ -305,3 +311,34 @@ feature should land in those files until 4a is in.
 - Order: 4d first, then 4a-4c, then 4e. "One … per" is therefore replaced
   before any new colour control is added to drawn layers.
 - Exporting axis lines to code: separate from this plan.
+
+## Changes made while implementing
+
+### 4d-1 (2026-12-12)
+
+- `scistackplot/model/partition.py`: `inside_keys`, `group_keys`,
+  `averaged_keys` (moved from `levels`), `lowered`, `mark_sentence`,
+  `describe` (the `[partition] <layers>: marks per [...], averaged over
+  [...] (stored as level L)` DEBUG line). `levels.settle` and
+  `levels.level_report` ask it; the report gained `group_by` beside
+  `averages`, for the effective level and for each offered one. No
+  behaviour change. Tests: `scistackplot/tests/test_partition.py`.
+- **Found: the figure does not always split a layer.** The rule above says
+  partition keys = the figure's keys ∪ Group by ∪ Colour by. Today a layer
+  drawn over another may be COARSER than the figure (decision D6: session
+  means in every trial's figure of that session), so its marks are not
+  split by the figure's key. To keep that, the rule for 4d-2 is: **a
+  layer's marks are split by its own Group by and Colour by only; a figure
+  shows every mark consistent with it.** The first shown layer still sets
+  the figures, so its Group by always contains the figure's keys. This is
+  the same "a layer either carries a key or does not" rule as the flat
+  list of keys. CONFIRMED by the user 2026-12-12: this is the rule.
+- **Found: what the other keys do differs by plot type.** For a line or
+  scatter, a grouped key that is not the mark itself is drawn as PANELS;
+  for a bar or box, grouped keys are nested x ticks (at most
+  `MAX_X_LAYERS`, the rest panels). `levels.inside_roles` / `tick_keys`
+  own that and are untouched: Group by says which keys split, "Arranged
+  as" says how each is shown.
+- **Not moved yet:** the DEFAULT level per plot type (`level_report`:
+  deepest key for numeric, outermost inside key for bars, the old
+  `summary` switch). 4d-2 turns each into a default Group by at migration.
