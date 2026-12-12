@@ -942,6 +942,7 @@ def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:
                 "level": None,
                 "own_level": layer.level,
                 "inherits_level": None,
+                "group_by": None,
                 "averages": [],
                 "levels": [],
                 "coarser_than_figure": None,
@@ -1601,10 +1602,16 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
             and layer.kind not in (PlotKind.CUSTOM, PlotKind.HEATMAP)
             and not text_measure
         )
+        # Its own reduction group's keys: a Group by nests that table for
+        # itself (reduce.layers), so the first layer's order is not its own.
+        own_index = group_of.get(layer.name, 0)
+        part = table.overlays[own_index - 1] if 0 < own_index <= len(table.overlays) else table
+        own_keys = hierarchy_keys(part) if part is not None else level_keys
+        own_depths = part.factor_depths if part is not None else level_depths
         level = layer_levels.level_report(
             layer,
-            level_keys if levelled else [],
-            level_depths,
+            own_keys if levelled else [],
+            own_depths,
             source.figure_level,
             lead=is_lead,
             mark_level=source.mark_level,
@@ -1680,6 +1687,17 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                 "averages": level["averages"],
                 "levels": level["levels"],
                 "coarser_than_figure": level["coarser_than_figure"],
+                # "Group by": the same choice as a set of keys (4d-4). The
+                # level fields above go when the rail reads this (4d-5).
+                "group_by": layer_levels.group_by_report(
+                    layer,
+                    own_keys if levelled else [],
+                    own_depths,
+                    source.figure_level,
+                    level["level"],
+                    lead=is_lead,
+                    needs_sample=layer.kind in SAMPLE_NEEDING_KINDS and layer.kind is not PlotKind.BAND,
+                ),
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
                 "style": list(style_settings(shown_kind)),
                 "slots": slots,

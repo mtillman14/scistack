@@ -448,6 +448,87 @@ def level_report(
     }
 
 
+def group_by_report(
+    layer: "Layer",
+    keys: list[str],
+    depths: dict,
+    figure_level: str | None,
+    level: str | None,
+    *,
+    lead: bool,
+    needs_sample: bool = False,
+) -> dict | None:
+    """What the rail's "Group by" shows for ``layer``
+    (plan-layer-group-by-and-colour-by, 4d-4), or None without a plot level:
+
+    ``keys``
+        The keys that split its marks, outermost first: its stored
+        ``Layer.group_by``, else the set its ``level`` (the one in effect,
+        from :func:`level_report`) means.
+    ``stored``
+        Whether the set is the layer's own (``Layer.group_by``) or still
+        read from a level.
+    ``figure_keys``
+        The keys that make the figures. The first shown layer sets the
+        figures, so these always split it and are not offered to it.
+    ``offers``
+        ``[{key, chosen, available, reason}]``: every key the layer can be
+        split by. A layer drawn over another is offered the figure's keys
+        too (leaving one out makes it coarser than the figure). A choice
+        that would leave one record per mark is refused for a plot type
+        that draws a distribution.
+    ``averages``
+        The offered keys not chosen: what one mark is the mean over.
+    ``every_record``
+        Whether nothing is averaged.
+    ``marks_text``
+        ``partition.mark_sentence``: "Each line is the mean over trial."
+
+    ``keys`` and ``depths`` are the layer's OWN reduction group's (its table
+    is nested for its set)."""
+    if figure_level is None or not keys:
+        return None
+    cut = 0 if figure_level == WHOLE_DATASET else depths.get(figure_level, math.inf)
+    figure_keys = [key for key in keys if depths[key] <= cut]
+    offered = [key for key in keys if depths[key] > cut] if lead else list(keys)
+    if layer.group_by is not None:
+        named = set(layer.group_by) | (set(figure_keys) if lead else set())
+    else:
+        own = level_depth(level, depths)
+        named = set(keys) if own is None else {key for key in keys if depths[key] <= own}
+        if lead:
+            named |= set(figure_keys)
+    chosen = [key for key in offered if key in named]
+    averages = [key for key in offered if key not in named]
+    offers = []
+    for key in offered:
+        after = set(chosen) ^ {key}
+        reason = None
+        if needs_sample and after == set(offered):
+            reason = (
+                f"Grouped by every key, one mark is one record, and a {layer.kind.label} "
+                f"draws a distribution of several. Leave at least one key out."
+            )
+        offers.append({"key": key, "chosen": key in named, "available": reason is None, "reason": reason})
+    report = {
+        "keys": chosen,
+        "stored": layer.group_by is not None,
+        "figure_keys": figure_keys if lead else [],
+        "offers": offers,
+        "averages": averages,
+        "every_record": not averages,
+        # Line and mean ± spread are one plot type under a plot level (L2).
+        "marks_text": partition.mark_sentence(
+            "line" if layer.kind is PlotKind.BAND else layer.kind.label, chosen, averages
+        ),
+    }
+    Log.debug(
+        "[partition] %s offers: group by %s of %s (figure keys %s, stored=%s)",
+        layer.name, chosen, offered, report["figure_keys"], report["stored"], layer=LAYER,
+    )
+    return report
+
+
 def figure_level_report(
     schema_keys: list[str], keys: list[str] | None, variable: str | None = None
 ) -> list[dict]:

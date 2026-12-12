@@ -375,3 +375,20 @@ draws at level session: one bar per session, averaged over subjects and
 trials, without touching the figure's Grouping order. The figure's own keys
 always stay outermost. Layers with different sets are reduced apart
 (`REDUCTION_FIELDS`). Tests: `scistackplot/tests/test_group_by.py`.
+
+### What the rail is told: `layers[].group_by` (2026-12-12, stage 4d-4)
+
+`levels.group_by_report`, in each layer's capabilities entry (None without
+a plot level):
+
+| Field | Meaning |
+|---|---|
+| `keys` | the keys that split its marks (stored set, else the level's) |
+| `stored` | whether it is `Layer.group_by` or still read from a level |
+| `figure_keys` | the figure's keys: always split the first shown layer, so not offered to it |
+| `offers` | `[{key, chosen, available, reason}]`; a layer drawn over another is offered the figure's keys too |
+| `averages` / `every_record` | the offered keys not chosen / none of them |
+| `marks_text` | "Each line is the mean over trial." |
+
+The older `level`, `own_level`, `inherits_level`, `levels`, `averages`
+fields are still sent until the rail reads this one (4d-5).

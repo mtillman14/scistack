@@ -239,7 +239,7 @@ Sub-stages, each a commit that leaves every suite green:
   categorical x shared by layers with different sets is refused with the
   reason. Tests: bars per task over subjects; two line layers with
   different sets in one figure.
-- **4d-4. Capabilities.** `layers[].group_by` (chosen, and the offers with
+- **4d-4 (DONE 2026-12-12; old fields go in 4d-5). Capabilities.** `layers[].group_by` (chosen, and the offers with
   refusal reasons: the variable's keys below the figure level, joined
   variables), `marks_text`. `levels`, `own_level`, `inherits_level`,
   `averages` and the figure's `mark_levels` go.
@@ -373,3 +373,27 @@ feature should land in those files until 4a is in.
   different sets (4d-3). Layers with different sets are separate reduction
   groups, as layers with different levels already are; whether a refusal
   is still needed is to be checked in 4d-4 with a bar + bar case.
+
+### 4d-4 (2026-12-12)
+
+- `levels.group_by_report` -> capabilities `layers[].group_by`:
+  `{keys, stored, figure_keys, offers[{key, chosen, available, reason}],
+  averages, every_record, marks_text}`, or None without a plot level. Read
+  on the layer's OWN reduction group's table (a stored set nests it), so
+  `level_report` now gets that group's keys too.
+- The first shown layer is offered only the keys inside the figure
+  (`figure_keys` always split it); a layer drawn over another is offered
+  every key, so leaving a figure key out makes it coarser than the figure.
+- Refused: a choice that would group a box / violin / histogram / density
+  by every offered key (one record per mark).
+- **Changed: the old fields stay until 4d-5** (`levels`, `own_level`,
+  `inherits_level`, `averages`, the figure's `mark_levels`): the rail
+  still reads them, and removing them now would break it for one commit.
+- **Settled: no refusal for a categorical x shared by different sets.**
+  Two bar layers grouped by [session] and [subject] are each averaged by
+  their own set and drawn on one axis (tested). Nothing to refuse.
+- **Not offered yet:** joined grouping variables that are not in the
+  table. The keys offered are the table's (schema keys and the variables
+  already joined by the figure's Group by). Adding one from the layer's
+  row is 4a's "+ ..." (the same RPCs as Colour by).
+- Tests: 8 more in `scistackplot/tests/test_group_by.py` (41).
