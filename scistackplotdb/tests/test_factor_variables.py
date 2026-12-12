@@ -50,6 +50,17 @@ def _spec(**kwargs) -> PlotSpec:
     return PlotSpec.of(variable, base.pop("kind", None), **base)
 
 
+def _inside(**kwargs) -> PlotSpec:
+    """:func:`_spec` with the grouping variable drawn INSIDE the figure (the
+    GROUP role). Left without a role it would make one figure per value,
+    which a pipeline step cannot run (``for_each`` iterates schema keys
+    only): ``endpoint_iterate_keys`` refuses that since 2026-12-12
+    (tests/test_grouping_variables_as_keys.py)."""
+    spec = _spec(**kwargs)
+    roles = {**spec.roles, **{group.factor_name: Role.GROUP for group in spec.factor_variables}}
+    return PlotSpec.from_dict({**spec.to_dict(), "roles": {k: str(v) for k, v in roles.items()}})
+
+
 # ---------------------------------------------------------------------------
 # A whole variable as a factor
 # ---------------------------------------------------------------------------
@@ -357,7 +368,7 @@ def test_the_endpoint_passes_the_group_as_its_own_input(seeded):
     from scistackplotdb import generate_endpoint
 
     table = ScidbSource(seeded).get_table(["StepLength"], factor_variables=CONDITION)
-    code = generate_endpoint(_spec(), table)
+    code = generate_endpoint(_inside(), table)
 
     assert '"group_condition": Condition,' in code.foreach_source
     assert "group_condition" in code.function_source
@@ -371,7 +382,7 @@ def test_the_endpoint_passes_a_column_as_a_column_selection(with_demographics):
     which is what the generated merge expects to find."""
     from scistackplotdb import generate_endpoint
 
-    spec = _spec(factor_variables=GROUP)
+    spec = _inside(factor_variables=GROUP)
     table = ScidbSource(with_demographics).get_table(
         ["StepLength"], factor_variables=GROUP
     )
@@ -1041,7 +1052,7 @@ def test_the_pin_reaches_the_generated_endpoint(two_label_variants):
     axis = _scheme_axis(source)
     group = FactorVariable("GroupLabel", variant={axis: "a"})
     table = source.get_table(["StepLength"], factor_variables=[group])
-    spec = _spec(factor_variables=[group])
+    spec = _inside(factor_variables=[group])
 
     code = generate_endpoint(spec, table)
 
@@ -1056,7 +1067,7 @@ def test_an_unpinned_grouping_exports_no_variant_wrapper(seeded):
     from scistackplotdb import generate_endpoint
 
     table = ScidbSource(seeded).get_table(["StepLength"], factor_variables=CONDITION)
-    code = generate_endpoint(_spec(), table)
+    code = generate_endpoint(_inside(), table)
 
     # A wrapped one would read `"group_condition": Variant(Condition, ...)`.
     assert '"group_condition": Condition,' in code.foreach_source

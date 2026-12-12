@@ -75,6 +75,23 @@ def endpoint_iterate_keys(spec: PlotSpec, table: LongTable) -> list[str]:
     need one figure each from one call, which a ``plot_`` step cannot return:
     that is refused, naming the columns."""
     keys = fanout_keys(spec, table)
+    # A recorded variable joined in to group by ("Group by…") nests like a
+    # schema key in the preview, but ``for_each`` iterates schema keys only:
+    # one figure per value of it is not one pipeline step per figure
+    # (plan-plot-grouping-variables-as-keys, Q2: refused for now).
+    joined = [
+        f.name for f in table.factors
+        if f.name in keys and f.depth is not None and not f.is_variant and not f.is_field
+        and f.name not in table.schema_levels and not f.combined_from
+    ]
+    if joined:
+        Log.info("[endpoint] refused: one figure per grouping variable %s", joined, layer="scistackplotdb")
+        raise EndpointExportError(
+            f"This plot makes one figure per {', '.join(joined)}, a recorded variable rather than a "
+            f"schema key, and a pipeline step runs once per schema location. Draw {joined[0]} inside "
+            f"the figure (choose a figure level above it in the grouping order), or save the "
+            f"figures as images instead."
+        )
     fields = {f.name for f in table.field_factors}
     if not fields & set(keys):
         return keys

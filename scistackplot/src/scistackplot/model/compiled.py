@@ -80,7 +80,7 @@ X_MEASURE = "x"
 #: The factor naming the layer a row belongs to; its levels are the layer
 #: names, in layer order. Takes a role like any factor (colour by default with
 #: 2+ layers) and is what ``colors["Layer"]`` and panel sharing key on.
-LAYER_FACTOR = "Layer"
+from .spec import LAYER_FACTOR  # noqa: E402  (owned by model.spec)
 
 
 @dataclass(frozen=True)

@@ -221,42 +221,65 @@ def plotted_variables(spec) -> set[str]:
     }
 
 
-def reorder_keys(table: LongTable, order: "list[str] | None") -> LongTable:
-    """``table`` with its schema keys nested in a plot's own ``order``
-    (``PlotSpec.key_order``; ``levels.ordered_keys`` is the rule). The same
-    object for no order, or one that changes nothing.
+def nesting(table: LongTable) -> list[str]:
+    """Everything that can nest a plot of ``table``, outermost first, in its
+    DEFAULT order: the schema keys as the dataset orders them, and each
+    recorded variable joined in to group by ("Group by…",
+    ``PlotSpec.factor_variables``) just ABOVE the deepest key it is recorded
+    at. Gender, one value per subject, sits above subject (it groups
+    subjects); Side, one value per trial, above trial. That is where a
+    grouping variable means something with nothing moved
+    (plan-plot-grouping-variables-as-keys)."""
+    keys = set(table.schema_levels)
+    names = [
+        f.name
+        for f in table.factors
+        if f.depth is not None and not f.is_variant and not f.is_field
+        and not f.combined_into and not f.combined_from
+    ]
+    depths = table.factor_depths
+    return sorted(names, key=lambda n: (depths[n], 1 if n in keys else 0, names.index(n)))
 
-    Everything that sorts keys reads the table (each key's depth, the factor
-    order a fan-out runs in), so re-nesting it here, once, as the stack is
-    built, re-nests levels, roles, the collapse chain, the figures' order
-    and the exported code together. A joined grouping keeps hanging off its
-    key: it takes that key's new depth."""
+
+def reorder_keys(table: LongTable, order: "list[str] | None") -> LongTable:
+    """``table`` nested in a plot's own ``order`` (``PlotSpec.key_order``;
+    ``levels.ordered_keys`` is the rule): schema keys AND joined grouping
+    variables, each placed by its position in the one list, so a recorded
+    categorical variable nests exactly like a schema key. The same object
+    when nothing changes (no order and no grouping variable, or an order
+    that is the default).
+
+    Everything that sorts keys reads the table (each factor's depth, the
+    factor order a fan-out runs in), so re-nesting it here, once, as the
+    stack is built, re-nests levels, roles, the collapse chain, the figures'
+    order and the exported code together. Every nesting factor gets a depth
+    of its own (its position), so no two tie."""
     from ..model.levels import ordered_keys
 
-    if not order:
+    default = nesting(table)
+    keys = list(table.schema_levels)
+    variables = [name for name in default if name not in keys]
+    if not order and not variables:
         return table
-    before = list(table.schema_levels)
-    after = ordered_keys(before, order)
-    if after == before:
+    after = ordered_keys(default, order)
+    new_depth = {name: index + 1 for index, name in enumerate(after)}
+    depths = table.factor_depths
+    new_keys = [name for name in after if name in keys]
+    if new_keys == keys and all(depths.get(name) == depth for name, depth in new_depth.items()):
         return table
-    old_depth = {key: index + 1 for index, key in enumerate(before)}
-    new_depth = {key: index + 1 for index, key in enumerate(after)}
-    moved = {old_depth[key]: new_depth[key] for key in before}
-    infos = []
-    for info in table.factors:
-        if info.name in new_depth:
-            infos.append(replace(info, depth=new_depth[info.name]))
-        elif info.depth in moved:
-            infos.append(replace(info, depth=moved[info.depth]))
-        else:
-            infos.append(info)
-    # The factor order is the order a fan-out runs in: the keys in their
-    # new order, in the places the keys held.
-    by_name = {info.name: info for info in infos}
-    keys_in_order = iter(after)
-    factors = [by_name[next(keys_in_order)] if info.name in new_depth else info for info in infos]
-    Log.info("[key_order] plot uses %s (default %s)", after, before, layer=LAYER)
-    return replace(table, factors=factors, schema_levels=after)
+    by_name = {info.name: info for info in table.factors}
+    placed = {name: replace(by_name[name], depth=new_depth[name]) for name in after}
+    # The factor order is the order a fan-out runs in: the nesting factors
+    # in their new order, in the places they held.
+    in_order = iter(after)
+    factors = [placed[next(in_order)] if info.name in placed else info for info in table.factors]
+    Log.info(
+        "[key_order] plot uses %s (default %s)%s",
+        after, default,
+        f"; grouping variable(s) {variables}" if variables else "",
+        layer=LAYER,
+    )
+    return replace(table, factors=factors, schema_levels=new_keys)
 
 
 def select_columns(table: LongTable, slot) -> tuple[LongTable, list[str]]:

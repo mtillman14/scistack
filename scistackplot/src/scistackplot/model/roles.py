@@ -383,9 +383,11 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
         roles[factor.name] = Role.ITERATE
 
     groups = spec.ordered_groups(roles, table.factor_depths)
-    if defaulted_variant is not None and defaulted_variant in groups:
+    placed = defaulted_variant in (getattr(spec, "key_order", None) or [])
+    if defaulted_variant is not None and defaulted_variant in groups and not placed:
         # Innermost, whatever the depth rule said: the comparison sits inside
-        # every tick.
+        # every tick. Unless the plot's own order places the layers
+        # (``PlotSpec.key_order`` naming ``Layer``): ``ordered_groups`` did.
         groups = [defaulted_variant, *[g for g in groups if g != defaulted_variant]]
 
     color = spec.color if spec.color in groups else None

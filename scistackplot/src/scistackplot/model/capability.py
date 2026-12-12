@@ -864,6 +864,13 @@ def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequenc
     dataset = list(schema_keys) if schema_keys is not None else list(keys or [])
     # In the plot's own key order, like the table the levels are read from.
     dataset = layer_levels.ordered_keys(dataset, getattr(source, "key_order", None))
+    # The recorded variables joined in to group by are levels like any key
+    # (plan-plot-grouping-variables-as-keys): each where the table nests it
+    # (``reduce.layers.reorder_keys``), which is before the next key after it.
+    variables = [name for name in (keys or []) if name not in dataset]
+    for name in variables:
+        after = next((k for k in keys[keys.index(name) + 1:] if k in dataset), None)
+        dataset.insert(dataset.index(after) if after is not None else len(dataset), name)
     figure = layer_levels.figure_level_report(dataset, keys, lead_variable(source) or None)
     level = source.figure_level
     if level is None:
@@ -875,7 +882,31 @@ def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequenc
             {"level": key, "available": keys is None or key in keys}
             for key in ([WHOLE_DATASET] if level == WHOLE_DATASET else []) + below
         ]
-    return {"figure_levels": figure, "mark_levels": marks, "key_order": dataset}
+    for entry in (*figure, *marks):
+        entry["kind"] = "variable" if entry["level"] in variables else "key"
+    # The rows of the rail's one "Grouping order" list: keys, grouping
+    # variables and, when two or more layers share an axis, the layers
+    # themselves (innermost unless the order says otherwise:
+    # ``roles.complete_assignment``).
+    rows = [{"name": name, "kind": "variable" if name in variables else "key"} for name in dataset]
+    if table is not None and _layers_share_an_axis(table):
+        from .compiled import LAYER_FACTOR
+
+        order = list(getattr(source, "key_order", None) or [])
+        at = len(rows)
+        if LAYER_FACTOR in order:
+            above = [name for name in order[: order.index(LAYER_FACTOR)] if name in dataset]
+            at = (dataset.index(above[-1]) + 1) if above else 0
+        rows.insert(at, {"name": LAYER_FACTOR, "kind": "layers"})
+    return {"figure_levels": figure, "mark_levels": marks, "key_order": dataset, "nesting": rows}
+
+
+def _layers_share_an_axis(table: "LongTable") -> bool:
+    """Whether two or more layers are drawn together in ``table`` (one
+    reduction group): their ``Layer`` factor has two or more levels."""
+    from .compiled import LAYER_FACTOR
+
+    return any(f.name == LAYER_FACTOR and len(f.levels) > 1 for f in table.factors)
 
 
 def _undrawn_layer_entries(spec: PlotSpec) -> list[dict]:

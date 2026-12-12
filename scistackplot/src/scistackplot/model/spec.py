@@ -27,6 +27,32 @@ from scistacklog import Log
 LAYER = "scistackplot"
 
 
+#: The factor naming the layer of each row of a stacked table
+#: (``reduce.layers``): present with 2+ layers, and what ``colors["Layer"]``
+#: and panel sharing key on. Owned here so :meth:`PlotSpec.ordered_groups`
+#: can place it; ``model.compiled`` re-exports it.
+LAYER_FACTOR = "Layer"
+
+
+def _with_layers_placed(order: list[str], groups: list[str], ordered: list[str]) -> list[str]:
+    """``ordered`` (grouping layers, innermost first) with the ``Layer``
+    grouping where the plot's own order puts it (``PlotSpec.key_order``
+    naming :data:`LAYER_FACTOR`; plan-plot-grouping-variables-as-keys, Stage
+    3): every grouping the order lists after the layers, or does not list,
+    is inside each layer's cluster; the ones listed before it are outside.
+    Unchanged when the order does not name the layers (they stay innermost)
+    or an explicit ``groups`` already places them. A module function:
+    ``CompiledSpec.ordered_groups`` calls ``PlotSpec.ordered_groups`` on
+    itself."""
+    if LAYER_FACTOR not in order or LAYER_FACTOR not in ordered or LAYER_FACTOR in groups:
+        return ordered
+    above = set(order[: order.index(LAYER_FACTOR)])
+    others = [name for name in ordered if name != LAYER_FACTOR]
+    inside = [name for name in others if name not in above]
+    outside = [name for name in others if name in above]
+    return [*inside, LAYER_FACTOR, *outside]
+
+
 class Role(str, Enum):
     """
     What a factor column does in a plot.
@@ -1980,7 +2006,7 @@ class PlotSpec:
             # a dict rebuild.
             rest.sort(key=lambda name: depth_rank(depths.get(name)))
         ordered.extend(rest)
-        return ordered
+        return _with_layers_placed(list(self.key_order), list(self.groups), ordered)
 
     def factors_with_role(self, role: Role) -> list[str]:
         """Factors carrying ``role``, in the spec's declared order."""
