@@ -63,24 +63,35 @@ export function setColumnKeyLevel<S extends KeyedSpec>(
   return withKeys(spec, variable, { ...keys, [key]: mapping })
 }
 
+const swapped = (keys: string[], from: string, to: string | null) =>
+  keys.flatMap(k => (k !== from ? [k] : to === null ? [] : [to]))
+
+/** Each layer's Group by and Colour by with the key `from` renamed to `to`
+ *  (null: taken out). THE one place a layer follows a key that is renamed,
+ *  replaced by a combine or removed: the figure's own colour followed such
+ *  an edit and a layer's did not, which left the layer naming a key that
+ *  no longer existed (found 2026-12-12). The same array when nothing
+ *  named it. */
+export function layersFollowingKey<L extends KeyedLayer>(layers: L[], from: string, to: string | null): L[] {
+  if (!layers.some(l => l.colour_by === from || l.group_by?.includes(from))) return layers
+  return layers.map(layer => {
+    const out = { ...layer }
+    if (layer.group_by) out.group_by = swapped(layer.group_by, from, to)
+    if (layer.colour_by === from) {
+      if (to === null) delete out.colour_by
+      else out.colour_by = to
+    }
+    return out
+  })
+}
+
 /** Everywhere a plot names a key: the figure level, the grouping order and
  *  each layer's Group by and Colour by. `to` null removes it. */
 function renamed<S extends KeyedSpec>(spec: S, from: string, to: string | null): S {
-  const swap = (keys: string[]) => keys.flatMap(k => (k !== from ? [k] : to === null ? [] : [to]))
   const next: S = { ...spec }
   if (spec.figure_level === from) next.figure_level = to ?? WHOLE
-  if (spec.key_order) next.key_order = swap(spec.key_order)
-  if (spec.layers) {
-    next.layers = spec.layers.map(layer => {
-      const out = { ...layer }
-      if (layer.group_by) out.group_by = swap(layer.group_by)
-      if (layer.colour_by === from) {
-        if (to === null) delete out.colour_by
-        else out.colour_by = to
-      }
-      return out
-    })
-  }
+  if (spec.key_order) next.key_order = swapped(spec.key_order, from, to)
+  if (spec.layers) next.layers = layersFollowingKey(spec.layers, from, to)
   return next
 }
 

@@ -538,3 +538,28 @@ per column (`roles.figure_level_roles`).
   case end to end incl. the shaded SPM region), `scistackplotdb/tests/
   test_column_keys_db.py` (4), `columnKeys.test.ts` (4), journey
   `test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side`.
+
+### 4e, decided 2026-12-12: the figure's colour stays
+
+The user needs a colour factor settable per figure AND per layer, so
+`PlotSpec.color` is not a duplicate: it is the figure's default, and
+`Layer.colour_by` the layer's override. `partition.colour_of` is the one
+rule between them. 4e (removing the field) is dropped.
+
+Checked that every consumer follows the rule (override and fallback, bar
+and line): the drawn figure, `capabilities` (`grouping.color`,
+`marks[].color`) and the exported code's `hue` agree. Pinned in
+`scistackplot/tests/test_colour_by_layers.py`. Two layers painted
+differently are two reduction groups: the exported code draws the first
+and names the other as not drawn (existing, stated limitation).
+
+Found and fixed in the rail: switching a combine's slot, renaming a
+combine and removing a grouping variable moved the FIGURE's colour to the
+new name and left each layer's Group by / Colour by naming the old one (the
+backend then refused the plot with a RoleError). `columnKeys.ts
+layersFollowingKey` is the one place a layer follows a key.
+
+Left: the rail's read-only texts ("Coloured by X" in Colours, the Structure
+summary, "(● X)" on the x shelf) show the figure's colour even when the
+layer has its own. No guard against a future direct read of `spec.color`
+on an uncompiled spec (options 1 and 2 of the discussion).

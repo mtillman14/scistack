@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addColumnKey, columnKeysOf, freshKeyName, removeColumnKey, renameColumnKey, setColumnKeyLevel,
+  addColumnKey, columnKeysOf, layersFollowingKey, freshKeyName, removeColumnKey, renameColumnKey, setColumnKeyLevel,
   type KeyedSpec,
 } from './columnKeys.js'
 
@@ -53,4 +53,11 @@ test('removing a key: the plot stops using it, unless another variable defines i
   const kept = removeColumnKey(two, 'JointAngles', 'Joint')
   assert.deepEqual(Object.keys(kept.column_keys!), ['SPM'])
   assert.equal(kept.figure_level, 'Joint', 'SPM still defines Joint')
+})
+
+test('a layer follows a key that is renamed or removed, as the figure colour does', () => {
+  const layers = [{ group_by: ['subject', 'Side'], colour_by: 'Side' }, { group_by: ['subject'] }]
+  assert.deepEqual(layersFollowingKey(layers, 'Side', 'Leg'), [{ group_by: ['subject', 'Leg'], colour_by: 'Leg' }, { group_by: ['subject'] }])
+  assert.deepEqual(layersFollowingKey(layers, 'Side', null), [{ group_by: ['subject'] }, { group_by: ['subject'] }])
+  assert.equal(layersFollowingKey(layers, 'trial', 'x'), layers, 'nothing named it: the same array')
 })

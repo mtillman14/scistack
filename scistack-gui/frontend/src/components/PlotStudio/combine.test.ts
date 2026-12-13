@@ -210,3 +210,13 @@ test('the collapsed-row summary counts buckets and dropped levels', () => {
     '4 → 2'
   )
 })
+
+test("a layer's own Group by and Colour by follow the slot, as the figure colour does", () => {
+  const layered = { ...base(), layers: [{ group_by: ['condition', 'session'], colour_by: 'condition' }, { colour_by: 'session' }] }
+  const there = switchSlot(layered, 'condition', 'Stim')
+  assert.deepEqual(there.layers, [{ group_by: ['Stim', 'session'], colour_by: 'Stim' }, { colour_by: 'session' }])
+  const index = there.level_groups!.findIndex(g => g.name === 'Stim')
+  assert.deepEqual(renameCombine(there, index, 'Arm').layers![0], { group_by: ['Arm', 'session'], colour_by: 'Arm' })
+  assert.deepEqual(switchSlot(there, 'condition', 'condition').layers, layered.layers, 'and back')
+  assert.equal('layers' in switchSlot(base(), 'condition', 'Stim'), false, 'a spec without layers gains none')
+})

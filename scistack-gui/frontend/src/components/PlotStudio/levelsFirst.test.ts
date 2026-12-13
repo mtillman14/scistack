@@ -261,3 +261,16 @@ test('dragging a row onto another puts it in that place', () => {
   // One step agrees with the arrows.
   assert.deepEqual(moveKeyTo(rows, 'Side', 1), moveKey(rows, 'Side', -1))
 })
+
+test("removing a grouping variable takes it out of each layer's Group by and Colour by", () => {
+  const spec = {
+    figure_level: '*',
+    factor_variables: [{ variable: 'Side' }],
+    layers: [
+      { name: 'A', kind: 'bar', group_by: ['Side', 'subject'], colour_by: 'Side', slots: { value: { variable: 'StepLength' } } },
+    ],
+  }
+  const next = removeGroupingVariable(spec as never, 'Side') as typeof spec
+  assert.deepEqual(next.layers[0].group_by, ['subject'])
+  assert.equal('colour_by' in next.layers[0], false)
+})

@@ -227,3 +227,51 @@ def test_the_rail_is_told_the_colour_key_splits_the_marks(table):
     plain = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")
     (layer,) = sp.capabilities(plain, sp.layer_table(table, plain))["layers"]
     assert layer["group_by"]["coloured"] is None
+
+
+# --- every consumer agrees on what paints a layer --------------------------------
+# The figure's colour (PlotSpec.color) and a layer's own (Layer.colour_by) are
+# two settings with one rule between them (partition.colour_of). These pin
+# that the DRAWN figure, the CAPABILITIES the rail reads and the EXPORTED
+# code all follow that rule: a consumer reading the figure's colour directly
+# would paint by the wrong key without any error (checked 2026-12-12).
+
+
+def _hue_of(code: str) -> list[str]:
+    import re
+
+    return re.findall(r"hue='([^']+)'", code)
+
+
+@pytest.mark.parametrize("kind, variable", [(PlotKind.BAR, "Step"), (PlotKind.LINE, "Knee")])
+@pytest.mark.parametrize("own, painted", [("session", "session"), (None, "trial")])
+def test_the_figure_the_rail_and_the_exported_code_agree_on_the_colour(table, kind, variable, own, painted):
+    from scistackplot.export.codegen import generate_plot_function
+
+    layer = Layer("A", kind, {"value": Slot(variable)}, **({"colour_by": own} if own else {}))
+    spec = PlotSpec(layers=[layer], color="trial", figure_level="subject")
+    stacked = sp.layer_table(table, spec)
+    figure = sp.resolve(spec, stacked)[0]
+    caps = sp.capabilities(spec, stacked, schema_keys=KEYS)
+    assert figure.color_factor == painted
+    assert caps["grouping"]["color"] == painted
+    assert caps["marks"][0]["color"] == painted
+    assert set(_hue_of(generate_plot_function(spec, stacked))) == {painted}
+
+
+def test_a_second_layer_painted_differently_is_named_as_not_exported(table):
+    """Two layers with different colours are two reduction groups. The rail
+    reports each one's colour; the exported code draws the first group only
+    and SAYS so, naming the layer it leaves out."""
+    from scistackplot.export.codegen import generate_plot_function
+
+    spec = PlotSpec(
+        layers=[_bar(), Layer("B", PlotKind.BAR, {"value": Slot("Step")}, colour_by="session")],
+        color="trial", figure_level="subject",
+    )
+    stacked = sp.layer_table(table, spec)
+    caps = sp.capabilities(spec, stacked, schema_keys=KEYS)
+    assert [mark["color"] for mark in caps["marks"]] == ["trial", "session"]
+    code = generate_plot_function(spec, stacked)
+    assert "# NOT DRAWN by this code: layer(s) 'B'" in code
+    assert set(_hue_of(code)) == {"trial"}

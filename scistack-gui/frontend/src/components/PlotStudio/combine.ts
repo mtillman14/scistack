@@ -22,6 +22,7 @@
  *  rows in no bucket, `active` absent reads as true. GENERATED from the
  *  backend's wire model. */
 import type { LevelGroup } from '../../generated/api-types.js'
+import { layersFollowingKey } from './columnKeys.js'
 
 export type { LevelGroup }
 
@@ -31,6 +32,13 @@ export interface SlotSpec {
   groups?: string[]
   color?: string | null
   level_groups?: LevelGroup[]
+  /** Each layer's own Group by and Colour by follow the slot too. */
+  layers?: { group_by?: string[] | null; colour_by?: unknown }[]
+}
+
+/** `spec.layers` following a key, when the spec has layers. */
+function followed<S extends SlotSpec>(spec: S, from: string, to: string): Pick<S, 'layers'> | object {
+  return spec.layers ? { layers: layersFollowingKey(spec.layers, from, to) } : {}
 }
 
 export function isActive(group: LevelGroup): boolean {
@@ -70,7 +78,7 @@ export function switchSlot<S extends SlotSpec>(spec: S, source: string, choice: 
   }
   const layers = (spec.groups ?? []).map(name => (name === current ? choice : name))
   const color = spec.color === current ? choice : spec.color
-  return { ...spec, level_groups, roles, groups: layers, color }
+  return { ...spec, level_groups, roles, groups: layers, color, ...followed(spec, current, choice) }
 }
 
 /**
@@ -128,7 +136,7 @@ export function renameCombine<S extends SlotSpec>(spec: S, index: number, name: 
   }
   const layers = (spec.groups ?? []).map(n => (n === group.name ? name : n))
   const color = spec.color === group.name ? name : spec.color
-  return { ...spec, level_groups, roles, groups: layers, color }
+  return { ...spec, level_groups, roles, groups: layers, color, ...followed(spec, group.name, name) }
 }
 
 // --- the bucket model ----------------------------------------------------------

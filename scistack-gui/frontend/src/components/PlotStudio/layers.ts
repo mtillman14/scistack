@@ -11,6 +11,7 @@
  */
 
 import type { Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
+import { layersFollowingKey } from './columnKeys.js'
 
 /** `scistackplot.WHOLE_DATASET`: one figure for everything. */
 export const WHOLE_DATASET = '*'
@@ -110,7 +111,8 @@ export function removeGroupingVariable<S extends PlotSpec>(spec: S, name: string
     roles,
     groups: (spec.groups ?? []).filter(group => group !== name),
     color: spec.color === name ? null : spec.color,
-    layers: layersOf(spec).map(l => (l.level === name ? withoutKey(l, 'level') : l)),
+    // A layer's own Group by and Colour by let go of it too.
+    layers: layersFollowingKey(layersOf(spec), name, null).map(l => (l.level === name ? withoutKey(l, 'level') : l)),
   }
   if (spec.key_order) {
     const order = spec.key_order.filter(key => key !== name)
