@@ -987,7 +987,11 @@ def _for_each_execute(
         if as_table is True
         else set(as_table or ())
     )
-    _per_combo_glue = state.per_combo_glue or {}
+    # Per-iteration glue: one runner per param, which also counts its calls
+    # and time for the summary line after the loop (glue.PerIterationGlue).
+    _per_combo_glue = _glue.per_iteration_glue(
+        state.per_combo_glue, state.current_schema_keys
+    )
     # PathInput-fed glue: once per distinct resolved path (glue.PerPathGlue).
     # Kept on `state` so the loop can log each one's hit/miss summary after.
     state.path_glue_runners = _glue.per_path_glue(state.path_glue or {})
@@ -1032,7 +1036,6 @@ def _for_each_execute(
                     _fn_params = set()
 
         _path_extra = state.path_extra_keys or set()
-        _ordered_schema_keys = list(state.current_schema_keys or [])
 
         def fn(**kwargs):  # noqa: F811 — intentional rebind
             idx = _call_idx[0]
@@ -1085,14 +1088,9 @@ def _for_each_execute(
             # Per-schema-key glue (the D4 opt-in) runs here, on the
             # already-sliced value, immediately before fn sees it — the same
             # code as the bulk site, a different hook.
-            for _gp, _gchain in _per_combo_glue.items():
+            for _gp, _grunner in _per_combo_glue.items():
                 if _gp in resolved:
-                    resolved[_gp] = _glue.apply_glue_chain(
-                        resolved[_gp],
-                        _gchain,
-                        param=_gp,
-                        schema_keys=_ordered_schema_keys,
-                    )
+                    resolved[_gp] = _grunner(resolved[_gp])
 
             if _inject_combo_metadata and _fn_params is not None:
                 # Only inject metadata keys that the function signature accepts
@@ -1205,6 +1203,8 @@ def _for_each_execute(
         Log.info(f"for_each({fn_name}) run summary: {', '.join(_summary_parts)}")
         for _runner in _path_glue.values():
             _runner.log_summary()
+        for _grunner in _per_combo_glue.values():
+            _grunner.log_summary()
 
     return result_tbl
 

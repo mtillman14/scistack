@@ -1304,6 +1304,84 @@ def log_chains(chains: GlueChains) -> None:
                 )
 
 
+#: Where a variable-fed glue node's body runs (:func:`site_line`).
+SITE_PER_ITERATION = "per_iteration"
+SITE_WHOLE_TABLE = "whole_table"
+
+_SITE_TEXT = {
+    SITE_PER_ITERATION: "per iteration, on the slice its consumer receives",
+    SITE_WHOLE_TABLE: "once, on the whole loaded table",
+}
+
+
+def site_line(
+    param: str, name: str, language: str, site: str, rows: "int | None" = None
+) -> str:
+    """The INFO line saying where one glue node's body runs.
+
+    The one owner of this wording: Python's :func:`fuse_glue` logs it for a
+    Python node, ``+scidb/for_each.m:apply_matlab_glue`` for a MATLAB one. It
+    is the first line to read when a glue converts fewer rows than its author
+    meant (a body written for one slice, handed the whole table, or the
+    reverse). ``rows`` is the table's height at the whole-table site.
+    """
+    text = _SITE_TEXT[site]
+    if site == SITE_WHOLE_TABLE and rows is not None:
+        text += f" ({int(rows)} row(s): one call sees every iteration's data)"
+    return f"[glue] '{param}': {name} ({language}) runs {text}"
+
+
+class PerIterationGlue:
+    """One param's per-iteration chain: applied to each iteration's value,
+    counting its calls and its time.
+
+    The Python loop's Step-16 wrapper calls it on the already-sliced value.
+    ``log_summary`` is the line that shows a glue's cost when the same value
+    is delivered to many iterations.
+    """
+
+    def __init__(
+        self,
+        param: str,
+        chain: Sequence[GlueSpec],
+        schema_keys: Iterable[str] | None = None,
+    ) -> None:
+        self.param = param
+        self.chain = list(chain)
+        self.schema_keys = list(schema_keys or [])
+        self.calls = 0
+        self.seconds = 0.0
+
+    def __call__(self, value: Any) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return apply_glue_chain(
+                value, self.chain, param=self.param, schema_keys=self.schema_keys
+            )
+        finally:
+            self.calls += 1
+            self.seconds += time.perf_counter() - t0
+
+    def log_summary(self) -> None:
+        if self.calls:
+            Log.info(
+                f"[glue] '{self.param}': {', '.join(chain_names(self.chain))} "
+                f"ran per iteration: {self.calls} call(s), "
+                f"{self.seconds:.3f}s in total"
+            )
+
+
+def per_iteration_glue(
+    per_combo: "dict[str, list[GlueSpec]] | None",
+    schema_keys: Iterable[str] | None = None,
+) -> "dict[str, PerIterationGlue]":
+    """``{param: PerIterationGlue}`` for :attr:`GlueFusion.per_combo`."""
+    return {
+        p: PerIterationGlue(p, chain, schema_keys)
+        for p, chain in sorted((per_combo or {}).items())
+    }
+
+
 @dataclass
 class GlueFusion:
     """What the fusion step produced, for the loop and save phases.
@@ -1397,13 +1475,19 @@ def fuse_glue(
                 )
 
         # Which site each node runs at — the first thing to read when a glue
-        # sees more (or fewer) rows than its author expected.
-        Log.info(
-            f"[glue] '{param}': {len(per_key)} node(s) per iteration, "
-            f"{len(bulk)} on the whole table"
-        )
-
+        # sees more (or fewer) rows than its author expected. A MATLAB node's
+        # site is MATLAB's to state (+scidb/for_each.m logs the same line).
         apply_bulk = chain_language(chain) == "python"
+        if apply_bulk:
+            n_rows = len(frame) if frame is not None else None
+            for spec in bulk:
+                Log.info(
+                    site_line(param, spec.name, spec.language, SITE_WHOLE_TABLE, n_rows)
+                )
+            for spec in per_key:
+                Log.info(
+                    site_line(param, spec.name, spec.language, SITE_PER_ITERATION)
+                )
         if bulk and not apply_bulk:
             Log.debug(
                 f"[glue] '{param}': {chain_language(chain)} chain — identity "

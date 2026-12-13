@@ -1918,9 +1918,29 @@ function scifor_inputs = apply_matlab_glue(scifor_inputs, py_chains, handles)
         end
         for ci = 1:numel(handles.(param))
             h = handles.(param){ci};
+            % Where this body runs, in scidb's words (scidb.run.glue.site_line,
+            % the one owner; Python logs the same line for a Python node).
+            scifor.Log.info('%s', char(py.scidb.run.glue.site_line( ...
+                param, func2str(h), 'matlab', ...
+                py.scidb.run.glue.SITE_WHOLE_TABLE, ...
+                glue_input_rows(scifor_inputs.(param)))));
             scifor_inputs.(param) = apply_one_glue( ...
                 scifor_inputs.(param), h, param, schema_keys);
         end
+    end
+end
+
+
+function n = glue_input_rows(value)
+%GLUE_INPUT_ROWS  Height of the table a whole-table glue is about to receive,
+%   as a Python int; py.None when the input is not a table.
+    if (isa(value, 'scifor.Fixed') || isa(value, 'scifor.ColumnSelection'))
+        value = value.data;
+    end
+    if istable(value)
+        n = py.int(height(value));
+    else
+        n = py.None;
     end
 end
 

@@ -670,6 +670,49 @@ class TestFusionThroughForEach:
         assert all(np.isscalar(v) or np.ndim(v) == 0 for v in seen)
         assert sorted(float(r) for r in results["Analyzed"]) == [2.0, 4.0]
 
+    def test_the_log_says_where_each_glue_runs(self, db, caplog):
+        # The trail for "my glue converted only the first trial"
+        # (afl.duckdb, 2026-12-11): a body written for one slice was handed
+        # the whole table, and nothing said so. One line per node names the
+        # site, and the whole-table one gives the row count.
+        _seed_scalar_variable(db)
+
+        def glue_same(force):
+            return force
+
+        def run(**mode):
+            caplog.clear()
+            with caplog.at_level(logging.INFO):
+                for_each(
+                    pass_force,
+                    inputs={"force": Force},
+                    outputs=[Analyzed],
+                    db=db,
+                    glue={"force": _spec(glue_same, **mode)},
+                    subject=[],
+                    session=[],
+                )
+            return [r.getMessage() for r in caplog.records if "[glue]" in r.getMessage()]
+
+        per_iteration = run()
+        assert any(
+            "'force': glue_same (python) runs per iteration" in m
+            for m in per_iteration
+        ), per_iteration
+        # ... and what it cost: one call per combo.
+        assert any(
+            "'force': glue_same ran per iteration: 2 call(s)" in m
+            for m in per_iteration
+        ), per_iteration
+
+        whole = run(whole_table=True)
+        assert any(
+            "'force': glue_same (python) runs once, on the whole loaded table "
+            "(2 row(s)" in m
+            for m in whole
+        ), whole
+        assert not any("ran per iteration" in m for m in whole), whole
+
     def test_glue_for_an_unknown_param_is_a_warning_not_a_crash(self, db):
         _seed_dataframe_variable(db)
         result = for_each(
