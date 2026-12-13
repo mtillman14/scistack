@@ -85,22 +85,9 @@ classdef TestGlueIteration < matlab.unittest.TestCase
         function test_an_identity_glue_leaves_the_value_unchanged(testCase)
         %   Class, size and orientation: what the function gets with an
         %   identity glue is exactly what it gets without glue.
-            global CAPTURED_VALUES GLUE_TEST_SEEN %#ok<GVMIS>
-            values = {5, [1; 2; 3], struct('hs', [1.5; 2.5; 3.5], 'n', 3)};
-            for k = 1:numel(values)
-                ScalarVar().save(values{k}, 'subject', k, 'session', 'A');
-            end
-            args = {struct('x', ScalarVar()), {ProcessedSignal()}, ...
-                'subject', [1 2 3], 'session', "A", 'save', false};
-
-            CAPTURED_VALUES = {};
-            scidb.for_each(@capture_value, args{:});
-            plain = CAPTURED_VALUES;
-
-            CAPTURED_VALUES = {};
-            scidb.for_each(@capture_value, args{:}, ...
-                'glue', struct('x', @glue_test_identity));
-            glued = CAPTURED_VALUES;
+            global GLUE_TEST_SEEN %#ok<GVMIS>
+            [plain, glued] = with_and_without_glue( ...
+                struct('x', @glue_test_identity));
 
             testCase.verifyEqual(numel(plain), 3);
             testCase.verifyEqual(glued, plain, ...
@@ -172,25 +159,11 @@ classdef TestGlueIteration < matlab.unittest.TestCase
         %   The value crosses to Python and back (to_python / from_python,
         %   the conversions a save and a load use). What the function gets
         %   must be what it gets without glue.
-            global CAPTURED_VALUES %#ok<GVMIS>
-            values = {5, [1; 2; 3], struct('hs', [1.5; 2.5; 3.5], 'n', 3)};
-            for k = 1:numel(values)
-                ScalarVar().save(values{k}, 'subject', k, 'session', 'A');
-            end
             py_file = write_py(testCase.test_dir, 'glue_py_same', ...
                 'def glue_py_same(x):\n    return x\n');
-            args = {struct('x', ScalarVar()), {ProcessedSignal()}, ...
-                'subject', [1 2 3], 'session', "A", 'save', false};
-
-            CAPTURED_VALUES = {};
-            scidb.for_each(@capture_value, args{:});
-            plain = CAPTURED_VALUES;
-
-            CAPTURED_VALUES = {};
-            scidb.for_each(@capture_value, args{:}, 'glue', struct('x', ...
+            [plain, glued] = with_and_without_glue(struct('x', ...
                 struct('name', 'glue_py_same', 'language', 'python', ...
                 'source_file', py_file)));
-            glued = CAPTURED_VALUES;
 
             testCase.verifyEqual(numel(plain), 3);
             testCase.verifyEqual(glued, plain, ...
@@ -243,6 +216,31 @@ classdef TestGlueIteration < matlab.unittest.TestCase
                 'the iteration whose glue raised saves nothing');
             testCase.verifyTrue(was_saved(3));
         end
+    end
+end
+
+
+function [plain, glued] = with_and_without_glue(glue)
+%   What capture_value receives for a scalar, a column vector and a struct,
+%   without glue and with GLUE. One variable type per shape: a variable's
+%   data column has one type, so the three cannot share one.
+    global CAPTURED_VALUES %#ok<GVMIS>
+    vars = {ScalarVar(), RawSignal(), StructVar()};
+    values = {5, [1; 2; 3], struct('hs', [1.5; 2.5; 3.5], 'n', 3)};
+    plain = {};
+    glued = {};
+    for k = 1:numel(vars)
+        vars{k}.save(values{k}, 'subject', 1, 'session', 'A');
+        args = {struct('x', vars{k}), {ProcessedSignal()}, ...
+            'subject', 1, 'session', "A", 'save', false};
+
+        CAPTURED_VALUES = {};
+        scidb.for_each(@capture_value, args{:});
+        plain = [plain, CAPTURED_VALUES]; %#ok<AGROW>
+
+        CAPTURED_VALUES = {};
+        scidb.for_each(@capture_value, args{:}, 'glue', glue);
+        glued = [glued, CAPTURED_VALUES]; %#ok<AGROW>
     end
 end
 

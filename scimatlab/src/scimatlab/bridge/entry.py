@@ -1693,6 +1693,25 @@ def free_batch(batch_id):
     _batch_cache.pop(int(batch_id), None)
 
 
+def _json_arrays(value):
+    """``json.dumps(default=)`` for a struct (dict) cell on its way to MATLAB:
+    a numpy array as a list, a numpy scalar as its Python value. MATLAB's
+    ``jsondecode`` turns the list back into a numeric vector.
+
+    Anything else is refused, as json would: a cell that reaches MATLAB as
+    text it cannot decode becomes an empty struct there, without an error.
+    """
+    import numpy as np
+
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(
+        f"Object of type {type(value).__name__} is not JSON serializable"
+    )
+
+
 @matlab_entry
 def wrap_batch_bridge(py_vars_list):
     """Extract all fields from a list of BaseVariables into bulk format.
@@ -1816,8 +1835,13 @@ def wrap_batch_bridge(py_vars_list):
                                 )
                                 import json
 
+                                # A struct column's fields load as numpy
+                                # arrays (a DOUBLE[] field column), which
+                                # json cannot write without _json_arrays.
                                 concat_df[col_name] = [
-                                    json.dumps(val) if isinstance(val, dict) else val
+                                    json.dumps(val, default=_json_arrays)
+                                    if isinstance(val, dict)
+                                    else val
                                     for val in col
                                 ]
                                 json_columns.append(col_name)

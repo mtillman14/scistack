@@ -224,6 +224,41 @@ def test_data_carrying_entry_points_are_matlab_entries(name):
     assert getattr(getattr(bridge, name), "__matlab_entry__", False), name
 
 
+def test_a_struct_column_holding_arrays_loads_through_the_batch_path(tmp_path):
+    """A table column of structs is stored one column per field, and a vector
+    field (DOUBLE[]) loads back as a numpy array inside the row's dict.
+    wrap_batch_bridge sends such a column to MATLAB as JSON text, and
+    json.dumps refused the array: "Object of type ndarray is not JSON
+    serializable" (TestTableRoundTrip, MATLAB run of 2026-12-12)."""
+    import json
+
+    import numpy as np
+
+    from scidb import configure_database
+    from scimatlab.bridge import register_matlab_variable
+
+    db = configure_database(tmp_path / "t.duckdb", ["subject", "session"])
+    try:
+        Var = register_matlab_variable("StructTable_J1")
+        df = pd.DataFrame({
+            "side": ["L", "R"],
+            "segmented_data": [
+                {"RHAM": np.array([1.0, 2.0, 3.0]), "RRF": np.array([4.0, 5.0])},
+                {"RHAM": np.array([6.0, 7.0]), "RRF": np.array([8.0, 9.0, 10.0])},
+            ],
+        })
+        db.save_variable(Var, df, subject=1, session="A")
+
+        bulk = bridge.load_and_extract(Var, {"subject": 1, "session": "A"}, db=db)
+
+        assert list(bulk["json_columns"]) == ["segmented_data"]
+        cells = [json.loads(c) for c in bulk["concat_df"]["segmented_data"]]
+        assert cells[0] == {"RHAM": [1.0, 2.0, 3.0], "RRF": [4.0, 5.0]}
+        assert cells[1] == {"RHAM": [6.0, 7.0], "RRF": [8.0, 9.0, 10.0]}
+    finally:
+        db.close()
+
+
 def test_boxed_tolist_boxes_an_object_columns_datetimes():
     """convert_dataframe's object branch reads elements one by one: a
     mixed-zone column must reach MATLAB boxed, NaT included."""
