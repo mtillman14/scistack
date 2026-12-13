@@ -75,6 +75,9 @@ logger = logging.getLogger(__name__)
 # Mutated only from the FastAPI/JSON-RPC handler thread and the worker
 # thread's entry/exit, so a plain dict is sufficient.
 _active_runs: dict[str, dict] = {}
+#: The name of every run thread starts with this (`_start_run_thread`, the
+#: one place a run thread is made).
+RUN_THREAD_PREFIX = "scistack-run-"
 _active_runs_lock = threading.Lock()
 
 
@@ -156,7 +159,11 @@ def _start_run_thread(
                     run_id,
                 )
 
-    thread = threading.Thread(target=_body, daemon=True)
+    # Named, so a log line says which run a thread is, and so a test can wait
+    # for the thread itself: a run leaves `_active_runs` BEFORE it pushes
+    # run_done (the pop is its claim to report), so an empty registry does
+    # not yet mean the verdict was sent (tests/run_wait.py).
+    thread = threading.Thread(target=_body, daemon=True, name=f"{RUN_THREAD_PREFIX}{run_id}")
     _register_run(run_id, thread, **extra)
     thread.start()
     logger.info(
