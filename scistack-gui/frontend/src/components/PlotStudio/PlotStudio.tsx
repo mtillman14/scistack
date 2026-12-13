@@ -419,6 +419,8 @@ export default function PlotStudio(props: Props) {
     plotGuidePayload,
     setPlotGuidePayload,
     switchView,
+    railTab,
+    showRailTab,
     restoreNotes,
     setRestoreNotes,
     savedBusy,
@@ -660,13 +662,26 @@ export default function PlotStudio(props: Props) {
   // its own tick labels and the next row's title.
   const figureHeight = Math.max(320, gridRows * 240, available)
 
-  // The two views of one figure, as in StatStudio: Step by step and Advanced.
-  const viewSwitch = !designMode && !plotNode && (
+  // The rail's tabs: the two LEVELS of settings (Layers: the list and the
+  // selected layer's; Figure: what belongs to the whole figure), then the
+  // Step by step view of the same figure, set apart.
+  const advanced = view === 'advanced'
+  const figureTab = railTab === 'figure'
+  const viewSwitch = !designMode && (
     <div style={styles.viewSwitch} role="group" aria-label="View">
-      <button type="button" style={view === 'guided' ? styles.viewOn : styles.viewOff}
-              onClick={() => switchView('guided')} title="One decision at a time, each explained">Step by step</button>
-      <button type="button" style={view === 'advanced' ? styles.viewOn : styles.viewOff}
-              onClick={() => switchView('advanced')} title="Every setting at once">Advanced</button>
+      <button type="button" data-testid="rail-tab-layers" aria-pressed={advanced && railTab === 'layers'}
+              style={advanced && railTab === 'layers' ? styles.viewOn : styles.viewOff}
+              onClick={() => showRailTab('layers')} title="Each layer's own settings: its data, its plot type, what it is grouped and coloured by, its style">Layers</button>
+      <button type="button" data-testid="rail-tab-figure" aria-pressed={advanced && railTab === 'figure'}
+              style={advanced && railTab === 'figure' ? styles.viewOn : styles.viewOff}
+              onClick={() => showRailTab('figure')} title="Settings of the whole figure, shared by every layer: which records, panels, key order, axes, colours, text, size">Figure</button>
+      <span style={{ flex: 1 }} />
+      {/* A plot_ node's own figure has no step-by-step view. */}
+      {!plotNode && (
+        <button type="button" data-testid="rail-tab-guided" aria-pressed={view === 'guided'}
+                style={view === 'guided' ? styles.viewOn : styles.viewOff}
+                onClick={() => switchView('guided')} title="One decision at a time, each explained">Step by step</button>
+      )}
     </div>
   )
   // Step by step: the screens a figure shares with a StatStudio table, in
@@ -714,18 +729,22 @@ export default function PlotStudio(props: Props) {
             ...(controlsHidden ? styles.controlsHidden : { display: 'flex', flexDirection: 'column' as const }),
           }}
         >
-          {/* Three sections, top to bottom (docs/claude/plot-studio-controls.md):
-              the layers, the selected layer's settings, the figure's. A
-              collapsed group is hidden with display:none, not unmounted: an
-              input mid-edit keeps its text. */}
+          {/* Two tabs (docs/claude/plot-studio-controls.md): Layers (the list
+              and the selected layer's settings) and Figure (what every layer
+              shares). "One figure per" stays above both. */}
           <div style={styles.railPinned}>
             {viewSwitch}
             {/* The first choice of a plot: what one figure is. */}
             <OneFigurePer s={s} />
-            <LayersList s={s} />
+            <div style={{ display: figureTab ? 'none' : 'block' }}>
+              <LayersList s={s} />
+            </div>
           </div>
-          <div style={styles.railScroll}>
+          {/* A tab is hidden, not unmounted, like a collapsed group. */}
+          <div data-testid="rail-pane-layers" style={{ ...styles.railScroll, display: figureTab ? 'none' : 'block' }}>
             <LayerSettings s={s} />
+          </div>
+          <div data-testid="rail-pane-figure" style={{ ...styles.railScroll, display: figureTab ? 'block' : 'none' }}>
             <FigureSettings s={s} />
             <ParkedGroup s={s} />
           </div>

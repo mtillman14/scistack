@@ -206,7 +206,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     node(page, "variable", "EmgNorm").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figure")
 
@@ -249,7 +249,8 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     assert before["figure"]["lines"] == {"L": [6], "R": [7]}, "each muscle averaged over both legs' cycles"
     assert before["figure"]["colours"]["L"] != before["figure"]["colours"]["R"], "coloured by MuscleSide"
 
-    # Filters is in the Figure section of the redesigned rail: nothing to open.
+    # Filters is in the Figure tab of the rail: no group to open.
+    page.get_by_test_id("rail-tab-figure").click()
     assert page.evaluate(DOM)["add"], "the comparison row is reachable without opening Not yet redesigned"
     assert page.evaluate("() => document.querySelectorAll('[data-testid=\"key-comparisons\"]').length") == 1, "Filters is mounted once"
     wait(page, "d.add")
@@ -283,8 +284,12 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     seen = dom(page, server, "4-own-leg")
     assert seen["figure"]["lines"] == {"L": [1], "R": [12]}, "LHAM on left cycles, RHAM on right cycles"
     assert seen["figure"]["colours"] == before["figure"]["colours"], "still coloured by MuscleSide, the same colours"
-    assert seen["colourBy"] == "key:MuscleSide"
-    assert dict(seen["groupBy"]).get("side") is not True, "the joined column splits no mark"
+    # The layer's own controls are in the Layers tab.
+    page.get_by_test_id("rail-tab-layers").click()
+    layer = page.evaluate(DOM)
+    page.get_by_test_id("rail-tab-figure").click()
+    assert layer["colourBy"] == "key:MuscleSide"
+    assert dict(layer["groupBy"]).get("side") is not True, "the joined column splits no mark"
     (row,) = seen["rows"]
     assert (row["left"], row["op"], row["right"], row["rightLabel"]) == ("MuscleSide", "eq", "key:side", "Segmented.side")
     assert row["joined"] and row["joined"].startswith("Segmented.side is joined for this comparison"), row

@@ -283,7 +283,7 @@ def test_j1_build_from_nothing(page, tmp_path_factory):  # noqa: F811
         # g.click: CI (2026-12-09) found the button covered by "<div> from <div>
         # subtree" for 60 s; on a cover this names its testid/class chain and
         # text and saves a screenshot.
-        g.click(page, srv, page.get_by_role("button", name="Advanced"), "Advanced view")
+        g.click(page, srv, page.get_by_test_id("rail-tab-layers"), "Layers tab")
         # The layer's function, in the Layer settings (three-section rail).
         page.get_by_test_id("layer-function").select_option(label="Bar + error")
         page.wait_for_function(

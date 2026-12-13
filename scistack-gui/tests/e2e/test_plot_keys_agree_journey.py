@@ -183,7 +183,7 @@ def _open(page, server) -> None:
     node(page, "variable", "Emg").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figure")
 
@@ -280,7 +280,7 @@ def test_a_projects_derived_keys_are_declared_once_and_a_plot_may_change_one(pag
     node(page, "variable", "Emg").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figure && d.figureLevel.options.includes('Muscle') && d.figureLevel.options.includes('Half')")
     page.get_by_test_id("layer-derived-keys").locator("summary").click()

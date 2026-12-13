@@ -557,6 +557,15 @@ GROUP_BY_JS = """(() => {
 })()"""
 
 
+def rail_tab(page, name: str) -> None:
+    """Show Plot Studio's "layers" or "figure" tab (the rail's two levels of
+    settings). A control of the other tab is in the DOM but hidden, so a
+    click on it would wait out its timeout."""
+    tab = page.get_by_test_id(f"rail-tab-{name}")
+    if tab.get_attribute("aria-pressed") != "true":
+        tab.click()
+
+
 def group_down_to(page, level: str):
     """Click the selected layer's Group by chips until it is split by exactly
     the offered keys down to and including ``level`` (what "one mark per
@@ -570,6 +579,7 @@ def group_down_to(page, level: str):
         page.locator(f'[data-testid="layer-group-by"] [data-testid="group-by-key"][data-key="{level}"]').first.wait_for(state="attached", timeout=30_000)
     except Exception:
         pass
+    rail_tab(page, "layers")
     offers = page.evaluate(f"() => ({GROUP_BY_JS} || {{options: []}}).options.map(o => [o.value, o.chosen])")
     keys = [key for key, _ in offers]
     assert level in keys, f"{level!r} is not offered: {keys}"

@@ -1,5 +1,6 @@
-// The "Group by" row of a layer (plan-layer-group-by-and-colour-by, 4d-5):
-// the keys that split this layer's records into marks. Records sharing a
+// The "One line per" row of a layer (`Layer.group_by`; called "Group by"
+// until 2026-12-13, and named by the backend, `GroupByInfo.label`): the
+// keys that split this layer's records into marks. Records sharing a
 // mark are averaged; a mark holding one record is drawn as is. Averaging is
 // not a setting: it is what a key left out of here does.
 //
@@ -16,9 +17,11 @@ interface Props {
   info: GroupByInfo
   levelName: (level: string) => string
   onChange: (keys: string[]) => void
+  /** Opens the figure's Key order, which nests these keys for every layer. */
+  onKeyOrder?: () => void
 }
 
-export function GroupByRow({ layer, info, levelName, onChange }: Props) {
+export function GroupByRow({ layer, info, levelName, onChange, onKeyOrder }: Props) {
   const write = (keys: string[], how: string) => {
     console.info('[Plot Studio] group_by', layer, info.keys, '->', keys, `(${how})`)
     onChange(keys)
@@ -29,7 +32,7 @@ export function GroupByRow({ layer, info, levelName, onChange }: Props) {
   return (
     <div data-testid="layer-group-by" data-keys={info.keys.join(',')} data-stored={info.stored ? '1' : '0'}>
       <div style={styles.factorRow}>
-        <span style={styles.factorName}>Group by</span>
+        <span style={{ ...styles.factorName, whiteSpace: 'nowrap' }} data-testid="group-by-label">{info.label}</span>
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: 1 }}>
           {info.offers.map(offer => (
             <button
@@ -50,11 +53,13 @@ export function GroupByRow({ layer, info, levelName, onChange }: Props) {
               onClick={() => write(toggledGroupBy(info, offer.key), `toggle ${offer.key}`)}
               style={{
                 ...styles.chip,
-                ...(offer.chosen ? styles.chipOn : {}),
+                // A key left out must look left out: a bare <button> is
+                // drawn brighter than a ticked chip and read as the choice.
+                ...(offer.chosen ? styles.chipOn : styles.chipUnused),
                 ...(offer.available ? {} : { opacity: 0.5, cursor: 'not-allowed' }),
               }}
             >
-              {levelName(offer.key)}
+              {offer.chosen ? '✓ ' : ''}{levelName(offer.key)}
             </button>
           ))}
         </span>
@@ -82,6 +87,19 @@ export function GroupByRow({ layer, info, levelName, onChange }: Props) {
         </button>
       </div>
       <div style={styles.hint} data-testid="layer-averages">{info.marks_text}</div>
+      {onKeyOrder && info.keys.length > 1 && (
+        <div style={{ ...styles.factorRow, justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            data-testid="group-by-key-order"
+            title="Which key is outside which (the legend, the panels) is one order for the whole figure, shared by every layer: Figure tab, Key order"
+            onClick={onKeyOrder}
+            style={styles.linkButton}
+          >
+            Nested as {info.keys.map(levelName).join(' › ')}: change in Figure…
+          </button>
+        </div>
+      )}
       {info.unpainted && (
         <button
           type="button"
@@ -91,7 +109,7 @@ export function GroupByRow({ layer, info, levelName, onChange }: Props) {
           onClick={() => write(toggledGroupBy(info, info.unpainted as string), `tick colour key ${info.unpainted}`)}
           style={styles.linkButton}
         >
-          Group by {levelName(info.unpainted)} too
+          Tick {levelName(info.unpainted)} too
         </button>
       )}
     </div>

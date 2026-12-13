@@ -20,17 +20,18 @@ export function FigureSettings({ s }: { s: PlotStudioState }) {
   const per = !level ? 'roles set per key' : level === WHOLE_DATASET ? 'one figure' : `one figure per ${level}`
   return (
     <Group
+      bare
       title="Figure"
       open={openGroups.figure}
       onToggle={() => toggleGroup('figure')}
       summary={`${per} · ${figWidth}×${figHeight}`}
     >
-      <FigurePanelsSection s={s} />
-      <GroupingOrderSection s={s} />
-      {/* Which records the figure holds: locations, then value filters and
-          key comparisons. */}
+      {/* First, which records the figure holds: locations, then value
+          filters and `where=`. Then how they are laid out. */}
       <SchemaKeysSection s={s} />
       <FiltersSection s={s} />
+      <FigurePanelsSection s={s} />
+      <GroupingOrderSection s={s} />
       <AppearanceGroup s={s} bare />
     </Group>
   )

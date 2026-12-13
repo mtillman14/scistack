@@ -99,8 +99,8 @@ def test_a_colour_key_left_out_of_group_by_paints_nothing_until_it_is_ticked(see
     assert layer["group_by"]["averages"] == ["session", "trial"]
     assert layer["group_by"]["unpainted"] == "session"
     assert layer["group_by"]["marks_text"] == (
-        "Each line is the mean over session, trial. Colour by session paints nothing: "
-        "each mark mixes its levels. Tick session in Group by to colour by it."
+        "One line per figure: the mean over session, trial. Colour by session paints nothing: "
+        "each mark mixes its levels. Tick session to colour by it."
     )
 
     ticked = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")

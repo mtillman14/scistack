@@ -33,14 +33,15 @@ Each figure opens in its own tab, so the canvas stays visible beside it.
 
 Click **ⓘ** beside any setting for a short explanation.
 
-## Two views: Step by step and Advanced
+## Layers, Figure and Step by step
 
-The switch at the top of the left rail has the same two views as [Stat Studio](summarize.md):
+The buttons at the top of the left rail choose what it shows:
 
-- **Step by step** asks one question per screen: what you measured, what one independent thing is (usually a participant), and what each schema key does. These are the same first screens Stat Studio asks, with the same recommendations, so a figure and its statistics start from the same answers. The figure updates beside the questions, and the last screen, **Your figure**, sums up the choices.
-- **Advanced** shows every setting at once, in the five groups below.
+- **Layers** shows the list of layers and the selected layer's own settings: its data, its plot type, **One line per** (the keys that split its marks; a key left unticked is averaged) and its colour and style.
+- **Figure** shows what every layer shares: which records are drawn (**Schema keys**, **Filters** with `where=`), the panels, the key order, the axes, colours, text and size.
+- **Step by step** asks one question per screen: what you measured, what one independent thing is (usually a participant), and what each schema key does. These are the same first screens [Stat Studio](summarize.md) asks, with the same recommendations, so a figure and its statistics start from the same answers. The figure updates beside the questions, and the last screen, **Your figure**, sums up the choices.
 
-A new figure opens the way you left the last one (step by step the first time). A saved plot opens in Advanced.
+**One figure per** stays above the Layers and Figure tabs. A new figure opens the way you left the last one (step by step the first time). A saved plot opens on Layers.
 
 ## The key idea: every schema key has a role
 

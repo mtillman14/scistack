@@ -13,7 +13,7 @@
  *
  * This section only DEFINES keys. Plotting a row only where a key equals
  * another (a muscle's side and the gait cycle's side) is a filter: the
- * Filters section's "Rows where two keys compare" (`KeyComparisons.tsx`).
+ * Filters section's `where=` (`KeyComparisons.tsx`).
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
@@ -90,7 +90,7 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
     <details style={{ margin: '2px 0 6px' }} data-testid="layer-derived-keys" data-variable={variable} data-keys={inEffect.join(',')}>
       <summary
         style={styles.hint}
-        title="Keys the data does not store, read off this variable's column names (LHIP and RHIP are both HIP of Joint; L and R of Side) or off another key's levels (a cohort from subjects). A key can then be used like any other: one figure per it, Group by, Colour by. The project's are defined in the ⋯ menu; an edit here is this plot's own."
+        title="Keys the data does not store, read off this variable's column names (LHIP and RHIP are both HIP of Joint; L and R of Side) or off another key's levels (a cohort from subjects). A key can then be used like any other: one figure per it, one line per it, Colour by. The project's are defined in the ⋯ menu; an edit here is this plot's own."
       >
         Derived keys: {inEffect.length > 0 ? inEffect.join(', ') : 'none'}
       </summary>
@@ -109,7 +109,7 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
         ))}
         {inEffect.length > 0 && (
           <div style={styles.hint} data-testid="layer-derived-keys-filter-hint">
-            To plot a row only where a key equals another (a muscle's side and the gait cycle's side): Figure, Filters, "Rows where two keys compare".
+            To plot a row only where a key equals another (a muscle's side and the gait cycle's side): Figure tab, Filters, where=.
           </div>
         )}
         {unopened.length > 0 && (

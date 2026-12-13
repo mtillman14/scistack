@@ -447,7 +447,7 @@ def group_by_report(
     needs_sample: bool = False,
     colour: str | None = None,
 ) -> dict | None:
-    """What the rail's "Group by" shows for ``layer``
+    """What the rail's "One line per" row (``Layer.group_by``) shows for ``layer``
     (plan-layer-group-by-and-colour-by, 4d-4), or None without a plot level:
 
     ``keys``
@@ -470,8 +470,10 @@ def group_by_report(
         The offered keys not chosen: what one mark is the mean over.
     ``every_record``
         Whether nothing is averaged.
+    ``label``
+        ``partition.mark_label``: "One line per", the row's name.
     ``marks_text``
-        ``partition.mark_sentence``: "Each line is the mean over trial."
+        ``partition.mark_sentence``: "One line per session: the mean over trial."
     ``unpainted``
         The key the layer is coloured by (``colour``) when its Group by
         leaves it out: colour is paint and never splits the marks (user
@@ -505,6 +507,8 @@ def group_by_report(
                 f"draws a distribution of several. Leave at least one key out."
             )
         offers.append({"key": key, "chosen": key in named, "available": reason is None, "reason": reason})
+    # Line and mean ± spread are one plot type under a plot level (L2).
+    mark = "line" if layer.kind is PlotKind.BAND else layer.kind.label
     report = {
         "keys": chosen,
         "stored": layer.group_by is not None,
@@ -513,13 +517,12 @@ def group_by_report(
         "averages": averages,
         "every_record": not averages,
         "unpainted": unpainted,
-        # Line and mean ± spread are one plot type under a plot level (L2).
-        "marks_text": partition.mark_sentence(
-            "line" if layer.kind is PlotKind.BAND else layer.kind.label, chosen, averages
-        )
+        # The row's name, "One line per" (`partition.mark_label`, the owner).
+        "label": partition.mark_label(mark),
+        "marks_text": partition.mark_sentence(mark, chosen, averages)
         + (
             f" Colour by {unpainted} paints nothing: each mark mixes its levels. "
-            f"Tick {unpainted} in Group by to colour by it."
+            f"Tick {unpainted} to colour by it."
             if unpainted
             else ""
         ),

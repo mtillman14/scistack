@@ -130,12 +130,26 @@ def colour_of(spec, layer) -> "str | None":
     return factor
 
 
+def mark_label(mark: str) -> str:
+    """The name of a layer's set of grouping keys, in the rail's words: "One
+    line per" / "One bar per". The ticked keys complete the sentence ("One
+    line per session"). It replaced "Group by" (user decision 2026-12-13),
+    which also reads as "cluster by session and still draw every trial", the
+    opposite of what a ticked key does. The one place the name is made:
+    :func:`mark_sentence` starts with it and the rail shows it as the label."""
+    return f"One {mark} per"
+
+
 def mark_sentence(mark: str, group: list[str], averaged: list[str]) -> str:
-    """What one mark is, in the rail's words: ``"Each line is one record:
-    nothing is averaged."`` / ``"Each line is the mean over trial."``"""
+    """What one mark is, in the rail's words. The keys it is grouped by come
+    first, because that is how a plot is thought of ("one line per side"),
+    and what is averaged is what is left over: ``"One line per record:
+    nothing is averaged."`` / ``"One line per side: the mean over trial,
+    cycle."`` / ``"One line per figure: the mean over trial."`` (grouped by
+    no key inside the figure)."""
     if not averaged:
-        return f"Each {mark} is one record: nothing is averaged."
-    return f"Each {mark} is the mean over {', '.join(averaged)}."
+        return f"{mark_label(mark)} record: nothing is averaged."
+    return f"{mark_label(mark)} {', '.join(group) or 'figure'}: the mean over {', '.join(averaged)}."
 
 
 def describe(name: object, level: str | None, keys: list[str], depths: dict, cut: float) -> tuple[list[str], list[str]]:

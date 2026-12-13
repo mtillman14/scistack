@@ -43,14 +43,19 @@ export function Group({
   summary,
   open,
   onToggle,
+  bare,
   children,
 }: {
   title: string
   summary: string
   open: boolean
   onToggle: () => void
+  /** No header and always open: the group is a whole tab (Plot Studio's
+   *  Layers and Figure tabs), which already names it. */
+  bare?: boolean
   children: React.ReactNode
 }) {
+  if (bare) return <div data-testid={`rail-group-${title}`}>{children}</div>
   return (
     <div style={styles.group} data-testid={`rail-group-${title}`}>
       <button

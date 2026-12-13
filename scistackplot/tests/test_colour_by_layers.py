@@ -257,8 +257,8 @@ def test_the_rail_is_told_an_unticked_colour_key_paints_nothing(table):
     told = layer["group_by"]
     assert told["unpainted"] == "session" and told["averages"] == ["session", "trial"]
     assert told["marks_text"] == (
-        "Each line is the mean over session, trial. Colour by session paints nothing: "
-        "each mark mixes its levels. Tick session in Group by to colour by it."
+        "One line per figure: the mean over session, trial. Colour by session paints nothing: "
+        "each mark mixes its levels. Tick session to colour by it."
     )
     plain = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")
     (layer,) = sp.capabilities(plain, sp.layer_table(table, plain))["layers"]

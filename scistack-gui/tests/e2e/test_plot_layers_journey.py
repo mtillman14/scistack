@@ -146,7 +146,7 @@ RAIL_DOM = """() => {
     })(),
     groups: ['Layer', 'Figure', 'Not yet redesigned'].map(t => {
       const g = group(t)
-      return g ? { title: t, open: g.querySelector('button').getAttribute('aria-expanded') === 'true', top: rect(g)[0] } : { title: t, missing: true }
+      return g ? { title: t, shown: visible(g), open: g.querySelector('button').getAttribute('aria-expanded') === 'true', top: rect(g)[0] } : { title: t, missing: true }
     }),
     oldGroupsVisible: ['Data', 'Chart', 'Structure', 'Statistics', 'Appearance'].filter(t => visible(group(t))),
     coarser: (() => { const n = document.querySelector('[data-testid="coarser-notice"]'); return n ? n.textContent : null })(),
@@ -171,7 +171,7 @@ def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
         page.get_by_test_id("open-plot-studio").click()
 
     # Plot Studio opens on Step by step; the rail is the Advanced view.
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     level = page.get_by_test_id("figure-level-select")
     level.wait_for(timeout=STEP_TIMEOUT_MS)
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
@@ -241,7 +241,7 @@ def test_event_lines_and_the_type_first_add_layer(page, server):
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     level = page.get_by_test_id("figure-level-select")
     level.wait_for(timeout=STEP_TIMEOUT_MS)
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
@@ -327,7 +327,7 @@ def test_add_layer_adds_an_empty_layer_at_once(page, server):
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     add = page.get_by_test_id("add-layer")
     add.wait_for(timeout=STEP_TIMEOUT_MS)
     _wait_dom(page, "d.figure >= 1 && d.rows.length === 1")
@@ -441,7 +441,7 @@ def test_the_three_section_rail_layers_list(page, server):
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     level = page.get_by_test_id("figure-level-select")
     level.wait_for(timeout=STEP_TIMEOUT_MS)
     # The resolve that SENT the new level: the opening plot's own resolve can
@@ -458,10 +458,16 @@ def test_the_three_section_rail_layers_list(page, server):
     assert [(r["name"], r["selected"], r["shown"], r["draggable"], r["remove"]) for r in dom["rows"]] == [(first, True, True, True, True)]
     assert dom["rowsAnywhere"] == 1, "one Layers list in the rail"
     assert dom["list"]["role"] == "listbox" and dom["list"]["overflowY"] == "auto"
-    # Three sections top to bottom: the list, the layer's settings, the figure's.
-    tops = [g["top"] for g in dom["groups"]]
-    assert dom["list"]["box"][1] <= tops[0] < tops[1] < tops[2], dom
-    assert [g["open"] for g in dom["groups"]] == [True, True, False]
+    # Two tabs (2026-12-13): Layers shows the list, then the layer's settings;
+    # the figure's settings and what is not redesigned are in the Figure tab.
+    groups = {g["title"]: g for g in dom["groups"]}
+    assert groups["Layer"]["shown"] and dom["list"]["box"][1] <= groups["Layer"]["top"], dom
+    assert not groups["Figure"]["shown"] and not groups["Not yet redesigned"]["shown"], dom
+    page.get_by_test_id("rail-tab-figure").click()
+    groups = {g["title"]: g for g in rail_dom(page, "figure tab")["groups"]}
+    assert groups["Figure"]["shown"] and not groups["Layer"]["shown"], groups
+    assert groups["Figure"]["top"] < groups["Not yet redesigned"]["top"] and not groups["Not yet redesigned"]["open"], groups
+    page.get_by_test_id("rail-tab-layers").click()
     assert dom["oldGroupsVisible"] == [], "the old groups are behind Not yet redesigned"
     assert dom["name"] == first and dom["fn"]["value"] == "line"
     assert dom["inputs"] and dom["inputs"][0][1].startswith("⋔ KneeAngle"), dom["inputs"]
@@ -578,7 +584,7 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     level = page.get_by_test_id("figure-level-select")
     level.wait_for(timeout=STEP_TIMEOUT_MS)
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
@@ -635,6 +641,7 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     assert len(dom["rows"]) == 1 and dom["rows"][0]["selected"]
 
     # What is not redesigned yet is one click away, as it was.
+    page.get_by_test_id("rail-tab-figure").click()
     page.get_by_test_id("rail-group-Not yet redesigned").locator("button").first.click()
     dom = rail_dom(page, "parked group opened")
     screenshot(page, server, "rail-7-parked-open")

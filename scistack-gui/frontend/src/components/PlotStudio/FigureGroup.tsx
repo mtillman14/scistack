@@ -133,7 +133,7 @@ export function PanelKeys({ s }: { s: PlotStudioState }) {
         )
       })}
       <div style={styles.hint}>
-        Unticked keys stay on the same axes: there, each layer's Group by and Colour by tell their levels apart.
+        Unticked keys stay on the same axes: there, each layer's “One … per” and Colour by tell their levels apart.
       </div>
     </div>
   )
@@ -171,8 +171,8 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
   const order = spec.key_order?.length ? keys : null
   return (
     <Section
-      title="Grouping order"
-      hint="One order for the whole figure, used by every layer: One figure per, each layer's Group by and the panels all nest in it."
+      title="Key order · every layer"
+      hint="Which key is outside which. One order for the whole figure: One figure per, each layer's “One … per” (Layers tab) and the panels all nest in it. A layer's “One … per” chooses WHICH keys split its marks; this chooses their order."
     >
       <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
         <summary style={styles.hint}>
@@ -266,9 +266,9 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
             disabled={groupableVariables.length === 0}
             title={groupableVariables.length === 0
               ? 'No variable is recorded at keys this data’s records also name.'
-              : 'Group by a variable stored in the database (a label per subject, per trial…). It becomes a row of this list, like a schema key.'}
+              : 'A variable stored in the database (a label per subject, per trial…) becomes a key: a row of this list, like a schema key.'}
           >
-            + Group by a variable…
+            + Use a variable as a key…
           </button>
         )}
         {refused.length > 0 && (

@@ -337,7 +337,7 @@ test('a Group by is one field: writing it drops the older level and Summary swit
 test('toggling a Group by key keeps the figure keys in front and the offers in order', () => {
   const info = {
     keys: ['session'], stored: false, figure_keys: ['subject'], averages: ['trial'], every_record: false,
-    marks_text: '', offers: [
+    label: 'One line per', marks_text: '', offers: [
       { key: 'session', chosen: true, available: true, reason: null },
       { key: 'trial', chosen: false, available: true, reason: null },
     ],

@@ -3703,6 +3703,34 @@ def _aliasable_measures(spec) -> list[str]:
     )] or [spec.y_measure]
 
 
+def field_title(table: LongTable, figure_key: dict[str, Any], text: DisplayText) -> str | None:
+    """The y title of a figure that shows ONE field of a struct / table
+    variable, or None when no field makes the figures.
+
+    A variable with fields (``SegmentedEMG``: RHAM, RRF, ...) drawn one figure
+    per field has a y axis that measures that field, so the field names it;
+    the variable's own name would say the same thing on every figure. The same
+    holds for a key read from the field names (a derived ``Muscle``). The text
+    is the level's DISPLAY text (``DisplayText.level``): an alias set in the
+    Labels section, or the project's, is what is drawn, never the raw name
+    when one is set. A typed y label (``style.y_label``) still wins, in the
+    caller. Several such keys are joined the way a panel's title is.
+
+    A field per PANEL needs nothing here: its panel title already is the
+    field (``render.base.panel_y_title``, the same display text)."""
+    fields = {f.name for f in table.factors if f.is_field}
+    named = [
+        name
+        for name in figure_key
+        if table.has_factor(name) and (name in fields or table.factor(name).derived_from in fields)
+    ]
+    if not named:
+        return None
+    title = " · ".join(text.level(name, figure_key[name]) for name in named)
+    Log.debug("y title from the field(s) %s of the figure: %r", named, title, layer=LAYER)
+    return title
+
+
 def _labels_for(
     spec: PlotSpec,
     table: LongTable,
@@ -3723,9 +3751,12 @@ def _labels_for(
 
     # A typed title wins; otherwise the measure's name, said as what was
     # computed when compared (`compare.y_title`, the export's title too).
-    y_label = style.y_label or comparison_title(
-        comparison, text.name(spec.y_measure, table.measure(spec.y_measure).display), text, table
+    # A figure of ONE field of a struct / table variable (or of one level of
+    # a key read from the field names) is named by that field: `field_title`.
+    measure_name = field_title(table, figure_key, text) or text.name(
+        spec.y_measure, table.measure(spec.y_measure).display
     )
+    y_label = style.y_label or comparison_title(comparison, measure_name, text, table)
     if spec.kind is PlotKind.HISTOGRAM and not style.y_label:
         # What a bar's height IS (bins.y_title); the measure names x.
         from .bins import y_title as histogram_y_title

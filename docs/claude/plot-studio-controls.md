@@ -5,6 +5,56 @@ and the toolbar over the figure. This file answers "where does control X go,
 and which field does it write?" when a control is added or moved.
 The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
+## Layers and Figure tabs (2026-12-13, later the same day)
+
+The rail's two LEVELS of settings are two tabs (`railTab` / `showRailTab` in
+`useStudioCore.tsx`, view state only, drawn by `viewSwitch` in
+`PlotStudio.tsx`). They replace the "Advanced" button; "Step by step" is
+still there, set apart on the right of the same row.
+
+| Tab | Holds | Testids |
+|---|---|---|
+| **Layers** (opens here) | the Layers list (pinned), then the selected layer's settings | `rail-tab-layers`, `rail-pane-layers` |
+| **Figure** | Schema keys, Filters (with `where=`), Panels, Key order, the appearance sections, then "Not yet redesigned" | `rail-tab-figure`, `rail-pane-figure` |
+
+- "One figure per" stays pinned above both tabs: it is the first choice and
+  decides what each layer's Group by offers.
+- A tab is hidden with `display: none`, never unmounted. The Layer and
+  Figure groups have no header of their own (`Group bare`); the testids
+  `rail-group-Layer` and `rail-group-Figure` are kept.
+- **One line per / One bar per** (layer; `Layer.group_by`; labelled "Group
+  by" until later on 2026-12-13) chooses WHICH keys split a layer's marks.
+  The label is the backend's (`partition.mark_label` →
+  `group_by.label`, testid `group-by-label`) and reads as a sentence with
+  the ticked chips. "Group by" was dropped because it also reads as
+  "cluster by session and still draw every trial". The tables below still
+  say "Group by" for this row. A ticked
+  chip is filled and reads "✓ side"; a key left out is faint and dashed.
+  Until this change a key left out was a bare `<button>`, drawn brighter
+  than a ticked chip, so the row read as "tick a key to average over it":
+  the meaning was right and the look was inverted. The sentence under it
+  leads with the grouping: "One line per side: the mean over trial, cycle."
+  (`partition.mark_sentence`, the owner).
+- **Key order · every layer** (figure; was "Grouping order") chooses the
+  ORDER the keys nest in. "+ Use a variable as a key…" was "+ Group by a
+  variable…". The layer's Group by row links to it ("Nested as … : change in
+  Figure…", `group-by-key-order`), which switches the tab.
+- **where=** (Figure › Filters; was "Rows where two keys compare" and
+  "+ Compare two keys…"): named as `for_each`'s `where=`. It stays in
+  Filters because it decides which rows are drawn, for every layer.
+
+- **Y axis** note: when some panel key is unticked the rule line says so
+  ("…, one scale across every Muscle (tick it above…)"). The limits always
+  come from what is drawn (a layer's means and spread). The trap reported
+  2026-12-13: the ticked list is written when the plot opens, so a key that
+  becomes the figure later starts unticked and all its figures share one
+  range. Making "everything ticked" follow the figure (`YAxis.scope = None`)
+  was tried and backed out: it changes the library default and 16 backend
+  tests; revisit only if the note is not enough.
+
+In the tables below, "Grouping order" is Key order, "Rows where two keys
+compare" is `where=`, and the Figure section's order is the one above.
+
 ## The levels-first rail (2026-12-12)
 
 Plan: `.claude/plan-plot-studio-levels-first-rail.md`. What the levels mean:

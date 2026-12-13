@@ -256,10 +256,12 @@ def test_plot_studio_rail_groups_all_render(page, server):
         pytest.fail(f"BacklogOut is not plottable: {payload.get('reason')!r}")
     # Rail groups exist only in the Advanced view; a fresh studio opens in
     # Step by step.
-    page.get_by_role("group", name="View").get_by_role("button", name="Advanced", exact=True).click()
+    page.get_by_test_id("rail-tab-layers").click()
     # The three-section rail (2026-12-10): the Layers list, then these groups.
     page.get_by_test_id("layers-list").wait_for(timeout=20_000)
     for title in ("Layer", "Figure", "Not yet redesigned"):
+        # Two tabs since 2026-12-13: the layer's settings, then the figure's.
+        page.get_by_test_id("rail-tab-layers" if title == "Layer" else "rail-tab-figure").click()
         group = page.get_by_test_id(f"rail-group-{title}")
         try:
             group.wait_for(timeout=20_000)

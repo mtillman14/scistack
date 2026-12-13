@@ -1374,7 +1374,7 @@ def colour_unpainted(colour: str, roles: "dict[str, Role]") -> str:
     if role is Role.COLLAPSE:
         return (
             f"each mark is averaged over {colour}, so it has no single {colour} to be "
-            f"coloured by. Tick {colour} in Group by to colour by it."
+            f"coloured by. Tick {colour} in the layer's \"One … per\" to colour by it."
         )
     return f"{colour} is not a key of this plot's marks."
 

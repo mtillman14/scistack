@@ -222,13 +222,13 @@ def test_capabilities_state_a_level_as_its_set(table):
     assert [(o["key"], o["chosen"], o["available"]) for o in told["offers"]] == [
         ("session", True, True), ("trial", False, True),
     ]
-    assert told["marks_text"] == "Each line is the mean over trial."
+    assert told["marks_text"] == "One line per session: the mean over trial."
 
 
 def test_capabilities_with_no_level_say_every_record(table):
     (told,) = _told(table, PlotSpec(layers=[_layer(PlotKind.LINE)], figure_level="subject"))
     assert told["keys"] == ["session", "trial"] and told["every_record"] is True
-    assert told["marks_text"] == "Each line is one record: nothing is averaged."
+    assert told["marks_text"] == "One line per record: nothing is averaged."
 
 
 def test_capabilities_report_a_stored_set_in_its_own_nesting(table):
@@ -238,13 +238,13 @@ def test_capabilities_report_a_stored_set_in_its_own_nesting(table):
     assert told["stored"] is True
     assert told["keys"] == ["trial"] and told["averages"] == ["session"]
     assert [o["key"] for o in told["offers"]] == ["trial", "session"]
-    assert told["marks_text"] == "Each line is the mean over session."
+    assert told["marks_text"] == "One line per trial: the mean over session."
 
 
 def test_one_mark_per_figure_is_reported_as_no_keys(table):
     (told,) = _told(table, PlotSpec(layers=[_layer(PlotKind.BAR, group_by=[])], figure_level=WHOLE_DATASET))
     assert told["keys"] == [] and told["averages"] == KEYS
-    assert told["marks_text"] == "Each bar is the mean over subject, session, trial."
+    assert told["marks_text"] == "One bar per figure: the mean over subject, session, trial."
 
 
 def test_a_layer_drawn_over_another_is_offered_the_figure_keys_too(table):

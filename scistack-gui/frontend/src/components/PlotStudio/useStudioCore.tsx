@@ -29,6 +29,9 @@ import { useProjectDerivedKeys } from './useProjectDerivedKeys'
 
 /** PlotStudio: the spec, its loading and resolving, figure navigation and the plain spec edits. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
+/** The rail's two levels of settings. */
+export type RailTab = 'layers' | 'figure'
+
 export function useStudioCore({
   variable: openedVariable,
   csvPath,
@@ -258,6 +261,14 @@ export function useStudioCore({
     try { window.localStorage.setItem(PLOT_VIEW_STORAGE_KEY, next) } catch { /* not remembered */ }
     callBackend('stats_guide_log', { event: `view ${next}`, step: null, detail: 'figure' }).catch(() => undefined)
   }, [])
+  // Which level of settings the rail shows: the layers (the list and the
+  // selected layer's settings) or the figure's. View state only.
+  const [railTab, setRailTab] = useState<RailTab>('layers')
+  const showRailTab = useCallback((next: RailTab, why = 'tab') => {
+    console.info('[Plot Studio] rail_tab', next, `(${why})`)
+    setRailTab(next)
+    if (view !== 'advanced') switchView('advanced')
+  }, [switchView, view])
   const [restoreNotes, setRestoreNotes] = useState<RestoreNote[]>([])
   const [savedBusy, setSavedBusy] = useState(false)
   const [savedError, setSavedError] = useState('')
@@ -803,6 +814,8 @@ export function useStudioCore({
     plotGuidePayload,
     setPlotGuidePayload,
     switchView,
+    railTab,
+    showRailTab,
     restoreNotes,
     setRestoreNotes,
     savedBusy,

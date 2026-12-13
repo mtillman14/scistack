@@ -205,7 +205,7 @@ def test_the_picker_opens_a_submodule(page, server):
     node(page, "variable", "Rms").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("layer-input-value").click()
 
     # --- main: the Parameter outside the submodule holds the axis ----------

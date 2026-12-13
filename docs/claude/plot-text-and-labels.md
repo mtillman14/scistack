@@ -223,6 +223,16 @@ figure titles they name. A plot-layer entry of `""` means "show the raw text
 even though the project aliases it"; deleting the entry falls back to the
 project.
 
+**A figure per field is titled on y by its field** (2026-12-13,
+`reduce.resolve.field_title`). A struct / table variable drawn one figure per
+field (`ColName` on "separate figures"), or per level of a key read from the
+field names (a derived `Muscle`), has that level's display text as its y
+title instead of the variable's name: `DisplayText.level`, so an alias from
+the Labels section or the project is what is drawn. A typed `style.y_label`
+still wins. A field per PANEL was already titled this way
+(`render.base.panel_y_title`). Not in exported code yet: the generated
+function titles y once, by the variable. Tests: `test_derived_keys_figures.py`.
+
 **Why there is no per-plot .toml:** a plot's state has one home, the
 saved-plot row (`saved-plots.md`), and the generated code is built from its
 spec. A side file would be a second owner that neither carries (the rule from

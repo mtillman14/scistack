@@ -1151,7 +1151,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
 
       <Section
         title={gridMeta.axis_sides?.y === 'bottom' ? 'Y axis (values, along the bottom)' : 'Y axis'}
-        hint="Which plots share one y scale. Nothing ticked means every plot in the dataset gets the same limits; ticking everything autoscales each subplot to its own data."
+        hint="Limits come from what is drawn: a layer's averaged lines and their spread, not the records behind them. A ticked key gets its own limits per level; an unticked one shares one scale across its figures or panels. Everything ticked scales each panel to what it draws; nothing ticked puts every plot of the dataset on one scale. A key that becomes the figure after the plot was opened starts unticked."
       >
         {yScopeFactors.length === 0 ? (
           <div style={styles.hint}>
@@ -1165,6 +1165,8 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
               <input
                 type="checkbox"
                 checked={yScope.includes(name)}
+                data-testid="y-scope-key"
+                data-key={name}
                 onChange={e => toggleYScope(name, e.target.checked)}
               />
               <span style={styles.factorName}>{name}</span>
@@ -1193,6 +1195,11 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
           {yScope.length === 0
             ? 'Same limits everywhere'
             : `Separate limits per ${yScope.join(', ')}`}
+          {/* The trap this names: a key that became the figure after the
+              plot opened is unticked, so all its figures share one range. */}
+          {yScope.length > 0 && yScope.length < yScopeFactors.length
+            ? `, one scale across every ${yScopeFactors.filter(f => !yScope.includes(f)).join(', ')} (tick it above to scale each to what it draws)`
+            : ''}
           {appliedYLimits
             ? ` — ${formatLimit(appliedYLimits[0], temporalMeta !== null)} to ${formatLimit(appliedYLimits[1], temporalMeta !== null)}`
             : ''}

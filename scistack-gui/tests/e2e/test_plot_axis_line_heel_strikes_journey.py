@@ -213,7 +213,7 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
     node(page, "variable", "FilteredEmg").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     with _resolving(page, '"figure_level":"trial"') as resolved:
         page.get_by_test_id("figure-level-select").select_option("trial")
@@ -304,7 +304,7 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     node(page, "variable", "FilteredEmg").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     with _resolving(page, '"figure_level":"trial"') as resolved:
         page.get_by_test_id("figure-level-select").select_option("trial")
@@ -373,7 +373,7 @@ def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(pa
     node(page, "variable", "Angles").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
-    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.columnKeys === ''")
     seen = dom(page, server, "keys-1-none")

@@ -20,6 +20,8 @@ export interface GroupByInfo {
   offers: GroupByOffer[]
   averages: string[]
   every_record: boolean
+  /** The row's name: "One line per" (`partition.mark_label`, the owner). */
+  label: string
   marks_text: string
   /** The layer's Colour by key when its Group by leaves it out: colour is
    *  paint and never splits the marks, so nothing is painted until the key

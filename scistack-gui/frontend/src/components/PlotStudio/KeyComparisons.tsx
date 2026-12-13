@@ -1,5 +1,6 @@
 /**
- * The Filters section's key comparisons (`PlotSpec.key_matches`): rows of
+ * The Filters section's `where=` (`PlotSpec.key_matches`; named as
+ * for_each's `where=`, which also keeps the rows a condition holds for): rows of
  * `[key] [= or ≠] [key, or a column of another variable]`. A row of the
  * data is plotted only where every comparison holds.
  *
@@ -143,8 +144,8 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
 
   return (
     <div data-testid="key-comparisons" data-comparisons={rows.map(comparisonText).join('; ')} style={{ marginTop: 6 }}>
-      <div style={styles.ruleTitle} title="Plot a row only where two keys compare: a muscle's side and the gait cycle's side, say. Several comparisons must all hold. A row that lacks either key is kept.">
-        Rows where two keys compare
+      <div style={{ ...styles.ruleTitle, fontFamily: 'monospace' }} title="As for_each's where=: plot a row only where the condition holds (a muscle's side = the gait cycle's side, say). Several conditions must all hold. A row that lacks either key is kept.">
+        where=
       </div>
       {rows.map((row, index) => {
         const joined = joinedFor(spec, row.right)
@@ -183,7 +184,7 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
           {rightSelect(draft.left, null, raw => {
             void commit(rows.length, { left: draft.left, op: draft.op, right: '' }, raw).then(done => done && setDraft(null))
           }, 'key-comparison-right')}
-          <button type="button" style={styles.variantRemove} data-testid="key-comparison-cancel" aria-label="Cancel the new comparison" title="Cancel" onClick={() => setDraft(null)}>
+          <button type="button" style={styles.variantRemove} data-testid="key-comparison-cancel" aria-label="Cancel the new where= condition" title="Cancel" onClick={() => setDraft(null)}>
             ✕
           </button>
         </div>
@@ -196,7 +197,7 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
           title="Plot a row only where two keys compare (each muscle on its own leg's gait cycles: MuscleSide = SegmentedEMG.side)"
           onClick={() => setDraft({ left: keys[0], op: 'eq' })}
         >
-          + Compare two keys…
+          + where=…
         </button>
       )}
       {error && <div style={styles.customWarn} data-testid="key-comparison-error">{error}</div>}

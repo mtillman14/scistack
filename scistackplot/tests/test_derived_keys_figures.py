@@ -167,7 +167,7 @@ def test_the_rail_is_told_the_keys_like_any_other():
     told = layer["group_by"]
     assert told["figure_keys"] == ["Joint"]
     assert [(o["key"], o["chosen"]) for o in told["offers"]] == [("Side", True), ("subject", False), ("trial", False)]
-    assert told["marks_text"] == "Each line is the mean over subject, trial."
+    assert told["marks_text"] == "One line per Side: the mean over subject, trial."
 
 
 def test_without_a_figure_per_joint_the_keys_nest_innermost():
@@ -341,3 +341,59 @@ def test_a_table_evicted_between_asking_and_taking_is_rebuilt_not_a_key_error():
     source._current_table_cache = lambda: memo
     again = source.get_table(["JointAngles"])
     assert again.frame.equals(first.frame)
+
+
+# --- the y title of a figure per field ---------------------------------------------
+
+
+def _field_figures(**fields):
+    """One figure per FIELD of JointAngles (its ColName), its mean line."""
+    from scistackplot import Role
+
+    spec = PlotSpec(
+        layers=[Layer("JointAngles", PlotKind.LINE, {"value": Slot("JointAngles")})],
+        roles={"ColName": Role.ITERATE, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
+        **fields,
+    )
+    return sp.resolve(spec, _angles())
+
+
+def test_a_figure_per_field_is_titled_on_y_by_its_field():
+    """Asked for 2026-12-13: a struct variable drawn one figure per field
+    names each y axis by the field, not by the variable on every figure."""
+    figures = _field_figures()
+    assert [f.labels.y for f in figures] == [str(f.figure_key["ColName"]) for f in figures]
+    assert sorted(f.labels.y for f in figures) == sorted(COLUMNS)
+
+
+def test_the_field_y_title_is_the_labels_sections_alias_and_a_typed_label_wins():
+    from scistackplot import Alias, StyleOptions
+
+    aliased = _field_figures(aliases={"ColName": Alias(levels={"LHIP": "Left hip (deg)"})})
+    by_field = {str(f.figure_key["ColName"]): f.labels.y for f in aliased}
+    assert by_field["LHIP"] == "Left hip (deg)", "the alias, not the raw field name"
+    assert by_field["RHIP"] == "RHIP", "a field with no alias keeps its name"
+
+    typed = _field_figures(style=StyleOptions(y_label="Angle"))
+    assert {f.labels.y for f in typed} == {"Angle"}
+
+
+def test_a_figure_per_key_read_from_the_field_names_is_titled_by_its_level():
+    spec = _spec()
+    figures = sp.resolve(spec, build_layer_table(spec, table_for))
+    assert [f.labels.y for f in figures] == JOINTS
+
+
+def test_a_field_per_panel_titles_each_panel_and_the_figure_keeps_the_variables_name():
+    from scistackplot import Alias, Role
+    from scistackplot.render.base import panel_y_title
+
+    spec = PlotSpec(
+        layers=[Layer("JointAngles", PlotKind.LINE, {"value": Slot("JointAngles")})],
+        roles={"ColName": Role.FACET, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
+        aliases={"ColName": Alias(levels={"LHIP": "Left hip (deg)"})},
+    )
+    (figure,) = sp.resolve(spec, _angles())
+    assert figure.labels.y == "JointAngles"
+    titles = {panel_y_title(figure, panel, leftmost=False) for panel in figure.panels}
+    assert titles == {"Left hip (deg)", *(c for c in COLUMNS if c != "LHIP")}

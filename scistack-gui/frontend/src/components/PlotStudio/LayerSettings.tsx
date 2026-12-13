@@ -47,8 +47,8 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   const layer = layersOf(spec).find(l => l.name === name)
   if (!layer || name === null) {
     return (
-      <Group title="Layer" open={openGroups.layer} onToggle={() => toggleGroup('layer')} summary="none selected">
-        <div style={styles.hint}>Add a layer in the list above, then choose its data, its plot type and its level here.</div>
+      <Group bare title="Layer" open={openGroups.layer} onToggle={() => toggleGroup('layer')} summary="none selected">
+        <div style={styles.hint}>Add a layer in the list above, then choose its data, its plot type and what one mark is here.</div>
       </Group>
     )
   }
@@ -118,6 +118,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   )
   return (
     <Group
+      bare
       title="Layer"
       open={openGroups.layer}
       onToggle={() => toggleGroup('layer')}
@@ -348,6 +349,13 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                 info={info.group_by}
                 levelName={levelName}
                 onChange={keys => dispatchSpec({ type: 'setLayerGroupBy', layer: name, keys })}
+                onKeyOrder={() => {
+                  s.showRailTab('figure', 'key order of a Group by')
+                  window.setTimeout(() => {
+                    const order = document.querySelector('[data-testid="key-order"]') as HTMLDetailsElement | null
+                    if (order) { order.open = true; order.scrollIntoView({ block: 'center' }) }
+                  }, 0)
+                }}
               />
             )}
             {/* 4. Colour by: this layer's own, independent of the others. A

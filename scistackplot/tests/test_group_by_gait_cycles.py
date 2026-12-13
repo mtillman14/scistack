@@ -165,15 +165,15 @@ def test_the_rail_is_told_what_each_set_averages(table):
 
     both = told(["subject", "trial", "side"])
     assert (both["keys"], both["averages"], both["unpainted"]) == (["trial", "side"], ["cycle"], None)
-    assert both["marks_text"] == "Each line is the mean over cycle."
+    assert both["marks_text"] == "One line per trial, side: the mean over cycle."
     one = told(["subject", "side"])
     assert (one["keys"], one["averages"]) == (["side"], ["trial", "cycle"])
     assert [(o["key"], o["chosen"]) for o in one["offers"]] == [("side", True), ("trial", False), ("cycle", False)]
     trial = told(["subject", "trial"])
     assert (trial["keys"], trial["averages"], trial["unpainted"]) == (["trial"], ["side", "cycle"], "side")
     assert trial["marks_text"] == (
-        "Each line is the mean over side, cycle. Colour by side paints nothing: "
-        "each mark mixes its levels. Tick side in Group by to colour by it."
+        "One line per trial: the mean over side, cycle. Colour by side paints nothing: "
+        "each mark mixes its levels. Tick side to colour by it."
     )
 
 

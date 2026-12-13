@@ -89,9 +89,9 @@ def test_an_unknown_key_in_a_set_is_ignored():
 
 
 def test_the_sentence():
-    assert partition.mark_sentence("line", KEYS, []) == "Each line is one record: nothing is averaged."
+    assert partition.mark_sentence("line", KEYS, []) == "One line per record: nothing is averaged."
     assert partition.mark_sentence("bar", ["subject"], ["session", "trial"]) == (
-        "Each bar is the mean over session, trial."
+        "One bar per subject: the mean over session, trial."
     )
 
 
