@@ -208,6 +208,14 @@ class GlueSpec:
                 f"GlueSpec '{self.name}': python glue needs a callable, an "
                 f"explicit hash, or its source text"
             )
+        if self.language == "matlab" and self.whole_table:
+            # A MATLAB body runs in the MATLAB loop, on each iteration's
+            # value; nothing applies one to the whole loaded table. Refused
+            # here so the mode a hop stores is always the mode that ran.
+            raise ValueError(
+                f"GlueSpec '{self.name}': MATLAB glue runs per iteration; "
+                f"whole_table=True is for Python glue only"
+            )
         self.extra_inputs = {
             k: _normalize_extra_input(self.name, k, v)
             for k, v in dict(self.extra_inputs).items()
@@ -1319,9 +1327,9 @@ def site_line(
 ) -> str:
     """The INFO line saying where one glue node's body runs.
 
-    The one owner of this wording: Python's :func:`fuse_glue` logs it for a
-    Python node, ``+scidb/for_each.m:apply_matlab_glue`` for a MATLAB one. It
-    is the first line to read when a glue converts fewer rows than its author
+    The one owner of this wording; :func:`fuse_glue` logs it for every node,
+    in either language (it decides the site, whoever runs the body). It is
+    the first line to read when a glue converts fewer rows than its author
     meant (a body written for one slice, handed the whole table, or the
     reverse). ``rows`` is the table's height at the whole-table site.
     """
@@ -1329,6 +1337,20 @@ def site_line(
     if site == SITE_WHOLE_TABLE and rows is not None:
         text += f" ({int(rows)} row(s): one call sees every iteration's data)"
     return f"[glue] '{param}': {name} ({language}) runs {text}"
+
+
+def iteration_summary_line(
+    param: str, names: Iterable[str], calls: int, seconds: float
+) -> str:
+    """The INFO line after a run: what one param's per-iteration glue cost.
+
+    One owner for both loops: :class:`PerIterationGlue` (Python bodies) and
+    ``+scidb/for_each.m:log_iteration_glue_stats`` (MATLAB bodies).
+    """
+    return (
+        f"[glue] '{param}': {', '.join(str(n) for n in names)} ran per "
+        f"iteration: {int(calls)} call(s), {float(seconds):.3f}s in total"
+    )
 
 
 class PerIterationGlue:
@@ -1365,9 +1387,9 @@ class PerIterationGlue:
     def log_summary(self) -> None:
         if self.calls:
             Log.info(
-                f"[glue] '{self.param}': {', '.join(chain_names(self.chain))} "
-                f"ran per iteration: {self.calls} call(s), "
-                f"{self.seconds:.3f}s in total"
+                iteration_summary_line(
+                    self.param, chain_names(self.chain), self.calls, self.seconds
+                )
             )
 
 
@@ -1426,10 +1448,11 @@ def fuse_glue(
     Step 2 happens for the *whole* chain, including its per-iteration part:
     identity must not depend on where the body happens to run.
 
-    Step 1 runs only for a **Python** chain, whichever run this is (Python
-    glue in a MATLAB run is applied right here, in prepare). A MATLAB chain
-    gets step 2 only: its bodies run in ``+scidb/for_each.m``, but the
-    identity is still Python's to compute.
+    Step 1 is for a **Python** chain's whole-table nodes. A MATLAB chain has
+    none (``GlueSpec`` refuses the mode) and gets step 2 only: its bodies run
+    per iteration in the MATLAB loop, but the identity is still Python's to
+    compute, and so is the decision of where each node runs
+    (:attr:`GlueFusion.per_combo` is the only list of per-iteration nodes).
 
     PathInput-fed chains never reach this function (:func:`split_chains`):
     there is no table for them here, and their identity is a different hop.
@@ -1475,38 +1498,15 @@ def fuse_glue(
                 )
 
         # Which site each node runs at — the first thing to read when a glue
-        # sees more (or fewer) rows than its author expected. A MATLAB node's
-        # site is MATLAB's to state (+scidb/for_each.m logs the same line).
-        apply_bulk = chain_language(chain) == "python"
-        if apply_bulk:
-            n_rows = len(frame) if frame is not None else None
-            for spec in bulk:
-                Log.info(
-                    site_line(param, spec.name, spec.language, SITE_WHOLE_TABLE, n_rows)
-                )
-            for spec in per_key:
-                Log.info(
-                    site_line(param, spec.name, spec.language, SITE_PER_ITERATION)
-                )
-        if bulk and not apply_bulk:
-            Log.debug(
-                f"[glue] '{param}': {chain_language(chain)} chain — identity "
-                f"recorded here, bodies run on the {chain_language(chain)} side"
+        # sees more (or fewer) rows than its author expected.
+        n_rows = len(frame) if frame is not None else None
+        for spec in bulk:
+            Log.info(
+                site_line(param, spec.name, spec.language, SITE_WHOLE_TABLE, n_rows)
             )
-        if (
-            chain_language(chain) == "matlab"
-            and isinstance(data, _scifor.ColumnSelection)
-            and frame is not None
-        ):
-            # A MATLAB chain runs every body on the whole loaded table, in
-            # +scidb/for_each.m:apply_matlab_glue, whatever its mode. Select
-            # here, where scifor's resolver (and excl_columns, which never
-            # reaches MATLAB) lives, so MATLAB glue sees the selection first
-            # too, then receives every column it returned (§4c).
-            frame = _select_before_glue(data, frame, param, schema_keys)
-            loaded_inputs[param] = rewrap(frame)
-            _deliver_glue_output(data, param)
-        if bulk and apply_bulk:
+        for spec in per_key:
+            Log.info(site_line(param, spec.name, spec.language, SITE_PER_ITERATION))
+        if bulk:
             if isinstance(data, _scifor.ColumnSelection) and frame is not None:
                 frame = _select_before_glue(data, frame, param, schema_keys)
             result = apply_glue_chain(

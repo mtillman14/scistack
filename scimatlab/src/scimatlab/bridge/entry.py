@@ -146,8 +146,8 @@ def for_each_prepare(
         run in ``+scidb/for_each.m`` (a ``.m`` function cannot execute inside
         Python's prepare step). The *identity* half is always computed here,
         so one provenance recipe serves both languages. The returned
-        ``glue_chains`` / ``path_glue`` entries tell MATLAB which bodies are
-        still its to run.
+        ``iteration_glue`` / ``path_glue`` entries tell MATLAB which chains
+        its loop runs, and in which language.
     glued_constants : dict or None
         ``{param_name: glued value}`` — MATLAB glue on a CONSTANT, which
         ``+scidb/for_each.m`` already ran (before this call) on the raw value
@@ -177,11 +177,13 @@ def for_each_prepare(
                                        full_combos; ``{ColName}`` tokens are
                                        left in the strings for MATLAB's
                                        for_columns loop to substitute
-        glue_chains : dict           — {param: [{name, whole_table}]} the
-                                       MATLAB side must apply, in order, to
-                                       that param's loaded table before the
-                                       loop. MATLAB-language table-headed
-                                       chains only. Empty when none.
+        iteration_glue : dict        — {param: "matlab" | "python"} the
+                                       chains the MATLAB loop runs once per
+                                       iteration, on the value the function
+                                       is about to receive (scifor's
+                                       _input_transforms). The only list of
+                                       them: a param not named here has no
+                                       per-iteration glue. Empty when none.
         path_glue : dict             — {param: "matlab" | "python"} for
                                        PathInput-fed chains, applied once per
                                        distinct resolved path in the loop
@@ -711,18 +713,14 @@ def for_each_prepare(
         # spread columns reach the user function as a 1xN table and every
         # field access yields a 1x1 cell. See scidb._resolve_mapping_inputs.
         "mapping_inputs": {k: list(v) for k, v in (state.mapping_inputs or {}).items()},
-        # {param: [{name, whole_table}]} — the glue nodes MATLAB must apply
-        # to that param's table, in order, between prepare and the loop. The
+        # {param: "matlab" | "python"} — the chains the MATLAB loop runs once
+        # per iteration (glue.fuse_glue decided: GlueFusion.per_combo). The
         # provenance side is already done (state.glue_virtual); this is purely
-        # "which bodies to call". MATLAB chains only: a Python chain on a
-        # table already ran in prepare (fuse_glue).
-        "glue_chains": {
-            param: [
-                {"name": s.name, "whole_table": bool(s.whole_table)}
-                for s in chain
-            ]
-            for param, chain in (state.glue_chains or {}).items()
-            if _glue_mod.chain_language(chain) == "matlab"
+        # "which bodies to call in the loop". MATLAB installs exactly these,
+        # so a chain can never run both before the loop and in it.
+        "iteration_glue": {
+            param: _glue_mod.chain_language(chain)
+            for param, chain in sorted((state.per_combo_glue or {}).items())
         },
         # {param: "matlab" | "python"} — PathInput-fed chains, run once per
         # distinct path in the loop through scifor's _input_transforms.

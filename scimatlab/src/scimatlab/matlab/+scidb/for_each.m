@@ -402,8 +402,8 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     % --- Call #1: Python prepare ---
     % glue_handles / py_glue were built above (before pipeline registration,
     % which needs the same chain identity). Python hashes each body into the
-    % consumer's identity here; MATLAB table glue runs below, after prepare
-    % returns, and PathInput glue runs per path in the loop.
+    % consumer's identity here, and decides which chains run per iteration
+    % (prep{'iteration_glue'}); those and PathInput glue run in the loop.
     prep_t0 = tic;
     prep = py.scimatlab.bridge.for_each_prepare( ...
         fn_name, fn_hash, py_inputs_spec, py_output_classes, py_meta, ...
@@ -551,23 +551,14 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     end
     t_inputs = toc(t0_inputs);
 
-    % --- Glue fusion (MATLAB side). Python already routed the consumer's
-    %     provenance through virtual glue records during prepare; what is
-    %     left is running the bodies. This is the one part of the pre-loop
-    %     work MATLAB owns, because a .m function cannot execute inside
-    %     Python's prepare step.
-    %
-    %     Same contract as scidb.run.glue: __-prefixed bookkeeping columns are
-    %     hidden and re-attached, the row set must not change, and
-    %     schema-key columns must come back value-identical. ---
-    t0_glue = tic;
-    scifor_inputs = apply_matlab_glue( ...
-        scifor_inputs, prep{'glue_chains'}, glue_handles);
-    t_glue = toc(t0_glue);
-
+    % --- Glue on a loaded table is NOT applied here. Python's prepare
+    %     decided which chains run per iteration (prep{'iteration_glue'});
+    %     they are installed as per-input transforms for the loop below
+    %     (build_glue_transforms), so each body gets the value its function
+    %     is about to receive. ---
     % --- Custom to_db/from_db inputs: one row per record, from_db applied
     %     to every record in one batch, so each call receives the object.
-    %     After glue: glue sees the stored table, as for any table input. ---
+    %     Per-iteration glue runs after this, in the loop, on the object. ---
     scifor_inputs = decode_codec_inputs(scifor_inputs, inputs, py_db, ...
         char(prep{'record_id_column'}));
 
@@ -591,10 +582,10 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
 
     scifor.Log.info(['[timing] for_each_convert_inputs: %d input(s), ' ...
         '%d combo(s), TOTAL=%.3fs (loaded_inputs=%.3fs, ' ...
-        'glue=%.3fs, metadata_iterables=%.3fs; combos, row selection and ' ...
+        'metadata_iterables=%.3fs; combos, row selection and ' ...
         'PathOutput paths pass to the plan as Python objects)'], ...
         numel(loaded_keys), n_combos, toc(convert_t0), ...
-        t_inputs, t_glue, t_meta);
+        t_inputs, t_meta);
 
     % --- Output names returned by Python prepare ---
     py_output_names = prep{'output_names'};
@@ -712,10 +703,12 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
         scifor_opts{end+1} = 'project_root';
         scifor_opts{end+1} = opts.project_root;
     end
-    % PathInput-fed glue: once per distinct resolved path, in the loop,
-    % through scifor's per-input transform hook (either language).
-    [input_transforms, path_glue_stats] = build_path_glue_transforms( ...
-        prep{'path_glue'}, glue_handles, handle);
+    % Glue that runs in the loop, through scifor's per-input transform hook:
+    % per-iteration glue on the value the function is about to receive, and
+    % PathInput-fed glue once per distinct resolved path.
+    [input_transforms, path_glue_stats, iteration_glue_stats] = ...
+        build_glue_transforms(prep{'path_glue'}, prep{'iteration_glue'}, ...
+        glue_handles, handle);
     if ~isempty(fieldnames(input_transforms))
         scifor_opts{end+1} = '_input_transforms';
         scifor_opts{end+1} = input_transforms;
@@ -775,6 +768,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     end
 
     log_path_glue_stats(path_glue_stats);
+    log_iteration_glue_stats(iteration_glue_stats);
 
     % --- Convert each result table to a Python DataFrame for the save call.
     %     Outputs are plain values; the bipartite provenance graph is
@@ -1717,9 +1711,9 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
 %
 %   A chain element may be EITHER:
 %     * a MATLAB function handle — the body runs here: on a constant before
-%       prepare (glue_constants_before_prepare), on a table after it
-%       (apply_matlab_glue), on a PathInput per path in the loop
-%       (build_path_glue_transforms);
+%       prepare (glue_constants_before_prepare), on a variable input once
+%       per iteration and on a PathInput once per path, both in the loop
+%       (build_glue_transforms);
 %     * a struct with fields NAME, LANGUAGE ('python') and SOURCE_FILE — the
 %       body runs in Python: in for_each_prepare (a constant or a table) or
 %       through scimatlab.bridge.apply_path_glue (a PathInput). Such an
@@ -1882,65 +1876,6 @@ function scifor_inputs = decode_codec_inputs(scifor_inputs, inputs, py_db, rid_c
         scifor_inputs.(k) = scidb.internal.decode_codec_input( ...
             scifor_inputs.(k), codec, parts{end}, data_cols, rid_col);
         scifor.Log.info('for_each: input ''%s'' (%s) decoded with from_db', k, type_name);
-    end
-end
-
-
-function scifor_inputs = apply_matlab_glue(scifor_inputs, py_chains, handles)
-%APPLY_MATLAB_GLUE  Run the glue bodies on the loaded tables, in order.
-%
-%   Applied between prepare and the loop, on the tables MATLAB has already
-%   rebuilt from for_each_describe_loaded_input. Enforces the same contract
-%   scidb.run.glue enforces on the Python path:
-%
-%     * ``__``-prefixed columns are hidden from the glue and re-attached
-%       afterwards — internal bookkeeping the user must never think about;
-%     * the ROW SET must not change (columns may change freely);
-%     * schema-key columns must come back value-identical, because they
-%       drive the consuming function's per-combo slicing.
-
-    if isempty(fieldnames(handles))
-        return;
-    end
-
-    try
-        chain_params = cell(py.list(py_chains.keys()));
-    catch
-        chain_params = {};
-    end
-
-    schema_keys = scifor.get_schema();
-
-    for pi = 1:numel(chain_params)
-        param = char(chain_params{pi});
-        if ~isfield(handles, param) || ~isfield(scifor_inputs, param)
-            continue;
-        end
-        for ci = 1:numel(handles.(param))
-            h = handles.(param){ci};
-            % Where this body runs, in scidb's words (scidb.run.glue.site_line,
-            % the one owner; Python logs the same line for a Python node).
-            scifor.Log.info('%s', char(py.scidb.run.glue.site_line( ...
-                param, func2str(h), 'matlab', ...
-                py.scidb.run.glue.SITE_WHOLE_TABLE, ...
-                glue_input_rows(scifor_inputs.(param)))));
-            scifor_inputs.(param) = apply_one_glue( ...
-                scifor_inputs.(param), h, param, schema_keys);
-        end
-    end
-end
-
-
-function n = glue_input_rows(value)
-%GLUE_INPUT_ROWS  Height of the table a whole-table glue is about to receive,
-%   as a Python int; py.None when the input is not a table.
-    if (isa(value, 'scifor.Fixed') || isa(value, 'scifor.ColumnSelection'))
-        value = value.data;
-    end
-    if istable(value)
-        n = py.int(height(value));
-    else
-        n = py.None;
     end
 end
 
@@ -2121,8 +2056,15 @@ function py_glued = glue_constants_before_prepare(handles, inputs, py_inputs_spe
 end
 
 
-function [transforms, stats] = build_path_glue_transforms(py_path_glue, handles, prep_handle)
-%BUILD_PATH_GLUE_TRANSFORMS  scifor _input_transforms for PathInput-fed glue.
+function [transforms, stats, iter_stats] = build_glue_transforms(py_path_glue, py_iteration_glue, handles, prep_handle)
+%BUILD_GLUE_TRANSFORMS  scifor _input_transforms for the glue that runs in the loop.
+%
+%   PY_ITERATION_GLUE is prepare's {param: 'matlab' | 'python'}: the chains
+%   that run ONCE PER ITERATION, on the value the function is about to
+%   receive (scidb.run.glue.fuse_glue decides; this installs exactly what it
+%   lists, so no chain runs both before the loop and in it). A MATLAB chain
+%   is applied here (ITERATION_GLUE_MATLAB). ITER_STATS holds each one's call
+%   count and time for LOG_ITERATION_GLUE_STATS.
 %
 %   PY_PATH_GLUE is prepare's {param: 'matlab' | 'python'}. Each transform
 %   runs the chain ONCE PER DISTINCT RESOLVED PATH (the PathInput's level,
@@ -2135,6 +2077,7 @@ function [transforms, stats] = build_path_glue_transforms(py_path_glue, handles,
 %   STATS holds the MATLAB caches so the run can log paths vs combos.
     transforms = struct();
     stats = struct();
+    iter_stats = struct();
     try
         params = cell(py.list(py_path_glue.keys()));
     catch
@@ -2160,6 +2103,69 @@ function [transforms, stats] = build_path_glue_transforms(py_path_glue, handles,
             stats.(param) = struct('cache', cache, 'calls', calls);
             scifor.Log.info(['[glue] ''%s'': fed by a PathInput — MATLAB ' ...
                 'chain applied once per distinct path'], param);
+        end
+    end
+
+    try
+        iter_params = cell(py.list(py_iteration_glue.keys()));
+    catch
+        iter_params = {};
+    end
+    schema_keys = scifor.get_schema();
+    for i = 1:numel(iter_params)
+        param = char(iter_params{i});
+        language = char(py_iteration_glue{param});
+        if isfield(transforms, param)
+            % One handle per input: a PathInput-fed chain and a per-iteration
+            % chain on the same input would silently lose one of them.
+            error('scidb:glue:badChain', ['glue on ''%s'' is listed both as ' ...
+                'PathInput-fed and as per-iteration.'], param);
+        end
+        if ~strcmp(language, 'matlab')
+            error('scidb:glue:badChain', ['per-iteration glue on ''%s'' is ' ...
+                '%s; this loop runs MATLAB glue only.'], param, language);
+        end
+        if ~isfield(handles, param)
+            error('scidb:glue:badChain', ['glue on ''%s'' is MATLAB ' ...
+                'but no MATLAB handle was collected for it.'], param);
+        end
+        counter = containers.Map({'n', 'seconds'}, {0, 0});
+        chain = handles.(param);
+        transforms.(param) = @(v) iteration_glue_matlab( ...
+            v, chain, param, schema_keys, counter);
+        iter_stats.(param) = struct('counter', counter, ...
+            'names', {cellfun(@func2str, chain, 'UniformOutput', false)});
+    end
+end
+
+
+function out = iteration_glue_matlab(value, chain, param, schema_keys, counter)
+%ITERATION_GLUE_MATLAB  One iteration's value through a MATLAB glue chain.
+%   COUNTER is a containers.Map (a handle), so calls and time add up across
+%   the loop. A table value keeps apply_one_glue's contract (row set and
+%   schema-key columns unchanged); anything else is simply passed through
+%   the bodies.
+    t0 = tic;
+    out = value;
+    for ci = 1:numel(chain)
+        out = apply_one_glue(out, chain{ci}, param, schema_keys);
+    end
+    counter('n') = counter('n') + 1;
+    counter('seconds') = counter('seconds') + toc(t0);
+end
+
+
+function log_iteration_glue_stats(iter_stats)
+%LOG_ITERATION_GLUE_STATS  INFO per MATLAB per-iteration chain: calls and
+%   total time, in scidb's words (scidb.run.glue.iteration_summary_line, the
+%   owner; the Python loop logs the same line).
+    params = fieldnames(iter_stats);
+    for i = 1:numel(params)
+        st = iter_stats.(params{i});
+        if st.counter('n') > 0
+            scifor.Log.info('%s', char(py.scidb.run.glue.iteration_summary_line( ...
+                params{i}, py.list(st.names), ...
+                py.int(st.counter('n')), st.counter('seconds'))));
         end
     end
 end

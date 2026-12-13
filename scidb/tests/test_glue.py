@@ -398,6 +398,16 @@ class TestChains:
         check_glue_executable(py_chain, "matlab")
         check_glue_executable(m_chain, "matlab")
 
+    def test_matlab_glue_cannot_be_whole_table(self):
+        # A MATLAB body runs in the MATLAB loop, per iteration; nothing runs
+        # one on the whole loaded table. Refused, so a stored hop's mode is
+        # always the mode that ran.
+        with pytest.raises(ValueError, match="MATLAB glue runs per iteration"):
+            GlueSpec(
+                name="glue_m", language="matlab", source_text="x", whole_table=True
+            )
+        assert not GlueSpec(name="glue_m", language="matlab", source_text="x").whole_table
+
     def test_whole_table_glue_after_per_iteration_glue_refused(self):
         with pytest.raises(GlueChainOrderError):
             normalize_glue(

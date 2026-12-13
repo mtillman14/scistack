@@ -202,3 +202,24 @@ seconds where the site is the loop).
 - Tests: `scimatlab/tests/matlab/scifor/TestSciforInputTransforms.m` (data,
   as_table, for_columns, a failing transform, an untransformed neighbour);
   Python parity `test_per_iteration_glue_on_a_for_columns_input_runs_per_group`.
+
+**Stage 2 status (2026-12-12): done, MATLAB not run here.**
+- R1: `glue.fuse_glue` is the only decider. `for_each_prepare` returns
+  `iteration_glue: {param: language}` (from `GlueFusion.per_combo`) in place
+  of `glue_chains`; `+scidb/for_each.m:build_glue_transforms` installs exactly
+  those as `_input_transforms` (`iteration_glue_matlab`), and errors if a
+  param would get two transforms (R10). `apply_matlab_glue` (pre-loop,
+  whole table) is gone.
+- `GlueSpec(language="matlab", whole_table=True)` is refused: no site runs a
+  MATLAB body on the whole table, so the stored mode is the mode that ran.
+- A MATLAB chain's column selection is no longer applied in prepare: the
+  loop applies it per combo, then the glue.
+- `site_line` is logged by `fuse_glue` for both languages (the MATLAB call
+  added in Stage 0 is removed); `glue.iteration_summary_line` owns the
+  after-run line, logged by `PerIterationGlue` and by
+  `log_iteration_glue_stats` in MATLAB.
+- Tests: `TestGlueIteration.m` (every iteration converted, a failing glue
+  fails one iteration, identity glue leaves the value unchanged (R2), rerun
+  skips / a new subject runs one call), `TestGlueColumnSelection.m`
+  rewritten; Python `test_matlab_glue_cannot_be_whole_table`,
+  `TestColumnSelectionWithMatlabGlue`. Suites: scidb glue 125, scimatlab 453.

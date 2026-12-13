@@ -91,7 +91,7 @@ class TestReconstruction:
 
 
 class TestPreparePassesChainsBack:
-    def test_glue_chains_are_reported_to_matlab(self, db):
+    def test_per_iteration_chains_are_reported_to_matlab(self, db):
         _seed(db, "RawEmg_G1")
         register_matlab_variable("Filtered_G1")
 
@@ -106,9 +106,9 @@ class TestPreparePassesChainsBack:
             glue=_chain(),
         )
 
-        assert prep["glue_chains"] == {
-            "emg": [{"name": "glue_drop_baseline", "whole_table": False}]
-        }
+        # The only list of what the MATLAB loop runs per iteration: MATLAB
+        # installs exactly these, so no chain runs twice or not at all.
+        assert prep["iteration_glue"] == {"emg": "matlab"}
 
     def test_no_glue_reports_an_empty_mapping(self, db):
         _seed(db, "RawEmg_G2")
@@ -124,7 +124,7 @@ class TestPreparePassesChainsBack:
             schema_keys=["subject", "trial"],
         )
 
-        assert prep["glue_chains"] == {}
+        assert prep["iteration_glue"] == {}
 
     def test_the_bodies_are_not_applied_python_side(self, db):
         # The MATLAB source text is not executable here; if prepare tried to
@@ -370,7 +370,7 @@ class TestPerIterationGlueInAMatlabRun:
             )
 
     def test_matlab_glue_is_not_refused(self, db):
-        """MATLAB chains run entirely in +scidb/for_each.m, whatever the flag."""
+        """MATLAB chains run in +scidb/for_each.m's loop, once per iteration."""
         _seed(db, "RawEmg_G13")
         register_matlab_variable("Filtered_G13")
         prep = for_each_prepare(
@@ -439,14 +439,15 @@ class TestColumnSelectionBeforePythonGlueInAMatlabRun:
         assert "baseline" not in inner.columns and "sig" in inner.columns
 
 
-class TestColumnSelectionBeforeMatlabGlue:
-    """MATLAB glue runs in +scidb/for_each.m on the whole table. Python's
-    prepare applies the input's column selection first (scifor's resolver,
-    and excl_columns, which never reaches MATLAB), so MATLAB receives the
-    restricted table with columns=[] (docs/claude/free-code-glue-nodes.md §4c).
-    The MATLAB half is tests/matlab/scidb/TestGlueColumnSelection.m."""
+class TestColumnSelectionWithMatlabGlue:
+    """MATLAB glue runs per iteration, in the MATLAB loop, on the value the
+    function is about to receive. So prepare leaves the input's column
+    selection alone: the loop applies it per combo, then the glue, as it
+    would without glue (before 2026-12-12 prepare restricted the table and
+    sent ``columns=[]`` for a body that ran on the whole table). The MATLAB
+    half is tests/matlab/scidb/TestGlueColumnSelection.m."""
 
-    def test_matlab_receives_the_selection_and_all_columns_after(self, db):
+    def test_the_selection_reaches_matlab_untouched(self, db):
         import pandas as pd
         from scimatlab.bridge.entry import for_each_describe_loaded_input
 
@@ -473,10 +474,7 @@ class TestColumnSelectionBeforeMatlabGlue:
         )
 
         desc = for_each_describe_loaded_input(prep["loaded_inputs"]["emg"])
-        assert desc["columns"] == []
-        cols = list(desc["inner"]["data"].columns)
-        assert "baseline" not in cols and "signal" in cols
-        # Identity still routes through the glue's virtual record.
-        assert prep["glue_chains"] == {
-            "emg": [{"name": "glue_drop_baseline", "whole_table": False}]
-        }
+        assert desc["kind"] == "column_selection"
+        assert list(desc["columns"]) == ["signal"]
+        # The loop runs the chain, once per iteration.
+        assert prep["iteration_glue"] == {"emg": "matlab"}
