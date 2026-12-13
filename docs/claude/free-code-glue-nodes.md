@@ -29,10 +29,27 @@
 >   **adding a trial computes only that trial** (§2, "Which set signature").
 > - The mode is part of `chain_hash` and is stored on the hop
 >   (`_invocation.glue_whole_table`), which node-state prediction reads back.
-> - A MATLAB run cannot apply per-iteration Python glue, so `+scidb/for_each.m`
->   sends Python glue as whole-table and the bridge refuses anything left for
->   the per-iteration site (§1, "Which language runs where").
+> - ~~A MATLAB run cannot apply per-iteration Python glue, so
+>   `+scidb/for_each.m` sends Python glue as whole-table.~~ Replaced
+>   2026-12-12, below.
 > - Plan of record: `.claude/plan-glue-per-iteration-default-26-12-10.md`.
+>
+> **Amended 2026-12-12 (the same rule in a MATLAB run):**
+> - The 2026-12-10 flip reached Python runs only. In a MATLAB run every
+>   variable-fed glue, in either language, still got the whole loaded table,
+>   once. Found on afl.duckdb: a seconds-to-samples glue written for one
+>   trial's value converted row 0 only, and the other trials were segmented
+>   with seconds used as sample indices, without an error.
+> - Now a glue node gets **the slice its consumer gets, once per iteration,
+>   in a MATLAB run too** (§1, "Per-iteration glue in a MATLAB run").
+> - MATLAB glue is always per iteration (`GlueSpec` refuses
+>   `language="matlab", whole_table=True`). Python glue may still opt in to
+>   `whole_table` from the library.
+> - No migration: stored hops recorded with the old mode differ in
+>   `chain_hash`, so the affected steps go stale and re-run.
+> - **Glue bodies written for the whole table break**, and should: rewrite
+>   them for one iteration's value.
+> - Plan of record: `.claude/plan-glue-per-iteration-in-matlab-runs.md`.
 >
 > **Amended 2026-12-10 (column selection first):** an input's column
 > selection is applied before the glue in both modes (§4c).
@@ -133,10 +150,9 @@ Everything good about this feature follows from that one placement:
   work is Python's." Anything done inside `_convert_inputs` therefore applies
   identically to a MATLAB run.
 
-**MATLAB-authored glue is the one thing that cannot live there**, because a `.m`
-function cannot execute inside Python's prepare step.
-- It is applied in `+scidb/for_each.m` instead, after `for_each_prepare` returns and before the loop begins, on the table MATLAB rebuilds via `for_each_describe_loaded_input`.
-- `prepare` therefore returns a `glue_chains` entry naming the params whose chain MATLAB still has to apply.
+**MATLAB-authored glue cannot live there**, because a `.m` function cannot
+execute inside Python's prepare step. Since 2026-12-12 it has no whole-table
+form at all: it runs in the MATLAB loop, once per iteration (below).
 
 ### Which language runs where (since 2026-11-17)
 
@@ -144,18 +160,45 @@ Glue does not care which language feeds it, or which language the function it fe
 
 | Glue \ Run | Python run | MATLAB run |
 |---|---|---|
-| Python glue | Every head | Every head: applied in Python prepare (variable, constant), or per path through the bridge (PathInput) |
-| MATLAB glue | **Refused** | Every head: applied by `+scidb/for_each.m` (variable before the loop, constant before prepare, PathInput per path in the loop) |
+| Python glue | Every head | Every head: per iteration through the bridge (variable), in Python prepare (constant, or a `whole_table` variable chain), per path through the bridge (PathInput) |
+| MATLAB glue | **Refused** | Every head: applied by `+scidb/for_each.m` (variable per iteration in the loop, constant before prepare, PathInput per path in the loop) |
 
-**Per-iteration Python glue in a MATLAB run is refused** (since 2026-12-10),
-with the param and glue named (`GluePerIterationUnreachableError`, raised by
-`glue.check_per_iteration_glue_reachable` from the bridge's prepare). Only the
-Python loop's Step-16 wrapper applies per-iteration glue; a MATLAB run loops in
-`+scifor/for_each.m`, which never sees it, so the glue would be dropped and the
-run would succeed on un-reshaped data. `+scidb/for_each.m` therefore sends every
-Python glue with `whole_table=true`, which keeps MATLAB runs as they were. A
-Merge or per-combo-loaded input has no whole table, so Python glue on one is
-refused in a MATLAB run (before 2026-12-10 it was silently dropped).
+#### Per-iteration glue in a MATLAB run (since 2026-12-12)
+
+A MATLAB run loops in `+scifor/for_each.m`, which never sees the Python loop's
+Step-16 wrapper. Its per-iteration site is scifor's `_input_transforms` option:
+a per-input handle applied to the value right after `prepare_value`, inside
+that iteration's try/catch (for a `for_columns` input, once per column group,
+`call_group`). PathInput glue already used it.
+
+| Step | Owner |
+|---|---|
+| Which chains run per iteration | `glue.fuse_glue` (`GlueFusion.per_combo`), the only decider |
+| Telling MATLAB | `for_each_prepare` returns `iteration_glue: {param: 'matlab' \| 'python'}` |
+| Installing the handles | `+scidb/for_each.m:build_glue_transforms`. It installs exactly that list, and errors if an input would get two handles |
+| MATLAB chain | `iteration_glue_matlab` → `apply_one_glue` |
+| Python chain | `from_python(scimatlab.bridge.apply_iteration_glue(handle, param, to_python(v)))`; the chain runs in the run's `glue.PerIterationGlue`, the class the Python loop uses |
+
+Because prepare is the only decider, a chain cannot run both before the loop
+and in it, or in neither. Before 2026-12-12 `+scidb/for_each.m` sent every
+Python glue with `whole_table=true` and applied MATLAB glue to the whole table
+itself (`apply_matlab_glue`, removed), while the bridge refused whatever was
+left for the per-iteration site (`check_per_iteration_glue_reachable`, removed).
+
+**What a Python glue receives from MATLAB.** The value the MATLAB function was
+about to get, converted by `scidb.internal.to_python` (the conversion a save
+uses), and its return goes back through `from_python` (the conversion a load
+uses). A struct arrives as a `dict`, a numeric vector as a 1-D numpy array, a
+table as a DataFrame. Limits:
+- An identity glue leaves a scalar, a column vector and a struct of those
+  unchanged (`TestGlueIteration.m`). A **row** vector returns as a column,
+  because `from_python` makes every 1-D array a column.
+- Each call converts the value afresh, so a glue that mutates its argument
+  cannot compound across iterations that share one loaded value.
+- Cost: one bridge crossing and two conversions per iteration. The run logs
+  `[glue] '<param>': <names> ran per iteration: N call(s), T s`; read it
+  before blaming the function for a slow run.
+- A glue that fails fails that iteration only, as a failing function does.
 
 **MATLAB glue in a Python run is refused**, with the glue and the param named. A Python run is a Python process, and scidb has no way to execute a `.m` file. `matlab.engine` was considered and deferred: it is an optional dependency, its first start is slow, and no table type crosses it.
 
@@ -614,8 +657,8 @@ the result. This is true in both modes:
 
 | Mode | What the glue receives | What the consumer receives |
 |---|---|---|
-| Per iteration (Python run default) | One location's selected value (one column: its array) | The glue's return value |
-| Whole table (always for Python glue in a MATLAB run) | The loaded table with only the schema keys, the selected columns and the hidden `__` columns | Every data column the glue returned, per location |
+| Per iteration (the default, either runtime) | One location's selected value (one column: its array) | The glue's return value |
+| Whole table (`whole_table=True`, Python glue only) | The loaded table with only the schema keys, the selected columns and the hidden `__` columns | Every data column the glue returned, per location |
 
 **Before 2026-12-10** a whole-table glue saw every column, and the selection was
 applied to the glue's *output*. One glue got different input depending on its
@@ -636,14 +679,10 @@ columns"), so the consumer, and in a MATLAB run the MATLAB loop
 - A glue that reads an unselected column now fails, because that column is
   gone. Select it too, or read it from its own input.
 
-**MATLAB glue** follows the same rule. Python's prepare restricts the table
-for a MATLAB chain too, since scifor's resolver and `excl_columns` (which never
-reach MATLAB) live there, and sets `columns=[]`. `+scidb/for_each.m:apply_one_glue`
-then runs the glue on the restricted table, and `rewrap_glued` rebuilds the
-`ColumnSelection` with `with_data`, or rebuilds the `Fixed` with its metadata.
-Before 2026-12-10 it assigned the read-only `.data`, which threw, so MATLAB glue
-on a selected or `Fixed` table input could not run. Tests:
-`scimatlab/tests/test_bridge_glue.py` `TestColumnSelectionBeforeMatlabGlue`, and
+**MATLAB glue** is per iteration (2026-12-12), so prepare leaves its input's
+selection alone: the MATLAB loop selects per combo, then calls the glue, which
+gets the selected column's values as the function would. Tests:
+`scimatlab/tests/test_bridge_glue.py` `TestColumnSelectionWithMatlabGlue`, and
 `tests/matlab/scidb/TestGlueColumnSelection.m` (MATLAB, run by hand).
 
 Log line: `[glue] '<param>': column selection [...] applied before the
@@ -703,17 +742,19 @@ when it feeds several; a glue chain is followed to its function,
 | Stays in Python, even for a MATLAB consumer | `run_service.start_run` skips `route_matlab_single_run` |
 | A Try: save off, skip_computed off, nothing recorded, no dispatch wiring | `_resolve_run_options`, `_resolve_variants` |
 | The consumer is replaced, outputs are `[]` | `scidb.run.try_step.GlueProbe`, `run_service._glue_test_call` |
-| Same input as the real run | MATLAB consumer: `scidb.run.glue.as_in_matlab_run` (whole table, once). Python consumer: the chain as built (per iteration) |
+| Same input as the real run | The chain as built (per iteration), for a consumer in either language |
 | The report | `GlueProbe.describe` → `run_done.try_results`, shown by `TryPopup` (no picker: every location) |
 
 Because the run happens in the GUI server, the extension attaches debugpy as for
 any Python run (`TryPopup` sends `language: 'python'` for that reason), so
 breakpoints and stop-on-error work in the glue.
 
-**One owner for the MATLAB rule.** Whether a MATLAB run applies Python glue to
-the whole table is `scidb.run.glue.matlab_run_glue_whole_table()`.
-`+scidb/for_each.m:build_glue_chains` reads it rather than stating `true`
-itself, and the glue test reads it through `as_in_matlab_run`.
+**Container types can differ for a MATLAB consumer.** The test runs in a
+Python loop, so the glue gets the value a Python consumer would get. The real
+MATLAB run hands it `to_python` of MATLAB's value: the same data, but for
+example a struct's fields as numpy arrays where the stored value had lists. A
+glue that passes the test and fails in the run is usually this; the run's
+failure names the iteration.
 
 **Not covered:** bugs in the MATLAB↔Python conversion itself (the test never
 crosses the bridge), and MATLAB glue (refused in a Python run, as always).
@@ -759,9 +800,14 @@ The log trail is designed to make that a two-minute read:
     counterpart.
 12. `[glue] '<param>': MATLAB glue applied to the constant before prepare` —
     MATLAB INFO, the constant head in a MATLAB run.
-13. `[glue] '<param>': N node(s) per iteration, M on the whole table` — INFO in
-    `fuse_glue`, every run. The first line to read when a glue sees more or
-    fewer rows than its author expected.
+13. `[glue] '<param>': <name> (<language>) runs once per iteration, on the
+    slice the function receives` / `... runs once, on the whole loaded table (N
+    rows)` — INFO in `fuse_glue`, one per node, every run in either runtime
+    (`glue.site_line`). The first line to read when a glue sees more or fewer
+    rows than its author expected. After the loop: `[glue] '<param>': <names>
+    ran per iteration: N call(s), T s` (`glue.iteration_summary_line`, logged
+    by the Python loop, the bridge and `+scidb/for_each.m`). N should equal
+    the iterations that ran.
 14. `[glue] '<param>': hop chain_hash=<h> whole_table=<b> set_signature=<s>` —
     DEBUG on save. Compare with
 15. `glue prediction: param=<p> chain_hash=<h> whole_table=<b>

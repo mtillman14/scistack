@@ -7071,3 +7071,11 @@ Plan `.claude/plan-plot-types-first-class.md`. Setup: a project with a scalar va
 - ✚ New hook… `apply_branding`, paste the page's code, pick it in **— add a hook —**, **Add**: options `font_family`, `text_color`, `footer` show; the preview has the footer.
 - Re-run the pipeline unchanged: the `plot_` node is up to date (no re-draw). Change `footer`: the node goes stale and the re-run re-draws it.
 - With a hook listed, run a MATLAB `plot_` step: the log has one "[figure-hooks] … is a MATLAB plot_ function … saved WITHOUT them" line.
+
+## Glue runs per iteration in a MATLAB run — added 2026-12-12
+
+- [ ] In MATLAB, `run_tests()`: `TestSciforInputTransforms`, `TestGlueIteration`, `TestGlueColumnSelection` and `TestGluePathInput` pass (none were run when this was written).
+- [ ] afl project: rewrite `glue_convert_gait_events_seconds_to_samples` for ONE trial's value (dict in, dict out), then re-run the gait-cycle split step. It shows stale before the run. The log has `[glue] 'gaitEvents…': glue_convert_gait_events_seconds_to_samples (python) runs once per iteration`, and afterwards `ran per iteration: N call(s)` with N = the trials run.
+- [ ] After that run, PLT003 6MWT trials 2 to 11 have cycles of about 1600 samples, not 1 sample. Re-run `timeNormalizeData`; the EMG plot shows lines, not single points.
+- [ ] Right-click the glue node, **Test glue**, with the MATLAB consumer: one row per trial, each with its own converted events.
+- [ ] A MATLAB glue (`.m`) feeding a MATLAB function on a variable input: it is called once per iteration with that iteration's value.

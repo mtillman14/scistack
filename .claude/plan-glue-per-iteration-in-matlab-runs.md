@@ -242,3 +242,9 @@ seconds where the site is the loop).
   regression, identity shape R2/M4, in-place mutation R7, failing glue);
   GUI `test_matlab_consumer_glue_runs_per_location`.
   Suites: scidb glue 173, scimatlab 457, GUI glue 128.
+
+**Stage 4 status (2026-12-12): done.** `docs/claude/free-code-glue-nodes.md`
+(2026-12-12 amendment, "Per-iteration glue in a MATLAB run", language table,
+§4c, Test glue caveat R11, log line 13) and `docs/gui-manual-testing-todo.md`.
+Open: nothing in this plan was run in MATLAB; `run_tests()` is the first item
+on the manual list.
