@@ -796,10 +796,12 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
     n_inputs = numel(input_names);
     n_outputs = numel(plan.output_names);
     fc = plan.for_columns;
-    % Per-input transforms (scidb's PathInput-fed glue): name -> handle,
-    % applied to the prepared value right after prepare_value, inside the
-    % per-combo try/catch so a failure fails that combo only. Resolved to
-    % positions once, not per combo.
+    % Per-input transforms (scidb's per-iteration and PathInput-fed glue):
+    % name -> handle, applied to the value the function is about to receive.
+    % A non-iterate input: right after prepare_value, inside the per-combo
+    % try/catch, so a failure fails that combo only. An iterate (for_columns)
+    % input: on each column group's value, in run_column_iteration, so a
+    % failure is that group's. Resolved to positions once, not per combo.
     transforms = cell(1, n_inputs);
     for p = 1:n_inputs
         if isfield(opts.input_transforms, input_names{p})
@@ -891,7 +893,7 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
             if ~isempty(fc)
                 [result, slot_skips, produced] = run_column_iteration(fn, loaded, ...
                     iterate_pos, iterate_tables, fc.groups, fc.mode, ...
-                    plan.schema_keys, iter_as_table, metadata_str);
+                    plan.schema_keys, iter_as_table, metadata_str, transforms);
             else
                 result = call_fn(fn, call_args, n_outputs);
             end
@@ -1495,7 +1497,7 @@ end
 % for_columns calls, distribute splitting, result tables, option types)
 % =========================================================================
 
-function [result, slot_skips, produced] = run_column_iteration(fn, base_args, iterate_pos, iterate_tables, column_groups, mode, schema_keys, iter_as_table, metadata_str)
+function [result, slot_skips, produced] = run_column_iteration(fn, base_args, iterate_pos, iterate_tables, column_groups, mode, schema_keys, iter_as_table, metadata_str, transforms)
 %RUN_COLUMN_ITERATION  Run fn once per column group at one combination (port
 %   of Python scifor's _run_column_iteration; the two must agree).
 %
@@ -1509,6 +1511,9 @@ function [result, slot_skips, produced] = run_column_iteration(fn, base_args, it
 %   (the plan's as_table) arrives as a table of all schema key columns plus
 %   the group's columns.
 %   Deferred ColName() and {ColName} tokens resolve to the group's name.
+%   TRANSFORMS{p}, when set, is applied to iterate input p's group value
+%   just before the call (CALL_GROUP): the function's per-input transform,
+%   on what the function receives.
 %
 %   No data: a group whose every value is missing in every iterate input
 %   (GROUP_HAS_NO_DATA) is not called; it is listed in SLOT_SKIPS.
@@ -1591,7 +1596,7 @@ function [result, slot_skips, produced] = run_column_iteration(fn, base_args, it
         end
         if is_split
             try
-                slots{gi} = fn(call_args{:});
+                slots{gi} = call_group(fn, call_args, iter_positions, transforms);
             catch err
                 scifor.Log.warn('[for_columns] %s: %s not saved — %s', ...
                     metadata_str, gname, err.message);
@@ -1603,7 +1608,7 @@ function [result, slot_skips, produced] = run_column_iteration(fn, base_args, it
             end
             continue
         end
-        res = fn(call_args{:});
+        res = call_group(fn, call_args, iter_positions, transforms);
         % for_columns: res is a plain value. Upstream provenance is recorded
         % at save time from input record_ids (no per-call lineage wrapper).
         [names_i, values_i] = expand_column_result(gname, res, sep);
@@ -1635,6 +1640,22 @@ function [result, slot_skips, produced] = run_column_iteration(fn, base_args, it
     end
 end
 
+
+
+function out = call_group(fn, call_args, iter_positions, transforms)
+%CALL_GROUP  One for_columns group's call: each iterate input's value goes
+%   through its per-input transform (if any), then fn is called. Inside the
+%   caller's try, so a transform that raises is that group's failure, as an
+%   error in fn is.
+    for qi = 1:numel(iter_positions)
+        p = iter_positions(qi);
+        if ~isempty(transforms{p})
+            transform = transforms{p};
+            call_args{p} = transform(call_args{p});
+        end
+    end
+    out = fn(call_args{:});
+end
 
 
 function templates = missing_templates(rows)
@@ -2236,9 +2257,10 @@ function [meta_args, opts] = split_options(varargin)
     opts.summary_fn = [];  % optional summary_fn(struct) called once with the
                            % end-of-loop counts; scidb injects its run tally
     opts.input_transforms = struct();  % input name -> handle(value), applied
-                                       % per combo after the value is
-                                       % prepared; scidb injects its
-                                       % PathInput-fed glue here
+                                       % to the value the function is about
+                                       % to receive; scidb injects its
+                                       % per-iteration and PathInput-fed
+                                       % glue here
     opts.on_error = 'continue';  % 'continue' | 'stop' (Python owns the values)
     opts.defer_stop = false;     % scidb: return, don't rethrow; it saves first
     opts.resolved_path_outputs = struct();
@@ -2336,9 +2358,10 @@ function [meta_args, opts] = split_options(varargin)
             case "_summary_fn"
                 opts.summary_fn = val;
             case "_input_transforms"
-                % struct: input name -> handle(value). scidb's PathInput-fed
-                % glue (docs/claude/free-code-glue-nodes.md §1): applied to
-                % each combo's prepared value; scifor knows nothing of glue.
+                % struct: input name -> handle(value). scidb's per-iteration
+                % and PathInput-fed glue (docs/claude/free-code-glue-nodes.md
+                % §1): applied to the value the function is about to receive;
+                % scifor knows nothing of glue.
                 opts.input_transforms = val;
             case "_mapping_inputs"
                 % {param -> string array of data column names} declaring

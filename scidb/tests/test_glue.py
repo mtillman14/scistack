@@ -1092,6 +1092,47 @@ class TestColumnSelectionBeforeGlue:
         assert seen == [["subject", "session", "signal"]]
         assert called == [1, 1]  # one column, two locations
 
+    def test_per_iteration_glue_on_a_for_columns_input_runs_per_group(self, db):
+        # The Python half of the MATLAB loop's rule (TestSciforInputTransforms
+        # .test_a_for_columns_input_is_transformed_per_group): an iterate
+        # input's glue gets each column group's value, as the function does.
+        _seed_dataframe_variable(db)
+        seen, got = [], []
+
+        def glue_double(emg):
+            seen.append(np.ndim(emg))
+            return emg * 2
+
+        def per_column(emg):
+            got.append(float(np.sum(emg)))
+            return 0.0
+
+        def plain(emg):
+            got.append(float(np.sum(emg)))
+            return 0.0
+
+        self._run(
+            db,
+            _scifor.ColumnSelection(RawEMG, ["signal"], iterate=True),
+            glue_double,
+            whole_table=False,
+            consumer=per_column,
+        )
+        glued, got[:] = sorted(got), []
+        assert seen == [1, 1]  # one column group, two locations: bare vectors
+
+        for_each(
+            plain,
+            inputs={"emg": _scifor.ColumnSelection(RawEMG, ["signal"], iterate=True)},
+            outputs=[Analyzed],
+            db=db,
+            save=False,
+            skip_computed=False,
+            subject=[],
+            session=[],
+        )
+        assert glued == [2 * v for v in sorted(got)]
+
     def test_an_unchanged_rerun_still_skips(self, db):
         _seed_dataframe_variable(db)
 

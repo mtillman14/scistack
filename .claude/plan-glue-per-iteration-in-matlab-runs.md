@@ -189,3 +189,16 @@ seconds where the site is the loop).
 - Suites: scidb glue 103 passed, scimatlab bridge glue 20 passed, GUI glue 30
   passed (run per package: one invocation across packages collides on
   `conftest`).
+
+**Stage 1 status (2026-12-12): done, MATLAB not run here.**
+- Shapes, read in `+scifor/for_each.m`: every non-iterate input (data, Merge,
+  path, pathinput_loader, a table delivered whole to every combo) already
+  passes through `prepare_value` and then the transform. Only `iterate`
+  (for_columns) inputs skipped it.
+- `run_column_iteration` takes `transforms`; new `call_group` applies an
+  iterate input's transform to each column group's value, inside the group's
+  try, then calls fn. This is where the Python loop applies it (its glue is in
+  the fn wrapper, called once per group).
+- Tests: `scimatlab/tests/matlab/scifor/TestSciforInputTransforms.m` (data,
+  as_table, for_columns, a failing transform, an untransformed neighbour);
+  Python parity `test_per_iteration_glue_on_a_for_columns_input_runs_per_group`.
