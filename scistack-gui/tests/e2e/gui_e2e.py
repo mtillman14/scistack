@@ -563,6 +563,13 @@ def group_down_to(page, level: str):
     <level>" meant). Keys are taken away innermost first and added outermost
     first, so every step on the way is a level too. Returns the last
     ``/api/plot/resolve`` response, or None when nothing had to change."""
+    # The chips are drawn from the resolve's answer, which can land after the
+    # caller's own wait (seen in CI: no chip offered yet). Wait for this one;
+    # if it never comes, the assertion below says what was offered.
+    try:
+        page.locator(f'[data-testid="layer-group-by"] [data-testid="group-by-key"][data-key="{level}"]').first.wait_for(state="attached", timeout=30_000)
+    except Exception:
+        pass
     offers = page.evaluate(f"() => ({GROUP_BY_JS} || {{options: []}}).options.map(o => [o.value, o.chosen])")
     keys = [key for key, _ in offers]
     assert level in keys, f"{level!r} is not offered: {keys}"

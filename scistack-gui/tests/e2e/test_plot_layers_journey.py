@@ -444,7 +444,9 @@ def test_the_three_section_rail_layers_list(page, server):
     page.get_by_text("Advanced", exact=True).first.click()
     level = page.get_by_test_id("figure-level-select")
     level.wait_for(timeout=STEP_TIMEOUT_MS)
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    # The resolve that SENT the new level: the opening plot's own resolve can
+    # still be in flight here, and it answers with its six figures.
+    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and _sent(r).get("figure_level") == "subject", timeout=STEP_TIMEOUT_MS) as resolved:
         level.select_option("subject")
     assert _resolved(resolved.value)["figure_count"] == 2
 
