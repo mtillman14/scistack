@@ -11,8 +11,7 @@ preview" by the export tests):
 
 * :class:`LocationMask` — ``spec.location_filter``;
 * :class:`ValueFilter` — one entry of ``spec.filters``;
-* :class:`CombineLevels` — one active ``spec.level_groups`` entry
-  (``groups.combine_steps``);
+* :class:`MatchKeys` — one pair of ``spec.key_matches``;
 * :class:`CollapseCells` — a 1-D measure drawn by a scalar kind
   (``cell.collapse_step``);
 * :class:`CategoricalRewrite` — a text measure as numbers
@@ -37,7 +36,7 @@ import numpy as np
 import pandas as pd
 
 from ..model.compiled import LAYER_FACTOR
-from ..model.spec import CategoricalStat, Filter, LevelGroup, LocationFilter, PlotSpec, Statistic
+from ..model.spec import CategoricalStat, Filter, LocationFilter, PlotSpec, Statistic
 from ..model.table import category_text
 from .compare import ComparisonPlan
 from scicanonicalhash._cells import nan_count
@@ -110,58 +109,31 @@ class ValueFilter:
 
 
 @dataclass(frozen=True)
-class CombineLevels:
-    """One active combine (:class:`~scistackplot.model.spec.LevelGroup`): a
-    new factor ``name`` mapped from ``source``'s levels, read as text.
+class MatchKeys:
+    """Keep the rows whose ``left`` and ``right`` keys AGREE
+    (``PlotSpec.key_matches``): ``MuscleSide == side`` keeps each sided
+    muscle on its own leg's gait cycles only.
 
-    ``mapping`` is the EFFECTIVE mapping, in the spec's order: an empty label
-    means "in no bucket" (the editor's (drop)), never a bucket named ``""``.
-    ``unmatched`` None drops the rows the mapping does not name; any other
-    value is the bucket they land in. Which combines are in effect is
-    ``groups.active_level_groups``'s rule.
+    Compared as text, like every level that crosses JSON. A row missing
+    either key is KEPT: the pair says two keys must not disagree, and a row
+    of another layer with no ``MuscleSide`` has nothing to disagree with
+    (dropping it would empty every layer the pair was not written for). A
+    column the frame lacks constrains nothing (a spec outlives its table).
     """
 
-    name: str
-    source: str
-    mapping: tuple[tuple[str, str], ...]
-    unmatched: str | None = None
+    left: str
+    right: str
 
-    @classmethod
-    def of(cls, group: LevelGroup) -> "CombineLevels":
-        """The step for one combine; the one owner of "effective mapping"."""
-        mapping = tuple(
-            (str(level), str(label))
-            for level, label in group.mapping.items()
-            if label is not None and str(label) != ""
-        )
-        return cls(name=group.name, source=group.source, mapping=mapping, unmatched=group.unmatched)
+    def applies(self, columns: "pd.Index | list[str]") -> bool:
+        return self.left in columns and self.right in columns
 
-    def skip_reason(self, columns: "pd.Index | list[str]") -> str | None:
-        """Why this combine cannot apply to a frame with ``columns``, or None.
-        A spec outlives its table (the source may be gone), and writing over
-        an existing column would silently replace real data."""
-        if self.source not in columns:
-            return f"reads {self.source!r}, which this table has no column for"
-        if self.name in columns:
-            return f"{self.name!r} is already a column of this table"
-        return None
-
-    def apply(self, frame: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-        """``frame`` with the combined column, and how many rows it dropped
-        (unmatched rows, when ``unmatched`` is None)."""
-        mapped = frame[self.source].astype(str).map(dict(self.mapping).get)
-        if self.unmatched is None:
-            keep = mapped.notna()
-            dropped = len(keep) - int(keep.to_numpy().sum())
-            return frame[keep].assign(**{self.name: mapped[keep]}), dropped
-        return frame.assign(**{self.name: mapped.fillna(self.unmatched)}), 0
-
-    def declared_levels(self) -> list[str]:
-        """The buckets in the order the user wrote them, the catch-all last."""
-        order = list(dict.fromkeys(label for _, label in self.mapping))
-        if self.unmatched is not None and self.unmatched not in order:
-            order.append(self.unmatched)
-        return order
+    def mask(self, frame: pd.DataFrame) -> pd.Series:
+        """The rows of ``frame`` this pair keeps (all of them when either
+        column is absent)."""
+        if not self.applies(frame.columns):
+            return pd.Series(True, index=frame.index)
+        left, right = frame[self.left], frame[self.right]
+        return left.isna() | right.isna() | (left.astype(str) == right.astype(str))
 
 
 #: The columns ``CollapseCells.apply`` adds to its partial-NaN rows: NaN
@@ -372,7 +344,7 @@ class CollapseLevels:
 ReductionStep = Union[
     LocationMask,
     ValueFilter,
-    CombineLevels,
+    MatchKeys,
     CollapseCells,
     CategoricalRewrite,
     ComparisonPlan,
@@ -396,12 +368,17 @@ def filter_steps(spec: PlotSpec, skip_columns: "frozenset[str]" = frozenset()) -
     """The filtering half of the reduction: the location mask (when it is not
     inert), then one :class:`ValueFilter` per ``spec.filters`` entry whose
     column is not in ``skip_columns`` (codegen skips a filter on a text
-    measure, which its categorical block already applied)."""
+    measure, which its categorical block already applied), then one
+    :class:`MatchKeys` per ``spec.key_matches`` pair."""
     steps: list[ReductionStep] = []
     if spec.location_filter.prefixes() or spec.location_filter.excluded():
         steps.append(LocationMask(spec.location_filter))
     steps.extend(
         ValueFilter.of(flt) for flt in spec.filters if flt.column not in skip_columns
+    )
+    steps.extend(
+        MatchKeys(str(left), str(right))
+        for left, right in (getattr(spec, "key_matches", None) or [])
     )
     return ReductionPlan(tuple(steps))
 

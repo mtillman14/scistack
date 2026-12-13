@@ -136,9 +136,10 @@ def test_colouring_any_layer_leaves_the_partition_alone(scalar_table, kind, colo
 # --- validate ----------------------------------------------------------------
 
 
-def test_color_must_name_a_grouping_layer(scalar_table):
-    with pytest.raises(RoleError, match="not a grouping layer"):
-        validate(_scalar_spec(color="trial"), scalar_table)
+def test_a_colour_naming_no_grouping_layer_paints_nothing(scalar_table):
+    spec = _scalar_spec(color="trial")
+    validate(spec, scalar_table)  # colour is paint: never a reason to refuse
+    assert grouping_layers(spec, scalar_table).color is None
 
 
 def test_a_fourth_labelled_layer_is_refused(scalar_frame):
@@ -246,9 +247,18 @@ def test_nothing_is_ever_promoted(scalar_table):
     assert done.roles["session"] is Role.COLLAPSE
 
 
-def test_a_stale_color_is_dropped_by_completion(scalar_table):
-    spec = PlotSpec.of("StepLength", roles={"trial": Role.GROUP}, color="subject")
+def test_a_color_the_marks_are_averaged_over_is_dropped_by_completion(scalar_table):
+    spec = PlotSpec.of("StepLength", roles={"trial": Role.GROUP, "session": Role.COLLAPSE}, color="session")
     assert complete_assignment(spec, scalar_table).color is None
+
+
+def test_a_color_naming_a_figure_or_panel_key_is_kept(scalar_table):
+    """Colour is paint: every mark of a figure (or a panel) shares one level
+    of the key that makes it, so that key can paint them."""
+    figures = PlotSpec.of("StepLength", roles={"trial": Role.GROUP}, color="subject")
+    assert complete_assignment(figures, scalar_table).color == "subject"
+    panels = PlotSpec.of("StepLength", roles={"trial": Role.GROUP, "session": Role.FACET}, color="session")
+    assert complete_assignment(panels, scalar_table).color == "session"
 
 
 # --- kind changes ------------------------------------------------------------

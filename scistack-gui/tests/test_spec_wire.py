@@ -52,7 +52,7 @@ from scistackplot import (
     HistogramOptions,
     HistStat,
     KdeOptions,
-    LevelGroup,
+    DerivedKey,
     LocationFilter,
     Matcher,
     MatchOp,
@@ -76,7 +76,7 @@ PAIRS: list[tuple[type, type[BaseModel]]] = [
     (Matcher, w.MatcherWire),
     (Filter, w.FilterWire),
     (LocationFilter, w.LocationFilterWire),
-    (LevelGroup, w.LevelGroupWire),
+    (DerivedKey, w.DerivedKeyWire),
     (FactorVariable, w.FactorVariableWire),
     (Aggregation, w.AggregationWire),
     (HistogramOptions, w.HistogramOptionsWire),
@@ -260,15 +260,13 @@ def _maximal_plot_spec() -> PlotSpec:
                 {"variable": "Demo", "column": "Sex", "variant": {"CodeIsLatest": True}}
             )
         ],
-        column_keys={"Gait": {"Joint": {"StepLength": "HIP", "StepWidth": "KNEE"}}},
-        level_groups=[
-            LevelGroup(
-                name="Phase", source="session", mapping={"1": "A"}, unmatched="B", active=False
-            )
-        ],
+        derived_keys={
+            "Phase": DerivedKey("session", {"1": "A"}),
+        },
         figure_level="subject",
         mark_level="session",
         key_order=["session", "subject"],
+        key_matches=[("Side", "session")],
     )
 
 

@@ -48,7 +48,7 @@ from ..model import slots as slot_rules
 from ..model.compiled import LAYER_FACTOR, X_MEASURE, Y_MEASURE, slot_of, variable_text
 from ..model.spec import FactorVariable, Layer, PlotSpec
 from ..model.table import FactorInfo, LongTable, MeasureInfo
-from .column_keys import apply_column_keys
+from .derived_keys import apply_derived_keys
 from .variants import narrow_slot
 
 LAYER = "scistackplot"
@@ -85,7 +85,9 @@ def joinable(levels_a: list[str], levels_b: list[str]) -> bool:
 TableFor = Callable[[str, list[FactorVariable]], LongTable]
 
 
-def build_layer_table(spec: PlotSpec, table_for: TableFor) -> LongTable:
+def build_layer_table(
+    spec: PlotSpec, table_for: TableFor, derived_keys: "dict | None" = None
+) -> LongTable:
     """The lead reduction group's stacked table, with every other group's on
     it as ``overlays`` (module docstring). A plot of one group: that
     group's table, exactly as before groups existed.
@@ -93,8 +95,15 @@ def build_layer_table(spec: PlotSpec, table_for: TableFor) -> LongTable:
     An overlay group that cannot be loaded at all is ``None`` in
     ``overlays`` (the positions match ``CompiledSpec.overlays``), its
     layers' reasons in ``layer_notes``. The lead group failing raises, as a
-    plot whose every layer fails always did."""
+    plot whose every layer fails always did.
+
+    ``derived_keys`` are the derived keys IN EFFECT (the project's merged
+    with the plot's own, ``model.derived.merged``; the source passes them).
+    None: the plot's own alone."""
     from ..model.compiled import group_spec, reduction_groups
+
+    if derived_keys is not None:
+        spec = replace(spec, derived_keys=dict(derived_keys))
 
     groups = reduction_groups(spec)
     if len(groups) <= 1:
@@ -148,7 +157,7 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         if layer.name in notes:
             continue
         try:
-            one = _build_layer(layer, table_for, groupings, getattr(spec, "column_keys", None))
+            one = _build_layer(layer, table_for, groupings, getattr(spec, "derived_keys", None))
         except ValueError as exc:
             notes.setdefault(layer.name, []).append(str(exc))
             Log.warn("[layers] %s left out: %s", layer.name, exc, layer=LAYER)
@@ -280,7 +289,6 @@ def nesting(table: LongTable) -> list[str]:
         f.name
         for f in table.factors
         if f.depth is not None and not f.is_variant and not f.is_field
-        and not f.combined_into and not f.combined_from
     ]
     depths = table.factor_depths
     return sorted(names, key=lambda n: (depths[n], 1 if n in keys else 0, names.index(n)))
@@ -388,15 +396,15 @@ def select_columns(table: LongTable, slot) -> tuple[LongTable, list[str]]:
 
 def _build_layer(
     layer: Layer, table_for: TableFor, groupings: list[FactorVariable],
-    column_keys: "dict | None" = None,
+    derived_keys: "dict | None" = None,
 ) -> _BuiltLayer:
     y_slot = slot_of(layer, "y")
     if y_slot is None:
         raise ValueError(f"{layer.name!r} has no variable on its value slot yet.")
-    # Keys read from the variable's column names (PlotSpec.column_keys) are
-    # columns of its table from here on (reduce.column_keys, the owner).
-    keyed, key_notes = apply_column_keys(
-        table_for(y_slot.variable, groupings), (column_keys or {}).get(y_slot.variable), y_slot.variable
+    # Derived keys (the ones in effect, see build_layer_table) are columns
+    # of the variable's table from here on (reduce.derived_keys, the owner).
+    keyed, key_notes = apply_derived_keys(
+        table_for(y_slot.variable, groupings), derived_keys, y_slot.variable
     )
     y_table, column_notes = select_columns(keyed, y_slot)
     column_notes = [*key_notes, *column_notes]
@@ -566,8 +574,8 @@ def _attach_axis_lines(
         own_notes: list[str] = []
         try:
             loaded, colour = _load_axis_line(layer, slot, table_for, own_notes)
-            loaded, key_notes = apply_column_keys(
-                loaded, (getattr(spec, "column_keys", None) or {}).get(slot.variable), slot.variable
+            loaded, key_notes = apply_derived_keys(
+                loaded, getattr(spec, "derived_keys", None), slot.variable
             )
             own_notes += key_notes
             own, column_notes = select_columns(loaded, slot)
@@ -586,7 +594,7 @@ def _attach_axis_lines(
             layer.name, list(slot.columns or []) or "all", len(frame), value, colour, layer=LAYER,
         )
         # Keys this variable and the drawn rows BOTH carry by name, beyond
-        # the schema's: keys read from column names (reduce.column_keys).
+        # the schema's: derived keys (reduce.derived_keys).
         # They place the lines like any key, and a column they single out
         # needs no choosing under Columns.
         placing = [

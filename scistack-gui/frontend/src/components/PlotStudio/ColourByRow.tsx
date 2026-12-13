@@ -24,9 +24,9 @@ interface Props {
   variable: string
   value: ColourBy
   schemaKeys: string[]
-  /** Keys read from column names (`PlotSpec.column_keys`): offered like
-   *  schema keys, by name. */
-  columnKeys?: string[]
+  /** The derived keys in effect (the project's and the plot's own):
+   *  offered like schema keys, by name. */
+  derivedKeys?: string[]
   sourceParams: Record<string, unknown>
   onChange: (choice: string | FactorVariable | null) => void
   /** What choosing nothing means for this layer: an axis line takes the
@@ -35,7 +35,7 @@ interface Props {
   hint?: string
 }
 
-export function ColourByRow({ layer, variable, value, schemaKeys, columnKeys = [], sourceParams, onChange, noneLabel, hint }: Props) {
+export function ColourByRow({ layer, variable, value, schemaKeys, derivedKeys = [], sourceParams, onChange, noneLabel, hint }: Props) {
   const [candidates, setCandidates] = useState<GroupingCandidate[]>([])
   // Columns per wide variable, fetched for the line's own table at once and
   // for another variable when it is opened.
@@ -104,7 +104,7 @@ export function ColourByRow({ layer, variable, value, schemaKeys, columnKeys = [
   const listed = new Set<string>([
     '',
     ...schemaKeys.map(k => `key:${k}`),
-    ...columnKeys.map(k => `key:${k}`),
+    ...derivedKeys.map(k => `key:${k}`),
     ...candidates.filter(c => c.kind !== 'columns').map(c => colourByValue({ variable: c.variable, column: null })),
     ...Object.values(columns).flat().map(o => colourByValue({ variable: o.variable, column: o.column })),
   ])
@@ -130,9 +130,9 @@ export function ColourByRow({ layer, variable, value, schemaKeys, columnKeys = [
               {schemaKeys.map(k => <option key={k} value={`key:${k}`}>{k}</option>)}
             </optgroup>
           )}
-          {columnKeys.length > 0 && (
+          {derivedKeys.length > 0 && (
             <optgroup label="Keys from column names">
-              {columnKeys.map(k => <option key={k} value={`key:${k}`}>{k}</option>)}
+              {derivedKeys.map(k => <option key={k} value={`key:${k}`}>{k}</option>)}
             </optgroup>
           )}
           {own && (columns[own.variable]?.length ?? 0) > 0 && (

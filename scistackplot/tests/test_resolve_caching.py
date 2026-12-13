@@ -331,10 +331,10 @@ def test_an_invalid_spec_still_raises_on_a_warm_cache(series_table):
     resolve_one(_spec(), series_table, 0)
 
     with pytest.raises(RoleError):
-        # A colour naming no grouping layer: a role conflict, and one the
-        # cache must not paper over by serving the valid plan beside it.
+        # A sample key the table does not have: a conflict the cache must
+        # not paper over by serving the valid plan beside it.
         resolve_one(
-            _spec(roles={"subject": Role.COLLAPSE}, color="subject"),
+            _spec(show_sample=["nope"]),
             series_table,
             0,
         )

@@ -79,9 +79,13 @@ def _with_roles(spec: dict, color: str | None = "keep", **roles: str) -> dict:
 
 
 def _invalid_spec(spec: dict) -> dict:
-    """A spec `validate` refuses: a colour naming a factor that is not a
-    grouping layer — the role conflict the panel shows as a message."""
-    return {**spec, "color": "session", "roles": {**spec["roles"], "session": "collapse"}}
+    """A spec `validate` refuses: a sample overlay naming a factor the table
+    does not have, the kind of stale name a saved spec can carry. (A colour
+    naming a key that does not group was the example until 2026-12-12; it is
+    drawn unpainted now, since colour is paint.)"""
+    layers = [dict(layer) for layer in spec["layers"]]
+    layers[0]["show_sample"] = ["no_such_key"]
+    return {**spec, "layers": layers}
 
 
 class TestTheOpeningDefault:
@@ -264,15 +268,14 @@ def test_iterate_role_produces_one_payload_per_level(populated_db):
 def test_invalid_spec_returns_a_message_not_an_exception(populated_db):
     """A role conflict is user-correctable state, so the panel shows it.
 
-    A colour naming a factor that does not group: colour is a tag on a
-    grouping layer, and a stale one is the conflict a saved spec can carry.
+    A sample overlay naming a key the table lacks: a stale name a saved spec can carry.
     """
     spec = _pooled_spec(populated_db)
     spec = _invalid_spec(spec)
     result = plot_service.resolve_figures(populated_db, spec)
 
     assert result["ok"] is False
-    assert "not a grouping layer" in result["error"]
+    assert "show_sample names unknown factor" in result["error"]
     assert result["figures"] == []
 
 
@@ -2015,7 +2018,7 @@ def test_an_invalid_spec_is_a_message_on_the_deferred_path_too(populated_db):
     result = plot_service.resolve_figures(populated_db, spec, figure_index=0)
 
     assert result["ok"] is False
-    assert "not a grouping layer" in result["error"]
+    assert "show_sample names unknown factor" in result["error"]
     assert result["figures"] == []
 
 

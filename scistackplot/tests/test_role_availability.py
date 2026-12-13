@@ -181,10 +181,11 @@ def test_roles_are_reported_in_a_deliberate_order(series_table):
 
 
 def test_an_already_invalid_spec_does_not_forbid_every_role(scalar_table):
-    """A spec broken for an UNRELATED reason (a colour naming no layer) is shown
-    by the panel as its own error. It must not also make every role in every
-    dropdown look forbidden — the user could no longer click their way out."""
-    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP}, color="trial")
+    """A spec broken for an UNRELATED reason (a role for a key the table
+    lacks) is shown by the panel as its own error. It must not also make
+    every role in every dropdown look forbidden — the user could no longer
+    click their way out."""
+    spec = PlotSpec.of("StepLength", PlotKind.POINT, roles={"subject": Role.GROUP, "nope": Role.GROUP})
     assert _error(spec, scalar_table) is not None
 
     options = _by_role(spec, scalar_table, "session")

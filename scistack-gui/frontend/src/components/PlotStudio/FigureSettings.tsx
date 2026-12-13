@@ -34,7 +34,7 @@ export function FigureSettings({ s }: { s: PlotStudioState }) {
 /**
  * "Not yet redesigned" (rail plan, D4): the controls the three-section rail
  * has not taken in — which records are drawn (location, filters, time zone),
- * each key's role, grouping and combine, statistics, compare and difference
+ * each key's role and grouping, statistics, compare and difference
  * bars, and colour by key. They work exactly as before; they are closed by
  * default so the rail reads as Layers, Layer, Figure.
  */

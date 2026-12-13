@@ -103,7 +103,7 @@ def test_copy_design_of_every_field():
 def test_design_paths_cover_the_documented_sync_list():
     design = {p for p, c in DESIGN_FIELDS.items() if c is SyncClass.DESIGN}
     for path in ("layers", "roles", "groups", "filters",
-                 "location_filter", "factor_variables", "level_groups"):
+                 "location_filter", "factor_variables", "derived_keys"):
         assert path in design
     for path in ("color", "style", "aliases", "colors"):
         assert path not in design

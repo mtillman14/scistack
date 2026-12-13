@@ -46,14 +46,12 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
     from scidb import BaseVariable
     from scidb.provenance.status import step_status
 
-    from scistack_gui.services.graph_service import fn_registry_for
-
     t0 = time.perf_counter()
     fn_nodes = [
         n for n in nodes
         if n.get("type") == "functionNode" and (n.get("data") or {}).get("output_types")
     ]
-    registry = fn_registry_for({n["data"].get("label") for n in fn_nodes if n["data"].get("label")})
+    registry = _status_registry(db, {n["data"].get("label") for n in fn_nodes if n["data"].get("label")})
     done = failed = 0
     slowest = (0.0, "")
     for node in fn_nodes:
@@ -88,6 +86,10 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
                 verdict["chip"] = DISCONNECTED_REASON["text"]
                 verdict["needs_running"] = True
             data["verdict"] = verdict
+            if any(r.get("kind") == "code_changed" for r in verdict["reasons"]):
+                offer = restore_offer(db, fn_name)
+                if offer is not None:
+                    data["restore_code"] = offer
             done += 1
         except Exception as e:  # a chip is never worth a failed canvas
             failed += 1
@@ -255,11 +257,11 @@ def data_view(
         fns = {p for n in names for p in _producers(duck, n)[:1]}
         # None (not the full list) for "every variable": scidb then lists every
         # saved location as a row, not only the shown columns' cells.
-        out = insp.data_view(variables or None, fn_registry=fn_registry_for(fns), variants=variants)
+        out = insp.data_view(variables or None, fn_registry=_status_registry(db, fns), variants=variants)
     elif part == "step":
         if not function_name:
             raise ValueError("data_view part 'step' needs a function_name")
-        registry = fn_registry_for([function_name])
+        registry = _status_registry(db, [function_name])
         v = insp.step_status(
             registry.get(function_name) or function_name,
             outputs or None,
@@ -289,6 +291,85 @@ def data_view(
         out = {**plan, "fingerprint_all": fingerprint}
     logger.info("[data_view] part=%s in %.1f ms", part, (time.perf_counter() - t0) * 1000)
     return out
+
+
+def _matlab_file(fn_name: str) -> "str | None":
+    """The ``.m`` file of a MATLAB function the registry knows, else None."""
+    from scistack_gui.matlab import registry as matlab_registry
+
+    if not fn_name or not matlab_registry.is_matlab_function(fn_name):
+        return None
+    return matlab_registry.get_matlab_function(fn_name).file_path
+
+
+def restore_offer(db, fn_name: str) -> "dict | None":
+    """``{"text"}`` when *fn_name*'s ``.m`` file can be put back to the version
+    that last ran (``scimatlab.restore`` decides, as a dry run), else None:
+    the node's "Use last-run code" button exists only when it would work."""
+    path = _matlab_file(fn_name)
+    if path is None:
+        return None
+    from scimatlab.restore import WOULD_RESTORE, restore_function
+
+    try:
+        row = restore_function(db, fn_name, path, dry_run=True)
+    except Exception as e:  # an offer is never worth a failed canvas
+        logger.warning("[restore] %s: offer not computed: %s: %s", fn_name, type(e).__name__, e)
+        return None
+    if row is None or row["action"] != WOULD_RESTORE:
+        logger.info("[restore] %s: not offered (%s)", fn_name, row["text"] if row else "never ran")
+        return None
+    return {"text": row["text"]}
+
+
+def restore_function_code(db, fn_name: str) -> dict:
+    """Rewrite *fn_name*'s ``.m`` file to the version that last ran.
+    ``{"ok", "action", "text", "path", "backup"}``; never raises for a
+    function that cannot be restored, it says why in ``text``."""
+    path = _matlab_file(fn_name)
+    if path is None:
+        text = f"{fn_name}: not a MATLAB function with a file in this project"
+        logger.info("[restore] %s", text)
+        return {"ok": False, "action": None, "text": text, "path": None, "backup": None}
+    from scimatlab.restore import RESTORED, restore_function
+
+    from scistack_gui.matlab import registry as matlab_registry
+
+    row = restore_function(db, fn_name, path)
+    if row is None:
+        text = f"{fn_name}: has not saved any data, so there is no last-run version"
+        return {"ok": False, "action": None, "text": text, "path": path, "backup": None}
+    if row["action"] == RESTORED:
+        # The registry's entry is the file as last scanned: re-read it now so
+        # the canvas rebuild that follows compares the restored file.
+        matlab_registry.current_matlab_function(fn_name, purpose="restore")
+    logger.info("[restore] %s -> %s (backup=%s)", fn_name, row["action"], row["backup"])
+    return {
+        "ok": row["action"] == RESTORED, "action": row["action"], "text": row["text"],
+        "path": row["path"], "backup": row["backup"],
+    }
+
+
+def _status_registry(db, fn_names) -> dict:
+    """The function registry for a status question: *fn_names* plus every
+    function that has recorded data, because a step is outdated when ANY
+    function upstream of it was edited (scidb owns the rule:
+    ``status._upstream_code_changed``), and scidb can only compare the
+    functions it is handed."""
+    from scidb.provenance.status import recorded_functions
+
+    from scistack_gui.services.graph_service import fn_registry_for
+
+    asked = {n for n in fn_names if n}
+    upstream = set(recorded_functions(db)) - asked
+    registry = fn_registry_for(asked | upstream)
+    logger.debug(
+        "[step_status] registry for %d function(s) + %d recorded upstream: %d not found %s",
+        len(asked), len(upstream),
+        len([n for n in asked | upstream if n not in registry]),
+        sorted(n for n in asked | upstream if n not in registry),
+    )
+    return registry
 
 
 def cleanup_outdated(db, targets: list[dict], reason: str) -> dict:

@@ -24,8 +24,8 @@ from ..reduce.reduction import (
     CategoricalRewrite,
     CollapseCells,
     CollapseLevels,
-    CombineLevels,
     LocationMask,
+    MatchKeys,
     ReductionPlan,
     ReductionStep,
     ValueFilter,
@@ -57,8 +57,8 @@ def emit_step(step: ReductionStep) -> list[str]:
         return emit_location_mask(step)
     if isinstance(step, ValueFilter):
         return emit_value_filter(step)
-    if isinstance(step, CombineLevels):
-        return emit_combine(step)
+    if isinstance(step, MatchKeys):
+        return emit_match_keys(step)
     if isinstance(step, CollapseCells):
         return emit_collapse_cells(step)
     if isinstance(step, CategoricalRewrite):
@@ -153,23 +153,16 @@ def emit_value_filter(step: ValueFilter) -> list[str]:
     ]
 
 
-def emit_combine(step: CombineLevels) -> list[str]:
-    """``reduction.CombineLevels.apply`` as code, behind the same guard as
-    ``skip_reason``: nothing happens when the source column is missing or the
-    combined name is already a column (the preview skips it and says why).
-    The source is read as text, so ``1`` and ``"1"`` reach the same bucket."""
-    name, source = repr(step.name), repr(step.source)
-    mapping = dict(step.mapping)
-    lines = [
-        f"# {step.source} -> {step.name}",
-        f"if {source} in df.columns and {name} not in df.columns:",
-        f"    df[{name}] = df[{source}].astype(str).map({mapping!r})",
+def emit_match_keys(step: MatchKeys) -> list[str]:
+    """``reduction.MatchKeys.mask`` as code: the two keys compared as text, a
+    row missing either kept, nothing done when a column is absent."""
+    left, right = repr(step.left), repr(step.right)
+    return [
+        f"# keep the rows whose {step.left} is their {step.right}",
+        f"if {left} in df.columns and {right} in df.columns:",
+        f"    df = df[df[{left}].isna() | df[{right}].isna()"
+        f" | (df[{left}].astype(str) == df[{right}].astype(str))]",
     ]
-    if step.unmatched is None:
-        lines.append(f"    df = df[df[{name}].notna()]")
-    else:
-        lines.append(f"    df[{name}] = df[{name}].fillna({step.unmatched!r})")
-    return [*lines, ""]
 
 
 def emit_collapse_cells(step: CollapseCells) -> list[str]:

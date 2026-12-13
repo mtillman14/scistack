@@ -49,10 +49,11 @@ def _traces(figure) -> list[dict]:
 
 def test_bars_grouped_by_session_and_coloured_by_a_recorded_variable(seeded, caplog):
     """Condition is nowhere in the figure's own Group by list: the layer's
-    Colour by loads it, and it splits the bars (session x Condition)."""
+    Colour by loads it, and the layer's Group by names it, so it splits the
+    bars (session x Condition) and paints them."""
     source = ScidbSource(seeded)
     spec = PlotSpec(
-        layers=[_bar(group_by=["session"], colour_by=FactorVariable("Condition"))], figure_level="*",
+        layers=[_bar(group_by=["session", "Condition"], colour_by=FactorVariable("Condition"))], figure_level="*",
     )
     with caplog.at_level(logging.INFO):
         table = source.layer_table(spec)
@@ -81,9 +82,10 @@ def test_a_layers_own_colour_wins_over_the_figures(seeded):
     assert {figure.color_factor for figure in resolve(plain, source.layer_table(plain))} == {"trial"}
 
 
-def test_a_colour_key_left_out_of_group_by_still_splits_the_lines(seeded, caplog):
-    """Group by subject alone would be one mean line per figure; coloured by
-    session it is one mean line per session (ggplot2's rule)."""
+def test_a_colour_key_left_out_of_group_by_paints_nothing_until_it_is_ticked(seeded, caplog):
+    """Colour is paint (2026-12-12): group by subject alone is one mean line
+    per figure whatever it is coloured by, and the rail says why and what to
+    tick. With session ticked: a mean line per session, painted."""
     source = ScidbSource(seeded)
     spec = PlotSpec(layers=[_line(group_by=["subject"], colour_by="session")], figure_level="subject")
     with caplog.at_level(logging.INFO):
@@ -91,14 +93,23 @@ def test_a_colour_key_left_out_of_group_by_still_splits_the_lines(seeded, caplog
     assert len(figures) == len(SUBJECTS)
     for figure in figures:
         (panel,) = figure.panels
+        assert figure.color_factor is None and "__color" not in panel.frame.columns
+        assert "__series" not in panel.frame.columns, "one mean line"
+    (layer,) = capabilities(spec, source.layer_table(spec))["layers"]
+    assert layer["group_by"]["averages"] == ["session", "trial"]
+    assert layer["group_by"]["unpainted"] == "session"
+    assert layer["group_by"]["marks_text"] == (
+        "Each line is the mean over session, trial. Colour by session paints nothing: "
+        "each mark mixes its levels. Tick session in Group by to colour by it."
+    )
+
+    ticked = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")
+    for figure in resolve(ticked, source.layer_table(ticked)):
+        (panel,) = figure.panels
         assert panel.frame["__series"].nunique() == len(SESSIONS)
         assert set(panel.frame["__color"].astype(str)) == set(SESSIONS)
-    (layer,) = capabilities(spec, source.layer_table(spec))["layers"]
-    assert layer["group_by"]["averages"] == ["trial"], "session is coloured, so it is not averaged"
-    assert layer["group_by"]["coloured"] == "session"
-    assert layer["group_by"]["marks_text"] == (
-        "Each line is the mean over trial. It is split by session too, because it is coloured by it."
-    )
+    (layer,) = capabilities(ticked, source.layer_table(ticked))["layers"]
+    assert layer["group_by"]["averages"] == ["trial"] and layer["group_by"]["unpainted"] is None
 
 
 def test_two_layers_coloured_by_different_things_share_a_figure(seeded, caplog):
@@ -109,7 +120,7 @@ def test_two_layers_coloured_by_different_things_share_a_figure(seeded, caplog):
     spec = PlotSpec(
         layers=[
             _line("Each", colour_by="session"),
-            _line("Mean", group_by=[], colour_by=FactorVariable("Condition")),
+            _line("Mean", group_by=["Condition"], colour_by=FactorVariable("Condition")),
         ],
         figure_level="*",
     )

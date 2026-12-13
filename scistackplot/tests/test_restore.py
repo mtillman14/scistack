@@ -21,6 +21,7 @@ import pytest
 
 from spec_helpers import one_layer  # noqa: E402
 from scistackplot import (
+    DerivedKey,
     Derived,
     PanelNote,
     StatMarks,
@@ -46,7 +47,6 @@ from scistackplot import (
     FactorVariable,
     Filter,
     LegacySpecError,
-    LevelGroup,
     LocationFilter,
     Matcher,
     MatchOp,
@@ -230,15 +230,14 @@ def full_spec() -> PlotSpec:
         factor_variables=[
             FactorVariable("Demographics", "Sex", {"CodeIsLatest": True})
         ],
-        column_keys={"Gait": {"Joint": {"StepLength": "HIP", "StepWidth": "KNEE"}}},
-        level_groups=[
-            LevelGroup(
-                "Phase", "session", {"pre": "base", "post": "after"}, "other", active=False
-            )
-        ],
+        derived_keys={
+            "Joint": DerivedKey(None, {"StepLength": "HIP", "StepWidth": "KNEE"}),
+            "Phase": DerivedKey("session", {"pre": "base", "post": "after"}),
+        },
         figure_level="subject",
         mark_level="trial",
         key_order=["session", "subject", "trial"],
+        key_matches=[("Side", "session")],
     )
 
 
@@ -445,10 +444,10 @@ def test_list_entries_are_salvaged_one_by_one():
 
 def test_a_dropped_entry_reports_once_not_per_field():
     raw = _through_json(full_spec())
-    raw["level_groups"] = [{"source": "session", "bogus": 1, "unmatched": 5}]
+    raw["factor_variables"] = [{"bogus": 1, "column": 5}]
     restored = restore_spec(raw)
-    assert restored.spec.level_groups == []
-    assert _paths(restored.notes) == ["level_groups[0]"]
+    assert restored.spec.factor_variables == []
+    assert _paths(restored.notes) == ["factor_variables[0]"]
 
 
 def test_missing_layers_open_empty_or_on_the_fallback():
@@ -578,11 +577,14 @@ def test_reconcile_reports_a_layer_it_cannot_draw(scalar_table):
 
 
 def test_reconcile_counts_derived_factors_as_present(scalar_table):
-    spec = _scalar_spec(
-        roles={"Phase": Role.FACET, "subject": Role.COLLAPSE},
-        level_groups=[LevelGroup("Phase", "session", {"pre": "a", "post": "b"})],
-    )
-    assert reconcile(spec, scalar_table).notes == []
+    """A derived key is a factor of the stacked table the plot is opened
+    with (``reduce.derived_keys``), so a role on it is not "gone"."""
+    from scistackplot.reduce.derived_keys import apply_derived_keys
+
+    keys = {"Phase": DerivedKey("session", {"pre": "a", "post": "b"})}
+    spec = _scalar_spec(roles={"Phase": Role.FACET, "subject": Role.COLLAPSE}, derived_keys=keys)
+    table, _ = apply_derived_keys(scalar_table, keys, "StepLength")
+    assert reconcile(spec, table).notes == []
 
 
 def test_unknown_role_names_is_what_drop_unknown_roles_drops(scalar_table):

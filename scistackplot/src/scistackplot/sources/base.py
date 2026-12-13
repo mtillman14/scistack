@@ -172,6 +172,21 @@ class BaseSource:
     def describe(self) -> dict:
         return self._table().describe()
 
+    def project_derived_keys(self) -> dict:
+        """The derived keys the data's PROJECT declares, ``{name: DerivedKey}``
+        (``model.derived``). A source with no project has none; ``ScidbSource``
+        reads the store. Read on every :meth:`layer_table`, so an edit in the
+        Derived keys dialog shows on the next resolve."""
+        return {}
+
+    def derived_keys_for(self, spec: "PlotSpec") -> dict:
+        """The derived keys in effect for ``spec``: THE one place the
+        project's meet the plot's own (``model.derived.merged``). Plots read
+        it in :meth:`layer_table`; statistics in ``scistackstats.tables``."""
+        from ..model.derived import merged
+
+        return merged(self.project_derived_keys(), getattr(spec, "derived_keys", None))
+
     def layer_table(self, spec: "PlotSpec") -> LongTable:
         """The ONE stacked table of a layered spec's drawn layers
         (``reduce.layers.build_layer_table``), memoized beside the variables'
@@ -188,6 +203,7 @@ class BaseSource:
         from ..model.compiled import reduction_groups
         from ..reduce.layers import build_layer_table
 
+        derived_keys = self.derived_keys_for(spec)
         # Which reduction group each layer is in (compiled.reduction_groups):
         # the tables are built per group, so a Summary toggled on ONE layer
         # (a new grouping) must not reuse the old grouping's tables.
@@ -223,8 +239,8 @@ class BaseSource:
             tuple(spec.factor_variables),
             # The plot's own key order re-nests the stacked table.
             tuple(getattr(spec, "key_order", None) or ()),
-            # Keys read from column names are columns of the stacked table.
-            json.dumps(getattr(spec, "column_keys", None) or {}, sort_keys=True),
+            # Derived keys in effect are columns of the stacked table.
+            json.dumps({name: key.to_dict() for name, key in derived_keys.items()}, sort_keys=True),
         )
         variables = [
             slot.variable for layer in spec.layers for slot in layer.slots.values() if slot.variable
@@ -238,6 +254,7 @@ class BaseSource:
         table = build_layer_table(
             spec,
             lambda variable, groupings: self.get_table([variable], factor_variables=groupings),
+            derived_keys,
         )
         memo[key] = table
         while len(memo) > TABLE_CACHE_ENTRIES:

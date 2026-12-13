@@ -1,8 +1,7 @@
-// PlotStudio state, part 3 of 8: Data > Layers and Structure > Combine (the
-// edits themselves live in layers.ts and combine.ts).
+// PlotStudio state, part 3 of 8: Data > Layers (the edits themselves live in
+// layers.ts).
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import { callBackend } from '../../api'
-import { addCombine, type LevelGroup, renameCombine, switchSlot, removeCombine } from './combine'
 import { KIND_LABELS, type AddLayerKind, type LayerKindInfo, type Spec } from './plotStudioTypes'
 import type { Layer } from '../../generated/api-types'
 import {
@@ -30,13 +29,13 @@ import { orderGroups, placeGroupLayer } from './groups'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
 
-/** PlotStudio: Structure > Combine (the edits themselves live in combine.ts). Moved verbatim out of usePlotStudio (grug
+/** PlotStudio: Data > Layers. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
 /** The candidates key of a NEW axis line (no layer has this name: a layer
  *  name is never empty-bracketed). */
 const AXIS_KEY = '[axis line]'
 
-export function useCombines(s: StudioCoreState & StepByStepState) {
+export function useLayers(s: StudioCoreState & StepByStepState) {
   const {
     variable,
     describe,
@@ -53,52 +52,6 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     csvPath,
     sourceParams,
   } = s
-
-  // --- combines (Structure > Combine; the edits live in `combine.ts`) ------
-  //
-  // Which combine row is expanded. ONE at a time, held here rather than in
-  // each row: a row's own state was lost whenever it remounted, which is how
-  // an edited combine kept springing back open. A new combine opens; every
-  // other row shows its one-line summary.
-  const [openCombine, setOpenCombine] = useState<number | null>(null)
-
-  const addLevelGroup = useCallback((source: string, levels: (string | number)[]) => {
-    setSpec(prev => {
-      if (!prev) return prev
-      const taken = factors.map(f => f.name)
-      const next = addCombine(prev, source, levels, taken)
-      setOpenCombine((next.level_groups ?? []).length - 1)
-      console.debug('[combine] add', source, '->', (next.level_groups ?? [])[(next.level_groups ?? []).length - 1]?.name)
-      return next
-    })
-  }, [factors])
-
-  /** Mapping / catch-all edits. The name has its own edit, `renameLevelGroup`,
-   *  because the slot (role, grouping position, colour) is keyed by it. */
-  const editLevelGroup = useCallback((index: number, patch: Partial<LevelGroup>) => {
-    setSpec(prev => {
-      if (!prev) return prev
-      const groups = [...(prev.level_groups ?? [])]
-      if (!groups[index]) return prev
-      groups[index] = { ...groups[index], ...patch }
-      return { ...prev, level_groups: groups }
-    })
-  }, [])
-
-  const renameLevelGroup = useCallback((index: number, name: string) => {
-    setSpec(prev => (prev ? renameCombine(prev, index, name) : prev))
-  }, [])
-
-  /** The slot dropdown in Grouping / Factors: hand `source`'s slot to `choice`. */
-  const switchCombineSlot = useCallback((source: string, choice: string) => {
-    console.debug('[combine] slot', source, '->', choice)
-    setSpec(prev => (prev ? switchSlot(prev, source, choice) : prev))
-  }, [])
-
-  const removeLevelGroup = useCallback((index: number) => {
-    setOpenCombine(open => (open === index ? null : open !== null && open > index ? open - 1 : open))
-    setSpec(prev => (prev ? removeCombine(prev, index) : prev))
-  }, [])
 
   // --- layers (Data > Layers; the edits live in `layers.ts`) ----------------
   //
@@ -433,11 +386,8 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   // this one only has to agree with it, and `ordered_groups` is the shared
   // definition both are written from.
   const groupLayers = useMemo(() => {
-    // A source its combine replaced never groups — the backend collapses it
-    // whatever the spec says — so it never shows as a layer either.
-    const replaced = new Set(factors.filter(f => f.combined_into).map(f => f.name))
     const holders = Object.entries(spec?.roles ?? {})
-      .filter(([name, role]) => role === 'group' && !replaced.has(name))
+      .filter(([, role]) => role === 'group')
       .map(([name]) => name)
     return orderGroups(spec?.groups ?? [], holders, factorDepths)
   }, [spec?.roles, spec?.groups, factorDepths, factors])
@@ -494,33 +444,6 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     },
     [factorDepths, grouping?.new_grouping_role, specKey]
   )
-  // Only real factors can be bucketed — not a factor this spec already derived
-  // (bucketing a bucket answers nothing) and not a variant axis.
-  const derivedNames = useMemo(
-    () => new Set((spec?.level_groups ?? []).map(g => g.name)),
-    [spec?.level_groups]
-  )
-  const bucketable = useMemo(
-    () =>
-      factors.filter(
-        f => !f.is_variant && !f.combined_from && !derivedNames.has(f.name)
-      ),
-    [factors, derivedNames]
-  )
-  // What the Grouping and Factors lists show: every factor but a source a
-  // combine has replaced — that one is reached through the combine's name
-  // dropdown, and the backend keeps it collapsed (`roles.complete_assignment`).
-  const listedFactors = useMemo(
-    () => factors.filter(f => !f.combined_into),
-    [factors]
-  )
-  // Source levels per combine source, for the Combine section's editor and
-  // summaries. A replaced source is still in `factors` with every level.
-  const sourceLevels = useCallback(
-    (source: string) => factors.find(f => f.name === source)?.levels ?? [],
-    [factors]
-  )
-
   // Rows come from the SPEC, annotations from the backend. The spec is the
   // source of truth and updates on the keystroke; `capabilities` is a debounced
   // echo, so rendering rows from it would make "+ Add layer" appear to do
@@ -563,13 +486,6 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
   )
 
   return {
-    openCombine,
-    setOpenCombine,
-    addLevelGroup,
-    editLevelGroup,
-    renameLevelGroup,
-    switchCombineSlot,
-    removeLevelGroup,
     addLayerFromPicker,
     fillLayerInput,
     startAddLayer,
@@ -591,14 +507,10 @@ export function useCombines(s: StudioCoreState & StepByStepState) {
     groupPickerOpen,
     setGroupPickerOpen,
     applyGroupings,
-    derivedNames,
-    bucketable,
-    listedFactors,
-    sourceLevels,
     layerRows,
   }
 }
 
-export type LayerRow = ReturnType<typeof useCombines>['layerRows'][number]
+export type LayerRow = ReturnType<typeof useLayers>['layerRows'][number]
 
-export type CombinesState = ReturnType<typeof useCombines>
+export type LayersState = ReturnType<typeof useLayers>

@@ -4,7 +4,7 @@
 import type { Props } from './PlotStudio'
 import { useStudioCore } from './useStudioCore'
 import { useStepByStep } from './useStepByStep'
-import { useCombines } from './useCombines'
+import { useLayers } from './useLayers'
 import { usePinReport } from './usePinReport'
 import { useFigureSize } from './useFigureSize'
 import { useExport } from './useExport'
@@ -14,13 +14,13 @@ import { usePresets } from './usePresets'
 export function usePlotStudio(props: Props) {
   const core = useStudioCore(props)
   const stepByStepPart = useStepByStep(core)
-  const combinesPart = useCombines({ ...core, ...stepByStepPart })
-  const pinReportPart = usePinReport({ ...core, ...stepByStepPart, ...combinesPart })
-  const figureSizePart = useFigureSize({ ...core, ...stepByStepPart, ...combinesPart, ...pinReportPart })
-  const exportPart = useExport({ ...core, ...stepByStepPart, ...combinesPart, ...pinReportPart, ...figureSizePart })
-  const savedPlotsPart = useSavedPlots({ ...core, ...stepByStepPart, ...combinesPart, ...pinReportPart, ...figureSizePart, ...exportPart })
-  const presetsPart = usePresets({ ...core, ...stepByStepPart, ...combinesPart, ...pinReportPart, ...figureSizePart, ...exportPart, ...savedPlotsPart })
-  return { ...core, ...stepByStepPart, ...combinesPart, ...pinReportPart, ...figureSizePart, ...exportPart, ...savedPlotsPart, ...presetsPart }
+  const layersPart = useLayers({ ...core, ...stepByStepPart })
+  const pinReportPart = usePinReport({ ...core, ...stepByStepPart, ...layersPart })
+  const figureSizePart = useFigureSize({ ...core, ...stepByStepPart, ...layersPart, ...pinReportPart })
+  const exportPart = useExport({ ...core, ...stepByStepPart, ...layersPart, ...pinReportPart, ...figureSizePart })
+  const savedPlotsPart = useSavedPlots({ ...core, ...stepByStepPart, ...layersPart, ...pinReportPart, ...figureSizePart, ...exportPart })
+  const presetsPart = usePresets({ ...core, ...stepByStepPart, ...layersPart, ...pinReportPart, ...figureSizePart, ...exportPart, ...savedPlotsPart })
+  return { ...core, ...stepByStepPart, ...layersPart, ...pinReportPart, ...figureSizePart, ...exportPart, ...savedPlotsPart, ...presetsPart }
 }
 
 /** Everything the PlotStudio render reads: its props, state, effects'

@@ -257,10 +257,11 @@ def _trace(frame, series: "str | None" = None) -> np.ndarray:
 
 
 def test_a_line_per_side_is_the_mean_trace_of_each_side(with_side):
-    """Order session > Side, one line per Side: the sessions are panels (a
-    time series keeps outer keys apart), each with a Left and a Right mean."""
+    """Order session > Side, one line per Side, the sessions placed between
+    panels (they share the axes unless asked, since 2026-12-12): each panel
+    has a Left and a Right mean."""
     source = ScidbSource(with_side)
-    spec = _lines(["session", "Side", "subject", "trial"], "Side")
+    spec = _lines(["session", "Side", "subject", "trial"], "Side", roles={"session": Role.FACET})
     table = source.layer_table(spec)
     assert complete_assignment(spec, table).roles == {
         "session": Role.FACET, "Side": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE,

@@ -88,9 +88,10 @@ def test_the_levels_round_trip_and_are_written_only_when_set() -> None:
 @pytest.mark.parametrize("level", [None, "trial"])
 def test_a_line_per_record_draws_every_record(table, level) -> None:
     spec = PlotSpec(layers=[_line(level)], figure_level="subject")
-    assert _roles(spec, table) == {"subject": Role.ITERATE, "session": Role.FACET, "trial": Role.GROUP}
+    assert _roles(spec, table) == {"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.GROUP}
     figures = _figures(spec, table)
     assert len(figures) == 2
+    assert len(figures[0].panels) == 1, "every key inside the figure shares the axes"
     assert _series(figures[0]) == 8, "four trials in each of two sessions"
     assert compile_spec(spec).kind is PlotKind.LINE
 
@@ -131,11 +132,13 @@ def test_the_stored_kind_does_not_decide_the_level_does(table) -> None:
 
 
 def test_a_saved_summary_with_no_level_draws_as_it_did(table) -> None:
-    """Before levels-first, Summary was a switch: the deepest key averaged,
-    every other key a panel. A plot saved that way is unchanged."""
+    """Before levels-first, Summary was a switch: the deepest key averaged.
+    A plot saved that way averages the same key; the keys above it share the
+    axes (2026-12-12; they were a panel each)."""
     spec = PlotSpec(layers=[_band()], figure_level="subject")
-    assert _roles(spec, table) == {"subject": Role.ITERATE, "session": Role.FACET, "trial": Role.COLLAPSE}
-    assert len(_figures(spec, table)[0].panels) == 2
+    assert _roles(spec, table) == {"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE}
+    (panel,) = _figures(spec, table)[0].panels
+    assert _mean_at_zero(panel.frame) == [0.15, 1.15]
 
 
 # ---- the figure's default, and a layer's override (L1) ----------------------
@@ -173,10 +176,30 @@ def test_a_default_and_an_override_are_reduced_apart_and_overlaid(table) -> None
             frame = part.panel.frame
             name = part.panel.layers[0] if getattr(part.panel, "layers", None) else None
             drawn.setdefault("bands" if "__y_low" in frame.columns else "lines", []).append(frame)
-    assert len(figure.panels) == 2, "the sessions are panels for both layers"
+    assert len(figure.panels) == 1, "the sessions share the axes for both layers"
     assert sum(f["__series"].nunique() for f in drawn["lines"]) == 8
+    assert [_mean_at_zero(f) for f in drawn["bands"]] == [[0.15, 1.15]]
+
+
+def test_a_panel_key_splits_both_layers_between_panels(table) -> None:
+    """The same overlay with the session made a panel: Group by splits
+    between panels when the key is arranged so."""
+    spec = PlotSpec(
+        layers=[LINE, _line("session", "Mean")],
+        figure_level="subject",
+        mark_level="trial",
+        roles={"session": Role.FACET},
+    )
+    figure = _figures(spec, table)[0]
+    assert len(figure.panels) == 2
+    bands = [
+        part.panel.frame
+        for panel in figure.panels
+        for part in panel.parts
+        if "__y_low" in part.panel.frame.columns
+    ]
     # One mean in each session's panel, never both in both.
-    assert [_mean_at_zero(f) for f in drawn["bands"]] == [[0.15], [1.15]]
+    assert [_mean_at_zero(f) for f in bands] == [[0.15], [1.15]]
 
 
 def test_layers_at_different_levels_are_reduced_apart() -> None:

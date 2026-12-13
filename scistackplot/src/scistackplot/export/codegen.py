@@ -35,7 +35,6 @@ from ..reduce.categorical import (
 from ..reduce.cell import cell_collapses, collapse_step, effective_shape
 from ..reduce.chain import collapse_passes
 from ..reduce.compare import comparison_title, plan_comparison
-from ..reduce.groups import apply_level_groups, combine_steps
 from ..reduce.panels import Y_TITLES_FIRST_COLUMN, overrides_by_key, panel_key_text
 from ..reduce.resolve import (
     apply_filters,
@@ -49,7 +48,7 @@ from ..reduce.resolve import (
     x_axis_title,
 )
 from ..reduce.resolved import DASH_CYCLE
-from ..reduce.reduction import LocationMask, ReductionPlan, ValueFilter, filter_steps
+from ..reduce.reduction import LocationMask, MatchKeys, ReductionPlan, ValueFilter, filter_steps
 from ..model.roles import (
     collapse_steps,
     complete_roles,
@@ -269,7 +268,7 @@ def _generate_plot_function(
 ) -> str:
     name = function_name or default_function_name(spec)
     base = table
-    table = apply_level_groups(spec, with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table))
+    table = with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table)
     # A text measure: the rewrite into numbers is EMITTED (printed from the
     # step `categorical.apply_categorical` applies, `reduction.CategoricalRewrite`),
     # and everything below reads
@@ -711,14 +710,6 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
     ):
         lines.extend([*conversion_code(x_measure, spec.time_zone), ""])
 
-    # Combines: printed from the steps `groups.apply_level_groups` applies
-    # (`reduction.CombineLevels`), at the point the preview applies them:
-    # after the variants and the table's own columns, before the cell collapse,
-    # the categorical rewrite and every filter, so a filter or a count over a
-    # combined factor finds its column. The replaced source's collapse needs
-    # nothing here: it is a COLLAPSE role like any other.
-    lines.extend(emit_plan(combine_steps(spec)))
-
     # A 1-D measure drawn by a scalar kind is collapsed to one value per record
     # BEFORE anything is filtered — the same order `reduce._build_plan_timed`
     # uses, and the reason is the same: a range filter on the measure filters
@@ -745,7 +736,13 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
     # it to the records, where `reduce` consumes it.
     skipped = frozenset({spec.y_measure}) if categorical_lines else frozenset()
     filter_lines = emit_plan(
-        ReductionPlan(tuple(filter_steps(spec, skipped).of_type(ValueFilter)))
+        ReductionPlan(
+            tuple(
+                step
+                for step in filter_steps(spec, skipped).steps
+                if isinstance(step, (ValueFilter, MatchKeys))
+            )
+        )
     )
     if filter_lines:
         lines.extend([*filter_lines, ""])

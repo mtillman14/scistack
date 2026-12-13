@@ -1,5 +1,7 @@
-"""Keys read from a table-valued variable's column names
-(plan-layer-group-by-and-colour-by, stage 4f).
+"""Derived keys in a figure (plan-derived-keys-and-group-by-structure, A1):
+keys read from a table-valued variable's column names, and keys read from
+another key's levels (what a Combine drew). The owner's own rules are in
+test_derived_keys_owner.py.
 
 The user's check case (2026-12-12): ``JointAngles`` is a table with columns
 LHIP, RHIP, LKNEE, RKNEE, LANKLE, RANKLE; ``SPM`` a table with columns HIP,
@@ -18,7 +20,7 @@ import pytest
 
 import scistackplot as sp
 from scistackplot import Layer, LongTable, PlotKind, PlotSpec, Slot
-from scistackplot.reduce.column_keys import apply_column_keys
+from scistackplot.model.derived import DerivedKey
 from scistackplot.reduce.layers import build_layer_table
 
 KEYS = ["subject", "trial"]
@@ -67,68 +69,23 @@ def table_for(variable, groupings):
     return _angles() if variable == "JointAngles" else _spm()
 
 
-COLUMN_KEYS = {
-    "JointAngles": {"Joint": JOINT, "Side": SIDE},
-    "SPM": {"Joint": {joint: joint for joint in JOINTS}},
+#: ONE Joint for both variables: it names JointAngles' columns and SPM's.
+#: Side names only JointAngles' columns, so it says nothing about SPM.
+DERIVED_KEYS = {
+    "Joint": DerivedKey(None, {**JOINT, **{joint: joint for joint in JOINTS}}),
+    "Side": DerivedKey(None, SIDE),
 }
 
 
 def _spec(**fields) -> PlotSpec:
     return PlotSpec(
         layers=[Layer("JointAngles", PlotKind.LINE, {"value": Slot("JointAngles")}, group_by=["Joint", "Side"], colour_by="Side")],
-        column_keys=COLUMN_KEYS,
+        derived_keys=DERIVED_KEYS,
         figure_level="Joint",
         key_order=["Joint", "Side", "subject", "trial"],
         colors={"Side": {"L": "blue", "R": "red"}},
         **fields,
     )
-
-
-# --- the owner ---------------------------------------------------------------------
-
-
-def test_each_key_is_a_factor_column_read_from_the_column_names(caplog):
-    with caplog.at_level(logging.INFO):
-        table, notes = apply_column_keys(_angles(), COLUMN_KEYS["JointAngles"], "JointAngles")
-    assert notes == []
-    frame = table.frame
-    assert list(frame["Joint"]) == [JOINT[c] for c in frame["ColName"]]
-    assert list(frame["Side"]) == [SIDE[c] for c in frame["ColName"]]
-    joint, side = table.factor("Joint"), table.factor("Side")
-    assert (joint.levels, side.levels) == (JOINTS, SIDES)
-    assert joint.derived_from == side.derived_from == "ColName"
-    depths = table.factor_depths
-    assert depths["trial"] < depths["Joint"] < depths["Side"], "innermost by default: columns are inside a record"
-    assert "[column_keys] JointAngles: {'Joint': ['HIP', 'KNEE', 'ANKLE'], 'Side': ['L', 'R']} from ColName" in caplog.text
-    assert sp.model.roles.hierarchy_keys(table) == ["subject", "trial", "Joint", "Side"]
-
-
-def test_no_keys_is_the_table_itself():
-    table = _angles()
-    assert apply_column_keys(table, None, "JointAngles") == (table, [])
-    assert apply_column_keys(table, {}, "JointAngles") == (table, [])
-
-
-def test_a_column_with_no_level_is_left_out_and_named():
-    partial = {"Joint": {c: JOINT[c] for c in COLUMNS if JOINT[c] != "ANKLE"}}
-    table, notes = apply_column_keys(_angles(), partial, "JointAngles")
-    assert set(table.frame["ColName"]) == {"LHIP", "RHIP", "LKNEE", "RKNEE"}
-    assert notes == ["2 column(s) of JointAngles have no Joint and are left out: LANKLE, RANKLE."]
-
-
-def test_a_key_named_like_a_schema_key_is_refused_and_the_rest_apply():
-    table, notes = apply_column_keys(_angles(), {"subject": SIDE, "Side": SIDE}, "JointAngles")
-    assert notes == ["subject is already a key of JointAngles: the key from its column names is not used."]
-    assert table.has_factor("Side") and set(table.frame["subject"]) == set(SUBJECTS)
-
-
-def test_a_variable_that_is_not_a_table_says_so():
-    flat = LongTable.from_frame(
-        pd.DataFrame([{"subject": "01", "Mass": 70.0}]), factors=["subject"], measures=["Mass"], name="Mass",
-        schema_levels=["subject"],
-    )
-    table, notes = apply_column_keys(flat, {"Joint": {"a": "b"}}, "Mass")
-    assert table is flat and "has no column names to read Joint from" in notes[0]
 
 
 # --- the user's figure ------------------------------------------------------------
@@ -163,7 +120,7 @@ def test_one_figure_per_joint_a_mean_line_per_side(caplog):
 def test_leaving_side_out_of_group_by_averages_the_two_columns():
     spec = PlotSpec(
         layers=[Layer("JointAngles", PlotKind.LINE, {"value": Slot("JointAngles")}, group_by=["Joint"])],
-        column_keys=COLUMN_KEYS, figure_level="Joint", key_order=["Joint", "Side", "subject", "trial"],
+        derived_keys=DERIVED_KEYS, figure_level="Joint", key_order=["Joint", "Side", "subject", "trial"],
     )
     figures = sp.resolve(spec, build_layer_table(spec, table_for))
     for figure in figures:
@@ -218,7 +175,7 @@ def test_without_a_figure_per_joint_the_keys_nest_innermost():
     keys the last rows of the list."""
     spec = PlotSpec(
         layers=[Layer("JointAngles", PlotKind.LINE, {"value": Slot("JointAngles")})],
-        column_keys=COLUMN_KEYS, figure_level="*",
+        derived_keys=DERIVED_KEYS, figure_level="*",
     )
     table = build_layer_table(spec, table_for)
     assert sp.capabilities(spec, table, schema_keys=KEYS)["key_order"] == ["subject", "trial", "Joint", "Side"]
@@ -226,10 +183,139 @@ def test_without_a_figure_per_joint_the_keys_nest_innermost():
     assert sum(panel.frame["__series"].nunique() for panel in figure.panels) == len(SUBJECTS) * len(TRIALS) * len(COLUMNS)
 
 
-def test_column_keys_survive_the_wire_and_split_the_table_cache():
+def test_derived_keys_survive_the_wire():
     spec = _spec()
-    assert PlotSpec.from_dict(spec.to_dict()).column_keys == COLUMN_KEYS
-    assert PlotSpec.from_dict(PlotSpec(layers=[]).to_dict()).column_keys == {}
+    assert PlotSpec.from_dict(spec.to_dict()).derived_keys == DERIVED_KEYS
+    assert PlotSpec.from_dict(PlotSpec(layers=[]).to_dict()).derived_keys == {}
+
+
+def test_a_stored_combine_or_column_key_is_not_read_and_says_so(caplog):
+    """Beta, no migration: the old fields are dropped with one line."""
+    raw = {**PlotSpec(layers=[]).to_dict(), "level_groups": [{"name": "Phase", "source": "session"}],
+           "column_keys": {"JointAngles": {"Joint": JOINT}}}
+    with caplog.at_level(logging.WARNING):
+        spec = PlotSpec.from_dict(raw)
+    assert spec.derived_keys == {}
+    assert "this plot stores level_groups and column_keys, which became derived keys: not read" in caplog.text
+
+
+# --- a key from another key's levels (what a Combine drew) ------------------------
+
+COHORT = {"Cohort": DerivedKey("subject", {"01": "young", "02": "young", "03": "old"})}
+MASS = {("01", "1"): 1.0, ("01", "2"): 3.0, ("02", "1"): 10.0, ("02", "2"): 30.0, ("03", "1"): 100.0, ("03", "2"): 300.0}
+
+
+def _mass() -> LongTable:
+    rows = [{"subject": s, "trial": t, "Mass": v} for (s, t), v in MASS.items()]
+    return LongTable.from_frame(
+        pd.DataFrame(rows), factors=KEYS, measures=["Mass"], name="Mass", schema_levels=KEYS,
+    )
+
+
+def _bars(group_by, **fields) -> PlotSpec:
+    return PlotSpec(
+        layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")}, group_by=group_by)],
+        derived_keys=COHORT, figure_level="*", **fields,
+    )
+
+
+def _heights(spec, source=None) -> dict:
+    from scistackplot.sources.frame import DataFrameSource
+
+    source = source or DataFrameSource(_mass())
+    (figure,) = sp.resolve(spec, source.layer_table(spec))
+    (panel,) = figure.panels
+    names = [c for c in ("__x", "__series") if c in panel.frame.columns]
+    return {
+        tuple(str(v) for v in row[:-1]) if len(names) > 1 else str(row[0]): round(float(row[-1]), 6)
+        for row in panel.frame[[*names, "__y"]].itertuples(index=False)
+    }
+
+
+def test_a_bar_per_cohort_is_the_mean_of_its_subjects_means():
+    """Group by Cohort alone: the source (subject) is averaged WITHIN each
+    cohort, a mean of the subjects' means. young = mean(mean(1, 3),
+    mean(10, 30)) = 11; old = mean(100, 300) = 200."""
+    assert _heights(_bars(["Cohort"])) == {"young": 11.0, "old": 200.0}
+
+
+def test_the_source_can_be_grouped_by_beside_its_derived_key():
+    """The source stays a key: Cohort and subject together is a bar per
+    subject, clustered by cohort."""
+    spec = _bars(["Cohort", "subject"])
+    table = build_layer_table(spec, lambda v, g: _mass())
+    assert sp.capabilities(spec, table, schema_keys=KEYS)["key_order"] == ["Cohort", "subject", "trial"]
+    (figure,) = sp.resolve(spec, table)
+    (panel,) = figure.panels
+    assert sorted(round(float(y), 6) for y in panel.frame["__y"]) == [2.0, 20.0, 200.0]
+
+
+def test_one_figure_per_cohort():
+    spec = PlotSpec(
+        layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")}, group_by=["Cohort", "subject"])],
+        derived_keys=COHORT, figure_level="Cohort",
+    )
+    figures = sp.resolve(spec, build_layer_table(spec, lambda v, g: _mass()))
+    assert [str(f.figure_key["Cohort"]) for f in figures] == ["young", "old"]
+    assert [len(f.panels[0].frame) for f in figures] == [2, 1]
+
+
+def test_a_subject_with_no_cohort_is_left_out_and_the_layer_says_so():
+    partial = {"Cohort": DerivedKey("subject", {"01": "young", "02": "young"})}
+    spec = PlotSpec(
+        layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")}, group_by=["Cohort"])],
+        derived_keys=partial, figure_level="*",
+    )
+    table = build_layer_table(spec, lambda v, g: _mass())
+    assert table.layer_notes == {"Mass": ["1 level(s) of subject have no Cohort and are left out: 03."]}
+    assert set(table.frame["subject"]) == {"01", "02"}
+
+
+# --- the project's keys and a plot's own (sources.base.layer_table) ----------------
+
+
+def _project_source(project):
+    from scistackplot.sources.frame import DataFrameSource
+
+    class Project(DataFrameSource):
+        def project_derived_keys(self):
+            return dict(project)
+
+    return Project(_mass())
+
+
+def _plain(group_by, **fields) -> PlotSpec:
+    return PlotSpec(layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")}, group_by=group_by)], figure_level="*", **fields)
+
+
+def test_a_plot_uses_its_projects_derived_keys_without_declaring_any():
+    assert _heights(_plain(["Cohort"]), _project_source(COHORT)) == {"young": 11.0, "old": 200.0}
+
+
+def test_a_plots_own_definition_overrides_the_projects():
+    """Same name, the plot's levels: 01 alone is young here."""
+    own = {"Cohort": DerivedKey("subject", {"01": "young", "02": "old", "03": "old"})}
+    spec = _plain(["Cohort"], derived_keys=own)
+    assert _heights(spec, _project_source(COHORT)) == {"young": 2.0, "old": 110.0}
+
+
+def test_a_plot_switches_a_project_key_off_with_an_empty_definition():
+    source = _project_source(COHORT)
+    spec = _plain(["subject"], derived_keys={"Cohort": DerivedKey("subject", {})})
+    table = source.layer_table(spec)
+    assert not table.has_factor("Cohort")
+    assert source.layer_table(_plain(["subject"])).has_factor("Cohort")
+
+
+def test_an_edited_project_key_is_a_new_table_not_the_cached_one():
+    project = dict(COHORT)
+    source = _project_source(project)
+    spec = _plain(["Cohort"])
+    first = source.layer_table(spec)
+    assert source.layer_table(spec) is first, "unchanged keys: the cached table"
+    project["Cohort"] = DerivedKey("subject", {"01": "a", "02": "b", "03": "b"})
+    again = source.layer_table(spec)
+    assert again is not first and again.factor("Cohort").levels == ["a", "b"]
 
 
 def test_a_table_evicted_between_asking_and_taking_is_rebuilt_not_a_key_error():

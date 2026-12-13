@@ -18,6 +18,7 @@ import {
   statisticsSummary,
   structureSummary,
   textSizeColumns,
+  paintedBy,
 } from './sidebarGroups.js'
 
 test('open state: nothing stored gives the defaults', () => {
@@ -168,4 +169,14 @@ test('the rail is Layer, Figure, then what is not yet redesigned, closed (rail p
   assert.deepEqual([DEFAULT_OPEN.layer, DEFAULT_OPEN.figure, DEFAULT_OPEN.parked], [true, true, false])
   assert.equal(parseOpenGroups('{"parked": true}').parked, true)
   assert.equal(parseOpenGroups('{"figure": false}').figure, false)
+})
+
+test('what paints the marks is the backend\'s answer per layer, not the figure setting', () => {
+  const mark = (color: string | null, reference = false) => ({ color, reference })
+  assert.equal(paintedBy({ grouping: { color: 'trial' }, marks: [mark('session')] }), 'session', 'the layer has its own')
+  assert.equal(paintedBy({ grouping: { color: 'trial' }, marks: [mark('trial'), mark('session')] }), 'trial / session')
+  assert.equal(paintedBy({ marks: [mark('trial'), mark('trial'), mark('side', true)] }), 'trial', 'axis lines are not marks')
+  assert.equal(paintedBy({ grouping: { color: 'trial' }, marks: [] }), 'trial', 'no figure level yet')
+  assert.equal(paintedBy({ marks: [mark(null)] }), '')
+  assert.equal(paintedBy(null), '')
 })

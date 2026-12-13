@@ -36,9 +36,9 @@ from scistacklog import Log
 
 from scistackplot import LongTable, PlotKind, PlotSpec, Role, compile_spec, plot_data
 from scistackplot.model.compiled import LAYER_FACTOR, CompiledSpec, slot_for
-from scistackplot.reduce.groups import apply_level_groups
 from scistackplot.model.roles import collapse_steps, complete_roles, fanout_keys
 from scistackplot.model.spec import Filter
+from scistackplot.reduce.derived_keys import apply_derived_keys
 from scistackplot.reduce.variants import narrowed_table
 
 from .spec import DV, StatsSpec
@@ -225,7 +225,7 @@ def analysis_frame(stats_spec: StatsSpec, dv: DV, table: LongTable, *, curves: b
     spec, notes = analysis_spec(stats_spec.design, dv, table, sweep=sweep, curves=curves)
     table, narrowing = dv_table(stats_spec, dv, table)
     notes += narrowing
-    derived = apply_level_groups(spec, table)
+    derived = table
     try:
         rows = sample_curves(spec, table) if curves else plot_data(spec, table, fields_as_columns=False)
     except ValueError as exc:
@@ -402,5 +402,13 @@ def load_tables(source: Any, stats_spec: StatsSpec) -> dict[str, LongTable]:
         if dv.variable in out:
             continue
         request = table_request(stats_spec, dv)
-        out[dv.variable] = source.get_table(request["measures"], factor_variables=request["factor_variables"])
+        table = source.get_table(request["measures"], factor_variables=request["factor_variables"])
+        # Derived keys in effect (the project's, the design's own winning):
+        # the source owns the merge, reduce.derived_keys what a key does.
+        keys_for = getattr(source, "derived_keys_for", None)
+        keys = keys_for(stats_spec.design) if keys_for else dict(stats_spec.design.derived_keys)
+        table, notes = apply_derived_keys(table, keys, dv.variable)
+        for note in notes:
+            Log.warn("[derived_keys] %s: %s", dv.variable, note, layer=LAYER)
+        out[dv.variable] = table
     return out

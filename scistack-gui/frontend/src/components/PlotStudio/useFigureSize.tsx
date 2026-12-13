@@ -7,12 +7,12 @@ import { callBackend } from '../../api'
 import { type SizeUnit, parseSizeUnit, SIZE_UNIT_STORAGE_KEY } from './figureUnits'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
-import type { CombinesState } from './useCombines'
+import type { LayersState } from './useLayers'
 import type { PinReportState } from './usePinReport'
 
 /** PlotStudio: the figure size toolbar. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
-export function useFigureSize(s: StudioCoreState & StepByStepState & CombinesState & PinReportState) {
+export function useFigureSize(s: StudioCoreState & StepByStepState & LayersState & PinReportState) {
   const {
     describe,
     spec,

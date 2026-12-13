@@ -144,9 +144,10 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "filters": _T,
     "location_filter": _T,
     "factor_variables": _R,
-    "level_groups": _T,
-    # Names one variable's own columns: the target's, never the preset's.
-    "column_keys": _T,
+    # Names the target's own keys and columns: the target's, never the preset's.
+    "derived_keys": _T,
+    # Names keys read from the target's own columns, like derived_keys.
+    "key_matches": _T,
     # ---- the layer template -------------------------------------------------
     "layers[].name": _D,
     "layers[].slots": _D,

@@ -12,11 +12,11 @@ import { PLOT_THEMES } from './plotTheme'
 import { leadKind } from './layers'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
-import type { CombinesState } from './useCombines'
+import type { LayersState } from './useLayers'
 
 /** PlotStudio: what the canvas has to report about the pin. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
-export function usePinReport(s: StudioCoreState & StepByStepState & CombinesState) {
+export function usePinReport(s: StudioCoreState & StepByStepState & LayersState) {
   const {
     spec,
     capabilities,

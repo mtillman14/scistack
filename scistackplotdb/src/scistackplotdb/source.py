@@ -504,6 +504,20 @@ class ScidbSource(BaseSource):
                 )
             return None
 
+    def project_derived_keys(self) -> dict:
+        """The project's derived keys (``scidb.store.derived_keys``, the
+        owner), as the plot library's value. A store that cannot be read is
+        no keys, said once per call: the plot still draws."""
+        from scidb import derived_keys
+        from scistackplot.model.derived import DerivedKey
+
+        try:
+            stored = derived_keys(self._db)
+        except Exception as exc:  # noqa: BLE001 - a plot must not fail on a bookkeeping read
+            Log.warn("[derived_keys] the project's derived keys were not read: %s", exc, layer=LAYER)
+            return {}
+        return {entry["name"]: DerivedKey.from_dict(entry) for entry in stored}
+
     def _revalidate(self, variables: list[str]) -> None:
         """``get_table``'s pre-check: a variable whose content fingerprint moved
         has its frames AND every built table dropped before the memo is read.

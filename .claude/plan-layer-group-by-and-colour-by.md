@@ -559,7 +559,8 @@ new name and left each layer's Group by / Colour by naming the old one (the
 backend then refused the plot with a RoleError). `columnKeys.ts
 layersFollowingKey` is the one place a layer follows a key.
 
-Left: the rail's read-only texts ("Coloured by X" in Colours, the Structure
-summary, "(● X)" on the x shelf) show the figure's colour even when the
-layer has its own. No guard against a future direct read of `spec.color`
+Fixed after: the rail's read-only texts ("Coloured by X" in Colours, the
+Structure summary, "(● X)" on the x shelf) read `sidebarGroups.paintedBy`
+(the backend's `capabilities.marks[].color`), not `spec.color`. Left: no
+guard against a future direct read of `spec.color`
 on an uncompiled spec (options 1 and 2 of the discussion).

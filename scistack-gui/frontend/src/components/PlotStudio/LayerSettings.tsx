@@ -18,7 +18,7 @@ import { KIND_LABELS, MARK_WORDS, type LayerInfo } from './plotStudioTypes'
 import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
 import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
-import { ColumnKeysEditor } from './ColumnKeysEditor'
+import { DerivedKeysEditor } from './DerivedKeysEditor'
 import { GroupByRow } from './GroupByRow'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
@@ -41,6 +41,8 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
     openGroups, toggleGroup, layerRows, figures, markWeights, fillLayerInput, addable,
   } = s
   if (!spec) return null
+  // The derived keys the plot's table has (the backend's report).
+  const derivedKeyNames = (capabilities?.factors ?? []).filter(f => f.derived_from).map(f => f.name)
   const name = selectedLayerName(spec, selectedLayer)
   const layer = layersOf(spec).find(l => l.name === name)
   if (!layer || name === null) {
@@ -233,8 +235,8 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                     </div>
                   </details>
                 )}
-                {filled?.variable && allColumns.length > 0 && slot !== X_SLOT && (
-                  <ColumnKeysEditor s={s} variable={filled.variable} columns={allColumns} />
+                {filled?.variable && slot !== X_SLOT && (
+                  <DerivedKeysEditor s={s} variable={filled.variable} columns={allColumns} />
                 )}
               </div>
             )
@@ -357,7 +359,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                 variable={(layer.slots?.[VALUE_SLOT]?.variable ?? layer.slots?.y?.variable) as string}
                 value={layer.colour_by}
                 schemaKeys={datasetKeys.length > 0 ? datasetKeys : s.schemaKeyNames ?? []}
-                columnKeys={[...new Set(Object.values(spec.column_keys ?? {}).flatMap(defined => Object.keys(defined)))]}
+                derivedKeys={derivedKeyNames}
                 sourceParams={s.sourceParams ?? {}}
                 onChange={choice => dispatchSpec({ type: 'setLayerColourBy', layer: name, choice })}
                 noneLabel="The figure's colour"

@@ -6,10 +6,11 @@
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { Section } from '../Studio/RailGroup'
+import { paintedBy } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
 import type { NestingRow } from './plotStudioTypes'
-import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
+import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, groupedKeys, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
 
 const ROW_TITLES: Record<NestingRow['kind'], string> = {
   key: 'A schema key of the dataset',
@@ -37,6 +38,9 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
   if (!spec) return null
   const level = spec.figure_level ?? null
   const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
+  // Keys read from column names (the backend's report): they nest innermost.
+  const all = capabilities?.factors ?? []
+  const innermost = all.filter(f => f.derived_from && all.find(g => g.name === f.derived_from)?.is_field).map(f => f.name)
   const levels = capabilities?.figure_levels
     ?? [WHOLE_DATASET, ...keys].map(key => ({ level: key, available: true, reason: null }))
   const refused = levels.filter(l => !l.available && l.reason)
@@ -50,7 +54,7 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
           onChange={e => {
             if (!e.target.value) return
             console.info('[Plot Studio] figure_level', level, '->', e.target.value)
-            dispatchSpec({ type: 'setFigureLevel', level: e.target.value, keys })
+            dispatchSpec({ type: 'setFigureLevel', level: e.target.value, keys, innermost })
           }}
           style={styles.wideSelect}
           title="What one figure is. Every key at or above this level gets its own figure; the keys below it are drawn inside each figure."
@@ -78,7 +82,7 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
  *  figure and the marks is laid out, and the plot's own key order. What a
  *  level, a role and an order MEAN is the backend's; these write the fields. */
 export function InsideFigureSection({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, dispatchSpec, listedFactors, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
+  const { spec, capabilities, schemaKeys, dispatchSpec, factors, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
   // The row being dragged and the row it would land on, for the drop line.
   const [dragged, setDragged] = useState<string | null>(null)
   const [over, setOver] = useState<number | null>(null)
@@ -104,36 +108,47 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
     dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
   }
   const lead = capabilities?.layers?.find(l => l.lead)
-  const between = arrangedKeys(keys, spec.figure_level, lead?.level)
+  // Only a key some layer is grouped by can be placed (the rest are
+  // averaged). Before the layers report their Group by: every key between
+  // the figure and the first layer's marks.
+  const reported = (capabilities?.layers ?? []).map(l => l.group_by?.keys)
+  const between = reported.some(Boolean)
+    ? groupedKeys(keys, reported)
+    : arrangedKeys(keys, spec.figure_level, lead?.level)
   // A table's columns are laid out the same way (one panel each by default).
-  const fields = listedFactors.filter(f => f.is_field).map(f => f.name)
+  const fields = factors.filter(f => f.is_field).map(f => f.name)
   const arranged = [...between, ...fields.filter(name => !between.includes(name))]
   const order = spec.key_order?.length ? keys : null
   return (
     <Section
       title="Inside each figure"
-      hint="How the keys between a figure and its marks are laid out. What one mark is, and what is averaged, is each layer's Group by."
+      hint="Where each key a layer is grouped by splits its marks: on the same axes, or one panel each. Any number of keys can do either; each set nests in the Grouping order below. Whether a key splits at all is each layer's Group by."
     >
-      {arranged.map(key => (
-        <label key={key} style={styles.factorRow} data-testid="arrange-row" data-key={key}>
-          <span style={styles.factorName}>{key}</span>
-          <select
-            data-testid="arrange-select"
-            data-key={key}
-            value={arrangementOf(spec, key)}
-            onChange={e => {
-              console.info('[Plot Studio] arrange', key, arrangementOf(spec, key), '->', e.target.value)
-              dispatchSpec({ type: 'setArrangement', key, how: e.target.value as Arrangement, keys: [...keys, ...fields] })
-            }}
-            style={styles.select}
-            title={`How the ${key}s of one figure are laid out`}
-          >
-            {(Object.keys(ARRANGEMENT_LABELS) as Arrangement[]).map(how => (
-              <option key={how} value={how}>{ARRANGEMENT_LABELS[how]}</option>
-            ))}
-          </select>
-        </label>
-      ))}
+      {arranged.map(key => {
+        // A table's columns are a panel each unless told otherwise; a key shares the axes.
+        const byDefault: Arrangement = fields.includes(key) ? 'panels' : 'axes'
+        const now = arrangementOf(spec, key, byDefault)
+        return (
+          <label key={key} style={styles.factorRow} data-testid="arrange-row" data-key={key}>
+            <span style={styles.factorName}>{key}</span>
+            <select
+              data-testid="arrange-select"
+              data-key={key}
+              value={now}
+              onChange={e => {
+                console.info('[Plot Studio] arrange', key, now, '->', e.target.value)
+                dispatchSpec({ type: 'setArrangement', key, how: e.target.value as Arrangement, keys: [...keys, ...fields], byDefault })
+              }}
+              style={styles.select}
+              title={`Where the ${key}s of one figure are drawn`}
+            >
+              {(Object.keys(ARRANGEMENT_LABELS) as Arrangement[]).map(how => (
+                <option key={how} value={how}>{ARRANGEMENT_LABELS[how]}</option>
+              ))}
+            </select>
+          </label>
+        )
+      })}
       <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
         <summary style={styles.hint}>
           Grouping order: {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
@@ -327,7 +342,7 @@ export function ShelvesSection({ s }: { s: PlotStudioState }) {
         <div key={shelf}>
           <div style={styles.factorName}>
             {SHELF_LABELS[shelf]}
-            {shelf === 'x' && spec?.color ? ` (● ${spec.color})` : ''}
+            {shelf === 'x' && paintedBy(capabilities) ? ` (● ${paintedBy(capabilities)})` : ''}
           </div>
           {placed[shelf].length === 0 && <div style={styles.hint}>—</div>}
           {placed[shelf].map(key => (

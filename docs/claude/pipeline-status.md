@@ -47,13 +47,22 @@ step_status(<fn>)` line names each phase).
 |---|---|---|
 | ⊘ | excluded | an exclusion governs it: global, scoped to the output, or inherited from an input |
 | ✕ | failed | the newest `_run_outcome` failure here is newer than the record here (or there is no record) |
-| ↻ | outdated | a record of this step is here, but its `function_hash` is not the current source (code changed) or an input was re-saved since (`superseded_batch`) |
+| ↻ | outdated | a record of this step is here, but its `function_hash` is not the current source (code changed) or an input was re-saved since (`superseded_batch`), or a function anywhere upstream was edited since it made the data this was computed from (`status._upstream_code_changed`, 2026-12-12: reads ↑ inputs changed, the detail names the function) |
 | ⚠ | warning | a record is here with a finding (`findings_for_records`) |
 | ✓ | present | a record of this step is here |
 | ↓ | missing input | no record, and an input has no record matching here |
 | ∅ | missing | a step that saves below its level (`distribute`) saved at the run location but not at this saved location, which the planned-locations rule expects (other data has it). Never asks for a run; exclude it if expected |
 | ＋ | new | no record, inputs present, the step ran before, and the inputs here were saved after its last run |
 | ○ | not run | no record, inputs present, otherwise |
+
+**Nothing reads current while what it was made from is outdated.** The
+upstream comparison uses the hash stored on each ancestor invocation
+(`code_versions_batch`) against `fn_registry`, so the caller must hand in the
+upstream functions too: the GUI's `step_status_service._status_registry` adds
+`status.recorded_functions(db)`. Glue functions are not compared (their stored
+hash is the glue spec's own recipe). The canvas node colour and the variant
+cards' "outdated" still judge a function's own code only. Log: `[status] <var>:
+N of M record(s) made from data an edited upstream function produced: …`.
 
 "Code changed" needs the function object (`fn_registry`); with only a name it
 cannot be seen and only re-saved inputs read ↻. MATLAB proxies hash through
@@ -225,3 +234,27 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
 | GUI | `[data_view] part=… in … ms`; `[run_thread] Try: save off, nothing recorded` |
 | browser | `[DataView] open …`, `[DataView] N column(s) …`, `[Try] run_done …` |
 | extension | `[tree] <db>: N step(s), M need running`, `[tree] revealStep …` |
+
+## A checkout that is behind: `scimatlab.restore.restore_last_run` (2026-12-12)
+
+A database copied to a machine whose `.m` files are older than the ones that
+ran (edits never pushed) reads ↻ code changed for those functions, and now
+for everything downstream of them. `restore_last_run(db_or_path, folder,
+functions=None, dry_run=False)` rewrites each `<function>.m` under `folder`
+to the version that most recently saved data (`query.last_run_versions`),
+from the text every run stores (`_function_source`, `query.function_source`).
+
+- MATLAB files only; a Python function is stored as its body, not its file.
+- A file that is not itself a stored version (edits that never ran) is first
+  copied to `<name>.m.<hash12>.bak`.
+- The file's own line endings are kept. Nothing is written to the database.
+- Rows: unchanged / restored / would restore / no file / ambiguous / no
+  source stored. Log: `[restore] <fn>: …`. Tests: `scimatlab/tests/test_restore.py`.
+- In the GUI: a function node whose verdict has a `code_changed` reason and
+  whose file can be restored carries `data.restore_code = {text}`
+  (`step_status_service.restore_offer`, a dry run) and draws "↩ Use last-run
+  code" (`FunctionNode.tsx`, `data-testid="restore-code-chip"`). Confirming
+  calls the `restore_function_code` handler, which writes the file, re-reads
+  the MATLAB registry entry and refreshes the canvas. Not on the undo stack.
+  Tests: `scistack-gui/tests/test_restore_function_code.py`,
+  `tests/e2e/test_restore_code_journey.py` (browser).

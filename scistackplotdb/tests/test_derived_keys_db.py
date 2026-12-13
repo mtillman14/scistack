@@ -11,18 +11,18 @@ import logging
 from statistics import mean
 
 from conftest import SESSIONS, SUBJECTS, TRIALS
-from scistackplot import Layer, PlotKind, PlotSpec, Slot, capabilities, resolve
+from scistackplot import DerivedKey, Layer, PlotKind, PlotSpec, Slot, capabilities, resolve
 
 from scistackplotdb import ScidbSource
 
 KEYS = ["subject", "session", "trial"]
-COLUMN_KEYS = {"Gait": {"Measure": {"StepLength": "length", "StepWidth": "width"}}}
+DERIVED_KEYS = {"Measure": DerivedKey(None, {"StepLength": "length", "StepWidth": "width"})}
 
 
 def _spec(**layer) -> PlotSpec:
     return PlotSpec(
         layers=[Layer("Gait", PlotKind.BAR, {"value": Slot("Gait")}, **layer)],
-        column_keys=COLUMN_KEYS,
+        derived_keys=DERIVED_KEYS,
         figure_level="Measure",
         key_order=["Measure", *KEYS],
     )
@@ -44,7 +44,7 @@ def test_one_figure_per_column_of_a_stored_table(with_gait, caplog):
         table = source.layer_table(spec)
         figures = resolve(spec, table)
     assert not table.layer_notes, table.layer_notes
-    assert "[column_keys] Gait: {'Measure': ['length', 'width']}" in caplog.text
+    assert "[derived_keys] Gait: {'Measure': (['length', 'width'], 'from column names')}" in caplog.text
     assert [str(f.figure_key["Measure"]) for f in figures] == ["length", "width"]
     stored = _stored(source)
     for figure, column in zip(figures, ("StepLength", "StepWidth")):

@@ -205,6 +205,10 @@ DOM = """() => {
       xaxis: { ticktext: Array.from((plot.layout.xaxis || {}).ticktext || []), tickvals: nums((plot.layout.xaxis || {}).tickvals) },
       annotations: (plot.layout.annotations || []).map(a => a.text),
       panels: Object.keys(plot.layout).filter(k => /^xaxis\\d*$/.test(k)).length,
+      // A panel's name is its y-axis title (render.base.panel_y_title).
+      panelTitles: Object.keys(plot.layout).filter(k => /^yaxis\\d*$/.test(k))
+        .sort((a, b) => (Number(a.slice(5)) || 1) - (Number(b.slice(5)) || 1))
+        .map(k => { const t = plot.layout[k].title; return String((t && typeof t === 'object' ? t.text : t) || '').replace(/<[^>]+>/g, ' ').trim() }),
       shapes: (plot.layout.shapes || []).map(s => s.name || ''),
     } : null,
   }
@@ -429,6 +433,94 @@ def test_a_line_per_trial_or_its_mean_per_session_and_an_axis_line_as_a_plot_typ
     # (2) an axis line keeps its Variable Variant control, and can be changed back.
     assert seen["inputs"] == [{"slot": "value", "text": "⋔ PeakTime", "empty": False}]
     assert seen["axis"]["value"] == "x"
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def _arrange(page, key: str, how: str):
+    """Choose where ``key`` splits the marks ("Inside each figure")."""
+    if not page.locator(f'[data-testid="arrange-select"][data-key="{key}"]').is_visible():
+        page.get_by_test_id("rail-group-Figure").locator("button").first.click()
+    with _resolving(page, '"roles"' if how == "panels" else "") as resolved:
+        page.locator(f'[data-testid="arrange-select"][data-key="{key}"]').select_option(how)
+    return resolved.value
+
+
+def _lines(seen: dict) -> list[dict]:
+    return [t for t in seen["figure"]["traces"] if t["n"] == 20 and not t["fill"]]
+
+
+def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, server):
+    """Plan-derived-keys-and-group-by-structure (2026-12-12). Reported: with
+    two keys ticked, the outer one silently became a panel each. Now every
+    ticked key shares the axes, and "Inside each figure" moves any of them
+    between panels, several at once, nested in the Grouping order.
+
+    KneeAngle = sin + 10*subject + session + 0.1*trial; one figure per
+    subject, so subject 1's six records start at 0, .1, .2, 1, 1.1, 1.2."""
+    _open(page, server, "KneeAngle")
+    with _resolving(page, '"figure_level":"subject"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("subject")
+    _body(resolved.value)
+    wait(page, "d.level && d.averages && d.averages.startsWith('Each line')")
+    resolved = group_down_to(page, "trial")
+    if resolved is not None:
+        _body(resolved)
+    wait(page, "d.level.value === 'trial' && d.figure.traces.filter(t => t.n === 20).length === 6 && d.figure.panels === 1")
+    seen = dom(page, server, "arrange-1-both-within")
+    assert seen["arrange"] == [["session", "axes"], ["trial", "axes"]], "every ticked key shares the axes by default"
+    assert sorted(t["y"][0] for t in _lines(seen)) == [0.0, 0.1, 0.2, 1.0, 1.1, 1.2]
+
+    # session between panels, trial within: two panels of three lines.
+    sent = _sent(_arrange(page, "session", "panels"))
+    assert sent["roles"] == {"session": "facet"}
+    wait(page, "d.figure.panels === 2 && d.figure.traces.filter(t => t.n === 20).length === 6")
+    seen = dom(page, server, "arrange-2-session-panels")
+    assert seen["arrange"] == [["session", "panels"], ["trial", "axes"]]
+    log.info("[arrange] panel titles: %s", seen["figure"]["panelTitles"])
+    assert sorted(seen["figure"]["panelTitles"]) == ["post", "pre"]
+
+    # both between panels: a panel per record, session outside trial.
+    sent = _sent(_arrange(page, "trial", "panels"))
+    assert sent["roles"] == {"session": "facet", "trial": "facet"}
+    wait(page, "d.figure.panels === 6")
+    seen = dom(page, server, "arrange-3-both-panels")
+    titles = seen["figure"]["panelTitles"]
+    log.info("[arrange] nested panel titles: %s", titles)
+    assert titles == [f"{e} \u00b7 {t}" for e in ("post", "pre") for t in "123"], titles
+
+    # the other order: trial above session in the Grouping order.
+    page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
+    if not page.locator('[data-testid="key-order-row"][data-key="trial"]').is_visible():
+        page.get_by_test_id("key-order").locator("summary").first.click()
+    with _resolving(page, '"key_order":["subject","trial","session"]') as resolved:
+        _move(page, "trial", "up")
+    _body(resolved.value)
+    assert _sent(resolved.value)["roles"] == {"session": "facet", "trial": "facet"}, "reordering keeps the placement"
+    wait(page, "d.keyOrder.join() === 'subject,trial,session' && d.figure.panels === 6 && d.figure.panelTitles[0].startsWith('1')")
+    seen = dom(page, server, "arrange-4-trial-outside-session")
+    titles = seen["figure"]["panelTitles"]
+    assert titles == [f"{t} \u00b7 {e}" for t in "123" for e in ("post", "pre")], titles
+    with _resolving(page) as resolved:
+        page.get_by_test_id("key-order-reset").click()
+    _body(resolved.value)
+    wait(page, "d.keyOrder.join() === 'subject,session,trial'")
+
+    # only the INNER key between panels: a panel per trial, a line per session.
+    sent = _sent(_arrange(page, "session", "axes"))
+    assert sent["roles"] == {"trial": "facet"}
+    wait(page, "d.figure.panels === 3 && d.figure.traces.filter(t => t.n === 20).length === 6")
+    dom(page, server, "arrange-5-trial-panels")
+
+    # Unticking trial averages it: its panel setting splits nothing, and it
+    # is no longer offered a place.
+    resolved = group_down_to(page, "session")
+    _body(resolved)
+    wait(page, "d.level.value === 'session' && d.figure.panels === 1 && d.arrange.length === 1")
+    seen = dom(page, server, "arrange-6-trial-averaged")
+    assert seen["arrange"] == [["session", "axes"]]
+    assert seen["averages"] == "Each line is the mean over trial."
+    means = [t for t in _lines(seen) if t["mode"] == "lines"]
+    assert sorted(t["y"][0] for t in means) == [0.1, 1.1]
     assert page.smoke_errors == [], page.smoke_errors
 
 
@@ -713,11 +805,12 @@ def test_dragging_a_row_reorders_the_grouping_order(page, server):
 
 
 def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
-    """Plan-layer-group-by-and-colour-by, 4b/4c: Colour by is the layer's
-    own, on any plot type, and a colour key outside the Group by still
-    splits the marks. Bars per subject (0.6, 10.6), coloured by session: a
-    bar per subject and session (0.1, 1.1, 10.1, 11.1), two colours, a
-    legend, and the sentence says why."""
+    """Colour by is the layer's own, on any plot type, and it is PAINT
+    (plan-derived-keys-and-group-by-structure, 2026-12-12): a colour key
+    outside the Group by splits nothing. Bars per subject (0.6, 10.6),
+    coloured by session: still two bars, unpainted, and the sentence says
+    why and offers the one click that ticks session. After it: a bar per
+    subject and session (0.1, 1.1, 10.1, 11.1), two colours, a legend."""
     _open(page, server, "StepLength")
     with _resolving(page, '"figure_level":"*"'):
         page.get_by_test_id("figure-level-select").select_option("*")
@@ -742,23 +835,48 @@ def test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out(page, server):
     _body(resolved.value)
     sent = _sent(resolved.value)["layers"][0]
     assert sent["colour_by"] == "session" and "group_by" not in sent, "Group by is untouched (the type's default)"
-    wait(page, "d.colourBy.value === 'key:session' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
-    seen = dom(page, server, "colour-2-by-session")
-    assert _bars(seen) == [0.1, 1.1, 10.1, 11.1], "a bar per subject and session"
-    bars = [t for t in seen["figure"]["traces"] if t["type"] == "bar"]
-    assert {t["name"] for t in bars} == {"post", "pre"}
-    assert len({t["colour"] for t in bars}) == 2, bars
+    wait(page, "d.colourBy.value === 'key:session' && /paints nothing/.test(d.averages || '')")
+    seen = dom(page, server, "colour-2-by-session-unpainted")
+    assert _bars(seen) == [0.6, 10.6], "colour never splits the marks"
     assert seen["averages"] == (
-        "Each bar is the mean over trial. It is split by session too, because it is coloured by it."
+        "Each bar is the mean over session, trial. Colour by session paints nothing: "
+        "each mark mixes its levels. Tick session in Group by to colour by it."
     )
     # The Group by chips did not move: session is still unlit.
     assert [(o["value"], o["chosen"]) for o in seen["level"]["options"]] == [
         ("subject", True), ("session", False), ("trial", False),
     ]
 
-    # Back to nothing of its own: two bars again.
+    # One click ticks the colour key: now it splits AND paints.
+    tick = page.get_by_test_id("group-by-tick-colour")
+    assert tick.text_content().strip() == "Group by session too"
+    with _resolving(page, '"group_by"') as resolved:
+        tick.click()
+    _body(resolved.value)
+    assert _sent(resolved.value)["layers"][0]["group_by"] == ["subject", "session"]
+    wait(page, "d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
+    seen = dom(page, server, "colour-3-ticked")
+    assert _bars(seen) == [0.1, 1.1, 10.1, 11.1], "a bar per subject and session"
+    bars = [t for t in seen["figure"]["traces"] if t["type"] == "bar"]
+    assert {t["name"] for t in bars} == {"post", "pre"}
+    assert len({t["colour"] for t in bars}) == 2, bars
+    assert seen["averages"] == "Each bar is the mean over trial."
+    assert page.get_by_test_id("group-by-tick-colour").count() == 0
+    # The rail's read-only texts name the key that PAINTS the bars (the
+    # layer's own), not the figure's setting, which is empty here.
+    told = page.get_by_test_id("coloured-by")
+    if told.count() == 0:
+        for title in ("Appearance", "Style", "Colours"):
+            group = page.get_by_test_id(f"rail-group-{title}")
+            if group.count():
+                group.first.locator("xpath=./*[1]").click()
+                break
+    told.first.wait_for(state="attached", timeout=STEP_TIMEOUT_MS)
+    assert told.first.text_content().strip() == "Coloured by session"
+
+    # Back to no colour of its own: the same four bars, the Group by kept.
     with _resolving(page) as resolved:
         page.get_by_test_id("layer-colour-by").select_option("")
     assert "colour_by" not in _sent(resolved.value)["layers"][0]
-    wait(page, "d.colourBy.value === '' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 2")
+    wait(page, "d.colourBy.value === '' && d.figure.traces.filter(t => t.type === 'bar').reduce((n, t) => n + t.n, 0) === 4")
     assert page.smoke_errors == [], page.smoke_errors

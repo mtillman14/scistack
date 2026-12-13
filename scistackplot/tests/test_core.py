@@ -147,11 +147,20 @@ def test_several_factors_may_group(scalar_table):
     validate(spec, scalar_table)  # must not raise
 
 
-def test_colour_is_one_grouping_layer(scalar_table):
-    """Colour is a tag on a grouping layer, not a role: it must name one."""
+def test_colour_is_paint_on_a_grouping_layer(scalar_table, caplog):
+    """Colour is a tag on a grouping layer, not a role, and it never splits
+    the marks: naming a key the marks are averaged over paints nothing and
+    says why (2026-12-12; it was refused before)."""
+    import logging
+
+    from scistackplot.model.roles import complete_assignment
+
     spec = PlotSpec.of("StepLength", roles={"subject": Role.GROUP, "session": Role.COLLAPSE}, color="session")
-    with pytest.raises(RoleError, match="not a grouping layer"):
-        validate(spec, scalar_table)
+    with caplog.at_level(logging.INFO):
+        validate(spec, scalar_table)  # must not raise
+    assert "session paints nothing: each mark is averaged over session" in caplog.text
+    assignment = complete_assignment(spec, scalar_table)
+    assert assignment.color is None and assignment.roles["session"] is Role.COLLAPSE
 
 
 def test_1d_measure_groups_as_series(series_table):

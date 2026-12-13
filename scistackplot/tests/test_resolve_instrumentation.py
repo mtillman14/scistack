@@ -27,7 +27,6 @@ LAYER = "scistackplot"
 #: step that deliberately spans figures `resolve_one` never builds, so it is the
 #: prime suspect whenever a fan-out is slower than the figure on screen.
 PLAN_PHASES = [
-    "level_groups",
     "collapse_1d",
     "roles",
     "apply_filters",

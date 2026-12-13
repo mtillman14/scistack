@@ -92,19 +92,26 @@ def test_numeric_summary_averages_the_deepest_key_and_keeps_the_colour(vector):
     assert assignment.color == "condition"
 
 
-def test_numeric_without_a_colour_sends_the_middle_key_to_panels(vector):
+def test_numeric_keys_inside_the_figure_share_the_axes(vector):
+    # Group by splits WITHIN the panel unless a key is made a panel
+    # (2026-12-12; before, every key above the innermost was a panel).
     roles = _roles(_numeric(figure_level="subject"), vector)
+    assert roles == {"subject": Role.ITERATE, "condition": Role.GROUP, "trial": Role.GROUP}
+
+
+def test_numeric_a_key_is_a_panel_when_the_spec_says_so(vector):
+    roles = _roles(_numeric(figure_level="subject", roles={"condition": Role.FACET}), vector)
     assert roles == {"subject": Role.ITERATE, "condition": Role.FACET, "trial": Role.GROUP}
 
 
-def test_numeric_whole_dataset_overflow_goes_to_panels(vector):
+def test_numeric_whole_dataset_puts_every_key_on_the_axes(vector):
     roles = _roles(_numeric(figure_level=WHOLE_DATASET, color="condition"), vector)
-    assert roles == {"subject": Role.FACET, "condition": Role.GROUP, "trial": Role.GROUP}
+    assert roles == {"subject": Role.GROUP, "condition": Role.GROUP, "trial": Role.GROUP}
 
 
 def test_numeric_colour_on_the_deepest_key_has_no_shade(vector):
     roles = _roles(_numeric(figure_level="subject", color="trial"), vector)
-    assert roles == {"subject": Role.ITERATE, "condition": Role.FACET, "trial": Role.GROUP}
+    assert roles == {"subject": Role.ITERATE, "condition": Role.GROUP, "trial": Role.GROUP}
 
 
 def test_categorical_defaults_the_outermost_inside_key_to_x_and_averages_the_rest(scalar):
@@ -219,7 +226,7 @@ def test_dict_fields_are_panels_under_a_subject_level(dict_of_vectors, caplog):
         roles = _roles(_numeric(figure_level="subject"), dict_of_vectors)
     assert roles == {
         "subject": Role.ITERATE,
-        "condition": Role.FACET,
+        "condition": Role.GROUP,
         "trial": Role.GROUP,
         "ColName": Role.FACET,
     }

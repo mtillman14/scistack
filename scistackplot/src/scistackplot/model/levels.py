@@ -163,9 +163,6 @@ def settle(spec, table):
     cut = figure_cut(spec, depths, quiet=True)
     # What the level MEANS is the partition's (model.partition, the one owner).
     _, averaged = partition.describe(spec.drawn_layer_names, spec.level, keys, depths, cut)
-    # A colour key always splits the marks (plan decision 5): it is not
-    # averaged, whatever the level says.
-    averaged = partition.without_colour(averaged, getattr(spec, "color", None), spec.drawn_layer_names)
     summary = bool(averaged)
     swap = {PlotKind.LINE: PlotKind.BAND} if summary else {PlotKind.BAND: PlotKind.LINE}
     kind = swap.get(spec.kind, spec.kind)
@@ -226,30 +223,31 @@ def tick_keys(spec, inside: list[str], depths: dict, cap: int) -> tuple[list[str
     own = level_depth(getattr(spec, "level", None), depths)
     if own is None:
         return None
-    # A colour key always splits the marks (decision 5): one left out of the
-    # level is a tick level too, innermost.
-    colour = getattr(spec, "color", None)
-    shown = [key for key in inside if depths[key] <= own or key == colour]
+    shown = [key for key in inside if depths[key] <= own]
     return shown[-cap:] if cap else [], shown[:-cap] if cap else shown
 
 
 def inside_roles(spec, inside: list[str], depths: dict, colour: str | None) -> dict[str, Role]:
     """The role of every key drawn INSIDE a numeric figure, for ``spec``'s
-    reduction group (its ``summary`` and ``level``):
+    reduction group (its ``summary`` and ``level``). Group by alone decides
+    (user decision 2026-12-12, ``.claude/plan-derived-keys-and-group-by-
+    structure.md``):
 
-    * the colour key is a coloured GROUP layer, whatever else it is;
     * the keys the group AVERAGES are COLLAPSE: none for a drawing function;
       for a summarising one every key below its level, or the deepest key
       alone when it has no level;
-    * the MARK key is drawn one mark each on the same axes (GROUP): the
-      deepest key for a drawing function, the level itself for a summarising
-      one (one band per session);
-    * every other key is a panel (FACET).
+    * every other key splits the marks WITHIN the panel, on the same axes
+      (GROUP), however many there are.
 
-    One figure has one set of panels: a layer drawn over the first shown one
-    (an overlay group) keeps its mark key on the same axes only when the
-    first layer does too. Session means over per-trial lines, whose sessions
-    are panels, are one mean in each session's panel.
+    A key is a panel only when the spec says so (an explicit FACET role,
+    which the caller merges over these): Group by splits between panels and
+    within one, and the default is within. ``colour`` paints and decides
+    nothing here.
+
+    Before 2026-12-12 only the innermost grouped key was on the axes and
+    each key above it was a panel, and the colour key was always a GROUP:
+    "trial + side" and "trial, coloured by side" were the same marks laid
+    out differently.
     """
     if not inside:
         return {}
@@ -257,27 +255,11 @@ def inside_roles(spec, inside: list[str], depths: dict, colour: str | None) -> d
     own = level_depth(getattr(spec, "level", None), depths)
     if not spec.summary:
         averaged: list[str] = []
-        mark: str | None = deepest
     elif own is None:
-        averaged, mark = [deepest], None
+        averaged = [deepest]
     else:
         averaged = [key for key in inside if depths[key] > own]
-        mark = spec.level if spec.level in inside else None
-        if getattr(spec, "overlay", False) and mark is not None:
-            shared = getattr(spec, "lead_level", None) or deepest
-            if mark != shared:
-                mark = None
-    roles: dict[str, Role] = {}
-    for key in inside:
-        if key == colour:
-            roles[key] = Role.GROUP
-        elif key in averaged:
-            roles[key] = Role.COLLAPSE
-        elif key == mark:
-            roles[key] = Role.GROUP
-        else:
-            roles[key] = Role.FACET
-    return roles
+    return {key: Role.COLLAPSE if key in averaged else Role.GROUP for key in inside}
 
 
 def nothing_to_average(spec, roles: dict) -> str | None:
@@ -490,10 +472,11 @@ def group_by_report(
         Whether nothing is averaged.
     ``marks_text``
         ``partition.mark_sentence``: "Each line is the mean over trial."
-    ``coloured``
+    ``unpainted``
         The key the layer is coloured by (``colour``) when its Group by
-        leaves it out: it splits the marks all the same (decision 5), so it
-        is not in ``averages``. None otherwise.
+        leaves it out: colour is paint and never splits the marks (user
+        decision 2026-12-12), so each mark mixes that key's levels and is
+        drawn uncoloured. The rail offers to tick it. None otherwise.
 
     ``keys`` and ``depths`` are the layer's OWN reduction group's (its table
     is nested for its set)."""
@@ -511,8 +494,7 @@ def group_by_report(
             named |= set(figure_keys)
     chosen = [key for key in offered if key in named]
     averages = [key for key in offered if key not in named]
-    coloured = colour if colour in averages else None
-    averages = [key for key in averages if key != coloured]
+    unpainted = colour if colour in averages else None
     offers = []
     for key in offered:
         after = set(chosen) ^ {key}
@@ -530,13 +512,23 @@ def group_by_report(
         "offers": offers,
         "averages": averages,
         "every_record": not averages,
-        "coloured": coloured,
+        "unpainted": unpainted,
         # Line and mean ± spread are one plot type under a plot level (L2).
         "marks_text": partition.mark_sentence(
             "line" if layer.kind is PlotKind.BAND else layer.kind.label, chosen, averages
         )
-        + (f" It is split by {coloured} too, because it is coloured by it." if coloured else ""),
+        + (
+            f" Colour by {unpainted} paints nothing: each mark mixes its levels. "
+            f"Tick {unpainted} in Group by to colour by it."
+            if unpainted
+            else ""
+        ),
     }
+    if unpainted:
+        Log.info(
+            "[partition] %s: coloured by %s, which its Group by leaves out: nothing is painted",
+            layer.name, unpainted, layer=LAYER,
+        )
     Log.debug(
         "[partition] %s offers: group by %s of %s (figure keys %s, stored=%s)",
         layer.name, chosen, offered, report["figure_keys"], report["stored"], layer=LAYER,

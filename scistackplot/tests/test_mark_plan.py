@@ -62,6 +62,16 @@ def test_summary_vector_is_a_band_over_the_deepest_key(vector):
 def test_overflow_keys_are_named_as_panels(vector):
     spec = PlotSpec.of("y", PlotKind.LINE, figure_level=WHOLE_DATASET, color="condition")
     (plan,) = mark_plan(spec, vector)
+    # Every key inside the figure shares the axes unless made a panel.
+    assert plan.panels == ()
+    assert "panels" not in plan.text
+
+
+def test_a_key_made_a_panel_is_named_as_one(vector):
+    spec = PlotSpec.of(
+        "y", PlotKind.LINE, figure_level=WHOLE_DATASET, color="condition", roles={"subject": Role.FACET}
+    )
+    (plan,) = mark_plan(spec, vector)
     assert plan.panels == ("subject",)
     assert "panels by subject" in plan.text
 
@@ -91,5 +101,5 @@ def test_a_dict_s_fields_are_named_as_panels():
         field_factors=["ColName"], schema_levels=LEVELS,
     )
     (plan,) = mark_plan(PlotSpec.of("y", PlotKind.LINE, figure_level="subject"), table)
-    assert plan.panels == ("condition", "ColName")
-    assert plan.text == "one line per trial; panels by condition, ColName"
+    assert plan.panels == ("ColName",)
+    assert plan.text == "one line per trial; panels by ColName"

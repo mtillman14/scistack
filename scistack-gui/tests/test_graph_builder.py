@@ -2616,6 +2616,9 @@ class TestMatlabParamNameHandles:
             raise RuntimeError("stop here")  # attach_step_verdicts swallows it
 
         monkeypatch.setattr(status_mod, "step_status", fake_step_status)
+        # No database here (db=None): the upstream functions the registry
+        # also asks scidb for (status.recorded_functions) are none.
+        monkeypatch.setattr(status_mod, "recorded_functions", lambda db: [])
         monkeypatch.setattr(graph_service, "fn_registry_for", lambda names: {})
         monkeypatch.setattr(step_status_service, "_attach_outdated_variants",
                             lambda db, nodes, reg, variant_cards: None)

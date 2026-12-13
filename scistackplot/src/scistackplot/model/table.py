@@ -142,9 +142,9 @@ class FactorInfo:
     #: is 1 and ``session`` is 2. A variable joined in as a factor is pinned by
     #: the keys it is recorded at, so a subject-level ``Demographics`` column is
     #: also 1. A variant axis has no depth: it is not a place in the hierarchy.
-    #: A combined factor (``groups.apply_level_groups``) sits just above its
-    #: source — ``source depth - 0.5`` — because every source level belongs to
-    #: exactly one combined level; hence ``float``.
+    #: A key derived from another (``reduce.derived_keys``) sits just above
+    #: its source, ``source depth - 0.5``, because every source level
+    #: belongs to exactly one derived level; hence ``float``.
     #:
     #: One use, and it is the reason the two cases had to end up on the same
     #: scale: it orders the grouping layers (:meth:`PlotSpec.ordered_groups`)
@@ -154,17 +154,8 @@ class FactorInfo:
     #: user press ↑ every time — which is what the plain append did, always
     #: putting the newest layer innermost.
     depth: int | float | None = None
-    #: On a combined factor: the factor whose levels it combines (and whose
-    #: slot it holds). Set only by ``groups.apply_level_groups``.
-    combined_from: str | None = None
-    #: On a source replaced by an active combine: that combine's name. The
-    #: source stays in the table so its rows can be averaged within each
-    #: combined level (``roles.complete_assignment`` collapses it), but the
-    #: panel lists it only through the combine's dropdown.
-    combined_into: str | None = None
-    #: On a key derived from a table-valued variable's column names
-    #: (``PlotSpec.column_keys``): the field factor it was read from. Set
-    #: only by ``reduce.column_keys.apply_column_keys``.
+    #: On a derived key (``reduce.derived_keys``, the only setter): the
+    #: factor it was read from, a field factor (column names) or a key.
     derived_from: str | None = None
     #: On a datetime factor: ``{identity label: the Timestamp it names}``
     #: (``temporal.level_labels``). The column holds the labels; this keeps
@@ -639,11 +630,8 @@ class LongTable:
                     # newly added layer by the SAME number the figure does,
                     # rather than deciding for itself what "outer" means.
                     "depth": f.depth,
-                    # The combine slot links (`groups.apply_level_groups`):
-                    # the panel lists a replaced source only through its
-                    # combine's dropdown.
-                    "combined_from": f.combined_from,
-                    "combined_into": f.combined_into,
+                    # A derived key's source (`reduce.derived_keys`).
+                    "derived_from": f.derived_from,
                     # A datetime factor (identity labels in time order); the
                     # panel shows the Time zone control when one is in play.
                     "temporal": f.temporal,

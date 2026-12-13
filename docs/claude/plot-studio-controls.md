@@ -19,12 +19,13 @@ unchanged in shape; this is what moved.
 | Layer › Data | **Columns** fold under the button | `slots[..].columns` | `slots[..].all_columns` (`plot_service.with_slot_columns`); `reduce.layers.select_columns` |
 | Layer | **Plot type** | `kind` (+ slots re-keyed) | `capabilities.layers[].kinds`, incl. "Axis line (event marker)"; no "Mean ± spread" under a figure level |
 | Layer | **Group by** (`GroupByRow.tsx`): a chip per key, "Every record", "One per figure", the sentence | `layers[].group_by` (`setLayerGroupBy`; drops `level` and `summary`) | `layers[].group_by` (`levels.group_by_report`): `offers`, `keys`, `figure_keys`, `marks_text` |
-| Layer, Data | **Keys from column names** (`ColumnKeysEditor.tsx`): a level per column, per key | `column_keys` (`addColumnKey`, `setColumnKeyLevel`, `renameColumnKey`, `removeColumnKey` in `columnKeys.ts`) | `reduce.column_keys.apply_column_keys` |
+| Layer, Data | **Derived keys** (`DerivedKeysEditor.tsx`, grid `DerivedKeysGrid.tsx`): the keys in effect (project's + this plot's), a level per column or per source level; origin tag project / changed here / off here; × resets a changed key or switches a project key off | `derived_keys` (`setOwnDerivedKeys`; `derivedKeys.ownAfter` works out what the plot stores) | `reduce.derived_keys.apply_derived_keys`; merge at `BaseSource.derived_keys_for` |
+| Layer, Data | **only where =** (a row of the keys editor): a key read from the column names must equal another key of the plot | `key_matches` (`setKeyMatch` in `columnKeys.ts`) | `reduction.MatchKeys` |
 | Layer (axis line) | **Draw as**: Lines / Shaded regions (true-false per sample) / Shaded regions (start, end) | `layers[].span` (`setLayerSpan`) | `reduce.reference.spans_of`; Colour and Opacity rows from `layers[].style` |
 | Layer | **Colour by** (`ColourByRow.tsx`), on every drawn layer and on axis lines | `layers[].colour_by` (`setLayerColourBy`) | offers from `plot_grouping_graph` / `plot_grouping_columns`; `layers[].group_by.coloured` |
 | Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
-| Figure › Inside each figure | **Arranged as**, per in-between key | `roles[key]`, `groups`, `color` | `layers.arrangedKeys` picks the rows; the role wins over the level's |
-| Figure › Inside each figure | **Grouping order** (drag or ↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (clears roles/groups); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |
+| Figure › Inside each figure | **Arranged as**, per key some layer is grouped by: On the same axes / In separate panels (2026-12-12; nothing stored for the default) | `roles[key]` (`facet`, or `group` for a table's columns), `groups` | `layers.groupedKeys` picks the rows from each layer's reported Group by; placement never splits (`roles.complete_assignment`) |
+| Figure › Inside each figure | **Grouping order** (drag or ↑ ↓, reset): schema keys, grouping variables, and a Layers row | `key_order` (keeps each inside key's placement, clears other roles); may name variables and `Layer` | `capabilities.nesting` (rows with `kind`: key / variable / layers); `reduce.layers.reorder_keys`, `PlotSpec.ordered_groups` |
 | Figure › Inside each figure | **+ Group by a variable…** / ✕ on a variable row | `factor_variables` (no role written under a figure level); ✕ = `removeGroupingVariable` | `describe.groupable_variables` / `groupable_refused`; the picker is `GroupingDagPopup` |
 | Not yet redesigned › Structure | "Roles key by key" fold: Shelves / Factors | as before | hidden under a figure level, not removed |
 
@@ -128,9 +129,8 @@ for what each control writes, wherever the group is now mounted.
 | **Chart** | Plot type | no tile grid since Stage 8 (the type is on each layer row); + New plot type, a plot type's options, the per-record value of a 1-D measure | `layers[lead].custom`, `layers[lead].cell_statistic` |
 | | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `layers[lead].custom.as_table` |
 | | | Per-record value (1-D only) | `layers[lead].cell_statistic` |
-| **Structure** | Combine | combine rows (one line collapsed, one open at a time; bucket-first editor), + Combine levels of… | `level_groups` (`mapping`, `unmatched`, `active`) |
-| | Grouping | Group by… picker | `factor_variables` |
-| | | grouping list: include, order, colour; name = slot dropdown when combines exist | `roles[f]='group'`, `groups`, `color`; dropdown → `combine.ts switchSlot` |
+| **Structure** | Grouping | Group by… picker | `factor_variables` |
+| | | grouping list: include, order, colour | `roles[f]='group'`, `groups`, `color` |
 | | Compare (when `capabilities.comparison`; after Grouping) | Mode (Off / Difference / % change), Layer, Reference level; paired/per-summary note; dropped units from `layout.meta.comparison` | `comparison` via `compare.ts` (docs/claude/compare-to-reference.md) |
 | | Factors | role per non-grouped factor; name = slot dropdown | `roles` (facet / iterate / collapse) |
 | | Shelves (replaces Factors with a plot level on a categorical plot) | each key inside the figure on x / Panels / Average over, as `marks[0]` placed it; the sample marked | `roles` via `setRole` (group / facet / collapse) |

@@ -1,5 +1,9 @@
 """A drawn layer's own Colour by, on schema keys
-(plan-layer-group-by-and-colour-by, 4a-4c). The recorded-variable and
+(plan-layer-group-by-and-colour-by, 4a-4c).
+
+Colour is PAINT (plan-derived-keys-and-group-by-structure, 2026-12-12):
+Group by alone splits the marks. A colour key the Group by leaves out
+paints nothing, and the rail says so; it split the marks before that day. The recorded-variable and
 real-database cases are in scistackplotdb/tests/test_layer_colour_by.py.
 """
 
@@ -81,13 +85,27 @@ def test_a_layers_colour_by_is_the_figures_colour_when_it_is_the_only_layer(tabl
 # --- 4b: lines ------------------------------------------------------------------
 
 
-def test_a_colour_key_outside_the_group_by_splits_the_lines(table, caplog):
+def test_a_colour_key_outside_the_group_by_paints_nothing(table, caplog):
     spec = PlotSpec(layers=[_line(group_by=["subject"], colour_by="session")], figure_level="subject")
     with caplog.at_level(logging.INFO):
         figures = _figures(table, spec)
-    assert "coloured by session, which its Group by leaves out: split by it too" in caplog.text
+    assert "session paints nothing: each mark is averaged over session" in caplog.text
     for figure in figures:
         (panel,) = figure.panels
+        assert figure.color_factor is None and "__color" not in panel.frame.columns
+        assert "__series" not in panel.frame.columns, "one mean line: session is averaged, not split"
+        first = panel.frame[panel.frame["__x"] == panel.frame["__x"].min()]
+        subject = str(figure.figure_key["subject"])
+        assert [round(float(v), 6) for v in first["__y"]] == [
+            round(float(np.mean([_value(subject, e, t) for e in SESSIONS for t in TRIALS])), 6)
+        ]
+
+
+def test_ticking_the_colour_key_splits_and_paints(table):
+    spec = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")
+    for figure in _figures(table, spec):
+        (panel,) = figure.panels
+        assert figure.color_factor == "session"
         assert panel.frame["__series"].nunique() == len(SESSIONS), "one mean line per session"
         first = panel.frame[panel.frame["__x"] == panel.frame["__x"].min()]
         subject = str(figure.figure_key["subject"])
@@ -96,19 +114,23 @@ def test_a_colour_key_outside_the_group_by_splits_the_lines(table, caplog):
         )
 
 
-def test_colouring_by_every_key_left_out_leaves_nothing_to_average(table):
-    """Group by session, coloured by trial: each line is one record again, so
-    it is drawn as a line, not as a mean with a spread."""
-    spec = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="trial")], figure_level="subject")
+def test_grouping_by_every_key_leaves_nothing_to_average(table):
+    """Group by session and trial, coloured by trial: each line is one
+    record, so it is drawn as a line, not as a mean with a spread, and all
+    of them share the axes."""
+    spec = PlotSpec(
+        layers=[_line(group_by=["subject", "session", "trial"], colour_by="trial")], figure_level="subject"
+    )
     for figure in _figures(table, spec):
-        frame = pd.concat(panel.frame for panel in figure.panels)
-        assert "__y_low" not in frame.columns
-        assert sum(panel.frame["__series"].nunique() for panel in figure.panels) == len(SESSIONS) * len(TRIALS)
+        (panel,) = figure.panels
+        assert "__y_low" not in panel.frame.columns
+        assert panel.frame["__series"].nunique() == len(SESSIONS) * len(TRIALS)
+        assert figure.color_factor == "trial"
 
 
 def test_two_layers_coloured_by_different_keys_never_share_a_colour(table, caplog):
     spec = PlotSpec(
-        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject"], colour_by="trial")],
+        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject", "trial"], colour_by="trial")],
         figure_level="subject",
     )
     with caplog.at_level(logging.INFO):
@@ -123,7 +145,7 @@ def test_two_layers_coloured_by_different_keys_never_share_a_colour(table, caplo
 
 def test_layers_coloured_by_the_same_key_share_its_colours(table):
     spec = PlotSpec(
-        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject"], colour_by="session")],
+        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject", "session"], colour_by="session")],
         figure_level="subject",
     )
     drawn = _plotly(_figures(table, spec)[0])
@@ -140,7 +162,7 @@ def test_matplotlib_draws_two_colour_keys_with_one_legend(table):
 
     matplotlib.use("Agg")
     spec = PlotSpec(
-        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject"], colour_by="trial")],
+        layers=[_line("Each", colour_by="session"), _line("Mean", group_by=["subject", "trial"], colour_by="trial")],
         figure_level="subject",
     )
     fig = sp.render_matplotlib(_figures(table, spec)[0])
@@ -159,37 +181,50 @@ def test_matplotlib_draws_two_colour_keys_with_one_legend(table):
 
 
 @pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.POINT])
-def test_a_colour_key_outside_the_group_by_adds_a_tick_level(table, kind):
-    """Bars per subject, coloured by session: a bar per subject x session,
-    session innermost on x and painted (the geometry of colour-is-paint,
-    one level more)."""
+def test_a_colour_key_outside_the_group_by_adds_no_tick_level(table, kind):
+    """Bars per subject, coloured by session: still a bar per subject, the
+    mean over its sessions and trials, unpainted. Group by alone splits."""
     layer = Layer("Step", kind, {"value": Slot("Step")}, group_by=["subject"], colour_by="session")
+    (figure,) = _figures(table, PlotSpec(layers=[layer], figure_level=WHOLE_DATASET))
+    assert figure.x_layers == ["subject"]
+    assert figure.color_factor is None
+    frame = pd.concat(panel.frame for panel in figure.panels)
+    if kind is PlotKind.BAR:
+        assert sorted(round(float(v), 6) for v in frame["__y"]) == sorted(
+            round(float(np.mean([_value(s, e, t) for e in SESSIONS for t in TRIALS])), 6) for s in SUBJECTS
+        )
+
+
+@pytest.mark.parametrize("kind", [PlotKind.BAR, PlotKind.POINT])
+def test_ticking_the_colour_key_adds_its_tick_level_painted(table, kind):
+    layer = Layer("Step", kind, {"value": Slot("Step")}, group_by=["subject", "session"], colour_by="session")
     (figure,) = _figures(table, PlotSpec(layers=[layer], figure_level=WHOLE_DATASET))
     assert figure.x_layers == ["subject", "session"]
     assert figure.color_factor == "session"
     frame = pd.concat(panel.frame for panel in figure.panels)
-    assert frame.groupby(["subject", "session"]).ngroups == len(SUBJECTS) * len(SESSIONS)
     if kind is PlotKind.BAR:
         assert sorted(round(float(v), 6) for v in frame["__y"]) == sorted(
             round(float(np.mean([_value(s, e, t) for t in TRIALS])), 6) for s in SUBJECTS for e in SESSIONS
         )
 
 
-def test_a_layer_with_nothing_stored_is_split_by_its_colour_key_too(table):
+def test_a_layer_with_nothing_stored_coloured_by_a_key_it_averages_is_drawn_unpainted(table):
     """Seen in the browser (2026-12-12): a new bar layer (no Group by, no
     level: one bar per subject by default) coloured by session was refused
-    with "color='session' is not a grouping layer"."""
+    with "color='session' is not a grouping layer". It is drawn, a bar per
+    subject, with nothing painted."""
     layer = Layer("Step", PlotKind.BAR, {"value": Slot("Step")}, colour_by="session")
     (figure,) = _figures(table, PlotSpec(layers=[layer], figure_level=WHOLE_DATASET))
-    assert figure.x_layers == ["subject", "session"] and figure.color_factor == "session"
-    assert len(pd.concat(p.frame for p in figure.panels)) == len(SUBJECTS) * len(SESSIONS)
+    assert figure.x_layers == ["subject"] and figure.color_factor is None
+    assert len(pd.concat(p.frame for p in figure.panels)) == len(SUBJECTS)
 
 
 def test_a_box_coloured_by_a_key_outside_its_group_by(table):
     layer = Layer("Step", PlotKind.BOX, {"value": Slot("Step")}, group_by=["subject"], colour_by="session")
     (figure,) = _figures(table, PlotSpec(layers=[layer], figure_level=WHOLE_DATASET))
-    assert figure.x_layers == ["subject", "session"]
-    assert len(pd.concat(p.frame for p in figure.panels)) == len(SUBJECTS) * len(SESSIONS) * len(TRIALS)
+    assert figure.x_layers == ["subject"] and figure.color_factor is None
+    # A box per subject of its SESSION means (the next key down is the sample).
+    assert len(pd.concat(p.frame for p in figure.panels)) == len(SUBJECTS) * len(SESSIONS)
 
 
 def test_colouring_by_a_key_already_in_the_group_by_moves_nothing(table):
@@ -205,8 +240,8 @@ def test_colouring_by_a_key_already_in_the_group_by_moves_nothing(table):
 
 
 def test_exported_code_colours_by_the_layers_key(table):
-    own = PlotSpec(layers=[_bar(group_by=["subject"], colour_by="session")], figure_level=WHOLE_DATASET)
-    whole = PlotSpec(layers=[_bar(group_by=["subject"])], figure_level=WHOLE_DATASET, color="session")
+    own = PlotSpec(layers=[_bar(group_by=["subject", "session"], colour_by="session")], figure_level=WHOLE_DATASET)
+    whole = PlotSpec(layers=[_bar(group_by=["subject", "session"])], figure_level=WHOLE_DATASET, color="session")
 
     def code(spec: PlotSpec) -> list[str]:
         source = sp.generate_plot_function(spec, sp.layer_table(table, spec))
@@ -216,17 +251,56 @@ def test_exported_code_colours_by_the_layers_key(table):
     assert any("hue=" in line and "session" in line for line in code(own))
 
 
-def test_the_rail_is_told_the_colour_key_splits_the_marks(table):
+def test_the_rail_is_told_an_unticked_colour_key_paints_nothing(table):
     spec = PlotSpec(layers=[_line(group_by=["subject"], colour_by="session")], figure_level="subject")
     (layer,) = sp.capabilities(spec, sp.layer_table(table, spec))["layers"]
     told = layer["group_by"]
-    assert told["coloured"] == "session" and told["averages"] == ["trial"]
+    assert told["unpainted"] == "session" and told["averages"] == ["session", "trial"]
     assert told["marks_text"] == (
-        "Each line is the mean over trial. It is split by session too, because it is coloured by it."
+        "Each line is the mean over session, trial. Colour by session paints nothing: "
+        "each mark mixes its levels. Tick session in Group by to colour by it."
     )
     plain = PlotSpec(layers=[_line(group_by=["subject", "session"], colour_by="session")], figure_level="subject")
     (layer,) = sp.capabilities(plain, sp.layer_table(table, plain))["layers"]
-    assert layer["group_by"]["coloured"] is None
+    assert layer["group_by"]["unpainted"] is None
+
+
+@pytest.mark.parametrize("figure_level", ["subject", "session", "trial"])
+@pytest.mark.parametrize("colour", KEYS)
+def test_no_colour_key_is_refused_at_any_figure_level(table, figure_level, colour):
+    """Seen in the browser (2026-12-12): colouring by a key at or above the
+    figure's level raised "color=... is not a grouping layer" (10 of 16
+    pairs on a four-key table). Colour is paint: never a reason to refuse."""
+    spec = PlotSpec(layers=[_line(colour_by=colour)], figure_level=figure_level)
+    figures = _figures(table, spec)
+    # A line layer draws every record by default, so every key splits its
+    # marks (inside the figure or by making the figures) and can paint them.
+    assert {figure.color_factor for figure in figures} == {colour}
+
+
+def test_a_figure_key_keeps_its_colour_from_one_figure_to_the_next(table):
+    spec = PlotSpec(layers=[_line(colour_by="session")], figure_level="session")
+    figures = _figures(table, spec)
+    assert {tuple(figure.color_order) for figure in figures} == {tuple(sorted(SESSIONS))}
+    painted = {}
+    for figure in figures:
+        colours = {t["line"]["color"] for t in _plotly(figure)["data"] if (t.get("line") or {}).get("color")}
+        assert len(colours) == 1, "one level in a figure, one colour"
+        painted[str(figure.figure_key["session"])] = colours.pop()
+    assert len({painted[e] for e in SESSIONS}) == len(SESSIONS), painted
+
+
+def test_a_panel_key_paints_each_panel(table):
+    from scistackplot import Role
+
+    spec = PlotSpec(
+        layers=[_line(group_by=["subject", "session"], colour_by="session")],
+        figure_level="subject",
+        roles={"session": Role.FACET},
+    )
+    figure = _figures(table, spec)[0]
+    assert figure.color_factor == "session" and [p.title for p in figure.panels] == sorted(SESSIONS)
+    assert [sorted(set(p.frame["__color"])) for p in figure.panels] == [[e] for e in sorted(SESSIONS)]
 
 
 # --- every consumer agrees on what paints a layer --------------------------------
@@ -253,10 +327,14 @@ def test_the_figure_the_rail_and_the_exported_code_agree_on_the_colour(table, ki
     stacked = sp.layer_table(table, spec)
     figure = sp.resolve(spec, stacked)[0]
     caps = sp.capabilities(spec, stacked, schema_keys=KEYS)
+    # A bar per session averages the trials, so the figure's `trial` colour
+    # paints nothing on it (colour never splits the marks).
+    if kind is PlotKind.BAR and own is None:
+        painted = None
     assert figure.color_factor == painted
     assert caps["grouping"]["color"] == painted
     assert caps["marks"][0]["color"] == painted
-    assert set(_hue_of(generate_plot_function(spec, stacked))) == {painted}
+    assert set(_hue_of(generate_plot_function(spec, stacked))) == ({painted} if painted else set())
 
 
 def test_a_second_layer_painted_differently_is_named_as_not_exported(table):
@@ -266,7 +344,10 @@ def test_a_second_layer_painted_differently_is_named_as_not_exported(table):
     from scistackplot.export.codegen import generate_plot_function
 
     spec = PlotSpec(
-        layers=[_bar(), Layer("B", PlotKind.BAR, {"value": Slot("Step")}, colour_by="session")],
+        layers=[
+            _bar(group_by=["subject", "session", "trial"]),
+            Layer("B", PlotKind.BAR, {"value": Slot("Step")}, colour_by="session"),
+        ],
         color="trial", figure_level="subject",
     )
     stacked = sp.layer_table(table, spec)

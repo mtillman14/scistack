@@ -98,7 +98,7 @@ from ..model.table import LongTable, natural_sort_key
 from ..text.xaxis import LEAF_SEPARATOR, XPlan, plan_x_axis
 from .spaghetti import overlay_offsets, series_offsets
 from .reducer import reducer_for
-from .reduction import ReductionPlan, ValueFilter, filter_steps
+from .reduction import MatchKeys, ReductionPlan, ValueFilter, filter_steps
 from .diffbars import figure_has_bars, log_figure as log_difference_bars
 from .compare import (
     ComparisonPlan,
@@ -110,7 +110,6 @@ from .compare import (
 )
 from .panels import override_for, panel_key_text, unmatched
 from .ylimits import ExtentMode, eligible_scope, limits_for, panel_factors, spread_bounds
-from .groups import apply_level_groups, combine_steps
 from .cell import (
     all_nan_warning,
     apply_cell_collapse,
@@ -590,7 +589,7 @@ class _Plan:
     #: figure, so a plan-cache HIT still carries it to every figure.
     data_warnings: list[str] = field(default_factory=list)
     #: The reduction steps the rows went through, in the order applied
-    #: (``reduction.ReductionPlan``): combines, the cell collapse, the
+    #: (``reduction.ReductionPlan``): the cell collapse, the
     #: categorical rewrite, then the filters. Codegen prints the same steps;
     #: every figure carries them.
     reduction: ReductionPlan = field(default_factory=ReductionPlan)
@@ -811,12 +810,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
     # layer then gets its panel (`reduce.panel_assignment`, the one owner).
     with timer.phase("panels"):
         table = with_panels(spec.all_layers or spec.layers, spec.figure_level, table)
-    # Derived grouping factors. Both are derived tables built BEFORE validation and role
-    # completion, so nothing below this line knows either factor was
-    # synthesized (docs/claude/synthetic-factors.md).
-    with timer.phase("level_groups"):
-        table = apply_level_groups(spec, table)
-    # The third derived table, and the only one that rewrites the MEASURE: a
+    # The derived table that rewrites the MEASURE: a
     # scalar kind selected for a 1-D measure reduces every cell to one value
     # here, and everything below this line sees an ordinary scalar measure.
     #
@@ -950,7 +944,6 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
         # has already consumed a filter on the text measure.
         reduction=ReductionPlan(
             (
-                *combine_steps(spec).steps,
                 *([collapse] if collapse is not None else []),
                 *([rewrite] if rewrite is not None else []),
                 *filter_steps(spec).steps,
@@ -1274,7 +1267,7 @@ def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
     worst possible answer to a picker the user just clicked.
     """
     location = _location_mask(frame, spec)
-    if not spec.filters and location is None:
+    if not spec.filters and location is None and not getattr(spec, "key_matches", None):
         return frame
     mask = pd.Series(True, index=frame.index)
     if location is not None:
@@ -1324,6 +1317,31 @@ def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
             int(mask.sum()),
             layer=LAYER,
         )
+    for pair in filter_steps(spec).of_type(MatchKeys):
+        if not pair.applies(frame.columns):
+            missing = [name for name in (pair.left, pair.right) if name not in frame.columns]
+            Log.warn(
+                "keys that must agree (%s = %s) ignored: no column %s",
+                pair.left, pair.right, missing, layer=LAYER,
+            )
+            continue
+        before = int(mask.sum())
+        mask &= pair.mask(frame)
+        kept = int(mask.sum())
+        Log.info(
+            "keys that must agree (%s = %s): %d -> %d row(s)",
+            pair.left, pair.right, before, kept, layer=LAYER,
+        )
+        if before and not kept:
+            # The pair, not missing data, emptied the figure: say what each
+            # side holds, which is nearly always a spelling ("L" vs "Left").
+            Log.warn(
+                "%s never equals %s: %s has %s, %s has %s. The figure will be empty.",
+                pair.left, pair.right,
+                pair.left, sorted(set(frame[pair.left].dropna().astype(str)))[:10],
+                pair.right, sorted(set(frame[pair.right].dropna().astype(str)))[:10],
+                layer=LAYER,
+            )
     filtered = frame[mask]
     Log.info(
         "filters kept %d of %d row(s)", len(filtered), len(frame), layer=LAYER
@@ -1503,7 +1521,7 @@ def _figure_label(figure_key: dict[str, Any]) -> str:
 
 
 def _with_plan_steps(plan: _Plan, figure: ResolvedPlot) -> ReductionPlan:
-    """The figure's whole reduction: the plan's shared steps (combines, cell
+    """The figure's whole reduction: the plan's shared steps (cell
     collapse, categorical rewrite, filters), then the figure's own (its
     comparison)."""
     return ReductionPlan((*plan.reduction.steps, *figure.reduction.steps))
@@ -1714,6 +1732,16 @@ def _build_figure(
             for name, role in roles.items()
             if role is Role.FACET and name in frame.columns
         ]
+        # Panel keys nest in the plot's own key order, outermost first, the
+        # order the keys on the axes nest in too (`PlotSpec.key_order`, which
+        # `reduce.layers.reorder_keys` wrote into the table's depths). A
+        # factor outside the hierarchy (a dict's fields, the layers) is
+        # innermost, in the order it was given. Before 2026-12-12 the order
+        # was the roles dict's, so reordering the keys did not reorder panels.
+        panel_depths = table.factor_depths
+        facet_names.sort(key=lambda name: (panel_depths.get(name) is None, panel_depths.get(name) or 0))
+        if len(facet_names) > 1:
+            Log.debug("[panels] nested %s (outermost first)", facet_names, layer=LAYER)
 
         original_rows = pre_strided_from or len(frame)
         # A histogram counts every row and a regression fits every row: a
@@ -1976,6 +2004,12 @@ def _build_figure(
         # is exactly when a renderer must stop sharing an axis.
         figure_limits = _figure_limits(panels)
         color_order = _level_order(table, color, [p.frame for p in panels], COLOR) if color else None
+        if color and roles.get(color) is Role.ITERATE and table.has_factor(color):
+            # Painted by a key that makes the figures: every figure holds one
+            # level, so the palette runs over ALL the key's levels, and a
+            # level keeps its colour from one figure to the next.
+            color_order = list(table.factor(color).levels) or color_order
+            Log.debug("[colour] %s makes the figures: palette over its %d level(s)", color, len(color_order), layer=LAYER)
 
         # The overlay's join decision and offsets, once per FIGURE (see
         # ResolvedPlot.sample_offsets): a subject keeps its place in every panel.

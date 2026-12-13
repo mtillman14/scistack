@@ -391,6 +391,42 @@ class TestCodeChanged:
         assert v.chip().startswith("✎ code changed")
         assert v.needs_running == (check_node_state(ps_scale_v2, [PsFilt], db=db)["state"] == "red")
 
+    def test_an_edited_upstream_function_outdates_everything_made_from_it(self, db):
+        # The invariant (2026-12-12): nothing reads current while what it was
+        # made from is outdated. ps_scale -> PsOut -> ps_end -> PsBoth -> ps_end2.
+        _seed(subjects=("S01",))
+        _run(ps_scale, {"signal": PsRaw}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+
+        def ps_scale_v2(signal):
+            return signal * 3.0
+
+        ps_scale_v2.__name__ = "ps_scale"
+        same = {"ps_scale": ps_scale, "ps_end": ps_end}
+        edited = {"ps_scale": ps_scale_v2, "ps_end": ps_end}
+
+        before = st.step_status(db, "ps_end", [PsBoth], fn_registry=same)
+        assert {l.state for l in before.outputs[0].locations} == {st.PRESENT}
+
+        up = st.step_status(db, "ps_scale", [PsOut], fn_registry=edited)
+        assert {l.state for l in up.outputs[0].locations} == {st.OUTDATED}
+        down = st.step_status(db, "ps_end", [PsBoth], fn_registry=edited)
+        locs = down.outputs[0].locations
+        assert {l.state for l in locs} == {st.OUTDATED}
+        assert {l.outdated_by for l in locs} == {st.INPUTS_CHANGED}
+        assert all("ps_scale" in l.detail and "again first" in l.detail for l in locs)
+        assert down.needs_running
+        # The data view's column reads the same verdict.
+        column = st.location_status(db, "PsBoth", fn_registry=edited)
+        assert {l.state for l in column.locations} == {st.OUTDATED}
+
+    def test_an_upstream_function_the_registry_lacks_is_not_judged(self, db):
+        _seed(subjects=("S01",))
+        _run(ps_scale, {"signal": PsRaw}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        v = st.step_status(db, "ps_end", [PsBoth], fn_registry={"ps_end": ps_end})
+        assert {l.state for l in v.outputs[0].locations} == {st.PRESENT}
+
 
 # ---------------------------------------------------------------------------
 # Node colour vs status chip (plan-duckdb-owned-state C3 / G4)

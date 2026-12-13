@@ -3,9 +3,9 @@
 // what it needs from the one PlotStudioState (usePlotStudio).
 import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
-import { dataSummary, chartSummary, structureSummary, statisticsSummary, appearanceSummary, textSizeColumns } from './sidebarGroups'
+import { dataSummary, chartSummary, paintedBy, structureSummary, statisticsSummary, appearanceSummary, textSizeColumns } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
-import { LayerRows, LevelPicker, RangeFilter, CombineEditor, BucketAdder, groupingPlacement, GroupingList, SlotName, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
+import { LayerRows, LevelPicker, RangeFilter, groupingPlacement, GroupingList, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
 import { HistogramSection, KdeSection, RegressionSection } from './ContinuousSections'
 import TimeZoneSection from './TimeZoneSection'
 import { KIND_LABELS, Role, fallbackRoles } from './plotStudioTypes'
@@ -429,19 +429,9 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
     setFacet,
     setComparison,
     setRuleAt,
-    openCombine,
-    setOpenCombine,
-    addLevelGroup,
-    editLevelGroup,
-    renameLevelGroup,
-    switchCombineSlot,
-    removeLevelGroup,
     groupLayers,
     groupableVariables,
     setGroupPickerOpen,
-    bucketable,
-    listedFactors,
-    sourceLevels,
     faceted,
     effRows,
     effCols,
@@ -456,7 +446,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
       onToggle={() => toggleGroup('structure')}
       summary={structureSummary({
         grouped: groupLayers,
-        color: spec?.color ?? null,
+        color: paintedBy(s.capabilities) || null,
         roles: (spec?.roles ?? {}) as Record<string, string>,
         compare: compareSummary(leadLayer(spec)?.comparison),
       })}
@@ -466,35 +456,9 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
           an "X grouping" list that only appeared once two factors already
           held X, making it unreachable until the user found the role
           dropdown). One question, one place, read top to bottom. */}
-      {/* Combine: make a factor with fewer levels, which REPLACES its
-          source everywhere a role is chosen. Above Grouping because
-          Grouping and Factors list its result — and switch back to the
-          source from the result's name there. */}
-      {(bucketable.length > 0 || (spec?.level_groups ?? []).length > 0) && (
-        <Section
-          title="Combine"
-          hint="Combine a factor's levels into fewer, averaging each combined group — e.g. four stim conditions into one STIM. The result replaces the factor everywhere; switch back from its name in Grouping or Factors. To keep the original levels and group them by a label, record the label as a variable and use Group by…."
-        >
-          {(spec?.level_groups ?? []).map((group, index) => (
-            <CombineEditor
-              key={index}
-              group={group}
-              levels={sourceLevels(group.source)}
-              open={openCombine === index}
-              onToggle={() => setOpenCombine(open => (open === index ? null : index))}
-              onEdit={patch => editLevelGroup(index, patch)}
-              onRename={name => renameLevelGroup(index, name)}
-              onUse={() => switchCombineSlot(group.source, group.name)}
-              onRemove={() => removeLevelGroup(index)}
-            />
-          ))}
-          <BucketAdder factors={bucketable} onAdd={addLevelGroup} />
-        </Section>
-      )}
-
       <Section
         title="Grouping"
-        hint="Grouping the data already records (Group by…) and the factors that group the marks. A combined factor's name is a dropdown: switch back to the factor it replaced."
+        hint="Grouping the data already records (Group by…) and the factors that group the marks."
       >
         {/* Refusals count towards showing this: if every column of a sheet
             was rejected, the reasons are the only thing that explains an
@@ -555,9 +519,8 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
             backend says it in `hint`. A 2-D measure refuses with a reason. */}
         {grouping?.available ? (
           <GroupingList
-            factors={listedFactors}
+            factors={factors}
             layers={groupLayers}
-            onSwitchSlot={switchCombineSlot}
             color={spec?.color ?? null}
             hint={grouping.hint}
             labelled={grouping.labelled_layers ?? groupLayers.length}
@@ -604,10 +567,10 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         title="Factors"
         hint="Everything not grouped: separate figures, separate panels, or collapsed (averaged). The last collapsed key is the sample the error bars are drawn over."
       >
-        {listedFactors.filter(factor => spec?.roles?.[factor.name] !== 'group').map(factor => (
+        {factors.filter(factor => spec?.roles?.[factor.name] !== 'group').map(factor => (
           <label key={factor.name} style={styles.factorRow}>
             <span style={styles.factorName}>
-              <SlotName factor={factor} factors={factors} onSwitch={switchCombineSlot} />
+              {factor.display}
               {factor.is_variant && <span style={styles.variantTag} title="A pipeline variant, not a replicate">variant</span>}
               {factor.is_field && <span style={styles.fieldTag} title="The fields of this struct/dict variable — one subplot each by default">fields</span>}
               <span style={styles.levelCount}>{factor.level_count}</span>
@@ -1187,7 +1150,9 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
         {/* Which key paints the marks is chosen in Figure › Colour by (or
             Structure › Grouping): shown here read-only, so the palette and the
             key it paints read together. */}
-        {spec?.color && <div style={styles.hint}>Coloured by {spec.color}</div>}
+        {paintedBy(s.capabilities) && (
+          <div style={styles.hint} data-testid="coloured-by">Coloured by {paintedBy(s.capabilities)}</div>
+        )}
         <ColorsSection
           colorable={
             (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)

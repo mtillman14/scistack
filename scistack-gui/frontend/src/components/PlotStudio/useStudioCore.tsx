@@ -25,6 +25,7 @@ import { unseenWarnings } from './dataWarnings'
 import { adoptedFigureIndex } from './figureCursor'
 import { placeGroupLayer } from './groups'
 import { figureAtRequest, openedAtFigure } from './layers'
+import { useProjectDerivedKeys } from './useProjectDerivedKeys'
 
 /** PlotStudio: the spec, its loading and resolving, figure navigation and the plain spec edits. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
@@ -552,8 +553,22 @@ export function useStudioCore({
     [resolveParams]
   )
 
+  // The project's derived keys (the ⋯ menu's dialog). They are part of what
+  // the figure is drawn from, so when they move the capabilities are asked
+  // for again and the figure is resolved again, the spec unchanged.
+  const projectDerivedKeys = useProjectDerivedKeys(!csvPath)
+  const projectKeysVersion = projectDerivedKeys.version
+  const seenProjectKeys = useRef(0)
   useEffect(() => {
     if (!spec || !active) return
+    if (seenProjectKeys.current !== projectKeysVersion) {
+      // The first read is only the panel opening; later ones are edits.
+      if (seenProjectKeys.current !== 0) {
+        console.info('[Plot Studio] project derived keys changed: resolving again')
+        capsSpecRef.current = null
+      }
+      seenProjectKeys.current = projectKeysVersion
+    }
     if (designMode) {
       // No figure to draw: only the capability report the controls read.
       const capsTimer = window.setTimeout(() => {
@@ -578,7 +593,7 @@ export function useStudioCore({
       launchResolve(spec, figureIndex, specKey)
     }, 180)
     return () => { if (timer.current) window.clearTimeout(timer.current) }
-  }, [spec, specKey, figureIndex, sourceParams, launchResolve, active])
+  }, [spec, specKey, figureIndex, sourceParams, launchResolve, active, projectKeysVersion])
 
   // A resize or a preview-mode toggle changes only the SIZE the labels and
   // legend are decided at. Re-render the last resolve (`reuse_resolved`)
@@ -691,6 +706,7 @@ export function useStudioCore({
   return {
     openedVariable,
     csvPath,
+    projectDerivedKeys,
     embedded,
     initialLocation,
     plotNode,

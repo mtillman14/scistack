@@ -430,7 +430,6 @@ def capabilities(
     from ..reduce.cell import apply_cell_collapse, cell_collapses
     from ..reduce.categorical import apply_categorical
     from ..export.plot_data import data_export_options
-    from ..reduce.groups import apply_level_groups
     from ..reduce.panel_assignment import with_panels
     from .roles import drop_unknown_roles
 
@@ -440,7 +439,7 @@ def capabilities(
     # roles dropped included, or the panel would offer a role selector for a
     # factor the render is about to reject. ``table`` is the stacked table
     # (``source.layer_table``).
-    derived = apply_level_groups(spec, with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table))
+    derived = with_panels(getattr(spec, "all_layers", None) or spec.layers, spec.figure_level, table)
     spec = drop_unknown_roles(spec, derived)
 
     # TWO tables, deliberately. ``derived`` still holds the measure as the data
@@ -750,7 +749,9 @@ def mark_plan(
 
     roles = roles if roles is not None else complete_assignment(spec, table).roles
     raw_shape = raw_shape or table.shape_of(spec.y_measure)
-    color = spec.color if spec.color in roles else None
+    # Colour is paint on a key that splits the marks; on any other it
+    # paints nothing (`roles.colour_unpainted`).
+    color = spec.color if roles.get(spec.color) is Role.GROUP else None
     inside = [k for k in hierarchy_keys(table) if roles.get(k) is not Role.ITERATE]
     # A dict's fields are panels too (figure_level_roles); named here so the
     # text says what the figure draws.
@@ -1311,20 +1312,11 @@ def factor_summary(spec: PlotSpec, derived: LongTable) -> list[dict]:
     ``group_reason`` report separately whether this factor may join the
     grouping, which is the Grouping section's question.
     """
-    from ..reduce.groups import combine_alternatives
     from ..reduce.resolve import apply_filters
 
     factors = derived.describe()["factors"]
-    slots = combine_alternatives(spec)
     for entry in factors:
         name = entry["name"]
-        # The combine dropdown: the slot a factor stands in (its source, or
-        # itself) and every choice for it. A factor with no combines has one
-        # choice and renders as plain text. A replaced source keeps its entry
-        # (`combined_into` set) for Statistics; the lists hide it.
-        slot = entry.get("combined_from") or name
-        entry["slot"] = slot
-        entry["alternatives"] = slots.get(slot, [slot])
         entry["roles"] = factors_menu(spec, derived, name)
         as_group = role_options(spec, derived, name, roles=(Role.GROUP,))[0]
         entry["group_available"] = as_group["available"]

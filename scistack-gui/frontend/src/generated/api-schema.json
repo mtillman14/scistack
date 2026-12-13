@@ -1495,6 +1495,72 @@
       "title": "DeleteRequest",
       "type": "object"
     },
+    "DerivedKeyDelete": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "DerivedKeyDelete",
+      "type": "object"
+    },
+    "DerivedKeyUpdate": {
+      "properties": {
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "levels"
+      ],
+      "title": "DerivedKeyUpdate",
+      "type": "object"
+    },
+    "DerivedKeyWire": {
+      "additionalProperties": false,
+      "description": "``scistackplot.DerivedKey``: a key read off another key's levels, or\noff a table's column names (``source`` null).",
+      "properties": {
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "DerivedKey",
+      "type": "object"
+    },
     "DerivedWire": {
       "additionalProperties": false,
       "description": "``scistackplot.Derived.to_dict()``: facts a layer above computed for\none resolve (test brackets, panel notes, a caption); never stored.",
@@ -3406,43 +3472,6 @@
       "title": "Layer",
       "type": "object"
     },
-    "LevelGroupWire": {
-      "additionalProperties": false,
-      "description": "``scistackplot.LevelGroup``: a combine.",
-      "properties": {
-        "active": {
-          "type": "boolean"
-        },
-        "mapping": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "name": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        },
-        "unmatched": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "source"
-      ],
-      "title": "LevelGroup",
-      "type": "object"
-    },
     "LibraryFileRef": {
       "properties": {
         "into_dir": {
@@ -4664,20 +4693,14 @@
           },
           "type": "object"
         },
-        "column_keys": {
-          "additionalProperties": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "object"
-          },
-          "type": "object"
-        },
         "derived": {
           "$ref": "#/$defs/DerivedWire"
+        },
+        "derived_keys": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DerivedKeyWire"
+          },
+          "type": "object"
         },
         "difference_bars": {
           "items": {
@@ -4719,6 +4742,22 @@
         "hooks": {
           "type": "boolean"
         },
+        "key_matches": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "key_order": {
           "anyOf": [
             {
@@ -4735,12 +4774,6 @@
         "layers": {
           "items": {
             "$ref": "#/$defs/LayerWire"
-          },
-          "type": "array"
-        },
-        "level_groups": {
-          "items": {
-            "$ref": "#/$defs/LevelGroupWire"
           },
           "type": "array"
         },
@@ -5209,6 +5242,18 @@
         "reason"
       ],
       "title": "ReleaseRequest",
+      "type": "object"
+    },
+    "RestoreFunctionCode": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "RestoreFunctionCode",
       "type": "object"
     },
     "Role": {
@@ -7322,6 +7367,9 @@
     "deep_copy_path_input": {
       "$ref": "#/$defs/NodeRef"
     },
+    "delete_derived_key": {
+      "$ref": "#/$defs/DerivedKeyDelete"
+    },
     "delete_edge": {
       "$ref": "#/$defs/EdgeDelete"
     },
@@ -7688,6 +7736,9 @@
     "report_studio_open": {
       "$ref": "#/$defs/StudioOpenRequest"
     },
+    "restore_function_code": {
+      "$ref": "#/$defs/RestoreFunctionCode"
+    },
     "run_pin_conflicts": {
       "$ref": "#/$defs/RunConflictRequest"
     },
@@ -7708,6 +7759,9 @@
     },
     "schema_key_type_impact": {
       "$ref": "#/$defs/SchemaKeyTypeQuery"
+    },
+    "set_derived_key": {
+      "$ref": "#/$defs/DerivedKeyUpdate"
     },
     "set_distribute": {
       "$ref": "#/$defs/DistributeOption"
@@ -7886,6 +7940,7 @@
     "data_view",
     "declare_library_requirements",
     "deep_copy_path_input",
+    "delete_derived_key",
     "delete_edge",
     "delete_entity",
     "delete_entity_plan",
@@ -8008,6 +8063,7 @@
     "report_client_timing",
     "report_scope_navigation",
     "report_studio_open",
+    "restore_function_code",
     "run_pin_conflicts",
     "run_report",
     "save_function_code",
@@ -8015,6 +8071,7 @@
     "schema_inventory",
     "schema_key_proposal",
     "schema_key_type_impact",
+    "set_derived_key",
     "set_distribute",
     "set_entities_file",
     "set_key_expectation",

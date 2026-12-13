@@ -20,6 +20,7 @@ from enum import Enum
 from typing import Any
 
 from ..reduce.compare import Comparison
+from .derived import DerivedKey
 from ..reduce.diffbars import DifferenceBar, Derived, StatMarks
 from ..reduce.panels import Y_TITLES_EVERY_PANEL, PanelOverride
 from scistacklog import Log
@@ -512,59 +513,6 @@ class LocationFilter:
                 str(key): [str(value) for value in values]
                 for key, values in (raw.get("exclude_levels") or {}).items()
             },
-        )
-
-
-@dataclass(frozen=True)
-class LevelGroup:
-    """A **combine**: a factor derived by combining another factor's levels.
-
-    ``stim1..stim4 -> STIM, sham -> SHAM``. When :attr:`active`, the combined
-    factor **replaces** its source everywhere a role is chosen: it holds the
-    source's slot (role, grouping position, colour) and the source is
-    collapsed away, so each combined level is the average of the source levels
-    in it (user decision 2026-09-26, ``.claude/plot-studio-combine-section.md``).
-    Keeping the source ALONGSIDE a coarser label is deliberately not a mode —
-    that is "Group by…" on a recorded variable.
-
-    Kept as a spec field rather than a column somewhere so it travels with the
-    figure: the same combining is part of what the plot means, and a reader
-    re-opening the spec sees the definition rather than an unexplained column.
-    """
-
-    #: The new factor's name, e.g. ``"Phase"``.
-    name: str
-    #: The existing factor whose levels are being bucketed, e.g. ``"session"``.
-    source: str
-    #: ``{level: group label}``. Levels are matched as text.
-    mapping: dict[str, str] = field(default_factory=dict)
-    #: What happens to levels the mapping does not name. ``None`` DROPS those
-    #: rows — "just these two groups, ignore the rest" — and any other value is
-    #: the bucket they land in. There is no third option where they stay
-    #: unlabelled: a NaN group silently becomes its own series.
-    unmatched: str | None = None
-    #: Whether this combine currently replaces its source. At most one combine
-    #: per source is active (``roles.validate``); an inactive one is kept so
-    #: switching back to it from the source's dropdown restores its buckets.
-    active: bool = True
-
-    def to_dict(self) -> dict:
-        return {
-            "name": self.name,
-            "source": self.source,
-            "mapping": dict(self.mapping),
-            "unmatched": self.unmatched,
-            "active": self.active,
-        }
-
-    @classmethod
-    def from_dict(cls, raw: dict) -> "LevelGroup":
-        return cls(
-            name=raw["name"],
-            source=raw["source"],
-            mapping=dict(raw.get("mapping") or {}),
-            unmatched=raw.get("unmatched"),
-            active=bool(raw.get("active", True)),
         )
 
 
@@ -1823,18 +1771,27 @@ class PlotSpec:
     #: demographics table. They classify as CATEGORICAL and take a role like
     #: any other factor.
     factor_variables: list[FactorVariable] = field(default_factory=list)
-    #: Combines: factors derived by combining another factor's levels, each
-    #: replacing its source while active (:class:`LevelGroup`).
-    level_groups: list[LevelGroup] = field(default_factory=list)
-    #: Keys derived from a table-valued variable's COLUMN NAMES:
-    #: ``{variable: {key name: {column: level}}}``. ``JointAngles`` with
-    #: columns LHIP, RHIP, LKNEE … gets ``Joint`` (HIP, KNEE …) and ``Side``
-    #: (L, R); from then on each is a key like any schema key: a figure
-    #: level, a chip in a layer's Group by, a Colour by, a row of the
-    #: Grouping order. Two variables share a key by its NAME.
-    #: ``reduce.column_keys`` is the one owner (plan-layer-group-by-and-
-    #: colour-by, 4f).
-    column_keys: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
+    #: Derived keys of this plot's OWN: ``{key name: DerivedKey}``, a key
+    #: read off a table-valued variable's column names (``Joint`` from LHIP,
+    #: RHIP, LKNEE …) or off another key's levels (``Cohort`` from subject).
+    #: From then on each is a key like any schema key: a figure level, a chip
+    #: in a layer's Group by, a Colour by, a row of the Grouping order.
+    #: A project stores its own (``scidb.store.derived_keys``); a plot's own
+    #: wins by NAME, and one with no levels switches the project's off
+    #: (``model.derived.merged``, read at ``sources.base.layer_table``).
+    #: ``reduce.derived_keys`` is the one owner of what a definition does.
+    derived_keys: dict[str, DerivedKey] = field(default_factory=dict)
+    #: Pairs of keys that must AGREE: ``[("MuscleSide", "side")]`` keeps a row
+    #: only where its ``MuscleSide`` is its ``side``. This is the filter no
+    #: set of :class:`Filter`\ s can state (each holds one include-list per
+    #: column, so together they are a cross product): with a struct of sided
+    #: muscles (LHAM, RHAM, ...) recorded per gait cycle, ``derived_keys``
+    #: reads ``Muscle`` and ``MuscleSide`` from the field names, the cycle's
+    #: ``side`` is a joined factor, and this pair keeps LHAM on L cycles and
+    #: RHAM on R cycles: one HAM figure, an L line and an R line.
+    #: A row missing either key is kept (another layer's rows have no
+    #: ``MuscleSide`` to disagree with). ``reduction.MatchKeys`` is the owner.
+    key_matches: list[tuple[str, str]] = field(default_factory=list)
     #: "One figure per …": the schema key whose locations each get a figure,
     #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
     #: per-factor roles alone.
@@ -2034,8 +1991,8 @@ class PlotSpec:
         never ordered by the data's own nesting: **deeper keys inside
         shallower**, which in an innermost-first list means deeper first — a
         subject-level ``InterventionGroup`` wraps the sessions rather than the
-        other way round. A combine carries a depth just above its source's
-        (``groups.apply_level_groups``), so it lands where the source would.
+        other way round. A key derived from another carries a depth just above its source's
+        (``reduce.derived_keys``), so it lands outside it.
         A factor with no depth (the ``Layer`` factor) is not in the hierarchy
         at all; it goes innermost.
 
@@ -2117,11 +2074,8 @@ class PlotSpec:
             "filters": [asdict(f) for f in self.filters],
             "location_filter": self.location_filter.to_dict(),
             "factor_variables": [f.to_dict() for f in self.factor_variables],
-            "level_groups": [g.to_dict() for g in self.level_groups],
-            "column_keys": {
-                variable: {key: dict(mapping) for key, mapping in keys.items()}
-                for variable, keys in self.column_keys.items()
-            },
+            "derived_keys": {name: key.to_dict() for name, key in self.derived_keys.items()},
+            "key_matches": [list(pair) for pair in self.key_matches] or None,
             "figure_level": self.figure_level,
             "mark_level": self.mark_level,
             "key_order": list(self.key_order) or None,
@@ -2143,6 +2097,14 @@ class PlotSpec:
     @classmethod
     def from_dict(cls, raw: dict) -> "PlotSpec":
         _refuse_legacy_spec(raw)
+        # Combines and per-variable column keys became derived keys
+        # (2026-12-12). Beta, no migration: a stored one is not read.
+        dropped = [name for name in ("level_groups", "column_keys") if raw.get(name)]
+        if dropped:
+            Log.warn(
+                "[derived_keys] this plot stores %s, which became derived keys: not read. "
+                "Declare them again under Derived keys.", " and ".join(dropped), layer="scistackplot",
+            )
         layers = [Layer.from_dict(entry) for entry in (raw.get("layers") or [])]
         names = [layer.name for layer in layers]
         duplicates = sorted({name for name in names if names.count(name) > 1})
@@ -2185,19 +2147,16 @@ class PlotSpec:
                 _factor_variable_from_raw(f)
                 for f in (raw.get("factor_variables") or [])
             ],
-            level_groups=[
-                LevelGroup.from_dict(g) for g in (raw.get("level_groups") or [])
-            ],
-            column_keys={
-                str(variable): {
-                    str(key): {str(column): str(level) for column, level in (mapping or {}).items()}
-                    for key, mapping in (keys or {}).items()
-                }
-                for variable, keys in (raw.get("column_keys") or {}).items()
+            derived_keys={
+                str(name): DerivedKey.from_dict(definition)
+                for name, definition in (raw.get("derived_keys") or {}).items()
             },
             figure_level=raw.get("figure_level"),
             mark_level=raw.get("mark_level") or None,
             key_order=[str(key) for key in (raw.get("key_order") or [])],
+            key_matches=[
+                (str(pair[0]), str(pair[1])) for pair in (raw.get("key_matches") or [])
+            ],
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

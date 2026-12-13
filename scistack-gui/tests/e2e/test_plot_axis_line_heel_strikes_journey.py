@@ -154,14 +154,14 @@ DOM = """() => {
     colourBy: select('layer-colour-by'),
     span: select('layer-span'),
     figureLevel: select('figure-level-select'),
-    columnKeys: q('layer-column-keys') ? q('layer-column-keys').dataset.keys : null,
-    keyLevels: [...document.querySelectorAll('[data-testid="column-key-level"]')].map(el => [el.dataset.key, el.dataset.column, el.value]),
+    columnKeys: q('layer-derived-keys') ? q('layer-derived-keys').dataset.keys : null,
+    keyLevels: [...document.querySelectorAll('[data-testid="derived-key-level"]')].map(el => [el.dataset.key, el.dataset.level, el.value]),
     groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
     pager: (document.body.innerText.match(/[0-9]+ of [0-9]+/) || [null])[0],
     title: plot && plot.layout.title ? (plot.layout.title.text || '') : '',
     colourByError: q('layer-colour-by-error') ? q('layer-colour-by-error').textContent : null,
     notes: [...document.querySelectorAll('[data-testid="layer-notes"]')].filter(visible).map(n => n.textContent.trim()),
-    columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.column, el.checked]),
+    columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.level, el.checked]),
     columnsSummary: q('layer-columns-summary-value') ? q('layer-columns-summary-value').textContent.trim() : null,
     picker: Boolean(q('dag-picker')),
     figure: plot ? {
@@ -379,17 +379,17 @@ def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(pa
     seen = dom(page, server, "keys-1-none")
     assert "Joint" not in [o["value"] for o in seen["figureLevel"]["options"]]
 
-    page.get_by_test_id("layer-column-keys").locator("summary").click()
+    page.get_by_test_id("layer-derived-keys").locator("summary").click()
     for name, levels in (
         ("Joint", {"LHIP": "HIP", "RHIP": "HIP", "LKNEE": "KNEE", "RKNEE": "KNEE"}),
         ("Side", {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"}),
     ):
         with _resolving(page, '"Key"') as resolved:
-            page.get_by_test_id("column-key-add").click()
+            page.locator('[data-testid="layer-derived-keys-columns"] [data-testid="derived-key-add"]').click()
         _body(resolved.value)
-        _typed(page, page.locator('[data-testid="column-key-name"][data-key="Key"]'), name, f'"{name}"')
+        _typed(page, page.locator('[data-testid="derived-key-name"][data-key="Key"]'), name, f'"{name}"')
         for column, level in levels.items():
-            cell = page.locator(f'[data-testid="column-key-level"][data-key="{name}"][data-column="{column}"]')
+            cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
             assert cell.input_value() == column, "a new key starts with every column as its own level"
             _typed(page, cell, level, f'"{column}":"{level}"')
     wait(page, "d.columnKeys === 'Joint,Side' && d.figureLevel.options.some(o => o.value === 'Joint')")
@@ -398,7 +398,9 @@ def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(pa
 
     with _resolving(page, '"figure_level":"Joint"') as resolved:
         page.get_by_test_id("figure-level-select").select_option("Joint")
-    assert _sent(resolved.value)["column_keys"]["Angles"]["Side"] == {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"}
+    assert _sent(resolved.value)["derived_keys"]["Side"] == {
+        "source": None, "levels": {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"},
+    }
     assert _sent(resolved.value)["key_order"][0] == "Joint", "one figure per Joint, not per subject x trial x Joint"
     _body(resolved.value)
     wait(page, "d.pager === '1 of 2' && d.groupBy.some(g => g[0] === 'Side')")

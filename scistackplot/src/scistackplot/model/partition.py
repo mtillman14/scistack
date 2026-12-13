@@ -130,19 +130,6 @@ def colour_of(spec, layer) -> "str | None":
     return factor
 
 
-def without_colour(averaged: list[str], colour: "str | None", name: object = None) -> list[str]:
-    """``averaged`` without the key the layer is coloured by: a Colour by
-    key outside the Group by still splits the marks (decision 5, ggplot2's
-    rule). Colouring by a key already in the Group by changes nothing."""
-    if colour is None or colour not in averaged:
-        return averaged
-    Log.info(
-        "[partition] %s: coloured by %s, which its Group by leaves out: split by it too",
-        name, colour, layer=LAYER,
-    )
-    return [key for key in averaged if key != colour]
-
-
 def mark_sentence(mark: str, group: list[str], averaged: list[str]) -> str:
     """What one mark is, in the rail's words: ``"Each line is one record:
     nothing is averaged."`` / ``"Each line is the mean over trial."``"""

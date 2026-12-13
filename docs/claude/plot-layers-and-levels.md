@@ -228,7 +228,7 @@ read them from there.
   layer after the lead → what stacks with the lead's variable), plot type
   (the kinds THIS layer may use, with reasons), x when the type has one, and
   ⋔ to choose its one variant (`VariantDagPopup oneChoice`). Rows are built
-  in `useCombines.layerRows`; the empty-figure panel lists layers with no
+  in `useLayers.layerRows`; the empty-figure panel lists layers with no
   records (`usePinReport.emptyLayers`).
 - **Figure group** (`FigureGroup.tsx`): every edit is a `plotSpecReducer`
   action over the pure helpers in `layers.ts`. Panels are set per layer name;
@@ -416,6 +416,51 @@ fields are still sent until the rail reads this one (4d-5).
 - Browser journeys: `tests/e2e/gui_e2e.group_down_to` clicks chips;
   `test_plot_levels_first_journey.py`, `test_plot_layers_journey.py`.
 
+### Group by is structure, Colour by is paint (2026-12-12)
+
+Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages B1, B2).
+This REVERSES "a colour key outside the Group by still splits the marks"
+(decision 5 below) and "keys above the innermost ticked key are panels".
+
+    marks split by = the layer's Group by, and nothing else
+    a ticked key   = splits WITHIN the panel (same axes / nested ticks) unless
+                     it is placed BETWEEN panels (`roles[key] = facet`)
+    order          = each placement nests in the plot's key order
+    colour         = paint: by any key the marks are split by, on the axes,
+                     between panels or between figures; nothing otherwise
+    figures        = "One figure per", never Group by
+
+| Where | What |
+|---|---|
+| `levels.inside_roles` | every key the group does not average is GROUP; a panel only by an explicit FACET |
+| `roles.complete_assignment` | under a stored partition, a key the Group by averages stays COLLAPSE whatever placement is stored for it (`[partition] X is arranged as facet but the Group by averages it`) |
+| `resolve` (`facet_names`) | panel keys nest by the table's depths, i.e. `PlotSpec.key_order` (`[panels] nested [...]`) |
+| `roles.paints` / `roles.colour_unpainted` | the one test of "can this key paint", and the sentence when it cannot |
+| `roles.validate` | a colour that paints nothing is logged (`[colour] X paints nothing: ...`), never refused. The refusal ("color=... is not a grouping layer") failed 10 of 16 figure-level x colour pairs on a four-key table |
+| `resolve` (`color_order`) | a colour key that makes the FIGURES takes its palette over all its levels, so a level keeps its colour from one figure to the next |
+| `levels.group_by_report` | `unpainted`: the colour key when the Group by leaves it out; the sentence ends "Colour by X paints nothing ... Tick X in Group by" |
+
+Rail: Figure > Inside each figure lists every key some layer is grouped by
+(`layers.groupedKeys`) with two choices, "On the same axes" / "In separate
+panels" (`setArrangement`; nothing is stored for the default, and a table's
+columns default to panels). The Grouping order below it nests both sets.
+`setKeyOrder` KEEPS a placement for a key still inside the figure (it wiped
+every role before, so reordering two panel keys put them back on the axes).
+Under Group by, an unpainted colour key gets a "Group by X too" button
+(`group-by-tick-colour`): the GUI writing two fields, not an engine rule.
+
+The spread of a mean is across the next key down's means (nested), not all
+records pooled.
+
+Also fixed on the way: `Panel.title` joined several panel keys with a
+double-encoded middle dot ("1 Â· L", since a5a1d359); it is `\u00b7` now.
+
+Tests: `test_group_by_gait_cycles.py` (the reported shape: every
+arrangement of trial / side / cycle by hand), `test_colour_by_layers.py`,
+`levelsFirst.test.ts`, and the journeys
+`test_group_by_splits_within_a_panel_or_between_panels_in_any_order` and
+`test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out`.
+
 ## Colour by is the layer's own (2026-12-12, stages 4a-4c)
 
 `Layer.colour_by` (a key's name, or a `FactorVariable` for a recorded
@@ -440,31 +485,112 @@ positions start at {...} of N` (INFO).
 Layers with different Colour by are separate reduction groups
 (`REDUCTION_FIELDS`), like layers with different Group by.
 
-## Keys read from column names (2026-12-12, stage 4f)
+## Derived keys (2026-12-12; replaces Combine and `column_keys`)
 
-A table-valued variable's columns often hold keys in their NAMES (LHIP,
-RHIP, LKNEE …: a joint and a side). `PlotSpec.column_keys` states them:
+A derived key is a key the data does not store. Its levels are read off
 
-    {"JointAngles": {"Joint": {"LHIP": "HIP", "RHIP": "HIP", …},
-                     "Side":  {"LHIP": "L",   "RHIP": "R",   …}}}
+- a table-valued variable's COLUMN NAMES (LHIP, RHIP, LKNEE …: a joint and
+  a side), `source` None; or
+- another key's LEVELS (`Cohort` from `subject`, `Phase` from `session`).
 
-`reduce.column_keys.apply_column_keys` is the one owner. It runs where a
-variable's table is loaded for a layer and adds one factor column per key
-(`FactorInfo.derived_from` = the column factor, a depth below every schema
-key). After that the key is an ordinary hierarchy key: figure level, Group
-by, Colour by, Grouping order all work through the existing code paths.
+One definition shape for both (`model.derived.DerivedKey`):
 
-- Two variables share a key by NAME (SPM with columns HIP, KNEE, ANKLE
-  defines `Joint` as the identity mapping).
-- A column given no level is left out, with a layer note naming it.
-- Once a table has derived keys, its column factor is averaged within each
-  mark (not one panel per column). Group by Joint + Side: one column per
-  mark, nothing averaged. Leave Side out: L and R are averaged.
-- Default nesting is innermost. The rail moves a derived key to the front
-  of `key_order` when it is picked as the figure level; library callers
-  set `key_order`.
+    {"Joint":  {"source": null,      "levels": {"LHIP": "HIP", "RHIP": "HIP", …}},
+     "Cohort": {"source": "subject", "levels": {"s01": "young", "s03": "old"}}}
+
+**Where they are stored.** A project's own: `scidb.store.derived_keys`
+(table `_derived_key`, append-only; the header's ⋯ menu → "Derived keys…").
+A plot's or a statistics design's own: `PlotSpec.derived_keys`. Plots and
+statistics only: no record and no `for_each` knows a derived key.
+
+**Which apply.** `BaseSource.derived_keys_for(spec)` is the ONE place the
+project's meet the plot's own (`model.derived.merged`): the plot's wins by
+NAME, and one with no levels switches the project's off for that plot.
+`ScidbSource.project_derived_keys` reads the store on every `layer_table`,
+and the keys in effect are part of the table cache key, so a dialog edit
+shows on the next resolve. Statistics read the same method
+(`scistackstats.tables.load_tables`).
+
+**What a definition does.** `reduce.derived_keys.apply_derived_keys` is the
+one owner. It runs where a variable's table is loaded for a layer and adds
+one factor column per key that applies (`FactorInfo.derived_from` = its
+source). After that the key is an ordinary hierarchy key: figure level,
+Group by, Colour by, Grouping order all work through the existing code.
+
+- A column-name key belongs to no one variable: it applies to every table
+  with a column it names (one `Joint` serves `JointAngles` with LHIP … and
+  `SPM` with HIP, KNEE, ANKLE when it names both sets).
+- A key from another key applies to a table that has the source and at
+  least one level the mapping names.
+- A level (or column) given no derived level is left out, with a layer note.
+- A name that is already a key of the table is refused with a note.
+- The SOURCE stays a key. Leave it out of a layer's Group by and it is
+  averaged within each derived level (a mean of the source levels' means):
+  what a Combine drew. Nothing is averaged by defining a key.
+- Depth: a column-name key nests innermost; a key from another key sits
+  just above its source (`source depth - 0.5`, then `- 0.25` …). The rail
+  moves a column-name key to the front of `key_order` when it is picked as
+  the figure level.
+- Once a table has column-name keys, its column factor is averaged within
+  each mark (not one panel per column).
+- Renaming the default `ColName`: add a column-name key (it starts as "every
+  column is its own level") and name it. No separate label store.
 - Not a schema key: "Add to pipeline" refuses one figure per derived key.
 
-Logs: `[column_keys] <variable>: {key: levels} from ColName (n column(s)); k of m row(s) kept`;
+**Removed (beta, no migration).** `PlotSpec.level_groups` (Combine),
+`PlotSpec.column_keys`, `LevelGroup`, `reduction.CombineLevels`,
+`reduce/groups.py`, `reduce/column_keys.py`, the Structure → Combine
+section and the slot dropdown. A stored plot that has either old field
+opens without it, with one WARN (`[derived_keys] this plot stores …: not
+read`).
+
+**GUI.** `DerivedKeysGrid.tsx` is the one grid (a column per key, a row per
+source level). The project's dialog (`DerivedKeysDialog.tsx`) saves each
+edit through `get_derived_keys` / `set_derived_key` / `delete_derived_key`
+and fires `DERIVED_KEYS_CHANGED_EVENT`; an open Plot Studio re-reads
+(`useProjectDerivedKeys`) and resolves again. A layer's "Derived keys"
+(`DerivedKeysEditor.tsx`) shows the keys in effect with where each comes
+from (project / changed here / off here); what the plot stores after an
+edit is `derivedKeys.ownAfter`, the one rule. × on a changed key goes back
+to the project's; × on a project key switches it off for the plot.
+
+Logs: `[derived_keys] <variable>: {key: (levels, 'from <source>')}; k of m row(s) kept`;
+`[derived_keys] <variable>: <key> has no levels (switched off)`;
 `[figure_level] fields=[...] -> averaged (keys read from their names)`.
-Tests: `scistackplot/tests/test_column_keys.py`, `scistackplotdb/tests/test_column_keys_db.py`.
+Tests: `scidb/tests/test_derived_keys.py` (the store),
+`scistackplot/tests/test_derived_keys_owner.py` (the owner),
+`test_derived_keys_figures.py` (figures, project + plot merge, hand-worked),
+`scistackplotdb/tests/test_derived_keys_db.py`,
+`scistackstats/tests/test_derived_keys_stats.py`,
+`scistack-gui/tests/test_derived_keys_api.py`, `derivedKeys.test.ts`,
+`tests/e2e/test_plot_keys_agree_journey.py` (both editors, in a browser).
+
+### Keys that must agree: `key_matches` (2026-12-12)
+
+`PlotSpec.key_matches = [("MuscleSide", "side")]` keeps a row only where the
+two keys are equal. It is the filter a set of `Filter`s cannot state (one
+include-list per column is a cross product). The case it was built for: an
+EMG struct with fields LHAM, RHAM, … recorded per gait cycle, `Muscle` and
+`MuscleSide` read from the field names, and the cycle's own `side` joined
+in. One figure per `Muscle`, grouped / coloured by `side`, with the pair:
+the L line is LHAM on L cycles, the R line RHAM on R cycles. Without it each
+line averages both legs' muscles.
+
+- Owner: `reduction.MatchKeys` (`mask`), one step per pair, after the value
+  filters (`reduction.filter_steps`); applied in `resolve.apply_filters`
+  (so the rail's "n of m selected" and Statistics see the same rows) and
+  printed by `reduction_code.emit_match_keys`.
+- Compared as text. A row missing EITHER key is kept (another layer's rows
+  have no `MuscleSide` to disagree with); a column the table lacks
+  constrains nothing, with a WARN.
+- GUI: the "only where =" row of a layer's Derived keys editor
+  (`DerivedKeysEditor.tsx`; `keyMatchOf`, `setKeyMatch`, `matchChoices` in
+  `derivedKeys.ts`). A pair follows its key's rename and goes with its removal.
+- Logs: `keys that must agree (A = B): n -> m row(s)` (INFO);
+  `A never equals B: A has [...], B has [...]` (WARN, the "L" vs "Left" case).
+- Tests: `scistackplot/tests/test_key_matches.py`,
+  `derivedKeys.test.ts`, `tests/e2e/test_plot_keys_agree_journey.py`.
+
+A per-level condition inside a combine ("LHAM only where side = L") was
+built first and removed the same day: ten conditions by hand for what one
+pair says.

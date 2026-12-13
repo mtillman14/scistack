@@ -53,7 +53,6 @@ from scistacklog import Log
 
 from ..model.boundary import takes_compiled
 from ..reduce.diffbars import StatMarks
-from ..reduce.groups import apply_level_groups
 from ..model.roles import (
     CollapseSteps,
     RoleError,
@@ -493,7 +492,7 @@ class Prepared:
     layout_table: LongTable
     roles: dict[str, Role]
     steps: CollapseSteps
-    #: Per variable parameter: its rows after its variant pin, combines and
+    #: Per variable parameter: its rows after its variant pin and
     #: filters, cut to its factor columns plus its data column.
     frames: dict[str, pd.DataFrame]
     #: Per variable parameter: its factor columns, in table order.
@@ -572,9 +571,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
 
     # --- the layout input, exactly as resolve will derive it ------------
     layout_spec = _input_spec(spec, primary_variable, kind)
-    derived = apply_level_groups(
-        layout_spec, narrowed_table(primary_table, slot_for(spec, primary_variable))
-    )
+    derived = narrowed_table(primary_table, slot_for(spec, primary_variable))
     layout_spec = drop_unknown_roles(layout_spec, derived)
     validate(layout_spec, derived)
     roles = complete_roles(layout_spec, derived)
@@ -610,9 +607,7 @@ def prepare(spec: PlotSpec, call: CustomCall) -> Prepared:
             input_table, input_spec = derived, layout_spec
         else:
             input_spec = _input_spec(spec, variable, kind)
-            input_table = apply_level_groups(
-                input_spec, narrowed_table(table, slot_for(spec, variable))
-            )
+            input_table = narrowed_table(table, slot_for(spec, variable))
         frame = apply_filters(input_table.frame, input_spec)
         columns = [name for name in input_table.factor_names if name in frame.columns]
         # A schema column the variable never populated means "no axis there",

@@ -9,9 +9,8 @@ import { parseLimitText } from './timeZone'
 import { roundTo, stepValue } from './stepper'
 import { type SizeUnit, unitInfo, fromInches, toInches } from './figureUnits'
 import { type Matcher, type MatchOp } from './plotSpecReducer'
-import { type LevelGroup, readBuckets, unusedLevels, writeBuckets, assignLevels, levelRange, combineSummary, renameBucket } from './combine'
 import { SAVE_DPI, FactorInfo, Filter, KIND_LABELS, type AddLayerKind, type LayerKindInfo, Capabilities, MATCH_OPS, Spec } from './plotStudioTypes'
-import type { LayerRow } from './useCombines'
+import type { LayerRow } from './useLayers'
 import { styles } from './plotStudioStyles'
 import { leadLayer } from './layers'
 
@@ -538,7 +537,7 @@ export function RuleSlots({ title, count, rules, onEdit }: RuleSlotsProps) {
   )
 }
 
-/** One row of the Layers section (`useCombines.layerRows`). */
+/** One row of the Layers section (`useLayers.layerRows`). */
 export type LayerRowView = LayerRow
 
 export interface LayerRowsProps {
@@ -951,326 +950,6 @@ export function LevelPicker({
   )
 }
 
-/**
- * One combine in Structure > Combine.
- *
- * Collapsed (the default): one line — `▸ Stim ← condition · 4 → 2`. Expanded:
- * the combine's name, its buckets, and ONE grid of the source's levels.
- * Bucket-first: pick a bucket (the target), then click levels to put them in
- * it or take them out; shift-click takes a range. A level belongs to one
- * bucket, so clicking it for the target moves it out of any other. Scales to
- * 40 subjects, where a text box per level (the old editor) did not.
- *
- * Every edit goes through the bucket model in `combine.ts` and is written back
- * as `mapping`; nothing here decides what a combine means.
- */
-export function CombineEditor({
-  group,
-  levels,
-  open,
-  onToggle,
-  onEdit,
-  onRename,
-  onUse,
-  onRemove,
-}: {
-  group: LevelGroup
-  levels: (string | number)[]
-  open: boolean
-  onToggle: () => void
-  onEdit: (patch: Partial<LevelGroup>) => void
-  onRename: (name: string) => void
-  onUse: () => void
-  onRemove: () => void
-}) {
-  const active = group.active !== false
-  const buckets = readBuckets(group, levels)
-  const unused = unusedLevels(buckets, levels)
-
-  // Buckets named but still empty: a mapping only holds levels, so these live
-  // here until the first level lands in one.
-  const [pending, setPending] = useState<string[]>([])
-  const labels = [...buckets.map(b => b.label), ...pending.filter(p => !buckets.some(b => b.label === p))]
-  const [target, setTarget] = useState<string | null>(null)
-  const current = target !== null && labels.includes(target) ? target : labels[0] ?? null
-  const [anchor, setAnchor] = useState<string | null>(null)
-  const [nameDraft, setNameDraft] = useState(group.name)
-  useEffect(() => setNameDraft(group.name), [group.name])
-
-  // Diagnostic for the "keeps springing open" report: a row that remounts
-  // loses local state. Open/closed now lives in the parent; this confirms it.
-  useEffect(() => {
-    console.debug('[combine] editor mount', group.source, group.name)
-    return () => console.debug('[combine] editor unmount', group.source, group.name)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const write = (next: ReturnType<typeof readBuckets>) => onEdit({ mapping: writeBuckets(next) })
-  const bucketOf = (level: string) => buckets.find(b => b.levels.includes(level))?.label ?? null
-
-  const clickLevel = (level: string, shift: boolean) => {
-    if (current === null) return
-    if (shift) {
-      write(assignLevels(buckets, levelRange(levels, anchor, level), current, levels))
-    } else {
-      const inTarget = bucketOf(level) === current
-      write(assignLevels(buckets, [level], inTarget ? null : current, levels))
-    }
-    setAnchor(level)
-  }
-
-  const addBucket = () => {
-    let n = labels.length + 1
-    while (labels.includes(`group ${n}`)) n++
-    const label = `group ${n}`
-    setPending(p => [...p, label])
-    setTarget(label)
-  }
-
-  const commitName = () => {
-    const name = nameDraft.trim()
-    if (name && name !== group.name) onRename(name)
-    else setNameDraft(group.name)
-  }
-
-  return (
-    <div style={styles.levelPicker}>
-      <div style={styles.variantSetRow}>
-        <button
-          type="button"
-          style={styles.combineHead}
-          onClick={onToggle}
-          aria-expanded={open}
-          title={open ? 'Collapse' : 'Edit this combine'}
-        >
-          <span style={styles.levelChevron}>{open ? '▾' : '▸'}</span>
-          <span style={styles.factorName}>{group.name}</span>
-          <span style={styles.combineFrom}>← {group.source}</span>
-          <span style={styles.levelCount}>{combineSummary(group, levels)}</span>
-        </button>
-        {!active && (
-          <button
-            type="button"
-            style={styles.combineUse}
-            onClick={onUse}
-            title={`Not in use: ${group.source} is shown as itself. Use this combine in its place.`}
-          >
-            use
-          </button>
-        )}
-        <button type="button" style={styles.variantRemove} onClick={onRemove} title="Remove this combine">
-          ✕
-        </button>
-      </div>
-      {open && (
-        <div style={styles.levelList}>
-          <label style={styles.combineLine}>
-            <span style={styles.combineLabel}>Name</span>
-            <input
-              value={nameDraft}
-              onChange={e => setNameDraft(e.target.value)}
-              onBlur={commitName}
-              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-              style={styles.bucketInput}
-              title="The name this combined factor carries in the figure"
-            />
-          </label>
-
-          <div style={styles.combineLabel}>Buckets — pick one, then click levels</div>
-          {labels.map(label => {
-            const count = buckets.find(b => b.label === label)?.levels.length ?? 0
-            return (
-              <div key={label} style={{ ...styles.bucketRow, ...(label === current ? styles.bucketTarget : null) }}>
-                <input
-                  type="radio"
-                  name={`combine-target-${group.source}-${group.name}`}
-                  checked={label === current}
-                  onChange={() => setTarget(label)}
-                  title="Clicking a level puts it in this bucket"
-                />
-                <BucketLabel
-                  label={label}
-                  onRename={to => {
-                    if (count === 0) {
-                      setPending(p => p.map(x => (x === label ? to : x)))
-                    } else {
-                      write(renameBucket(buckets, label, to))
-                    }
-                    if (current === label) setTarget(to)
-                  }}
-                />
-                <span style={styles.levelCount}>{count}</span>
-                <button
-                  type="button"
-                  style={styles.variantRemove}
-                  onClick={() => {
-                    setPending(p => p.filter(x => x !== label))
-                    const members = buckets.find(b => b.label === label)?.levels ?? []
-                    if (members.length) write(assignLevels(buckets, members, null, levels))
-                  }}
-                  title="Remove this bucket (its levels become unused)"
-                >
-                  ✕
-                </button>
-              </div>
-            )
-          })}
-          <div style={styles.levelBulkRow}>
-            <button type="button" style={styles.levelReset} onClick={addBucket}>
-              + Add bucket
-            </button>
-            <button
-              type="button"
-              style={styles.levelReset}
-              onClick={() => { setPending([]); onEdit({ mapping: {} }) }}
-              title="Take every level out of every bucket, to start from scratch"
-            >
-              Clear all
-            </button>
-          </div>
-
-          <div style={styles.combineLabel}>Levels — shift-click for a range</div>
-          <div style={styles.chipGrid}>
-            {levels.map(raw => {
-              const level = String(raw)
-              const owner = bucketOf(level)
-              const style =
-                owner === null
-                  ? styles.chipUnused
-                  : owner === current
-                    ? styles.chipOn
-                    : styles.chipOther
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  style={{ ...styles.chip, ...style }}
-                  onClick={e => clickLevel(level, e.shiftKey)}
-                  disabled={current === null}
-                  title={
-                    owner === null
-                      ? `${level}: in no bucket${group.unmatched === null ? ' (dropped)' : ` (→ ${group.unmatched})`}`
-                      : `${level} → ${owner}`
-                  }
-                >
-                  {level}
-                  {owner !== null && owner !== current && <span style={styles.chipOwner}>{owner}</span>}
-                </button>
-              )
-            })}
-          </div>
-
-          {unused.length > 0 && (
-            <div style={styles.hint}>
-              {unused.length} level{unused.length === 1 ? '' : 's'} in no bucket
-              {group.unmatched === null ? ' — dropped from the figure' : ` — shown as ${group.unmatched}`}.
-            </div>
-          )}
-          <label style={styles.levelRow} title="Levels in no bucket are dropped from the figure unless you name a catch-all">
-            <input
-              type="checkbox"
-              checked={group.unmatched !== null}
-              onChange={e => onEdit({ unmatched: e.target.checked ? 'other' : null })}
-              style={{ marginRight: 6 }}
-            />
-            Keep the rest as
-            <input
-              value={group.unmatched ?? ''}
-              disabled={group.unmatched === null}
-              onChange={e => onEdit({ unmatched: e.target.value })}
-              style={{ ...styles.bucketInput, marginLeft: 6 }}
-            />
-          </label>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** A bucket's name, committed on blur / Enter so a half-typed name never
- *  becomes a bucket (or merges into one) mid-keystroke. */
-export function BucketLabel({ label, onRename }: { label: string; onRename: (to: string) => void }) {
-  const [draft, setDraft] = useState(label)
-  useEffect(() => setDraft(label), [label])
-  return (
-    <input
-      value={draft}
-      onChange={e => setDraft(e.target.value)}
-      onBlur={() => {
-        const to = draft.trim()
-        if (to && to !== label) onRename(to)
-        else setDraft(label)
-      }}
-      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-      style={styles.bucketInput}
-      title="Renaming onto another bucket's name merges the two"
-    />
-  )
-}
-
-/** Which factor a row stands for — plain text, or, when the factor has
- *  combines, a dropdown of the slot's choices: the source and each combine.
- *  Choosing one hands it the slot (`combine.ts switchSlot`). The choices come
- *  from the backend (`alternatives`); nothing here works them out. */
-export function SlotName({
-  factor,
-  factors,
-  onSwitch,
-}: {
-  factor: FactorInfo
-  factors: FactorInfo[]
-  onSwitch: (source: string, choice: string) => void
-}) {
-  const choices = factor.alternatives ?? [factor.name]
-  if (choices.length < 2) return <>{factor.display}</>
-  const slot = factor.slot ?? factor.name
-  const display = (name: string) => factors.find(f => f.name === name)?.display ?? name
-  return (
-    <select
-      value={factor.name}
-      onChange={e => onSwitch(slot, e.target.value)}
-      onClick={e => e.stopPropagation()}
-      style={styles.select}
-      title={`${slot} or a combine of it — the choice replaces ${slot} everywhere`}
-    >
-      {choices.map(name => (
-        <option key={name} value={name}>
-          {name === slot ? display(name) : `${display(name)} (combined)`}
-        </option>
-      ))}
-    </select>
-  )
-}
-
-/** "+ Combine levels of…" — pick which factor to combine. A replaced source
- *  is offered too: a second combine of it is another choice in its dropdown. */
-export function BucketAdder({
-  factors,
-  onAdd,
-}: {
-  factors: FactorInfo[]
-  onAdd: (source: string, levels: (string | number)[]) => void
-}) {
-  if (factors.length === 0) return null
-  return (
-    <select
-      value=""
-      style={styles.variantAdd}
-      onChange={e => {
-        const factor = factors.find(f => f.name === e.target.value)
-        if (factor) onAdd(factor.name, factor.levels)
-      }}
-    >
-      <option value="">+ Combine levels of…</option>
-      {factors.map(factor => (
-        <option key={factor.name} value={factor.name}>
-          {factor.display}
-        </option>
-      ))}
-    </select>
-  )
-}
-
 /** Numeric bounds on the measure: the outlier trim, not a level picker. */
 export function RangeFilter({
   measure,
@@ -1373,7 +1052,6 @@ export function GroupingList({
   onToggle,
   onMove,
   onColor,
-  onSwitchSlot,
 }: {
   factors: FactorInfo[]
   layers: string[]
@@ -1384,8 +1062,6 @@ export function GroupingList({
   onToggle: (factor: string, on: boolean) => void
   onMove: (factor: string, delta: number) => void
   onColor: (factor: string | null) => void
-  /** The combine dropdown on a row name (`SlotName`). */
-  onSwitchSlot: (source: string, choice: string) => void
 }) {
   const groupable = factors.filter(f => f.group_available || layers.includes(f.name))
   const full = labelled >= maxLabelled
@@ -1409,12 +1085,7 @@ export function GroupingList({
             style={{ marginRight: 6 }}
           />
           <span style={styles.factorName}>
-            {(() => {
-              const factor = factors.find(f => f.name === name)
-              return factor
-                ? <SlotName factor={factor} factors={factors} onSwitch={onSwitchSlot} />
-                : display(name)
-            })()}
+            {display(name)}
           </span>
           <label style={styles.colorTag} title="Paint the marks by this layer's level (legend added; nothing moves)">
             <input
@@ -1472,7 +1143,7 @@ export function GroupingList({
               onChange={e => onToggle(factor.name, e.target.checked)}
               style={{ marginRight: 6 }}
             />
-            <SlotName factor={factor} factors={factors} onSwitch={onSwitchSlot} />
+            {factor.display}
           </label>
         ))}
       {layers.length === 0 && groupable.length === 0 && (

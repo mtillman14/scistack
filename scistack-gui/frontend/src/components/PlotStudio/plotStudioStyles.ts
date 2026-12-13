@@ -440,34 +440,6 @@ export const styles: Record<string, React.CSSProperties> = {
     fontSize: 9, color: 'var(--ps-text-muted-neutral)', background: 'var(--ps-control-alt)', borderRadius: 8,
     padding: '0 5px', minWidth: 14, textAlign: 'center',
   },
-  bucketRow: { display: 'flex', alignItems: 'center', gap: 4, padding: '1px 0' },
-  bucketLevel: {
-    fontSize: 10, color: 'var(--ps-text-secondary)', fontFamily: 'monospace',
-    minWidth: 54, overflow: 'hidden', textOverflow: 'ellipsis',
-  },
-  bucketArrow: { fontSize: 9, color: 'var(--ps-text-faint-grey)' },
-  bucketInput: {
-    flex: 1, minWidth: 40, background: 'var(--ps-surface)', color: 'var(--ps-text-body)',
-    border: '1px solid var(--ps-border-strong)', borderRadius: 3, fontSize: 10, padding: '1px 4px',
-  },
-  // Structure > Combine. The collapsed row reads as one line of text; the
-  // expanded editor is buckets, then one grid of the source's levels.
-  combineHead: {
-    flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6,
-    background: 'transparent', border: 'none', cursor: 'pointer', padding: '3px 0',
-    textAlign: 'left', color: 'var(--ps-text-body)',
-  },
-  combineFrom: {
-    fontSize: 10, color: 'var(--ps-text-muted-violet)', fontFamily: 'monospace',
-    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-  },
-  combineUse: {
-    flex: '0 0 auto', padding: '1px 6px', background: 'transparent', color: 'var(--ps-accent-text)',
-    border: '1px solid var(--ps-accent-border)', borderRadius: 4, cursor: 'pointer', fontSize: 10,
-  },
-  combineLine: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 },
-  combineLabel: { fontSize: 10, color: 'var(--ps-text-faint)', margin: '4px 0 2px' },
-  bucketTarget: { background: 'var(--ps-control)', borderRadius: 3 },
   chipGrid: { display: 'flex', flexWrap: 'wrap', gap: 3, margin: '2px 0 4px' },
   chip: {
     display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10, fontFamily: 'monospace',

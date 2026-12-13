@@ -7,13 +7,13 @@ import { copyFigurePng } from './clipboardPng'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
-import type { CombinesState } from './useCombines'
+import type { LayersState } from './useLayers'
 import type { PinReportState } from './usePinReport'
 import type { FigureSizeState } from './useFigureSize'
 
 /** PlotStudio: saving and exporting figures and data. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
-export function useExport(s: StudioCoreState & StepByStepState & CombinesState & PinReportState & FigureSizeState) {
+export function useExport(s: StudioCoreState & StepByStepState & LayersState & PinReportState & FigureSizeState) {
   const {
     sourceParams,
     derived,

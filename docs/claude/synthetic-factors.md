@@ -210,15 +210,15 @@ The one thing it adds to this note's model: a derived table may now change what
 tables at once** — the kind list is computed from the raw shape and everything
 else from the derived one. See `docs/claude/measure-shape-and-collapse.md`.
 
-## Combines: a synthetic factor that replaces a real one (2026-09-26)
+## Derived keys: factors read off another factor (2026-12-12)
 
-`groups.apply_level_groups` builds a factor from another factor's levels and,
-unlike every other synthetic factor here, **stands in for** that factor: the
-combine holds the source's slot and the source is collapsed away
-(`roles.complete_assignment`). It is also the one synthetic factor with a
-depth — source − 0.5 — because it is a coarsening of a place in the
-hierarchy, not a new axis. Rule, owners and traps:
-`docs/claude/grouping-and-collapse.md` § "Combines replace their source".
+`reduce.derived_keys.apply_derived_keys` adds a factor read off a table's
+column names or off another key's levels. Unlike the other synthetic
+factors here it is added where the variable's table is LOADED
+(`reduce.layers`), so it is in the stacked table and has a depth: innermost
+for column names, source - 0.5 for a key's levels. It replaced combines,
+which stood in for their source; a derived key does not, the source stays.
+Rule, owners and storage: `docs/claude/plot-layers-and-levels.md`, "Derived keys".
 
 ## See also
 

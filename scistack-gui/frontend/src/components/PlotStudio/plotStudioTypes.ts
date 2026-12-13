@@ -98,19 +98,12 @@ export interface FactorInfo {
   group_available?: boolean
   group_reason?: string | null
   /** How many schema keys pin one of this factor's values — 1 for `subject`
-   *  and for a subject-level grouping column, 2 for `session`. A combine sits
-   *  just above its source (e.g. 1.5). Null for a variant axis, which is not a
+   *  and for a subject-level grouping column, 2 for `session`. A key derived from
+   *  another sits just above its source (e.g. 0.5). Null for a variant axis, which is not a
    *  place in the hierarchy. The sort key for the grouping list; see `groups.ts`. */
   depth?: number | null
-  /** On a combine: the factor it combines (and whose slot it holds). */
-  combined_from?: string | null
-  /** On a source replaced by an active combine: that combine. Such a factor
-   *  is collapsed by the backend and listed only through the dropdown. */
-  combined_into?: string | null
-  /** The slot this factor stands in (its source, or itself) and every choice
-   *  for it — the Grouping / Factors dropdown. One choice: plain text. */
-  slot?: string
-  alternatives?: string[]
+  /** On a derived key: the key (or the column-name factor) it is read from. */
+  derived_from?: string | null
 }
 
 /** A variable joined in as a factor, or one column of it.

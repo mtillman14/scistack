@@ -56,7 +56,6 @@ from .spec import (
     HistogramOptions,
     KdeOptions,
     Layer,
-    LevelGroup,
     LocationFilter,
     PlotKind,
     PlotSpec,
@@ -184,7 +183,6 @@ class CompiledSpec:
     filters: list[Filter] = field(default_factory=list)
     location_filter: LocationFilter = field(default_factory=LocationFilter)
     factor_variables: list[FactorVariable] = field(default_factory=list)
-    level_groups: list[LevelGroup] = field(default_factory=list)
     #: The axis-line layers (``reduce.reference``).
     references: list[AxisLine] = field(default_factory=list)
     figure_level: str | None = None
@@ -194,6 +192,8 @@ class CompiledSpec:
     #: The plot's own key order (``PlotSpec.key_order``); already applied to
     #: the stacked table this spec is read with.
     key_order: list[str] = field(default_factory=list)
+    #: Pairs of keys that must agree (``PlotSpec.key_matches``).
+    key_matches: list[tuple[str, str]] = field(default_factory=list)
     summary: bool = False
     shade: str = "mono"
     #: The lead layer's level (``Layer.level``; ``model.levels``).
@@ -683,11 +683,11 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
         filters=_stacked_filters(spec, plotted),
         location_filter=spec.location_filter,
         factor_variables=list(spec.factor_variables),
-        level_groups=list(spec.level_groups),
         references=axis_lines,
         figure_level=spec.figure_level,
         mark_level=spec.mark_level,
         key_order=list(spec.key_order),
+        key_matches=list(spec.key_matches),
         name=spec.name,
         layers=list(spec.layers),
         layer_styles={

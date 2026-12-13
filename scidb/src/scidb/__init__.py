@@ -127,6 +127,13 @@ from scidb.store.key_order_suggest import apply_key_order_suggestion, suggest_ke
 # Who this process writes as in the commit log (sciduckdb.commit_log owns it):
 # the GUI server and MATLAB's configure_database set it; scripts keep "script".
 from sciduckdb.commit_log import set_writer_kind
+from scidb.store.derived_keys import (
+    DerivedKeyRefused,
+    delete_derived_key,
+    derived_key,
+    derived_keys,
+    set_derived_key,
+)
 from scidb.store.key_orders import (
     KeyOrderRefused,
     delete_key_order,
@@ -358,6 +365,12 @@ __all__ = [
     "key_orders",
     "set_key_order",
     "delete_key_order",
+    # Derived keys (plots and statistics only; scidb.store.derived_keys)
+    "DerivedKeyRefused",
+    "derived_key",
+    "derived_keys",
+    "set_derived_key",
+    "delete_derived_key",
     "suggest_key_orders",
     "apply_key_order_suggestion",
     "set_writer_kind",

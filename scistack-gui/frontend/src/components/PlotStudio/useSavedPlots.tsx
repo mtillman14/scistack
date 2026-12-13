@@ -6,7 +6,7 @@ import { type SaveResult } from './SavedPlotsRail'
 import { Spec, Capabilities } from './plotStudioTypes'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
-import type { CombinesState } from './useCombines'
+import type { LayersState } from './useLayers'
 import type { PinReportState } from './usePinReport'
 import type { FigureSizeState } from './useFigureSize'
 import type { ExportState } from './useExport'
@@ -14,7 +14,7 @@ import { instanceSaveParams } from './plotInstance'
 
 /** PlotStudio: saved plots. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
-export function useSavedPlots(s: StudioCoreState & StepByStepState & CombinesState & PinReportState & FigureSizeState & ExportState) {
+export function useSavedPlots(s: StudioCoreState & StepByStepState & LayersState & PinReportState & FigureSizeState & ExportState) {
   const {
     csvPath,
     describe,

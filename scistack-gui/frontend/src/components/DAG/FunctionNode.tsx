@@ -8,7 +8,7 @@
  *   - Run output is sent to the sidebar Runs tab via RunLogContext.
  */
 
-import { showMessage } from '../dialogs'
+import { askConfirm, showMessage } from '../dialogs'
 import { chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
 import { openDataView } from '../DataView/openDataView'
 import { useState, useCallback, useEffect, useRef } from 'react'
@@ -71,6 +71,10 @@ interface FunctionNodeData {
   // services/step_status_service. Colour still answers "needs running?";
   // the chip says why (stepVerdict.ts).
   verdict?: StepVerdict
+  // Present only when this function's .m file can be put back to the version
+  // that last ran (services/step_status_service.restore_offer; scimatlab
+  // decides). `text` says what would change.
+  restore_code?: { text: string }
   // The picker's pair (include prefixes + exclude_levels rule); null = all.
   schemaSelection?: { include: [string, string][][]; exclude_levels: Record<string, string[]> } | null
   schemaLevel?: string[] | null
@@ -392,6 +396,29 @@ function PipelineFunctionNode({ id, data }: Props) {
     }
   }, [finishRun])
 
+  const handleRestoreCode = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const offer = data.restore_code
+    if (!offer) return
+    const ok = await askConfirm(
+      `Replace this function's file with the code that made the stored data?\n\n${offer.text}\n\n` +
+      'Use this when this computer\'s copy of the file is behind (edits not pulled). ' +
+      'A file that was never run is kept beside it as .bak.',
+      'Use last-run code',
+    )
+    if (!ok) return
+    try {
+      const res = await callBackend('restore_function_code', { name: data.label }) as {
+        ok: boolean; text: string; backup?: string | null
+      }
+      console.info(`[restore] ${data.label}: ${res.text}`)
+      if (!res.ok) void showMessage(`Nothing was changed.\n${res.text}`)
+      else if (res.backup) void showMessage(`${res.text}\n\nThe replaced file is at:\n${res.backup}`)
+    } catch (err) {
+      void showMessage(`Could not restore '${data.label}': ${(err as Error).message}`)
+    }
+  }, [data.label, data.restore_code])
+
   const handleOpenSource = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
     try {
@@ -569,6 +596,18 @@ function PipelineFunctionNode({ id, data }: Props) {
               }}
             >
               {data.verdict.new_chip}
+            </button>
+          )}
+          {data.restore_code && (
+            <button
+              type="button"
+              className="nodrag"
+              data-testid="restore-code-chip"
+              style={{ ...styles.verdictChip, ...CHIP_TONES.info }}
+              title={`${data.restore_code.text}\nClick to put the file back to the code that last ran.`}
+              onClick={handleRestoreCode}
+            >
+              ↩ Use last-run code
             </button>
           )}
         </div>

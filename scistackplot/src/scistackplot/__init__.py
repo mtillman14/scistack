@@ -102,6 +102,7 @@ from .model.roles import (
     validate,
     with_requirements_for,
 )
+from .model.derived import DerivedKey, merged as merged_derived_keys
 from .model.restore import NoteKind, RestoreError, RestoreNote, Restored, reconcile, restore_spec
 from .model.presets import FieldClass, apply_preset, make_template, shape_warning
 from .model import CANVAS_TEXT_FIELDS
@@ -159,7 +160,6 @@ from .model.spec import (
     FacetOptions,
     FactorVariable,
     Filter,
-    LevelGroup,
     LocationFilter,
     MatchOp,
     Matcher,
@@ -370,7 +370,8 @@ __all__ = [
     "presets_payload",
     "Filter",
     "FactorVariable",
-    "LevelGroup",
+    "DerivedKey",
+    "merged_derived_keys",
     "LocationFilter",
     "Layer",
     "Slot",

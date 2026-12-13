@@ -27,7 +27,7 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
-import { addColumnKey, removeColumnKey, renameColumnKey, setColumnKeyLevel } from './columnKeys.js'
+import { setKeyMatch, withOwnKeys, type DerivedKeys } from './derivedKeys.js'
 import {
   X_SLOT,
   Y_SLOT,
@@ -124,16 +124,18 @@ export type PlotSpecAction =
   // Figure (layers.ts)
   /** `keys`: the plot's key order, so a default mark level left above the
    *  new figure level is dropped (`layers.setFigureLevel`). */
-  | { type: 'setFigureLevel'; level: string | null; keys?: string[] }
+  /** `innermost`: the keys read from column names (they nest innermost). */
+  | { type: 'setFigureLevel'; level: string | null; keys?: string[]; innermost?: string[] }
   // Levels first (layers.ts)
   | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
   | { type: 'removeGroupingVariable'; name: string }
-  | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[] }
+  | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[]; byDefault?: Arrangement }
   | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
-  | { type: 'addColumnKey'; variable: string; name: string; columns: string[] }
-  | { type: 'setColumnKeyLevel'; variable: string; key: string; column: string; level: string }
-  | { type: 'renameColumnKey'; variable: string; from: string; to: string }
-  | { type: 'removeColumnKey'; variable: string; key: string }
+  /** The plot's OWN derived keys (`derivedKeys.ownAfter` works them out);
+   *  `renamedFrom` -> `renamedTo` (null: removed) is followed by everything
+   *  in the spec that names the key. */
+  | { type: 'setOwnDerivedKeys'; keys: DerivedKeys; renamedFrom?: string; renamedTo?: string | null }
+  | { type: 'setKeyMatch'; key: string; other: string | null }
   | { type: 'setSummary'; summary: boolean; layer?: string }
   | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
@@ -230,21 +232,17 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     case 'setTimeZone':
       return { ...spec, time_zone: action.mode }
     case 'setFigureLevel':
-      return setFigureLevel(spec, action.level, action.keys)
+      return setFigureLevel(spec, action.level, action.keys, action.innermost)
     case 'setKeyOrder':
       return setKeyOrder(spec, action.order, action.dataset)
     case 'removeGroupingVariable':
       return removeGroupingVariable(spec, action.name)
     case 'setArrangement':
-      return setArrangement(spec, action.key, action.how, action.keys)
-    case 'addColumnKey':
-      return addColumnKey(spec, action.variable, action.name, action.columns)
-    case 'setColumnKeyLevel':
-      return setColumnKeyLevel(spec, action.variable, action.key, action.column, action.level)
-    case 'renameColumnKey':
-      return renameColumnKey(spec, action.variable, action.from, action.to)
-    case 'removeColumnKey':
-      return removeColumnKey(spec, action.variable, action.key)
+      return setArrangement(spec, action.key, action.how, action.keys, action.byDefault)
+    case 'setOwnDerivedKeys':
+      return withOwnKeys(spec, action.keys, action.renamedFrom, action.renamedTo)
+    case 'setKeyMatch':
+      return setKeyMatch(spec, action.key, action.other)
     case 'setSlotColumns':
       return setSlotColumns(spec, action.layer, action.slot, action.columns, action.all)
     case 'addBlankLayer':

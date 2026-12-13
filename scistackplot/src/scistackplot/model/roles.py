@@ -335,35 +335,22 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
     """
     roles = {name: role for name, role in spec.roles.items() if table.has_factor(name)}
 
-    # Combines (`groups.apply_level_groups`). THE owner of "a replaced source
-    # is collapsed": every reader of roles comes through here, so the source
-    # can never group, facet or fan out while its combine holds the slot —
-    # each combined level is the average of the source levels in it. A combine
-    # the spec gives no role takes its source's, which is the slot move the
-    # panel makes explicitly (`combine.ts switchSlot`) for a spec written some
-    # other way (an endpoint, a hand-edited saved plot).
-    for factor in table.factors:
-        source = factor.combined_from
-        if source and factor.name not in roles and source in spec.roles:
-            roles[factor.name] = spec.roles[source]
-            Log.debug(
-                "combine %r takes %r's role %s", factor.name, source, spec.roles[source],
-                layer=LAYER,
-            )
-    for factor in table.factors:
-        if factor.combined_into and roles.get(factor.name) is not Role.COLLAPSE:
-            if factor.name in roles:
-                Log.debug(
-                    "%r is replaced by combine %r — collapsed (spec said %s)",
-                    factor.name, factor.combined_into, roles[factor.name],
-                    layer=LAYER,
-                )
-            roles[factor.name] = Role.COLLAPSE
-
     # The plot level ("one figure per subject") derives a role for every
-    # schema key the spec left unset. An explicit role always wins.
+    # schema key the spec left unset. An explicit role wins: it says WHERE a
+    # key the layer is grouped by goes (on the axes, or a panel each). It
+    # never makes a key split the marks: Group by alone does that (user
+    # decision 2026-12-12), so a key the layer's Group by averages stays
+    # averaged whatever arrangement is stored for it.
     if spec.figure_level is not None:
+        partitioned = getattr(spec, "level", None) is not None
         for name, role in figure_level_roles(spec, table).items():
+            said = roles.get(name)
+            if partitioned and role is Role.COLLAPSE and said in (Role.FACET, Role.GROUP):
+                Log.debug(
+                    "[partition] %s is arranged as %s but the Group by averages it: averaged",
+                    name, said.value, layer=LAYER,
+                )
+                roles[name] = Role.COLLAPSE
             roles.setdefault(name, role)
 
     defaulted_variant: str | None = None
@@ -390,7 +377,7 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
         # (``PlotSpec.key_order`` naming ``Layer``): ``ordered_groups`` did.
         groups = [defaulted_variant, *[g for g in groups if g != defaulted_variant]]
 
-    color = spec.color if spec.color in groups else None
+    color = spec.color if paints(spec.color, roles) else None
     if color is None and defaulted_variant is not None:
         color = defaulted_variant
     return Assignment(roles=roles, groups=groups, color=color)
@@ -440,12 +427,12 @@ def default_figure_level(
 def hierarchy_keys(table: LongTable) -> list[str]:
     """The keys a plot level can sort: plain factors with a schema depth
     (schema keys and joined factor variables), outermost first. Variant
-    axes, struct fields and combine-replaced sources keep their own rules."""
+    axes, struct fields keep their own rules."""
     depths = table.factor_depths
     keys = [
         f.name
         for f in _plain(table)
-        if depths.get(f.name) is not None and not f.combined_into
+        if depths.get(f.name) is not None
     ]
     return sorted(keys, key=lambda name: (depths[name], keys.index(name)))
 
@@ -531,10 +518,6 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
             x_keys, panels = ticks
         elif not x_keys and on_keys:
             x_keys = [inside[0]]
-            # A colour key always splits the marks (decision 5; the same
-            # rule `levels.tick_keys` applies under a level).
-            if colour is not None and colour not in x_keys:
-                x_keys.append(colour)
         for key in inside:
             derived[key] = (
                 Role.GROUP if key in x_keys else Role.FACET if key in panels else Role.COLLAPSE
@@ -563,7 +546,7 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     # roles, and the completion default (ITERATE) would otherwise turn
     # "one figure per subject" into one figure per subject AND dict key.
     fields = [f.name for f in table.factors if f.is_field]
-    # A table whose column names were read as keys (PlotSpec.column_keys):
+    # A table whose column names were read as keys (PlotSpec.derived_keys):
     # those keys now say how its columns are split, so the column factor is
     # averaged within each mark like any key a Group by leaves out, instead
     # of one panel per column.
@@ -631,8 +614,8 @@ def collapse_order(roles: dict[str, Role], table: LongTable) -> list[str]:
     counts once however many trials it has. Field factors (``ColName``) sit
     inside a record and go first of all; a joined factor variable carries the
     depth of the key it hangs off (``FactorInfo.depth``) and collapses with
-    it; a combine sits just above its source (``groups.apply_level_groups``),
-    so a replaced source averages away before its combine; a factor with no
+    it; a key derived from another sits just above its source (``reduce.derived_keys``),
+    so the source averages away before it; a factor with no
     depth is not in the hierarchy and goes last.
 
     The LAST entry is the sample (:func:`sample_key`). One owner, read by
@@ -705,7 +688,7 @@ def line_recurrence(
     * the span has no depth but is synthetic — ``ColName`` (the fields of
       one record) or a variant / code axis (the same record, processed
       again): every record has every level: **True**;
-    * anything else without a depth (a key with no place, a combine of a
+    * anything else without a depth (a key with no place, a key derived from a
       depthless factor, no tick layer at all): **None** — cannot be told, and the
       caller draws points.
     """
@@ -1214,8 +1197,8 @@ def grouping_layers(
     assignment = complete_assignment(spec, table)
     roles = roles if roles is not None else assignment.roles
     groups = spec.ordered_groups(roles, table.factor_depths)
-    color = spec.color if spec.color in groups else (
-        assignment.color if assignment.color in groups else None
+    color = spec.color if paints(spec.color, roles) else (
+        assignment.color if paints(assignment.color, roles) else None
     )
     kind = kind or spec.kind
     if shape is None:
@@ -1375,32 +1358,25 @@ def kind_requirement(
     return None
 
 
-def _validate_combines(spec: PlotSpec, table: LongTable) -> None:
-    """Refuse combines that cannot be applied as written.
+def paints(colour: "str | None", roles: "dict[str, Role]") -> bool:
+    """Whether ``colour`` can paint the marks: every record of a mark shares
+    one level of it. True for a key the marks are split by, on the axes
+    (GROUP), between panels (FACET) or between figures (ITERATE); False for
+    a key they are averaged over. Colour never splits anything itself."""
+    return colour is not None and roles.get(colour) in (Role.GROUP, Role.FACET, Role.ITERATE)
 
-    ``table`` is the derived table (``groups.apply_level_groups`` already
-    ran), which skips these with a WARN so a panel still draws; a figure the
-    user resolves or exports is refused instead, naming the fix.
-    """
-    active: dict[str, str] = {}
-    for group in spec.level_groups:
-        if not (group.name and group.source and group.active):
-            continue
-        if group.source in active:
-            raise RoleError(
-                f"Two combines replace {group.source!r} at once: "
-                f"{active[group.source]!r} and {group.name!r}. Choose one in "
-                f"{group.source!r}'s dropdown."
-            )
-        active[group.source] = group.name
-        if (
-            table.has_factor(group.name)
-            and table.factor(group.name).combined_from != group.source
-        ):
-            raise RoleError(
-                f"The combine {group.name!r} has the name of an existing factor. "
-                f"Rename the combine."
-            )
+
+def colour_unpainted(colour: str, roles: "dict[str, Role]") -> str:
+    """Why a colour key the marks are not split by paints nothing, in the
+    rail's words. The one statement of it: ``validate`` logs it and the
+    capability report sends it."""
+    role = roles.get(colour)
+    if role is Role.COLLAPSE:
+        return (
+            f"each mark is averaged over {colour}, so it has no single {colour} to be "
+            f"coloured by. Tick {colour} in Group by to colour by it."
+        )
+    return f"{colour} is not a key of this plot's marks."
 
 
 @takes_compiled
@@ -1590,29 +1566,19 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
             f"Table factors: {table.factor_names}"
         )
 
-    _validate_combines(spec, table)
 
     shape = table.shape_of(spec.y_measure)
     assignment = complete_assignment(spec, table)
     roles = assignment.roles
 
     # --- colour names a grouping layer -----------------------------------
-    replaced = (
-        table.factor(spec.color).combined_into
-        if spec.color is not None and table.has_factor(spec.color)
-        else None
-    )
-    if replaced:
-        raise RoleError(
-            f"color={spec.color!r} names a factor the combine {replaced!r} "
-            f"replaces, so it no longer groups the marks. Colour {replaced!r} "
-            f"instead, or switch the slot back to {spec.color!r}."
-        )
-    if spec.color is not None and spec.color not in assignment.groups:
-        raise RoleError(
-            f"color={spec.color!r} is not a grouping layer (groups: "
-            f"{assignment.groups}). Colour labels a layer that already groups "
-            f"the marks — add {spec.color!r} to the grouping first."
+    if spec.color is not None and not paints(spec.color, roles):
+        # Colour is paint (user decision 2026-12-12): it never splits the
+        # marks, so a colour key the marks are not split by paints nothing
+        # rather than refusing the figure. `colour_unpainted` says why.
+        Log.info(
+            "[colour] %s paints nothing: %s",
+            spec.color, colour_unpainted(spec.color, roles), layer=LAYER,
         )
 
     # --- grouping per shape ----------------------------------------------

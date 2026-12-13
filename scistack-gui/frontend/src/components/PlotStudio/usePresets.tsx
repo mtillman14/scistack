@@ -7,7 +7,7 @@ import { Spec, Capabilities } from './plotStudioTypes'
 import SavedPlotsRail from './SavedPlotsRail'
 import type { StudioCoreState } from './useStudioCore'
 import type { StepByStepState } from './useStepByStep'
-import type { CombinesState } from './useCombines'
+import type { LayersState } from './useLayers'
 import type { PinReportState } from './usePinReport'
 import type { FigureSizeState } from './useFigureSize'
 import type { ExportState } from './useExport'
@@ -15,7 +15,7 @@ import type { SavedPlotsState } from './useSavedPlots'
 
 /** PlotStudio: presets. Moved verbatim out of usePlotStudio (grug
  *  plotstudio_split); called in order by usePlotStudio. */
-export function usePresets(s: StudioCoreState & StepByStepState & CombinesState & PinReportState & FigureSizeState & ExportState & SavedPlotsState) {
+export function usePresets(s: StudioCoreState & StepByStepState & LayersState & PinReportState & FigureSizeState & ExportState & SavedPlotsState) {
   const {
     spec,
     setSpec,

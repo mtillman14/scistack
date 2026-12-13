@@ -1053,6 +1053,51 @@ def function_versions(duck, fn_names) -> dict:
     return out
 
 
+def last_run_versions(duck, fn_names=None) -> dict:
+    """``{fn_name: {"function_hash", "last_saved", "hashes"}}`` — the version
+    of each function that most recently SAVED a record, and every version it
+    has recorded (``hashes``, any order).
+
+    "Most recently saved", not "first saved" (:func:`function_versions`
+    numbers by that): this answers "which code is my newest data made by",
+    which is the version a checkout on another machine has to hold for that
+    data to read current. A record with no ``_record_save`` row (superseded
+    history that was trimmed) falls back to its ``created_at``.
+
+    *fn_names* None means every function with a recorded invocation.
+    """
+    rows = duck.fetchall(
+        "SELECT inv.function_name, inv.function_hash, "
+        "MAX(COALESCE(CAST(rs.timestamp AS VARCHAR), CAST(r.created_at AS VARCHAR))) "
+        "FROM _invocation inv "
+        "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
+        "JOIN _record r ON r.record_id = io.output_record_id "
+        "LEFT JOIN _record_save rs ON rs.record_id = r.record_id "
+        "WHERE inv.function_hash <> '' AND inv.function_name <> ? "
+        "GROUP BY inv.function_name, inv.function_hash",
+        [SAVE_FUNCTION_NAME],
+    )
+    wanted = None if fn_names is None else set(fn_names)
+    by_name: dict = {}
+    for fn_name, fn_hash, last_saved in rows:
+        if wanted is not None and fn_name not in wanted:
+            continue
+        by_name.setdefault(fn_name, []).append((last_saved or "", fn_hash))
+    out = {}
+    for fn_name, versions in by_name.items():
+        last_saved, fn_hash = max(versions)
+        out[fn_name] = {
+            "function_hash": fn_hash,
+            "last_saved": last_saved or None,
+            "hashes": [h for _t, h in versions],
+        }
+    logger.debug(
+        "last_run_versions: %s",
+        {n: (v["function_hash"][:12], len(v["hashes"])) for n, v in sorted(out.items())},
+    )
+    return out
+
+
 def code_version_ordinals(duck, fn_names) -> dict:
     """``{fn_name: {fn_hash: "vN"}}`` for functions holding **more than one**
     version, numbered by each version's earliest save.

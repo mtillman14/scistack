@@ -82,6 +82,18 @@ export function GroupByRow({ layer, info, levelName, onChange }: Props) {
         </button>
       </div>
       <div style={styles.hint} data-testid="layer-averages">{info.marks_text}</div>
+      {info.unpainted && (
+        <button
+          type="button"
+          data-testid="group-by-tick-colour"
+          data-key={info.unpainted}
+          title={`Split the marks by ${info.unpainted} too, so each one has a single ${info.unpainted} to be coloured by`}
+          onClick={() => write(toggledGroupBy(info, info.unpainted as string), `tick colour key ${info.unpainted}`)}
+          style={styles.linkButton}
+        >
+          Group by {levelName(info.unpainted)} too
+        </button>
+      )}
     </div>
   )
 }

@@ -15,6 +15,7 @@ import {
   WHOLE_DATASET,
   arrangedKeys,
   arrangementOf,
+  groupedKeys,
   blankLayer,
   chooseLayerFunction,
   fillSlot,
@@ -56,7 +57,7 @@ test('a blank layer is never filled, even with a variable, until it has a type',
 
 test('its variable gives a blank layer its type, its slot and its name', () => {
   const spec: PlotSpec = { layers: [blankLayer({ layers: [] })] }
-  // What useCombines.fillLayerInput does with plot_layer_label's answer.
+  // What useLayers.fillLayerInput does with plot_layer_label's answer.
   const typed = setLayerKind(spec, 'Layer', 'bar', ['value'])
   const filled = fillSlot(typed, 'Layer', 'value', 'StepLength', { 'Code:f': 'v2' }, BLANK_LAYER_NAME)
   assert.deepEqual(filled.layers, [
@@ -153,28 +154,45 @@ test('the keys to arrange are the ones between the figure and the marks', () => 
   assert.deepEqual(arrangedKeys(KEYS, 'subject', null), ['session', 'trial'])
 })
 
-test('arranging a key writes its role, the grouping order and the colour', () => {
+test('arranging a key stores a role only for the choice that is not its default', () => {
   const spec: PlotSpec = { figure_level: 'subject', layers: [] }
-  assert.equal(arrangementOf(spec, 'session'), 'auto')
+  // A key shares the axes unless made a panel (Group by splits within the
+  // panel by default).
+  assert.equal(arrangementOf(spec, 'session'), 'axes')
 
   const panels = setArrangement(spec, 'session', 'panels', KEYS)
-  assert.deepEqual([panels.roles, panels.groups, panels.color ?? null], [{ session: 'facet' }, [], null])
+  assert.deepEqual([panels.roles, panels.groups], [{ session: 'facet' }, []])
   assert.equal(arrangementOf(panels, 'session'), 'panels')
 
-  const colour = setArrangement(panels, 'session', 'colour', KEYS)
-  assert.deepEqual([colour.roles, colour.groups, colour.color], [{ session: 'group' }, ['session'], 'session'])
-  assert.equal(arrangementOf(colour, 'session'), 'colour')
+  // Back to the default: nothing is stored.
+  const axes = setArrangement(panels, 'session', 'axes', KEYS)
+  assert.deepEqual([axes.roles, axes.groups], [{}, []])
 
-  // A second grouped key is placed in the keys' order, not appended.
-  const both = setArrangement(setArrangement(spec, 'trial', 'axes', KEYS), 'session', 'axes', KEYS)
-  assert.deepEqual(both.groups, ['session', 'trial'])
-  assert.equal(arrangementOf(both, 'trial'), 'axes')
+  // Several keys between panels at once.
+  const two = setArrangement(panels, 'trial', 'panels', KEYS)
+  assert.deepEqual(two.roles, { session: 'facet', trial: 'facet' })
+})
 
-  // Same axes without colour drops the colour it had; automatic drops everything.
-  const axes = setArrangement(colour, 'session', 'axes', KEYS)
-  assert.deepEqual([axes.roles, axes.groups, axes.color], [{ session: 'group' }, ['session'], null])
-  const auto = setArrangement(colour, 'session', 'auto', KEYS)
-  assert.deepEqual([auto.roles, auto.groups, auto.color], [{}, [], null])
+test('a table\'s columns are a panel each by default, and share the axes when told', () => {
+  const spec: PlotSpec = { figure_level: 'subject', layers: [] }
+  assert.equal(arrangementOf(spec, 'ColName', 'panels'), 'panels')
+  const axes = setArrangement(spec, 'ColName', 'axes', [...KEYS, 'ColName'], 'panels')
+  assert.deepEqual([axes.roles, axes.groups], [{ ColName: 'group' }, ['ColName']])
+  assert.equal(arrangementOf(axes, 'ColName', 'panels'), 'axes')
+  const back = setArrangement(axes, 'ColName', 'panels', [...KEYS, 'ColName'], 'panels')
+  assert.deepEqual([back.roles, back.groups], [{}, []])
+})
+
+test('a role saved as "same axes" still reads as that, and arranging never touches the colour', () => {
+  const spec: PlotSpec = { figure_level: 'subject', roles: { session: 'group' }, groups: ['session'], color: 'session', layers: [] }
+  assert.equal(arrangementOf(spec, 'session'), 'axes')
+  const panels = setArrangement(spec, 'session', 'panels', KEYS)
+  assert.deepEqual([panels.roles, panels.groups, panels.color], [{ session: 'facet' }, [], 'session'])
+})
+
+test('only a key some layer is grouped by can be placed', () => {
+  assert.deepEqual(groupedKeys(KEYS, [['trial'], null, ['session', 'trial']]), ['session', 'trial'])
+  assert.deepEqual(groupedKeys(KEYS, [[], undefined]), [])
 })
 
 test('arranging one key leaves another key\'s colour alone', () => {
@@ -185,6 +203,29 @@ test('arranging one key leaves another key\'s colour alone', () => {
 
 // ---- key order -----------------------------------------------------------------
 
+test('reordering the keys keeps where each key inside the figure was placed', () => {
+  // Seen in the browser (2026-12-12): session and trial both panels, trial
+  // moved above session, and both were back on the axes.
+  const spec: PlotSpec = {
+    figure_level: 'subject', layers: [],
+    roles: { session: 'facet', trial: 'facet', ColName: 'group', subject: 'collapse' }, groups: ['ColName'],
+  }
+  const moved = setKeyOrder(spec, ['subject', 'trial', 'session'], KEYS)
+  assert.deepEqual(moved.key_order, ['subject', 'trial', 'session'])
+  // Placements kept (a table's columns too: not a key of the order); the
+  // older per-key role is cleared as before.
+  assert.deepEqual(moved.roles, { session: 'facet', trial: 'facet', ColName: 'group' })
+  assert.deepEqual(moved.groups, ['ColName'])
+  // A key lifted above the figure's level makes figures: its placement goes.
+  const lifted = setKeyOrder(spec, ['session', 'subject', 'trial'], KEYS)
+  assert.deepEqual(lifted.roles, { trial: 'facet', ColName: 'group' })
+  // The whole dataset in one figure: every key is inside it.
+  const whole = setKeyOrder({ ...spec, figure_level: '*' }, ['session', 'subject', 'trial'], KEYS)
+  assert.deepEqual(whole.roles, { session: 'facet', trial: 'facet', ColName: 'group' })
+  // No plot level: no key is inside a figure, so no key's placement is kept.
+  assert.deepEqual(setKeyOrder({ ...spec, figure_level: null }, ['session', 'subject', 'trial'], KEYS).roles, { ColName: 'group' })
+})
+
 test('moving a key up or down', () => {
   assert.deepEqual(moveKey(KEYS, 'session', -1), ['session', 'subject', 'trial'])
   assert.deepEqual(moveKey(KEYS, 'session', 1), ['subject', 'trial', 'session'])
@@ -193,10 +234,10 @@ test('moving a key up or down', () => {
   assert.equal(moveKey(KEYS, 'nope', 1), KEYS)
 })
 
-test('the plot\'s own key order is written only when it differs from the dataset\'s, and clears the roles', () => {
-  const spec: PlotSpec = { figure_level: 'session', roles: { trial: 'facet' }, groups: ['x'], layers: [] }
+test('the plot\'s own key order is written only when it differs from the dataset\'s, and clears the older roles', () => {
+  const spec: PlotSpec = { figure_level: 'session', roles: { trial: 'facet', subject: 'iterate' }, groups: ['x'], layers: [] }
   const own = setKeyOrder(spec, ['session', 'subject', 'trial'], KEYS)
-  assert.deepEqual([own.key_order, own.roles, own.groups], [['session', 'subject', 'trial'], {}, []])
+  assert.deepEqual([own.key_order, own.roles, own.groups], [['session', 'subject', 'trial'], { trial: 'facet' }, []])
   assert.equal('key_order' in setKeyOrder(own, KEYS, KEYS), false)
   assert.equal('key_order' in setKeyOrder(own, [], KEYS), false)
   const viaReducer = plotSpecReducer(spec, { type: 'setKeyOrder', order: moveKey(KEYS, 'session', -1), dataset: KEYS })!

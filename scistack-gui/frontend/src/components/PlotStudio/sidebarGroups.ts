@@ -120,6 +120,24 @@ const ROLE_WORDS: [string, string][] = [
   ['collapse', 'collapse'],
 ]
 
+/** What the marks are painted by, as the BACKEND settled it: each drawn
+ *  layer's own Colour by, else the figure's (`partition.colour_of`, reported
+ *  in `capabilities.marks[].color`; `grouping.color` before a figure level
+ *  is set). Layers painted by different keys read "a / b", as the legend's
+ *  title does. '' when nothing paints them.
+ *
+ *  The rail's read-only texts read this and never `spec.color`: that is
+ *  only the figure's setting, and showed "Coloured by trial" over a layer
+ *  painted by session (2026-12-12). */
+export function paintedBy(capabilities: {
+  grouping?: { color?: string | null }
+  marks?: { color: string | null; reference?: boolean }[]
+} | null | undefined): string {
+  const drawn = (capabilities?.marks ?? []).filter(mark => !mark.reference)
+  const keys = drawn.length > 0 ? drawn.map(mark => mark.color) : [capabilities?.grouping?.color ?? null]
+  return [...new Set(keys.filter((key): key is string => Boolean(key)))].join(' / ')
+}
+
 export function structureSummary(args: {
   /** Grouping layers, innermost first — as the GroupingList shows them. */
   grouped: string[]

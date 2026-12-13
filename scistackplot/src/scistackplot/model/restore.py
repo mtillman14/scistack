@@ -210,7 +210,6 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
       ``roles.validate`` refuses a name that is no factor and the figure would
       not draw at all.
     """
-    from ..reduce.groups import apply_level_groups
     from ..reduce.panel_assignment import with_panels
     from .compiled import LAYER_FACTOR
     from .roles import unknown_role_names
@@ -247,7 +246,7 @@ def reconcile(spec: PlotSpec, table: LongTable) -> Restored:
             )
 
     try:
-        derived = apply_level_groups(spec, with_panels(spec.layers, spec.figure_level, table))
+        derived = with_panels(spec.layers, spec.figure_level, table)
     except Exception as exc:  # the figure will report this itself; don't mask it
         Log.warn(
             "[reconcile] could not derive the level-group table (%s); "

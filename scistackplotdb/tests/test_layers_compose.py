@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 from matplotlib.collections import PathCollection, PolyCollection
 from matplotlib.colors import to_rgba
-from scistackplot import Layer, PlotKind, PlotSpec, Slot, resolve
+from scistackplot import Layer, PlotKind, PlotSpec, Role, Slot, resolve
 from scistackplot.render import render_matplotlib
 
 from conftest import EVENT_TIMES, SESSIONS, SUBJECTS, TRIALS
@@ -76,6 +76,8 @@ def _band_and_scatter() -> PlotSpec:
             ),
         ],
         figure_level="subject",
+        # A panel per session (keys share the axes unless placed so).
+        roles={"session": Role.FACET},
     )
 
 
@@ -90,7 +92,7 @@ def test_a_band_over_trials_with_one_scatter_point_per_trial_on_top(scaled):
     figures = resolve(spec, ScidbSource(scaled).layer_table(spec))
 
     # One figure per subject; inside it, session is the panel key for BOTH
-    # layers (the keys between the level and the deepest), so they share panels.
+    # layers (placed between panels by the spec), so they share panels.
     assert [str(f.figure_key["subject"]) for f in figures] == SUBJECTS
     for figure in figures:
         assert sorted(str(p.key["session"]) for p in figure.panels) == sorted(SESSIONS)

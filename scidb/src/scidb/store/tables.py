@@ -1123,6 +1123,24 @@ SCHEMA_KEY_ORDER = _core_log(
     kept="the dataset's key orders: they go with the keys, not with the data",
 )
 
+# The project's derived keys (scidb.store.derived_keys, THE owner): a key
+# read off another key's levels, or off a table-valued variable's column
+# names (``source`` NULL). Plots and statistics only; no record and no
+# pipeline step depends on one. Append-only: one logical row per
+# (key_name, level).
+DERIVED_KEY = _core_log(
+    "_derived_key",
+    columns={
+        "key_name": "VARCHAR NOT NULL",
+        "source": "VARCHAR",
+        "level": "VARCHAR NOT NULL",
+        "derived": "VARCHAR",
+        "position": "INTEGER CHECK (position >= 0)",
+    },
+    keys=("key_name", "level"),
+    kept="the project's derived keys: how its plots and statistics read keys the data does not store",
+)
+
 # Why a location got no output in a run: one row per location that failed
 # or had no data (scidb.provenance.outcomes). Successes are already recorded
 # by the graph, so they are not repeated here. Not tied to ``_run``: a run

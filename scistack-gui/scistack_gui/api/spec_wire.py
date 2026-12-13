@@ -142,15 +142,13 @@ class LocationFilterWire(_Wire):
     exclude_levels: dict[str, list[str]] = _absent()
 
 
-class LevelGroupWire(_Wire):
-    """``scistackplot.LevelGroup``: a combine."""
+class DerivedKeyWire(_Wire):
+    """``scistackplot.DerivedKey``: a key read off another key's levels, or
+    off a table's column names (``source`` null)."""
 
-    model_config = ConfigDict(title="LevelGroup")
-    name: str
-    source: str
-    mapping: dict[str, str] = _absent()
-    unmatched: str | None = _absent()
-    active: bool = _absent()
+    model_config = ConfigDict(title="DerivedKey")
+    source: str | None = _absent()
+    levels: dict[str, str] = _absent()
 
 
 class FactorVariableWire(_Wire):
@@ -449,12 +447,14 @@ class PlotSpecWire(_Wire):
     filters: list[FilterWire] = _absent()
     location_filter: LocationFilterWire = _absent()
     factor_variables: list[FactorVariableWire] = _absent()
-    level_groups: list[LevelGroupWire] = _absent()
-    #: Keys derived from column names: {variable: {key: {column: level}}}.
-    column_keys: dict[str, dict[str, dict[str, str]]] = _absent()
+    #: The plot's own derived keys, by name (the project's are not sent:
+    #: ``get_derived_keys``).
+    derived_keys: dict[str, DerivedKeyWire] = _absent()
     figure_level: str | None = _absent()
     mark_level: str | None = _absent()
     key_order: list[str] | None = _absent()
+    #: Pairs of keys that must agree: [[left, right]].
+    key_matches: list[list[str]] | None = _absent()
 
 
 # --- StatsSpec parts (scistackstats.spec) ------------------------------------

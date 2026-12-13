@@ -11,7 +11,7 @@
  */
 
 import type { Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
-import { layersFollowingKey } from './columnKeys.js'
+import { layersFollowingKey } from './derivedKeys.js'
 
 /** `scistackplot.WHOLE_DATASET`: one figure for everything. */
 export const WHOLE_DATASET = '*'
@@ -35,19 +35,19 @@ export function figureLevelOptions(schemaKeys: string[]): LevelOption[] {
  *  per-key roles are cleared (an explicit role would win over the level, which
  *  is the opposite of what picking a level asks for). Clearing the level keeps
  *  whatever roles the backend reports next. */
-export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null, keys?: string[]): S {
+export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null, keys?: string[], innermost: string[] = []): S {
   if (level === null) {
     const next = { ...spec }
     delete next.figure_level
     return next
   }
   const next = { ...spec, figure_level: level, roles: {}, groups: [] }
-  // A key read from column names (`column_keys`) starts innermost: a column
-  // is inside a record. One figure per it means per IT, not per subject x
-  // trial x it, so it moves to the front of the plot's key order (where the
-  // Grouping order shows it and it can be moved again).
-  const derived = Object.values((spec as { column_keys?: Record<string, Record<string, unknown>> }).column_keys ?? {})
-    .some(defined => level in defined)
+  // A key read from column names (`innermost`: the derived keys in effect
+  // whose source is column names) starts innermost: a column is inside a
+  // record. One figure per it means per IT, not per subject x trial x it,
+  // so it moves to the front of the plot's key order (where the Grouping
+  // order shows it and it can be moved again).
+  const derived = innermost.includes(level)
   if (derived && keys && keys[0] !== level) {
     next.key_order = [level, ...keys.filter(key => key !== level)]
   }
@@ -66,10 +66,26 @@ export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null
 
 
 /** The plot's own key order (`PlotSpec.key_order`), outermost first. The
- *  dataset's own order (`dataset`) is the default and is dropped. Roles set
- *  per key are cleared: which key is above which decides them again. */
+ *  dataset's own order (`dataset`) is the default and is dropped.
+ *
+ *  Where a key was placed ("Arranged as": between panels, or on the axes)
+ *  is KEPT for every key still inside the figure: the order only nests the
+ *  keys of each placement. Every other stored role is cleared, as is the
+ *  placement of a key the new order lifts to or above the figure's level
+ *  (it makes figures now). Until 2026-12-12 every role was cleared, when
+ *  the order alone decided which keys were panels: reordering two panel
+ *  keys then silently put them back on the axes. */
 export function setKeyOrder<S extends PlotSpec>(spec: S, order: string[], dataset: string[]): S {
-  const next = { ...spec, roles: {}, groups: [] }
+  const level = spec.figure_level
+  const from = level === WHOLE_DATASET ? 0 : order.indexOf(level ?? '') + 1
+  const inside = new Set(level && (level === WHOLE_DATASET || from > 0) ? order.slice(from) : [])
+  const roles = Object.fromEntries(
+    Object.entries(spec.roles ?? {}).filter(
+      ([key, role]) => (role === 'facet' || role === 'group') && (inside.has(key) || !order.includes(key)),
+    ),
+  )
+  const groups = (spec.groups ?? []).filter(key => roles[key] === 'group')
+  const next = { ...spec, roles: roles as S['roles'], groups }
   if (order.length === 0 || order.join('\u0000') === dataset.join('\u0000')) delete next.key_order
   else next.key_order = order
   return next
@@ -136,37 +152,49 @@ export function moveKeyTo(order: string[], key: string, index: number): string[]
   return next
 }
 
-/** How a key inside the figure is laid out ("Arranged as"). */
-export type Arrangement = 'auto' | 'axes' | 'colour' | 'panels'
+/** Where a key the layers are grouped by splits the marks ("Arranged as"):
+ *  WITHIN the panel, on the same axes, or BETWEEN panels. Group by decides
+ *  whether a key splits at all; this only places it. (Until 2026-12-12 there
+ *  were also "Automatic" and "by colour": the first now always means the
+ *  default below, and colour is each layer's Colour by.) */
+export type Arrangement = 'axes' | 'panels'
 
 export const ARRANGEMENT_LABELS: Record<Arrangement, string> = {
-  auto: 'Automatic',
   axes: 'On the same axes',
-  colour: 'On the same axes, by colour',
   panels: 'In separate panels',
 }
 
-/** What the spec says about `key`'s arrangement: its explicit role, else automatic. */
-export function arrangementOf(spec: PlotSpec, key: string): Arrangement {
+/** Where `key` goes: its stored role, else `byDefault` (the backend's
+ *  default, `levels.inside_roles`: a key shares the axes; a table's columns
+ *  are a panel each, `roles.figure_level_roles`). */
+export function arrangementOf(spec: PlotSpec, key: string, byDefault: Arrangement = 'axes'): Arrangement {
   const role = spec.roles?.[key]
   if (role === 'facet') return 'panels'
-  if (role === 'group') return spec.color === key ? 'colour' : 'axes'
-  return 'auto'
+  if (role === 'group') return 'axes'
+  return byDefault
 }
 
-/** Arrange `key` inside the figure: an explicit role (it wins over the
- *  level's own choice, `roles.figure_level_roles`), the grouping order kept
- *  in the keys' order (`keys`, outermost first), and the colour. Automatic
- *  removes the role and hands the key back to the level. */
-export function setArrangement<S extends PlotSpec>(spec: S, key: string, how: Arrangement, keys: string[]): S {
+/** Place `key`: nothing is stored for the default, an explicit role for the
+ *  other choice, and the grouping order kept in the keys' order (`keys`,
+ *  outermost first). The colour is not touched: it is paint. */
+export function setArrangement<S extends PlotSpec>(
+  spec: S, key: string, how: Arrangement, keys: string[], byDefault: Arrangement = 'axes',
+): S {
   const roles: Record<string, string> = { ...(spec.roles ?? {}) }
-  if (how === 'auto') delete roles[key]
+  if (how === byDefault) delete roles[key]
   else roles[key] = how === 'panels' ? 'facet' : 'group'
   const grouped = new Set((spec.groups ?? []).filter(name => name !== key))
-  if (how === 'axes' || how === 'colour') grouped.add(key)
+  if (roles[key] === 'group') grouped.add(key)
   const ordered = [...keys.filter(name => grouped.has(name)), ...[...grouped].filter(name => !keys.includes(name))]
-  const color = how === 'colour' ? key : spec.color === key ? null : spec.color
-  return { ...spec, roles: roles as S['roles'], groups: ordered, color }
+  return { ...spec, roles: roles as S['roles'], groups: ordered }
+}
+
+/** The keys "Arranged as" is asked for: the ones some shown layer is grouped
+ *  by (`groupedBy`: each layer's reported Group by keys), in the keys' order.
+ *  A key no layer is grouped by is averaged, so there is nothing to place. */
+export function groupedKeys(keys: string[], groupedBy: (string[] | null | undefined)[]): string[] {
+  const named = new Set(groupedBy.flatMap(list => list ?? []))
+  return keys.filter(key => named.has(key))
 }
 
 /** The keys "Arranged as" is asked for: below the figure's level, down to

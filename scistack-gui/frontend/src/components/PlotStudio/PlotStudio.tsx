@@ -195,20 +195,6 @@ import {
 import { plotMarkColor, type Colorable, type SpecColors } from './colorEdit'
 import { type MarkWeightsMeta, type WeightKey, weightTitle, withWeight } from './markWeights'
 import { copyFigurePng } from './clipboardPng'
-import {
-  addCombine,
-  assignLevels,
-  combineSummary,
-  levelRange,
-  readBuckets,
-  removeCombine,
-  renameBucket,
-  renameCombine,
-  switchSlot,
-  unusedLevels,
-  writeBuckets,
-  type LevelGroup,
-} from './combine'
 import { PLOT_THEMES, otherPlotTheme, plotThemeVars, screenFigure } from './plotTheme'
 import { blockedClickNotice, toolButtonStyle } from './toolButton'
 import { applyTile, isTileSelected, tileKey, type KindTile } from './kindTiles'
@@ -228,7 +214,7 @@ import {
   type RailWidth,
 } from './sidebarGroups'
 import { SAVE_DPI, Capabilities, DescribeResponse, FigurePayload, Filter, GridMeta, KIND_LABELS, KindInfo, ResolveResponse, Role, Spec, applyPickedLocation, fallbackRoles, shapeBadge } from './plotStudioTypes'
-import { BucketAdder, CombineEditor, FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, SlotName, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
+import { FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
 import { styles } from './plotStudioStyles'
 import { X_SLOT, layersOf, leadVariable } from './layers'
 import { usePlotStudio } from './usePlotStudio'
@@ -537,13 +523,6 @@ export default function PlotStudio(props: Props) {
     setLocationSelection,
     pickLocation,
     setRangeFilter,
-    openCombine,
-    setOpenCombine,
-    addLevelGroup,
-    editLevelGroup,
-    renameLevelGroup,
-    switchCombineSlot,
-    removeLevelGroup,
     addLayerFromPicker,
     editLayerRow,
     addable,
@@ -557,10 +536,6 @@ export default function PlotStudio(props: Props) {
     groupPickerOpen,
     setGroupPickerOpen,
     applyGroupings,
-    derivedNames,
-    bucketable,
-    listedFactors,
-    sourceLevels,
     layerRows,
     emptyLayers,
     summarizing,

@@ -8,9 +8,9 @@ layer's OWN name is a panel of its own. (Before 2026-12-10, None was its own
 panel.) Assignment compiles to
 a derived ``Panel`` factor beside ``Layer`` (:func:`with_panels`): the layers'
 panel labels, FACETed (``roles.figure_level_roles``), while ``Layer`` stays the
-series that tells layers apart inside a shared panel. It is NOT a combine
-(``LevelGroup``): a combine averages the levels it buckets, and Hip and Knee
-in one panel are two traces, not their mean.
+series that tells layers apart inside a shared panel. It is NOT a derived
+key whose source is averaged: Hip and Knee in one panel are two traces, not
+their mean.
 
 A layer that cannot share the panel it asked for is REFUSED there and kept in
 its own panel, with a reason (:func:`panel_conflicts`): the GUI shows it on the

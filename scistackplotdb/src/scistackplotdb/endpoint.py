@@ -82,7 +82,7 @@ def endpoint_iterate_keys(spec: PlotSpec, table: LongTable) -> list[str]:
     joined = [
         f.name for f in table.factors
         if f.name in keys and f.depth is not None and not f.is_variant and not f.is_field
-        and f.name not in table.schema_levels and not f.combined_from
+        and f.name not in table.schema_levels
     ]
     if joined:
         Log.info("[endpoint] refused: one figure per grouping variable %s", joined, layer="scistackplotdb")

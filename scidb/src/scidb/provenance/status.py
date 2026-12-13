@@ -23,6 +23,7 @@ a location (global, scoped to the output, or inherited from an input:
 ✓     present         a record exists, current, no findings
 ⚠     warning         present, with an anomaly finding (``findings``)
 ↻     outdated        present, but the code changed or an input was re-saved
+                      (its own function's code, or any function upstream)
 ✕     failed          the last run raised here (error text kept)
 ∅     missing         the step saved below its level (``distribute``) and
                       other data has this saved location, but it does not
@@ -507,6 +508,9 @@ class _Step:
     last_run_utc: Any
     ever_ran: bool
     notes: list[str] = field(default_factory=list)
+    #: ``{fn_name: callable}`` the caller handed in: the current source of the
+    #: functions UPSTREAM of this step (:func:`_upstream_code_changed`).
+    fn_registry: dict | None = None
 
 
 def _fn_identity(fn, fn_registry) -> tuple[str, Any]:
@@ -606,7 +610,91 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
         last_run_utc=last_run,
         ever_ran=ever_ran,
         notes=notes,
+        fn_registry=fn_registry,
     )
+
+
+def recorded_functions(db) -> list[str]:
+    """Every function with a recorded invocation, glue aside: the names a
+    caller needs in ``fn_registry`` for :func:`_upstream_code_changed` to
+    compare the code upstream of a step, not only the step's own."""
+    from scidb.provenance.query import SAVE_FUNCTION_NAME
+    from scidb.run.glue import GLUE_PREFIX
+
+    rows = db._duck.fetchall("SELECT DISTINCT function_name FROM _invocation")
+    return sorted(
+        r[0] for r in rows
+        if r[0] and r[0] != SAVE_FUNCTION_NAME and not r[0].startswith(GLUE_PREFIX)
+    )
+
+
+def _upstream_code_changed(duck, record_ids: list[str], step: _Step, variable: str) -> dict[str, list[str]]:
+    """``{record_id: [fn_name, ...]}``: the functions UPSTREAM of each record
+    whose code has changed since they made the data it was computed from.
+
+    The invariant this owns: a record is never current while something it
+    was made from is outdated. A re-saved input already reaches every
+    descendant (``superseded_batch``); an edited upstream function did not,
+    so SegmentedEMG read ↻ and SegmentedEMG_TimeNormalized, made from it,
+    read ✓ (2026-12-12). Same comparison as the step's own "code changed":
+    the hash stored with the invocation against ``function_hash_for`` of the
+    function in ``step.fn_registry``. A function the registry does not hold
+    cannot be judged and is not.
+
+    Glue functions are skipped: their stored hash is the glue spec's own
+    recipe (``scidb.run.glue``), which a registry function would never
+    reproduce, so comparing would read outdated for ever.
+    """
+    registry = step.fn_registry or {}
+    if not record_ids or not registry:
+        return {}
+    from scidb.provenance import query as pq
+    from scidb.run.foreach_config import function_hash_for
+    from scidb.run.glue import GLUE_PREFIX
+
+    current: dict[str, str | None] = {}
+
+    def _current(fn_name: str) -> str | None:
+        if fn_name not in current:
+            fn_obj = registry.get(fn_name)
+            value = None
+            if fn_obj is not None:
+                try:
+                    value = function_hash_for(fn_obj)
+                except Exception as e:  # unhashable: cannot say "code changed"
+                    Log.debug(f"[status] upstream {fn_name}: no current hash ({type(e).__name__}: {e})")
+            current[fn_name] = value
+        return current[fn_name]
+
+    out: dict[str, list[str]] = {}
+    unjudged: set[str] = set()
+    for rid, chain in pq.code_versions_batch(duck, record_ids).items():
+        for fn_name, stored in chain.items():
+            if fn_name == step.fn_name or fn_name.startswith(GLUE_PREFIX):
+                continue  # its own code is the step's "code changed"
+            now = _current(fn_name)
+            if now is None:
+                unjudged.add(fn_name)
+            elif stored and stored != now:
+                out.setdefault(rid, []).append(fn_name)
+    by_fn: dict[str, int] = {}
+    for names in out.values():
+        for fn_name in names:
+            by_fn[fn_name] = by_fn.get(fn_name, 0) + 1
+    if by_fn:
+        Log.info(
+            f"[status] {variable}: {len(out)} of {len(record_ids)} record(s) made from data "
+            f"an edited upstream function produced: "
+            + ", ".join(
+                f"{n} x{c} (now {(current[n] or '-')[:12]})" for n, c in sorted(by_fn.items())
+            )
+        )
+    if unjudged:
+        Log.debug(
+            f"[status] {variable}: upstream function(s) not in the registry, code not compared: "
+            f"{sorted(unjudged)}"
+        )
+    return out
 
 
 def _recorded_outputs(duck, fn_name: str, inv_ids: set | None) -> list[str]:
@@ -840,6 +928,9 @@ def variable_status(
     superseded = pq.superseded_batch(duck, rid_list) if rid_list else {}
     _tick("superseded", t0)
     t0 = time.perf_counter()
+    upstream_code = _upstream_code_changed(duck, rid_list, step, variable)
+    _tick("upstream_code", t0)
+    t0 = time.perf_counter()
     saved = pq.saved_at_batch(duck, rid_list) if rid_list else {}
     finding_rows = fnd.findings_for_records(db, rid_list) if rid_list else {}
     failures = _failures(duck, schema_keys, variable, step.fn_name)
@@ -879,20 +970,27 @@ def variable_status(
                 produced[r][2] and produced[r][2] != step.current_hash for r in rids
             )
             inputs_changed = any(superseded.get(r) for r in rids)
+            upstream_fns = sorted({f for r in rids for f in upstream_code.get(r, ())})
             found = [f for r in rids for f in finding_rows.get(r, [])]
             if failed_since:
                 vs.locations.append(LocationStatus(
                     location=loc, state=FAILED, record_ids=rids, error=failure.reason,
                     detail=failure.describe() + " (an older record is still here)",
                 ))
-            elif code_changed or inputs_changed:
+            elif code_changed or inputs_changed or upstream_fns:
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
+                if code_changed:
+                    detail = f"{step.fn_name}'s code changed since this was made"
+                elif inputs_changed:
+                    detail = "an input was re-saved since this was made"
+                else:
+                    names = ", ".join(upstream_fns)
+                    detail = (
+                        f"made from data that {names} produced before its code changed: "
+                        f"run {names} again first"
+                    )
                 vs.locations.append(LocationStatus(
-                    location=loc, state=OUTDATED, record_ids=rids, outdated_by=by,
-                    detail=(
-                        f"{step.fn_name}'s code changed since this was made"
-                        if code_changed else "an input was re-saved since this was made"
-                    ),
+                    location=loc, state=OUTDATED, record_ids=rids, outdated_by=by, detail=detail,
                 ))
             elif found:
                 vs.locations.append(LocationStatus(

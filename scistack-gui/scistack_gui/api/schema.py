@@ -22,6 +22,9 @@ Database metadata — the handler table for both transports (``api/handlers.py``
     GET  /api/schema/key-orders         get_key_orders    — stored key orders + planning keys
     POST /api/schema/key-orders         set_key_order     — store a named / per-group order
     POST /api/schema/key-orders/delete  delete_key_order  — delete one (never the default)
+    GET  /api/schema/derived-keys         get_derived_keys   — the project's derived keys + what the dialog lists
+    POST /api/schema/derived-keys         set_derived_key    — store one (replaces it whole)
+    POST /api/schema/derived-keys/delete  delete_derived_key — delete one
 
 The inventory statuses, the two views ("missing only" / "all") and the CSV
 layout are owned by ``scidb.provenance.inventory``; these handlers only cap the rows the
@@ -229,6 +232,16 @@ def _cleanup_outdated(db, req: CleanupOutdatedRequest) -> dict:
     return cleanup_outdated(db, req.targets, req.reason)
 
 
+class RestoreFunctionCode(BaseModel):
+    name: str
+
+
+def _restore_function_code(db, req: RestoreFunctionCode) -> dict:
+    from scistack_gui.services.step_status_service import restore_function_code
+
+    return restore_function_code(db, req.name)
+
+
 class KeyRolesUpdate(BaseModel):
     #: Exactly the planning keys and the ragged keys; every other key is
     #: crossed (scidb.store.key_roles).
@@ -312,6 +325,48 @@ def _delete_key_order(db, req: KeyOrderDelete) -> dict:
     logger.info("[schema] delete_key_order %r", req.name)
     delete_key_order(req.name, db=db)
     return _get_key_orders(db)
+
+
+# --- Derived keys (scidb.store.derived_keys owns every rule; plots and
+# statistics only: .claude/plan-derived-keys-and-group-by-structure.md) --------
+
+
+class DerivedKeyUpdate(BaseModel):
+    name: str
+    #: The key whose levels are mapped; None = a table's column names.
+    source: str | None = None
+    #: {source level or column name: derived level}.
+    levels: dict[str, str]
+
+
+class DerivedKeyDelete(BaseModel):
+    name: str
+
+
+def _get_derived_keys(db) -> dict:
+    from scistack_gui.services.derived_keys_service import describe
+
+    return describe(db)
+
+
+def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
+    from scidb import DerivedKeyRefused, set_derived_key
+
+    logger.info("[schema] set_derived_key %r from %s: %d level(s)", req.name, req.source or "column names", len(req.levels))
+    try:
+        set_derived_key(req.name, req.levels, source=req.source, db=db)
+    except DerivedKeyRefused as exc:
+        logger.info("[schema] set_derived_key %r refused: %s", req.name, exc)
+        raise
+    return _get_derived_keys(db)
+
+
+def _delete_derived_key(db, req: DerivedKeyDelete) -> dict:
+    from scidb import delete_derived_key
+
+    logger.info("[schema] delete_derived_key %r", req.name)
+    delete_derived_key(req.name, db=db)
+    return _get_derived_keys(db)
 
 
 # --- Expected locations (scistack_gui.services.expectation_service; every rule
@@ -418,6 +473,9 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     Handler("get_key_orders", "/schema/key-orders", None, _get_key_orders, http_method="GET"),
     Handler("set_key_order", "/schema/key-orders", KeyOrderUpdate, _set_key_order, http_errors=_BAD_REQUEST, undoable=False),
     Handler("delete_key_order", "/schema/key-orders/delete", KeyOrderDelete, _delete_key_order, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("get_derived_keys", "/schema/derived-keys", None, _get_derived_keys, http_method="GET"),
+    Handler("set_derived_key", "/schema/derived-keys", DerivedKeyUpdate, _set_derived_key, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("delete_derived_key", "/schema/derived-keys/delete", DerivedKeyDelete, _delete_derived_key, http_errors=_BAD_REQUEST, undoable=False),
     Handler("get_info", "/info", None, _get_info, needs_db=False, http_method="GET"),
     Handler("get_schema", "/schema", None, _get_schema, http_method="GET"),
     Handler("get_variables_list", "/variables", None, _get_variables_list, needs_db=False, http_method="GET"),
@@ -432,6 +490,10 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     # The data view and step verdicts (GitHub #28): one read endpoint with parts.
     Handler("data_view", "/data-view", DataViewQuery, _data_view, http_errors=_BAD_REQUEST, undoable=False),
     Handler("cleanup_outdated", "/data-view/cleanup-outdated", CleanupOutdatedRequest, _cleanup_outdated, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=True, undo_label="clean up outdated"),
+    # A MATLAB function's .m put back to the version that last ran (a checkout
+    # that is behind the database). It writes a source file, not the
+    # database, so it is not on the undo stack (a never-run file is kept .bak).
+    Handler("restore_function_code", "/function/{name}/restore-code", RestoreFunctionCode, _restore_function_code, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
     Handler("set_key_roles", "/schema/roles", KeyRolesUpdate, _set_key_roles, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
     Handler("variable_expectation", "/expectation", ExpectationQuery, _variable_expectation, http_errors=_EXPECTATION_ERRORS, undoable=False),
     Handler("expectation_badges", "/expectation/badges", BadgeQuery, _expectation_badges, http_errors=_BAD_REQUEST, undoable=False),

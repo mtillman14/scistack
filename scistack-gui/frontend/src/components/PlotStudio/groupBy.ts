@@ -21,6 +21,10 @@ export interface GroupByInfo {
   averages: string[]
   every_record: boolean
   marks_text: string
+  /** The layer's Colour by key when its Group by leaves it out: colour is
+   *  paint and never splits the marks, so nothing is painted until the key
+   *  is ticked (`levels.group_by_report`). */
+  unpainted?: string | null
 }
 
 

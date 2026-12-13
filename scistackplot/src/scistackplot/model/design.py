@@ -4,7 +4,7 @@ A figure and a StatStudio table may hold different designs (user decision
 2026-10-17). Both studios show a banner when they diverge, and each has a
 one-way "Sync to…" button. What syncs is the design and only the design: the
 variables, the roles, the grouping order, the collapse, filters and
-exclusions, joined factors, combines and variant selection. Display settings
+exclusions, joined factors, derived keys and variant selection. Display settings
 (kind, colours, sizes, text, layout) never sync. Neither do stats-only
 settings, which do not live on a ``PlotSpec`` at all.
 
@@ -98,8 +98,8 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "filters": _D,
     "location_filter": _D,
     "factor_variables": _D,
-    "level_groups": _D,
-    "column_keys": _D,
+    "derived_keys": _D,
+    "key_matches": _D,
 }
 
 #: Every ``Layer`` field, classified. A layer's identity (its name) and what
@@ -166,8 +166,8 @@ LABELS: dict[str, str] = {
     "filters": "Filters",
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
-    "level_groups": "Combines",
-    "column_keys": "Keys from column names",
+    "derived_keys": "Derived keys",
+    "key_matches": "Keys that must agree",
 }
 
 #: What the banner calls each layer design field (``layers[<name>].<field>``).

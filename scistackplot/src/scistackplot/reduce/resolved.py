@@ -236,7 +236,7 @@ class Panel:
         keeps its name because it is also the panel's identity in logs, in
         ``to_dict`` and in the GUI.
         """
-        return " Â· ".join(str(v) for v in self.key.values())
+        return " \u00b7 ".join(str(v) for v in self.key.values())
 
 
 @dataclass

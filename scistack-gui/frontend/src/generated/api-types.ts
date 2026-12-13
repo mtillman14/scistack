@@ -167,6 +167,7 @@ export interface ApiParams {
   data_view: DataViewQuery
   declare_library_requirements: DeclareRequirements
   deep_copy_path_input: NodeRef
+  delete_derived_key: DerivedKeyDelete
   delete_edge: EdgeDelete
   delete_entity: EntityDeleteRequest
   delete_entity_plan: EntityDeleteRequest
@@ -289,6 +290,7 @@ export interface ApiParams {
   report_client_timing: ClientTimingRequest
   report_scope_navigation: ScopeNavigationRequest
   report_studio_open: StudioOpenRequest
+  restore_function_code: RestoreFunctionCode
   run_pin_conflicts: RunConflictRequest
   run_report: RunReportQuery
   save_function_code: SaveFunctionCodeRequest
@@ -296,6 +298,7 @@ export interface ApiParams {
   schema_inventory: InventoryRequest
   schema_key_proposal: SchemaKeyProposalRequest
   schema_key_type_impact: SchemaKeyTypeQuery
+  set_derived_key: DerivedKeyUpdate
   set_distribute: DistributeOption
   set_entities_file: PathBody
   set_key_expectation: KeyExpectationUpdate
@@ -514,6 +517,13 @@ export interface DeclareRequirements {
  */
 export interface NodeRef {
   node_id: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "DerivedKeyDelete".
+ */
+export interface DerivedKeyDelete {
+  name: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1061,14 +1071,10 @@ export interface PlotSpec {
       [k: string]: string
     }
   }
-  column_keys?: {
-    [k: string]: {
-      [k: string]: {
-        [k: string]: string
-      }
-    }
-  }
   derived?: Derived1
+  derived_keys?: {
+    [k: string]: DerivedKey
+  }
   difference_bars?: DifferenceBar[]
   facet?: FacetOptions
   factor_variables?: FactorVariable[]
@@ -1076,9 +1082,9 @@ export interface PlotSpec {
   filters?: Filter[]
   groups?: string[]
   hooks?: boolean
+  key_matches?: string[][] | null
   key_order?: string[] | null
   layers?: Layer[]
-  level_groups?: LevelGroup[]
   location_filter?: LocationFilter
   mark_level?: string | null
   name?: string | null
@@ -1115,6 +1121,19 @@ export interface Derived1 {
   bars?: DifferenceBar[]
   caption?: string | null
   panel_notes?: PanelNote[]
+}
+/**
+ * ``scistackplot.DerivedKey``: a key read off another key's levels, or
+ * off a table's column names (``source`` null).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "DerivedKeyWire".
+ */
+export interface DerivedKey {
+  levels?: {
+    [k: string]: string
+  }
+  source?: string | null
 }
 /**
  * ``scistackplot.FacetOptions``: the facet grid.
@@ -1325,21 +1344,6 @@ export interface Slot {
   variant?: {
     [k: string]: string
   }
-}
-/**
- * ``scistackplot.LevelGroup``: a combine.
- *
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "LevelGroupWire".
- */
-export interface LevelGroup {
-  active?: boolean
-  mapping?: {
-    [k: string]: string
-  }
-  name: string
-  source: string
-  unmatched?: string | null
 }
 /**
  * ``scistackplot.LocationFilter``: the schema location picker's selection.
@@ -1918,6 +1922,13 @@ export interface StudioOpenRequest {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "RestoreFunctionCode".
+ */
+export interface RestoreFunctionCode {
+  name: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "RunConflictRequest".
  */
 export interface RunConflictRequest {
@@ -1978,6 +1989,17 @@ export interface SchemaKeyProposalRequest {
 export interface SchemaKeyTypeQuery {
   key: string
   key_type?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "DerivedKeyUpdate".
+ */
+export interface DerivedKeyUpdate {
+  levels: {
+    [k: string]: string
+  }
+  name: string
+  source?: string | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
