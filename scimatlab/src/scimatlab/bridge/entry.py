@@ -643,10 +643,18 @@ def for_each_prepare(
     # only); MATLAB chains run in +scidb/for_each.m with its own cache.
     from scidb.run import glue as _glue_mod
 
-    # Per-iteration glue runs only in the Python loop's per-combo wrapper;
-    # this loop is MATLAB's, so a Python chain left for that site would be
-    # dropped without a word. Refuse it, naming the params.
-    _glue_mod.check_per_iteration_glue_reachable(state.per_combo_glue, fn_name)
+    # Per-iteration glue (glue.fuse_glue left it in state.per_combo_glue):
+    # this loop is MATLAB's, which runs a MATLAB chain itself and calls a
+    # Python one once per iteration through apply_iteration_glue. The runners
+    # live on the state for this run only, and count calls and time.
+    state.iteration_glue_runners = _glue_mod.per_iteration_glue(
+        {
+            p: chain
+            for p, chain in (state.per_combo_glue or {}).items()
+            if _glue_mod.chain_language(chain) == "python"
+        },
+        state.current_schema_keys,
+    )
 
     state.path_glue_runners = _glue_mod.per_path_glue(state.path_glue or {})
     path_glue_languages = {
@@ -761,6 +769,38 @@ def apply_path_glue(handle, param, value):
     from pathlib import Path
 
     return runner(Path(str(value)))
+
+
+def apply_iteration_glue(handle, param, value):
+    """Bridge entry, called by MATLAB once per iteration: run a **Python**
+    per-iteration glue chain on the value the function is about to receive.
+
+    ``+scidb/for_each.m`` installs a ``_input_transforms`` handle for each
+    param ``for_each_prepare`` reported in ``iteration_glue`` as Python. The
+    handle converts MATLAB's value with ``scidb.internal.to_python`` (the
+    conversion a save uses), calls this, and converts the return with
+    ``scidb.internal.from_python`` (the conversion a load uses). The chain is
+    applied by the run's ``glue.PerIterationGlue``: the same
+    ``apply_glue_chain`` call, with the same row and schema-key contract, the
+    Python loop makes.
+
+    Raises (a ``GlueError`` or the glue's own error) rather than returning a
+    sentinel: MATLAB's loop records it as that iteration's failure.
+    """
+    cached = _for_each_state_cache.get(int(handle))
+    if cached is None:
+        raise ValueError(
+            f"apply_iteration_glue: handle {handle} not found in cache (the "
+            f"run was already saved or freed)"
+        )
+    runners = getattr(cached["state"], "iteration_glue_runners", None) or {}
+    runner = runners.get(str(param))
+    if runner is None:
+        raise KeyError(
+            f"apply_iteration_glue: no Python per-iteration glue on '{param}' "
+            f"for this run (have {sorted(runners)})"
+        )
+    return runner(value)
 
 
 def _merge_output_tables(dfs: list, output_names: list):
@@ -1071,6 +1111,9 @@ def _save_matlab_results(handle, cached: dict, recorder, result_dataframes, save
     rid_rename_map = cached.get("rid_rename_map", {})
     # The loop is over: report each Python PathInput glue's paths vs combos.
     for _runner in (getattr(state, "path_glue_runners", None) or {}).values():
+        _runner.log_summary()
+    # ... and what each Python per-iteration glue cost.
+    for _runner in (getattr(state, "iteration_glue_runners", None) or {}).values():
         _runner.log_summary()
 
     # Reverse the bridge-boundary sanitization on the way back: MATLAB

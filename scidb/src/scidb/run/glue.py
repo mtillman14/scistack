@@ -131,21 +131,6 @@ class GlueUnboundParameterError(GlueError):
     matlab_identifier = "scidb:glue:unboundParameter"
 
 
-class GluePerIterationUnreachableError(GlueError):
-    """Per-iteration Python glue in a run whose loop cannot apply it.
-
-    Per-iteration glue runs in the Python loop's per-combo wrapper
-    (``foreach.py``, Step 16). A MATLAB run loops in ``+scifor/for_each.m``,
-    which never sees that wrapper, so the glue would be dropped and the run
-    would succeed on un-reshaped data.
-    """
-
-    matlab_identifier = "scidb:glue:perIterationUnreachable"
-
-
-# ---------------------------------------------------------------------------
-# Spec
-# ---------------------------------------------------------------------------
 @dataclass
 class GlueSpec:
     """One glue node: a named, hashable, single-return reshaping function.
@@ -677,80 +662,6 @@ def check_glue_executable(chains: GlueChains, run_language: str) -> None:
                 f"'{p}'={chain_language(chains[p])}" for p in sorted(chains)
             )
         )
-
-
-def check_per_iteration_glue_reachable(
-    per_combo: dict[str, list[GlueSpec]] | None, fn_name: str
-) -> None:
-    """Refuse Python glue left for the per-combo site in an external (MATLAB) loop.
-
-    ``per_combo`` is :attr:`GlueFusion.per_combo`: the chain entries
-    :func:`fuse_glue` left to run post-slice — per-iteration nodes, plus
-    every node on a Merge or PerComboLoader input (no single table exists for
-    them). Only the Python loop applies them. MATLAB chains are left out: their
-    bodies all run in ``+scidb/for_each.m``, which ignores the mode.
-
-    Before 2026-12-10 the MATLAB side always sent whole-table, so only the
-    Merge/PerComboLoader case reached here, and it was silently dropped.
-    """
-    unreachable = {
-        param: [s.name for s in chain if s.language == "python"]
-        for param, chain in sorted((per_combo or {}).items())
-    }
-    unreachable = {p: names for p, names in unreachable.items() if names}
-    if unreachable:
-        detail = "; ".join(
-            f"'{p}': {', '.join(names)}" for p, names in unreachable.items()
-        )
-        raise GluePerIterationUnreachableError(
-            f"{fn_name}: Python glue that must run per iteration cannot be "
-            f"applied in a MATLAB run ({detail}). A MATLAB run applies Python "
-            f"glue once, to the whole loaded table: set whole_table=True on "
-            f"these glue nodes, or run {fn_name} from Python. A Merge or "
-            f"per-combo-loaded input has no whole table, so its glue can only "
-            f"run from Python."
-        )
-    if per_combo:
-        Log.debug(
-            f"[glue] {fn_name}: per-iteration glue left to MATLAB (MATLAB "
-            f"chains only): {sorted(per_combo)}"
-        )
-
-
-def matlab_run_glue_whole_table() -> bool:
-    """Whether a MATLAB run applies Python glue once, to the whole loaded table.
-
-    The one owner of this rule. ``+scidb/for_each.m:build_glue_chains`` reads
-    it when it builds a Python glue struct, and the GUI's glue test reads it
-    through :func:`as_in_matlab_run` to give the glue the same input a MATLAB
-    run would. True because a MATLAB run loops in ``+scifor/for_each.m``, where
-    no per-iteration Python site exists
-    (:func:`check_per_iteration_glue_reachable`).
-    """
-    return True
-
-
-def as_in_matlab_run(chains: "GlueChains | None") -> GlueChains:
-    """*chains* as a MATLAB run applies them.
-
-    Python glue gets ``whole_table=matlab_run_glue_whole_table()``. MATLAB glue
-    is returned unchanged. Used to run, in Python, exactly what a MATLAB run
-    would hand the glue (the GUI's "Test glue" for a MATLAB consumer).
-    """
-    from dataclasses import replace
-
-    whole = matlab_run_glue_whole_table()
-    out: GlueChains = {}
-    for param, chain in (chains or {}).items():
-        out[param] = [
-            replace(s, whole_table=whole) if s.language == "python" else s
-            for s in chain
-        ]
-    Log.debug(
-        f"[glue] as in a MATLAB run: Python glue whole_table={whole} on "
-        f"{sorted(out)}"
-    )
-    return out
 
 
 def resolve_python_glue(name: str, source_file: str | None) -> Callable | None:

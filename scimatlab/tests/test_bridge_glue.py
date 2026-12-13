@@ -229,8 +229,7 @@ def _py_chain(path, extras, pipe_param="emg"):
         "language": "python",
         "source_text": "",
         "source_file": str(path),
-        # What +scidb/for_each.m sends for Python glue: a MATLAB loop cannot
-        # run it per iteration.
+        # The opt-in: this body reads the table, so it runs once, in prepare.
         "whole_table": True,
     }
     if extras is not None:
@@ -331,46 +330,167 @@ class TestPythonGlueExtrasCrossTheBridge:
             )
 
 
-class TestPerIterationGlueInAMatlabRun:
-    """Per-iteration glue runs only in the Python loop's per-combo wrapper. A
-    MATLAB run loops in +scifor/for_each.m, so Python glue there must be
-    whole-table (what +scidb/for_each.m sends), and anything else is refused
-    before the loop rather than silently dropped."""
+TO_SAMPLES_SRC = (
+    "def glue_to_samples(seconds, fs):\n"
+    "    return seconds * fs\n"
+)
+
+
+def _to_samples_chain(path, **mode):
+    entry = {
+        "name": "glue_to_samples",
+        "language": "python",
+        "source_text": "",
+        "source_file": str(path),
+        "extra_inputs": {"fs": 2000.0},
+        "pipe_param": "seconds",
+        **mode,
+    }
+    return {"emg": [entry]}
+
+
+class TestPerIterationPythonGlueInAMatlabRun:
+    """Python glue on a variable input runs once per iteration in a MATLAB run
+    too: prepare leaves the loaded table alone and names the chain in
+    ``iteration_glue``; the MATLAB loop calls ``apply_iteration_glue`` with
+    each iteration's value.
+
+    Found on afl.duckdb (2026-12-11): until 2026-12-12 a MATLAB run handed
+    Python glue the whole loaded table, once. A seconds-to-samples glue read
+    ``df["seconds"].iloc[0]``, converted the first trial only, and the other
+    trials were segmented with seconds used as sample indices.
+    """
+
+    def _prepare(self, db, tmp_path, suffix, **mode):
+        from scimatlab.bridge.entry import for_each_describe_loaded_input
+
+        path = tmp_path / "glue_to_samples.py"
+        path.write_text(TO_SAMPLES_SRC)
+        _seed(db, f"Seconds_{suffix}")
+        register_matlab_variable(f"Samples_{suffix}")
+        prep = for_each_prepare(
+            "split_trials",
+            "hash1",
+            {"emg": _var_spec(f"Seconds_{suffix}")},
+            [f"Samples_{suffix}"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue=_to_samples_chain(path, **mode),
+        )
+        loaded = for_each_describe_loaded_input(prep["loaded_inputs"]["emg"])
+        return prep, loaded
 
     def test_omitted_flag_takes_glue_spec_default(self, tmp_path):
         from scidb import GlueSpec
 
-        path = tmp_path / "glue_shift.py"
-        path.write_text(PY_GLUE_SRC)
-        chain = _py_chain(path, None)
-        del chain["emg"][0]["whole_table"]
-        (spec,) = _reconstruct_glue_chains(chain)["emg"]
+        path = tmp_path / "glue_to_samples.py"
+        path.write_text(TO_SAMPLES_SRC)
+        (spec,) = _reconstruct_glue_chains(_to_samples_chain(path))["emg"]
         assert spec.whole_table is GlueSpec.__dataclass_fields__["whole_table"].default
+        assert spec.whole_table is False
 
-    def test_per_iteration_python_glue_is_refused(self, db, tmp_path):
-        from scidb import GluePerIterationUnreachableError
+    def test_prepare_leaves_the_table_alone_and_names_the_chain(self, db, tmp_path):
+        prep, loaded = self._prepare(db, tmp_path, "P1")
 
-        path = tmp_path / "glue_shift.py"
-        path.write_text(PY_GLUE_SRC)
-        _seed(db, "RawEmg_G12")
-        register_matlab_variable("Filtered_G12")
-        chain = _py_chain(path, {"offset": 10.0})
-        chain["emg"][0]["whole_table"] = False
+        assert prep["iteration_glue"] == {"emg": "python"}
+        # Not converted here: the loop does it, one iteration at a time.
+        values = sorted(float(v) for v in loaded["data"]["Seconds_P1"])
+        assert values == [1.0, 2.0]
 
-        with pytest.raises(GluePerIterationUnreachableError, match="'emg': glue_shift"):
-            for_each_prepare(
-                "analyze",
-                "hash1",
-                {"emg": _var_spec("RawEmg_G12")},
-                ["Filtered_G12"],
-                {},
-                db=db,
-                schema_keys=["subject", "trial"],
-                glue=chain,
-            )
+    def test_every_iteration_is_converted_not_only_the_first(self, db, tmp_path, caplog):
+        import logging
 
-    def test_matlab_glue_is_not_refused(self, db):
-        """MATLAB chains run in +scidb/for_each.m's loop, once per iteration."""
+        from scimatlab.bridge import apply_iteration_glue, for_each_save
+
+        prep, _ = self._prepare(db, tmp_path, "P2")
+
+        # What +scidb/for_each.m does in its loop: one call per iteration,
+        # with the value the function is about to receive.
+        glued = [apply_iteration_glue(prep["handle"], "emg", v) for v in (1.0, 2.0)]
+        assert glued == [2000.0, 4000.0]
+
+        with caplog.at_level(logging.INFO):
+            for_each_save(prep["handle"], [], save=False)
+        assert any(
+            "'emg': glue_to_samples ran per iteration: 2 call(s)" in r.getMessage()
+            for r in caplog.records
+        ), [r.getMessage() for r in caplog.records if "[glue]" in r.getMessage()]
+
+    def test_a_dict_value_is_glued_as_the_function_gets_it(self, db, tmp_path):
+        # The gait-events shape: one trial's struct, as to_python hands it over.
+        import numpy as np
+
+        from scimatlab.bridge import apply_iteration_glue, for_each_save
+
+        path = tmp_path / "glue_events.py"
+        path.write_text(
+            "def glue_events(events, fs):\n"
+            "    events['gaitEvents']['leftHeelStrikes'] = (\n"
+            "        events['gaitEvents']['leftHeelStrikes'] * fs\n"
+            "    )\n"
+            "    return events\n"
+        )
+        _seed(db, "Seconds_P3")
+        register_matlab_variable("Samples_P3")
+        prep = for_each_prepare(
+            "split_trials",
+            "hash1",
+            {"emg": _var_spec("Seconds_P3")},
+            ["Samples_P3"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue={"emg": [{
+                "name": "glue_events", "language": "python", "source_text": "",
+                "source_file": str(path), "extra_inputs": {"fs": 2000.0},
+                "pipe_param": "events",
+            }]},
+        )
+        try:
+            trials = [
+                {"gaitEvents": {"leftHeelStrikes": np.array([1.959, 2.775])}},
+                {"gaitEvents": {"leftHeelStrikes": np.array([3.617, 4.442])}},
+            ]
+            out = [apply_iteration_glue(prep["handle"], "emg", t) for t in trials]
+            assert np.allclose(out[0]["gaitEvents"]["leftHeelStrikes"], [3918.0, 5550.0])
+            assert np.allclose(out[1]["gaitEvents"]["leftHeelStrikes"], [7234.0, 8884.0])
+        finally:
+            for_each_save(prep["handle"], [], save=False)
+
+    def test_whole_table_is_still_an_opt_in(self, db, tmp_path):
+        # A body that reads across rows says so; prepare applies it once.
+        path = tmp_path / "glue_cols.py"
+        path.write_text("def glue_cols(emg):\n    return emg\n")
+        _seed(db, "Seconds_P4")
+        register_matlab_variable("Samples_P4")
+        prep = for_each_prepare(
+            "split_trials",
+            "hash1",
+            {"emg": _var_spec("Seconds_P4")},
+            ["Samples_P4"],
+            {},
+            db=db,
+            schema_keys=["subject", "trial"],
+            glue={"emg": [{
+                "name": "glue_cols", "language": "python", "source_text": "",
+                "source_file": str(path), "whole_table": True,
+            }]},
+        )
+        assert prep["iteration_glue"] == {}
+
+    def test_a_param_with_no_python_glue_is_an_error_not_a_no_op(self, db, tmp_path):
+        from scimatlab.bridge import apply_iteration_glue, for_each_save
+
+        prep, _ = self._prepare(db, tmp_path, "P5")
+        try:
+            with pytest.raises(KeyError, match="no Python per-iteration glue on 'other'"):
+                apply_iteration_glue(prep["handle"], "other", 1.0)
+        finally:
+            for_each_save(prep["handle"], [], save=False)
+
+    def test_matlab_glue_is_the_matlab_loops(self, db):
+        """A MATLAB chain is named for the loop too, and has no Python runner."""
         _seed(db, "RawEmg_G13")
         register_matlab_variable("Filtered_G13")
         prep = for_each_prepare(
@@ -383,14 +503,14 @@ class TestPerIterationGlueInAMatlabRun:
             schema_keys=["subject", "trial"],
             glue=_chain(),
         )
-        assert prep["full_combos"], "prepare produced no combos"
+        assert prep["iteration_glue"] == {"emg": "matlab"}
 
 
 class TestColumnSelectionBeforePythonGlueInAMatlabRun:
-    """A MATLAB run applies Python glue to the whole table in prepare. Since
-    2026-12-10 the input's column selection is applied first, and MATLAB is
-    told to deliver every column the glue returned (``columns=[]``), so the
-    glue sees what a per-iteration glue sees (docs/claude/free-code-glue-nodes.md §4c)."""
+    """A whole-table Python glue (the opt-in) is applied in prepare. The
+    input's column selection is applied first, and MATLAB is told to deliver
+    every column the glue returned (``columns=[]``), so the glue sees what a
+    per-iteration glue sees (docs/claude/free-code-glue-nodes.md §4c)."""
 
     def test_the_glue_sees_only_the_selection_and_matlab_gets_its_output(
         self, db, tmp_path

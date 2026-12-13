@@ -44,6 +44,7 @@ from .crossing import (
 )
 from .entry import (
     _for_each_state_cache,
+    apply_iteration_glue,
     apply_path_glue,
     codec_storage_columns,
     ensure_variable_classdefs,

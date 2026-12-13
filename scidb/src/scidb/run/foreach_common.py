@@ -200,6 +200,10 @@ class _ForEachState:
     # run's Python glue (the per-path cache lives in them). Set by the loop
     # (Python run) or the bridge (Python glue in a MATLAB run).
     path_glue_runners: Any = None  # dict[str, PerPathGlue] | None
+    # {param: glue.PerIterationGlue} for the Python per-iteration chains of a
+    # MATLAB run: the MATLAB loop calls them once per iteration through
+    # scimatlab.bridge.apply_iteration_glue. (The Python loop builds its own.)
+    iteration_glue_runners: Any = None  # dict[str, PerIterationGlue] | None
     # Every input's kind, selector, pinned rid, pooled records and branch
     # params after Step 12 — the typed spine (scidb.run.bindings.RunBindings).
     # `rids_for_combo` is the ONE answer to "what did this call consume" and

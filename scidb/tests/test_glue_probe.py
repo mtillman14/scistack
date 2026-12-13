@@ -1,7 +1,6 @@
 """
 "Test glue": the consumer's for_each with a probe in place of the consumer
-(``scidb.run.try_step.GlueProbe``), and the one rule for how a MATLAB run
-applies Python glue (``scidb.run.glue.matlab_run_glue_whole_table``).
+(``scidb.run.try_step.GlueProbe``).
 
 Why: Python glue feeding a MATLAB function runs inside MATLAB's embedded
 Python, where no Python debugger is attached, so a breakpoint in the glue
@@ -11,10 +10,9 @@ caller's process instead. See docs/claude/free-code-glue-nodes.md,
 
 Covers:
 - the probe reports each location's glued value and writes nothing;
-- as a MATLAB run applies it, the glue sees the whole table, once;
-- as a Python run applies it (the default), the glue sees each location's slice;
-- a glue that raises is reported as a failure, not a crash;
-- MATLAB glue is left as it is by as_in_matlab_run.
+- by default (either runtime) the glue sees each location's slice;
+- a whole-table glue (the library opt-in) sees every location in one call;
+- a glue that raises is reported as a failure, not a crash.
 """
 
 import pandas as pd
@@ -23,7 +21,6 @@ import pytest
 import scifor as _scifor
 from scidb import GlueSpec, configure_database, for_each
 from scidb.provenance.run_summary import recording_suppressed
-from scidb.run.glue import as_in_matlab_run, matlab_run_glue_whole_table
 from scidb.run.try_step import GlueProbe
 from scifor import LoopHooks
 from test_glue import SCHEMA, RawEMG, _seed_dataframe_variable
@@ -78,20 +75,6 @@ def _peek(seen):
     return glue_peek
 
 
-class TestMatlabRunRule:
-    def test_python_glue_is_whole_table_in_a_matlab_run(self):
-        spec = GlueSpec(name="g", fn=_peek([]))
-        assert spec.whole_table is False  # a Python run's default
-        (out,) = as_in_matlab_run({"emg": [spec]})["emg"]
-        assert out.whole_table is matlab_run_glue_whole_table() is True
-        assert out.body_hash == spec.body_hash
-
-    def test_matlab_glue_is_left_as_it_is(self):
-        spec = GlueSpec(name="g", language="matlab", source_text="function y = g(x)\ny = x;\nend")
-        (out,) = as_in_matlab_run({"emg": [spec]})["emg"]
-        assert out is spec
-
-
 class TestGlueProbe:
     def test_reports_each_location_and_writes_nothing(self, db):
         _seed_dataframe_variable(db)
@@ -109,17 +92,18 @@ class TestGlueProbe:
         assert res.failures == [] and res.notes == []
         assert _record_count(db) == before
 
-    def test_as_a_matlab_run_the_glue_sees_the_whole_table_once(self, db):
+    def test_a_whole_table_glue_sees_every_location_in_one_call(self, db):
+        # The library opt-in, in either runtime.
         _seed_dataframe_variable(db)
         seen: list = []
-        glue = as_in_matlab_run({"emg": [GlueSpec(name="glue_peek", fn=_peek(seen))]})
+        glue = {"emg": [GlueSpec(name="glue_peek", fn=_peek(seen), whole_table=True)]}
 
         res = _run_probe(db, glue, seen)
 
         assert seen == [4]  # both locations' rows, in one call
         assert res.total_rows == 2
 
-    def test_as_a_python_run_the_glue_sees_each_location(self, db):
+    def test_by_default_the_glue_sees_each_location(self, db):
         _seed_dataframe_variable(db)
         seen: list = []
 

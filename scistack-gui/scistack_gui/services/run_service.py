@@ -287,8 +287,9 @@ class _SingleRun:
     #: "Test glue": the consumer is replaced by scidb's GlueProbe, so the glue
     #: runs here, where the debugger is attached (run_options.glue_test).
     glue_test: bool = False
-    #: The consumer is a MATLAB function: its glue is applied as a MATLAB run
-    #: applies it (scidb.run.glue.as_in_matlab_run). Read by the glue test only.
+    #: The consumer is a MATLAB function. Its glue is applied as for any
+    #: consumer (per iteration); the glue test only names the language in its
+    #: log lines.
     consumer_is_matlab: bool = False
 
     def is_cancelled(self) -> bool:
@@ -418,8 +419,7 @@ def _run_in_thread(
     )
     if run.glue_test:
         # The consumer never runs, so it need not be in the Python registry: a
-        # MATLAB consumer is the usual case. Its language decides how the glue
-        # is applied (_build_target_call).
+        # MATLAB consumer is the usual case.
         from scistack_gui.matlab import registry as matlab_registry
 
         run.consumer_is_matlab = matlab_registry.is_matlab_function(function_name)
@@ -956,14 +956,13 @@ def _glue_test_call(
     """One target's call for "Test glue": the consumer's inputs and glue, and
     no outputs (GlueProbe returns nothing and nothing is saved).
 
-    For a MATLAB consumer the glue is applied as a MATLAB run applies it
-    (scidb owns that rule: ``as_in_matlab_run``), so the glue receives what it
-    would receive in the real run: the whole loaded table, once.
+    The glue runs per iteration whatever the consumer's language, as in the
+    real run. For a MATLAB consumer the real run hands the glue MATLAB's
+    value converted to Python (``scimatlab.bridge.apply_iteration_glue``),
+    where this hands it the value a Python consumer would get: the same data,
+    but a container type can differ (docs/claude/free-code-glue-nodes.md,
+    "Testing glue on its own").
     """
-    if glue and run.consumer_is_matlab:
-        from scidb.run.glue import as_in_matlab_run
-
-        glue = as_in_matlab_run(glue)
     logger.info(
         "[glue-test] target %d: consumer=%s (%s) chains=%s (run_id=%s)",
         idx,

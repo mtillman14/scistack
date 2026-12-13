@@ -223,3 +223,22 @@ seconds where the site is the loop).
   skips / a new subject runs one call), `TestGlueColumnSelection.m`
   rewritten; Python `test_matlab_glue_cannot_be_whole_table`,
   `TestColumnSelectionWithMatlabGlue`. Suites: scidb glue 125, scimatlab 453.
+
+**Stage 3 status (2026-12-12): done, MATLAB not run here.**
+- `+scidb/for_each.m` no longer forces `whole_table` on Python glue; it is
+  sent only when the glue struct states it (M1).
+- `scimatlab.bridge.apply_iteration_glue(handle, param, value)`: the run's
+  `glue.PerIterationGlue` (on `ForEachState.iteration_glue_runners`), called
+  by the MATLAB transform `from_python(apply_iteration_glue(..., to_python(v)))`.
+  An unknown param raises instead of passing the value through.
+- Removed: `check_per_iteration_glue_reachable`,
+  `GluePerIterationUnreachableError`, `matlab_run_glue_whole_table`,
+  `as_in_matlab_run`. GUI "Test glue" no longer rewrites the mode for a
+  MATLAB consumer (R11: it hands the glue the Python-run value, whose
+  container type can differ from `to_python` of MATLAB's value).
+- Tests: bridge `TestPerIterationPythonGlueInAMatlabRun` (table left alone,
+  every iteration converted + summary line, dict value, whole_table opt-in,
+  unknown param errors); `TestGlueIteration.m` Python-glue cases (gait-events
+  regression, identity shape R2/M4, in-place mutation R7, failing glue);
+  GUI `test_matlab_consumer_glue_runs_per_location`.
+  Suites: scidb glue 173, scimatlab 457, GUI glue 128.

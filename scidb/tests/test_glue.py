@@ -971,32 +971,6 @@ class TestGlueSurvivesEachOfExpansion:
         assert len(seen) == 4
 
 
-class TestPerIterationReachability:
-    """``check_per_iteration_glue_reachable``: the gate an external (MATLAB)
-    loop calls, because only the Python loop applies per-iteration glue."""
-
-    def test_python_per_iteration_glue_is_refused_naming_param_and_glue(self):
-        from scidb import GluePerIterationUnreachableError
-        from scidb.run.glue import check_per_iteration_glue_reachable
-
-        with pytest.raises(
-            GluePerIterationUnreachableError, match="'emg': glue_drop_baseline"
-        ):
-            check_per_iteration_glue_reachable(
-                {"emg": [_spec(glue_drop_baseline)]}, "analyze"
-            )
-
-    def test_matlab_chains_and_nothing_pass(self):
-        from scidb.run.glue import check_per_iteration_glue_reachable
-
-        m_spec = GlueSpec(
-            name="glue_m", language="matlab", source_text="function y=f(x)\ny=x;\nend"
-        )
-        check_per_iteration_glue_reachable({"emg": [m_spec]}, "analyze")
-        check_per_iteration_glue_reachable({}, "analyze")
-        check_per_iteration_glue_reachable(None, "analyze")
-
-
 # ===========================================================================
 # A column selection applies BEFORE the glue, in both modes (2026-12-10)
 # ===========================================================================

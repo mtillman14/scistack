@@ -12,9 +12,9 @@ These tests pin, on a real database and a stored canvas
 (RawSignal -> glue -> consumer -> output):
 
 * a Python consumer's glue runs per location, as a Python run applies it;
-* a MATLAB consumer's glue runs once on the whole table, as a MATLAB run
-  applies it (scidb.run.glue.as_in_matlab_run), and the consumer is never
-  looked up in the Python registry;
+* a MATLAB consumer's glue runs per location too, as a MATLAB run applies
+  it since 2026-12-12, and the consumer is never looked up in the Python
+  registry;
 * already-computed outputs do not skip the glue;
 * nothing is written: no records, no run row, no dispatch wiring;
 * run_done carries the report in the Try popup's shape;
@@ -144,14 +144,16 @@ class TestGlueTestRun:
         assert set(report["rows"][0]["outputs"]) == {"signal"}
         assert report["function_name"].startswith("glue into total")
 
-    def test_matlab_consumer_glue_runs_once_on_the_whole_table(
+    def test_matlab_consumer_glue_runs_per_location(
         self, client, matlab_total, monkeypatch
     ):
+        # Before 2026-12-12 a MATLAB run handed Python glue the whole table,
+        # once, and so did this test: SEEN was [("DataFrame", 4)].
         node = _canvas(client, matlab_total, "mf_total_m")
         done = _glue_test(monkeypatch, matlab_total, node)
 
         assert done["success"] is True, done
-        assert SEEN == [("DataFrame", 4)], SEEN
+        assert len(SEEN) == 4, SEEN  # 2 subjects x 2 sessions, one call each
         assert done["try_results"][0]["total_rows"] == 4
 
     def test_writes_nothing_and_ignores_skip_computed(self, client, registered, monkeypatch):

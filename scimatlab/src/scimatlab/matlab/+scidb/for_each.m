@@ -1715,8 +1715,10 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
 %       per iteration and on a PathInput once per path, both in the loop
 %       (build_glue_transforms);
 %     * a struct with fields NAME, LANGUAGE ('python') and SOURCE_FILE — the
-%       body runs in Python: in for_each_prepare (a constant or a table) or
-%       through scimatlab.bridge.apply_path_glue (a PathInput). Such an
+%       body runs in Python: in for_each_prepare (a constant, or a table
+%       when the struct says whole_table = true), or through the bridge from
+%       the loop (apply_iteration_glue once per iteration on a variable
+%       input, apply_path_glue once per path on a PathInput). Such an
 %       element contributes NO handle: MATLAB must not apply it again.
 %   A chain must be single-language (scidb.run.glue._validate_chain).
 
@@ -1752,13 +1754,13 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
         for ci = 1:numel(entry)
             h = entry{ci};
             if isstruct(h)
-                % Python glue: named and located by the GUI, applied by
-                % Python's prepare, once, to the whole loaded table. This
-                % loop cannot run per-iteration Python glue, so whole_table
-                % is stated here (scidb.run.glue.
-                % check_per_iteration_glue_reachable refuses the rest).
-                % The value is scidb's (matlab_run_glue_whole_table), the
-                % one owner the GUI's "Test glue" also reads.
+                % Python glue: named and located by the GUI. On a variable
+                % input it runs once per iteration, in the loop, through
+                % scimatlab.bridge.apply_iteration_glue
+                % (build_glue_transforms). The mode's default is scidb's
+                % (GlueSpec): it is sent only when the struct states
+                % whole_table, the library opt-in for a body that reads
+                % across rows, applied by Python's prepare.
                 % No handle to collect.
                 if ~isfield(h, 'name') || ~isfield(h, 'source_file')
                     error('scidb:glue:badChain', ...
@@ -1769,8 +1771,10 @@ function [handles, py_glue] = build_glue_chains(glue_opt, inputs)
                     'name', h.name, ...
                     'language', 'python', ...
                     'source_text', '', ...
-                    'source_file', h.source_file, ...
-                    'whole_table', logical(py.scidb.run.glue.matlab_run_glue_whole_table())));
+                    'source_file', h.source_file));
+                if isfield(h, 'whole_table')
+                    py_entry{'whole_table'} = logical(h.whole_table);
+                end
                 % Extra inputs (constants) for a Python glue: the piped
                 % argument and argument -> value, built by the GUI
                 % (matlab_command_format._format_glue_struct). Python's
@@ -2063,8 +2067,10 @@ function [transforms, stats, iter_stats] = build_glue_transforms(py_path_glue, p
 %   that run ONCE PER ITERATION, on the value the function is about to
 %   receive (scidb.run.glue.fuse_glue decides; this installs exactly what it
 %   lists, so no chain runs both before the loop and in it). A MATLAB chain
-%   is applied here (ITERATION_GLUE_MATLAB). ITER_STATS holds each one's call
-%   count and time for LOG_ITERATION_GLUE_STATS.
+%   is applied here (ITERATION_GLUE_MATLAB); a Python chain through
+%   scimatlab.bridge.apply_iteration_glue. ITER_STATS holds each MATLAB
+%   chain's call count and time for LOG_ITERATION_GLUE_STATS (Python counts
+%   its own).
 %
 %   PY_PATH_GLUE is prepare's {param: 'matlab' | 'python'}. Each transform
 %   runs the chain ONCE PER DISTINCT RESOLVED PATH (the PathInput's level,
@@ -2121,9 +2127,14 @@ function [transforms, stats, iter_stats] = build_glue_transforms(py_path_glue, p
             error('scidb:glue:badChain', ['glue on ''%s'' is listed both as ' ...
                 'PathInput-fed and as per-iteration.'], param);
         end
-        if ~strcmp(language, 'matlab')
-            error('scidb:glue:badChain', ['per-iteration glue on ''%s'' is ' ...
-                '%s; this loop runs MATLAB glue only.'], param, language);
+        if strcmp(language, 'python')
+            % The value crosses as a save does (to_python) and returns as a
+            % load does (from_python); the chain, its contract and its call
+            % count are Python's (scidb.run.glue.PerIterationGlue).
+            transforms.(param) = @(v) scidb.internal.from_python( ...
+                py.scimatlab.bridge.apply_iteration_glue( ...
+                prep_handle, param, scidb.internal.to_python(v)));
+            continue;
         end
         if ~isfield(handles, param)
             error('scidb:glue:badChain', ['glue on ''%s'' is MATLAB ' ...
