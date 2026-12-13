@@ -12,6 +12,7 @@ import {
   dataCards,
   pipelineCards,
   pipelineRuns,
+  recordsText,
   isSortMode,
   runTone,
   shortTime,
@@ -21,10 +22,10 @@ import {
 } from './sidePanelCore.js'
 
 const rows: DataTableRow[] = [
-  { name: 'b', record_count: 1, variant_count: 1, last_saved: '2026-11-02T00:00:00' },
-  { name: 'A', record_count: 1, variant_count: 1, last_saved: '2026-11-03T00:00:00' },
-  { name: 'c', record_count: 0, variant_count: 0, last_saved: null },
-  { name: 'd', record_count: 1, variant_count: 1, last_saved: '2026-11-01T00:00:00' },
+  { name: 'b', record_count: 1, current_record_count: 1, variant_count: 1, last_saved: '2026-11-02T00:00:00' },
+  { name: 'A', record_count: 1, current_record_count: 1, variant_count: 1, last_saved: '2026-11-03T00:00:00' },
+  { name: 'c', record_count: 0, current_record_count: 0, variant_count: 0, last_saved: null },
+  { name: 'd', record_count: 1, current_record_count: 1, variant_count: 1, last_saved: '2026-11-01T00:00:00' },
 ]
 
 const names = (r: DataTableRow[]) => r.map(x => x.name)
@@ -103,4 +104,10 @@ test('this pipeline only shows everything when the graph does not say', () => {
 test('shortTime trims to the minute', () => {
   assert.equal(shortTime('2026-11-30T14:05:09.123'), '2026-11-30 14:05')
   assert.equal(shortTime(null), '')
+})
+
+test('a card counts current records, and names the total only when re-runs left more', () => {
+  assert.equal(recordsText({ record_count: 44, current_record_count: 44 }), '44 record(s)')
+  // Regression 2026-12-13: 44 locations run twice read as "88 record(s)".
+  assert.equal(recordsText({ record_count: 88, current_record_count: 44 }), '44 record(s) (88 in all)')
 })

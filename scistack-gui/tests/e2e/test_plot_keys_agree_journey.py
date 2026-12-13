@@ -1,18 +1,11 @@
-"""Each sided muscle on its own leg's gait cycles, in a real browser: derived
-keys read from column names plus "only where =" (`PlotSpec.key_matches`).
-
-The user's case (2026-12-12): an EMG struct with one field per sided muscle
-(LHAM, RHAM, LRF, RRF), one record per gait cycle, and a stored Side saying
-which leg the cycle is. Wanted: one figure per muscle, an L line that is the
-L muscle on L cycles and an R line that is the R muscle on R cycles.
-
-Every LHAM sample is 1, RHAM 2, LRF 3, RRF 4, on every cycle. Without the
-pair both lines of the HAM figure are 1.5 (LHAM and RHAM averaged, on either
-leg's cycles); with it the L line is 1 and the R line is 2. The numbers on
-screen say which rule ran.
-
-The second test is the project's derived keys: declared once in the header's
+"""A project's derived keys, in a real browser: declared once in the header's
 ⋯ menu, every plot has them, and a plot can change one for itself.
+
+An EMG struct with one field per sided muscle (LHAM, RHAM, LRF, RRF), one
+record per gait cycle. Every LHAM sample is 1, RHAM 2, LRF 3, RRF 4.
+
+Each muscle on its own leg's gait cycles (the Filters section's key
+comparisons, `PlotSpec.key_matches`) is test_plot_key_comparison_journey.py.
 
 Opt-in like every e2e test (gui_e2e.py). Run only this:
 
@@ -118,7 +111,6 @@ DOM = """() => {
   const keys = document.querySelector('[data-testid="layer-derived-keys"]')
   return {
     columnKeys: keys ? keys.dataset.keys : null,
-    matches: all('derived-key-match').map(el => ({ key: el.dataset.key, value: el.value, options: [...el.options].map(o => o.value) })),
     figureLevel: select('figure-level-select'),
     groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
     keyOrder: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.key),
@@ -197,79 +189,6 @@ def _open(page, server) -> None:
 
 
 MUSCLE = {"LHAM": "HAM", "RHAM": "HAM", "LRF": "RF", "RRF": "RF"}
-MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R", "LRF": "L", "RRF": "R"}
-
-
-def test_each_muscle_is_drawn_on_its_own_legs_cycles(page, server):
-    _open(page, server)
-    # One figure per subject first: Side is recorded per cycle, so with a
-    # figure per cycle there is nothing inside a figure for it to colour.
-    with _resolving(page, '"figure_level":"subject"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("subject")
-    _body(resolved.value)
-    # Coloured by Side, a stored label per cycle: it is loaded with the
-    # layer's variable and is a key of the plot from then on.
-    offered = page.get_by_test_id("layer-colour-by").evaluate("el => [...el.options].map(o => [o.value, o.textContent.trim()])")
-    log.info("[agree] colour by offers %s", offered)
-    with _resolving(page, '"colour_by"') as resolved:
-        page.get_by_test_id("layer-colour-by").select_option(next(value for value, _ in offered if value.startswith("var:Side\x00")))
-    _body(resolved.value)
-    wait(page, "d.groupBy.some(g => g[0] === 'Side')")
-
-    # The muscle and its side, typed once against the field names.
-    page.get_by_test_id("layer-derived-keys").locator("summary").click()
-    for name, levels in (("Muscle", MUSCLE), ("MuscleSide", MUSCLE_SIDE)):
-        with _resolving(page, '"Key"') as resolved:
-            page.locator('[data-testid="layer-derived-keys-columns"] [data-testid="derived-key-add"]').click()
-        _body(resolved.value)
-        _typed(page, page.locator('[data-testid="derived-key-name"][data-key="Key"]'), name, f'"{name}"')
-        for column, level in levels.items():
-            cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
-            _typed(page, cell, level, f'"{column}":"{level}"')
-    wait(page, "d.columnKeys === 'Muscle,MuscleSide' && d.matches.length === 2")
-    seen = dom(page, server, "1-keys-typed")
-    by_key = {m["key"]: m for m in seen["matches"]}
-    assert by_key["MuscleSide"]["value"] == "", "no pair until one is chosen"
-    assert "Side" in by_key["MuscleSide"]["options"], by_key
-    assert "Muscle" not in by_key["MuscleSide"]["options"], "two keys of one set of names are not offered each other"
-
-    # One figure per muscle, a mean line per Side.
-    with _resolving(page, '"figure_level":"Muscle"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("Muscle")
-    _body(resolved.value)
-    wait(page, "d.pager === '1 of 2' && d.groupBy.some(g => g[0] === 'Side')")
-    for _ in range(6):
-        state = dict(page.evaluate(DOM)["groupBy"])
-        change = next((k for k, on in state.items() if on != (k == "Side")), None)
-        if change is None:
-            break
-        with _resolving(page, '"group_by"') as resolved:
-            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
-        _body(resolved.value)
-        wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {'true' if change == 'Side' else 'false'})")
-    wait(page, "d.figure && Object.keys(d.figure.lines).sort().join() === 'L,R'")
-    seen = dom(page, server, "2-per-muscle-per-side")
-    assert "HAM" in seen["figure"]["title"], seen["figure"]
-    assert seen["figure"]["lines"] == {"L": [1.5], "R": [1.5]}, "both legs' muscles averaged into each line"
-
-    # Only where MuscleSide is the cycle's Side.
-    with _resolving(page, '"key_matches":[["MuscleSide","Side"]]') as resolved:
-        page.locator('[data-testid="derived-key-match"][data-key="MuscleSide"]').select_option("Side")
-    _body(resolved.value)
-    wait(page, "d.figure && (d.figure.lines.L || [])[0] === 1")
-    seen = dom(page, server, "3-only-where-sides-agree")
-    assert seen["figure"]["lines"] == {"L": [1], "R": [2]}, "LHAM on L cycles, RHAM on R cycles"
-    assert {m["key"]: m["value"] for m in seen["matches"]}["MuscleSide"] == "Side"
-    assert not seen["notes"], seen["notes"]
-    log.info("[agree] server said: %s", server_log_lines(server, r"keys that must agree"))
-    assert "keys that must agree (MuscleSide = Side)" in server_log_lines(server, r"keys that must agree")
-
-    # (any) again: the pair is gone and so is the filter.
-    with _resolving(page, '"key_matches":[]') as resolved:
-        page.locator('[data-testid="derived-key-match"][data-key="MuscleSide"]').select_option("")
-    _body(resolved.value)
-    wait(page, "d.figure && (d.figure.lines.L || [])[0] === 1.5")
-    assert page.smoke_errors == [], page.smoke_errors
 
 
 def _saving(page, path: str = "/api/schema/derived-keys"):

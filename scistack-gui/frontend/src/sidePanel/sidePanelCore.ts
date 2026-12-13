@@ -25,9 +25,19 @@ export interface RunRow {
 
 export interface DataTableRow {
   name: string
+  /** Every record saved, superseded re-runs included (append-only). */
   record_count: number
+  /** Of those, what a `latest` load returns (scidb current_record_counts). */
+  current_record_count: number
   variant_count: number
   last_saved: string | null
+}
+
+/** The card's record text: the current count, and the total beside it only
+ *  when re-runs left superseded records behind ("44 record(s) (88 in all)"). */
+export function recordsText(row: Pick<DataTableRow, 'record_count' | 'current_record_count'>): string {
+  const current = `${row.current_record_count} record(s)`
+  return row.record_count === row.current_record_count ? current : `${current} (${row.record_count} in all)`
 }
 
 export type RunTone = 'ok' | 'failed' | 'neutral'

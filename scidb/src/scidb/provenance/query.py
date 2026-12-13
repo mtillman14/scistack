@@ -4160,6 +4160,31 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
     return out
 
 
+def current_record_counts(duck) -> dict:
+    """``{variable type: N}``: how many records of each type are CURRENT, by
+    THE rule (``scidb_current_record()``, :func:`current_record_ids`): what a
+    ``latest`` load returns, every variant counted. Excluded records are no
+    candidates, so they are not counted.
+
+    The database is append-only, so a type's row count in ``_record`` grows
+    with every re-run. This is the number beside it that does not (2026-12-13:
+    the GUI's Data tab showed "88 records" for 44 locations run twice).
+    """
+    started = time.perf_counter()
+    out = {
+        t: int(n)
+        for t, n in duck.fetchall(
+            f"SELECT type, COUNT(*) FROM {CURRENT_RECORD_MACRO}() "
+            "WHERE is_current GROUP BY type"
+        )
+    }
+    logger.debug(
+        "current_record_counts: %d current record(s) over %d type(s) in %.1f ms",
+        sum(out.values()), len(out), (time.perf_counter() - started) * 1000,
+    )
+    return out
+
+
 #: A record's recency is its NEWEST save event: ``rn = 1`` over
 #: ``_record_save rm`` partitioned by record. Every "which record is newest"
 #: query orders by this one window (``latest_at_location_batch`` here, and

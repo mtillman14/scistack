@@ -7,15 +7,12 @@ import {
   addKey,
   effectiveKeys,
   freshKeyName,
-  keyMatchOf,
   keysFrom,
   layersFollowingKey,
-  matchChoices,
   originOf,
   ownAfter,
   removeKey,
   renameKey,
-  setKeyMatch,
   setLevel,
   sourcesOf,
   specFollowingKey,
@@ -127,17 +124,10 @@ test('a plot\'s own definition wins over the project\'s by name', () => {
   assert.equal(switchedOff(undefined), true)
 })
 
-test('a key must agree with one other key, and never with a key of its own source', () => {
-  assert.equal(keyMatchOf(SPEC, 'MuscleSide'), 'side')
-  assert.equal(keyMatchOf(SPEC, 'Muscle'), null)
-  const set = setKeyMatch({} as KeyedSpec, 'MuscleSide', 'side')
-  assert.deepEqual(set.key_matches, [['MuscleSide', 'side']])
-  assert.deepEqual(setKeyMatch(set, 'MuscleSide', 'leg').key_matches, [['MuscleSide', 'leg']], 'one pair per key')
-  assert.deepEqual(setKeyMatch(set, 'MuscleSide', null).key_matches, [])
-  assert.deepEqual(setKeyMatch(set, 'MuscleSide', 'MuscleSide').key_matches, [], 'a key always agrees with itself')
-  // Muscle and MuscleSide are read from the same names: not offered to each other.
-  assert.deepEqual(matchChoices(KEYS, 'MuscleSide', ['subject', 'side', 'Muscle', 'MuscleSide', 'Cohort']), ['subject', 'side', 'Cohort'])
-  assert.deepEqual(matchChoices(KEYS, 'Cohort', ['subject', 'Muscle', 'Cohort']), ['subject', 'Muscle'])
+test('a differ comparison follows a rename by its keys, not its third element', () => {
+  const spec = { ...SPEC, key_matches: [['MuscleSide', 'ne', 'ne']] }
+  assert.deepEqual(specFollowingKey(spec, 'ne', 'Leg').key_matches, [['MuscleSide', 'Leg', 'ne']])
+  assert.deepEqual(specFollowingKey({ ...SPEC, key_matches: [['MuscleSide', 'side', 'ne']] }, 'ne', null).key_matches, [['MuscleSide', 'side', 'ne']])
 })
 
 // --- what a plot stores after editing the keys in effect (`ownAfter`) --------

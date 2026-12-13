@@ -614,6 +614,26 @@ class FactorVariable:
         )
 
 
+#: The third element of a ``PlotSpec.key_matches`` entry whose keys must
+#: DIFFER (``("MuscleSide", "side", "ne")``). Two elements: they must agree.
+KEY_MATCH_DIFFER = "ne"
+
+
+def key_match(raw: Any) -> tuple[str, ...]:
+    """One ``PlotSpec.key_matches`` entry as it is stored: ``(left, right)``
+    for keys that must agree, ``(left, right, "ne")`` for keys that must
+    differ. The one reader of the wire form; ``reduction.MatchKeys.of`` is
+    the one reader of the stored form."""
+    left, right = str(raw[0]), str(raw[1])
+    op = str(raw[2]) if len(raw) > 2 and raw[2] is not None else "eq"
+    if op not in ("eq", KEY_MATCH_DIFFER):
+        raise ValueError(
+            f"key_matches entry {list(raw)!r}: the comparison is {op!r}, "
+            f"which is neither 'eq' (the keys agree) nor {KEY_MATCH_DIFFER!r} (they differ)."
+        )
+    return (left, right, KEY_MATCH_DIFFER) if op == KEY_MATCH_DIFFER else (left, right)
+
+
 def _hashable_selection(raw: Any) -> tuple[tuple[str, Any], ...]:
     """A variant selection as a hashable, order-stable tuple of pairs.
 
@@ -1790,8 +1810,11 @@ class PlotSpec:
     #: ``side`` is a joined factor, and this pair keeps LHAM on L cycles and
     #: RHAM on R cycles: one HAM figure, an L line and an R line.
     #: A row missing either key is kept (another layer's rows have no
-    #: ``MuscleSide`` to disagree with). ``reduction.MatchKeys`` is the owner.
-    key_matches: list[tuple[str, str]] = field(default_factory=list)
+    #: ``MuscleSide`` to disagree with). A third element ``"ne"``
+    #: (:data:`KEY_MATCH_DIFFER`) keeps the rows where the two DIFFER
+    #: (each muscle on the other leg's cycles). Several entries mean AND.
+    #: ``reduction.MatchKeys`` is the owner.
+    key_matches: list[tuple[str, ...]] = field(default_factory=list)
     #: "One figure per …": the schema key whose locations each get a figure,
     #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
     #: per-factor roles alone.
@@ -2154,9 +2177,7 @@ class PlotSpec:
             figure_level=raw.get("figure_level"),
             mark_level=raw.get("mark_level") or None,
             key_order=[str(key) for key in (raw.get("key_order") or [])],
-            key_matches=[
-                (str(pair[0]), str(pair[1])) for pair in (raw.get("key_matches") or [])
-            ],
+            key_matches=[key_match(pair) for pair in (raw.get("key_matches") or [])],
         )
 
     def to_json(self, *, indent: int | None = 2) -> str:

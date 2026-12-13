@@ -117,7 +117,7 @@ def test_a_pair_naming_a_missing_column_constrains_nothing(caplog):
     spec = PlotSpec.of("y", key_matches=[("MuscleSide", "side")])
     with caplog.at_level(logging.WARNING):
         assert len(apply_filters(frame, spec)) == 2
-    assert "keys that must agree (MuscleSide = side) ignored: no column ['MuscleSide']" in caplog.text
+    assert "keys compared (MuscleSide = side) ignored: no column ['MuscleSide']" in caplog.text
 
 
 def test_the_pairs_are_filter_steps_after_the_value_filters():
@@ -148,7 +148,7 @@ def test_each_muscle_is_drawn_on_its_own_legs_cycles_only(caplog):
     # HAM by hand: LHAM on cycles 1 and 3 is 1 and 3; RHAM on 2 and 4 is 12 and 14.
     assert _lines(figures[0]) == {"L": 2.0, "R": 13.0}
     # 2 trials x 4 cycles x 4 fields, half of them the other leg's.
-    assert "keys that must agree (MuscleSide = side): 32 -> 16 row(s)" in caplog.text
+    assert "keys compared (MuscleSide = side): 32 -> 16 row(s)" in caplog.text
     assert figures[0].reduction.of_type(MatchKeys) == [MatchKeys("MuscleSide", "side")]
 
 
@@ -187,8 +187,9 @@ def _run(lines: list[str], frame: pd.DataFrame) -> pd.DataFrame:
     ],
     ids=["agree-disagree-missing", "text-comparison", "column-absent"],
 )
-def test_the_emitted_pair_keeps_the_rows_the_preview_keeps(frame):
-    pair = MatchKeys("MuscleSide", "side")
+@pytest.mark.parametrize("equal", [True, False], ids=["agree", "differ"])
+def test_the_emitted_pair_keeps_the_rows_the_preview_keeps(frame, equal):
+    pair = MatchKeys("MuscleSide", "side", equal)
     pd.testing.assert_frame_equal(_run(emit_match_keys(pair), frame), frame[pair.mask(frame)])
 
 
@@ -210,3 +211,77 @@ def test_the_pairs_survive_the_round_trip_and_an_older_spec_has_none():
     older = _spec(key_matches=[]).to_dict()
     assert "key_matches" not in older
     assert PlotSpec.from_dict(older).key_matches == []
+
+
+# --- keys that must DIFFER (the third element "ne") -----------------------------------
+
+
+def test_a_differ_pair_keeps_the_rows_where_the_keys_are_not_the_same():
+    frame = pd.DataFrame({"MuscleSide": ["L", "L", "R", None], "side": ["L", "R", "L", "R"]})
+    pair = MatchKeys.of(("MuscleSide", "side", "ne"))
+    assert pair == MatchKeys("MuscleSide", "side", equal=False) and pair.sign == "≠"
+    assert pair.mask(frame).tolist() == [False, True, True, True], "a row missing a key is kept here too"
+    assert MatchKeys.of(("MuscleSide", "side")).equal and MatchKeys.of(["MuscleSide", "side", "eq"]).equal
+
+
+def test_each_muscle_on_the_other_legs_cycles(caplog):
+    spec = _spec(key_matches=[("MuscleSide", "side", "ne")])
+    with caplog.at_level(logging.INFO):
+        figures = sp.resolve(spec, build_layer_table(spec, table_for))
+    # HAM by hand: L cycles 1 and 3 keep RHAM (11, 13); R cycles 2 and 4 keep LHAM (2, 4).
+    assert _lines(figures[0]) == {"L": 12.0, "R": 3.0}
+    assert "keys compared (MuscleSide ≠ side): 32 -> 16 row(s)" in caplog.text
+
+
+def test_two_pairs_are_both_applied():
+    """Agree AND differ on the same keys leaves nothing: several pairs mean AND."""
+    frame = pd.DataFrame({"MuscleSide": ["L", "R"], "side": ["L", "L"], "y": [1.0, 2.0]})
+    spec = PlotSpec.of("y", key_matches=[("MuscleSide", "side"), ("MuscleSide", "side", "ne")])
+    assert apply_filters(frame, spec).empty
+
+
+def test_keys_that_never_differ_say_so(caplog):
+    frame = pd.DataFrame({"MuscleSide": ["L", "R"], "side": ["L", "R"], "y": [1.0, 2.0]})
+    spec = PlotSpec.of("y", key_matches=[("MuscleSide", "side", "ne")])
+    with caplog.at_level(logging.WARNING):
+        assert apply_filters(frame, spec).empty
+    assert "MuscleSide always equals side: MuscleSide has ['L', 'R'], side has ['L', 'R']" in caplog.text
+
+
+def test_a_differ_pair_survives_the_round_trip_and_an_unknown_comparison_is_refused():
+    spec = _spec(key_matches=[("MuscleSide", "side", "ne")])
+    raw = spec.to_dict()
+    assert raw["key_matches"] == [["MuscleSide", "side", "ne"]]
+    assert PlotSpec.from_dict(raw).key_matches == [("MuscleSide", "side", "ne")]
+    raw["key_matches"] = [["MuscleSide", "side", "eq"]]
+    assert PlotSpec.from_dict(raw).key_matches == [("MuscleSide", "side")], "agree is stored as two elements"
+    raw["key_matches"] = [["MuscleSide", "side", "<"]]
+    with pytest.raises(ValueError, match="neither 'eq'"):
+        PlotSpec.from_dict(raw)
+
+
+def test_the_exported_function_states_a_differ_pair():
+    spec = _spec(key_matches=[("MuscleSide", "side", "ne")])
+    source = generate_plot_function(spec, build_layer_table(spec, table_for))
+    assert "df['MuscleSide'].astype(str) != df['side'].astype(str)" in source
+
+
+def test_a_comparison_that_keeps_no_row_reaches_the_figure_as_a_warning():
+    """The GUI shows ``data_warnings``: the empty figure names its cause."""
+    frame = pd.DataFrame({"MuscleSide": ["L", "R"], "side": ["Left", "Right"], "y": [1.0, 2.0]})
+    spec = PlotSpec.of("y", key_matches=[("MuscleSide", "side")])
+    from scistackplot.reduce.resolve import key_match_warnings
+
+    (message,) = key_match_warnings(frame, spec)
+    assert message.startswith("MuscleSide never equals side: MuscleSide has ['L', 'R'], side has ['Left', 'Right']")
+    assert key_match_warnings(frame, PlotSpec.of("y", key_matches=[("MuscleSide", "side", "ne")])) == []
+    assert key_match_warnings(frame, PlotSpec.of("y", key_matches=[("Muscle", "side")])) == [], "a missing column constrains nothing"
+
+
+def test_the_figure_caption_says_which_rows_it_holds():
+    """Under the preview: a figure of half the rows names the comparison."""
+    spec = _spec(key_matches=[("MuscleSide", "side"), ("Muscle", "subject", "ne")])
+    figures = sp.resolve(spec, build_layer_table(spec, table_for))
+    assert {"key": "Only where", "value": "MuscleSide = side, Muscle ≠ subject"} in figures[0].caption
+    plain = _spec(key_matches=[])
+    assert all(item["key"] != "Only where" for item in sp.resolve(plain, build_layer_table(plain, table_for))[0].caption)

@@ -644,6 +644,13 @@ def _levels_text(values: pd.Series) -> str:
     return "{" + ", ".join(shown) + (f", +{more} more" if more else "") + "}"
 
 
+def _is_label_column(coverage: "FieldCoverage") -> bool:
+    """A column that holds text wherever it holds anything, and never a
+    number: a label (a gait cycle's ``side``), read as a factor or a text
+    measure. A column with even one number is a numeric column with gaps."""
+    return coverage.numeric == 0 and coverage.other == 0 and coverage.text > 0
+
+
 def _log_field_coverage(
     variable: str, frame: pd.DataFrame, column_types: dict[str, str], levels: list[str]
 ) -> None:
@@ -670,6 +677,15 @@ def _log_field_coverage(
             "; ".join(c.describe() for c in gaps),
             layer=LAYER,
         )
+        labels = [c for c in gaps if _is_label_column(c)]
+        if labels:
+            # `SegmentedEMG.side` holding L / R in every record is a label,
+            # not a number that went missing: no WARN, no journal note.
+            Log.debug(
+                "field coverage of %s: %s hold text in every record (label column(s), not sparse numbers)",
+                variable, sorted(str(c.column) for c in labels), layer=LAYER,
+            )
+        gaps = [c for c in gaps if not _is_label_column(c)]
         for c in gaps:
             if c.numeric >= SPARSE_FIELD_SHARE * c.records:
                 continue

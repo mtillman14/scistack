@@ -142,3 +142,71 @@ def test_unknown_signature_keeps_the_hidden_port_disconnected(signature):
     """Nothing is known stale, so the hide still disconnects (as before)."""
     signature([])
     assert _disconnected([_hidden_on("df_in")]) == ["df_in"]
+
+
+# -- the canvas's disconnected check (graph_builder.hidden_wirings) ----------
+# Regression (scistack-debug.log 2026-12-13 09:55): loadGaitRiteOneFile lost
+# its `colName` argument. The run ignored the hidden Parameter edge on it
+# (execution_service.document_disconnected_ports) but the canvas did not, so
+# the node read "input not connected" and no edge the user drew could clear it.
+
+_TOKEN = "fe7c756a13c64f06"
+_CANVAS_NODE = f"fn__parse__{_TOKEN}"
+_CANVAS_NODES = {_CANVAS_NODE: {"type": "functionNode", "label": "parse"}}
+_HIDDEN_PARAM_EDGE = f"e__param:col__fn:parse:{_TOKEN}__colName"
+_HIDDEN_PI_EDGE = f"e__pi:cfg__fn:parse:{_TOKEN}__colName"
+
+
+def _canvas_disconnected(hidden, *, constants=(), path_inputs=None):
+    from scistack_gui.domain.graph_builder import hidden_wirings
+
+    fkey = ("parse", "call1")
+    return hidden_wirings(
+        {fkey: {}},
+        {fkey: {"Out"}},
+        {fkey: set(constants)},
+        path_inputs or {},
+        set(hidden),
+        lambda fn, wiring: _TOKEN,
+        manual_nodes=_CANVAS_NODES,
+        is_current=lambda fn, wiring: True,
+        fn_parameter_names={fkey: {"colName": "col"}},
+    )
+
+
+def test_hidden_edge_on_a_removed_argument_does_not_disconnect_the_canvas(signature):
+    signature([Argument("data_path", PK)])
+    assert _canvas_disconnected([_HIDDEN_PARAM_EDGE], constants=["colName"]) == set()
+
+
+def test_hidden_edge_on_a_current_argument_still_disconnects_the_canvas(signature):
+    signature([Argument("data_path", PK), Argument("colName", PK)])
+    assert _canvas_disconnected([_HIDDEN_PARAM_EDGE], constants=["colName"]) == {
+        ("parse", _TOKEN)
+    }
+
+
+def test_hidden_path_input_on_a_removed_argument_does_not_disconnect(signature):
+    path_inputs = {"cfg": {"functions": [(("parse", "call1"), "colName")]}}
+    signature([Argument("data_path", PK)])
+    assert _canvas_disconnected([_HIDDEN_PI_EDGE], path_inputs=path_inputs) == set()
+    signature([Argument("data_path", PK), Argument("colName", PK)])
+    assert _canvas_disconnected([_HIDDEN_PI_EDGE], path_inputs=path_inputs) == {
+        ("parse", _TOKEN)
+    }
+
+
+def test_canvas_and_run_agree_on_a_removed_argument(signature):
+    """One rule (edge_view.removed_argument), two readers that must agree."""
+    from scistack_gui.services.execution_service import document_disconnected_ports
+
+    for arguments in (
+        [Argument("data_path", PK)],
+        [Argument("data_path", PK), Argument("colName", PK)],
+    ):
+        signature(arguments)
+        run = document_disconnected_ports(
+            _CANVAS_NODE, {_HIDDEN_PARAM_EDGE}, None, _CANVAS_NODES
+        )
+        canvas = _canvas_disconnected([_HIDDEN_PARAM_EDGE], constants=["colName"])
+        assert bool(run) == bool(canvas) == (len(arguments) == 2)

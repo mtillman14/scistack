@@ -94,10 +94,16 @@ class TestVariables:
         # configure_database registers every known BaseVariable subclass, so
         # other test modules' types may appear too — assert on ours only.
         assert by_name["InspRaw"].record_count == 3
+        # S01 was re-saved: the append-only database keeps the old record, a
+        # `latest` load returns 2 (regression 2026-12-13: the Data tab's
+        # "88 records" for 44 locations run twice).
+        assert by_name["InspRaw"].current_record_count == 2
         assert by_name["InspRaw"].variant_count == 0  # raw saves, no producing fn
         assert by_name["InspRaw"].schema_level == "subject/session"  # its key set
         assert by_name["InspRaw"].last_saved is not None
         assert by_name["InspFiltered"].record_count == 4
+        # Two coexisting variants at 2 locations: all 4 are current.
+        assert by_name["InspFiltered"].current_record_count == 4
         assert by_name["InspFiltered"].variant_count == 2  # low_hz = 20 | 30
 
     def test_summary_last_saved_is_last_saved_by_variable(self, insp):

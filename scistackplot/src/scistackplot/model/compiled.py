@@ -193,7 +193,7 @@ class CompiledSpec:
     #: the stacked table this spec is read with.
     key_order: list[str] = field(default_factory=list)
     #: Pairs of keys that must agree (``PlotSpec.key_matches``).
-    key_matches: list[tuple[str, str]] = field(default_factory=list)
+    key_matches: list[tuple[str, ...]] = field(default_factory=list)
     summary: bool = False
     shade: str = "mono"
     #: The lead layer's level (``Layer.level``; ``model.levels``).

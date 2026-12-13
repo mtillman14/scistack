@@ -3449,10 +3449,13 @@ def hidden_wirings(
     """
     if not hidden_edge_ids and hidden_edge_ids_of is None:
         return set()
+    from scistack_gui.domain.edge_view import removed_argument
+
     manual_index = manual_edge_handle_index(manual_edges)
     pi_by_fkey = path_input_bindings_by_fkey(path_inputs)
     result: set[tuple[str, str]] = set()
     port_cleared: list[tuple[str, str, str]] = []
+    signatures: dict = {}
 
     def _port_fed(fn: str, wid: str, handle: str) -> bool:
         if open_arguments is None:
@@ -3492,6 +3495,29 @@ def hidden_wirings(
             else hidden_edge_ids
         )
         hidden_handles = {h for cid_, h in handle_map.items() if cid_ in hidden_here}
+        # A hidden edge on an argument the function no longer takes
+        # disconnects nothing: there is no input left to reconnect. The run
+        # already judged it so (execution_service.document_disconnected_ports,
+        # the same edge_view.removed_argument); until 2026-12-13 the canvas
+        # did not, so loadGaitRiteOneFile stayed "input not connected" on a
+        # removed `colName` whatever the user drew onto it.
+        gone = {
+            h for h in hidden_handles
+            if removed_argument(
+                fn_node_id(fn, wid), handle_name(h), manual_nodes or {}, signatures
+            ) is not None
+        }
+        if gone:
+            hidden_handles -= gone
+            logger.info(
+                "[graph_builder] wiring (%s, %s): hidden edge(s) on %s ignored for "
+                "the disconnected check: no longer argument(s) of its function "
+                "(now %s)",
+                fn,
+                wid,
+                sorted(gone),
+                [a.name for a in signatures.get(fn) or [] if not a.private],
+            )
         if not hidden_handles:
             continue
         uncovered = [
@@ -3539,6 +3565,19 @@ def hidden_wirings(
                 else hidden_edge_ids
             )
             if pi_edge not in hidden_here:
+                continue
+            if removed_argument(
+                fn_node_id(fn, wid), param_name, manual_nodes or {}, signatures
+            ) is not None:
+                logger.info(
+                    "[graph_builder] wiring (%s, %s): hidden pathInput '%s' line "
+                    "into %s ignored for the disconnected check: no longer an "
+                    "argument of its function",
+                    fn,
+                    wid,
+                    pi_name,
+                    handle,
+                )
                 continue
             if (fn, wid, handle) in manual_index or _port_fed(fn, wid, handle):
                 logger.info(

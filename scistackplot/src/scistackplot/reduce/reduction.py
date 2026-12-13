@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 
 from ..model.compiled import LAYER_FACTOR
-from ..model.spec import CategoricalStat, Filter, LocationFilter, PlotSpec, Statistic
+from ..model.spec import KEY_MATCH_DIFFER, CategoricalStat, Filter, LocationFilter, PlotSpec, Statistic
 from ..model.table import category_text
 from .compare import ComparisonPlan
 from scicanonicalhash._cells import nan_count
@@ -112,7 +112,8 @@ class ValueFilter:
 class MatchKeys:
     """Keep the rows whose ``left`` and ``right`` keys AGREE
     (``PlotSpec.key_matches``): ``MuscleSide == side`` keeps each sided
-    muscle on its own leg's gait cycles only.
+    muscle on its own leg's gait cycles only. With ``equal=False`` the rows
+    whose keys DIFFER are kept (each muscle on the other leg's cycles).
 
     Compared as text, like every level that crosses JSON. A row missing
     either key is KEPT: the pair says two keys must not disagree, and a row
@@ -123,6 +124,22 @@ class MatchKeys:
 
     left: str
     right: str
+    equal: bool = True
+
+    @classmethod
+    def of(cls, pair: "tuple[str, ...] | list[str]") -> "MatchKeys":
+        """One ``PlotSpec.key_matches`` entry (``spec.key_match`` wrote it)."""
+        return cls(str(pair[0]), str(pair[1]), not (len(pair) > 2 and pair[2] == KEY_MATCH_DIFFER))
+
+    @property
+    def sign(self) -> str:
+        """``=`` or ``≠``, for a log line or a caption."""
+        return "=" if self.equal else "≠"
+
+    @property
+    def text(self) -> str:
+        """``MuscleSide = side``: how the pair reads in a log or a caption."""
+        return f"{self.left} {self.sign} {self.right}"
 
     def applies(self, columns: "pd.Index | list[str]") -> bool:
         return self.left in columns and self.right in columns
@@ -133,7 +150,8 @@ class MatchKeys:
         if not self.applies(frame.columns):
             return pd.Series(True, index=frame.index)
         left, right = frame[self.left], frame[self.right]
-        return left.isna() | right.isna() | (left.astype(str) == right.astype(str))
+        same = left.astype(str) == right.astype(str)
+        return left.isna() | right.isna() | (same if self.equal else ~same)
 
 
 #: The columns ``CollapseCells.apply`` adds to its partial-NaN rows: NaN
@@ -377,8 +395,7 @@ def filter_steps(spec: PlotSpec, skip_columns: "frozenset[str]" = frozenset()) -
         ValueFilter.of(flt) for flt in spec.filters if flt.column not in skip_columns
     )
     steps.extend(
-        MatchKeys(str(left), str(right))
-        for left, right in (getattr(spec, "key_matches", None) or [])
+        MatchKeys.of(pair) for pair in (getattr(spec, "key_matches", None) or [])
     )
     return ReductionPlan(tuple(steps))
 

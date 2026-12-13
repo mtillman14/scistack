@@ -1,0 +1,313 @@
+"""Each sided muscle on its own leg's gait cycles, in a real browser: the
+Filters section's "Rows where two keys compare" (`PlotSpec.key_matches`).
+
+The user's case (2026-12-13): ``EmgNorm`` holds one column per sided muscle
+(LHAM, RHAM) for every gait cycle, and which leg a cycle is lives in
+``Segmented.side``, a text column of ANOTHER variable at the same location.
+Wanted: one figure per muscle, coloured by the muscle's side, where the L
+line is LHAM on left cycles only and the R line RHAM on right cycles only,
+set in ONE place (before: Colour by, Group by and a row hidden under Derived
+keys all had to be set, and the plot lost its colours on the way).
+
+Cycles 1 and 3 are left, 2 and 4 right. LHAM is 1 on a left cycle and 11 on
+a right one; RHAM is 2 on a left cycle and 12 on a right one. So the HAM
+figure's lines are
+
+    no comparison              L 6   R 7    (each muscle over both legs' cycles)
+    MuscleSide = Segmented.side  L 1   R 12   (each muscle on its own leg's cycles)
+    MuscleSide ≠ Segmented.side  L 11  R 2    (each muscle on the other leg's)
+
+The numbers on screen say which rule ran.
+
+Opt-in like every e2e test (gui_e2e.py). Run only this:
+
+    cd scistack-gui && ../.venv-linux/bin/python -m pytest tests/e2e/test_plot_key_comparison_journey.py -o log_cli=true --log-cli-level=INFO
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import textwrap
+
+import pytest
+
+from gui_e2e import require_playwright  # noqa: E402
+
+require_playwright()
+
+from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
+
+log = logging.getLogger(__name__)
+
+MODULE = textwrap.dedent(
+    '''
+    from scidb import BaseVariable
+
+
+    class EmgNorm(BaseVariable):
+        pass
+
+
+    class Segmented(BaseVariable):
+        """Per gait cycle: which leg it is (side) and where it starts."""
+
+
+    class EmgCount(BaseVariable):
+        pass
+
+
+    class SegCount(BaseVariable):
+        pass
+
+
+    # One step per variable, so each is a node of the pipeline canvas.
+    def emg_count(emg):
+        return float(len(emg))
+
+
+    def seg_count(segmented):
+        return 1.0
+    '''
+)
+
+SEED = textwrap.dedent(
+    '''
+    import sys
+
+    import numpy as np
+
+    sys.path.insert(0, {project!r})
+    from scidb import configure_database, for_each
+    from compare_steps import EmgNorm, EmgCount, Segmented, SegCount, emg_count, seg_count
+
+    db = configure_database({db!r}, ["subject", "cycle"])
+    for s in ("1", "2"):
+        for k, c in enumerate(("1", "2", "3", "4")):
+            where = dict(subject=s, cycle=c)
+            right = k % 2 == 1
+            Segmented.save({{"side": "R" if right else "L", "startIdx": float(100 * k)}}, **where)
+            EmgNorm.save({{
+                "LHAM": np.full(8, 11.0 if right else 1.0),
+                "RHAM": np.full(8, 12.0 if right else 2.0),
+            }}, **where)
+    every = dict(subject=[], cycle=[])
+    for_each(emg_count, {{"emg": EmgNorm}}, [EmgCount], **every)
+    for_each(seg_count, {{"segmented": Segmented}}, [SegCount], **every)
+    db.close()
+    print("SEEDED")
+    '''
+)
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    project = tmp_path_factory.mktemp("compare")
+    (project / "compare_steps.py").write_text(MODULE)
+    db = project / "compare.duckdb"
+    seed(project, SEED.format(project=str(project), db=str(db)))
+    with gui_server(project, [str(db), "--module", str(project / "compare_steps.py")]) as srv:
+        yield srv
+
+
+#: The rail and the figure, as the browser has them.
+DOM = """() => {
+  const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
+  const all = id => [...document.querySelectorAll(`[data-testid="${id}"]`)].filter(visible)
+  const q = id => all(id)[0] || null
+  const options = el => [...el.options].map(o => [o.value, o.textContent.trim()])
+  const plot = [...document.querySelectorAll('.js-plotly-plot')].filter(p => p.clientWidth > 400)[0]
+  const nums = a => Array.from(a || []).map(v => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))
+  const keys = document.querySelector('[data-testid="layer-derived-keys"]')
+  const section = q('key-comparisons')
+  return {
+    derivedKeys: keys ? keys.dataset.keys : null,
+    oldRow: document.querySelectorAll('[data-testid="derived-key-match"]').length,
+    filterHint: Boolean(document.querySelector('[data-testid="layer-derived-keys-filter-hint"]')),
+    colourBy: q('layer-colour-by') ? q('layer-colour-by').value : null,
+    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
+    section: section ? section.dataset.comparisons : null,
+    add: Boolean(q('key-comparison-add')),
+    rows: all('key-comparison').map(row => ({
+      text: row.dataset.text,
+      left: row.querySelector('[data-testid="key-comparison-left"]').value,
+      op: row.querySelector('[data-testid="key-comparison-op"]').value,
+      right: row.querySelector('[data-testid="key-comparison-right"]').value,
+      rightLabel: (o => (o ? o.textContent.trim() : null))(row.querySelector('[data-testid="key-comparison-right"]').selectedOptions[0]),
+      joined: (j => (j ? j.textContent.trim() : null))(row.querySelector('[data-testid="key-comparison-joined"]')),
+    })),
+    draft: q('key-comparison-draft') ? {
+      left: options(q('key-comparison-draft').querySelector('[data-testid="key-comparison-left"]')),
+      right: options(q('key-comparison-draft').querySelector('[data-testid="key-comparison-right"]')),
+    } : null,
+    error: q('key-comparison-error') ? q('key-comparison-error').textContent.trim() : null,
+    notes: all('layer-notes').map(n => n.textContent.trim()),
+    figure: plot ? {
+      title: ((plot.layout.title || {}).text) || null,
+      // Each legend entry's line: the distinct heights it is drawn at.
+      lines: Object.fromEntries(plot.data.filter(t => t.name && t.showlegend !== false && (t.y || []).length).map(t => [t.name, [...new Set(nums(t.y))]])),
+      colours: Object.fromEntries(plot.data.filter(t => t.name && t.showlegend !== false && (t.y || []).length).map(t => [t.name, (t.line || {}).color || null])),
+    } : null,
+  }
+}"""
+
+
+def dom(page, server, step: str) -> dict:
+    seen = page.evaluate(DOM)
+    screenshot(page, server, f"compare-{step}")
+    log.info("[compare dom] %s: %s", step, json.dumps(seen))
+    return seen
+
+
+def wait(page, condition: str) -> None:
+    try:
+        page.wait_for_function(f"(js) => {{ const d = eval(js)(); return {condition} }}", arg=DOM, timeout=30_000)
+    except Exception as exc:
+        raise AssertionError(f"never true: {condition}\ndom: {json.dumps(page.evaluate(DOM))}") from exc
+
+
+def _body(response) -> dict:
+    assert response.status == 200, response.text()[:2000]
+    body = response.json()
+    assert body.get("ok") is True, body.get("error")
+    return body
+
+
+def _sent(response) -> dict:
+    return json.loads(response.request.post_data or "{}").get("spec", {})
+
+
+def _resolving(page, needle: str = ""):
+    return page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+    )
+
+
+def _typed(page, locator, text: str, needle: str):
+    """Type into one of the keys editor's cells and leave it (it writes on
+    leaving); the resolve that follows carries ``needle``."""
+    with _resolving(page, needle) as resolved:
+        locator.fill(text)
+        locator.press("Enter")
+    return _body(resolved.value)
+
+
+MUSCLE = {"LHAM": "HAM", "RHAM": "HAM"}
+MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R"}
+
+
+def _lines(page) -> str:
+    return "d.figure && JSON.stringify([(d.figure.lines.L || [])[0], (d.figure.lines.R || [])[0]])"
+
+
+def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
+    page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text))
+    open_canvas(page, server)
+    node(page, "variable", "EmgNorm").click()
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url):
+        page.get_by_test_id("open-plot-studio").click()
+    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    wait(page, "d.figure")
+
+    # The muscle and its side, typed once against the column names.
+    page.get_by_test_id("layer-derived-keys").locator("summary").click()
+    for name, levels in (("Muscle", MUSCLE), ("MuscleSide", MUSCLE_SIDE)):
+        with _resolving(page, '"Key"') as resolved:
+            page.locator('[data-testid="layer-derived-keys-columns"] [data-testid="derived-key-add"]').click()
+        _body(resolved.value)
+        _typed(page, page.locator('[data-testid="derived-key-name"][data-key="Key"]'), name, f'"{name}"')
+        for column, level in levels.items():
+            cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
+            _typed(page, cell, level, f'"{column}":"{level}"')
+    wait(page, "d.derivedKeys === 'Muscle,MuscleSide'")
+    seen = dom(page, server, "1-keys-typed")
+    assert seen["oldRow"] == 0, 'the "only where =" row is gone from Derived keys'
+    assert seen["filterHint"], "Derived keys says where the filter is"
+
+    # One figure per muscle; a line per MuscleSide, coloured by it.
+    with _resolving(page, '"figure_level":"Muscle"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("Muscle")
+    _body(resolved.value)
+    wait(page, "d.groupBy.some(g => g[0] === 'MuscleSide')")
+    for _ in range(6):
+        state = dict(page.evaluate(DOM)["groupBy"])
+        change = next((k for k, on in state.items() if on != (k == "MuscleSide")), None)
+        if change is None:
+            break
+        with _resolving(page, '"group_by"') as resolved:
+            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
+        _body(resolved.value)
+        wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {'true' if change == 'MuscleSide' else 'false'})")
+    if page.evaluate(DOM)["colourBy"] != "key:MuscleSide":
+        with _resolving(page, '"colour_by":"MuscleSide"') as resolved:
+            page.get_by_test_id("layer-colour-by").select_option("key:MuscleSide")
+        _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[6,7]'")
+    before = dom(page, server, "2-no-comparison")
+    assert "HAM" in before["figure"]["title"], before["figure"]
+    assert before["figure"]["lines"] == {"L": [6], "R": [7]}, "each muscle averaged over both legs' cycles"
+    assert before["figure"]["colours"]["L"] != before["figure"]["colours"]["R"], "coloured by MuscleSide"
+
+    # Filters is in the Figure section of the redesigned rail: nothing to open.
+    assert page.evaluate(DOM)["add"], "the comparison row is reachable without opening Not yet redesigned"
+    assert page.evaluate("() => document.querySelectorAll('[data-testid=\"key-comparisons\"]').length") == 1, "Filters is mounted once"
+    wait(page, "d.add")
+    page.get_by_test_id("key-comparison-add").click()
+    wait(page, "d.draft")
+    draft = page.get_by_test_id("key-comparison-draft")
+    draft.get_by_test_id("key-comparison-left").select_option("MuscleSide")
+    seen = dom(page, server, "3-draft")
+    assert seen["rows"] == [], "nothing is stored until the right side is chosen"
+    right = dict(seen["draft"]["right"])
+    log.info("[compare] right side offers %s", right)
+    assert "key:cycle" in right and "key:MuscleSide" not in right, "every other key of the plot, never the key itself"
+    # Segmented is a wide table: its columns are listed when it is opened.
+    column = "var:Segmented\x00side"
+    if column not in right:
+        assert "open:Segmented" in right, right
+        with page.expect_response(lambda r: "grouping" in r.url and "columns" in r.url, timeout=STEP_TIMEOUT_MS):
+            draft.get_by_test_id("key-comparison-right").select_option("open:Segmented")
+        wait(page, f"d.draft && d.draft.right.some(o => o[0] === {column!r})")
+    labels = dict(page.evaluate(DOM)["draft"]["right"])
+    assert labels[column].startswith("Segmented.side"), labels
+    assert not any(value.endswith("\x00startIdx") for value in labels), "a numeric column is not a label to compare with"
+
+    # MuscleSide = Segmented.side: ONE choice joins the column and filters.
+    with _resolving(page, '"key_matches":[["MuscleSide","side"]]') as resolved:
+        draft.get_by_test_id("key-comparison-right").select_option(column)
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")], sent["factor_variables"]
+    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 1 && !d.draft")
+    seen = dom(page, server, "4-own-leg")
+    assert seen["figure"]["lines"] == {"L": [1], "R": [12]}, "LHAM on left cycles, RHAM on right cycles"
+    assert seen["figure"]["colours"] == before["figure"]["colours"], "still coloured by MuscleSide, the same colours"
+    assert seen["colourBy"] == "key:MuscleSide"
+    assert dict(seen["groupBy"]).get("side") is not True, "the joined column splits no mark"
+    (row,) = seen["rows"]
+    assert (row["left"], row["op"], row["right"], row["rightLabel"]) == ("MuscleSide", "eq", "key:side", "Segmented.side")
+    assert row["joined"] and row["joined"].startswith("Segmented.side is joined for this comparison"), row
+    assert seen["section"] == "MuscleSide = side"
+    assert "Only where: MuscleSide = side" in page.inner_text("body"), "the caption under the figure names the filter"
+    assert not seen["notes"] and not seen["error"], seen
+    said = server_log_lines(server, r"keys compared")
+    log.info("[compare] server said: %s", said)
+    assert "keys compared (MuscleSide = side): 16 -> 8 row(s)" in said
+
+    # ≠: each muscle on the OTHER leg's cycles.
+    with _resolving(page, '"key_matches":[["MuscleSide","side","ne"]]') as resolved:
+        page.get_by_test_id("key-comparison").get_by_test_id("key-comparison-op").select_option("ne")
+    _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[11,2]'")
+    seen = dom(page, server, "5-other-leg")
+    assert seen["figure"]["lines"] == {"L": [11], "R": [2]}
+    assert seen["section"] == "MuscleSide ≠ side"
+
+    # ✕: the comparison goes, and so does the column joined only for it.
+    with _resolving(page, '"key_matches":[]') as resolved:
+        page.get_by_test_id("key-comparison-remove").click()
+    _body(resolved.value)
+    assert _sent(resolved.value)["factor_variables"] == [], "joined only for the comparison: un-joined with it"
+    wait(page, f"{_lines(page)} === '[6,7]' && d.rows.length === 0")
+    assert page.smoke_errors == [], page.smoke_errors

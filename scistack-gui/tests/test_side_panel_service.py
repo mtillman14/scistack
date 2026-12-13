@@ -68,6 +68,8 @@ def test_list_data_tables_has_every_variable(client):
     tables = {t["name"]: t for t in r.json()["tables"]}
     assert {"RawSignal", "FilteredSignal"} <= set(tables)
     assert tables["FilteredSignal"]["record_count"] == 4
+    # The card shows current first, total only when they differ.
+    assert tables["FilteredSignal"]["current_record_count"] == 4
     assert tables["FilteredSignal"]["last_saved"]
     assert tables["FilteredSignal"]["variant_count"] >= 1
 

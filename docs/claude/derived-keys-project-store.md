@@ -113,7 +113,9 @@ Frontend:
 - `DerivedKeysDialog.tsx`: the project's keys; DAG canvas ⋯ menu, "Derived
   keys…" (`data-testid="derived-keys-button"`).
 - `DerivedKeysEditor.tsx`: a plot's view, in a layer's settings. Each key is
-  tagged project / override / off / plot.
+  tagged project / override / off / plot. It only defines keys; comparing two
+  keys to filter rows is the Filters section's (`KeyComparisons.tsx`,
+  plot-layers-and-levels.md "Key comparisons").
 - `DerivedKeysGrid.tsx`: the grid both share.
 - `useProjectDerivedKeys.ts`: loads the project's keys and reloads on the
   window event `scistack:derived-keys-changed`, which the dialog fires after

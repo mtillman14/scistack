@@ -167,7 +167,7 @@ LABELS: dict[str, str] = {
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
     "derived_keys": "Derived keys",
-    "key_matches": "Keys that must agree",
+    "key_matches": "Key comparisons",
 }
 
 #: What the banner calls each layer design field (``layers[<name>].<field>``).

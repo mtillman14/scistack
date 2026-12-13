@@ -28,8 +28,6 @@ interface Props {
   /** Names that are taken besides the keys' own (schema keys). */
   taken?: string[]
   onChange: (next: DerivedKeys, change?: KeyChange) => void
-  /** A row of cells under the names (a plot's "only where ="). */
-  headerRow?: { label: string; title: string; cell: (key: string) => ReactNode }
   /** What × does to a key, when it is not plain removal (a plot's reset). */
   removeTitle?: (key: string) => string | undefined
   /** A mark beside a key's name (a plot: "project", "changed here"). */
@@ -41,7 +39,7 @@ interface Props {
 
 const CELL: CSSProperties = { width: 64, minWidth: 0 }
 
-export function DerivedKeysGrid({ keys, source, levels, taken = [], onChange, headerRow, badge, removeTitle, cellStyle, linkStyle, log = '[derived keys]' }: Props) {
+export function DerivedKeysGrid({ keys, source, levels, taken = [], onChange, badge, removeTitle, cellStyle, linkStyle, log = '[derived keys]' }: Props) {
   const names = keysFrom(keys, source)
   const cell = { ...CELL, ...cellStyle }
   const what = source === null ? 'column' : `${source}`
@@ -93,14 +91,6 @@ export function DerivedKeysGrid({ keys, source, levels, taken = [], onChange, he
                 </th>
               ))}
             </tr>
-            {headerRow && (
-              <tr>
-                <th style={{ fontWeight: 'normal', textAlign: 'left', paddingRight: 6 }} title={headerRow.title}>
-                  {headerRow.label}
-                </th>
-                {names.map(name => <th key={name} style={{ fontWeight: 'normal' }}>{headerRow.cell(name)}</th>)}
-              </tr>
-            )}
           </thead>
           <tbody>
             {levels.map(level => (

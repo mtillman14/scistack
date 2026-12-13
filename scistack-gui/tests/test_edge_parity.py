@@ -351,6 +351,43 @@ def test_redrawing_after_a_disconnect_reconnects(setup, monkeypatch):
     assert all(t["input_types"]["signal"] == "RawSignal" for t in targets)
 
 
+def _try_draw(client, edge_id, source, target, handle):
+    return client.put(
+        f"/api/edges/{edge_id}",
+        json={"source": source, "target": target, "source_handle": None, "target_handle": handle},
+    )
+
+
+def test_drawing_onto_a_removed_argument_is_refused(setup, monkeypatch):
+    """User decision 2026-12-13 (scistack-debug.log 09:55, loadGaitRiteOneFile
+    `colName`): the line answered ok, was never drawn and bound nothing."""
+    from scistack_gui.domain.edge_view import effective_edges
+
+    client, node, _ = setup
+    _rename_argument(monkeypatch, "signal", "waveform")
+    before = len(effective_edges(get_db(), "main", caller="test").stale_port)
+    r = _try_draw(client, "manual__on_removed", "var__RawSignal", node, "in__signal")
+    assert r.status_code != 200
+    assert "no argument 'signal'" in r.text and "waveform" in r.text
+    assert "Refresh Code" in r.text
+    view = effective_edges(get_db(), "main", caller="test")
+    assert len(view.stale_port) == before  # nothing was stored
+    _draw(client, "manual__on_current", "var__RawSignal", node, "in__waveform")
+
+
+def test_redrawing_a_hidden_edge_onto_a_removed_argument_is_refused(setup, monkeypatch):
+    """The 2026-12-13 path exactly: the connection was hidden, so put_edge
+    took its unhide branch, which ran before every other check."""
+    from scistack_gui.services.layout_service import disconnect_removed_arguments
+
+    client, node, _ = setup
+    _rename_argument(monkeypatch, "signal", "waveform")
+    assert disconnect_removed_arguments(get_db())  # hides the edge on `signal`
+    r = _try_draw(client, "manual__redraw_removed", "var__RawSignal", node, "in__signal")
+    assert r.status_code != 200
+    assert "no argument 'signal'" in r.text
+
+
 def test_refresh_leaves_live_arguments_alone(setup):
     from scistack_gui.services.layout_service import disconnect_removed_arguments
 

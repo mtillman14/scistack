@@ -64,7 +64,10 @@ class VariableSummary:
     schema_level: str | None
     dtype: str | None
     description: str
-    record_count: int  # distinct non-excluded record_ids of this type
+    record_count: int  # distinct non-excluded record_ids of this type, every re-run included
+    #: Of those, the records a ``latest`` load returns
+    #: (provenance.query.current_record_counts, THE rule).
+    current_record_count: int
     excluded_count: int
     variant_count: int  # distinct (fn, constants, output) variants producing it
     last_saved: str | None
@@ -480,6 +483,9 @@ class Inspector:
             "GROUP BY v.variable_name, v.dtype, v.description "
             "ORDER BY v.variable_name"
         )
+        from scidb.provenance.query import current_record_counts
+
+        current = current_record_counts(self._duck) if self._duck.table_exists("_record") else {}
         variant_counts = self._variant_counts()
         last_saved = self.last_saved_by_variable()
         key_sets = self._key_sets_by_variable()
@@ -490,6 +496,7 @@ class Inspector:
                 dtype=dtype,
                 description=desc or "",
                 record_count=int(n),
+                current_record_count=current.get(name, 0),
                 excluded_count=int(n_ex),
                 variant_count=variant_counts.get(name, 0),
                 last_saved=last_saved.get(name),

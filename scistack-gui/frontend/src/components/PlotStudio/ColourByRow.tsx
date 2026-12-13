@@ -9,14 +9,10 @@
 // the dataset's. Nothing here decides what can colour what: a choice the
 // variable cannot carry is drawn uncoloured with the reason on the layer's
 // row (`reduce.layers._attach_axis_lines`).
-import { useEffect, useState } from 'react'
-import { callBackend } from '../../api'
 import type { FactorVariable } from '../../generated/api-types'
 import { styles } from './plotStudioStyles'
-import type { GroupingCandidate, GroupingOffer } from './GroupingDagPopup'
 import { colourByLabel, colourByValue, type ColourBy } from './colourBy'
-
-interface Report<T> { offered: T[]; rejected: Record<string, string> }
+import { useGroupingOffers } from './useGroupingOffers'
 
 interface Props {
   layer: string
@@ -36,38 +32,10 @@ interface Props {
 }
 
 export function ColourByRow({ layer, variable, value, schemaKeys, derivedKeys = [], sourceParams, onChange, noneLabel, hint }: Props) {
-  const [candidates, setCandidates] = useState<GroupingCandidate[]>([])
-  // Columns per wide variable, fetched for the line's own table at once and
-  // for another variable when it is opened.
-  const [columns, setColumns] = useState<Record<string, GroupingOffer[]>>({})
-  const [error, setError] = useState('')
-
-  const fetchColumns = (groupVariable: string) =>
-    (callBackend('plot_grouping_columns', {
-      variable, group_variable: groupVariable, ...sourceParams,
-    }) as Promise<Report<GroupingOffer>>).then(report => {
-      console.info('[Plot Studio] colour_by columns', groupVariable, report.offered.map(o => o.label), report.rejected)
-      setColumns(prev => ({ ...prev, [groupVariable]: report.offered }))
-      return report.offered
-    })
-
-  useEffect(() => {
-    let cancelled = false
-    setCandidates([])
-    setColumns({})
-    setError('')
-    ;(callBackend('plot_grouping_graph', { variable, ...sourceParams }) as Promise<Report<GroupingCandidate>>)
-      .then(report => {
-        if (cancelled) return
-        console.info('[Plot Studio] colour_by offers', layer, variable, report.offered.map(o => `${o.label}:${o.kind}`))
-        setCandidates(report.offered)
-        const own = report.offered.find(c => c.own && c.kind === 'columns')
-        if (own) return fetchColumns(own.variable)
-      })
-      .catch(err => { if (!cancelled) setError((err as Error).message) })
-    return () => { cancelled = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layer, variable, sourceParams])
+  // The offers (`useGroupingOffers`, shared with the Filters section's key
+  // comparisons): columns per wide variable, fetched for the line's own
+  // table at once and for another variable when it is opened.
+  const { candidates, columns, error, setError, fetchColumns, groupingFor } = useGroupingOffers(variable, sourceParams, `colour_by ${layer}`)
 
   const own = candidates.find(c => c.own)
   const others = candidates.filter(c => !c.own)
@@ -82,14 +50,10 @@ export function ColourByRow({ layer, variable, value, schemaKeys, derivedKeys = 
       return
     }
     const [name, column] = raw.slice(4).split('\u0000')
-    if (own && name === own.variable) return onChange({ variable: name, column: column || null })
     // Another variable: its labels come from ONE variant, the latest unless
     // chosen (the rule the Group by picker opens on).
     try {
-      const reply = (await callBackend('plot_grouping_default_variant', {
-        group_variable: name, ...sourceParams,
-      })) as { selection?: Record<string, unknown> }
-      onChange({ variable: name, column: column || null, variant: reply.selection ?? {} })
+      onChange(await groupingFor(name, column || null))
     } catch (err) {
       setError((err as Error).message)
     }

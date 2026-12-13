@@ -28,7 +28,7 @@ export interface KeyedSpec {
   figure_level?: string | null
   key_order?: string[] | null
   layers?: KeyedLayer[]
-  /** Pairs of keys that must agree (`PlotSpec.key_matches`). */
+  /** Key comparisons (`PlotSpec.key_matches`; edited in `keyMatches.ts`). */
   key_matches?: string[][] | null
 }
 
@@ -121,11 +121,13 @@ export function specFollowingKey<S extends KeyedSpec>(spec: S, from: string, to:
   if (spec.figure_level === from) next.figure_level = to ?? WHOLE
   if (spec.key_order) next.key_order = swapped(spec.key_order, from, to)
   if (spec.layers) next.layers = layersFollowingKey(spec.layers, from, to)
-  if (spec.key_matches?.some(pair => pair.includes(from))) {
-    // A pair follows a rename; a pair that lost a key says nothing.
+  // A comparison's keys are its first two elements (a third says "differ",
+  // `keyMatches.ts`): it follows a rename; one that lost a key says nothing.
+  const names = (pair: string[]) => pair.slice(0, 2).includes(from)
+  if (spec.key_matches?.some(names)) {
     next.key_matches = spec.key_matches
-      .filter(pair => to !== null || !pair.includes(from))
-      .map(pair => pair.map(k => (k === from && to !== null ? to : k)))
+      .filter(pair => to !== null || !names(pair))
+      .map(pair => pair.map((k, i) => (i < 2 && k === from && to !== null ? to : k)))
   }
   return next
 }
@@ -188,33 +190,4 @@ export function ownAfter(project: DerivedKeys | null | undefined, next: DerivedK
     if (!(name in next) && name !== reset) own[name] = { source: sourceOf(key), levels: {} }
   }
   return own
-}
-
-// --- keys that must agree ---------------------------------------------------
-//
-// `PlotSpec.key_matches`: a row is kept only where a derived key equals
-// another key of the plot. LHAM, RHAM recorded per gait cycle, MuscleSide
-// (L, R) read from the names, and the cycle's own `side`: "only where
-// MuscleSide is side" keeps each muscle on its own leg's cycles. What the
-// pair MEANS is Python's (`reduction.MatchKeys`); these are the edits.
-
-/** The key `key` must agree with, or null. The pair is stored key first. */
-export function keyMatchOf(spec: KeyedSpec, key: string): string | null {
-  return (spec.key_matches ?? []).find(pair => pair[0] === key)?.[1] ?? null
-}
-
-/** `key` must agree with `other` (null: with nothing). One pair per key. */
-export function setKeyMatch<S extends KeyedSpec>(spec: S, key: string, other: string | null): S {
-  const rest = (spec.key_matches ?? []).filter(pair => pair[0] !== key)
-  const key_matches = other && other !== key ? [...rest, [key, other]] : rest
-  return { ...spec, key_matches }
-}
-
-/** The keys `key` can be asked to agree with: every other key of the plot
- *  that is not read from the same source (two keys of one source agree or
- *  not by definition, level by level). */
-export function matchChoices(keys: DerivedKeys, key: string, plotKeys: string[]): string[] {
-  const source = keys[key] ? sourceOf(keys[key]) : null
-  const siblings = new Set(keysFrom(keys, source))
-  return plotKeys.filter(name => name !== key && !siblings.has(name))
 }

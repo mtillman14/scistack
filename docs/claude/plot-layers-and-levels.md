@@ -440,7 +440,7 @@ This REVERSES "a colour key outside the Group by still splits the marks"
 | `resolve` (`color_order`) | a colour key that makes the FIGURES takes its palette over all its levels, so a level keeps its colour from one figure to the next |
 | `levels.group_by_report` | `unpainted`: the colour key when the Group by leaves it out; the sentence ends "Colour by X paints nothing ... Tick X in Group by" |
 
-Rail: Figure > Inside each figure lists every key some layer is grouped by
+Rail: Figure > Panels, "One panel per" (a checkbox per key; "Inside each figure" until 2026-12-13) lists every key some layer is grouped by
 (`layers.groupedKeys`) with two choices, "On the same axes" / "In separate
 panels" (`setArrangement`; nothing is stored for the default, and a table's
 columns default to panels). The Grouping order below it nests both sets.
@@ -565,31 +565,58 @@ Tests: `scidb/tests/test_derived_keys.py` (the store),
 `scistack-gui/tests/test_derived_keys_api.py`, `derivedKeys.test.ts`,
 `tests/e2e/test_plot_keys_agree_journey.py` (both editors, in a browser).
 
-### Keys that must agree: `key_matches` (2026-12-12)
+### Key comparisons: `key_matches` (2026-12-12; a filter row since 2026-12-13)
 
 `PlotSpec.key_matches = [("MuscleSide", "side")]` keeps a row only where the
-two keys are equal. It is the filter a set of `Filter`s cannot state (one
-include-list per column is a cross product). The case it was built for: an
-EMG struct with fields LHAM, RHAM, … recorded per gait cycle, `Muscle` and
-`MuscleSide` read from the field names, and the cycle's own `side` joined
-in. One figure per `Muscle`, grouped / coloured by `side`, with the pair:
-the L line is LHAM on L cycles, the R line RHAM on R cycles. Without it each
-line averages both legs' muscles.
+two keys are equal; `("MuscleSide", "side", "ne")` only where they differ.
+Several entries mean AND. It is the filter a set of `Filter`s cannot state
+(one include-list per column is a cross product). The case it was built for:
+`SegmentedEMG_TimeNormalized` holds LHAM, RHAM, … for every gait cycle,
+`Muscle` and `MuscleSide` are read from the column names, and the cycle's
+side is `SegmentedEMG.side`, a text column of ANOTHER variable. One figure
+per `Muscle`, coloured by `MuscleSide`, with the pair: the L line is LHAM on
+L cycles, the R line RHAM on R cycles. Without it each line averages its
+muscle over both legs' cycles (LHAM never mixes with RHAM either way: the
+muscle's side splits the marks, the cycle's side is what the pair filters).
 
-- Owner: `reduction.MatchKeys` (`mask`), one step per pair, after the value
-  filters (`reduction.filter_steps`); applied in `resolve.apply_filters`
-  (so the rail's "n of m selected" and Statistics see the same rows) and
-  printed by `reduction_code.emit_match_keys`.
+- Owner: `reduction.MatchKeys` (`of`, `mask`, `text`, `sign`), one step per
+  entry, after the value filters (`reduction.filter_steps`); applied in
+  `resolve.apply_filters` (so the rail's "n of m selected" and Statistics
+  see the same rows) and printed by `reduction_code.emit_match_keys`.
+  The stored shape is `model.spec.key_match` (agree is two elements;
+  `KEY_MATCH_DIFFER = "ne"` is the third of a differ entry).
 - Compared as text. A row missing EITHER key is kept (another layer's rows
   have no `MuscleSide` to disagree with); a column the table lacks
   constrains nothing, with a WARN.
-- GUI: the "only where =" row of a layer's Derived keys editor
-  (`DerivedKeysEditor.tsx`; `keyMatchOf`, `setKeyMatch`, `matchChoices` in
-  `derivedKeys.ts`). A pair follows its key's rename and goes with its removal.
-- Logs: `keys that must agree (A = B): n -> m row(s)` (INFO);
-  `A never equals B: A has [...], B has [...]` (WARN, the "L" vs "Left" case).
+- A column of another variable is not a key until it is joined
+  (`PlotSpec.factor_variables`, `FactorVariable("SegmentedEMG", "side")`,
+  factor name `side`). Joined and in no Group by, it splits no mark and is
+  averaged over like any key left out.
+- GUI: Figure › Filters, "Rows where two keys compare" (`KeyComparisons.tsx`;
+  edits in `keyMatches.ts`: `setComparison`, `removeComparison`,
+  `groupingInUse`). Rows of `[key] [= / ≠] [key or Variable.column] ✕`.
+  Picking a `Variable.column` joins it in the same edit; removing the last
+  comparison that names a joined column un-joins it unless a Group by,
+  Colour by, level or role uses it. The offers are Colour by's
+  (`useGroupingOffers.ts`, the one loader). "+ Compare two keys…" opens a
+  draft that is stored once its right side is chosen. The Derived keys
+  editor only defines keys and points here. Filters is in the Figure
+  section of the full studio (`PlotStudioRail.FiltersSection`, mounted by
+  `FigureSettings`), and in the Data group of the design-only rail.
+- A comparison that keeps no row on its own is a `Figure.data_warnings`
+  entry (`resolve.key_match_warnings`), so the GUI's popup names it.
+- The figure caption gains `Only where: MuscleSide = side`
+  (`role_labels.role_caption(only_where=…)`).
+- Logs: `keys compared (A = B): n -> m row(s)` (INFO);
+  `A never equals B: A has [...], B has [...]` / `A always equals B: …`
+  (WARN, the "L" vs "Left" case); browser `[Plot Studio] key_comparison …`.
 - Tests: `scistackplot/tests/test_key_matches.py`,
-  `derivedKeys.test.ts`, `tests/e2e/test_plot_keys_agree_journey.py`.
+  `scistackplotdb/tests/test_key_match_other_variable_column.py` (a column
+  of another variable, on a real database), `keyMatches.test.ts`,
+  `tests/e2e/test_plot_key_comparison_journey.py` (the row, in a browser).
+- Related fix: a column that holds text in every record (`side`) is a label,
+  so `load._log_field_coverage` no longer WARNs "holds a number in only 0 of
+  N record(s)" or writes a journal note for it (`_is_label_column`).
 
 A per-level condition inside a combine ("LHAM only where side = L") was
 built first and removed the same day: ten conditions by hand for what one

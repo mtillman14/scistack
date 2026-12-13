@@ -81,12 +81,17 @@ def list_data_tables(db) -> dict:
         {
             "name": v.name,
             "record_count": v.record_count,
+            "current_record_count": v.current_record_count,
             "variant_count": v.variant_count,
             "last_saved": v.last_saved,
         }
         for v in db.inspect.variables()
     ]
     logger.info(
-        "[side_panel] list_data_tables n=%d in %.1f ms", len(out), (time.perf_counter() - t0) * 1000
+        "[side_panel] list_data_tables n=%d (superseded records kept: %s) in %.1f ms",
+        len(out),
+        {t["name"]: t["record_count"] - t["current_record_count"] for t in out
+         if t["record_count"] != t["current_record_count"]},
+        (time.perf_counter() - t0) * 1000,
     )
     return {"tables": out}

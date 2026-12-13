@@ -40,6 +40,7 @@ import {
   type DataTableRow,
   type RunRow,
   type SortMode,
+  recordsText,
 } from './sidePanelCore'
 
 type Tab = 'steps' | 'runs' | 'data'
@@ -369,7 +370,7 @@ function DataTab({ sessionId, graph, reveal }: { sessionId: string; graph: Graph
             <span style={styles.cardTime}>{shortTime(c.last_saved)}</span>
           </div>
           <div style={styles.cardLine}>
-            {c.record_count} record(s) · {c.variant_count} variant(s)
+            {recordsText(c)} · {c.variant_count} variant(s)
             {c.freshness === 'outdated' && ` · ${c.outdated_variants} outdated`}
             {c.freshness === 'unknown' && ' · not in pipeline'}
           </div>

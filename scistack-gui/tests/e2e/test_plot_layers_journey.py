@@ -636,7 +636,18 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     page.get_by_test_id("rail-group-Not yet redesigned").locator("button").first.click()
     dom = rail_dom(page, "parked group opened")
     screenshot(page, server, "rail-7-parked-open")
-    assert dom["groups"][2]["open"] and {"Data", "Structure"} <= set(dom["oldGroupsVisible"]), dom["oldGroupsVisible"]
+    # Since 2026-12-13 it no longer holds a Data group (Schema keys and Filters
+    # are in Figure), nor Grouping and the key-by-key roles for a plot with a
+    # figure level: Structure is there only for Compare or a panel Layout.
+    assert dom["groups"][2]["open"], dom["groups"]
+    assert "Data" not in dom["oldGroupsVisible"], dom["oldGroupsVisible"]
+    parked = page.get_by_test_id("rail-group-Not yet redesigned")
+    assert parked.get_by_text("Colours by key", exact=True).count() == 0, "replaced by each layer's Colour by"
+    assert parked.get_by_text("Grouping", exact=True).count() == 0, "replaced by Group by, Figure > Panels and Grouping order"
+    assert parked.locator('[data-testid="older-key-roles"]').count() == 0, "replaced by the levels"
+    figure = page.get_by_test_id("rail-group-Figure")
+    assert figure.get_by_text("Schema keys", exact=True).count() == 1, "the location picker is in Figure"
+    assert figure.get_by_text("Filters", exact=True).count() == 1, "Filters is in Figure"
     assert page.smoke_errors == [], page.smoke_errors
 
 

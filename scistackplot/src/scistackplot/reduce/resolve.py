@@ -855,6 +855,7 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
 
     frame = table.frame
     with timer.phase("apply_filters"):
+        match_warnings = key_match_warnings(frame, spec)
         frame = apply_filters(frame, spec)
 
     y_measure = spec.y_measure
@@ -939,7 +940,10 @@ def _build_plan_timed(spec: PlotSpec, table: LongTable, timer) -> _Plan:
         ],
         temporal=temporal_axis,
         temporal_x=temporal_x,
-        data_warnings=[warning] if (warning := all_nan_warning(frame, y_measure, spec.value_text)) else [],
+        data_warnings=[
+            *([warning] if (warning := all_nan_warning(frame, y_measure, spec.value_text)) else []),
+            *match_warnings,
+        ],
         # The spec here is the one `apply_filters` read: a categorical rewrite
         # has already consumed a filter on the text measure.
         reduction=ReductionPlan(
@@ -1253,6 +1257,32 @@ def _location_mask(frame: pd.DataFrame, spec: PlotSpec) -> "pd.Series | None":
     return mask
 
 
+def _emptied_by(pair: MatchKeys, frame: pd.DataFrame) -> str:
+    """What to say when ``pair`` left no row: what each side holds, which is
+    nearly always a spelling ("L" vs "Left")."""
+    def held(column: str) -> list[str]:
+        return sorted(set(frame[column].dropna().astype(str)))[:10]
+
+    return (
+        f"{pair.left} {'never equals' if pair.equal else 'always equals'} {pair.right}: "
+        f"{pair.left} has {held(pair.left)}, {pair.right} has {held(pair.right)}. "
+        "The figure will be empty."
+    )
+
+
+def key_match_warnings(frame: pd.DataFrame, spec: PlotSpec) -> list[str]:
+    """One message per ``spec.key_matches`` pair that, on its own, keeps no
+    row of the UNFILTERED ``frame`` (``Figure.data_warnings``: the GUI shows
+    them, so an empty figure names the comparison that emptied it)."""
+    if frame.empty:
+        return []
+    return [
+        _emptied_by(pair, frame)
+        for pair in filter_steps(spec).of_type(MatchKeys)
+        if pair.applies(frame.columns) and not pair.mask(frame).any()
+    ]
+
+
 def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
     """Rows surviving ``spec.filters`` and ``spec.location_filter``.
 
@@ -1321,27 +1351,19 @@ def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
         if not pair.applies(frame.columns):
             missing = [name for name in (pair.left, pair.right) if name not in frame.columns]
             Log.warn(
-                "keys that must agree (%s = %s) ignored: no column %s",
-                pair.left, pair.right, missing, layer=LAYER,
+                "keys compared (%s) ignored: no column %s",
+                pair.text, missing, layer=LAYER,
             )
             continue
         before = int(mask.sum())
         mask &= pair.mask(frame)
         kept = int(mask.sum())
         Log.info(
-            "keys that must agree (%s = %s): %d -> %d row(s)",
-            pair.left, pair.right, before, kept, layer=LAYER,
+            "keys compared (%s): %d -> %d row(s)",
+            pair.text, before, kept, layer=LAYER,
         )
         if before and not kept:
-            # The pair, not missing data, emptied the figure: say what each
-            # side holds, which is nearly always a spelling ("L" vs "Left").
-            Log.warn(
-                "%s never equals %s: %s has %s, %s has %s. The figure will be empty.",
-                pair.left, pair.right,
-                pair.left, sorted(set(frame[pair.left].dropna().astype(str)))[:10],
-                pair.right, sorted(set(frame[pair.right].dropna().astype(str)))[:10],
-                layer=LAYER,
-            )
+            Log.warn("%s", _emptied_by(pair, frame), layer=LAYER)
     filtered = frame[mask]
     Log.info(
         "filters kept %d of %d row(s)", len(filtered), len(frame), layer=LAYER
@@ -2115,7 +2137,8 @@ def _build_figure(
             shade_key=shade_key,
             shade_label=shade_label,
             caption=role_caption(
-                roles, figure_level=spec.figure_level, color=color, shade=shade_key
+                roles, figure_level=spec.figure_level, color=color, shade=shade_key,
+                only_where=[pair.text for pair in filter_steps(spec).of_type(MatchKeys)],
             ),
             sample_shown=list(overlay.shown) if overlay_frame is not None else [],
             sample_join=bool(join.join) if join is not None else False,

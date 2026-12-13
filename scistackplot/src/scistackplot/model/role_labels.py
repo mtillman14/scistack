@@ -81,12 +81,15 @@ def role_caption(
     color: str | None = None,
     shade: str | None = None,
     surface: str = "figure",
+    only_where: "list[str] | None" = None,
 ) -> list[dict[str, str]]:
     """What each key is doing in this figure, in the user's words:
     ``[{"key": "Separate figures", "value": "subject"}, …]``, outermost
     idea first. Shown under the preview so a figure says how it was built
     (layers plan, Stage 7); never exported. ``[]`` without a plot level —
     the old per-factor rail already names every role on its own controls.
+    ``only_where``: the key comparisons that filter the rows
+    (``reduction.MatchKeys.text``), so a figure of half the rows says so.
     """
     if figure_level is None:
         return []
@@ -104,5 +107,6 @@ def role_caption(
     add("Shade", [shade] if shade else [])
     add(role_label_for(Role.FACET, surface), by_role.get(Role.FACET, []))
     add(role_label_for(Role.COLLAPSE, surface), by_role.get(Role.COLLAPSE, []))
+    add("Only where", list(only_where or []))
     Log.debug("[caption] %s", caption, layer=LAYER)
     return caption

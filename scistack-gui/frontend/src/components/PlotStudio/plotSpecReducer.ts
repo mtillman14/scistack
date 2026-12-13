@@ -27,7 +27,8 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
-import { setKeyMatch, withOwnKeys, type DerivedKeys } from './derivedKeys.js'
+import { withOwnKeys, type DerivedKeys } from './derivedKeys.js'
+import { removeComparison, setComparison, type KeyComparison } from './keyMatches.js'
 import {
   X_SLOT,
   Y_SLOT,
@@ -67,6 +68,7 @@ import {
 import type {
   Aggregation,
   CategoricalOptions,
+  FactorVariable,
   FacetOptions,
   Layer,
   MatchOp,
@@ -135,7 +137,11 @@ export type PlotSpecAction =
    *  `renamedFrom` -> `renamedTo` (null: removed) is followed by everything
    *  in the spec that names the key. */
   | { type: 'setOwnDerivedKeys'; keys: DerivedKeys; renamedFrom?: string; renamedTo?: string | null }
-  | { type: 'setKeyMatch'; key: string; other: string | null }
+  /** A key comparison of the Filters section (`keyMatches.ts`): the one at
+   *  `index` set (past the end: added), `join` the column of another
+   *  variable its right side is read from; or removed. */
+  | { type: 'setKeyComparison'; index: number; row: KeyComparison; join?: FactorVariable | null }
+  | { type: 'removeKeyComparison'; index: number }
   | { type: 'setSummary'; summary: boolean; layer?: string }
   | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
@@ -241,8 +247,10 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setArrangement(spec, action.key, action.how, action.keys, action.byDefault)
     case 'setOwnDerivedKeys':
       return withOwnKeys(spec, action.keys, action.renamedFrom, action.renamedTo)
-    case 'setKeyMatch':
-      return setKeyMatch(spec, action.key, action.other)
+    case 'setKeyComparison':
+      return setComparison(spec, action.index, action.row, action.join)
+    case 'removeKeyComparison':
+      return removeComparison(spec, action.index)
     case 'setSlotColumns':
       return setSlotColumns(spec, action.layer, action.slot, action.columns, action.all)
     case 'addBlankLayer':

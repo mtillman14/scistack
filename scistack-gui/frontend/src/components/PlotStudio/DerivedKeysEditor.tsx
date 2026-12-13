@@ -11,15 +11,15 @@
  * project. What the plot stores after an edit is `derivedKeys.ownAfter`,
  * the one rule. The project's own are edited in the header's ⋯ menu.
  *
- * Under each key's name: "only where = <another key>" (`key_matches`). With
- * MuscleSide (L, R) read from LHAM, RHAM … and the gait cycle's own `side`,
- * "only where = side" keeps each muscle on its own leg's cycles.
+ * This section only DEFINES keys. Plotting a row only where a key equals
+ * another (a muscle's side and the gait cycle's side) is a filter: the
+ * Filters section's "Rows where two keys compare" (`KeyComparisons.tsx`).
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
 import { DerivedKeysGrid, type KeyChange } from './DerivedKeysGrid'
-import { effectiveKeys, keyMatchOf, keysFrom, matchChoices, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
+import { effectiveKeys, keysFrom, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
 
 export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState; variable: string; columns: string[] }) {
   const { dispatchSpec } = s
@@ -76,37 +76,8 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
     return <span style={styles.hint} data-testid="derived-key-origin" data-key={name} data-origin={off && origin === 'override' ? 'off' : origin} title={title}> {text}</span>
   }
 
-  const headerRow = {
-    label: 'only where =',
-    title: "Keep a row only where this key equals another key of the plot",
-    cell: (key: string) => {
-      const match = keyMatchOf(spec, key)
-      const choices = matchChoices(keys, key, plotKeys)
-      return (
-        <select
-          data-testid="derived-key-match"
-          data-key={key}
-          value={match ?? ''}
-          style={cell}
-          title={
-            match
-              ? `Only the rows where ${key} is the same as ${match} are plotted`
-              : `Plot a row only where ${key} equals another key (a muscle's side and the gait cycle's side, say)`
-          }
-          onChange={e => {
-            console.info('[Plot Studio] key_match', key, '=', e.target.value || '(any)')
-            dispatchSpec({ type: 'setKeyMatch', key, other: e.target.value || null })
-          }}
-        >
-          <option value="">(any)</option>
-          {match && !choices.includes(match) && <option value={match}>{match} (not in this plot)</option>}
-          {choices.map(name => <option key={name} value={name}>{name}</option>)}
-        </select>
-      )
-    },
-  }
   const grid = {
-    keys, taken: plotKeys.filter(name => !(name in keys)), onChange: change, headerRow, badge,
+    keys, taken: plotKeys.filter(name => !(name in keys)), onChange: change, badge,
     removeTitle: (name: string) => {
       const origin = originOf(project, own, name)
       return origin === 'override' ? `Go back to the project's ${name}` : origin === 'project' ? `Do not use ${name} in this plot` : undefined
@@ -136,6 +107,11 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
             <DerivedKeysGrid {...grid} source={source} levels={levelsOf(source)} />
           </div>
         ))}
+        {inEffect.length > 0 && (
+          <div style={styles.hint} data-testid="layer-derived-keys-filter-hint">
+            To plot a row only where a key equals another (a muscle's side and the gait cycle's side): Figure, Filters, "Rows where two keys compare".
+          </div>
+        )}
         {unopened.length > 0 && (
           <select
             data-testid="layer-derived-keys-open-source"

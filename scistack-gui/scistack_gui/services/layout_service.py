@@ -39,6 +39,12 @@ class PortlessEdgeError(ActionableError, ValueError):
     what to do, so the journal files it as a setup problem."""
 
 
+class RemovedArgumentError(ActionableError, ValueError):
+    """An edge onto a port whose argument the function's code does not take.
+    It would be stored, never drawn and bind nothing
+    (``edge_view.missing_port``). A refusal whose message says what to do."""
+
+
 class MergeWireError(ActionableError, ValueError):
     """An edge a Merge node cannot take (docs/claude/merge-node.md): only
     variables feed its slots, one per slot, and a Merge-fed argument has no
@@ -408,6 +414,8 @@ def put_edge(
     from scistack_gui.domain.visibility import Visibility
 
     manual_nodes = pipeline_store.get_manual_nodes(db)
+    # Before the unhide below: it answers ok for an edge the view then drops.
+    _refuse_removed_argument(manual_nodes, edge_id, source, target, target_handle)
     candidate = connection_id(source, target, target_handle, manual_nodes)
     vis = Visibility.load(db, manual_nodes)
     scope_id = vis.canvases_of_edge({"id": edge_id, "source": source, "target": target})[0]
@@ -619,6 +627,45 @@ def _refuse_portless_function_input(
         f"This connection into '{label}' does not name an argument. Connect it to "
         "one of the function's input ports. If the function has none, add the "
         "argument to its code first."
+    )
+
+
+def _refuse_removed_argument(
+    manual_nodes: dict, edge_id: str, source: str, target: str, target_handle: "str | None"
+) -> None:
+    """No edge onto a port whose argument the function no longer takes (user
+    decision 2026-12-13).
+
+    The canvas still draws such a port while run history names it
+    (``graph_builder.port_visibility``), but ``edge_view.missing_port``, the
+    rule asked here, drops any edge on it: not drawn, binds nothing. On
+    2026-12-13 a line drawn onto ``loadGaitRiteOneFile``'s ``in__colName``
+    answered ok and vanished, because the ``.m`` file on that computer was an
+    older copy without ``colName``."""
+    from scistack_gui.domain.edge_view import missing_port
+
+    stale = missing_port(
+        {"target": target, "targetHandle": target_handle}, manual_nodes, {}
+    )
+    if stale is None:
+        return
+    label, params = stale
+    port = (target_handle or "")[len(IN_HANDLE_PREFIX):]
+    logger.warning(
+        "[layout_service] put_edge rejected: %s (%s -> %s) targets port %r, but "
+        "%r as its code reads now takes %s",
+        edge_id,
+        source,
+        target,
+        port,
+        label,
+        params,
+    )
+    raise RemovedArgumentError(
+        f"'{label}' has no argument '{port}': its code now takes "
+        f"{', '.join(params)}. If '{port}' should be there, the function's file "
+        "may be out of date; update it and press Refresh Code. Otherwise "
+        "connect to one of the current arguments."
     )
 
 

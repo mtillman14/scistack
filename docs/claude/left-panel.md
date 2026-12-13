@@ -36,7 +36,7 @@ in SidePanel.tsx (the canvas's dark palette), the one place they are set.
 | Tab | Shows | Source (the one owner) |
 |---|---|---|
 | Runs (default) | one card per stored run, newest first: function name, time, status line, non-default settings as chips. Green = `ok`, red = `failed`/`partial`, neutral = cancelled / stopped / nothing ran | `list_runs` → `scidb.provenance.run_summary.run_summaries` (`_run_summary`) |
-| Data | one card per Variable: name, last save, record and variant counts. Green = up to date, red = some variant outdated, neutral = not in this pipeline or any submodule in it ("not in pipeline"). Sort: A–Z (default), Z–A, modified newest first, modified oldest first. Click → data view filtered to it | `list_data_tables` → `Inspector.variables()` (counts, `last_saved_by_variable`); colour from the graph's `pipeline_members.variables` |
+| Data | one card per Variable: name, last save, current record count (what a `latest` load returns, `provenance.query.current_record_counts`; the total follows as "(88 in all)" only when re-runs left superseded records) and variant count. Green = up to date, red = some variant outdated, neutral = not in this pipeline or any submodule in it ("not in pipeline"). Sort: A–Z (default), Z–A, modified newest first, modified oldest first. Click → data view filtered to it | `list_data_tables` → `Inspector.variables()` (counts, `last_saved_by_variable`); colour from the graph's `pipeline_members.variables` |
 | Steps | the former native tree (GitHub #28): steps in pipeline order with verdict, reasons, outputs, Exclusions (N). Click → data view | the canvas graph (`pipelineTreeCore.ts`) |
 
 The "Clean Up Outdated Variants…" command, formerly a right-click on the

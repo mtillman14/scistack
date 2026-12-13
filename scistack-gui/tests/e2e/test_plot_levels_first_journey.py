@@ -191,7 +191,7 @@ DOM = """() => {
     axis: select('layer-axis'),
     onePerFigure: q('group-by-one-per-figure') ? !q('group-by-one-per-figure').disabled : null,
     everyRecord: q('group-by-every-record') ? !q('group-by-every-record').disabled : null,
-    arrange: [...document.querySelectorAll('[data-testid="arrange-select"]')].map(el => [el.dataset.key, el.value]),
+    arrange: [...document.querySelectorAll('[data-testid="panel-key"]')].map(el => [el.dataset.key, el.checked ? 'panels' : 'axes']),
     keyOrder: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.key),
     keyKinds: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.kind),
     groupPicker: [...document.querySelectorAll('div, h2, h3, span')].some(e => e.children.length === 0 && /^Group by which variable\?$/.test(e.textContent.trim())),
@@ -437,11 +437,13 @@ def test_a_line_per_trial_or_its_mean_per_session_and_an_axis_line_as_a_plot_typ
 
 
 def _arrange(page, key: str, how: str):
-    """Choose where ``key`` splits the marks ("Inside each figure")."""
-    if not page.locator(f'[data-testid="arrange-select"][data-key="{key}"]').is_visible():
+    """Tick or untick ``key`` in Figure > Panels, "One panel per"."""
+    box = page.locator(f'[data-testid="panel-key"][data-key="{key}"]')
+    if not box.is_visible():
         page.get_by_test_id("rail-group-Figure").locator("button").first.click()
+    assert page.get_by_test_id("rail-group-Figure").get_by_test_id("panel-keys").count() == 1, "one checklist, in Figure > Panels"
     with _resolving(page, '"roles"' if how == "panels" else "") as resolved:
-        page.locator(f'[data-testid="arrange-select"][data-key="{key}"]').select_option(how)
+        box.set_checked(how == "panels")
     return resolved.value
 
 
@@ -452,7 +454,7 @@ def _lines(seen: dict) -> list[dict]:
 def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, server):
     """Plan-derived-keys-and-group-by-structure (2026-12-12). Reported: with
     two keys ticked, the outer one silently became a panel each. Now every
-    ticked key shares the axes, and "Inside each figure" moves any of them
+    ticked key shares the axes, and Figure > Panels "One panel per" moves any of them
     between panels, several at once, nested in the Grouping order.
 
     KneeAngle = sin + 10*subject + session + 0.1*trial; one figure per
@@ -478,6 +480,21 @@ def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, ser
     assert seen["arrange"] == [["session", "panels"], ["trial", "axes"]]
     log.info("[arrange] panel titles: %s", seen["figure"]["panelTitles"])
     assert sorted(seen["figure"]["panelTitles"]) == ["post", "pre"]
+
+    # The panel grid (rows, columns, slots) is in Figure > Panels, once: it
+    # moved there from "Not yet redesigned" > Structure > Layout (2026-12-13).
+    grid = page.get_by_test_id("rail-group-Figure").get_by_test_id("panel-grid")
+    grid.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("panel-grid").count() == 1, "one panel grid in the rail"
+    with _resolving(page, '"n_cols":1') as resolved:
+        grid.get_by_label("N columns").fill("1")
+        grid.get_by_label("N columns").press("Enter")
+    _body(resolved.value)
+    log.info("[panels] one column sent: %s", _sent(resolved.value).get("facet"))
+    with _resolving(page) as resolved:
+        grid.get_by_label("N columns").fill("")
+        grid.get_by_label("N columns").press("Enter")
+    assert not (_sent(resolved.value).get("facet") or {}).get("n_cols"), "cleared: the grid is automatic again"
 
     # both between panels: a panel per record, session outside trial.
     sent = _sent(_arrange(page, "trial", "panels"))

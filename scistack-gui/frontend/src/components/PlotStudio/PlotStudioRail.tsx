@@ -31,7 +31,8 @@ import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { withOption, withSlot } from './plotTypes'
 import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
-import { ShelvesSection } from './FigureGroup'
+import { ShelvesSection, PanelKeys, offersPanelKeys } from './FigureGroup'
+import { KeyComparisons } from './KeyComparisons'
 
 /** A rail group, or just its sections (`bare`) when another group of the
  *  three-section rail holds them (LayerSettings, FigureSettings). */
@@ -40,7 +41,11 @@ function MaybeGroup({ bare, children, ...group }: { bare?: boolean } & Parameter
 }
 
 /** The rail's Data group, moved verbatim out of PlotStudio's render. */
-export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare?: boolean; layers?: boolean }) {
+/** `layers`, `locations`, `filters`: off where another part of the rail
+ *  holds that section (the full studio: the Layers list, and Figure ›
+ *  Schema keys / Filters). What is left is the link to a wide variable's
+ *  other half and Time zone. */
+export function DataGroup({ s, bare, layers = true, locations = true, filters = true }: { s: PlotStudioState; bare?: boolean; layers?: boolean; locations?: boolean; filters?: boolean }) {
   const {
     csvPath,
     variable,
@@ -50,18 +55,14 @@ export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare
     capabilities,
     setVariantEditor,
     setAddingVariant,
-    setLocationPickerOpen,
     openGroups,
     toggleGroup,
     title,
     setTimeZone,
-    setLevelFilter,
-    setRangeFilter,
     removeLayerRow,
     editLayerRow,
     setLayerRowKind,
     schemaKeys,
-    otherFilterable,
     locationSummary,
     layerRows,
     temporalMeta,
@@ -71,7 +72,6 @@ export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare
     axisCandidates,
     addKinds,
   } = s
-  const lead = leadVariable(spec)
   const nameAt = (index: number) => layerRows[index]?.name
   return (
     <MaybeGroup
@@ -163,47 +163,9 @@ export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare
         </Section>
       )}
 
-      {schemaKeys.length > 0 && (
-        <Section
-          title="Schema keys"
-          hint="Which records to plot, and whether each location's data is sound. Omit a level everywhere (by key), or pick locations one by one. Everything is included until you say otherwise."
-        >
-          {/* One button, and nothing else. The flat per-key LevelPickers
-              that used to live here are gone, not hidden: they could only
-              express a Cartesian product, they said nothing about whether
-              the data at a location was any good, and keeping them beside
-              the picker would be two controls answering one question — the
-              way the Variants/Factors duplication went wrong. */}
-          <button
-            type="button"
-            style={styles.locationButton}
-            onClick={() => setLocationPickerOpen(true)}
-          >
-            {locationSummary}
-          </button>
-        </Section>
-      )}
+      {locations && <SchemaKeysSection s={s} />}
 
-      <Section title="Filters" hint="Narrow what is drawn without changing what anything means.">
-        {otherFilterable.map(factor => (
-          <LevelPicker
-            key={factor.name}
-            factor={factor}
-            onChange={levels => setLevelFilter(factor.name, levels)}
-          />
-        ))}
-        {/* A range on a datetime measure would be typed as numbers of
-            ms; not offered (plan-plot-datetimes). */}
-        {spec && lead && capabilities?.shape === 'scalar' && !capabilities?.time_zone?.measure && (
-          <RangeFilter
-            measure={lead}
-            filter={(spec.filters ?? []).find(f => f.column === lead)}
-            onChange={(minimum, maximum) =>
-              setRangeFilter(lead, minimum, maximum)
-            }
-          />
-        )}
-      </Section>
+      {filters && <FiltersSection s={s} />}
 
       {/* Only when a datetime is in play: where values holding several
           zones sit (`PlotSpec.time_zone`, scistackplot.temporal). */}
@@ -221,6 +183,70 @@ export function DataGroup({ s, bare, layers = true }: { s: PlotStudioState; bare
         </Section>
       )}
     </MaybeGroup>
+  )
+}
+
+/** The Schema keys section: which locations are plotted (the location
+ *  picker; `PlotSpec.location_filter`). Like Filters, one component with two
+ *  homes, never both in one rail: the Figure section of the full studio and
+ *  the Data group of the design-only rail. */
+export function SchemaKeysSection({ s }: { s: PlotStudioState }) {
+  const { schemaKeys, locationSummary, setLocationPickerOpen } = s
+  if (schemaKeys.length === 0) return null
+  return (
+    <Section
+      title="Schema keys"
+      hint="Which records to plot, and whether each location's data is sound. Omit a level everywhere (by key), or pick locations one by one. Everything is included until you say otherwise."
+    >
+      {/* One button, and nothing else. The flat per-key LevelPickers
+          that used to live here are gone, not hidden: they could only
+          express a Cartesian product, they said nothing about whether
+          the data at a location was any good, and keeping them beside
+          the picker would be two controls answering one question — the
+          way the Variants/Factors duplication went wrong. */}
+      <button
+        type="button"
+        style={styles.locationButton}
+        onClick={() => setLocationPickerOpen(true)}
+      >
+        {locationSummary}
+      </button>
+    </Section>
+  )
+}
+
+/** The Filters section: which rows are drawn. Value filters (a level picker
+ *  per filterable factor, a range on a scalar measure) and the key
+ *  comparisons (`KeyComparisons`). One component with two homes, never both
+ *  in one rail: the Figure section of the full studio (`FigureSettings`),
+ *  and the Data group of the design-only rail (StatStudio's). */
+export function FiltersSection({ s }: { s: PlotStudioState }) {
+  const { spec, capabilities, otherFilterable, setLevelFilter, setRangeFilter } = s
+  const lead = leadVariable(spec)
+  return (
+    <Section title="Filters" hint="Narrow what is drawn without changing what anything means.">
+      {otherFilterable.map(factor => (
+        <LevelPicker
+          key={factor.name}
+          factor={factor}
+          onChange={levels => setLevelFilter(factor.name, levels)}
+        />
+      ))}
+      {/* A range on a datetime measure would be typed as numbers of
+          ms; not offered (plan-plot-datetimes). */}
+      {spec && lead && capabilities?.shape === 'scalar' && !capabilities?.time_zone?.measure && (
+        <RangeFilter
+          measure={lead}
+          filter={(spec.filters ?? []).find(f => f.column === lead)}
+          onChange={(minimum, maximum) =>
+            setRangeFilter(lead, minimum, maximum)
+          }
+        />
+      )}
+      {/* Rows where two keys compare (`key_matches`): MuscleSide =
+          SegmentedEMG.side keeps each muscle on its own leg's cycles. */}
+      <KeyComparisons s={s} />
+    </Section>
   )
 }
 
@@ -413,7 +439,69 @@ export function ChartGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) 
 }
 
 /** The rail's Structure group, moved verbatim out of PlotStudio's render. */
-export function StructureGroup({ s }: { s: PlotStudioState }) {
+/** The panel grid: N rows / N columns and what belongs in each row and
+ *  column slot (`PlotSpec.facet`). One component, two homes, never both in
+ *  one rail: Figure › Panels in the full studio, Structure › Layout in the
+ *  design-only rail. */
+export function PanelGridControls({ s }: { s: PlotStudioState }) {
+  const { spec, setFacet, setRuleAt, effRows, effCols, singlePanel, layoutNotes } = s
+  return (
+    <div data-testid="panel-grid">
+    <div style={styles.gridSizeRow}>
+      <GridSizeInput
+        label="N rows"
+        value={spec?.facet?.n_rows ?? null}
+        effective={effRows}
+        locked={singlePanel}
+        onChange={n => setFacet({ n_rows: n })}
+      />
+      <GridSizeInput
+        label="N columns"
+        value={spec?.facet?.n_cols ?? null}
+        effective={effCols}
+        locked={singlePanel}
+        onChange={n => setFacet({ n_cols: n })}
+      />
+    </div>
+
+    {singlePanel ? (
+      <div style={styles.hint}>
+        One panel, so the grid is 1 × 1. Rows, columns and slots you
+        set apply again once there is more than one panel.
+      </div>
+    ) : (
+      <>
+        <RuleSlots
+          title="Rows"
+          count={effRows}
+          rules={spec?.facet?.rows ?? []}
+          onEdit={(i, patch) => setRuleAt('rows', i, patch)}
+        />
+        <RuleSlots
+          title="Columns"
+          count={effCols}
+          rules={spec?.facet?.cols ?? []}
+          onEdit={(i, patch) => setRuleAt('cols', i, patch)}
+        />
+      </>
+    )}
+
+    {/* Never let the layout quietly disobey a rule: if a subplot had
+        to move, or the grid had to grow, say which and why. */}
+    {layoutNotes.map((note, index) => (
+      <div key={index} style={styles.layoutNote}>{note}</div>
+    ))}
+    </div>
+  )
+}
+
+/** `legacy` (default on): the Grouping section and the key-by-key roles.
+ *  The full studio turns them off for a plot with a figure level, where
+ *  "One figure per", each layer's Group by and Colour by, and Figure › Inside
+ *  each figure replace them (`FigureSettings.ParkedGroup`). The design-only
+ *  rail (StatStudio) and a plot saved before levels still use them. Compare
+ *  has no other home yet. `layout` off: the panel grid is in Figure › Panels. */
+export function StructureGroup({ s, legacy = true, layout = true }: { s: PlotStudioState; legacy?: boolean; layout?: boolean }) {
   const {
     design,
     describe,
@@ -426,19 +514,14 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
     setRole,
     moveGroupLayer,
     setColor,
-    setFacet,
     setComparison,
-    setRuleAt,
     groupLayers,
     groupableVariables,
     setGroupPickerOpen,
     faceted,
-    effRows,
-    effCols,
-    singlePanel,
-    layoutNotes,
     compareMeta,
   } = s
+  if (!legacy && !capabilities?.comparison && !(layout && faceted)) return null
   return (
     <Group
       title="Structure"
@@ -451,6 +534,8 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
         compare: compareSummary(leadLayer(spec)?.comparison),
       })}
     >
+      {legacy && (
+      <>
       {/* Grouping: what groups EXIST, then which of them group the x axis.
           These were two sections with near-identical names ("Groups" and
           an "X grouping" list that only appeared once two factors already
@@ -537,6 +622,8 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
           )
         )}
       </Section>
+      </>
+      )}
 
       {/* Compare: a grouping layer's levels relative to one of them, as a
           difference or a % change. Right under Grouping because the
@@ -558,6 +645,7 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
       {/* Hidden, not removed (levels-first plan, Stage 5): with a figure
           level, "One figure per", each layer's level and Figure › Inside
           each figure say what these said key by key. Folded away here. */}
+      {legacy && (
       <details data-testid="older-key-roles" open={!spec?.figure_level}>
       <summary style={styles.hint}>{spec?.figure_level ? 'Roles key by key (replaced by the levels)' : 'Roles key by key'}</summary>
       {spec?.figure_level && (capabilities?.raw_shape ?? capabilities?.shape) !== '1d' && !leadLayer(spec)?.slots?.x?.variable ? (
@@ -604,56 +692,14 @@ export function StructureGroup({ s }: { s: PlotStudioState }) {
       </Section>
       )}
       </details>
+      )}
 
-      {faceted && (
+      {layout && faceted && (
         <Section
           title="Layout"
           hint="Set rows or columns — the other follows from the number of subplots. Then name what belongs in each one; blank takes whatever is left, in order."
         >
-          <div style={styles.gridSizeRow}>
-            <GridSizeInput
-              label="N rows"
-              value={spec?.facet?.n_rows ?? null}
-              effective={effRows}
-              locked={singlePanel}
-              onChange={n => setFacet({ n_rows: n })}
-            />
-            <GridSizeInput
-              label="N columns"
-              value={spec?.facet?.n_cols ?? null}
-              effective={effCols}
-              locked={singlePanel}
-              onChange={n => setFacet({ n_cols: n })}
-            />
-          </div>
-
-          {singlePanel ? (
-            <div style={styles.hint}>
-              One panel, so the grid is 1 × 1. Rows, columns and slots you
-              set apply again once there is more than one panel.
-            </div>
-          ) : (
-            <>
-              <RuleSlots
-                title="Rows"
-                count={effRows}
-                rules={spec?.facet?.rows ?? []}
-                onEdit={(i, patch) => setRuleAt('rows', i, patch)}
-              />
-              <RuleSlots
-                title="Columns"
-                count={effCols}
-                rules={spec?.facet?.cols ?? []}
-                onEdit={(i, patch) => setRuleAt('cols', i, patch)}
-              />
-            </>
-          )}
-
-          {/* Never let the layout quietly disobey a rule: if a subplot had
-              to move, or the grid had to grow, say which and why. */}
-          {layoutNotes.map((note, index) => (
-            <div key={index} style={styles.layoutNote}>{note}</div>
-          ))}
+          <PanelGridControls s={s} />
         </Section>
       )}
     </Group>
@@ -902,6 +948,42 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
   )
 }
 
+/** Figure > Panels: everything about panels, in the order it is decided.
+ *  Which keys are a panel each (`PanelKeys`), the grid they are laid on
+ *  (`PanelGridControls`), then one panel's own y limits and y title
+ *  (`PanelsSection`). Nothing when the figure has none of the three. */
+export function FigurePanelsSection({ s }: { s: PlotStudioState }) {
+  const { spec, faceted, panelMeta, setPanelOverrides, setStyle } = s
+  const perPanel = offersPanels(panelMeta) && panelMeta
+  if (!offersPanelKeys(s) && !faceted && !perPanel) return null
+  return (
+    <Section
+      title="Panels"
+      hint="Which keys get a panel per level; then the grid: set rows or columns (the other follows from the number of panels) and name what belongs in each one, blank takes whatever is left, in order; then settings for one panel over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure."
+    >
+      <PanelKeys s={s} />
+      {faceted && <PanelGridControls s={s} />}
+      {perPanel && (
+      <PanelsSection
+          meta={panelMeta}
+          overrides={spec?.panel_overrides}
+          yTitles={(spec?.style?.y_titles as YTitles | undefined) ?? 'every_panel'}
+          onOverrides={setPanelOverrides}
+          onYTitles={value => setStyle({ y_titles: value })}
+          renderLimit={(label, value, placeholder, onChange) => (
+            <LimitInput
+              label={label}
+              value={value}
+              placeholder={placeholder}
+              onChange={onChange}
+            />
+          )}
+        />
+      )}
+    </Section>
+  )
+}
+
 /** The rail's Appearance group, moved verbatim out of PlotStudio's render. */
 export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) {
   const {
@@ -932,6 +1014,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
     toggleYScope,
     gridMeta,
     markWeights,
+    faceted,
     panelMeta,
     panelOverrideCount,
     temporalMeta,
@@ -1118,31 +1201,6 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             : ''}
         </div>
       </Section>
-
-      {/* One faceted panel's own y limits and y title, and which panels
-          draw a y title at all. Only for a grid of faceted panels. */}
-      {offersPanels(panelMeta) && panelMeta && (
-        <Section
-          title="Panels"
-          hint="Settings for one subplot, over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure. Hiding y titles gives their room back to the panels."
-        >
-          <PanelsSection
-            meta={panelMeta}
-            overrides={spec?.panel_overrides}
-            yTitles={(spec?.style?.y_titles as YTitles | undefined) ?? 'every_panel'}
-            onOverrides={setPanelOverrides}
-            onYTitles={value => setStyle({ y_titles: value })}
-            renderLimit={(label, value, placeholder, onChange) => (
-              <LimitInput
-                label={label}
-                value={value}
-                placeholder={placeholder}
-                onChange={onChange}
-              />
-            )}
-          />
-        </Section>
-      )}
 
       {/* Mark colours per painted level, and the single mark colour.
           A CSV plot has no project: the plot's own colours only. */}

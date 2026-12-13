@@ -157,11 +157,12 @@ def emit_match_keys(step: MatchKeys) -> list[str]:
     """``reduction.MatchKeys.mask`` as code: the two keys compared as text, a
     row missing either kept, nothing done when a column is absent."""
     left, right = repr(step.left), repr(step.right)
+    verb, compare = ("is", "==") if step.equal else ("is not", "!=")
     return [
-        f"# keep the rows whose {step.left} is their {step.right}",
+        f"# keep the rows whose {step.left} {verb} their {step.right}",
         f"if {left} in df.columns and {right} in df.columns:",
         f"    df = df[df[{left}].isna() | df[{right}].isna()"
-        f" | (df[{left}].astype(str) == df[{right}].astype(str))]",
+        f" | (df[{left}].astype(str) {compare} df[{right}].astype(str))]",
     ]
 
 

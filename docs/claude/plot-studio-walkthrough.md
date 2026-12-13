@@ -175,7 +175,7 @@ subjects and trials, by task and side.
 1. Open Plot Studio on `StepLength`, click **Advanced**. **Plot type**:
    Bar + error.
 2. **One figure per**: the whole dataset.
-3. Figure › Inside each figure › Grouping order: **+ Group by a
+3. Figure › Grouping order: **+ Group by a
    variable…**, pick `Side`, tick it, Apply. The list reads
    `subject › task › Side › trial`.
 4. Move **task** to the top, then **Side** above **subject**:

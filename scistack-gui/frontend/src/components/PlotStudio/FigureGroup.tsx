@@ -77,12 +77,73 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
   )
 }
 
-/** "Inside each figure" (Figure settings): the figure's default mark level
- *  (each layer uses it unless it names its own), how each key between the
- *  figure and the marks is laid out, and the plot's own key order. What a
- *  level, a role and an order MEAN is the backend's; these write the fields. */
-export function InsideFigureSection({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, dispatchSpec, factors, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
+/** The keys that can be a panel each: every key some layer is grouped by,
+ *  and a table's columns. Before the layers report their Group by: every key
+ *  between the figure and the first layer's marks. */
+function panelCandidates(s: PlotStudioState): { keys: string[]; fields: string[]; arranged: string[] } {
+  const { spec, capabilities, schemaKeys, factors } = s
+  const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
+  const lead = capabilities?.layers?.find(l => l.lead)
+  const reported = (capabilities?.layers ?? []).map(l => l.group_by?.keys)
+  const between = reported.some(Boolean)
+    ? groupedKeys(keys, reported)
+    : arrangedKeys(keys, spec?.figure_level, lead?.level)
+  const fields = factors.filter(f => f.is_field).map(f => f.name)
+  return { keys, fields, arranged: [...between, ...fields.filter(name => !between.includes(name))] }
+}
+
+/** Whether Figure > Panels has keys to offer (`PanelKeys` draws something). */
+export function offersPanelKeys(s: PlotStudioState): boolean {
+  return Boolean(s.spec?.figure_level) && panelCandidates(s).arranged.length > 0
+}
+
+/** "One panel per" (Figure > Panels): the one question about where a key a
+ *  layer is grouped by splits its marks. Ticked: a panel per level. Unticked:
+ *  on the same axes, where each layer's Group by and Colour by tell its
+ *  levels apart. Replaced "Inside each figure" and its per-key dropdowns
+ *  (2026-12-13). What a role MEANS is the backend's; this writes the field. */
+export function PanelKeys({ s }: { s: PlotStudioState }) {
+  const { spec, dispatchSpec } = s
+  if (!spec || !offersPanelKeys(s)) return null
+  const { keys, fields, arranged } = panelCandidates(s)
+  return (
+    <div data-testid="panel-keys">
+      <div style={styles.factorName}>One panel per</div>
+      {arranged.map(key => {
+        // A table's columns are a panel each unless told otherwise; a key shares the axes.
+        const byDefault: Arrangement = fields.includes(key) ? 'panels' : 'axes'
+        const now = arrangementOf(spec, key, byDefault)
+        return (
+          <label key={key} style={styles.factorRow} data-testid="panel-key-row" data-key={key}>
+            <span>
+              <input
+                type="checkbox"
+                data-testid="panel-key"
+                data-key={key}
+                checked={now === 'panels'}
+                onChange={e => {
+                  const how: Arrangement = e.target.checked ? 'panels' : 'axes'
+                  console.info('[Plot Studio] arrange', key, now, '->', how)
+                  dispatchSpec({ type: 'setArrangement', key, how, keys: [...keys, ...fields], byDefault })
+                }}
+              />{' '}
+              {key}
+            </span>
+          </label>
+        )
+      })}
+      <div style={styles.hint}>
+        Unticked keys stay on the same axes: there, each layer's Group by and Colour by tell their levels apart.
+      </div>
+    </div>
+  )
+}
+
+/** "Grouping order" (Figure settings): the plot's one nesting order of keys
+ *  and grouped-by variables. It applies to every layer: "One figure per",
+ *  each layer's Group by and the panels all nest in it. */
+export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
+  const { spec, capabilities, schemaKeys, dispatchSpec, setGroupPickerOpen, groupableVariables, describe, csvPath } = s
   // The row being dragged and the row it would land on, for the drop line.
   const [dragged, setDragged] = useState<string | null>(null)
   const [over, setOver] = useState<number | null>(null)
@@ -107,51 +168,15 @@ export function InsideFigureSection({ s }: { s: PlotStudioState }) {
     console.info('[Plot Studio] key_order (drag)', names, '->', next)
     dispatchSpec({ type: 'setKeyOrder', order: next, dataset })
   }
-  const lead = capabilities?.layers?.find(l => l.lead)
-  // Only a key some layer is grouped by can be placed (the rest are
-  // averaged). Before the layers report their Group by: every key between
-  // the figure and the first layer's marks.
-  const reported = (capabilities?.layers ?? []).map(l => l.group_by?.keys)
-  const between = reported.some(Boolean)
-    ? groupedKeys(keys, reported)
-    : arrangedKeys(keys, spec.figure_level, lead?.level)
-  // A table's columns are laid out the same way (one panel each by default).
-  const fields = factors.filter(f => f.is_field).map(f => f.name)
-  const arranged = [...between, ...fields.filter(name => !between.includes(name))]
   const order = spec.key_order?.length ? keys : null
   return (
     <Section
-      title="Inside each figure"
-      hint="Where each key a layer is grouped by splits its marks: on the same axes, or one panel each. Any number of keys can do either; each set nests in the Grouping order below. Whether a key splits at all is each layer's Group by."
+      title="Grouping order"
+      hint="One order for the whole figure, used by every layer: One figure per, each layer's Group by and the panels all nest in it."
     >
-      {arranged.map(key => {
-        // A table's columns are a panel each unless told otherwise; a key shares the axes.
-        const byDefault: Arrangement = fields.includes(key) ? 'panels' : 'axes'
-        const now = arrangementOf(spec, key, byDefault)
-        return (
-          <label key={key} style={styles.factorRow} data-testid="arrange-row" data-key={key}>
-            <span style={styles.factorName}>{key}</span>
-            <select
-              data-testid="arrange-select"
-              data-key={key}
-              value={now}
-              onChange={e => {
-                console.info('[Plot Studio] arrange', key, now, '->', e.target.value)
-                dispatchSpec({ type: 'setArrangement', key, how: e.target.value as Arrangement, keys: [...keys, ...fields], byDefault })
-              }}
-              style={styles.select}
-              title={`Where the ${key}s of one figure are drawn`}
-            >
-              {(Object.keys(ARRANGEMENT_LABELS) as Arrangement[]).map(how => (
-                <option key={how} value={how}>{ARRANGEMENT_LABELS[how]}</option>
-              ))}
-            </select>
-          </label>
-        )
-      })}
       <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
         <summary style={styles.hint}>
-          Grouping order: {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
+          {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
         </summary>
         <div style={styles.hint}>
           Levels read this list top to bottom: keys and the variables you group by alike. Drag a row, or use ↑ ↓, to put it above another: with task above subject, one figure per task holds every subject.
