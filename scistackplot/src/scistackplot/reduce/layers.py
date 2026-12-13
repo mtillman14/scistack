@@ -48,6 +48,7 @@ from ..model import slots as slot_rules
 from ..model.compiled import LAYER_FACTOR, X_MEASURE, Y_MEASURE, slot_of, variable_text
 from ..model.spec import FactorVariable, Layer, PlotSpec
 from ..model.table import FactorInfo, LongTable, MeasureInfo
+from .column_keys import apply_column_keys
 from .variants import narrow_slot
 
 LAYER = "scistackplot"
@@ -147,7 +148,7 @@ def _build_group_table(spec: PlotSpec, table_for: TableFor, *, composed: bool = 
         if layer.name in notes:
             continue
         try:
-            one = _build_layer(layer, table_for, groupings)
+            one = _build_layer(layer, table_for, groupings, getattr(spec, "column_keys", None))
         except ValueError as exc:
             notes.setdefault(layer.name, []).append(str(exc))
             Log.warn("[layers] %s left out: %s", layer.name, exc, layer=LAYER)
@@ -386,12 +387,19 @@ def select_columns(table: LongTable, slot) -> tuple[LongTable, list[str]]:
 
 
 def _build_layer(
-    layer: Layer, table_for: TableFor, groupings: list[FactorVariable]
+    layer: Layer, table_for: TableFor, groupings: list[FactorVariable],
+    column_keys: "dict | None" = None,
 ) -> _BuiltLayer:
     y_slot = slot_of(layer, "y")
     if y_slot is None:
         raise ValueError(f"{layer.name!r} has no variable on its value slot yet.")
-    y_table, column_notes = select_columns(table_for(y_slot.variable, groupings), y_slot)
+    # Keys read from the variable's column names (PlotSpec.column_keys) are
+    # columns of its table from here on (reduce.column_keys, the owner).
+    keyed, key_notes = apply_column_keys(
+        table_for(y_slot.variable, groupings), (column_keys or {}).get(y_slot.variable), y_slot.variable
+    )
+    y_table, column_notes = select_columns(keyed, y_slot)
+    column_notes = [*key_notes, *column_notes]
     y = narrow_slot(y_table, y_slot)
     y_value = y_table.measure_names[0]
     _refuse_reserved(y.frame, y_value, y_slot.variable)
@@ -558,6 +566,10 @@ def _attach_axis_lines(
         own_notes: list[str] = []
         try:
             loaded, colour = _load_axis_line(layer, slot, table_for, own_notes)
+            loaded, key_notes = apply_column_keys(
+                loaded, (getattr(spec, "column_keys", None) or {}).get(slot.variable), slot.variable
+            )
+            own_notes += key_notes
             own, column_notes = select_columns(loaded, slot)
             narrowed = narrow_slot(own, slot)
         except ValueError as exc:
@@ -573,7 +585,23 @@ def _attach_axis_lines(
             "[layers] axis line %s: columns=%s -> %d row(s) of %s, colour by %s",
             layer.name, list(slot.columns or []) or "all", len(frame), value, colour, layer=LAYER,
         )
+        # Keys this variable and the drawn rows BOTH carry by name, beyond
+        # the schema's: keys read from column names (reduce.column_keys).
+        # They place the lines like any key, and a column they single out
+        # needs no choosing under Columns.
+        placing = [
+            f.name for f in own.factors
+            if f.derived_from and f.name in frame.columns and f.name in table.frame.columns
+        ]
         several = _several_columns(own, frame)
+        if several and placing and (
+            frame.groupby(placing)[own.field_factors[0].name].nunique().max() == 1
+        ):
+            Log.debug(
+                "[layers] axis line %s: %d columns, one per %s: placed by it",
+                layer.name, len(several), placing, layer=LAYER,
+            )
+            several = []
         if several:
             reason = (
                 f"{slot.variable} has {len(several)} columns ({', '.join(several[:6])}"
@@ -612,7 +640,7 @@ def _attach_axis_lines(
                 layer.name, layer.span, [len(cell) // 2 for cell in frame[value]][:12], layer=LAYER,
             )
         keys = [key for key in own.schema_levels if key in frame.columns]
-        if not keys:
+        if not keys and not placing:
             # A flat table (CSV / DataFrame) declares no schema keys: its own
             # factor columns that the stacked rows also carry place the lines.
             keys = [
@@ -625,6 +653,7 @@ def _attach_axis_lines(
         # trace has an all-null `cycle`), and joining on that matches nothing.
         drawn_on = [key for key in table.schema_levels if key in table.frame.columns]
         shared = [key for key in keys if key in (drawn_on or list(table.frame.columns))]
+        keys, shared = [*keys, *placing], [*shared, *placing]
         if not keys and len(frame) == 1:
             # One record for the whole dataset: on every row (join_reference).
             values = frame[[value]].rename(columns={value: slot.variable})

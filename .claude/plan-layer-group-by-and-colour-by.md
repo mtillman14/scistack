@@ -280,7 +280,7 @@ partition adds a tick level.
 written; axis lines use the common legend block and colour lookup
 (`reference_colours` goes). Docs.
 
-### 4f. Keys from column names
+### 4f (DONE 2026-12-12, an 80/20 version: see "4f" below). Keys from column names
 
 `PlotSpec.column_keys`, applied where a variable's table is loaded
 (`reduce.layers`, beside `select_columns`): each derived key is a factor
@@ -498,3 +498,43 @@ hundred tests that build specs with `color=`, for no change a user can
 see. Likewise `reference_colours` (an axis line's own palette) works and is
 tested; folding it into the marks' legend code is a refactor with no
 behaviour change. Recommended: leave both. To confirm with the user.
+
+### 4f (2026-12-12)
+
+Built: `PlotSpec.column_keys = {variable: {key: {column: level}}}`;
+`reduce.column_keys.apply_column_keys` (the one owner) gives the variable's
+table one plain factor column per key (`FactorInfo.derived_from`), with a
+depth, where the loader reads the variable (`reduce.layers._build_layer`
+and `_attach_axis_lines`). Nothing downstream is special-cased: the keys
+are in `roles.hierarchy_keys`, so they are figure levels, Group by chips
+and Grouping-order rows through the code that already serves a joined
+recorded variable. The one rule added: a table whose names were read as
+keys has its column factor AVERAGED within each mark instead of one panel
+per column (`roles.figure_level_roles`).
+
+- An axis line that carries a derived key the drawn rows also carry is
+  placed by it, and is not asked to "pick one column" when the key singles
+  one out (SPM's HIP / KNEE / ANKLE columns on a figure per Joint).
+- Rail: `ColumnKeysEditor.tsx` under a slot's Columns fold (a grid: one
+  row per column, one text cell per key; + add a key, rename, remove).
+  `columnKeys.ts` holds the pure edits. Colour by lists the keys under
+  "Keys from column names".
+- **Changed: where a key nests.** A derived key starts INNERMOST (a column
+  is inside a record), so existing figure levels keep their meaning.
+  Choosing it under One figure per moves it to the front of `key_order`
+  (`layers.ts setFigureLevel`), because "one figure per Joint" nested under
+  subject and trial gave a figure per subject x trial x Joint in the
+  browser. A library caller sets `key_order` itself, as for a joined
+  variable.
+- "Add to pipeline" with one figure per derived key is refused by the
+  existing non-schema-key refusal (tested, no new code).
+- **Not built:** migrating `LevelGroup` (Combines) onto this; an "identity"
+  shortcut beyond the default (a new key already starts with every column
+  as its own level, which IS the identity); keys offered to Colour by for
+  axis-line layers; a derived key on a variable that is not a table
+  (noted on the layer, left as is). A key name that collides with a schema
+  key is refused with a note.
+- Tests: `scistackplot/tests/test_column_keys.py` (11, the user's joint
+  case end to end incl. the shaded SPM region), `scistackplotdb/tests/
+  test_column_keys_db.py` (4), `columnKeys.test.ts` (4), journey
+  `test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side`.

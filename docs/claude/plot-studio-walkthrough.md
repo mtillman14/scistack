@@ -193,6 +193,17 @@ and **Group by** lit for Side only, each line is the mean trace of that side,
 and Side's **Arranged as** row puts the two on the same axes, in colour, or
 in separate panels.
 
+## When a key is in the column names
+
+A table like JointAngles has columns LHIP, RHIP, LKNEE, RKNEE: the joint
+and the side are in the names, not in the dataset's keys. Under the
+layer's Data, open **Keys from column names** and press **+ add a key**.
+Name it (Joint) and type each column's level (HIP for LHIP and RHIP, KNEE
+for the other two). Add Side the same way. Joint and Side now appear
+wherever a key does: **One figure per** Joint gives a figure per joint;
+Side is a **Group by** chip and a **Colour by** choice. A column whose
+cell you leave empty is left out of the plot.
+
 ## Shading a stretch of the axis
 
 To shade where something is true (a muscle is on, two conditions differ):

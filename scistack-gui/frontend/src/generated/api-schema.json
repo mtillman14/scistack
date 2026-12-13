@@ -4664,6 +4664,18 @@
           },
           "type": "object"
         },
+        "column_keys": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
         "derived": {
           "$ref": "#/$defs/DerivedWire"
         },

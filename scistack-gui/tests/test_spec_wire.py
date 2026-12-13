@@ -260,6 +260,7 @@ def _maximal_plot_spec() -> PlotSpec:
                 {"variable": "Demo", "column": "Sex", "variant": {"CodeIsLatest": True}}
             )
         ],
+        column_keys={"Gait": {"Joint": {"StepLength": "HIP", "StepWidth": "KNEE"}}},
         level_groups=[
             LevelGroup(
                 name="Phase", source="session", mapping={"1": "A"}, unmatched="B", active=False

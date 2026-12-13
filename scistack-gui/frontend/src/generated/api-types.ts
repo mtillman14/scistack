@@ -1061,6 +1061,13 @@ export interface PlotSpec {
       [k: string]: string
     }
   }
+  column_keys?: {
+    [k: string]: {
+      [k: string]: {
+        [k: string]: string
+      }
+    }
+  }
   derived?: Derived1
   difference_bars?: DifferenceBar[]
   facet?: FacetOptions

@@ -230,6 +230,7 @@ def full_spec() -> PlotSpec:
         factor_variables=[
             FactorVariable("Demographics", "Sex", {"CodeIsLatest": True})
         ],
+        column_keys={"Gait": {"Joint": {"StepLength": "HIP", "StepWidth": "KNEE"}}},
         level_groups=[
             LevelGroup(
                 "Phase", "session", {"pre": "base", "post": "after"}, "other", active=False

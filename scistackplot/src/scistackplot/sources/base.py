@@ -145,6 +145,12 @@ class DataSource(Protocol):
 #: variable. Four covers that with room to spare; a larger cache would mostly
 #: hold frames nobody is going to ask for again.
 TABLE_CACHE_ENTRIES = 8
+
+#: "Not in the cache", for ONE read that both asks and takes. Request threads
+#: share the cache and each insert evicts the oldest entry, so ``key in memo``
+#: followed by ``memo[key]`` raised ``KeyError`` when another thread's insert
+#: fell between the two (a 400 on /api/plot/resolve, 2026-12-12).
+_EVICTED = object()
 #: (Raised from 4 for layers, 2026-12-09: a three-layer plot holds three
 #: variables' tables plus their stack. The stack copies no array: a 1-D
 #: cell is an object reference, so it costs rows, not samples.)
@@ -217,15 +223,18 @@ class BaseSource:
             tuple(spec.factor_variables),
             # The plot's own key order re-nests the stacked table.
             tuple(getattr(spec, "key_order", None) or ()),
+            # Keys read from column names are columns of the stacked table.
+            json.dumps(getattr(spec, "column_keys", None) or {}, sort_keys=True),
         )
         variables = [
             slot.variable for layer in spec.layers for slot in layer.slots.values() if slot.variable
         ]
         self._revalidate([*variables, *(g.variable for g in spec.factor_variables)])
         memo = self._current_table_cache()
-        if key in memo:
+        cached = memo.get(key, _EVICTED)
+        if cached is not _EVICTED:
             Log.info("layer_table(%s): table cache HIT", spec.display_name(), layer=LAYER)
-            return memo[key]
+            return cached
         table = build_layer_table(
             spec,
             lambda variable, groupings: self.get_table([variable], factor_variables=groupings),
@@ -291,23 +300,25 @@ class BaseSource:
         memo = self._current_table_cache()
         key = (tuple(measures), tuple(factor_variables or ()))
         label = f"get_table({', '.join(measures)})"
-        if key in memo:
+        cached = memo.get(key, _EVICTED)
+        if cached is not _EVICTED:
             # Hit/miss at INFO because it changes the cost of a request by orders
             # of magnitude, and because a hold measured in milliseconds is only
             # explicable one of two ways — cached, or the data is smaller than it
             # looks. On 2026-09-13 a 16 ms `plot_resolve` hold could not be
             # attributed to either (.claude/plot-at-scale-plan.md §1).
             Log.info("%s: table cache HIT", label, layer=LAYER)
-            return memo[key]
+            return cached
 
         def _build():
             # Re-checked inside the single-flight slot: another thread may have
             # finished this exact build while we were claiming it, in which case
             # there is nothing to do. Without this the owner of a slot claimed a
             # moment after a build completed would rebuild anyway.
-            if key in memo:
+            cached = memo.get(key, _EVICTED)
+            if cached is not _EVICTED:
                 Log.info("%s: table cache HIT (filled while waiting)", label, layer=LAYER)
-                return memo[key]
+                return cached
 
             Log.info("%s: table cache MISS — building", label, layer=LAYER)
             with Log.timer(label, layer=LAYER) as timer:

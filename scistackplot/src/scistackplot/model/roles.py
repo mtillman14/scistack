@@ -563,10 +563,18 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     # roles, and the completion default (ITERATE) would otherwise turn
     # "one figure per subject" into one figure per subject AND dict key.
     fields = [f.name for f in table.factors if f.is_field]
+    # A table whose column names were read as keys (PlotSpec.column_keys):
+    # those keys now say how its columns are split, so the column factor is
+    # averaged within each mark like any key a Group by leaves out, instead
+    # of one panel per column.
+    keyed = {f.derived_from for f in table.factors if f.derived_from}
     for name in fields:
-        derived[name] = Role.FACET
+        derived[name] = Role.COLLAPSE if name in keyed else Role.FACET
     if fields:
-        Log.debug("[figure_level] fields=%s -> panels", fields, layer=LAYER)
+        Log.debug(
+            "[figure_level] fields=%s -> %s", fields,
+            "averaged (keys read from their names)" if keyed else "panels", layer=LAYER,
+        )
     if table.has_factor(PANEL_FACTOR):
         # Each layer's panel (reduce.panel_assignment): rows sharing one are
         # told apart by Variant, which keeps its own default (GROUP, coloured

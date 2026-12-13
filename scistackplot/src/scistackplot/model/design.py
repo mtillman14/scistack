@@ -99,6 +99,7 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "location_filter": _D,
     "factor_variables": _D,
     "level_groups": _D,
+    "column_keys": _D,
 }
 
 #: Every ``Layer`` field, classified. A layer's identity (its name) and what
@@ -166,6 +167,7 @@ LABELS: dict[str, str] = {
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
     "level_groups": "Combines",
+    "column_keys": "Keys from column names",
 }
 
 #: What the banner calls each layer design field (``layers[<name>].<field>``).

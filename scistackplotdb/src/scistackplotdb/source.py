@@ -27,6 +27,7 @@ from scistackplot.reduce.categorical import MAX_CATEGORY_LEVELS
 from scistackplot.sources.dedup import SingleFlight
 from scistackplot.text.framesize import format_extent, frame_extent
 from scistackplot.sources import BaseSource, UnknownMeasureError
+from scistackplot.sources.base import _EVICTED
 from scistackplot.reduce.temporal import is_temporal_column
 
 from .hierarchy import joinable
@@ -417,14 +418,16 @@ class ScidbSource(BaseSource):
         key = ("__variants__", variable)
         memo = self._current_table_cache()
         label = f"variant_table({variable})"
-        if key in memo:
+        cached = memo.get(key, _EVICTED)
+        if cached is not _EVICTED:
             Log.info("%s: table cache HIT", label, layer=LAYER)
-            return memo[key]
+            return cached
 
         def _build():
-            if key in memo:
+            cached = memo.get(key, _EVICTED)
+            if cached is not _EVICTED:
                 Log.info("%s: table cache HIT (filled while waiting)", label, layer=LAYER)
-                return memo[key]
+                return cached
             Log.info("%s: table cache MISS — building (no data columns)", label, layer=LAYER)
             # Shared with `variant_graph`: the picker asks both of these about
             # the same variable one call apart, and they want the same frame.

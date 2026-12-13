@@ -450,6 +450,8 @@ class PlotSpecWire(_Wire):
     location_filter: LocationFilterWire = _absent()
     factor_variables: list[FactorVariableWire] = _absent()
     level_groups: list[LevelGroupWire] = _absent()
+    #: Keys derived from column names: {variable: {key: {column: level}}}.
+    column_keys: dict[str, dict[str, dict[str, str]]] = _absent()
     figure_level: str | None = _absent()
     mark_level: str | None = _absent()
     key_order: list[str] | None = _absent()

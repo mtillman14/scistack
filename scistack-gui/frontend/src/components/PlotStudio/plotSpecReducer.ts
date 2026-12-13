@@ -27,6 +27,7 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
+import { addColumnKey, removeColumnKey, renameColumnKey, setColumnKeyLevel } from './columnKeys.js'
 import {
   X_SLOT,
   Y_SLOT,
@@ -129,6 +130,10 @@ export type PlotSpecAction =
   | { type: 'removeGroupingVariable'; name: string }
   | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[] }
   | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
+  | { type: 'addColumnKey'; variable: string; name: string; columns: string[] }
+  | { type: 'setColumnKeyLevel'; variable: string; key: string; column: string; level: string }
+  | { type: 'renameColumnKey'; variable: string; from: string; to: string }
+  | { type: 'removeColumnKey'; variable: string; key: string }
   | { type: 'setSummary'; summary: boolean; layer?: string }
   | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
@@ -232,6 +237,14 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return removeGroupingVariable(spec, action.name)
     case 'setArrangement':
       return setArrangement(spec, action.key, action.how, action.keys)
+    case 'addColumnKey':
+      return addColumnKey(spec, action.variable, action.name, action.columns)
+    case 'setColumnKeyLevel':
+      return setColumnKeyLevel(spec, action.variable, action.key, action.column, action.level)
+    case 'renameColumnKey':
+      return renameColumnKey(spec, action.variable, action.from, action.to)
+    case 'removeColumnKey':
+      return removeColumnKey(spec, action.variable, action.key)
     case 'setSlotColumns':
       return setSlotColumns(spec, action.layer, action.slot, action.columns, action.all)
     case 'addBlankLayer':

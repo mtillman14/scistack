@@ -1826,6 +1826,15 @@ class PlotSpec:
     #: Combines: factors derived by combining another factor's levels, each
     #: replacing its source while active (:class:`LevelGroup`).
     level_groups: list[LevelGroup] = field(default_factory=list)
+    #: Keys derived from a table-valued variable's COLUMN NAMES:
+    #: ``{variable: {key name: {column: level}}}``. ``JointAngles`` with
+    #: columns LHIP, RHIP, LKNEE … gets ``Joint`` (HIP, KNEE …) and ``Side``
+    #: (L, R); from then on each is a key like any schema key: a figure
+    #: level, a chip in a layer's Group by, a Colour by, a row of the
+    #: Grouping order. Two variables share a key by its NAME.
+    #: ``reduce.column_keys`` is the one owner (plan-layer-group-by-and-
+    #: colour-by, 4f).
+    column_keys: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
     #: "One figure per …": the schema key whose locations each get a figure,
     #: :data:`WHOLE_DATASET` for one figure of everything, or None for the
     #: per-factor roles alone.
@@ -2109,6 +2118,10 @@ class PlotSpec:
             "location_filter": self.location_filter.to_dict(),
             "factor_variables": [f.to_dict() for f in self.factor_variables],
             "level_groups": [g.to_dict() for g in self.level_groups],
+            "column_keys": {
+                variable: {key: dict(mapping) for key, mapping in keys.items()}
+                for variable, keys in self.column_keys.items()
+            },
             "figure_level": self.figure_level,
             "mark_level": self.mark_level,
             "key_order": list(self.key_order) or None,
@@ -2175,6 +2188,13 @@ class PlotSpec:
             level_groups=[
                 LevelGroup.from_dict(g) for g in (raw.get("level_groups") or [])
             ],
+            column_keys={
+                str(variable): {
+                    str(key): {str(column): str(level) for column, level in (mapping or {}).items()}
+                    for key, mapping in (keys or {}).items()
+                }
+                for variable, keys in (raw.get("column_keys") or {}).items()
+            },
             figure_level=raw.get("figure_level"),
             mark_level=raw.get("mark_level") or None,
             key_order=[str(key) for key in (raw.get("key_order") or [])],

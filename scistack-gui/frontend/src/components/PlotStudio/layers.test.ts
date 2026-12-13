@@ -422,6 +422,13 @@ test('colour by is set on one layer and removed with null', () => {
   assert.ok(!('colour_by' in (cleared as { layers: object[] }).layers[1]))
 })
 
+test('one figure per a key read from column names: the key moves outermost', () => {
+  const spec = { ...threeLayers, column_keys: { Angles: { Joint: { LHIP: 'HIP' } } } }
+  const keys = ['subject', 'trial', 'Joint']
+  assert.deepEqual(setFigureLevel(spec, 'Joint', keys).key_order, ['Joint', 'subject', 'trial'])
+  assert.equal(setFigureLevel(spec, 'trial', keys).key_order, spec.key_order, 'a schema key: the order is left alone')
+})
+
 test('an axis line drawn as shaded regions: the reading is a field, lines drop it', () => {
   const spec = addAxisLine(threeLayers, 'Differs')
   const shaded = setLayerSpan(spec, 'Differs', 'mask')

@@ -41,6 +41,15 @@ export function setFigureLevel<S extends PlotSpec>(spec: S, level: string | null
     return next
   }
   const next = { ...spec, figure_level: level, roles: {}, groups: [] }
+  // A key read from column names (`column_keys`) starts innermost: a column
+  // is inside a record. One figure per it means per IT, not per subject x
+  // trial x it, so it moves to the front of the plot's key order (where the
+  // Grouping order shows it and it can be moved again).
+  const derived = Object.values((spec as { column_keys?: Record<string, Record<string, unknown>> }).column_keys ?? {})
+    .some(defined => level in defined)
+  if (derived && keys && keys[0] !== level) {
+    next.key_order = [level, ...keys.filter(key => key !== level)]
+  }
   // The figure's default mark level cannot be above the figure: it goes
   // back to automatic (`keys`: the plot's key order, outermost first).
   const mark = spec.mark_level

@@ -162,6 +162,10 @@ class FactorInfo:
     #: combined level (``roles.complete_assignment`` collapses it), but the
     #: panel lists it only through the combine's dropdown.
     combined_into: str | None = None
+    #: On a key derived from a table-valued variable's column names
+    #: (``PlotSpec.column_keys``): the field factor it was read from. Set
+    #: only by ``reduce.column_keys.apply_column_keys``.
+    derived_from: str | None = None
     #: On a datetime factor: ``{identity label: the Timestamp it names}``
     #: (``temporal.level_labels``). The column holds the labels; this keeps
     #: what they stand for, so "Convert to <zone>" can say how each reads.

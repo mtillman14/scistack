@@ -47,6 +47,10 @@ MODULE = textwrap.dedent(
         pass
 
 
+    class Angles(BaseVariable):
+        pass
+
+
     class Segmented(BaseVariable):
         pass
 
@@ -74,6 +78,13 @@ MODULE = textwrap.dedent(
         on = np.zeros(len(emg))
         on[5:10] = 1.0
         return on
+
+
+    # A table whose COLUMN NAMES hold a joint and a side: the trace shifted
+    # by 10 per joint and 1 per side, so each column is told apart.
+    def angles(emg):
+        emg = np.asarray(emg, dtype=float)
+        return {"LHIP": emg, "RHIP": emg + 1, "LKNEE": emg + 10, "RKNEE": emg + 11}
     '''
 )
 
@@ -85,7 +96,7 @@ SEED = textwrap.dedent(
 
     sys.path.insert(0, {project!r})
     from scidb import configure_database, for_each
-    from strike_steps import Burst, EmgLength, FilteredEmg, Segmented, StrikeCopy, burst, emg_length, strike_copy
+    from strike_steps import Angles, angles, Burst, EmgLength, FilteredEmg, Segmented, StrikeCopy, burst, emg_length, strike_copy
 
     db = configure_database({db!r}, ["subject", "trial", "cycle"])
     cycles = {cycles!r}
@@ -100,6 +111,7 @@ SEED = textwrap.dedent(
     for_each(emg_length, {{"emg": FilteredEmg}}, [EmgLength], subject=[], trial=[])
     for_each(strike_copy, {{"segmented": Segmented}}, [StrikeCopy], subject=[], trial=[], cycle=[])
     for_each(burst, {{"emg": FilteredEmg}}, [Burst], subject=[], trial=[])
+    for_each(angles, {{"emg": FilteredEmg}}, [Angles], subject=[], trial=[])
     db.close()
     print("SEEDED")
     '''
@@ -141,6 +153,12 @@ DOM = """() => {
     axis: select('layer-axis'),
     colourBy: select('layer-colour-by'),
     span: select('layer-span'),
+    figureLevel: select('figure-level-select'),
+    columnKeys: q('layer-column-keys') ? q('layer-column-keys').dataset.keys : null,
+    keyLevels: [...document.querySelectorAll('[data-testid="column-key-level"]')].map(el => [el.dataset.key, el.dataset.column, el.value]),
+    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
+    pager: (document.body.innerText.match(/[0-9]+ of [0-9]+/) || [null])[0],
+    title: plot && plot.layout.title ? (plot.layout.title.text || '') : '',
     colourByError: q('layer-colour-by-error') ? q('layer-colour-by-error').textContent : null,
     notes: [...document.querySelectorAll('[data-testid="layer-notes"]')].filter(visible).map(n => n.textContent.trim()),
     columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.column, el.checked]),
@@ -333,4 +351,77 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
         page.get_by_test_id("layer-span").select_option("")
     assert "span" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
     wait(page, "d.figure && d.figure.spans.length === 0 && d.figure.lines.length > 0")
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def _typed(page, locator, text: str, needle: str):
+    """Type into one of the keys editor's cells and leave it (it writes on
+    leaving); the resolve that follows carries ``needle``."""
+    with _resolving(page, needle) as resolved:
+        locator.fill(text)
+        locator.press("Enter")
+    return _body(resolved.value)
+
+
+def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(page, server):
+    """Plan-layer-group-by-and-colour-by, 4f. ``Angles`` is a table with the
+    columns LHIP, RHIP, LKNEE, RKNEE. The joint and the side are typed once
+    against the column names; from then on Joint is offered under One figure
+    per and Side as a Group by chip and a Colour by, like any schema key."""
+    page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text))
+    open_canvas(page, server)
+    node(page, "variable", "Angles").click()
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url):
+        page.get_by_test_id("open-plot-studio").click()
+    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    wait(page, "d.columnKeys === ''")
+    seen = dom(page, server, "keys-1-none")
+    assert "Joint" not in [o["value"] for o in seen["figureLevel"]["options"]]
+
+    page.get_by_test_id("layer-column-keys").locator("summary").click()
+    for name, levels in (
+        ("Joint", {"LHIP": "HIP", "RHIP": "HIP", "LKNEE": "KNEE", "RKNEE": "KNEE"}),
+        ("Side", {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"}),
+    ):
+        with _resolving(page, '"Key"') as resolved:
+            page.get_by_test_id("column-key-add").click()
+        _body(resolved.value)
+        _typed(page, page.locator('[data-testid="column-key-name"][data-key="Key"]'), name, f'"{name}"')
+        for column, level in levels.items():
+            cell = page.locator(f'[data-testid="column-key-level"][data-key="{name}"][data-column="{column}"]')
+            assert cell.input_value() == column, "a new key starts with every column as its own level"
+            _typed(page, cell, level, f'"{column}":"{level}"')
+    wait(page, "d.columnKeys === 'Joint,Side' && d.figureLevel.options.some(o => o.value === 'Joint')")
+    seen = dom(page, server, "keys-2-typed")
+    assert not seen["notes"], seen["notes"]
+
+    with _resolving(page, '"figure_level":"Joint"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("Joint")
+    assert _sent(resolved.value)["column_keys"]["Angles"]["Side"] == {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"}
+    assert _sent(resolved.value)["key_order"][0] == "Joint", "one figure per Joint, not per subject x trial x Joint"
+    _body(resolved.value)
+    wait(page, "d.pager === '1 of 2' && d.groupBy.some(g => g[0] === 'Side')")
+    seen = dom(page, server, "keys-3-figure-per-joint")
+    assert "Joint" not in [key for key, _ in seen["groupBy"]], "the figure's key is not a chip: every mark is split by it"
+
+    # One mean line per side: only Side chosen.
+    for _ in range(4):
+        state = dict(page.evaluate(DOM)["groupBy"])
+        change = next((k for k, on in state.items() if on != (k == "Side")), None)
+        if change is None:
+            break
+        with _resolving(page, '"group_by"') as resolved:
+            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
+        _body(resolved.value)
+        wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {change == 'Side'!r})".replace("True", "true").replace("False", "false"))
+    with _resolving(page, '"colour_by":"Side"') as resolved:
+        page.get_by_test_id("layer-colour-by").select_option(label="Side")
+    sent = _sent(resolved.value)
+    _body(resolved.value)
+    assert sent["layers"][0]["group_by"] == ["Joint", "Side"]
+    wait(page, "d.figure && d.figure.legend.join() === 'L,R'")
+    seen = dom(page, server, "keys-4-coloured-by-side")
+    assert "HIP" in seen["title"], seen["title"]
+    assert not seen["notes"], seen["notes"]
     assert page.smoke_errors == [], page.smoke_errors

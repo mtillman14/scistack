@@ -439,3 +439,32 @@ positions start at {...} of N` (INFO).
 
 Layers with different Colour by are separate reduction groups
 (`REDUCTION_FIELDS`), like layers with different Group by.
+
+## Keys read from column names (2026-12-12, stage 4f)
+
+A table-valued variable's columns often hold keys in their NAMES (LHIP,
+RHIP, LKNEE …: a joint and a side). `PlotSpec.column_keys` states them:
+
+    {"JointAngles": {"Joint": {"LHIP": "HIP", "RHIP": "HIP", …},
+                     "Side":  {"LHIP": "L",   "RHIP": "R",   …}}}
+
+`reduce.column_keys.apply_column_keys` is the one owner. It runs where a
+variable's table is loaded for a layer and adds one factor column per key
+(`FactorInfo.derived_from` = the column factor, a depth below every schema
+key). After that the key is an ordinary hierarchy key: figure level, Group
+by, Colour by, Grouping order all work through the existing code paths.
+
+- Two variables share a key by NAME (SPM with columns HIP, KNEE, ANKLE
+  defines `Joint` as the identity mapping).
+- A column given no level is left out, with a layer note naming it.
+- Once a table has derived keys, its column factor is averaged within each
+  mark (not one panel per column). Group by Joint + Side: one column per
+  mark, nothing averaged. Leave Side out: L and R are averaged.
+- Default nesting is innermost. The rail moves a derived key to the front
+  of `key_order` when it is picked as the figure level; library callers
+  set `key_order`.
+- Not a schema key: "Add to pipeline" refuses one figure per derived key.
+
+Logs: `[column_keys] <variable>: {key: levels} from ColName (n column(s)); k of m row(s) kept`;
+`[figure_level] fields=[...] -> averaged (keys read from their names)`.
+Tests: `scistackplot/tests/test_column_keys.py`, `scistackplotdb/tests/test_column_keys_db.py`.

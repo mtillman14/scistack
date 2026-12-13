@@ -19,6 +19,7 @@ unchanged in shape; this is what moved.
 | Layer › Data | **Columns** fold under the button | `slots[..].columns` | `slots[..].all_columns` (`plot_service.with_slot_columns`); `reduce.layers.select_columns` |
 | Layer | **Plot type** | `kind` (+ slots re-keyed) | `capabilities.layers[].kinds`, incl. "Axis line (event marker)"; no "Mean ± spread" under a figure level |
 | Layer | **Group by** (`GroupByRow.tsx`): a chip per key, "Every record", "One per figure", the sentence | `layers[].group_by` (`setLayerGroupBy`; drops `level` and `summary`) | `layers[].group_by` (`levels.group_by_report`): `offers`, `keys`, `figure_keys`, `marks_text` |
+| Layer, Data | **Keys from column names** (`ColumnKeysEditor.tsx`): a level per column, per key | `column_keys` (`addColumnKey`, `setColumnKeyLevel`, `renameColumnKey`, `removeColumnKey` in `columnKeys.ts`) | `reduce.column_keys.apply_column_keys` |
 | Layer (axis line) | **Draw as**: Lines / Shaded regions (true-false per sample) / Shaded regions (start, end) | `layers[].span` (`setLayerSpan`) | `reduce.reference.spans_of`; Colour and Opacity rows from `layers[].style` |
 | Layer | **Colour by** (`ColourByRow.tsx`), on every drawn layer and on axis lines | `layers[].colour_by` (`setLayerColourBy`) | offers from `plot_grouping_graph` / `plot_grouping_columns`; `layers[].group_by.coloured` |
 | Layer | Spread (only when averaging) | `layers[].aggregate.error` | |
