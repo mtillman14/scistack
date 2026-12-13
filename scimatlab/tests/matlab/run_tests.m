@@ -81,6 +81,13 @@ function results = run_tests()
 
     if all([results.Passed])
         fprintf('\nAll tests passed.\n');
+        % Rewrite the report as "0 failing": an earlier run's failures left
+        % in place read as this run's (2026-12-12).
+        try
+            write_failure_report(results([]), fullfile(this_dir, 'test-failures.txt'));
+        catch report_err
+            fprintf(2, '\nCould not write failure report: %s\n', report_err.message);
+        end
     else
         fprintf('\nFailing tests:\n');
         failed = results(~[results.Passed]);
