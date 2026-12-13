@@ -131,6 +131,7 @@ def _maximal_layer() -> Layer:
         colour="#ff0000",
         colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}),
         group_by=["subject", "session"],
+        span="mask",
         line_weight=0.5,
         sample_weight=2.0,
         marker_size=20.0,

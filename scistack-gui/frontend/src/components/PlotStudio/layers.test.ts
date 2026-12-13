@@ -32,6 +32,7 @@ import {
   setLayerKind,
   setLayerVisible,
   setLayerGroupBy,
+  setLayerSpan,
   moveLayer,
   duplicateLayer,
   chooseLayerFunction,
@@ -419,4 +420,11 @@ test('colour by is set on one layer and removed with null', () => {
   assert.equal(colourByValue(null), '')
   const cleared = setLayerColourBy(coloured, 'Segmented', null)
   assert.ok(!('colour_by' in (cleared as { layers: object[] }).layers[1]))
+})
+
+test('an axis line drawn as shaded regions: the reading is a field, lines drop it', () => {
+  const spec = addAxisLine(threeLayers, 'Differs')
+  const shaded = setLayerSpan(spec, 'Differs', 'mask')
+  assert.equal(shaded.layers!.find(l => l.name === 'Differs')!.span, 'mask')
+  assert.equal('span' in setLayerSpan(shaded, 'Differs', null).layers!.find(l => l.name === 'Differs')!, false)
 })

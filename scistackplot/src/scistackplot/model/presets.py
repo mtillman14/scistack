@@ -168,6 +168,7 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # target layer can take them.
     "layers[].custom": _T,
     "layers[].axis": _T,
+    "layers[].span": _T,
     "layers[].line_weight": _T,
     "layers[].sample_weight": _T,
     "layers[].marker_size": _T,

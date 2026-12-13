@@ -274,7 +274,7 @@ Point, strip, bar, box, violin. The tick geometry of
 `test_colour_is_paint.py` is extended first: a colour key outside the
 partition adds a tick level.
 
-### 4e. Fold-in and removal
+### 4e (NOT DONE: recommended against, see "4e" below). Fold-in and removal
 
 `PlotSpec.color` migrated to each layer's `colour_by` and no longer
 written; axis lines use the common legend block and colour lookup
@@ -291,7 +291,7 @@ table: column, then one cell per key), the identity offer. Fan-out over a
 key that is not a schema key cannot be `for_each` keys: "Add to pipeline"
 refuses with the reason, as it already does for a recorded variable.
 
-### 4g. Shaded region layer
+### 4g (DONE 2026-12-12, as a mode of the axis-line layer). Shaded region layer
 
 `PlotKind.AXIS_SPAN`, on the axis-line code path (`reduce.reference`):
 per record a true/false vector along the axis (runs of true become spans)
@@ -455,3 +455,46 @@ feature should land in those files until 4a is in.
   `scistackplotdb/tests/test_layer_colour_by.py` (5, a recorded variable
   as the colour), the journey
   `test_a_layer_is_coloured_by_a_key_its_group_by_leaves_out`.
+
+### 4g (2026-12-12)
+
+- **Changed: no new `PlotKind`.** A shaded region is an axis-line layer
+  with `Layer.span` set (`"mask"` or `"pairs"`, `spec.SPAN_MODES`), not
+  `PlotKind.AXIS_SPAN`. `PlotKind.AXIS_LINE` is checked by name in about
+  fifteen places (loader, capabilities, presets, the rail); a second kind
+  would have had to be added to each. As a mode, the loader, Columns,
+  finer-record gathering, Colour by and placement are shared unchanged.
+  The rail: the layer's "Draw as" select (Lines / Shaded regions: true /
+  false per sample / Shaded regions: start, end, …).
+- `reduce.reference.spans_of(value, mode)` is the one reader of the two
+  forms. A mask run is padded by half a sample either side (positions are
+  sample numbers from 0, as a 1-D variable's own x axis is). The loader
+  converts record by record BEFORE gathering finer records, so two
+  records' masks never run together; identical regions are drawn once.
+- Regions are drawn over averaged records (event LINES still are not: they
+  belong to a trace, a region to none).
+- **New: a record for the whole dataset** (a variable with no schema key
+  and one record) joins onto every row (`join_reference`). Before, such an
+  axis line was left out with "shares no key".
+- **New: an axis line's own colour** (`Layer.colour`) paints its lines or
+  regions; unset, a line takes its trace's colour and a region is grey.
+  `STYLE_SETTINGS[AXIS_LINE] = (colour, alpha)`. A region's opacity is
+  `SPAN_OPACITY` (0.3) x the layer's Opacity.
+- Not done: "cut to the level of a key the figure fans out by" for a key
+  that is not a schema key (it needs 4f's column keys). For schema keys it
+  already holds: the join is on the keys both carry.
+- Tests: `scistackplot/tests/test_shaded_regions.py` (15); the journey
+  `test_where_the_muscle_is_on_is_shaded_across_the_trace` (DOM: one rect
+  4.5 to 9.5, below the trace, red after the colour is picked).
+
+### 4e (2026-12-12): not done, and why
+
+The plan had `PlotSpec.color` migrated to every layer's `colour_by` and
+removed. After 4a it is no longer a second owner: `partition.colour_of` is
+the one place that weighs a layer's Colour by against it, and it reads as
+"the figure's colour, for layers that name none". Removing it would touch
+the "Arranged as: by colour" control, the exported code, and several
+hundred tests that build specs with `color=`, for no change a user can
+see. Likewise `reference_colours` (an axis line's own palette) works and is
+tested; folding it into the marks' legend code is a refactor with no
+behaviour change. Recommended: leave both. To confirm with the user.

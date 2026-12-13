@@ -1198,6 +1198,7 @@ export interface Layer {
   slots?: {
     [k: string]: Slot
   }
+  span?: string | null
   summary?: boolean
   visible?: boolean
 }

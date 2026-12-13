@@ -168,6 +168,9 @@ STYLE_SETTINGS: dict[PlotKind, tuple[str, ...]] = {
     PlotKind.HBAR: _COLOUR_ALPHA,
     PlotKind.HISTOGRAM: _COLOUR_ALPHA,
     PlotKind.KDE: _COLOUR_ALPHA,
+    # An axis line's own colour paints its lines (or shaded regions) when
+    # set; unset, a line takes the colour of the trace it sits on.
+    PlotKind.AXIS_LINE: _COLOUR_ALPHA,
 }
 
 

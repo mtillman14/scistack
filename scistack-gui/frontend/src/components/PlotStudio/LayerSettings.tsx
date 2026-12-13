@@ -79,6 +79,40 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   // (a line and its mean) would otherwise both read as the first.
   const mark = isLead ? capabilities?.marks?.find(m => m.variable === row?.variable) : undefined
 
+  // Shared by a drawn layer's Style section and an axis line's own rows.
+  const colourRow = (
+                <div style={styles.factorRow}>
+                  <span style={styles.factorName}>Colour</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="color"
+                      data-testid="layer-colour"
+                      value={drawnColour ?? undefined}
+                      onChange={e => dispatchSpec({ type: 'setLayerColour', layer: name, colour: e.target.value })}
+                      title={layer.colour ? `This layer's colour (${layer.colour})` : "This layer's colour (automatic until you pick one)"}
+                      style={{ width: 28, height: 20, padding: 0, border: 'none', background: 'none' }}
+                    />
+                    {layer.colour
+                      ? <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'setLayerColour', layer: name, colour: null })} title="Back to the automatic colour">auto</button>
+                      : <span style={styles.hint}>automatic</span>}
+                  </span>
+                </div>
+  )
+  const alphaRow = (
+                <label style={styles.factorRow} title="How solid the marks are: 0 is invisible, 1 is solid">
+                  <span style={styles.factorName}>Opacity</span>
+                  <StepperInput
+                    value={layer.alpha ?? null}
+                    fallback={DEFAULT_ALPHA}
+                    step={0.05}
+                    min={0.05}
+                    decimals={2}
+                    allowBlank
+                    placeholder={String(DEFAULT_ALPHA)}
+                    onChange={value => dispatchSpec({ type: 'setLayerStyle', layer: name, field: 'alpha', value: value === null ? null : Math.min(1, value) })}
+                  />
+                </label>
+  )
   return (
     <Group
       title="Layer"
@@ -263,6 +297,27 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
             </select>
           </label>
         )}
+        {axisLine && (
+          <label style={styles.factorRow}>
+            <span style={styles.factorName}>Draw as</span>
+            <select
+              data-testid="layer-span"
+              value={layer.span ?? ''}
+              onChange={e => {
+                console.info('[Plot Studio] layer_span', name, layer.span ?? '(lines)', '->', e.target.value || '(lines)')
+                dispatchSpec({ type: 'setLayerSpan', layer: name, span: (e.target.value || null) as 'mask' | 'pairs' | null })
+              }}
+              style={styles.wideSelect}
+              title="Lines at each value, or shaded regions across the axis. A region needs a list per record: a true / false value per sample (each run of true is shaded), or start and end positions"
+            >
+              <option value="">Lines</option>
+              <option value="mask">Shaded regions: true / false per sample</option>
+              <option value="pairs">Shaded regions: start, end, start, end…</option>
+            </select>
+          </label>
+        )}
+        {axisLine && style.includes('colour') && colourRow}
+        {axisLine && layer.span && style.includes('alpha') && alphaRow}
         {axisLine && !csvPath && layer.slots?.[VALUE_SLOT]?.variable && (
           <ColourByRow
             layer={name}
@@ -354,39 +409,8 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                     : 'This type has no style settings of its own.'}
                 </div>
               )}
-              {style.includes('colour') && (
-                <div style={styles.factorRow}>
-                  <span style={styles.factorName}>Colour</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="color"
-                      data-testid="layer-colour"
-                      value={drawnColour ?? undefined}
-                      onChange={e => dispatchSpec({ type: 'setLayerColour', layer: name, colour: e.target.value })}
-                      title={layer.colour ? `This layer's colour (${layer.colour})` : "This layer's colour (automatic until you pick one)"}
-                      style={{ width: 28, height: 20, padding: 0, border: 'none', background: 'none' }}
-                    />
-                    {layer.colour
-                      ? <button type="button" style={styles.linkButton} onClick={() => dispatchSpec({ type: 'setLayerColour', layer: name, colour: null })} title="Back to the automatic colour">auto</button>
-                      : <span style={styles.hint}>automatic</span>}
-                  </span>
-                </div>
-              )}
-              {style.includes('alpha') && (
-                <label style={styles.factorRow} title="How solid the marks are: 0 is invisible, 1 is solid">
-                  <span style={styles.factorName}>Opacity</span>
-                  <StepperInput
-                    value={layer.alpha ?? null}
-                    fallback={DEFAULT_ALPHA}
-                    step={0.05}
-                    min={0.05}
-                    decimals={2}
-                    allowBlank
-                    placeholder={String(DEFAULT_ALPHA)}
-                    onChange={value => dispatchSpec({ type: 'setLayerStyle', layer: name, field: 'alpha', value: value === null ? null : Math.min(1, value) })}
-                  />
-                </label>
-              )}
+              {style.includes('colour') && colourRow}
+              {style.includes('alpha') && alphaRow}
               {style.includes('line_weight') && (
                 <WeightInput
                   label="Line thickness"

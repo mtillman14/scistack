@@ -590,6 +590,27 @@ def _attach_axis_lines(
                 f"record, so it has no lines to draw."
             )
             continue
+        if layer.span:
+            # Shaded regions: each record's value read as `start, end` pairs
+            # HERE, record by record, so records gathered below stay whole
+            # (two cycles' masks never run together). reduce.reference owns
+            # the reading.
+            if shape is not Shape.SERIES_1D:
+                notes.setdefault(layer.name, []).append(
+                    f"{slot.variable} is one number per record: a shaded region needs a list "
+                    f"per record (a true / false value per sample, or start and end positions)."
+                )
+                continue
+            from .reference import spans_of
+
+            frame = frame.copy()
+            frame[value] = pd.Series(
+                [spans_of(cell, layer.span) for cell in frame[value]], index=frame.index, dtype=object
+            )
+            Log.info(
+                "[layers] shaded regions %s (%s): %s region(s) per record",
+                layer.name, layer.span, [len(cell) // 2 for cell in frame[value]][:12], layer=LAYER,
+            )
         keys = [key for key in own.schema_levels if key in frame.columns]
         if not keys:
             # A flat table (CSV / DataFrame) declares no schema keys: its own
@@ -604,6 +625,12 @@ def _attach_axis_lines(
         # trace has an all-null `cycle`), and joining on that matches nothing.
         drawn_on = [key for key in table.schema_levels if key in table.frame.columns]
         shared = [key for key in keys if key in (drawn_on or list(table.frame.columns))]
+        if not keys and len(frame) == 1:
+            # One record for the whole dataset: on every row (join_reference).
+            values = frame[[value]].rename(columns={value: slot.variable})
+            table = join_reference(table, slot.variable, [], values, vector=shape is Shape.SERIES_1D)
+            Log.info("[layers] axis line %s: %s joined (whole dataset)", layer.name, slot.variable, layer=LAYER)
+            continue
         if not shared:
             notes.setdefault(layer.name, []).append(
                 f"{slot.variable} shares no key with the other layers to place its lines by."

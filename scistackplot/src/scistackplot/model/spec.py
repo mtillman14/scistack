@@ -196,6 +196,11 @@ SHADES: tuple[str, ...] = ("gradient", "mono")
 #: ``Layer.axis`` of an :attr:`PlotKind.AXIS_LINE` layer: the axis the line
 #: crosses at its value (``"x"``: vertical lines, ``"y"``: horizontal).
 REFERENCE_AXES: tuple[str, ...] = ("x", "y")
+#: How an axis-line layer reads its values as SHADED REGIONS
+#: (``Layer.span``; ``reduce.reference.spans_of`` is the owner): ``"mask"``,
+#: a true / false value per sample along the axis (each run of true is one
+#: region), or ``"pairs"``, a flat list ``start, end, start, end, …``.
+SPAN_MODES: tuple[str, ...] = ("mask", "pairs")
 
 #: Kinds that draw the DISTRIBUTION of their one measure along x — binned
 #: (histogram) or smoothed (KDE) — with y saying how much of it lies there.
@@ -1282,6 +1287,10 @@ class Layer:
     #: An :attr:`PlotKind.AXIS_LINE` layer's axis (:data:`REFERENCE_AXES`);
     #: inert on every other kind.
     axis: str = "x"
+    #: An axis-line layer drawn as SHADED REGIONS across the axis instead of
+    #: lines: how its values are read (:data:`SPAN_MODES`). None = lines.
+    #: Inert on every other kind.
+    span: str | None = None
     #: This layer's colour, as colour text (``colors.parse_color``). None =
     #: automatic (the project's ``[colors] default`` for a lone layer, else the
     #: palette's next colour); ``""`` = the palette even over the project's.
@@ -1397,6 +1406,8 @@ class Layer:
         # its own restore, and a layer switched to a line and back keeps it.
         if self.kind is PlotKind.AXIS_LINE or self.axis != "x":
             out["axis"] = self.axis
+        if self.span is not None:
+            out["span"] = self.span
         # Written only when set, like the plot's own optional fields.
         if not self.visible:
             out["visible"] = False
@@ -1429,6 +1440,7 @@ class Layer:
             panel=raw.get("panel"),
             visible=bool(raw.get("visible", True)),
             axis=axis if axis in REFERENCE_AXES else "x",
+            span=raw.get("span") if raw.get("span") in SPAN_MODES else None,
             colour=raw.get("colour"),
             colour_by=_colour_by_from(raw.get("colour_by")),
             group_by=[str(key) for key in raw["group_by"]] if raw.get("group_by") is not None else None,

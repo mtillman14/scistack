@@ -111,6 +111,13 @@ class AxisLine:
     #: (``slots.colour_by_of``), or None: the colour of the trace under it.
     colour_by: str | None = None
     colour_label: str | None = None
+    #: Drawn as shaded regions (``Layer.span``, a ``spec.SPAN_MODES`` value)
+    #: instead of lines.
+    span: str | None = None
+    #: The layer's own colour and opacity (``Layer.colour`` / ``alpha``),
+    #: None when not set.
+    colour: str | None = None
+    alpha: float | None = None
 
 
 @dataclass(frozen=True)
@@ -622,6 +629,9 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
             variant=dict(layer.slots[slot_rules.VALUE_SLOT].variant),
             colour_by=(slot_rules.colour_by_of(layer) or (None, None))[0],
             colour_label=(slot_rules.colour_by_of(layer) or (None, None))[1],
+            span=layer.span,
+            colour=layer.colour or None,
+            alpha=layer.alpha,
         )
         for layer in spec.layers
         if slot_rules.is_axis_line(layer) and slot_rules.VALUE_SLOT in layer.slots

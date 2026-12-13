@@ -583,3 +583,32 @@ in the picker is kept as typed. Log: `[layers] label for another <var> at
   `test_plot_saved.py`, `test_spec_wire.py`; frontend `layers.test.ts`,
   `plotSpecReducer.test.ts`, `kindTiles.test.ts`; e2e
   `test_plot_layers_journey.py`.
+
+## Shaded regions: an axis line with `Layer.span` (2026-12-12)
+
+Plan `.claude/plan-layer-group-by-and-colour-by.md`, stage 4g. An axis-line
+layer draws SHADED REGIONS across the axis instead of lines when its
+`span` is set ("Draw as" in the rail):
+
+| `span` | A record's value is | Drawn |
+|---|---|---|
+| `"mask"` | one true / false (non-zero / zero) value per sample | each run of true, from half a sample before to half a sample after |
+| `"pairs"` | `start, end, start, end, …` (or N x 2) | each pair |
+
+`reduce.reference.spans_of` is the one reader; `reduce.layers
+._attach_axis_lines` converts each record's value with it before anything
+else, so everything downstream (finer-record gathering, the join, the
+1000-value cap) sees flat `start, end` pairs. `reference._span_marks` makes
+one `ReferenceMark(span=True, low, high)` per distinct pair; both renderers
+draw the rectangle below the marks and no line.
+
+Also true of every axis line since this stage:
+
+- its own colour (`Layer.colour`) paints it; unset, a line takes its trace's
+  colour and a region is grey. A region's opacity is 0.3 x the layer's.
+- a variable with ONE record for the whole dataset (no schema key) is drawn
+  on every figure.
+- regions are drawn over averaged records; event lines are not.
+
+Tests: `scistackplot/tests/test_shaded_regions.py`; browser:
+`test_plot_axis_line_heel_strikes_journey.py`.

@@ -628,6 +628,13 @@ export function setAxisLineAxis<S extends PlotSpec>(spec: S, name: string, axis:
   return setLayerSetting(spec, name, 'axis', axis)
 }
 
+/** An axis line drawn as shaded regions (`Layer.span`; what the two
+ *  readings mean is `scistackplot.reduce.reference.spans_of`'s). Null =
+ *  lines, and the key is dropped. */
+export function setLayerSpan<S extends PlotSpec>(spec: S, name: string, span: 'mask' | 'pairs' | null): S {
+  return setLayerSetting(spec, name, 'span', span ?? undefined)
+}
+
 /** "Colour by" on one layer (`Layer.colour_by`): a schema key's name, a
  *  grouping, or null for none (the key is then absent, as the backend
  *  writes it). */

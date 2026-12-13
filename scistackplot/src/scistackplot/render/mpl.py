@@ -641,7 +641,13 @@ def _draw_references(ax, panel, resolved: ResolvedPlot) -> None:
         vertical = mark.axis == "x"
         if mark.low is not None and mark.high is not None and mark.high > mark.low:
             span = ax.axvspan if vertical else ax.axhspan
-            span(mark.low, mark.high, color=color, alpha=BAND_ALPHA, linewidth=0, zorder=1.5)
+            span(
+                mark.low, mark.high, color=color, linewidth=0, zorder=1.5,
+                alpha=mark.opacity if mark.span and mark.opacity is not None else BAND_ALPHA,
+                gid="reference-span" if mark.span else None,
+            )
+        if mark.span:
+            continue  # a shaded region has no line of its own
         line = ax.axvline if vertical else ax.axhline
         line(mark.value, color=color, linewidth=1.2, linestyle="--", gid="reference", zorder=2.5)
     if panel.references:

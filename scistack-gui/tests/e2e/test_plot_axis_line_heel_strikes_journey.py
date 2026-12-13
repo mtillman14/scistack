@@ -35,10 +35,15 @@ CYCLES = {"1": (3.0, "L"), "2": (9.0, "R"), "3": (15.0, "L"), "4": (21.0, "R")}
 
 MODULE = textwrap.dedent(
     '''
+    import numpy as np
     from scidb import BaseVariable
 
 
     class FilteredEmg(BaseVariable):
+        pass
+
+
+    class Burst(BaseVariable):
         pass
 
 
@@ -61,6 +66,14 @@ MODULE = textwrap.dedent(
 
     def strike_copy(segmented):
         return float(segmented["startHSidx"])
+
+
+    # Where the muscle is "on": one true / false value per sample of the
+    # trace (samples 5..9), the form a shaded region reads.
+    def burst(emg):
+        on = np.zeros(len(emg))
+        on[5:10] = 1.0
+        return on
     '''
 )
 
@@ -72,7 +85,7 @@ SEED = textwrap.dedent(
 
     sys.path.insert(0, {project!r})
     from scidb import configure_database, for_each
-    from strike_steps import EmgLength, FilteredEmg, Segmented, StrikeCopy, emg_length, strike_copy
+    from strike_steps import Burst, EmgLength, FilteredEmg, Segmented, StrikeCopy, burst, emg_length, strike_copy
 
     db = configure_database({db!r}, ["subject", "trial", "cycle"])
     cycles = {cycles!r}
@@ -86,6 +99,7 @@ SEED = textwrap.dedent(
                 )
     for_each(emg_length, {{"emg": FilteredEmg}}, [EmgLength], subject=[], trial=[])
     for_each(strike_copy, {{"segmented": Segmented}}, [StrikeCopy], subject=[], trial=[], cycle=[])
+    for_each(burst, {{"emg": FilteredEmg}}, [Burst], subject=[], trial=[])
     db.close()
     print("SEEDED")
     '''
@@ -126,6 +140,7 @@ DOM = """() => {
     plotType: select('layer-function'),
     axis: select('layer-axis'),
     colourBy: select('layer-colour-by'),
+    span: select('layer-span'),
     colourByError: q('layer-colour-by-error') ? q('layer-colour-by-error').textContent : null,
     notes: [...document.querySelectorAll('[data-testid="layer-notes"]')].filter(visible).map(n => n.textContent.trim()),
     columns: [...document.querySelectorAll('[data-testid="layer-column"]')].map(el => [el.dataset.column, el.checked]),
@@ -135,6 +150,7 @@ DOM = """() => {
       lines: lines.map(s => ({ x: s.x0, colour: s.line.color })).sort((a, b) => a.x - b.x),
       // What is PAINTED: the SVG paths Plotly drew for the shapes.
       drawnLines: plot.querySelectorAll('.shapelayer path').length,
+      spans: (plot.layout.shapes || []).filter(s => (s.name || '').startsWith('reference-band:')).map(s => ({ x0: s.x0, x1: s.x1, fill: s.fillcolor, opacity: s.opacity, below: s.layer === 'below' })),
       legend: [...plot.querySelectorAll('.legend .legendtext')].map(t => t.textContent.trim()),
       traces: plot.data.filter(t => (t.y || []).length > 1).length,
     } : null,
@@ -257,4 +273,64 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
         page.get_by_test_id("layer-colour-by").select_option("")
     assert "colour_by" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
     wait(page, "d.figure && new Set(d.figure.lines.map(l => l.colour)).size === 1 && d.figure.legend.length === 0")
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
+    """Plan-layer-group-by-and-colour-by, 4g: an axis-line layer drawn as
+    shaded regions. ``Burst`` holds a true / false value per sample (true on
+    samples 5..9): one red rectangle from 4.5 to 9.5 behind each trial's
+    trace, and no line."""
+    page.on("console", lambda m: ("[layers]" in m.text or "[Plot Studio]" in m.text) and log.info("[browser] %s", m.text))
+    open_canvas(page, server)
+    node(page, "variable", "FilteredEmg").click()
+    with page.expect_response(lambda r: "/api/plot/describe" in r.url):
+        page.get_by_test_id("open-plot-studio").click()
+    page.get_by_text("Advanced", exact=True).first.click()
+    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    with _resolving(page, '"figure_level":"trial"') as resolved:
+        page.get_by_test_id("figure-level-select").select_option("trial")
+    _body(resolved.value)
+
+    page.get_by_test_id("add-layer").click()
+    wait(page, "d.settingsLayer === 'Layer'")
+    page.get_by_test_id("layer-input-value").click()
+    picker = page.get_by_test_id("dag-picker")
+    picker.wait_for(timeout=STEP_TIMEOUT_MS)
+    picker.locator(".react-flow__node-variableNode").filter(has_text="Burst").click()
+    picker.get_by_role("button", name="Apply").click()
+    picker.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
+    wait(page, "d.settingsLayer === 'Burst' && d.plotType && d.plotType.options.some(o => o.value === 'axis_line')")
+    with _resolving(page, '"kind":"axis_line"') as resolved:
+        page.get_by_test_id("layer-function").select_option("axis_line")
+    _body(resolved.value)
+    wait(page, "d.span && d.figure && d.figure.lines.length > 0")
+    seen = dom(page, server, "span-1-as-lines")
+    assert seen["span"]["value"] == "" and seen["span"]["text"] == "Lines"
+    assert seen["figure"]["spans"] == [], "lines first: a line at each value"
+
+    with _resolving(page, '"span":"mask"') as resolved:
+        page.get_by_test_id("layer-span").select_option("mask")
+    _body(resolved.value)
+    wait(page, "d.span.value === 'mask' && d.figure && d.figure.spans.length === 1 && d.figure.lines.length === 0")
+    seen = dom(page, server, "span-2-shaded")
+    (span,) = seen["figure"]["spans"]
+    assert (span["x0"], span["x1"]) == (4.5, 9.5), "samples 5..9, half a sample either side"
+    assert span["below"] and 0 < span["opacity"] < 0.5
+    assert seen["figure"]["traces"] == 1, "the trace is still drawn, over the region"
+    assert seen["figure"]["drawnLines"] >= 1, "the region is painted, not only in the layout"
+    assert not seen["notes"], seen["notes"]
+
+    # The layer's own colour paints the region.
+    with _resolving(page, '"colour":"#ff0000"') as resolved:
+        page.get_by_test_id("layer-colour").fill("#ff0000")
+    _body(resolved.value)
+    wait(page, "d.figure && d.figure.spans.length === 1 && d.figure.spans[0].fill === '#ff0000'")
+    dom(page, server, "span-3-red")
+
+    # Back to lines: no region left.
+    with _resolving(page) as resolved:
+        page.get_by_test_id("layer-span").select_option("")
+    assert "span" not in next(l for l in _sent(resolved.value)["layers"] if l["kind"] == "axis_line")
+    wait(page, "d.figure && d.figure.spans.length === 0 && d.figure.lines.length > 0")
     assert page.smoke_errors == [], page.smoke_errors

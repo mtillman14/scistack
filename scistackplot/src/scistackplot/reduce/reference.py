@@ -72,6 +72,13 @@ class ReferenceMark:
     low: float | None = None
     high: float | None = None
     n: int = 1
+    #: A SHADED REGION from ``low`` to ``high`` (``Layer.span``): no line is
+    #: drawn at ``value`` (its middle).
+    span: bool = False
+    #: The layer's own colour (``Layer.colour``), which wins over the
+    #: trace's; and a region's opacity. None: not set.
+    colour: str | None = None
+    opacity: float | None = None
 
     def to_dict(self) -> dict:
         out = {
@@ -88,7 +95,85 @@ class ReferenceMark:
         # it always did (the one-layer golden snapshots).
         if self.color_factor is not None:
             out["color_factor"] = self.color_factor
+        if self.span:
+            out["span"] = True
+            out["opacity"] = self.opacity
+        if self.colour is not None:
+            out["colour"] = self.colour
         return out
+
+
+#: A shaded region's opacity as a share of its layer's Opacity: it lies
+#: under the marks and must not read as one of them (0.85 -> about 0.26).
+SPAN_OPACITY = 0.3
+
+
+def spans_of(value: Any, mode: str) -> "np.ndarray":
+    """One record's shaded regions as a flat float array ``start, end,
+    start, end, …`` (THE one owner of ``Layer.span``'s two readings):
+
+    ``"mask"``
+        one true / false (non-zero / zero) value per sample along the axis.
+        Each run of true is one region, from half a sample before its first
+        sample to half a sample after its last, so a single true sample is
+        a region one sample wide and two touching runs meet. Positions are
+        sample numbers from 0, as a 1-D variable's own x axis is.
+    ``"pairs"``
+        the positions themselves, already ``start, end, start, end, …`` (an
+        N x 2 array reads the same). An odd one out at the end is dropped.
+
+    Empty for no value, or one that is not numbers."""
+    if value is None:
+        return np.empty(0, dtype=float)
+    try:
+        array = np.asarray(value, dtype=float)
+    except (TypeError, ValueError):
+        return np.empty(0, dtype=float)
+    if mode == "pairs":
+        flat = array.ravel()
+        flat = flat[: len(flat) - len(flat) % 2]
+        pairs = flat.reshape(-1, 2)
+        pairs = pairs[~np.isnan(pairs).any(axis=1)]
+        return np.sort(pairs, axis=1).ravel()
+    on = np.nan_to_num(array.ravel(), nan=0.0) != 0
+    if not on.any():
+        return np.empty(0, dtype=float)
+    edges = np.diff(np.concatenate([[0], on.astype(int), [0]]))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1
+    return np.column_stack([starts - 0.5, ends + 0.5]).ravel().astype(float)
+
+
+def _span_marks(rows: pd.DataFrame, ref: AxisLine, keys: list[str]) -> list[ReferenceMark]:
+    """The shaded regions of ``ref`` over one panel's rows: one per
+    ``start, end`` pair of each record (the cells are ``spans_of``'s flat
+    pairs), once per location of ``keys`` however many traces it was
+    broadcast onto, and once per distinct region. Never averaged, and in
+    the layer's own colour (or its Colour by label's), never a trace's."""
+    own = [k for k in keys if k in rows.columns]
+    located = rows.drop_duplicates(subset=own) if own else rows.iloc[:1]
+    label_column = colour_column(ref.variable)
+    labelled = bool(getattr(ref, "colour_by", None)) and label_column in located.columns
+    opacity = SPAN_OPACITY * (ref.alpha if ref.alpha is not None else 1.0)
+    seen: set = set()
+    marks: list[ReferenceMark] = []
+    for position, cell in enumerate(located[ref.variable]):
+        if not isinstance(cell, np.ndarray):
+            continue
+        labels = tuple(located[label_column].iloc[position] or ()) if labelled else ()
+        for index in range(len(cell) // 2):
+            start, end = float(cell[2 * index]), float(cell[2 * index + 1])
+            label = labels[2 * index] if 2 * index < len(labels) else None
+            if (start, end, label) in seen:
+                continue
+            seen.add((start, end, label))
+            marks.append(
+                ReferenceMark(
+                    variable=ref.variable, axis=ref.axis, value=(start + end) / 2,
+                    low=start, high=end, span=True, opacity=opacity, colour=ref.colour,
+                    color_level=label, color_factor=ref.colour_by if label is not None else None,
+                )
+            )
+    return marks
 
 
 def colour_column(variable: str) -> str:
@@ -122,6 +207,24 @@ def join_reference(
     gather) keeps the first and says how many were dropped."""
     frame = table.frame
     on = [k for k in keys if k in frame.columns]
+    if not keys and len(values) == 1:
+        # One record for the whole dataset (a result of a comparison across
+        # it): it has no key to be placed by and belongs on every row.
+        joined = frame.copy()
+        cell = values[variable].iloc[0]
+        cells = [_events(cell) if vector else cell] * len(joined)
+        joined[variable] = (
+            pd.Series(cells, index=frame.index, dtype=object) if vector
+            else pd.to_numeric(pd.Series(cells, index=frame.index), errors="coerce")
+        )
+        if labels is not None:
+            joined[colour_column(variable)] = pd.Series([values[labels].iloc[0]] * len(joined), index=frame.index, dtype=object)
+        Log.info("[reference] %r has one record for the whole dataset: on every row", variable, layer=LAYER)
+        from dataclasses import replace as _replace
+
+        measures = [m for m in table.measures if m.name != variable]
+        measures.append(MeasureInfo(name=variable, shape=Shape.SERIES_1D if vector else Shape.SCALAR, keys=[]))
+        return _replace(table, frame=joined, measures=measures)
     if not on:
         Log.warn(
             "[reference] %r is keyed by %s, none of which this table has — not joined",
@@ -190,7 +293,9 @@ def reference_problem(spec: PlotSpec, table: LongTable, ref: AxisLine) -> str | 
         return f"{ref.variable} is not loaded with this figure."
     shape = table.shape_of(ref.variable)
     if shape is Shape.SERIES_1D:
-        if spec.figure_level is not None and spec.summary:
+        # Event LINES sit on a record's own trace. A shaded region belongs
+        # to no trace, so it is drawn over averaged records too.
+        if spec.figure_level is not None and spec.summary and not getattr(ref, "span", None):
             return EVENTS_AVERAGED.format(variable=ref.variable)
     elif shape is not Shape.SCALAR:
         return f"{ref.variable} is not one number per record, so it has no single line to draw."
@@ -292,6 +397,8 @@ def reference_marks(
     """
     if ref.variable not in rows.columns or rows.empty:
         return []
+    if getattr(ref, "span", None):
+        return _span_marks(rows, ref, list(keys))
     own_colour = colour_column(ref.variable)
     if getattr(ref, "colour_by", None) and own_colour in rows.columns:
         return _own_coloured_marks(rows, ref, own_colour, keys)
@@ -309,6 +416,7 @@ def reference_marks(
             axis=ref.axis,
             color_level=named.get(color) if color else None,
             dash_id=_SEPARATOR.join(dash_parts) if dash_parts else None,
+            colour=getattr(ref, "colour", None),
         )
         cells = located[ref.variable]
         if len(cells) and cells.map(lambda c: isinstance(c, np.ndarray)).any():
@@ -331,5 +439,9 @@ def reference_marks(
             )
     if len(marks) > 1 and len({m.value for m in marks}) == 1 and all(m.low is None for m in marks):
         # Every series shares the value (a coarser variable): one neutral line.
-        marks = [ReferenceMark(variable=ref.variable, axis=ref.axis, value=marks[0].value)]
+        marks = [
+            ReferenceMark(
+                variable=ref.variable, axis=ref.axis, value=marks[0].value, colour=getattr(ref, "colour", None)
+            )
+        ]
     return marks

@@ -193,6 +193,17 @@ and **Group by** lit for Side only, each line is the mean trace of that side,
 and Side's **Arranged as** row puts the two on the same axes, in colour, or
 in separate panels.
 
+## Shading a stretch of the axis
+
+To shade where something is true (a muscle is on, two conditions differ):
+add a layer, pick the variable that says so, and choose the plot type
+**Axis line**. Set **Draw as** to *Shaded regions*. The variable must hold
+a list per record: either one true / false value per sample of the trace
+(every run of true is shaded), or the start and end positions themselves.
+Pick the layer's **Colour**; **Opacity** makes it fainter or stronger. The
+region is drawn behind the lines, on every figure the variable covers: a
+variable saved once for the whole dataset is shaded on all of them.
+
 ## Colour by, per layer
 
 Under Group by, every layer has **Colour by**: a schema key, a column of

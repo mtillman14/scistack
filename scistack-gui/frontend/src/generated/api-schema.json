@@ -3383,6 +3383,16 @@
           },
           "type": "object"
         },
+        "span": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "summary": {
           "type": "boolean"
         },

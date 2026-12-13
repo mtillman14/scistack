@@ -1366,10 +1366,13 @@ def _add_reference_shapes(layout, panel, resolved, x_axis: str, y_axis: str) -> 
                 {
                     "name": f"reference-band:{mark.variable}:{index}",
                     "type": "rect", **place, **at(mark.low, mark.high),
-                    "fillcolor": color, "opacity": BAND_ALPHA,
+                    "fillcolor": color,
+                    "opacity": mark.opacity if mark.span and mark.opacity is not None else BAND_ALPHA,
                     "line": {"width": 0}, "layer": "below",
                 }
             )
+        if mark.span:
+            continue  # a shaded region has no line of its own
         shapes.append(
             {
                 "name": f"reference:{mark.variable}:{index}",

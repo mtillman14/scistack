@@ -292,6 +292,8 @@ class LayerWire(_Wire):
     panel: str | None = _absent()
     visible: bool = _absent()
     axis: str = _one_of(REFERENCE_AXES)
+    #: An axis line drawn as shaded regions: how its values are read.
+    span: str | None = _absent()
     colour: str | None = _absent()
     #: "Colour by": a schema key's name, or a grouping (a column of the
     #: layer's own variable, or another variable at one variant).

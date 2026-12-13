@@ -667,6 +667,16 @@ def reference_color(resolved: ResolvedPlot, mark) -> str:
         return resolved.reference_colors.get(mark.color_factor, {}).get(
             str(mark.color_level), NEUTRAL_COLOR
         )
+    if getattr(mark, "colour", None):
+        # The layer's own colour (Layer.colour), over the trace's.
+        from ..text.colors import ColorError, parse_color
+
+        try:
+            return parse_color(mark.colour)
+        except ColorError:
+            return NEUTRAL_COLOR
+    if getattr(mark, "span", False):
+        return NEUTRAL_COLOR  # a region belongs to no trace
     if mark.color_level is None and mark.dash_id is None:
         return NEUTRAL_COLOR
     color = palette_for(resolved, mark.color_level, 0)
