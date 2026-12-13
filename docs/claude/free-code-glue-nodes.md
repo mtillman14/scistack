@@ -649,6 +649,18 @@ GlueSpec(name="glue_shift", fn=glue_shift, extra_inputs={"offset": Parameter(10)
 
 ---
 
+**Which value a Parameter-fed extra gets in the GUI (since 2026-12-12).** The
+same one a function argument fed by that Parameter gets: its pending value,
+else its stated value on the canvas, else its declaration
+(`execution_service.wired_parameter_values`, read by
+`glue_extras.extra_input`, which the run, the call id and the MATLAB command
+all go through). Before, an extra read the declaration only, so a Parameter
+with a stated value and no declaration fed `filterDelsys.Fs` and left a glue's
+sampling rate unbound (`GlueUnboundParameterError`). Log line:
+`[glue-extras] Parameter '<name>': value(s) [...] from the canvas (pending or
+stated), it has no declaration`. Several values are still refused: an extra
+takes one.
+
 ### 4c. A column selection applies before the glue (since 2026-12-10)
 
 An input with a column selection (`RawEMG[["signal"]]`, the canvas's column

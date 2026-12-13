@@ -46,6 +46,29 @@ from scistack_gui.services.run_failures import (
 logger = logging.getLogger(__name__)
 
 
+def wired_parameter_values(db, decl_name: str, log_context: str) -> list:
+    """The values a Parameter feeds an input that has no run history of its
+    own, by the Parameter's declared name: pending, else stated, else
+    source-declared (:func:`_infer_wired_constants`, the owner of that order).
+    ``[]`` when it has none.
+
+    For a glue node's extra input (``domain.glue_extras.extra_input``), so it
+    reads a Parameter by the rule a function argument does. Until 2026-12-12
+    it read the declaration only: a Parameter with a stated value and no
+    declaration fed its function arguments and left the glue unbound.
+    """
+    from scistack_gui.project import registry
+    from scistack_gui.stores import pipeline_store
+
+    return _infer_wired_constants(
+        {decl_name: decl_name},
+        pipeline_store.get_pending_constants(db),
+        registry.get_parameters_registry(),
+        stated=pipeline_store.get_stated_constants(db),
+        log_context=log_context,
+    ).get(decl_name, [])
+
+
 def _infer_wired_constants(
     parameter_params: dict[str, str],
     pending: dict[str, set[str]],

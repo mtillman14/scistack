@@ -257,6 +257,43 @@ class TestTheRunSeam:
         assert spec.pipe_param == "table"
         assert spec.extra_inputs == {"factor": 2.0}
 
+    def test_an_undeclared_parameter_feeds_its_stated_value(self, populated_db, caplog):
+        """A Parameter that exists on the canvas with a stated value, and in
+        no declaration, feeds a function argument. It must feed a glue extra
+        too: afl.duckdb 2026-12-12, `delsys_sampling_frequency` fed
+        filterDelsys.Fs and left the glue's sampling rate unbound, so the run
+        was refused with GlueUnboundParameterError."""
+        import logging
+
+        from scistack_gui.domain.glue_extras import extra_call_site_value
+        from scistack_gui.domain.edge_resolver import parameter_binding
+        from scistack_gui.project import registry
+        from scistack_gui.services.execution_service import build_run_glue
+        from scistack_gui.stores import pipeline_store
+
+        _register()
+        del registry._parameters["scale_factor"]
+        target = _target(*_canvas())
+        assert build_run_glue(target, "total")["signal"][0].extra_inputs == {}
+
+        pipeline_store.add_pending_constant(populated_db, "scale_factor", "4.0")
+        pipeline_store.promote_pending_constant(populated_db, "scale_factor", "4.0")
+        with caplog.at_level(logging.INFO):
+            (spec,) = build_run_glue(target, "total")["signal"]
+        assert spec.extra_inputs == {"factor": 4.0}
+        assert "it has no declaration" in caplog.text
+        # The call id and the MATLAB command read the same value.
+        assert extra_call_site_value(parameter_binding("scale_factor")) == 4.0
+
+    def test_a_declared_parameter_is_passed_as_declared(self, populated_db):
+        from scistack_gui.domain.glue_extras import extra_input
+        from scistack_gui.domain.edge_resolver import parameter_binding
+        from scistack_gui.project import registry
+
+        _register()
+        obj = extra_input(parameter_binding("scale_factor"))
+        assert obj is registry.get_parameters_registry()["scale_factor"]
+
     def test_a_variable_on_an_extra_handle_is_refused_by_name(self, populated_db):
         from scistack_gui.services.execution_service import build_run_glue
 
