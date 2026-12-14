@@ -1,7 +1,7 @@
 {
- "hash": "94badabc88790b18eeb1cc30dd68a496196b5d946bae70108f48986878ae92a1",
+ "hash": "2b2548f384944f0e1ca32a4ee717ce339435fc0dd4db498d5e8320bbf854e1de",
  "target": "standalone",
- "commit": "c1e854cf",
+ "commit": "4308b48c-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -262,7 +262,7 @@
   "src/sidePanel/rootGraphStore.ts": "eafd95e5898c84bcb3450a66dcb0788bb1125ff555eeefb4dee82bec5e75de26",
   "src/sidePanel/sideHost.ts": "cd4fb086079955f8a8333da39c19b90b27ac10601f07856d683e8065600644d7",
   "src/sidePanel/sidePanelCore.ts": "a187e9f273ba419aaa6e130c8eb4bd785f175cc62b76d370958773987fbf0b5b",
-  "src/undo.ts": "b8d3cac5e76a860578f1bd369d1f4ebdf4d4f15662b67a9b96d732ba3be4eaa3",
+  "src/undo.ts": "80564943a7be752078e6e0bfd02387a4ddc5b445d815a2198f02a096de431079",
   "src/webviewRpc.ts": "230cd4ea8131f3f7d0f1a26515120ca45ce7aca3ed5e0556c903897a1a9814e3",
   "tsconfig.json": "5f94d14277c40881c1310e109569497bf5ddb20e9cd4ea869594043257ec23a3",
   "vite.config.ts": "930fdb49768506c2c65a65985b33c9c102a31b76ea90396b3904c5062a7b079c"

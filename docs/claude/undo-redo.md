@@ -139,6 +139,16 @@ allowlist with a reason).
   original edit. If files changed, the registries are reloaded from disk
   first.
 
+- **The result can show before the step exists.** A handler that notifies
+  `dag_updated` does so before its HTTP response, and the step is pushed only
+  when that response arrives. So the screen can show the edit (a refetch
+  removed the row) while the stack is still empty, and an Undo in that gap
+  does nothing (logged since 2026-12-14 as `[undo:page] undo: nothing to
+  undo`). A browser test must wait for the ↶ button's title to name the
+  step (`Undo: <label>`) before pressing Ctrl+Z, not for the result on
+  screen. `test_gui_backlog.py::test_palette_delete_then_undo_restores_the_file`
+  holds the response back so it always takes that order (CI flake, 2026-12-14).
+
 ## Adding undo to a new feature
 
 1. Declare the handler `undoable=True` (optionally with `undo_label="…"`).

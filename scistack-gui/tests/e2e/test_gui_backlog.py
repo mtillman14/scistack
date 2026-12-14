@@ -114,12 +114,34 @@ def test_palette_search_narrows_the_list(page, server):
     assert search.input_value() == ""
 
 
+#: Holds back delete_entity's response by 1 s, after the server has answered,
+#: so the dag_updated refetch removes the palette row BEFORE the undo step is
+#: pushed: the order a slow CI runner produced by chance.
+_DELAY_DELETE_RESPONSE = """
+const fetch0 = window.fetch;
+window.fetch = async (...args) => {
+  const response = await fetch0(...args);
+  const url = String(args[0]?.url ?? args[0]);
+  if (url.includes('/entities/delete')) await new Promise(r => setTimeout(r, 1000));
+  return response;
+};
+"""
+
+
 def test_palette_delete_then_undo_restores_the_file(page, server):
     """Item 0zzzzzzzzzzzzzzzz steps 4-5, as the sidebar Delete (GitHub #26):
     right-click → Delete… on a declaration-only variable removes exactly that
-    entry from the entities file; Ctrl/Cmd+Z puts the file back byte for byte."""
+    entry from the entities file; Ctrl/Cmd+Z puts the file back byte for byte.
+
+    The row vanishing does NOT mean the step is on the undo stack:
+    delete_entity broadcasts dag_updated before its own response, and the
+    step is pushed only when that response arrives. On a slow runner the
+    palette refetch won, Ctrl+Z met an empty stack, and the wait timed out
+    (CI, 2026-12-14). The response is held back here so the test always takes
+    that order, and Ctrl+Z waits for the ↶ button to name the step."""
     entities = server["project"] / "scistack_entities.toml"
     before = entities.read_text()
+    page.add_init_script(_DELAY_DELETE_RESPONSE)
     open_canvas(page, server)
     click(page, server, page.get_by_test_id("palette-tab-variable"), "palette Variables tab")
     page.get_by_test_id("palette-search").fill("SpareVar")
@@ -129,6 +151,12 @@ def test_palette_delete_then_undo_restores_the_file(page, server):
     page.get_by_test_id("delete-confirm").click()
     row.wait_for(state="detached")
     assert "SpareVar" not in entities.read_text(), entities.read_text()
+
+    undo = page.get_by_role("button", name="Undo")
+    page.wait_for_function(
+        "() => document.querySelector('button[aria-label=\"Undo\"]')?.title.startsWith('Undo: delete')"
+    )
+    assert undo.is_enabled(), undo.get_attribute("title")
 
     page.locator("body").click(position={"x": 5, "y": 5})  # focus the page, not an input
     page.keyboard.press("ControlOrMeta+z")

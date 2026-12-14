@@ -187,7 +187,14 @@ export class UndoStack {
     try {
       for (;;) {
         const entry = direction === 'undo' ? peekUndo(this.stack) : peekRedo(this.stack)
-        if (!entry) return
+        if (!entry) {
+          // Silent before 2026-12-14: an Undo pressed before the step was
+          // recorded (callBackend pushes it when the response arrives, which
+          // can be after the dag_updated refetch already showed the result)
+          // did nothing and said nothing.
+          console.info(`[undo:${this.name}] ${direction}: nothing to ${direction}`)
+          return
+        }
         const move = (s: Stack) => (direction === 'undo' ? movedToFuture(s, entry) : movedToPast(s, entry))
         if (entry.kind === 'local') {
           entry.apply(direction === 'undo' ? entry.before : entry.after)
