@@ -319,3 +319,26 @@ def test_the_spec_survives_the_wire(group_by):
     _, before = _figures(spec)
     _, after = _figures(again)
     assert [[_heights(p) for p in f.panels] for f in before] == [[_heights(p) for p in f.panels] for f in after]
+
+
+def test_a_stored_role_that_overrules_the_columns_panels_is_said_in_the_log(caplog):
+    """2026-12-13: "One panel per" showed ColName ticked and one panel was
+    drawn. The one state found that does that is a role stored for the column
+    factor other than FACET / GROUP while the Group by names it: the stored
+    role wins (as every stored role does), so the log has to say so."""
+    from scistackplot.model.roles import complete_assignment
+
+    spec = PlotSpec(
+        layers=[Layer("EMG", PlotKind.LINE, {"value": Slot("EMG")}, group_by=["subject", "trial", "cycle", "Muscle", "MuscleSide", "ColName"])],
+        derived_keys=DERIVED_KEYS, figure_level="cycle", roles={"ColName": Role.COLLAPSE},
+    )
+    table = build_layer_table(spec, lambda *_: _emg())
+    with caplog.at_level(logging.WARNING):
+        roles = complete_assignment(spec, table).roles
+    assert roles["ColName"] is Role.COLLAPSE, "a stored role still wins"
+    assert "ColName is in the Group by (facet by default) but the plot stores the role collapse" in caplog.text
+    caplog.clear()
+    plain = PlotSpec(layers=spec.layers, derived_keys=DERIVED_KEYS, figure_level="cycle")
+    with caplog.at_level(logging.WARNING):
+        assert complete_assignment(plain, build_layer_table(plain, lambda *_: _emg())).roles["ColName"] is Role.FACET
+    assert "stores the role" not in caplog.text

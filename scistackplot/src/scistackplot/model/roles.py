@@ -351,6 +351,18 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
                     name, said.value, layer=LAYER,
                 )
                 roles[name] = Role.COLLAPSE
+            elif said is not None and said is not role and name in getattr(spec, "split_fields", ()):
+                # The layer's "One ... per" splits the marks by this column
+                # factor (a panel each by default), and a role stored for it
+                # says otherwise. The stored role wins; said aloud because the
+                # rail shows the factor ticked under "One panel per" for any
+                # stored role but GROUP (2026-12-13: no panels, cause not found).
+                Log.warn(
+                    "[partition] %s is in the Group by (%s by default) but the plot stores the "
+                    "role %s for it: drawn as %s. Stored roles: %s",
+                    name, role.value, said.value, said.value,
+                    {key: value.value for key, value in roles.items()}, layer=LAYER,
+                )
             roles.setdefault(name, role)
 
     defaulted_variant: str | None = None

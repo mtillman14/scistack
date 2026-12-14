@@ -1137,6 +1137,35 @@ def _stale(view_id: str, seq: int) -> str | None:
     return None
 
 
+def spec_summary(spec_payload: dict) -> dict:
+    """What a plot request says about WHERE its keys go, for the log: the
+    request line itself prints ``spec=dict[19]``, so a figure that came out
+    wrong (2026-12-13: ColName ticked under "One panel per", one panel drawn)
+    could not be rebuilt from ``scistack-debug.log``. Only names: no data."""
+    layers = spec_payload.get("layers") or []
+    return {
+        "figure_level": spec_payload.get("figure_level"),
+        "roles": spec_payload.get("roles") or {},
+        "groups": spec_payload.get("groups") or [],
+        "key_order": spec_payload.get("key_order"),
+        "layers": [
+            {
+                "name": layer.get("name"), "kind": layer.get("kind"),
+                "group_by": layer.get("group_by"), "colour_by": layer.get("colour_by"),
+                "level": layer.get("level"),
+            }
+            for layer in layers if isinstance(layer, dict)
+        ],
+        "derived_keys": sorted(spec_payload.get("derived_keys") or {}),
+        "key_matches": spec_payload.get("key_matches"),
+        "joined": [
+            f"{g.get('variable')}.{g.get('column')}" if g.get("column") else g.get("variable")
+            for g in spec_payload.get("factor_variables") or [] if isinstance(g, dict)
+        ],
+        "hooks": spec_payload.get("hooks", True),
+    }
+
+
 def resolve_figures(
     db,
     spec_payload: dict,
@@ -1217,6 +1246,7 @@ def resolve_figures(
 
     budget = MAX_TRANSPORT_POINTS if max_points is None else max_points
 
+    logger.debug("[plot] resolve asked for: %s", spec_summary(spec_payload))
     source_key, request_key = _resolved_keys(
         db, spec_payload, figure_index, budget, csv_path
     )
