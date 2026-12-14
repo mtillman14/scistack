@@ -61,7 +61,8 @@ def test_the_rail_offers_the_key_as_a_figure_level_and_a_group_by_chip(with_gait
     assert [e["level"] for e in caps["figure_levels"]] == ["*", "Measure", *KEYS]
     (layer,) = caps["layers"]
     assert layer["group_by"]["figure_keys"] == ["Measure"]
-    assert [o["key"] for o in layer["group_by"]["offers"]] == KEYS
+    # The column factor is offered too, innermost (test_column_factor_beside_derived_keys).
+    assert [o["key"] for o in layer["group_by"]["offers"]] == [*KEYS, "ColName"]
 
 
 def test_two_plots_with_different_keys_do_not_share_a_table(with_gait):

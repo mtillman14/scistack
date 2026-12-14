@@ -420,7 +420,10 @@ def test_a_line_per_trial_or_its_mean_per_session_and_an_axis_line_as_a_plot_typ
     page.get_by_test_id("layer-input-value").click()
     with _resolving(page, '"PeakTime"') as resolved:
         _pick(page, "PeakTime")
-    wait(page, "d.settingsLayer === 'PeakTime' && d.plotType && !d.plotType.disabled")
+    # The select holds only its own value until the resolve's capabilities
+    # arrive, so wait for the offer itself, not for the select being enabled
+    # (CI 2026-12-13: read between the two, there was no axis_line to find).
+    wait(page, "d.settingsLayer === 'PeakTime' && d.plotType && !d.plotType.disabled && d.plotType.options.some(o => o.value === 'axis_line')")
     seen = dom(page, server, "line-3-peak-added")
     axis = next(o for o in seen["plotType"]["options"] if o["value"] == "axis_line")
     assert axis["text"] == "Axis line (event marker)" and not axis["disabled"], axis
