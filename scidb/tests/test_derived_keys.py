@@ -139,3 +139,66 @@ def test_names_and_levels_are_stored_as_trimmed_text(path):
     assert stored == {"name": "Trial block", "source": "trial", "levels": {"1": "early", "2": "late"}}
     assert derived_keys(db) == [stored]
     db.close()
+
+
+# --- comparison keys: a named where= (plan-named-where-filters, stage 3) -------------
+
+IPSI = {"equal": "Ipsi", "differ": "Contra"}
+JOIN = {"variable": "SegmentedEMG", "column": "side"}
+
+
+def test_a_comparison_key_is_stored_with_its_second_key_and_its_join(path):
+    db = _open(path)
+    stored = set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
+    assert stored == {"name": "IpsiContra", "source": "MuscleSide", "levels": IPSI, "compare_with": "side", "join": JOIN}
+    assert derived_key("IpsiContra", db) == stored
+    # A mapping key beside it reads as it always did: no new field.
+    set_derived_key("Muscle", MUSCLE, db=db)
+    assert derived_key("Muscle", db) == {"name": "Muscle", "source": None, "levels": MUSCLE}
+    db.close()
+    # It is in the file, not in memory.
+    db = _open(path)
+    assert [k["name"] for k in derived_keys(db)] == ["IpsiContra", "Muscle"]
+    assert derived_key("IpsiContra", db)["join"] == JOIN
+    db.close()
+
+
+def test_a_comparison_of_two_keys_of_the_data_joins_nothing(path):
+    db = _open(path)
+    stored = set_derived_key("SameTrial", {"equal": "yes"}, source="trial", compare_with="subject", db=db)
+    assert stored["compare_with"] == "subject" and stored["join"] is None
+    assert derived_key("SameTrial", db)["levels"] == {"equal": "yes"}, "one named outcome is enough"
+    db.close()
+
+
+def test_setting_it_again_replaces_both_halves_and_deleting_removes_both(path):
+    db = _open(path)
+    set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
+    set_derived_key("IpsiContra", {"equal": "Own leg"}, source="MuscleSide", compare_with="cycle", db=db)
+    assert derived_key("IpsiContra", db) == {
+        "name": "IpsiContra", "source": "MuscleSide", "levels": {"equal": "Own leg"}, "compare_with": "cycle", "join": None,
+    }
+    # The same name as a mapping key: it is no comparison any more.
+    set_derived_key("IpsiContra", SIDE, db=db)
+    assert derived_key("IpsiContra", db) == {"name": "IpsiContra", "source": None, "levels": SIDE}
+    set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
+    assert delete_derived_key("IpsiContra", db) == 2
+    assert derived_keys(db) == []
+    assert db._duck.fetchall("SELECT * FROM _derived_key_comparison") == []
+    db.close()
+
+
+@pytest.mark.parametrize("kwargs, said", [
+    ({"source": "MuscleSide", "compare_with": " "}, "needs a second key"),
+    ({"source": None, "compare_with": "side"}, "has no first key"),
+    ({"source": "side", "compare_with": "side"}, "with itself"),
+    ({"source": "MuscleSide", "compare_with": "IpsiContra"}, "with itself"),
+    ({"source": "MuscleSide", "join": JOIN}, "only a comparison key"),
+    ({"source": "MuscleSide", "compare_with": "side", "join": {"column": "side"}}, "needs its variable"),
+])
+def test_a_comparison_key_that_says_nothing_is_refused(path, kwargs, said):
+    db = _open(path)
+    with pytest.raises(DerivedKeyRefused, match=said):
+        set_derived_key("IpsiContra", IPSI, db=db, **kwargs)
+    assert derived_keys(db) == []
+    db.close()

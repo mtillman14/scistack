@@ -1141,6 +1141,25 @@ DERIVED_KEY = _core_log(
     kept="the project's derived keys: how its plots and statistics read keys the data does not store",
 )
 
+# The second half of a COMPARISON key (a named ``where=``): the key its
+# ``source`` is compared with, and the variable column that key is read from
+# when it is not a key of the data (``SegmentedEMG.side``), so a plot that
+# uses the key can join it. Its outcome names are rows of ``_derived_key``
+# (levels ``equal`` / ``differ``). A table of its own rather than new columns
+# on ``_derived_key``: a project file made before 2026-12-13 keeps opening.
+# One logical row per key_name. Owner: scidb.store.derived_keys.
+DERIVED_KEY_COMPARISON = _core_log(
+    "_derived_key_comparison",
+    columns={
+        "key_name": "VARCHAR NOT NULL",
+        "compare_with": "VARCHAR",
+        "join_variable": "VARCHAR",
+        "join_column": "VARCHAR",
+    },
+    keys=("key_name",),
+    kept="the project's named comparisons (where=): the second key of a comparison key",
+)
+
 # Why a location got no output in a run: one row per location that failed
 # or had no data (scidb.provenance.outcomes). Successes are already recorded
 # by the graph, so they are not repeated here. Not tied to ``_run``: a run

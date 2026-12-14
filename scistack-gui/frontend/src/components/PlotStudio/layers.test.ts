@@ -345,6 +345,8 @@ test('toggling a Group by key keeps the figure keys in front and the offers in o
   }
   assert.deepEqual(toggledGroupBy(info, 'trial'), ['subject', 'session', 'trial'])
   assert.deepEqual(toggledGroupBy(info, 'session'), ['subject'])
+  // The figure's panel keys stay in the set whatever is toggled: they always split.
+  assert.deepEqual(toggledGroupBy({ ...info, panel_keys: ['ColName'] }, 'session'), ['subject', 'ColName'])
 })
 
 

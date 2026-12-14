@@ -86,6 +86,9 @@ def table_for(variable, groupings):
 
 def _spec(group_by=("ColName", "IpsiContra"), *, colour_by="IpsiContra", derived_keys=None, **fields) -> PlotSpec:
     fields.setdefault("figure_level", "cycle")
+    # Figure > "One panel per", ColName ticked: the one way to ask for a
+    # panel per column (a tick in "One line per" keeps the same axes).
+    fields.setdefault("roles", {"ColName": sp.Role.FACET})
     return PlotSpec(
         layers=[
             Layer(
@@ -402,6 +405,7 @@ def test_one_line_per_level_is_the_mean_of_its_columns_on_those_cycles():
     cycles = ["1", "3"]
     spec = _spec(
         ["IpsiContra"], figure_level="trial", key_order=["subject", "trial", "IpsiContra", "side", "cycle"],
+        roles={},  # no panel per column: one pair of axes
         filters=[sp.model.spec.Filter("cycle", include=cycles)],
     )
     figure = _figure_of_trial(spec, "1")
@@ -429,7 +433,7 @@ def test_one_figure_per_level():
     picked as the figure level): two figures."""
     spec = _spec(
         ["IpsiContra", "Muscle"], colour_by="Muscle", figure_level="IpsiContra",
-        key_order=["IpsiContra", "subject", "trial", "side", "cycle"],
+        key_order=["IpsiContra", "subject", "trial", "side", "cycle"], roles={},
     )
     table = build_layer_table(spec, table_for)
     figures = sp.resolve(spec, table)
@@ -446,7 +450,10 @@ def test_the_rail_is_offered_the_key_like_any_other():
     (layer,) = caps["layers"]
     told = layer["group_by"]
     offered = {o["key"]: o["chosen"] for o in told["offers"]}
-    assert offered["IpsiContra"] is True and offered["ColName"] is True
+    # The columns are a panel each here, so they are the panels' and not a
+    # choice of "One line per" (partition.split_set).
+    assert offered["IpsiContra"] is True and "ColName" not in offered
+    assert told["panel_keys"] == ["ColName"]
     assert offered["MuscleSide"] is False and offered["Muscle"] is False
     assert told["unpainted"] is None, "coloured by a key the marks are split by"
     assert "IpsiContra" in [e["level"] for e in caps["figure_levels"]]
@@ -498,6 +505,112 @@ def test_no_warning_without_the_filter_or_for_another_pair():
     plain = _spec(derived_keys={"MuscleSide": DerivedKey(None, MUSCLE_SIDE)}, colour_by=None, group_by=["MuscleSide"],
                   key_matches=[("MuscleSide", "side")])
     assert comparison_key_warnings(build_layer_table(plain, table_for).frame, plain) == []
+
+
+def _drawn(figure) -> dict:
+    return {str(panel.key["ColName"]): _painted(panel) for panel in figure.panels}
+
+
+@pytest.mark.parametrize("kept, sign", [("Ipsi", ()), ("Contra", ("ne",))])
+def test_a_named_where_keeps_exactly_the_rows_the_unnamed_one_did(kept, sign, caplog):
+    """A NAMED ``where=`` is a comparison key plus a filter on its level
+    (plan-named-where-filters). The user's case: a panel per column, only
+    the Ipsi rows, so an L muscle's panel shows L cycles only.
+
+    Cycle 1 is an L cycle: Ipsi keeps LHAM and LRF, Contra keeps RHAM and RRF.
+    Cycle 2 is an R cycle: the other way round."""
+    named = _spec(filters=[sp.model.spec.Filter("IpsiContra", include=[kept])])
+    unnamed = _spec(key_matches=[("MuscleSide", "side", *sign)])
+    for cycle, left in (("1", True), ("2", False)):
+        with caplog.at_level(logging.DEBUG):
+            by_name = _figure_of(named, "1", cycle)
+        assert _drawn(by_name) == _drawn(_figure_of(unnamed, "1", cycle))
+        own_leg = (kept == "Ipsi") == left
+        assert set(_drawn(by_name)) == ({"LHAM", "LRF"} if own_leg else {"RHAM", "RRF"}), (kept, cycle)
+        # The caption names the filter by the key's name.
+        said = {row["key"]: row["value"] for row in by_name.caption}
+        assert said["Only where"] == f"IpsiContra = {kept}"
+    assert f"[where] only where: ['IpsiContra = {kept}']" in caplog.text
+
+
+def test_the_caption_says_a_filter_on_a_comparison_key_only():
+    """A filter on any other key is not a ``where=``; both kinds are listed
+    together, the unnamed pair first."""
+    plain = _spec(filters=[sp.model.spec.Filter("Muscle", include=["HAM"])])
+    assert "Only where" not in {row["key"] for row in _figure_of(plain, "1", "1").caption}
+    both = _spec(
+        filters=[sp.model.spec.Filter("IpsiContra", include=["Ipsi"])], key_matches=[("Muscle", "Muscle")],
+    )
+    assert sp.reduce.reduction.only_where(both) == ["Muscle = Muscle", "IpsiContra = Ipsi"]
+    assert sp.reduce.reduction.only_where(_spec()) == []
+
+
+def test_the_projects_comparison_keys_are_a_library_not_in_effect_everywhere():
+    """A project's MAPPING keys apply to every plot; its comparison keys only
+    where the plot holds a copy (stage 3): a comparison drops rows that lack
+    a side and may need a join, so it is never switched on unasked."""
+    from scistackplot.model.derived import merged
+
+    project = {"MuscleSide": DerivedKey(None, MUSCLE_SIDE), "IpsiContra": IPSI}
+    assert list(merged(project, None)) == ["MuscleSide"]
+    assert merged(project, {"IpsiContra": IPSI}) == project, "the plot's own copy is in effect"
+    other = DerivedKey("MuscleSide", {"equal": "Own leg"}, compare_with="side")
+    assert merged(project, {"IpsiContra": other})["IpsiContra"] == other
+
+
+# --- a layer's own filter (plan-named-where-filters, stage 2) ------------------------
+
+
+def _two_layers(where) -> PlotSpec:
+    """The same variable twice: "All" draws every row, "Own leg" has its own filter."""
+    def layer(name, **fields):
+        return Layer(name, PlotKind.LINE, {"value": Slot("EMG")}, group_by=["ColName"], **fields)
+
+    return PlotSpec(
+        layers=[layer("All"), layer("Own leg", where=where, panel="All")],
+        derived_keys=DERIVED_KEYS, figure_level="cycle", roles={"ColName": sp.Role.FACET},
+    )
+
+
+def _layers_drawn(figure) -> dict[str, list[str]]:
+    """``{panel: the layers with a line in it}`` (a line's series is its layer here)."""
+    return {
+        str(panel.key["ColName"]): sorted({str(name) for name in panel.frame["__series"]})
+        for panel in figure.panels
+    }
+
+
+def test_a_layers_own_filter_leaves_the_other_layers_rows_alone(caplog):
+    """"Own leg" keeps the Ipsi rows; "All" keeps every row. Cycle 1 is an L
+    cycle, so the L muscles' panels hold both layers and the R muscles' only
+    "All". Cycle 2 (an R cycle) is the other way round."""
+    spec = _two_layers([sp.model.spec.Filter("IpsiContra", include=["Ipsi"])])
+    with caplog.at_level(logging.DEBUG):
+        first = _figure_of(spec, "1", "1")
+    assert _layers_drawn(first) == {
+        "LHAM": ["All", "Own leg"], "LRF": ["All", "Own leg"], "RHAM": ["All"], "RRF": ["All"],
+    }
+    assert _layers_drawn(_figure_of(spec, "1", "2")) == {
+        "LHAM": ["All"], "LRF": ["All"], "RHAM": ["All", "Own leg"], "RRF": ["All", "Own leg"],
+    }
+    assert "[compile] layer Own leg: its own filter on 'IpsiContra'" in caplog.text
+    said = {row["key"]: row["value"] for row in first.caption}
+    assert said["Only where"] == "Own leg: IpsiContra = Ipsi", "the caption says which layer"
+    # Nothing filtered: both layers everywhere.
+    assert set(map(tuple, _layers_drawn(_figure_of(_two_layers([]), "1", "1")).values())) == {("All", "Own leg")}
+
+
+def test_a_lone_layers_own_filter_is_the_figures_filter():
+    by_layer = _spec()
+    by_layer = sp.PlotSpec.from_dict({
+        **by_layer.to_dict(),
+        "layers": [{**by_layer.to_dict()["layers"][0], "where": [{"column": "IpsiContra", "include": ["Contra"]}]}],
+    })
+    assert by_layer.layers[0].where == [sp.model.spec.Filter("IpsiContra", include=["Contra"])], "it survives the wire"
+    assert "where" not in _spec().to_dict()["layers"][0], "written only when set"
+    by_figure = _spec(filters=[sp.model.spec.Filter("IpsiContra", include=["Contra"])])
+    assert _drawn(_figure_of(by_layer, "1", "1")) == _drawn(_figure_of(by_figure, "1", "1"))
+    assert set(_drawn(_figure_of(by_layer, "1", "1"))) == {"RHAM", "RRF"}
 
 
 def test_the_key_can_be_filtered_like_any_key():

@@ -14,16 +14,34 @@
  * (`scistackplot.reduce.derived_keys`); the edits are `derivedKeys.ts`
  * (`withComparisonKey` and friends, through `plotSpecReducer`). The two key
  * pickers are `useKeyPairs`, the ones `where=` uses: picking a column of
- * another variable joins it in the same edit. A plot's own only: the
- * project stores no comparison key.
+ * another variable joins it in the same edit.
+ *
+ * The PROJECT keeps a library of them (`scidb.store.derived_keys`): "Save
+ * to project" stores a row's definition and the column it joins; another
+ * plot (or a statistics design) lists it under "From the project" and "Use
+ * in this plot" takes a copy, joining the column. A plot only ever draws
+ * with its own copy (`model.derived.merged`), so a project comparison never
+ * changes a plot that did not ask for it.
+ *
+ * A NAMED `where=` is one of these plus a filter on its level: each row's
+ * "Plot" select keeps every row, or only one outcome's (`withKeptOutcome`,
+ * an ordinary `PlotSpec.filters` entry). So its ONE home is Figure > Filters,
+ * under `where=` ("Named comparisons"); a layer's Derived keys says where it
+ * is. (It was inside that collapsed disclosure until 2026-12-13, where it
+ * was not found; the rail's tabs all stay mounted, so two homes would be two
+ * copies of every control.)
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
-import { colourByLabel } from './colourBy'
+import { callBackend } from '../../api'
+import { colourByLabel, colourByValue } from './colourBy'
+import { joinedFor } from './keyMatches'
+import { DERIVED_KEYS_CHANGED_EVENT } from './useProjectDerivedKeys'
 import {
   DEFAULT_OUTCOME_LABELS, DIFFER, EQUAL, comparisonKeyNames, comparisonKeyProblem, comparisonKeyText,
-  freshKeyName, setComparisonSides, setOutcomeLabel, type DerivedKeys, type Outcome,
+  comparisonKeyOf, comparisonsToUse, freshKeyName, keptOutcome, sameComparison, setComparisonSides, setOutcomeLabel,
+  type DerivedKeys, type Outcome, type ProjectComparison,
 } from './derivedKeys'
 import { useKeyPairs } from './useKeyPairs'
 
@@ -38,6 +56,8 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
   const [problem, setProblem] = useState('')
   const own = (spec?.derived_keys ?? {}) as DerivedKeys
   const names = comparisonKeyNames(own)
+  // The project's library (none for a CSV plot, which has no project).
+  const project: ProjectComparison[] = s.projectDerivedKeys?.comparisons ?? []
   if (!spec || (keys.length < 1 && names.length === 0)) return null
 
   // Every name a key of the plot already has (a derived key's included).
@@ -71,6 +91,47 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
     } catch (err) {
       setError((err as Error).message)
       return false
+    }
+  }
+
+  /** Store the plot's key `name` for the project, with the column it joins. */
+  const saveToProject = async (name: string) => {
+    const key = own[name]
+    const joined = joinedFor(spec, key.compare_with ?? '')
+    setError('')
+    setProblem('')
+    try {
+      console.info('[Plot Studio] comparison_key save to project', name, comparisonKeyText(key), joined ? `joins ${colourByLabel(joined)}` : '')
+      await callBackend('set_derived_key', {
+        name, source: key.source ?? null, compare_with: key.compare_with, levels: key.levels ?? {},
+        join: joined ? { variable: joined.variable, column: joined.column ?? null } : null,
+      })
+      window.dispatchEvent(new CustomEvent(DERIVED_KEYS_CHANGED_EVENT))
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  /** Take a copy of the project's comparison `stored` into this plot,
+   *  joining the column its second key is read from. */
+  const useFromProject = async (stored: ProjectComparison) => {
+    setError('')
+    setProblem('')
+    try {
+      const picked = stored.join
+        ? await resolveRight(colourByValue({ variable: stored.join.variable, column: stored.join.column ?? null }))
+        : { right: stored.compare_with }
+      if (picked === null) return
+      const key = { ...comparisonKeyOf(stored), compare_with: picked.right }
+      const missing = [key.source, ...(stored.join ? [] : [key.compare_with])].filter(side => side && !keys.includes(side))
+      if (missing.length > 0) {
+        setProblem(`${stored.name} compares ${comparisonKeyText(key)}, and this plot has no ${missing.join(' or ')}.`)
+        return
+      }
+      console.info('[Plot Studio] comparison_key use from project', stored.name, comparisonKeyText(key), stored.join ?? '')
+      dispatchSpec({ type: 'setComparisonKey', name: stored.name, key, ...('join' in picked && picked.join ? { join: picked.join } : {}) })
+    } catch (err) {
+      setError((err as Error).message)
     }
   }
 
@@ -114,8 +175,8 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
 
   return (
     <div data-testid="comparison-keys" data-keys={names.join(',')} style={{ marginTop: 6 }}>
-      <div style={styles.hint} title="A key with two levels: one for the rows where two keys are the same, one for the rows where they differ. Colour or split a layer by it, like any key.">
-        From a comparison of two keys
+      <div style={styles.ruleTitle} title="A named where=: a key with two levels, one for the rows where two keys are the same and one for the rows where they differ. Plot only one of them here, or colour or split a layer by it like any key.">
+        Named comparisons
       </div>
       {names.map(name => {
         const key = own[name]
@@ -150,6 +211,21 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
                 ✕
               </button>
             </div>
+            {s.projectDerivedKeys && !s.csvPath && (
+              sameComparison(key, project.find(stored => stored.name === name)) ? (
+                <div style={styles.hint} data-testid="comparison-key-in-project">In the project: other plots and statistics can use it.</div>
+              ) : (
+                <button
+                  type="button"
+                  style={styles.linkButton}
+                  data-testid="comparison-key-save"
+                  title={`Store ${name} for the project, so other plots and statistical tests can use it by name (Figure tab, Filters, "From the project"). ${project.some(stored => stored.name === name) ? 'Replaces the definition the project has.' : ''}`}
+                  onClick={() => void saveToProject(name)}
+                >
+                  {project.some(stored => stored.name === name) ? 'Update in project' : 'Save to project'}
+                </button>
+              )
+            )}
             <div style={rowStyle}>
               {leftSelect(left, next => void store(name, next, null, false), 'comparison-key-left', [name])}
               <span style={styles.hint}>=</span>
@@ -174,6 +250,26 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
                 </label>
               ))}
             </div>
+            <label style={rowStyle}>
+              <span style={styles.hint}>Plot</span>
+              <select
+                data-testid="comparison-key-keep"
+                aria-label={`Which rows of ${name} are plotted`}
+                value={keptOutcome(spec, name) ?? ''}
+                style={text}
+                title={`Plot every row, or only the rows where ${label(left)} equals (or differs from) ${label(right)}. Stored as a filter on ${name}: the caption says "Only where: ${name} = …".`}
+                onChange={e => {
+                  const outcome = (e.target.value || null) as Outcome | null
+                  console.info('[Plot Studio] comparison_key keep', name, outcome ?? 'all')
+                  dispatchSpec({ type: 'keepComparisonOutcome', name, outcome })
+                }}
+              >
+                <option value="">all rows</option>
+                {([EQUAL, DIFFER] as Outcome[]).filter(outcome => key.levels?.[outcome]).map(outcome => (
+                  <option key={outcome} value={outcome}>only {key.levels?.[outcome]}</option>
+                ))}
+              </select>
+            </label>
           </div>
         )
       })}
@@ -197,8 +293,30 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
           title="A key with two levels, read off whether two keys are the same on each row (a muscle's side and the gait cycle's side: Ipsi / Contra). Colour or split a layer by it."
           onClick={() => { setProblem(''); setDraft({ left: keys[0] }) }}
         >
-          + Key from a comparison…
+          + Named comparison…
         </button>
+      )}
+      {comparisonsToUse(project, own, taken).length > 0 && (
+        <div data-testid="comparison-keys-project" style={{ marginTop: 4 }}>
+          <div style={styles.hint}>From the project</div>
+          {comparisonsToUse(project, own, taken).map(stored => (
+            <div key={stored.name} style={rowStyle} data-testid="comparison-key-project" data-key={stored.name}>
+              <span style={{ ...styles.hint, flex: '1 1 120px' }}>
+                <b>{stored.name}</b>: {stored.source} = {stored.join ? `${stored.join.variable}${stored.join.column ? `.${stored.join.column}` : ''}` : stored.compare_with}
+                {' '}({[stored.levels.equal, stored.levels.differ].filter(Boolean).join(' / ')})
+              </span>
+              <button
+                type="button"
+                style={styles.linkButton}
+                data-testid="comparison-key-use"
+                title={`Use ${stored.name} in this plot: filter, colour or split by it${stored.join ? `; joins ${stored.join.variable}${stored.join.column ? `.${stored.join.column}` : ''}` : ''}`}
+                onClick={() => void useFromProject(stored)}
+              >
+                Use in this plot
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       {(problem || error) && <div style={styles.customWarn} data-testid="comparison-key-error">{problem || error}</div>}
     </div>

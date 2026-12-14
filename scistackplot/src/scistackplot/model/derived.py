@@ -115,7 +115,13 @@ def merged(
 ) -> dict[str, DerivedKey]:
     """The definitions in effect: the project's, with the plot's own winning
     by NAME (an override replaces the whole definition, an empty one switches
-    the key off). The project's order first, then the plot's new names."""
-    out = dict(project or {})
+    the key off). The project's order first, then the plot's new names.
+
+    Only the project's MAPPING keys are in effect everywhere. Its comparison
+    keys (a named ``where=``) are a library: a comparison drops the rows that
+    lack a side and may read a column that has to be joined, so a plot or a
+    design has one only by holding a copy of it (its own entry of that name;
+    plan-named-where-filters, stage 3)."""
+    out = {name: key for name, key in (project or {}).items() if not key.is_comparison}
     out.update(own or {})
     return out

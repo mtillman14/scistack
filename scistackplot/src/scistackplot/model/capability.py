@@ -650,7 +650,10 @@ def capabilities(
         # One entry per layer: its slots and what each resolved to, whether
         # it is drawn and why not, and the plot types it may switch to
         # (`layer_summary`, the one owner).
-        "layers": layer_summary(spec, table, entries),
+        "layers": layer_summary(spec, table, entries, roles),
+        # Figure > "One panel per": every key inside the figure and whether
+        # it is a panel each (`panel_key_report`, the one list the rail shows).
+        "panel_keys": panel_key_report(spec, table, roles),
         "add_layer": add_layer_kinds(spec),
         **level_lists(spec, table, schema_keys),
         # The Time zone control: whether a datetime is in play, the mode, and
@@ -824,6 +827,7 @@ def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = 
         "empty": True,
         "marks": [],
         "panels": {"labels": {}, "conflicts": {}},
+        "panel_keys": [],
         "references": [],
         "shape": "",
         "raw_shape": "",
@@ -1497,7 +1501,39 @@ def axis_line_entry(layer, lead, shape: "Shape | None") -> dict:
     }
 
 
-def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None) -> list[dict]:
+def panel_key_report(spec: PlotSpec, table: LongTable, roles: dict) -> list[dict]:
+    """Figure > "One panel per": ``[{key, panel}]`` for every key drawn
+    inside a figure (the keys below the plot level, outermost first, then a
+    table's column factors), and whether it is a panel each (its completed
+    role is FACET). Empty without a plot level.
+
+    The one list the rail shows. It used to work the rows out from each
+    layer's Group by, so a key no layer was split by could not be made a
+    panel, and a column factor could be shown ticked while it was averaged
+    (2026-12-13). Ticking a key here is enough: a panel key always splits
+    the marks (``partition.split_set``)."""
+    from . import levels as layer_levels
+    from .roles import hierarchy_keys
+    from .spec import Role
+
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    if source.figure_level is None:
+        return []
+    depths = table.factor_depths
+    cut = layer_levels.figure_cut(spec, depths, quiet=True)
+    inside = [key for key in hierarchy_keys(table) if depths[key] > cut]
+    names = [*inside, *(f.name for f in table.field_factors if f.name not in inside)]
+    report = [{"key": name, "panel": roles.get(name) is Role.FACET} for name in names]
+    Log.debug(
+        "[partition] one panel per: %s of %s",
+        [row["key"] for row in report if row["panel"]], names, layer="scistackplot",
+    )
+    return report
+
+
+def layer_summary(
+    spec: PlotSpec, table: LongTable, kind_entries: list[dict] | None = None, roles: dict | None = None,
+) -> list[dict]:
     """One entry per layer of ``spec`` (axis lines included), for the rail:
 
     ``name`` / ``kind`` / ``group``
@@ -1552,6 +1588,9 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
         and spec.y_measure in table.measure_names
         and table.shape_of(spec.y_measure) is Shape.CATEGORICAL
     )
+    from .spec import Role
+
+    panels = [name for name, role in (roles or {}).items() if role is Role.FACET]
     level_keys = hierarchy_keys(table)
     level_depths = table.factor_depths
     problems = group_problem(source.layers)
@@ -1625,6 +1664,7 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
             mark_level=source.mark_level,
             numeric=numeric,
             needs_sample=layer.kind in SAMPLE_NEEDING_KINDS and layer.kind is not PlotKind.BAND,
+            roles=source.roles,
         )
         # Line and "Mean ± spread" are ONE plot type under a plot level (L2):
         # the level says which is drawn (`levels.settle`), so the band is
@@ -1707,6 +1747,8 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                     # The column factor, once keys are read from the column
                     # names: a chip like any key (levels.keyed_fields).
                     fields=layer_levels.keyed_fields(part) if part is not None and levelled else [],
+                    # The figure's panel keys: split, so not a choice here.
+                    panels=panels,
                 ),
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
                 "style": list(style_settings(shown_kind)),

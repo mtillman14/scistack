@@ -262,16 +262,18 @@ def test_three_keys_all_between_panels(table):
     assert sorted(m["y"] for m in _marks(figure)) == sorted(_height(t, c) for t in TRIALS for c in CYCLES)
 
 
-def test_a_key_arranged_as_a_panel_but_not_ticked_is_averaged(table, caplog):
-    """Group by alone splits: an arrangement stored for a key the Group by
-    leaves out does not bring the split back."""
+def test_a_key_arranged_as_a_panel_splits_whatever_the_group_by_says(table, caplog):
+    """A panel key always splits the marks (user, 2026-12-13; it used to be
+    "Group by alone splits", which let "One panel per" show a key ticked
+    that was averaged). The Group by leaves side out; the panel brings it."""
     import logging
 
     with caplog.at_level(logging.DEBUG):
         figure = _figure(table, ["subject", "trial"], roles={"side": PANEL})
-    assert "side is arranged as facet but the Group by averages it: averaged" in caplog.text
-    assert len(figure.panels) == 1
-    assert [m["y"] for m in _marks(figure)] == [12.5, 22.5, 32.5]
+    assert "a panel per ['side'] splits the marks too" in caplog.text
+    assert "arranged as facet but the Group by averages it" not in caplog.text
+    assert [panel.title for panel in figure.panels] == ["L", "R"]
+    assert len(_marks(figure)) == 2 * len(TRIALS), "a line per trial in each side's panel"
 
 
 def test_the_figure_level_takes_keys_out_of_the_arrangement(table):

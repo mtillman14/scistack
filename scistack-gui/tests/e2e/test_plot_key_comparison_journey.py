@@ -196,6 +196,14 @@ MUSCLE = {"LHAM": "HAM", "RHAM": "HAM"}
 MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R"}
 
 
+def _says(page, text: str) -> None:
+    """Wait until the page says ``text`` (the caption lands with its figure)."""
+    try:
+        page.wait_for_function("text => document.body.innerText.includes(text)", arg=text, timeout=30_000)
+    except Exception as exc:
+        raise AssertionError(f"the page never said {text!r}: {page.inner_text('body')[-600:]}") from exc
+
+
 def _lines(page) -> str:
     return "d.figure && JSON.stringify([(d.figure.lines.L || [])[0], (d.figure.lines.R || [])[0]])"
 
@@ -315,4 +323,162 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     _body(resolved.value)
     assert _sent(resolved.value)["factor_variables"] == [], "joined only for the comparison: un-joined with it"
     wait(page, f"{_lines(page)} === '[6,7]' && d.rows.length === 0")
+
+    # --- a NAMED where= (plan-named-where-filters, 2026-12-13) ---------------
+    # The same condition again, then "Name…": it becomes a comparison key
+    # (True / False) and a filter on its level, and leaves key_matches.
+    page.get_by_test_id("key-comparison-add").click()
+    wait(page, "d.draft")
+    draft = page.get_by_test_id("key-comparison-draft")
+    draft.get_by_test_id("key-comparison-left").select_option("MuscleSide")
+    wait(page, f"d.draft && d.draft.right.some(o => o[0] === {column!r})")
+    with _resolving(page, '"key_matches":[["MuscleSide","side"]]') as resolved:
+        draft.get_by_test_id("key-comparison-right").select_option(column)
+    _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 1 && !d.draft")
+
+    page.get_by_test_id("key-comparison-name-start").click()
+    box = page.get_by_test_id("key-comparison-name")
+    # A name a key already has is refused, in words.
+    box.fill("MuscleSide")
+    page.get_by_test_id("key-comparison-name-ok").click()
+    wait(page, "d.error && d.error.includes('MuscleSide') && d.rows.length === 1")
+    box.fill("OwnLeg")
+    with _resolving(page, '"OwnLeg"') as resolved:
+        box.press("Enter")
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert sent["key_matches"] == [], "the pair is stored once: on the key"
+    assert sent["derived_keys"]["OwnLeg"] == {
+        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "True", "differ": "False"},
+    }, sent["derived_keys"]
+    assert sent["filters"] == [{"column": "OwnLeg", "include": ["True"]}], sent["filters"]
+    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")], "the key reads the joined column"
+    named = page.get_by_test_id("rail-group-Figure").get_by_test_id("comparison-keys")
+    named.locator('[data-testid="comparison-key"][data-key="OwnLeg"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("comparison-keys").count() == 1, "one editor in the rail"
+    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 0")
+    assert page.get_by_test_id("comparison-key-keep").input_value() == "equal"
+    _says(page, "Only where: OwnLeg = True")
+    dom(page, server, "6-named")
+
+    # The other outcome: each muscle on the other leg's cycles.
+    with _resolving(page, '"include":["False"]') as resolved:
+        page.get_by_test_id("comparison-key-keep").select_option("differ")
+    _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[11,2]'")
+    _says(page, "Only where: OwnLeg = False")
+
+    # Renaming an outcome: the filter follows, the same rows stay.
+    with _resolving(page, '"include":["Contra"]') as resolved:
+        page.get_by_test_id("comparison-key-differ").fill("Contra")
+        page.get_by_test_id("comparison-key-differ").press("Enter")
+    _body(resolved.value)
+    assert _sent(resolved.value)["filters"] == [{"column": "OwnLeg", "include": ["Contra"]}]
+    wait(page, f"{_lines(page)} === '[11,2]'")
+    _says(page, "Only where: OwnLeg = Contra")
+    assert page.get_by_test_id("comparison-key-keep").input_value() == "differ"
+
+    # Renaming the key: the filter follows that too.
+    with _resolving(page, '"IpsiContra"') as resolved:
+        page.get_by_test_id("comparison-key-name").fill("IpsiContra")
+        page.get_by_test_id("comparison-key-name").press("Enter")
+    _body(resolved.value)
+    assert _sent(resolved.value)["filters"] == [{"column": "IpsiContra", "include": ["Contra"]}]
+    wait(page, f"{_lines(page)} === '[11,2]'")
+    _says(page, "Only where: IpsiContra = Contra")
+
+    # All rows: the key stays (to colour or split by), nothing is filtered.
+    with _resolving(page, '"filters":[]') as resolved:
+        page.get_by_test_id("comparison-key-keep").select_option("")
+    _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[6,7]'")
+    assert "Only where" not in page.inner_text("body")
+
+    # The layer's Derived keys names it and says where it is edited.
+    assert page.get_by_test_id("layer-derived-keys-filter-hint").get_attribute("data-keys") == "IpsiContra"
+
+    # --- stage 2: ONE layer's rows (Layer settings, "Rows") -------------------
+    page.get_by_test_id("rail-tab-layers").click()
+    rows = page.locator('[data-testid="layer-rows-keep"][data-key="IpsiContra"]')
+    with _resolving(page, '"where"') as resolved:
+        rows.select_option("equal")
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert sent["layers"][0]["where"] == [{"column": "IpsiContra", "include": ["True"]}], sent["layers"][0]
+    assert sent["filters"] == [], "the layer's own filter is not the figure's"
+    wait(page, f"{_lines(page)} === '[1,12]'")
+    _says(page, "Only where: EmgNorm: IpsiContra = True")
+    with _resolving(page) as resolved:
+        rows.select_option("")
+    _body(resolved.value)
+    assert "where" not in _sent(resolved.value)["layers"][0]
+    wait(page, f"{_lines(page)} === '[6,7]'")
+    page.get_by_test_id("rail-tab-figure").click()
+
+    # --- stage 3: the project's library ---------------------------------------
+    # "Save to project" stores the definition and the column it joins.
+    with page.expect_response(lambda r: "/api/schema/derived-keys" in r.url and r.request.method == "POST") as saved:
+        page.get_by_test_id("comparison-key-save").click()
+    stored = saved.value.json()["comparisons"]
+    assert stored == [{
+        "name": "IpsiContra", "source": "MuscleSide", "compare_with": "side",
+        "levels": {"equal": "True", "differ": "Contra"}, "join": {"variable": "Segmented", "column": "side"},
+    }], stored
+    page.get_by_test_id("comparison-key-in-project").wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("comparison-keys-project").count() == 0, "held by this plot: not offered again"
+
+    # ✕: the key goes, and so does the column joined only for it.
+    with _resolving(page) as resolved:
+        page.get_by_test_id("comparison-key-remove").click()
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert list(sent.get("derived_keys") or {}) == ["Muscle", "MuscleSide"] and sent["factor_variables"] == [], sent
+    wait(page, f"{_lines(page)} === '[6,7]'")
+
+    # The plot no longer holds it; the project does, and offers it. The
+    # project's copy changes nothing until it is used (still [6, 7] above).
+    offer = page.locator('[data-testid="comparison-key-project"][data-key="IpsiContra"]')
+    offer.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert "MuscleSide = Segmented.side" in offer.inner_text() and "True / Contra" in offer.inner_text()
+    # "Use in this plot": a copy, and the column joined again, in one edit.
+    with _resolving(page, '"IpsiContra"') as resolved:
+        offer.get_by_test_id("comparison-key-use").click()
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert sent["derived_keys"]["IpsiContra"] == {
+        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "True", "differ": "Contra"},
+    }, sent["derived_keys"]
+    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")]
+    page.get_by_test_id("comparison-key-in-project").wait_for(timeout=STEP_TIMEOUT_MS)
+    with _resolving(page, '"include":["True"]') as resolved:
+        page.get_by_test_id("comparison-key-keep").select_option("equal")
+    _body(resolved.value)
+    wait(page, f"{_lines(page)} === '[1,12]'")
+
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_the_projects_dialog_lists_a_named_comparison_and_removes_it(page, server):
+    """Header, ⋯ > Derived keys: the project's named comparisons are listed
+    (made in a plot, "Save to project"), each with ✕."""
+    open_canvas(page, server)
+    ipsi = {
+        "name": "IpsiContra", "source": "MuscleSide", "compare_with": "side",
+        "levels": {"equal": "Ipsi", "differ": "Contra"}, "join": {"variable": "Segmented", "column": "side"},
+    }
+    reply = page.request.post(page.url.rstrip("/") + "/api/schema/derived-keys", data=ipsi)
+    assert reply.ok, reply.text()
+    page.get_by_test_id("header-more").click()
+    with page.expect_response(lambda r: "/api/schema/derived-keys" in r.url and r.request.method == "GET"):
+        page.get_by_test_id("derived-keys-button").click()
+    listed = page.locator('[data-testid="derived-keys-dialog"] [data-testid="derived-keys-comparison"][data-key="IpsiContra"]')
+    listed.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert "MuscleSide = Segmented.side" in listed.inner_text() and "Ipsi / Contra" in listed.inner_text()
+    assert "Save to project" in page.get_by_test_id("derived-keys-comparison-hint").inner_text(), "the dialog says where one is made"
+    screenshot(page, server, "dialog-named-comparison")
+    with page.expect_response(lambda r: "/api/schema/derived-keys/delete" in r.url) as deleted:
+        listed.get_by_test_id("derived-keys-comparison-remove").click()
+    assert deleted.value.json()["comparisons"] == []
+    listed.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
     assert page.smoke_errors == [], page.smoke_errors

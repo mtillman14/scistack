@@ -351,14 +351,17 @@ def complete_assignment(spec: PlotSpec, table: LongTable) -> Assignment:
                     name, said.value, layer=LAYER,
                 )
                 roles[name] = Role.COLLAPSE
-            elif said is not None and said is not role and name in getattr(spec, "split_fields", ()):
+            elif (
+                said not in (None, role, Role.FACET, Role.GROUP)
+                and name in getattr(spec, "split_fields", ())
+            ):
                 # The layer's "One ... per" splits the marks by this column
                 # factor (a panel each by default), and a role stored for it
                 # says otherwise. The stored role wins; said aloud because the
                 # rail shows the factor ticked under "One panel per" for any
                 # stored role but GROUP (2026-12-13: no panels, cause not found).
                 Log.warn(
-                    "[partition] %s is in the Group by (%s by default) but the plot stores the "
+                    "[partition] %s splits the marks (%s by default) but the plot stores the "
                     "role %s for it: drawn as %s. Stored roles: %s",
                     name, role.value, said.value, said.value,
                     {key: value.value for key, value in roles.items()}, layer=LAYER,
@@ -562,20 +565,22 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     # those keys now say how its columns are split, so the column factor is
     # averaged within each mark like any key a Group by leaves out, instead
     # of one panel per column.
-    # ... unless the layer's Group by names the column factor too
-    # (``levels.split_fields``): then each column is its own mark, a panel
-    # each by default like any table's columns (an explicit GROUP role puts
-    # them on the same axes). User, 2026-12-13: defining a derived key took
-    # away "one panel per ColName".
+    # ... unless the column factor splits the marks too
+    # (``levels.split_fields``): the layer's "One line per" names it, or the
+    # figure draws a panel each for it. Then each column is its own mark, on
+    # the same axes: where a key goes is Figure > "One panel per" alone (a
+    # stored FACET role), so ticking it in "One line per" never makes panels
+    # (user, 2026-12-13: the two controls must not answer one question; until
+    # then a ticked column factor was a panel each by default).
     keyed = set(layer_levels.keyed_fields(table))
     split = set(getattr(spec, "split_fields", ()))
     for name in fields:
-        derived[name] = Role.COLLAPSE if name in keyed and name not in split else Role.FACET
+        derived[name] = Role.FACET if name not in keyed else Role.GROUP if name in split else Role.COLLAPSE
     if fields:
         Log.debug(
             "[figure_level] fields=%s -> %s", fields,
             "panels" if not keyed
-            else "one mark per column (keys read from their names; in the Group by)" if split & keyed
+            else "one mark per column, on the same axes unless a panel each is stored" if split & keyed
             else "averaged (keys read from their names)",
             layer=LAYER,
         )

@@ -1,6 +1,26 @@
 # Plan: named `where=` filters (named comparisons)
 
-Status: DRAFT 2026-12-13, awaiting approval. Nothing built.
+Status: BUILT 2026-12-13, stages 1 to 4 (written up in
+`docs/claude/derived-keys-project-store.md`, "A named where="). Stage 5 is
+OUT. Stage 3's stored shape was to be settled together; the user then said
+"please implement the rest of the stages", so a shape was chosen (a second
+table, `_derived_key_comparison`; the project's comparisons are a library a
+plot copies from) and is described in that note for review.
+
+Decided by the user (2026-12-13):
+- Naming can be in Plot Studio or the header's Derived keys window ("doesn't
+  matter"). Built in Plot Studio, Figure > Filters.
+- Default outcome names: `True` / `False` (not `Same` / `Different`).
+- Stage 5 (pipeline `where=`): left out.
+- Also wanted: plot only one outcome's rows (only Ipsi). Built: the "Plot"
+  select of a named comparison.
+
+Differences from the draft below:
+- The comparison-key editor has ONE home, Figure > Filters ("Named
+  comparisons"). It left the layer's Derived keys disclosure, which keeps a
+  line pointing to it (both tabs stay mounted: two homes were two copies).
+- Title and file name are unchanged (they never named a `where=`); the
+  caption says the name.
 
 ## The request (user, 2026-12-13)
 

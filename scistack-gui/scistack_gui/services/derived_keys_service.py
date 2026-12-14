@@ -40,14 +40,23 @@ def column_sets(db) -> list[dict]:
 
 
 def describe(db) -> dict:
-    """``{keys, schema_keys, levels, column_sets}``: the stored keys, the
-    schema keys a key may be read from with each one's values in the
-    dataset, and the column sets (:func:`column_sets`)."""
+    """``{keys, comparisons, schema_keys, levels, column_sets}``: the stored
+    MAPPING keys (in effect in every plot), the stored COMPARISON keys (named
+    ``where=``; a library a plot takes a copy from, each with the column to
+    join), the schema keys a key may be read from with each one's values in
+    the dataset, and the column sets (:func:`column_sets`).
+
+    The two kinds are told apart HERE, once, by the store's own field
+    (``compare_with``): a reader of ``keys`` never meets a comparison."""
     from scidb import derived_keys
 
     schema_keys = [str(key) for key in db.dataset_schema_keys]
+    stored = derived_keys(db)
+    comparisons = [entry for entry in stored if entry.get("compare_with")]
+    logger.debug("[derived_keys] describe: %d mapping key(s), comparisons %s", len(stored) - len(comparisons), [c["name"] for c in comparisons])
     return {
-        "keys": derived_keys(db),
+        "keys": [entry for entry in stored if not entry.get("compare_with")],
+        "comparisons": comparisons,
         "schema_keys": schema_keys,
         "levels": {key: [str(v) for v in db.distinct_schema_values(key)] for key in schema_keys},
         "column_sets": column_sets(db),

@@ -558,6 +558,17 @@ def _stacked_filters(spec: PlotSpec, plotted) -> list[Filter]:
                 )
             )
         Log.debug("[compile] filter on plotted %r -> %s", flt.column, out[-1:], layer=LAYER)
+    # A layer's own filters (``Layer.where``): the same step, on that
+    # layer's rows only. A layer alone in the plot has every row.
+    for layer in drawn:
+        for flt in layer.where:
+            out.append(
+                LayerFilter(
+                    column=flt.column, include=flt.include, exclude=flt.exclude,
+                    minimum=flt.minimum, maximum=flt.maximum, layers=(layer.name,),
+                )
+            )
+            Log.debug("[compile] layer %s: its own filter on %r -> %s", layer.name, flt.column, out[-1], layer=LAYER)
     return out
 
 
@@ -664,6 +675,9 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
         ),
     )
     lead_values = {name: getattr(lead, name) for name in REDUCTION_FIELDS} if lead else {}
+    if lead is not None:
+        # A panel key always splits the marks (partition.split_set, the owner).
+        lead_values["group_by"] = partition.split_set(lead.group_by, spec.roles)
     compiled = CompiledSpec(
         measures=[Y_MEASURE] if lead is not None else [],
         x_measure=X_MEASURE if lead is not None and lead.kind in slot_rules.XY_KINDS else None,

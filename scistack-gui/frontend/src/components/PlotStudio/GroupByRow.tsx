@@ -9,7 +9,7 @@
 // which are chosen, why one is refused, and the sentence. This row only
 // toggles a key and writes the resulting set.
 import { styles } from './plotStudioStyles'
-import { everyGroupByKey, toggledGroupBy } from './groupBy'
+import { everyGroupByKey, noGroupByKey, toggledGroupBy } from './groupBy'
 import type { GroupByInfo } from './plotStudioTypes'
 
 interface Props {
@@ -80,13 +80,18 @@ export function GroupByRow({ layer, info, levelName, onChange, onKeyOrder }: Pro
           data-testid="group-by-one-per-figure"
           disabled={info.keys.length === 0}
           title="Split by nothing inside a figure: one mark per figure, the mean of its records"
-          onClick={() => write([...info.figure_keys], 'one per figure')}
+          onClick={() => write(noGroupByKey(info), 'one per figure')}
           style={styles.linkButton}
         >
           One per figure
         </button>
       </div>
       <div style={styles.hint} data-testid="layer-averages">{info.marks_text}</div>
+      {(info.panel_keys ?? []).length > 0 && (
+        <div style={styles.hint} data-testid="layer-panel-keys" data-keys={(info.panel_keys ?? []).join(',')}>
+          In each {(info.panel_keys ?? []).map(levelName).join(' × ')} panel: a panel key always splits the lines, so it is chosen in the Figure tab, Panels.
+        </div>
+      )}
       {onKeyOrder && info.keys.length > 1 && (
         <div style={{ ...styles.factorRow, justifyContent: 'flex-end' }}>
           <button

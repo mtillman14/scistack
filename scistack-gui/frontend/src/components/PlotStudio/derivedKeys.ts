@@ -10,8 +10,8 @@
  * share them.
  */
 
-import type { DerivedKey, FactorVariable, PlotSpec } from '../../generated/api-types.js'
-import { groupingInUse } from './keyMatches.js'
+import type { DerivedKey, FactorVariable, Filter, PlotSpec } from '../../generated/api-types.js'
+import { comparisonsOf, groupingInUse, removeComparison } from './keyMatches.js'
 import { groupingName, removeGroupingVariable } from './layers.js'
 
 /** One definition (the generated spec type). `source` null: the column
@@ -21,9 +21,12 @@ export type { DerivedKey }
 export type DerivedKeys = Record<string, DerivedKey>
 
 interface KeyedLayer {
+  name?: string
   group_by?: string[] | null
   colour_by?: unknown
   level?: string | null
+  /** The layer's own row filters (`Layer.where`): one on a key follows it. */
+  where?: Filter[] | null
 }
 
 export interface KeyedSpec {
@@ -34,6 +37,8 @@ export interface KeyedSpec {
   /** Key comparisons (`PlotSpec.key_matches`; edited in `keyMatches.ts`). */
   key_matches?: string[][] | null
   factor_variables?: FactorVariable[] | null
+  /** Row filters (`PlotSpec.filters`): one on a key follows its rename. */
+  filters?: Filter[] | null
   roles?: Record<string, unknown> | null
   groups?: string[] | null
   color?: string | null
@@ -133,10 +138,15 @@ const swapped = (keys: string[], from: string, to: string | null) =>
  *  did not, which left the layer naming a key that no longer existed
  *  (found 2026-12-12). The same array when nothing named it. */
 export function layersFollowingKey<L extends KeyedLayer>(layers: L[], from: string, to: string | null): L[] {
-  if (!layers.some(l => l.colour_by === from || l.group_by?.includes(from))) return layers
+  if (!layers.some(l => l.colour_by === from || l.group_by?.includes(from) || l.where?.some(f => f.column === from))) return layers
   return layers.map(layer => {
     const out = { ...layer }
     if (layer.group_by) out.group_by = swapped(layer.group_by, from, to)
+    if (layer.where?.some(f => f.column === from)) {
+      const where = layer.where.flatMap(f => (f.column !== from ? [f] : to === null ? [] : [{ ...f, column: to }]))
+      if (where.length > 0) out.where = where
+      else delete out.where
+    }
     if (layer.colour_by === from) {
       if (to === null) delete out.colour_by
       else out.colour_by = to
@@ -160,6 +170,11 @@ export function specFollowingKey<S extends KeyedSpec>(spec: S, from: string, to:
     next.key_matches = spec.key_matches
       .filter(pair => to !== null || !names(pair))
       .map(pair => pair.map((k, i) => (i < 2 && k === from && to !== null ? to : k)))
+  }
+  // A filter on the key follows it too: left behind, it named a column that
+  // no longer exists and filtered nothing, in silence (found 2026-12-13).
+  if (spec.filters?.some(f => f.column === from)) {
+    next.filters = spec.filters.flatMap(f => (f.column !== from ? [f] : to === null ? [] : [{ ...f, column: to }]))
   }
   return next
 }
@@ -234,8 +249,10 @@ export const EQUAL = 'equal'
 export const DIFFER = 'differ'
 export type Outcome = typeof EQUAL | typeof DIFFER
 
-/** What a new comparison key calls its outcomes until the user names them. */
-export const DEFAULT_OUTCOME_LABELS: Record<Outcome, string> = { equal: 'Same', differ: 'Different' }
+/** What a new comparison key calls its outcomes until the user names them:
+ *  whether the condition `left = right` holds on the row (user, 2026-12-13;
+ *  "Same" / "Different" before). */
+export const DEFAULT_OUTCOME_LABELS: Record<Outcome, string> = { equal: 'True', differ: 'False' }
 
 /** The names of the comparison keys, in the order they were added. */
 export function comparisonKeyNames(keys: DerivedKeys | null | undefined): string[] {
@@ -263,7 +280,7 @@ export function comparisonKeyProblem(keys: DerivedKeys, name: string, left: stri
 }
 
 /** A new comparison key `name`: `left` compared with `right`, its outcomes
- *  called "Same" and "Different" to start from. The same map when the
+ *  called "True" and "False" to start from. The same map when the
  *  definition has a problem (`comparisonKeyProblem`) or the name is taken. */
 export function addComparisonKey(keys: DerivedKeys, name: string, left: string, right: string, taken: string[] = []): DerivedKeys {
   const own = name.trim()
@@ -315,6 +332,7 @@ function joinedColumnInUse(spec: KeyedSpec, name: string): boolean {
 export function withComparisonKey<S extends KeyedSpec>(spec: S, name: string, key: DerivedKey, join?: FactorVariable | null): S {
   const before = spec.derived_keys?.[name]
   let next: S = { ...spec, derived_keys: { ...(spec.derived_keys ?? {}), [name]: key } }
+  next = filtersFollowingOutcomes(next, name, before, key)
   if (join && !(spec.factor_variables ?? []).some(group => groupingName(group) === groupingName(join))) {
     next = { ...next, factor_variables: [...(spec.factor_variables ?? []), join] }
   }
@@ -352,4 +370,151 @@ function droppingUnreadColumns<S extends KeyedSpec>(spec: S, was: DerivedKey | u
     if (joined && !joinedColumnInUse(next, side)) next = removeGroupingVariable(next as PlotSpec, side) as S
   }
   return next
+}
+
+// --- a named where= -----------------------------------------------------------
+//
+// A NAMED `where=` is a comparison key plus an ordinary filter on its level:
+//
+//     IpsiContra = (MuscleSide compared with SegmentedEMG.side): True / False
+//     plot only the rows where IpsiContra is True
+//
+// One owner of the pair (the key), one owner of which rows are kept
+// (`PlotSpec.filters`). The unnamed form is `key_matches` (`keyMatches.ts`).
+
+/** A filter on the comparison key `name` whose outcome names changed
+ *  follows them (`was` -> `now`): a filter that kept "Ipsi" keeps the same
+ *  rows when Ipsi is renamed. An outcome that lost its name leaves the
+ *  filter; a filter left keeping nothing is dropped. */
+function filtersFollowingOutcomes<S extends KeyedSpec>(spec: S, name: string, was: DerivedKey | undefined, now: DerivedKey): S {
+  const named = (filters: Filter[] | null | undefined) => Boolean(filters?.some(f => f.column === name))
+  if (!isComparison(was) || !(named(spec.filters) || spec.layers?.some(l => named(l.where)))) return spec
+  const renamed = new Map<string, string | undefined>()
+  for (const outcome of [EQUAL, DIFFER] as Outcome[]) {
+    const old = was?.levels?.[outcome]
+    if (old && old !== now.levels?.[outcome]) renamed.set(old, now.levels?.[outcome] || undefined)
+  }
+  if (renamed.size === 0) return spec
+  const follow = (values: unknown[] | null | undefined) =>
+    values?.flatMap(v => (!renamed.has(String(v)) ? [v] : renamed.get(String(v)) ? [renamed.get(String(v))] : []))
+  const following = (filters: Filter[]) => filters.flatMap(f => {
+    if (f.column !== name) return [f]
+    const out = { ...f, ...(f.include ? { include: follow(f.include) } : {}), ...(f.exclude ? { exclude: follow(f.exclude) } : {}) } as Filter
+    return f.include && (out.include ?? []).length === 0 ? [] : [out]
+  })
+  const next: S = { ...spec }
+  if (named(spec.filters)) next.filters = following(spec.filters ?? [])
+  // A layer's own filter on the key (`Layer.where`) follows the same way.
+  if (spec.layers?.some(l => named(l.where))) {
+    next.layers = spec.layers.map(layer => {
+      if (!named(layer.where)) return layer
+      const where = following(layer.where ?? [])
+      const out: typeof layer = { ...layer, where }
+      if (where.length === 0) delete out.where
+      return out
+    })
+  }
+  return next
+}
+
+/** The outcome of `key` that `filters` keep alone on the column `name`, or
+ *  null (every row, or a filter this cannot say in one word). */
+function outcomeKept(key: DerivedKey | undefined, filters: Filter[] | null | undefined, name: string): Outcome | null {
+  const include = (filters ?? []).find(f => f.column === name)?.include
+  if (!isComparison(key) || !include || include.length !== 1) return null
+  const only = String(include[0])
+  return only === key?.levels?.[EQUAL] ? EQUAL : only === key?.levels?.[DIFFER] ? DIFFER : null
+}
+
+/** Which outcome of the comparison key `name` the plot keeps: the one a
+ *  filter on the key includes alone, or null. */
+export function keptOutcome(spec: Pick<KeyedSpec, 'derived_keys' | 'filters'> | null | undefined, name: string): Outcome | null {
+  return outcomeKept(spec?.derived_keys?.[name], spec?.filters, name)
+}
+
+/** Which outcome of the comparison key `name` the LAYER `layer` keeps on
+ *  its own rows (`Layer.where`), or null. */
+export function layerKeptOutcome(spec: Pick<KeyedSpec, 'derived_keys' | 'layers'> | null | undefined, layer: string, name: string): Outcome | null {
+  return outcomeKept(spec?.derived_keys?.[name], spec?.layers?.find(l => l.name === layer)?.where, name)
+}
+
+/** `spec` with the layer `layer` drawing only the rows of one outcome of
+ *  the comparison key `name` (null: every row the figure keeps). Written as
+ *  a filter of the layer's own (`Layer.where`); the other layers and the
+ *  figure's filters are not touched. The same spec when the key is no
+ *  comparison, the outcome has no name or there is no such layer. */
+export function withLayerKeptOutcome<S extends KeyedSpec>(spec: S, layer: string, name: string, outcome: Outcome | null): S {
+  const key = spec.derived_keys?.[name]
+  if (!isComparison(key) || !spec.layers?.some(l => l.name === layer)) return spec
+  const label = outcome ? key?.levels?.[outcome] : null
+  if (outcome && !label) return spec
+  const layers = spec.layers.map(l => {
+    if (l.name !== layer) return l
+    const others = (l.where ?? []).filter(f => f.column !== name)
+    const where = label ? [...others, { column: name, include: [label] }] : others
+    const out: typeof l = { ...l, where }
+    if (where.length === 0) delete out.where
+    return out
+  })
+  return { ...spec, layers }
+}
+
+// --- the project's named comparisons (a library) ---------------------------------
+
+/** A comparison key as the project stores it (`scidb.store.derived_keys`):
+ *  its definition, and the variable column its second key is read from
+ *  when that is not a key of the data. */
+export interface ProjectComparison {
+  name: string
+  source: string | null
+  compare_with: string
+  levels: Record<string, string>
+  join?: { variable: string; column?: string | null } | null
+}
+
+/** The definition a plot holds for a project comparison. */
+export const comparisonKeyOf = (stored: ProjectComparison): DerivedKey =>
+  ({ source: stored.source, compare_with: stored.compare_with, levels: { ...stored.levels } })
+
+/** Whether the plot's own key `own` is the project's `stored`, unchanged. */
+export function sameComparison(own: DerivedKey | undefined, stored: ProjectComparison | undefined): boolean {
+  if (!own || !stored || !isComparison(own)) return false
+  const levels = (key: { levels?: Record<string, string> | null }) => JSON.stringify([key.levels?.[EQUAL] ?? '', key.levels?.[DIFFER] ?? ''])
+  return own.source === stored.source && own.compare_with === stored.compare_with && levels(own) === levels(stored)
+}
+
+/** The project's comparisons this plot does not hold (by name): the ones
+ *  "Use in this plot" offers. A name the plot uses for anything else (a
+ *  key of its data, `taken`) is not offered: it could not be told apart. */
+export function comparisonsToUse(project: ProjectComparison[], own: DerivedKeys | null | undefined, taken: string[] = []): ProjectComparison[] {
+  return project.filter(stored => !(stored.name in (own ?? {})) && !taken.includes(stored.name))
+}
+
+/** `spec` plotting only the rows of one outcome of the comparison key
+ *  `name` (null: every row). Written as an ordinary filter on the key. The
+ *  same spec when the key is no comparison or that outcome has no name. */
+export function withKeptOutcome<S extends KeyedSpec>(spec: S, name: string, outcome: Outcome | null): S {
+  const key = spec.derived_keys?.[name]
+  if (!isComparison(key)) return spec
+  const label = outcome ? key?.levels?.[outcome] : null
+  if (outcome && !label) return spec
+  const others = (spec.filters ?? []).filter(f => f.column !== name)
+  return { ...spec, filters: label ? [...others, { column: name, include: [label] }] : others }
+}
+
+/** The `where=` condition at `index` given the name `name`: it becomes a
+ *  comparison key of that name (outcomes True / False) and a filter keeping
+ *  the rows the condition kept (`=`: True, `≠`: False), and leaves
+ *  `key_matches`, so the pair is stored once. A column joined for the
+ *  condition stays joined: the key reads it now. The same spec when there
+ *  is no such condition or the name has a problem (`comparisonKeyProblem`). */
+export function withComparisonNamed<S extends KeyedSpec>(spec: S, index: number, name: string, taken: string[] = []): S {
+  const row = comparisonsOf(spec as PlotSpec)[index]
+  const own = name.trim()
+  const keys = spec.derived_keys ?? {}
+  if (!row || own in keys || comparisonKeyProblem(keys, own, row.left, row.right, taken) !== null) return spec
+  const key: DerivedKey = { source: row.left, compare_with: row.right, levels: { ...DEFAULT_OUTCOME_LABELS } }
+  let next: S = { ...spec, derived_keys: { ...keys, [own]: key } }
+  next = removeComparison(next as PlotSpec, index) as S
+  return withKeptOutcome(next, own, row.op === 'ne' ? DIFFER : EQUAL)
 }

@@ -27,7 +27,7 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
-import { withComparisonKey, withComparisonKeyRenamed, withoutComparisonKey, withOwnKeys, type DerivedKey, type DerivedKeys } from './derivedKeys.js'
+import { withComparisonKey, withComparisonKeyRenamed, withComparisonNamed, withKeptOutcome, withLayerKeptOutcome, withoutComparisonKey, withOwnKeys, type DerivedKey, type DerivedKeys, type Outcome } from './derivedKeys.js'
 import { removeComparison, setComparison, type KeyComparison } from './keyMatches.js'
 import {
   X_SLOT,
@@ -45,6 +45,7 @@ import {
   setKeyOrder,
   setSlotColumns,
   type Arrangement,
+  type LayerSplit,
   type FunctionChoice,
   layersOf,
   leadLayer,
@@ -131,7 +132,7 @@ export type PlotSpecAction =
   // Levels first (layers.ts)
   | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
   | { type: 'removeGroupingVariable'; name: string }
-  | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[]; byDefault?: Arrangement }
+  | { type: 'setArrangement'; key: string; how: Arrangement; keys: string[]; layers?: LayerSplit[]; isField?: boolean }
   | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
   /** The plot's OWN derived keys (`derivedKeys.ownAfter` works them out);
    *  `renamedFrom` -> `renamedTo` (null: removed) is followed by everything
@@ -143,6 +144,12 @@ export type PlotSpecAction =
   | { type: 'setComparisonKey'; name: string; key: DerivedKey; join?: FactorVariable | null }
   | { type: 'renameComparisonKey'; from: string; to: string; taken?: string[] }
   | { type: 'removeComparisonKey'; name: string }
+  /** Plot only the rows of one outcome of a comparison key (null: all). */
+  | { type: 'keepComparisonOutcome'; name: string; outcome: Outcome | null }
+  /** The same for ONE layer's rows (`Layer.where`). */
+  | { type: 'keepLayerComparisonOutcome'; layer: string; name: string; outcome: Outcome | null }
+  /** Name the `where=` condition at `index` (`withComparisonNamed`). */
+  | { type: 'nameKeyComparison'; index: number; name: string; taken?: string[] }
   /** A key comparison of the Filters section (`keyMatches.ts`): the one at
    *  `index` set (past the end: added), `join` the column of another
    *  variable its right side is read from; or removed. */
@@ -250,7 +257,7 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     case 'removeGroupingVariable':
       return removeGroupingVariable(spec, action.name)
     case 'setArrangement':
-      return setArrangement(spec, action.key, action.how, action.keys, action.byDefault)
+      return setArrangement(spec, action.key, action.how, action.keys, action.layers, action.isField)
     case 'setOwnDerivedKeys':
       return withOwnKeys(spec, action.keys, action.renamedFrom, action.renamedTo)
     case 'setComparisonKey':
@@ -259,6 +266,12 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return withComparisonKeyRenamed(spec, action.from, action.to, action.taken)
     case 'removeComparisonKey':
       return withoutComparisonKey(spec, action.name)
+    case 'keepComparisonOutcome':
+      return withKeptOutcome(spec, action.name, action.outcome)
+    case 'keepLayerComparisonOutcome':
+      return withLayerKeptOutcome(spec, action.layer, action.name, action.outcome)
+    case 'nameKeyComparison':
+      return withComparisonNamed(spec, action.index, action.name, action.taken)
     case 'setKeyComparison':
       return setComparison(spec, action.index, action.row, action.join)
     case 'removeKeyComparison':

@@ -14,12 +14,18 @@
  * the comparison (`PlotSpec.factor_variables`): nothing else has to be set,
  * and it does not split or colour the marks. The offers are the ones Colour
  * by shows (`useGroupingOffers`).
+ *
+ * "Name…" gives a condition a name: it becomes a comparison key plus a
+ * filter on its level (`derivedKeys.withComparisonNamed`) and moves to the
+ * "Named comparisons" list below (`ComparisonKeysEditor`),
+ * where it can be renamed, switched between its two outcomes, coloured by.
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
 import { colourByLabel } from './colourBy'
 import { comparisonsOf, comparisonText, groupingInUse, joinedFor, type ComparisonOp, type KeyComparison } from './keyMatches'
+import { comparisonKeyProblem, freshKeyName, type DerivedKeys } from './derivedKeys'
 import { useKeyPairs } from './useKeyPairs'
 
 export function KeyComparisons({ s }: { s: PlotStudioState }) {
@@ -31,6 +37,8 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
   // "+ Add" opens a row that is stored once its right side is chosen: a
   // comparison made up for the user could empty the figure.
   const [draft, setDraft] = useState<{ left: string; op: ComparisonOp } | null>(null)
+  // The row being named ("Name…"), and what is typed so far.
+  const [naming, setNaming] = useState<{ index: number; name: string } | null>(null)
   const rows = comparisonsOf(spec)
   if (!spec || (keys.length < 2 && rows.length === 0)) return null
 
@@ -54,6 +62,24 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
       setError((err as Error).message)
       return false
     }
+  }
+
+  // Every name a key of the plot already has (a derived key's included).
+  const taken = (s.capabilities?.factors ?? []).map(f => f.name)
+  const own = (spec.derived_keys ?? {}) as DerivedKeys
+
+  /** Give the condition at `index` the typed name. */
+  const name = (index: number, typed: string) => {
+    const row = rows[index]
+    const said = own[typed.trim()] ? `${typed.trim()} is already a derived key.` : comparisonKeyProblem(own, typed, row.left, row.right, taken)
+    if (said) {
+      setError(said)
+      return
+    }
+    setError('')
+    console.info('[Plot Studio] key_comparison name', index, comparisonText(row), '->', typed.trim())
+    dispatchSpec({ type: 'nameKeyComparison', index, name: typed.trim(), taken })
+    setNaming(null)
   }
 
   const opSelect = (value: ComparisonOp, onChange: (op: ComparisonOp) => void, testid: string) => (
@@ -99,6 +125,35 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
                 ✕
               </button>
             </div>
+            {naming?.index === index ? (
+              <div style={rowStyle} data-testid="key-comparison-naming">
+                <input
+                  type="text"
+                  autoFocus
+                  data-testid="key-comparison-name"
+                  aria-label={`A name for ${comparisonText(row)}`}
+                  value={naming.name}
+                  style={{ ...styles.wideSelect, flex: '1 1 90px', minWidth: 0 }}
+                  onChange={e => setNaming({ index, name: e.target.value })}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') name(index, naming.name)
+                    if (e.key === 'Escape') setNaming(null)
+                  }}
+                />
+                <button type="button" style={styles.linkButton} data-testid="key-comparison-name-ok" onClick={() => name(index, naming.name)}>Name it</button>
+                <button type="button" style={styles.linkButton} data-testid="key-comparison-name-cancel" onClick={() => { setNaming(null); setError('') }}>Cancel</button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                style={styles.linkButton}
+                data-testid="key-comparison-name-start"
+                title={`Give ${comparisonText(row)} a name: it becomes a key with the levels True and False that the plot is filtered by, and that a layer can be coloured or split by. The caption then says the name.`}
+                onClick={() => { setError(''); setNaming({ index, name: freshKeyName(own, taken) }) }}
+              >
+                Name…
+              </button>
+            )}
             {joined && !groupingInUse(spec, row.right) && (
               <div style={styles.hint} data-testid="key-comparison-joined">
                 {colourByLabel(joined)} is joined for this comparison. It does not split or colour the marks.

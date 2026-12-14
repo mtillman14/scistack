@@ -1230,6 +1230,7 @@ export interface Layer {
   span?: string | null
   summary?: boolean
   visible?: boolean
+  where?: Filter[]
 }
 /**
  * ``scistackplot.Aggregation``: centre and spread over the sample.
@@ -1998,6 +1999,10 @@ export interface SchemaKeyTypeQuery {
  * via the `definition` "DerivedKeyUpdate".
  */
 export interface DerivedKeyUpdate {
+  compare_with?: string | null
+  join?: {
+    [k: string]: string | null
+  } | null
   levels: {
     [k: string]: string
   }

@@ -174,12 +174,17 @@ DerivedKey("MuscleSide", {"equal": "Ipsi", "differ": "Contra"}, compare_with="si
   (`X compares A with B, and V has no B: X is not used.`).
 - **Beside a `where=` on the same keys** the key has one level; that is said
   as a figure warning (`resolve.comparison_key_warnings`).
-- **Storage: the plot only.** The project store (`_derived_key`) holds no
-  comparison key, and the project dialog does not offer one. How derived keys
-  and the rest of a plot's settings are saved (together or in parts) is to be
-  designed later; nothing here should be read as that design.
-- **GUI.** `ComparisonKeysEditor.tsx`, mounted in the Derived keys editor
-  ("+ Key from a comparison…"). The two key pickers are `useKeyPairs.tsx`,
+- **Storage.** A plot draws only with its OWN copy (`PlotSpec.derived_keys`).
+  The project keeps a library of them since 2026-12-13 (below, "The
+  project's library").
+- **GUI.** `ComparisonKeysEditor.tsx`, in Figure > Filters under `where=`
+  ("Named comparisons", "+ Named comparison…"). Its ONE home since
+  2026-12-13: inside a layer's collapsed Derived keys it was not found, and
+  the rail's tabs all stay mounted, so two homes would be two copies of every
+  control. The layer's Derived keys keeps a line saying where it is. NOT in
+  the header's ⋯ > Derived keys dialog, which only lists the project's and
+  says where one is made (its pickers need a plot's keys). The two key
+  pickers are `useKeyPairs.tsx`,
   shared with the Filters section's `where=` row. Pure edits:
   `derivedKeys.ts` (`withComparisonKey`, `withoutComparisonKey`,
   `withComparisonKeyRenamed`, `setOutcomeLabel`, `setComparisonSides`). A
@@ -196,3 +201,105 @@ DerivedKey("MuscleSide", {"equal": "Ipsi", "differ": "Contra"}, compare_with="si
 - **Not built.** Exported plot code does not print derived-key definitions
   (mapping or comparison); more than two outcomes; comparing more than two
   keys.
+
+## A named `where=` (2026-12-13)
+
+Plan: `.claude/plan-named-where-filters.md` (stage 1 built). Asked for: "the
+where= filter doesn't get named anywhere. I would like to name it and
+reference it by name", and to plot only one outcome's rows (only Ipsi: an R
+muscle's panel shows R cycles only).
+
+A named `where=` is NOT a new thing. It is a comparison key plus an ordinary
+filter on its level:
+
+```python
+derived_keys = {"IpsiContra": DerivedKey("MuscleSide", {"equal": "Ipsi", "differ": "Contra"}, compare_with="side")}
+filters = [Filter("IpsiContra", include=["Ipsi"])]
+```
+
+One owner of the pair (the key), one owner of which rows are kept
+(`PlotSpec.filters`, `reduction.ValueFilter`). `key_matches` stays as the
+unnamed form. The named form keeps exactly the rows the unnamed one did
+(`test_a_named_where_keeps_exactly_the_rows_the_unnamed_one_did`).
+
+- **Naming a row.** Figure > Filters, `where=` row, "Name…"
+  (`derivedKeys.withComparisonNamed`): makes the key, writes the filter (`=`
+  keeps the equal outcome, `≠` the other), removes the `key_matches` entry.
+  A column joined for the condition stays joined (the key reads it).
+- **Default outcome names are `True` / `False`** (`DEFAULT_OUTCOME_LABELS`;
+  the user's choice: it says whether the condition holds). "Same" /
+  "Different" before.
+- **Which rows are plotted.** Each named comparison has a "Plot" select: all
+  rows / only <equal name> / only <differ name> (`keptOutcome`,
+  `withKeptOutcome`). It is the same stored filter the level picker above
+  writes.
+- **The filter follows the key.** Renaming the key, renaming an outcome or
+  removing the key carries the filter (`specFollowingKey`,
+  `filtersFollowingOutcomes`). Before, `specFollowingKey` did not look at
+  `filters` at all, so a renamed derived key left a filter on a column that
+  no longer existed, filtering nothing, in silence.
+- **Caption.** `reduction.only_where(spec, display)` is THE list after "Only
+  where": the unnamed pairs, then every filter on a comparison key
+  (`IpsiContra = Ipsi`). Log `[where] only where: [...]` (DEBUG).
+- **Tests.** `test_comparison_keys.py`, `derivedKeys.test.ts` ("a named
+  where="), journey `test_each_muscle_on_its_own_legs_cycles_is_one_filter_row`.
+- Pipeline `where=` is out (user, 2026-12-13).
+
+### One layer's rows: `Layer.where` (stage 2)
+
+`Layer.where: list[Filter]` filters THAT layer's rows only (Layer settings,
+"Rows": `<key>: all / only <equal> / only <differ>`, one select per
+comparison key; `LayerRowsRow.tsx`, `derivedKeys.withLayerKeptOutcome`).
+
+- One reader: `compiled._stacked_filters` turns each into a `LayerFilter`
+  with `layers=(name,)`, the same step a figure filter is
+  (`reduction.ValueFilter`, which already kept other layers' rows for a
+  filter on a plotted variable). The exported code prints it the same way.
+- Caption: `Only where: <layer>: IpsiContra = Ipsi`.
+- Log: `[compile] layer <name>: its own filter on 'IpsiContra' -> ...`.
+- It follows a renamed key, a renamed outcome and a removed key like the
+  figure's filter (`layersFollowingKey`, `filtersFollowingOutcomes`).
+- Tests: `test_a_layers_own_filter_leaves_the_other_layers_rows_alone`,
+  `test_a_lone_layers_own_filter_is_the_figures_filter`.
+
+### The project's library (stage 3)
+
+The stored shape was left to be "settled together"; the user then asked for
+the rest to be built, so this is what was chosen (say if it should change):
+
+- **Table** `_derived_key_comparison` (append-only, one row per key):
+  `key_name, compare_with, join_variable, join_column`. The outcome names
+  are ordinary rows of `_derived_key` (`source` = the first key, levels
+  `equal` / `differ`). A table of its own, not new columns on
+  `_derived_key`, so a project file made earlier keeps opening.
+- **API** (same three functions): `set_derived_key(name, levels, source=,
+  compare_with=, join={"variable", "column"})`; `derived_keys()` entries of
+  a comparison carry `compare_with` and `join`, a mapping key's entry is
+  unchanged; `delete_derived_key` removes both halves. Structure rules are
+  scidb's; what the two outcomes may be called is `DerivedKey.problem`,
+  checked by the GUI handler before storing (400).
+- **A library, not in effect everywhere.** `model.derived.merged` leaves the
+  project's comparison keys out: a comparison drops the rows that lack a side
+  and may need a join, so no plot or design gets one unasked. A plot uses one
+  by holding a copy (`PlotSpec.derived_keys[name]`, plus the join in
+  `factor_variables`).
+- **GUI.** `derived_keys_service.describe` returns them under `comparisons`,
+  never under `keys`. In Figure > Filters: a row's "Save to project" /
+  "Update in project" (or "In the project" when equal, `sameComparison`),
+  and "From the project" lists the ones this plot does not hold with "Use in
+  this plot" (`comparisonsToUse`; joins the stored column through the same
+  `resolveRight` a pick uses). The header's dialog lists them with ✕;
+  removing one from the project leaves every plot's copy alone.
+- Tests: `scidb/tests/test_derived_keys.py`, `test_derived_keys_api.py`,
+  `test_the_projects_comparison_keys_are_a_library_not_in_effect_everywhere`,
+  the journey above and `test_the_projects_dialog_lists_a_named_comparison_and_removes_it`.
+
+### Statistics (stage 4)
+
+A design is a `PlotSpec`, and Stat Studio's rail is Plot Studio's in
+design-only mode, so the same Filters section (and "Named comparisons") is
+its own: a comparison key is a factor of a statistic, and a filter on its
+level filters the rows. Nothing new was built for it but tests:
+`scistackstats/tests/test_derived_keys_stats.py` (a factor, a filter, and
+that a project's comparison is used only by a design that holds it). Stat
+Studio opens only inside VS Code, so no browser journey covers its rail.

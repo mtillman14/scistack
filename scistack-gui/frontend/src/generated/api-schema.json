@@ -1509,6 +1509,38 @@
     },
     "DerivedKeyUpdate": {
       "properties": {
+        "compare_with": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "join": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "levels": {
           "additionalProperties": {
             "type": "string"
@@ -3474,6 +3506,12 @@
         },
         "visible": {
           "type": "boolean"
+        },
+        "where": {
+          "items": {
+            "$ref": "#/$defs/FilterWire"
+          },
+          "type": "array"
         }
       },
       "required": [

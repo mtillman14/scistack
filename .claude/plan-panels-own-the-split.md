@@ -1,6 +1,18 @@
 # Plan: "One panel per" owns its keys; "One line per" cannot contradict it
 
-Status: DRAFT 2026-12-13, awaiting approval. Nothing built.
+Status: BUILT 2026-12-13 (approved the same day). Written up in
+`docs/claude/plot-layers-and-levels.md`, "The panels own their keys".
+
+Decided by the user: unticking a panel key brings it back to "One line per"
+TICKED (no surprise averaging).
+
+Differences from the draft below:
+- Panel keys are KEPT in each layer's stored `group_by` (and added on read by
+  `partition.split_set`) rather than stripped from it. One rule either way:
+  a panel key always splits.
+- A column factor ticked in "One line per" beside derived keys is on the same
+  axes by default (it was a panel each). Otherwise ticking it there would
+  still have been a second way to ask for panels.
 
 ## The report (user, 2026-12-13)
 

@@ -15,14 +15,14 @@
  * another (a muscle's side and the gait cycle's side) is a filter: the
  * Filters section's `where=` (`KeyComparisons.tsx`). NAMING the rows where
  * two keys agree and where they differ ("Ipsi" / "Contra"), to colour or
- * split by, is a comparison key: `ComparisonKeysEditor.tsx`, mounted here.
+ * split by, is a comparison key: `ComparisonKeysEditor.tsx`, in Figure >
+ * Filters beside `where=` (its one home; a line here says so).
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
 import { DerivedKeysGrid, type KeyChange } from './DerivedKeysGrid'
-import { ComparisonKeysEditor } from './ComparisonKeysEditor'
-import { effectiveKeys, isComparison, keysFrom, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
+import { comparisonKeyNames, effectiveKeys, isComparison, keysFrom, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
 
 export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState; variable: string; columns: string[] }) {
   const { dispatchSpec } = s
@@ -112,12 +112,15 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
             <DerivedKeysGrid {...grid} source={source} levels={levelsOf(source)} />
           </div>
         ))}
-        <ComparisonKeysEditor s={s} />
-        {inEffect.length > 0 && (
-          <div style={styles.hint} data-testid="layer-derived-keys-filter-hint">
-            To plot a row only where a key equals another (a muscle's side and the gait cycle's side): Figure tab, Filters, where=.
-          </div>
-        )}
+        {/* Keys from a comparison of two keys have ONE editor, in Figure >
+            Filters ("Named comparisons"): both tabs stay mounted, so a
+            second one here was a second copy of every control (2026-12-13).
+            Said always: it is where the user looked for it. */}
+        <div style={styles.hint} data-testid="layer-derived-keys-filter-hint" data-keys={comparisonKeyNames(own).join(',')}>
+          A key from a comparison of two keys (a muscle's side and the gait cycle's side: Ipsi / Contra), and plotting only
+          the rows where they are equal: Figure tab, Filters.
+          {comparisonKeyNames(own).length > 0 && ` Defined there: ${comparisonKeyNames(own).join(', ')}.`}
+        </div>
         {unopened.length > 0 && (
           <select
             data-testid="layer-derived-keys-open-source"

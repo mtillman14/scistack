@@ -40,8 +40,11 @@ from ..model.spec import KEY_MATCH_DIFFER, CategoricalStat, Filter, LocationFilt
 from ..model.table import category_text
 from .compare import ComparisonPlan
 from scicanonicalhash._cells import nan_count
+from scistacklog import Log
 
 from .series_stats import cell_arrays, collapse_cells
+
+LAYER = "scistackplot"
 
 
 @dataclass(frozen=True)
@@ -417,6 +420,38 @@ def filter_steps(spec: PlotSpec, skip_columns: "frozenset[str]" = frozenset()) -
         MatchKeys.of(pair) for pair in (getattr(spec, "key_matches", None) or [])
     )
     return ReductionPlan(tuple(steps))
+
+
+def only_where(spec: PlotSpec, display: "Callable[[str], str]" = str) -> list[str]:
+    """What a figure's caption says after "Only where": every ``where=`` in
+    effect, in the user's words. THE one list of them.
+
+    - the unnamed ones (``spec.key_matches``): ``MuscleSide = SegmentedEMG.side``;
+    - the NAMED ones: a filter on a comparison key
+      (``DerivedKey.compare_with``), which reads ``IpsiContra = Ipsi``. A
+      named ``where=`` is exactly that pair of things, a comparison key and
+      an ordinary filter on its level, so nothing else stores it
+      (plan-named-where-filters, 2026-12-13).
+    """
+    steps = filter_steps(spec)
+    said = [pair.text_as(display) for pair in steps.of_type(MatchKeys)]
+    # The plot's own keys: a compiled spec keeps them on the spec it was
+    # compiled from (comparison keys are a plot's own only).
+    stored = getattr(spec, "source", None) or spec
+    keys = getattr(stored, "derived_keys", None) or {}
+    for step in steps.of_type(ValueFilter):
+        definition = keys.get(step.column)
+        if definition is None or not getattr(definition, "is_comparison", False):
+            continue
+        # A layer's own filter (``Layer.where``) says which layer.
+        on = f"{', '.join(step.layers)}: " if step.layers else ""
+        if step.include is not None:
+            said.append(f"{on}{step.column} = {' or '.join(step.include) or 'nothing'}")
+        elif step.exclude:
+            said.append(f"{on}{step.column} \u2260 {' or '.join(step.exclude)}")
+    if said:
+        Log.debug("[where] only where: %s", said, layer=LAYER)
+    return said
 
 
 def _texts(values: "list[Any] | None") -> "tuple[str, ...] | None":

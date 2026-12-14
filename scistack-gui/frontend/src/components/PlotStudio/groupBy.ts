@@ -17,6 +17,9 @@ export interface GroupByInfo {
   stored: boolean
   /** The figure's keys: they always split the first shown layer. */
   figure_keys: string[]
+  /** The keys split by the figure's "One panel per": always in the set,
+   *  never offered here (`levels.group_by_report`). */
+  panel_keys?: string[]
   offers: GroupByOffer[]
   averages: string[]
   every_record: boolean
@@ -31,13 +34,19 @@ export interface GroupByInfo {
 
 
 /** The set after toggling `key`, in the offers' order, with the figure's
- *  own keys kept in front (the first shown layer is always split by them). */
+ *  own keys kept in front (the first shown layer is always split by them)
+ *  and the panels' keys kept (they split whatever is ticked here). */
 export function toggledGroupBy(info: GroupByInfo, key: string): string[] {
   const chosen = info.offers.filter(o => (o.key === key ? !o.chosen : o.chosen)).map(o => o.key)
-  return [...info.figure_keys, ...chosen]
+  return [...info.figure_keys, ...chosen, ...(info.panel_keys ?? [])]
 }
 
 /** Every key the layer can be split by: "Every record". */
 export function everyGroupByKey(info: GroupByInfo): string[] {
-  return [...info.figure_keys, ...info.offers.map(o => o.key)]
+  return [...info.figure_keys, ...info.offers.map(o => o.key), ...(info.panel_keys ?? [])]
+}
+
+/** No key ticked: "One per figure" (one mark per panel where there are panels). */
+export function noGroupByKey(info: GroupByInfo): string[] {
+  return [...info.figure_keys, ...(info.panel_keys ?? [])]
 }

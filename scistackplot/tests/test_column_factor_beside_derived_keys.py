@@ -128,10 +128,22 @@ def test_split_fields_are_the_keyed_columns_a_stored_set_names(caplog):
 # --- what is drawn -----------------------------------------------------------------
 
 
+#: Figure > "One panel per", ColName ticked (the one way to ask for panels).
+PANEL_EACH = {"ColName": Role.FACET}
+
+
+def test_one_line_per_column_alone_keeps_the_lines_on_the_same_axes():
+    """Ticking ColName in "One line per" splits the lines and says nothing
+    about panels: where a key goes is "One panel per" alone (2026-12-13)."""
+    _, figure = _first_figure(_spec(["ColName"]))
+    (panel,) = figure.panels
+    assert sorted(_heights(panel)) == [1.0, 11.0, 101.0, 111.0]
+
+
 def test_one_panel_per_column_when_the_group_by_names_the_columns(caplog):
     """The user's panels: one figure per cycle, one panel per ColName, one
     line in each: that column's own trace, not a mean of several."""
-    spec = _spec(["ColName"])
+    spec = _spec(["ColName"], roles=PANEL_EACH)
     with caplog.at_level(logging.DEBUG):
         table, figure = _first_figure(spec)
     assert [panel.key for panel in figure.panels] == [{"ColName": column} for column in PANELS]
@@ -139,12 +151,12 @@ def test_one_panel_per_column_when_the_group_by_names_the_columns(caplog):
         assert _heights(panel) == [_height(column, "1")], column
     # By hand, cycle 1: LHAM 1, LRF 101, RHAM 11, RRF 111.
     assert [_heights(panel) for panel in figure.panels] == [[1.0], [101.0], [11.0], [111.0]]
-    assert "one mark per column (keys read from their names; in the Group by)" in caplog.text
+    assert "one mark per column, on the same axes unless a panel each is stored" in caplog.text
     assert "ColName is arranged as" not in caplog.text
 
 
 def test_every_figure_has_every_columns_panel():
-    _, figures = _figures(_spec(["ColName"]))
+    _, figures = _figures(_spec(["ColName"], roles=PANEL_EACH))
     assert len(figures) == len(TRIALS) * len(CYCLES)
     for figure in figures:
         cycle = str(figure.figure_key["cycle"])
@@ -160,17 +172,47 @@ def test_the_columns_share_the_axes_when_placed_there():
 
 
 def test_the_columns_are_averaged_when_the_group_by_leaves_them_out(caplog):
-    """Group by Muscle alone: one line per muscle, the mean of its two
-    columns. A panel placement stored for ColName changes nothing: placement
-    never splits (the rule that was there, unchanged)."""
-    spec = _spec(["Muscle"], roles={"ColName": Role.FACET})
+    """Group by Muscle alone, nothing said about panels: one line per
+    muscle, the mean of its two columns."""
+    spec = _spec(["Muscle"])
     with caplog.at_level(logging.DEBUG):
         _, figure = _first_figure(spec)
     (panel,) = figure.panels
     # HAM: (1 + 11) / 2 = 6. RF: (101 + 111) / 2 = 106.
     assert sorted(_heights(panel)) == [6.0, 106.0]
-    assert "ColName is arranged as facet but the Group by averages it: averaged" in caplog.text
     assert "averaged (keys read from their names)" in caplog.text
+
+
+@pytest.mark.parametrize("group_by", [None, ["Muscle"], ["Muscle", "MuscleSide"]])
+def test_a_panel_per_column_is_enough_whatever_one_line_per_says(group_by, caplog):
+    """The user's report (2026-12-13): "One panel per" had ColName ticked and
+    one panel was drawn, because "One line per" did not name it. A panel key
+    always splits the marks (``partition.split_set``): the panel tick alone
+    draws a panel per column, each with that column's own line."""
+    spec = _spec(group_by, roles={"ColName": Role.FACET})
+    with caplog.at_level(logging.DEBUG):
+        _, figure = _first_figure(spec)
+    assert [panel.title for panel in figure.panels] == PANELS
+    assert [_heights(panel) for panel in figure.panels] == [[_height(column, "1")] for column in PANELS]
+    assert "arranged as facet but the Group by averages it" not in caplog.text
+    told = _report(spec)
+    assert told["panel_keys"] == ["ColName"], "split by the figure's panels"
+    assert "ColName" not in [o["key"] for o in told["offers"]], "so not a choice in One line per"
+
+
+def test_the_panels_list_is_the_backends_and_names_every_key_inside_the_figure():
+    """Figure > "One panel per" reads ONE list (``capabilities.panel_keys``):
+    every key inside the figure and the columns, ticked where it is a panel."""
+    def rows(spec):
+        table = build_layer_table(spec, lambda *_: _emg())
+        return [(row["key"], row["panel"]) for row in sp.capabilities(spec, table, schema_keys=["subject", "trial", "cycle"])["panel_keys"]]
+
+    assert rows(_spec(["Muscle"])) == [("Muscle", False), ("MuscleSide", False), ("ColName", False)]
+    assert rows(_spec(["Muscle"], roles={"ColName": Role.FACET})) == [("Muscle", False), ("MuscleSide", False), ("ColName", True)]
+    assert rows(_spec(["Muscle"], roles={"MuscleSide": Role.FACET})) == [("Muscle", False), ("MuscleSide", True), ("ColName", False)]
+    # Ticked in "One line per" with nothing said about panels: on the same axes.
+    assert rows(_spec(["ColName"])) == [("Muscle", False), ("MuscleSide", False), ("ColName", False)]
+    assert rows(_spec(["ColName"], roles={"ColName": Role.GROUP})) == [("Muscle", False), ("MuscleSide", False), ("ColName", False)]
 
 
 def test_a_layer_with_nothing_stored_draws_what_it_drew_before():
@@ -185,7 +227,7 @@ def test_a_layer_with_nothing_stored_draws_what_it_drew_before():
 def test_one_panel_per_column_each_line_coloured_by_a_key_read_from_its_name():
     """Tick ColName and MuscleSide, colour by MuscleSide: half the panels
     are one colour and half the other."""
-    spec = _spec(["ColName", "MuscleSide"], colour_by="MuscleSide")
+    spec = _spec(["ColName", "MuscleSide"], colour_by="MuscleSide", roles=PANEL_EACH)
     _, figure = _first_figure(spec)
     assert figure.color_factor == "MuscleSide"
     assert [panel.key for panel in figure.panels] == [{"ColName": column} for column in PANELS]
@@ -201,14 +243,14 @@ def test_one_panel_per_column_each_line_coloured_by_a_key_read_from_its_name():
 def test_columns_and_a_key_read_from_them_in_separate_panels_together():
     """ColName in panels and Muscle in panels: a panel per (Muscle, column)
     that exists, never an empty one for LHAM x RF."""
-    spec = _spec(["Muscle", "ColName"], roles={"Muscle": Role.FACET})
+    spec = _spec(["Muscle", "ColName"], roles={"Muscle": Role.FACET, **PANEL_EACH})
     _, figure = _first_figure(spec)
     keys = [(str(panel.key["Muscle"]), str(panel.key["ColName"])) for panel in figure.panels]
     assert sorted(keys) == sorted((MUSCLE[column], column) for column in COLUMNS)
 
 
 def test_a_figure_per_key_read_from_the_names_holds_only_its_own_columns():
-    spec = _spec(["Muscle", "ColName"], figure_level="Muscle", key_order=["Muscle", "subject", "trial", "cycle"])
+    spec = _spec(["Muscle", "ColName"], figure_level="Muscle", key_order=["Muscle", "subject", "trial", "cycle"], roles=PANEL_EACH)
     _, figures = _figures(spec)
     assert [str(f.figure_key["Muscle"]) for f in figures] == MUSCLES
     for figure in figures:
@@ -229,7 +271,7 @@ def test_a_bar_per_column():
     )
     spec = PlotSpec(
         layers=[Layer("EMG", PlotKind.BAR, {"value": Slot("EMG")}, group_by=["ColName"])],
-        derived_keys=DERIVED_KEYS, figure_level="trial",
+        derived_keys=DERIVED_KEYS, figure_level="trial", roles=PANEL_EACH,
     )
     built = build_layer_table(spec, lambda variable, groupings: table)
     figure = sp.resolve(spec, built)[0]
@@ -262,13 +304,18 @@ def test_the_column_factor_is_offered_innermost_and_not_ticked():
 
 
 def test_a_ticked_column_factor_is_reported_as_splitting_the_marks():
+    """On the same axes it is a choice of "One line per"; as a panel each
+    (Figure > Panels) it is the panels' and not offered."""
     told = _report(_spec(["ColName"]))
     assert [(o["key"], o["chosen"]) for o in told["offers"]] == [
         ("Muscle", False), ("MuscleSide", False), ("ColName", True),
     ]
-    assert told["keys"] == ["ColName"]
+    assert told["keys"] == ["ColName"] and told["panel_keys"] == []
     assert told["marks_text"] == "One line per ColName: the mean over Muscle, MuscleSide."
     assert all(o["available"] for o in told["offers"])
+    panelled = _report(_spec(["ColName"], roles=PANEL_EACH))
+    assert panelled["panel_keys"] == ["ColName"] and panelled["keys"] == []
+    assert [o["key"] for o in panelled["offers"]] == ["Muscle", "MuscleSide"]
 
 
 def test_every_key_ticked_is_every_record():
@@ -336,9 +383,9 @@ def test_a_stored_role_that_overrules_the_columns_panels_is_said_in_the_log(capl
     with caplog.at_level(logging.WARNING):
         roles = complete_assignment(spec, table).roles
     assert roles["ColName"] is Role.COLLAPSE, "a stored role still wins"
-    assert "ColName is in the Group by (facet by default) but the plot stores the role collapse" in caplog.text
+    assert "ColName splits the marks (group by default) but the plot stores the role collapse" in caplog.text
     caplog.clear()
     plain = PlotSpec(layers=spec.layers, derived_keys=DERIVED_KEYS, figure_level="cycle")
     with caplog.at_level(logging.WARNING):
-        assert complete_assignment(plain, build_layer_table(plain, lambda *_: _emg())).roles["ColName"] is Role.FACET
+        assert complete_assignment(plain, build_layer_table(plain, lambda *_: _emg())).roles["ColName"] is Role.GROUP
     assert "stores the role" not in caplog.text

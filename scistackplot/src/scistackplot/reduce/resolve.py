@@ -98,7 +98,7 @@ from ..model.table import LongTable, natural_sort_key
 from ..text.xaxis import LEAF_SEPARATOR, XPlan, plan_x_axis
 from .spaghetti import overlay_offsets, series_offsets
 from .reducer import reducer_for
-from .reduction import MatchKeys, ReductionPlan, ValueFilter, filter_steps
+from .reduction import MatchKeys, ReductionPlan, ValueFilter, filter_steps, only_where
 from .diffbars import figure_has_bars, log_figure as log_difference_bars
 from .compare import (
     ComparisonPlan,
@@ -2173,10 +2173,7 @@ def _build_figure(
             shade_label=shade_label,
             caption=role_caption(
                 roles, figure_level=spec.figure_level, color=color, shade=shade_key,
-                only_where=[
-                    pair.text_as(table.display_of)
-                    for pair in filter_steps(spec).of_type(MatchKeys)
-                ],
+                only_where=only_where(spec, table.display_of),
                 display=table.display_of,
             ),
             sample_shown=list(overlay.shown) if overlay_frame is not None else [],

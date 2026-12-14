@@ -190,8 +190,13 @@ def _with_group_level(spec, table):
     Group by likewise, on an overlay. The same object when the layers name
     no Group by. THE one reader of ``CompiledSpec.group_by``."""
     own, lead = getattr(spec, "group_by", None), getattr(spec, "lead_group_by", None)
-    if spec.figure_level is None or (own is None and lead is None):
+    if spec.figure_level is None:
         return spec
+    if own is None and lead is None:
+        # Nothing stored on the layer: a column factor the plot draws a
+        # panel each for is still split (a panel key always splits).
+        panelled = split_fields(None, table, spec.roles)
+        return replace(spec, split_fields=panelled) if panelled else spec
     from .roles import hierarchy_keys
 
     keys = hierarchy_keys(table)
@@ -200,7 +205,7 @@ def _with_group_level(spec, table):
         changes["level"] = partition.level_of(own, keys, spec.figure_level)
         # A table's columns are no hierarchy key, so no level can say "one
         # mark per column": the set names the column factor itself.
-        changes["split_fields"] = split_fields(own, table)
+        changes["split_fields"] = split_fields(own, table, spec.roles)
         # An older Summary switch means nothing beside a set: the set says
         # what is averaged (it is re-derived below for the numeric kinds).
         changes["summary"] = False
@@ -224,12 +229,14 @@ def keyed_fields(table) -> list[str]:
     return [f.name for f in table.field_factors if f.name in keyed]
 
 
-def split_fields(group_by: "list[str] | None", table) -> tuple[str, ...]:
-    """The column factors of ``table`` a stored Group by splits the marks
-    by: those of :func:`keyed_fields` it names. THE one statement of "the
-    columns split the marks"; left out (or with nothing stored) they are
-    averaged within each mark, which is what a column-name key alone draws."""
-    named = set(group_by or ())
+def split_fields(group_by: "list[str] | None", table, roles=None) -> tuple[str, ...]:
+    """The column factors of ``table`` that split the marks: those of
+    :func:`keyed_fields` a stored Group by names, or the plot draws a panel
+    each for (``roles``: ``partition.panel_keys``; a panel key always
+    splits). THE one statement of "the columns split the marks"; otherwise
+    they are averaged within each mark, which is what a column-name key
+    alone draws."""
+    named = set(group_by or ()) | set(partition.panel_keys(roles))
     chosen = tuple(name for name in keyed_fields(table) if name in named)
     if chosen:
         Log.debug("[partition] group by %s: one mark per %s too", list(group_by or ()), list(chosen), layer=LAYER)
@@ -361,6 +368,7 @@ def level_report(
     mark_level: str | None = None,
     numeric: bool = True,
     needs_sample: bool = False,
+    roles=None,
 ) -> dict:
     """What the rail's "One mark per" shows for ``layer`` (levels-first plan):
 
@@ -404,8 +412,10 @@ def level_report(
         }
     if layer.group_by is not None:
         # A stored Group by is the level it is drawn at (its innermost key,
-        # on keys nested for it: `partition.level_of`).
-        layer = replace(layer, level=partition.level_of(layer.group_by, keys, figure_level), summary=False)
+        # on keys nested for it: `partition.level_of`), with the plot's panel
+        # keys (`partition.split_set`).
+        stored = partition.split_set(layer.group_by, roles)
+        layer = replace(layer, level=partition.level_of(stored, keys, figure_level), summary=False)
     deepest = keys[-1]
     cut = 0 if figure_level == WHOLE_DATASET else depths.get(figure_level, math.inf)
     inside = [key for key in keys if depths[key] > cut]
@@ -474,6 +484,7 @@ def group_by_report(
     colour: str | None = None,
     display: "Callable[[str], str]" = str,
     fields: "list[str] | None" = None,
+    panels: "list[str] | None" = None,
 ) -> dict | None:
     """What the rail's "One line per" row (``Layer.group_by``) shows for ``layer``
     (plan-layer-group-by-and-colour-by, 4d-4), or None without a plot level:
@@ -534,14 +545,20 @@ def group_by_report(
     columns = [name for name in (fields or []) if name not in offered]
     offered = [*offered, *columns]
     named = (named - set(columns)) | (set(columns) & set(layer.group_by or ()))
+    # The keys the plot draws a panel each for (``panels``: Figure > "One
+    # panel per", the one owner of them) always split the marks, so they are
+    # not a choice here: reported apart, never offered.
+    panel_keys = [key for key in offered if key in set(panels or ())]
+    everything = set(offered)
+    offered = [key for key in offered if key not in panel_keys]
     chosen = [key for key in offered if key in named]
     averages = [key for key in offered if key not in named]
     unpainted = colour if colour in averages else None
     offers = []
     for key in offered:
-        after = set(chosen) ^ {key}
+        after = (set(chosen) ^ {key}) | set(panel_keys)
         reason = None
-        if needs_sample and after == set(offered):
+        if needs_sample and after == everything:
             reason = (
                 f"Grouped by every key, one mark is one record, and a {layer.kind.label} "
                 f"draws a distribution of several. Leave at least one key out."
@@ -553,6 +570,9 @@ def group_by_report(
         "keys": chosen,
         "stored": layer.group_by is not None,
         "figure_keys": figure_keys if lead else [],
+        # Split by the figure's "One panel per": kept in the set a click
+        # writes, never offered.
+        "panel_keys": panel_keys,
         "offers": offers,
         "averages": averages,
         "every_record": not averages,
@@ -575,8 +595,8 @@ def group_by_report(
             layer.name, unpainted, layer=LAYER,
         )
     Log.debug(
-        "[partition] %s offers: group by %s of %s (figure keys %s, stored=%s)",
-        layer.name, chosen, offered, report["figure_keys"], report["stored"], layer=LAYER,
+        "[partition] %s offers: group by %s of %s (figure keys %s, panel keys %s, stored=%s)",
+        layer.name, chosen, offered, report["figure_keys"], panel_keys, report["stored"], layer=LAYER,
     )
     return report
 

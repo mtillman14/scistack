@@ -3,14 +3,14 @@
 // Every edit is a `plotSpecReducer` action (layers.ts); every sentence about
 // what the figure DOES is the backend's, shown verbatim (NOTE 3). Axis lines
 // are layers: they are in the Layers list.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { Section } from '../Studio/RailGroup'
 import { paintedBy } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
 import type { NestingRow } from './plotStudioTypes'
-import { ARRANGEMENT_LABELS, WHOLE_DATASET, keyLabel, arrangedKeys, arrangementOf, groupedKeys, panelFields, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
+import { ARRANGEMENT_LABELS, WHOLE_DATASET, keyLabel, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type LayerSplit, type PanelKeyRow, type Shelf } from './layers'
 
 const ROW_TITLES: Record<NestingRow['kind'], string> = {
   key: 'A schema key of the dataset',
@@ -81,69 +81,62 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
   )
 }
 
-/** The keys that can be a panel each: every key some layer is grouped by,
- *  and a table's columns. Before the layers report their Group by: every key
- *  between the figure and the first layer's marks. */
-function panelCandidates(s: PlotStudioState): { keys: string[]; fields: string[]; arranged: string[] } {
-  const { spec, capabilities, schemaKeys, factors } = s
-  const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
-  const lead = capabilities?.layers?.find(l => l.lead)
-  const reported = (capabilities?.layers ?? []).map(l => l.group_by?.keys)
-  const between = reported.some(Boolean)
-    ? groupedKeys(keys, reported)
-    : arrangedKeys(keys, spec?.figure_level, lead?.level)
-  // A table's columns: always a row, except while keys read from their
-  // names have them averaged (`panelFields`).
-  const fields = panelFields(
-    factors.filter(f => f.is_field).map(f => f.name),
-    factors.map(f => f.derived_from),
-    reported,
-  )
-  return { keys, fields, arranged: [...between, ...fields.filter(name => !between.includes(name))] }
+/** The rows of "One panel per": the backend's list (`capabilities.panel_keys`). */
+function panelRows(s: PlotStudioState): PanelKeyRow[] {
+  return s.spec?.figure_level ? s.capabilities?.panel_keys ?? [] : []
 }
 
 /** Whether Figure > Panels has keys to offer (`PanelKeys` draws something). */
 export function offersPanelKeys(s: PlotStudioState): boolean {
-  return Boolean(s.spec?.figure_level) && panelCandidates(s).arranged.length > 0
+  return panelRows(s).length > 0
 }
 
-/** "One panel per" (Figure > Panels): the one question about where a key a
- *  layer is grouped by splits its marks. Ticked: a panel per level. Unticked:
- *  on the same axes, where each layer's Group by and Colour by tell its
- *  levels apart. Replaced "Inside each figure" and its per-key dropdowns
- *  (2026-12-13). What a role MEANS is the backend's; this writes the field. */
+/** "One panel per" (Figure > Panels): which keys inside the figure are a
+ *  panel each. THE owner of that question: a ticked key always splits the
+ *  marks, so a layer's "One line per" offers only the other keys and cannot
+ *  contradict it (user, 2026-12-13). The rows and their ticks are the
+ *  backend's; this writes the role and each layer's set (`setArrangement`). */
 export function PanelKeys({ s }: { s: PlotStudioState }) {
-  const { spec, dispatchSpec, capabilities } = s
-  if (!spec || !offersPanelKeys(s)) return null
-  const { keys, fields, arranged } = panelCandidates(s)
+  const { spec, dispatchSpec, capabilities, factors } = s
+  const rows = panelRows(s)
+  // A click shows at once; the backend's answer (the next report) replaces it.
+  const [clicked, setClicked] = useState<Record<string, boolean>>({})
+  useEffect(() => setClicked({}), [capabilities?.panel_keys])
+  if (!spec || rows.length === 0) return null
+  const order = capabilities?.key_order ?? []
+  const keys = [...order, ...rows.map(row => row.key).filter(key => !order.includes(key))]
+  const layers: LayerSplit[] = (capabilities?.layers ?? []).flatMap(layer => (layer.group_by ? [{
+    name: layer.name,
+    figure_keys: layer.group_by.figure_keys,
+    keys: layer.group_by.keys,
+    panel_keys: layer.group_by.panel_keys ?? [],
+    offered: layer.group_by.offers.map(offer => offer.key),
+  }] : []))
   return (
     <div data-testid="panel-keys">
       <div style={styles.factorName}>One panel per</div>
-      {arranged.map(key => {
-        // A table's columns are a panel each unless told otherwise; a key shares the axes.
-        const byDefault: Arrangement = fields.includes(key) ? 'panels' : 'axes'
-        const now = arrangementOf(spec, key, byDefault)
-        return (
-          <label key={key} style={styles.factorRow} data-testid="panel-key-row" data-key={key}>
-            <span>
-              <input
-                type="checkbox"
-                data-testid="panel-key"
-                data-key={key}
-                checked={now === 'panels'}
-                onChange={e => {
-                  const how: Arrangement = e.target.checked ? 'panels' : 'axes'
-                  console.info('[Plot Studio] arrange', key, now, '->', how)
-                  dispatchSpec({ type: 'setArrangement', key, how, keys: [...keys, ...fields], byDefault })
-                }}
-              />{' '}
-              {keyLabel(capabilities, key)}
-            </span>
-          </label>
-        )
-      })}
+      {rows.map(({ key, panel }) => (
+        <label key={key} style={styles.factorRow} data-testid="panel-key-row" data-key={key}>
+          <span>
+            <input
+              type="checkbox"
+              data-testid="panel-key"
+              data-key={key}
+              checked={clicked[key] ?? panel}
+              onChange={e => {
+                setClicked(now => ({ ...now, [key]: e.target.checked }))
+                const how: Arrangement = e.target.checked ? 'panels' : 'axes'
+                const isField = Boolean(factors.find(f => f.name === key)?.is_field)
+                console.info('[Plot Studio] arrange', key, panel ? 'panels' : 'axes', '->', how, { layers: layers.map(l => l.name), isField })
+                dispatchSpec({ type: 'setArrangement', key, how, keys, layers, isField })
+              }}
+            />{' '}
+            {keyLabel(capabilities, key)}
+          </span>
+        </label>
+      ))}
       <div style={styles.hint}>
-        Unticked keys stay on the same axes: there, each layer's “One … per” and Colour by tell their levels apart.
+        A ticked key always gets a panel per level. Unticked keys stay on the same axes: there, each layer's “One … per” and Colour by tell their levels apart.
       </div>
     </div>
   )

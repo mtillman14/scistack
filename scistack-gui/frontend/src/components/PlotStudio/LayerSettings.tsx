@@ -20,6 +20,7 @@ import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
 import { DerivedKeysEditor } from './DerivedKeysEditor'
 import { GroupByRow } from './GroupByRow'
+import { LayerRowsRow } from './LayerRowsRow'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
 import { functionLabel } from './LayersList'
@@ -358,6 +359,9 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                 }}
               />
             )}
+            {/* Rows: which outcome of a named comparison this layer draws
+                (`Layer.where`); the other layers are not filtered. */}
+            <LayerRowsRow s={s} layer={name} />
             {/* 4. Colour by: this layer's own, independent of the others. A
                 key its Group by leaves out still splits the marks (the
                 sentence above says so; model.partition, the owner). */}

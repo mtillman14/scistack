@@ -1318,6 +1318,13 @@ class Layer:
     #: it is drawn; set, it wins over the three older fields
     #: (plan-layer-group-by-and-colour-by, 4d-2).
     group_by: list[str] | None = None
+    #: Row filters on THIS layer only ("Rows" in the layer's settings): the
+    #: figure's own are ``PlotSpec.filters``. Written for a named ``where=``
+    #: (a comparison key): this layer draws only the Ipsi rows while another
+    #: draws them all. ``compiled._stacked_filters`` is the one reader; it
+    #: turns each into the same step a figure filter is
+    #: (plan-named-where-filters, stage 2).
+    where: list["Filter"] = field(default_factory=list)
     #: The schema key ONE call of this layer's function gets the data of
     #: ("Call once per …"; ``model.levels`` is the owner). None = the
     #: function's default. Read only under a plot level, for numeric plots.
@@ -1387,6 +1394,8 @@ class Layer:
             out["shade"] = self.shade
         if self.group_by is not None:
             out["group_by"] = list(self.group_by)
+        if self.where:
+            out["where"] = [asdict(flt) for flt in self.where]
         if self.colour_by is not None:
             out["colour_by"] = (
                 self.colour_by.to_dict() if isinstance(self.colour_by, FactorVariable) else str(self.colour_by)
@@ -1412,6 +1421,7 @@ class Layer:
             colour=raw.get("colour"),
             colour_by=_colour_by_from(raw.get("colour_by")),
             group_by=[str(key) for key in raw["group_by"]] if raw.get("group_by") is not None else None,
+            where=[Filter(**flt) for flt in (raw.get("where") or [])],
             line_weight=float(raw.get("line_weight", 1.0)),
             sample_weight=float(raw.get("sample_weight", 1.0)),
             marker_size=float(raw.get("marker_size", 36.0)),

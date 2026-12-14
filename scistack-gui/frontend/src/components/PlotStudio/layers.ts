@@ -164,65 +164,64 @@ export const ARRANGEMENT_LABELS: Record<Arrangement, string> = {
   panels: 'In separate panels',
 }
 
-/** Where `key` goes: its stored role, else `byDefault` (the backend's
- *  default, `levels.inside_roles`: a key shares the axes; a table's columns
- *  are a panel each, `roles.figure_level_roles`). */
-export function arrangementOf(spec: PlotSpec, key: string, byDefault: Arrangement = 'axes'): Arrangement {
-  const role = spec.roles?.[key]
-  if (role === 'facet') return 'panels'
-  if (role === 'group') return 'axes'
-  return byDefault
+/** One row of Figure > "One panel per": a key drawn inside the figure and
+ *  whether it is a panel each. The list is the backend's
+ *  (`capabilities.panel_keys`, `capability.panel_key_report`): this file
+ *  used to work the rows out from each layer's "One line per", so a key
+ *  could be shown ticked for panels while a layer averaged it (2026-12-13). */
+export interface PanelKeyRow {
+  key: string
+  panel: boolean
 }
 
-/** Place `key`: nothing is stored for the default, an explicit role for the
- *  other choice, and the grouping order kept in the keys' order (`keys`,
- *  outermost first). The colour is not touched: it is paint. */
+/** What a layer's "One line per" reports (`capabilities.layers[].group_by`),
+ *  as far as placing a key needs it. */
+export interface LayerSplit {
+  name: string
+  figure_keys: string[]
+  /** The keys ticked in "One line per". */
+  keys: string[]
+  /** The keys split by the figure's panels (never offered to the layer). */
+  panel_keys: string[]
+  /** Every key "One line per" offers the layer, ticked or not. */
+  offered: string[]
+}
+
+/** Tick or untick `key` in Figure > "One panel per".
+ *
+ *  The panels own their keys: a panel key always splits the marks
+ *  (`scistackplot.model.partition.split_set`), so "One line per" cannot
+ *  contradict this. Every layer that has the key (`layers`) gets it in its
+ *  stored set either way: ticked, it is a panel each; unticked, it comes back
+ *  to "One line per" TICKED, on the same axes, so nothing is averaged by
+ *  surprise (user, 2026-12-13).
+ *
+ *  Stored: `facet` for a panel each. For the same axes nothing, except a
+ *  table's columns (`isField`), which are a panel each unless told `group`.
+ *  `keys` is the plot's key order (outermost first), which orders what is
+ *  written. The colour is not touched: it is paint. */
 export function setArrangement<S extends PlotSpec>(
-  spec: S, key: string, how: Arrangement, keys: string[], byDefault: Arrangement = 'axes',
+  spec: S, key: string, how: Arrangement, keys: string[], layers: LayerSplit[] = [], isField = false,
 ): S {
   const roles: Record<string, string> = { ...(spec.roles ?? {}) }
-  if (how === byDefault) delete roles[key]
-  else roles[key] = how === 'panels' ? 'facet' : 'group'
+  if (how === 'panels') roles[key] = 'facet'
+  else if (isField) roles[key] = 'group'
+  else delete roles[key]
   const grouped = new Set((spec.groups ?? []).filter(name => name !== key))
   if (roles[key] === 'group') grouped.add(key)
   const ordered = [...keys.filter(name => grouped.has(name)), ...[...grouped].filter(name => !keys.includes(name))]
-  return { ...spec, roles: roles as S['roles'], groups: ordered }
-}
-
-/** The keys "Arranged as" is asked for: the ones some shown layer is grouped
- *  by (`groupedBy`: each layer's reported Group by keys), in the keys' order.
- *  A key no layer is grouped by is averaged, so there is nothing to place. */
-export function groupedKeys(keys: string[], groupedBy: (string[] | null | undefined)[]): string[] {
-  const named = new Set(groupedBy.flatMap(list => list ?? []))
-  return keys.filter(key => named.has(key))
-}
-
-/** The table columns' factors (`ColName`) "One panel per" lists after the
- *  keys. A table's columns are a panel each, so the factor is always listed
- *  ... unless keys are read from the column names (`derivedFrom`: each
- *  factor's `derived_from`): then the columns are averaged within each mark
- *  until some layer's "One … per" ticks the factor (`groupedBy`), and there
- *  is nothing to place before that. The rule is the backend's
- *  (`levels.split_fields`); this only hides a row that would do nothing. */
-export function panelFields(
-  fields: string[],
-  derivedFrom: (string | null | undefined)[],
-  groupedBy: (string[] | null | undefined)[],
-): string[] {
-  const keyed = new Set(derivedFrom.filter(Boolean) as string[])
-  const named = new Set(groupedBy.flatMap(list => list ?? []))
-  return fields.filter(name => !keyed.has(name) || named.has(name))
-}
-
-/** The keys "Arranged as" is asked for: below the figure's level, down to
- *  the first shown layer's mark level (`markLevel`; the keys below that are
- *  averaged, the ones at or above the figure's make figures). */
-export function arrangedKeys(keys: string[], figureLevel: string | null | undefined, markLevel: string | null | undefined): string[] {
-  if (!figureLevel) return []
-  const from = figureLevel === WHOLE_DATASET ? 0 : keys.indexOf(figureLevel) + 1
-  if (figureLevel !== WHOLE_DATASET && from === 0) return []
-  const to = markLevel && keys.includes(markLevel) ? keys.indexOf(markLevel) + 1 : keys.length
-  return keys.slice(from, Math.max(from, to))
+  let next: S = { ...spec, roles: roles as S['roles'], groups: ordered }
+  for (const layer of layers) {
+    if (!layer.offered.includes(key) && !layer.panel_keys.includes(key)) continue
+    const inside = new Set([...layer.keys, ...layer.panel_keys, key])
+    const set = [
+      ...layer.figure_keys,
+      ...keys.filter(name => inside.has(name) && !layer.figure_keys.includes(name)),
+      ...[...inside].filter(name => !keys.includes(name) && !layer.figure_keys.includes(name)),
+    ]
+    next = setLayerGroupBy(next, layer.name, set)
+  }
+  return next
 }
 
 /** One `[key, value]` step: a location the Data view opened Plot Studio ON. */

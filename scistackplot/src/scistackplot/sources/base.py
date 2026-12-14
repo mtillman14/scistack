@@ -18,6 +18,7 @@ from scistacklog import Log
 
 from .dedup import SingleFlight
 from ..text.framesize import format_extent, frame_extent
+from ..model import partition
 from ..model.spec import FactorVariable, PlotSpec
 from ..model.table import LongTable
 
@@ -261,8 +262,9 @@ class BaseSource:
                         # An axis line's colour labels are loaded with it.
                         layer.to_dict().get("colour_by"),
                         layer.span,
-                        # A Group by re-nests its group's table.
-                        layer.group_by,
+                        # A Group by re-nests its group's table, and so does a
+                        # key the plot draws a panel each for (split_set).
+                        partition.split_set(layer.group_by, spec.roles),
                     ]
                     for layer in spec.layers
                 ],

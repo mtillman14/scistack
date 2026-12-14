@@ -86,6 +86,28 @@ def lowered(group: list[str], inside: list[str]) -> tuple[list[str], str | None]
     return [*chosen, *rest], (chosen[-1] if chosen else None)
 
 
+def panel_keys(roles) -> list[str]:
+    """The keys a plot STORES as a panel each (``PlotSpec.roles``, FACET), in
+    the order stored."""
+    return [name for name, role in (roles or {}).items() if str(getattr(role, "value", role)) == "facet"]
+
+
+def split_set(group_by: "list[str] | None", roles) -> "list[str] | None":
+    """The keys that split a layer's marks: its stored Group by AND every key
+    the plot draws a panel each for. THE one statement of "a panel key always
+    splits" (user decision 2026-12-13, replacing "a panel role only places a
+    key the Group by already splits": "One panel per" showed a key ticked
+    that "One line per" averaged, two owners of one question). Every reader
+    of ``Layer.group_by`` asks here. None stays None: nothing is stored, and
+    the level and roles say what one mark is."""
+    if group_by is None:
+        return None
+    added = [key for key in panel_keys(roles) if key not in group_by]
+    if added:
+        Log.debug("[partition] group by %s: a panel per %s splits the marks too", list(group_by), added, layer=LAYER)
+    return [*group_by, *added]
+
+
 def level_of(group_by: list[str], keys: list[str], figure_level: str | None) -> str | None:
     """The level a stored Group by is drawn at, on a table already nested
     for it (:func:`nesting_for`): its innermost key. With no key of the

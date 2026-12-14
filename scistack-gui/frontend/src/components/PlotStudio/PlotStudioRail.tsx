@@ -33,6 +33,7 @@ import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection, PanelKeys, offersPanelKeys } from './FigureGroup'
 import { KeyComparisons } from './KeyComparisons'
+import { ComparisonKeysEditor } from './ComparisonKeysEditor'
 
 /** A rail group, or just its sections (`bare`) when another group of the
  *  three-section rail holds them (LayerSettings, FigureSettings). */
@@ -246,6 +247,9 @@ export function FiltersSection({ s }: { s: PlotStudioState }) {
       {/* Rows where two keys compare (`key_matches`): MuscleSide =
           SegmentedEMG.side keeps each muscle on its own leg's cycles. */}
       <KeyComparisons s={s} />
+      {/* A NAMED where=: a comparison key and which of its two outcomes is
+          plotted (`ComparisonKeysEditor`, its one home). */}
+      <ComparisonKeysEditor s={s} />
     </Section>
   )
 }

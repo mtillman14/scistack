@@ -479,6 +479,7 @@ def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, ser
     # session between panels, trial within: two panels of three lines.
     sent = _sent(_arrange(page, "session", "panels"))
     assert sent["roles"] == {"session": "facet"}
+    assert sent["layers"][0]["group_by"] == ["subject", "session", "trial"], "the panel key is in the layer's set"
     wait(page, "d.figure.panels === 2 && d.figure.traces.filter(t => t.n === 20).length === 6")
     seen = dom(page, server, "arrange-2-session-panels")
     assert seen["arrange"] == [["session", "panels"], ["trial", "axes"]]
@@ -533,13 +534,29 @@ def test_group_by_splits_within_a_panel_or_between_panels_in_any_order(page, ser
     wait(page, "d.figure.panels === 3 && d.figure.traces.filter(t => t.n === 20).length === 6")
     dom(page, server, "arrange-5-trial-panels")
 
-    # Unticking trial averages it: its panel setting splits nothing, and it
-    # is no longer offered a place.
+    # The panels own their keys (2026-12-13): while trial is a panel each,
+    # "One line per" does not offer it, so the two cannot disagree.
+    rail_tab(page, "layers")
+    offers = f"({GROUP_BY_JS} || {{options: []}}).options"
+    wait(page, f"!{offers}.some(o => o.value === 'trial') && {offers}.some(o => o.value === 'session')")
+    assert page.get_by_test_id("layer-panel-keys").get_attribute("data-keys") == "trial"
+
+    # Unticked in Panels, trial is back in "One line per", TICKED: a line per
+    # record on one pair of axes, nothing averaged by surprise.
+    sent = _sent(_arrange(page, "trial", "axes"))
+    assert sent.get("roles") in ({}, None) and sent["layers"][0]["group_by"] == ["subject", "session", "trial"], sent
+    wait(page, "d.figure.panels === 1 && d.figure.traces.filter(t => t.n === 20).length === 6")
+    rail_tab(page, "layers")
+    wait(page, f"{offers}.some(o => o.value === 'trial' && o.chosen)")
+
+    # Unticking trial in "One line per" averages it; it can still be made a panel.
     resolved = group_down_to(page, "session")
     _body(resolved)
-    wait(page, "d.level.value === 'session' && d.figure.panels === 1 && d.arrange.length === 1")
+    wait(page, "d.level.value === 'session' && d.figure.panels === 1")
     seen = dom(page, server, "arrange-6-trial-averaged")
-    assert seen["arrange"] == [["session", "axes"]]
+    rail_tab(page, "figure")
+    wait(page, "d.arrange.length === 2")
+    assert page.evaluate(DOM)["arrange"] == [["session", "axes"], ["trial", "axes"]]
     assert seen["averages"] == "One line per session: the mean over trial."
     means = [t for t in _lines(seen) if t["mode"] == "lines"]
     assert sorted(t["y"][0] for t in means) == [0.1, 1.1]

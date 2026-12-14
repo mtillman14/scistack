@@ -95,3 +95,75 @@ def test_a_person_with_no_cohort_is_left_out_and_logged(caplog):
         tables = load_tables(DataFrameSource(popcorn_table()), spec)
     assert set(tables["Ratings"].frame["subject"]) == set(SUBJECTS) - {"S06"}
     assert "1 level(s) of subject have no Cohort and are left out: S06." in caplog.text
+
+
+# --- a named where= in statistics (plan-named-where-filters, stage 4) ----------------
+#
+# Each person has a favourite brand (S01, S02: Acme; S03, S04: Butter; S05,
+# S06: Corn). ``Favourite`` compares that with the brand rated: a comparison
+# key, "Own" where they are the same and "Other" where they differ.
+
+FAVOURITE_OF = {s: ["Acme", "Butter", "Corn"][i // 2] for i, s in enumerate(SUBJECTS)}
+FAVOURITE = {
+    "FavouriteBrand": DerivedKey("subject", FAVOURITE_OF),
+    "Favourite": DerivedKey("FavouriteBrand", {"equal": "Own", "differ": "Other"}, compare_with="brand"),
+}
+
+
+def _own(frame):
+    return frame.assign(Favourite=lambda f: (f["subject"].map(FAVOURITE_OF) == f["brand"]).map({True: "Own", False: "Other"}))
+
+
+def test_a_named_comparison_is_a_factor_of_a_statistic():
+    """Grouped by the comparison key: a person's mean rating of their own
+    brand against their mean over the other two, by hand."""
+    roles = {
+        "Favourite": Role.GROUP, "FavouriteBrand": Role.COLLAPSE,
+        "brand": Role.COLLAPSE, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE,
+    }
+    spec = StatsSpec(design=bar_spec(roles=roles, groups=["Favourite"], derived_keys=FAVOURITE))
+    (block,) = describe_table(spec, load_tables(DataFrameSource(popcorn_table()), spec)).blocks
+    assert block.layers == ["Favourite"]
+    (section,) = block.sections
+    got = {cell.column["Favourite"]: cell.stats["mean"] for cell in section.cells}
+    # The data is balanced (every person rates every brand twice), so the
+    # mean is the same whichever key is the unit: the mean of the people's means.
+    per_subject = _own(popcorn_frame()).groupby(["Favourite", "subject"])["Ratings"].mean()
+    expected = per_subject.groupby("Favourite").mean()
+    assert set(got) == {"Own", "Other"}
+    for outcome, mean in expected.items():
+        assert got[outcome] == pytest.approx(float(mean)), outcome
+
+
+def test_a_named_comparison_filters_the_rows_of_a_statistic():
+    """The filter on its level ("only Own"): each brand is rated only by the
+    two people whose favourite it is."""
+    from scistackplot.model.spec import Filter
+
+    design = bar_spec(derived_keys=FAVOURITE, filters=[Filter("Favourite", include=["Own"])])
+    spec = StatsSpec(design=design)
+    tables = load_tables(DataFrameSource(popcorn_table()), spec)
+    (block,) = describe_table(spec, tables).blocks
+    assert block.unit == "subject"
+    # One section per favourite brand (a key with no role of its own); a
+    # brand has people only in its own section.
+    cells = [cell for section in block.sections for cell in section.cells if cell.stats["n"]]
+    assert len(cells) == 3, "each brand once: only where it is the person's favourite"
+    got = {cell.column["brand"]: (cell.stats["n"], cell.stats["mean"]) for cell in cells}
+    own = _own(popcorn_frame())
+    own = own[own["Favourite"] == "Own"]
+    per_subject = own.groupby(["brand", "subject"])["Ratings"].mean()
+    for brand, row in per_subject.groupby("brand").agg(["size", "mean"]).iterrows():
+        assert got[brand][0] == int(row["size"]) == 2, brand
+        assert got[brand][1] == pytest.approx(float(row["mean"])), brand
+
+
+def test_the_projects_comparison_is_used_only_by_a_design_that_holds_it(caplog):
+    """A project's comparison keys are a library (``model.derived.merged``):
+    a design that does not hold one is not handed it, and loses no row."""
+    project = Project(popcorn_table(), FAVOURITE)
+    plain = StatsSpec(design=bar_spec())
+    table = load_tables(project, plain)["Ratings"]
+    assert "Favourite" not in table.frame.columns and "FavouriteBrand" in table.frame.columns
+    held = StatsSpec(design=bar_spec(derived_keys={"Favourite": FAVOURITE["Favourite"]}))
+    assert set(load_tables(project, held)["Ratings"].frame["Favourite"]) == {"Own", "Other"}

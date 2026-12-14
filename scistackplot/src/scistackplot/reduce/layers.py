@@ -225,6 +225,7 @@ def _group_key_order(spec: PlotSpec, table: LongTable, drawn: list[Layer]) -> "l
 
     order = getattr(spec, "key_order", None)
     group_by = next((layer.group_by for layer in drawn if layer.group_by is not None), None)
+    group_by = partition.split_set(group_by, spec.roles)
     if group_by is None:
         return order
     figure = ordered_keys(nesting(table), order)

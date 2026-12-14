@@ -335,8 +335,14 @@ class DerivedKeyUpdate(BaseModel):
     name: str
     #: The key whose levels are mapped; None = a table's column names.
     source: str | None = None
-    #: {source level or column name: derived level}.
+    #: {source level or column name: derived level}. For a comparison key:
+    #: what its outcomes are called, ``{"equal": ..., "differ": ...}``.
     levels: dict[str, str]
+    #: A COMPARISON key (a named where=): the key ``source`` is compared with.
+    compare_with: str | None = None
+    #: The variable column ``compare_with`` is read from when it is not a
+    #: key of the data: ``{"variable": ..., "column": ...}``.
+    join: dict[str, str | None] | None = None
 
 
 class DerivedKeyDelete(BaseModel):
@@ -352,9 +358,20 @@ def _get_derived_keys(db) -> dict:
 def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
     from scidb import DerivedKeyRefused, set_derived_key
 
-    logger.info("[schema] set_derived_key %r from %s: %d level(s)", req.name, req.source or "column names", len(req.levels))
+    logger.info(
+        "[schema] set_derived_key %r from %s%s: %d level(s)", req.name, req.source or "column names",
+        f" compared with {req.compare_with} (join {req.join})" if req.compare_with else "", len(req.levels),
+    )
     try:
-        set_derived_key(req.name, req.levels, source=req.source, db=db)
+        if req.compare_with:
+            # What a comparison's two outcomes may be called is the plot
+            # library's rule (``DerivedKey.problem``), said before storing.
+            from scistackplot.model.derived import DerivedKey
+
+            said = DerivedKey(req.source, dict(req.levels), compare_with=req.compare_with).problem(req.name)
+            if said:
+                raise DerivedKeyRefused(said)
+        set_derived_key(req.name, req.levels, source=req.source, compare_with=req.compare_with or None, join=req.join, db=db)
     except DerivedKeyRefused as exc:
         logger.info("[schema] set_derived_key %r refused: %s", req.name, exc)
         raise

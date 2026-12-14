@@ -422,7 +422,9 @@ Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages B1, B2).
 This REVERSES "a colour key outside the Group by still splits the marks"
 (decision 5 below) and "keys above the innermost ticked key are panels".
 
-    marks split by = the layer's Group by, and nothing else
+    marks split by = the layer's Group by, PLUS every panel key
+                     (see "The panels own their keys", 2026-12-13, which
+                     reverses "and nothing else")
     a ticked key   = splits WITHIN the panel (same axes / nested ticks) unless
                      it is placed BETWEEN panels (`roles[key] = facet`)
     order          = each placement nests in the plot's key order
@@ -632,9 +634,11 @@ used to retire `ColName`: it was averaged over and could not be chosen. Now:
   that existed draws as it did.
 - Ticked (the layer's STORED `group_by` names it): `levels.split_fields` puts
   it in `CompiledSpec.split_fields`, and `roles.figure_level_roles` gives it
-  FACET, so there is a panel per column. An explicit `roles[ColName] = group`
-  puts the columns on the same axes instead. Unticked: COLLAPSE (averaged),
-  as before.
+  GROUP: a line per column on the same axes. A panel per column is asked for
+  in Figure > "One panel per" alone (`roles[ColName] = facet`), see the next
+  section. Unticked and not a panel: COLLAPSE (averaged), as before.
+  (Until later the same day a ticked `ColName` was a panel each by default:
+  that made "One line per" a second way to ask for panels.)
 - It is deliberately NOT a hierarchy key: making it one changed existing
   drawings (a line became a band, columns split by default). So it is not
   offered as a figure level.
@@ -642,3 +646,50 @@ used to retire `ColName`: it was averaged over and could not be chosen. Now:
 - Tests: `scistackplot/tests/test_column_factor_beside_derived_keys.py`.
 
 Comparison keys (Ipsi / Contra) are in `derived-keys-project-store.md`.
+
+## The panels own their keys (2026-12-13)
+
+Plan: `.claude/plan-panels-own-the-split.md`. Reported: `ColName` was ticked
+under Figure > "One panel per" and one panel was drawn, because the layer's
+"One line per" did not name it. Two controls answered one question ("is this
+key split?") and could disagree. This REVERSES "marks split by = the layer's
+Group by, and nothing else" (2026-12-12).
+
+    panel key      = a key with roles[key] = facet. It ALWAYS splits the marks.
+    marks split by = partition.split_set(layer.group_by, roles)
+                   = the layer's stored set + every panel key
+    "One line per" = offers the keys that are NOT panel keys; ticking one
+                     never makes panels
+    "One panel per"= the only way to ask for panels (and the default for a
+                     plain table's columns, which have no derived keys)
+
+| Where | What |
+|---|---|
+| `partition.panel_keys` / `partition.split_set` | THE owner: which keys the panels split, and the set a layer is really split by. Logs `[partition] group by [...]: a panel per [...] splits the marks too` |
+| `reduce.layers._group_key_order`, `compiled._compile_one`, `sources/base.py` (cache key), `levels.level_report` | read `split_set`, never `layer.group_by` alone |
+| `levels.split_fields(group_by, table, roles)` | a column factor that is a panel key is split even with nothing stored |
+| `levels.group_by_report(..., panels=)` | panel keys leave `offers` and are reported as `panel_keys`; `keys` is what "One line per" has ticked |
+| `capability.panel_key_report` -> `capabilities["panel_keys"]` | `[{key, panel}]`: every key inside the figure plus the columns. The rail's checklist reads this and nothing else |
+| `roles.figure_level_roles` | a split column factor beside derived keys is GROUP by default (was FACET) |
+
+Rail (`FigureGroup.PanelKeys`, `layers.setArrangement`): ticking writes
+`roles[key] = facet`; unticking deletes the role (`group` for a table's
+columns, which default to panels). Either way each layer that has the key
+gets it written into its stored `group_by`, so an unticked key comes back to
+"One line per" TICKED, on the same axes: nothing is averaged by surprise.
+`groupBy.toggledGroupBy` / `everyGroupByKey` / `noGroupByKey` keep the panel
+keys in the set they write. Under "One line per" the row says "In each X
+panel: ..." (`layer-panel-keys`). The frontend's own `groupedKeys`,
+`arrangedKeys`, `panelFields` and `arrangementOf` are gone (they were a
+second owner of the list).
+
+No migration (beta): a saved plot with `roles[key] = facet` for a key its
+Group by averaged now draws the panels.
+
+Tests: `test_column_factor_beside_derived_keys.py`
+(`test_a_panel_per_column_is_enough_whatever_one_line_per_says`,
+`test_the_panels_list_is_the_backends_...`), `test_group_by_gait_cycles.py`
+(`test_a_key_arranged_as_a_panel_splits_whatever_the_group_by_says`),
+`levelsFirst.test.ts` ("the panels own their keys"), and the journeys
+`test_a_panel_per_column_painted_ipsi_or_contra` (the reported sequence) and
+`test_group_by_splits_within_a_panel_or_between_panels_in_any_order`.

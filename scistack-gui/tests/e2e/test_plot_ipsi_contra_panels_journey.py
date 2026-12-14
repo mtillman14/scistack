@@ -243,9 +243,15 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     for column, level in MUSCLE_SIDE.items():
         cell = page.locator(f'[data-testid="derived-key-level"][data-key="MuscleSide"][data-level="{column}"]')
         _typed(page, cell, level, f'"{column}":"{level}"')
-    wait(page, "d.derivedKeys === 'MuscleSide' && d.add")
+    wait(page, "d.derivedKeys === 'MuscleSide'")
 
     # "+ Key from a comparison…": a row that is stored once both sides are chosen.
+    # The comparison key's one editor: Figure > Filters, "Named comparisons"
+    # (inside the layer's collapsed Derived keys it was not found, 2026-12-13).
+    assert "Figure tab, Filters" in page.get_by_test_id("layer-derived-keys-filter-hint").inner_text()
+    page.get_by_test_id("rail-tab-figure").click()
+    wait(page, "d.add")
+    assert page.evaluate("() => document.querySelectorAll('[data-testid=\"comparison-keys\"]').length") == 1, "one editor in the rail"
     page.get_by_test_id("comparison-key-add").click()
     wait(page, "d.draft")
     draft = page.get_by_test_id("comparison-key-draft")
@@ -267,13 +273,13 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     _body(resolved.value)
     sent = _sent(resolved.value)
     assert sent["derived_keys"]["Key"] == {
-        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "Same", "differ": "Different"},
+        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "True", "differ": "False"},
     }, sent["derived_keys"]
     assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")]
     wait(page, "d.rows.length === 1 && !d.draft")
     seen = dom(page, server, "2-made")
     (row,) = seen["rows"]
-    assert (row["name"], row["left"], row["right"], row["equal"], row["differ"]) == ("Key", "MuscleSide", "key:side", "Same", "Different")
+    assert (row["name"], row["left"], row["right"], row["equal"], row["differ"]) == ("Key", "MuscleSide", "key:side", "True", "False")
     assert row["rightLabel"] == "Segmented.side", "the joined column reads as Variable.column (note 3)"
     assert not seen["error"] and not seen["notes"], seen
 
@@ -295,7 +301,10 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     assert seen["derivedKeys"] == "MuscleSide,IpsiContra", "listed with the derived keys in effect"
     grid = page.locator('[data-testid="derived-key-name"][data-key="IpsiContra"]')
     assert grid.count() == 0, "a comparison key maps no level: it is not a column of a mapping grid"
-    assert ("key:IpsiContra", "IpsiContra") in [tuple(o) for o in seen["colourOptions"]], seen["colourOptions"]
+    # Colour by is the layer's (Layers tab); the key is offered there.
+    page.get_by_test_id("rail-tab-layers").click()
+    wait(page, "d.colourOptions.some(o => o[0] === 'key:IpsiContra' && o[1] === 'IpsiContra')")
+    page.get_by_test_id("rail-tab-figure").click()
     said = server_log_lines(server, r"compared with")
     log.info("[ipsi] server said: %s", said)
     assert "IpsiContra = (MuscleSide compared with side): 8 Ipsi, 8 Contra, 0 left out" in said
@@ -310,11 +319,27 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     with _resolving(page, '"figure_level":"cycle"') as resolved:
         page.get_by_test_id("figure-level-select").select_option("cycle")
     _body(resolved.value)
+    page.get_by_test_id("rail-tab-layers").click()
     wait(page, "d.groupBy.some(g => g[0] === 'IpsiContra') && d.groupBy.some(g => g[0] === 'ColName')")
     offered = {key: text for key, _on, text in page.evaluate(DOM)["groupBy"]}
     log.info("[ipsi] One line per offers %s", offered)
     assert "ColName" in offered, "the columns can be ticked beside derived keys (note 2)"
-    _tick_only(page, {"ColName", "IpsiContra"})
+    # The user's report (2026-12-13): ColName ticked under Figure > "One panel
+    # per" and NOT under "One line per" drew one panel. The panel tick alone
+    # is enough now, and "One line per" stops offering the key.
+    _tick_only(page, {"IpsiContra"})
+    page.get_by_test_id("rail-tab-figure").click()
+    with _resolving(page, '"roles"') as resolved:
+        page.locator('[data-testid="panel-key"][data-key="ColName"]').set_checked(True)
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert sent["roles"] == {"ColName": "facet"}, sent["roles"]
+    assert "ColName" in sent["layers"][0]["group_by"], "the layer's set is written with the panel key in it"
+    page.get_by_test_id("rail-tab-layers").click()
+    wait(page, "!d.groupBy.some(g => g[0] === 'ColName') && d.groupBy.some(g => g[0] === 'IpsiContra' && g[1] === true)")
+    said = page.get_by_test_id("layer-panel-keys")
+    assert said.get_attribute("data-keys") == "ColName", "the row says which keys the panels split"
+    log.info("[ipsi] One line per says: %s", said.inner_text())
     if page.evaluate(DOM)["colourBy"] != "key:IpsiContra":
         with _resolving(page, '"colour_by":"IpsiContra"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:IpsiContra")
@@ -355,6 +380,20 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     assert len(colours["Ipsi"]) == 1 and len(colours["Contra"]) == 1, colours
     assert colours["Ipsi"] != colours["Contra"], "two colours, and each means the same on an L cycle and an R one"
 
+    # Unticking the panel key puts the columns back on the same axes, TICKED
+    # in "One line per": nothing is averaged by surprise.
+    page.get_by_test_id("rail-tab-figure").click()
+    with _resolving(page, '"roles"') as resolved:
+        page.locator('[data-testid="panel-key"][data-key="ColName"]').set_checked(False)
+    _body(resolved.value)
+    sent = _sent(resolved.value)
+    assert sent["roles"] == {"ColName": "group"} and "ColName" in sent["layers"][0]["group_by"], sent
+    wait(page, f"{drawn} && new Set(d.figures[0].traces.filter(t => t.hover).map(t => t.axis)).size === 1")
+    page.get_by_test_id("rail-tab-layers").click()
+    wait(page, "d.groupBy.some(g => g[0] === 'ColName' && g[1] === true)")
+    assert page.get_by_test_id("layer-panel-keys").count() == 0
+    dom(page, server, "6-columns-back-on-the-same-axes")
+
     # The joined column is called Segmented.side in the Figure tab too.
     page.get_by_test_id("rail-tab-figure").click()
     page.get_by_test_id("key-order").wait_for(timeout=STEP_TIMEOUT_MS)
@@ -365,7 +404,7 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     # figure level put it in the layer's Group by (side sits above cycle), so
     # something still reads it. (Un-joining a column nothing reads is pinned
     # in derivedKeys.test.ts; its row in the key order has its own ✕.)
-    page.get_by_test_id("rail-tab-layers").click()
+    page.get_by_test_id("rail-tab-figure").click()
     with _resolving(page) as resolved:
         page.get_by_test_id("comparison-key-remove").click()
     _body(resolved.value)

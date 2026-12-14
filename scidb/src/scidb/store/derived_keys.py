@@ -25,6 +25,19 @@ Rules (they live here and nowhere else):
   groups by): it is not checked against the schema, because a plot may
   group by a recorded variable this module cannot see.
 
+A COMPARISON key (a named ``where=``) is the second kind: two levels, read
+off whether ``source`` and ``compare_with`` agree on a row::
+
+    IpsiContra  MuscleSide compared with side: {equal: Ipsi, differ: Contra}
+
+Its outcome names are stored like any levels; ``compare_with`` and the
+variable column it is read from (``join``, when it is not a key of the data)
+are one row of ``_derived_key_comparison``. A project's comparison keys are
+a LIBRARY: a plot or a statistics design uses one by taking a copy
+(``scistackplot`` merges only mapping keys into every plot, because a
+comparison drops rows that lack a side and may need a join). What the two
+outcome levels are called and mean is ``scistackplot.model.derived``.
+
 Storage is append-only (``.claude/plan-duckdb-owned-state.md`` D1):
 ``_derived_key__log`` holds one logical row per ``(key_name, level)``; the
 view ``_derived_key`` shows the current rows.
@@ -39,12 +52,13 @@ from typing import TYPE_CHECKING, Mapping
 from sciduckdb import append_log
 
 from scidb.model.log import Log
-from scidb.store.tables import DERIVED_KEY
+from scidb.store.tables import DERIVED_KEY, DERIVED_KEY_COMPARISON
 
 if TYPE_CHECKING:
     from scidb.store.sciduck import SciDuck
 
 TABLE = DERIVED_KEY.name
+COMPARISON_TABLE = DERIVED_KEY_COMPARISON.name
 
 
 class DerivedKeyRefused(ValueError):
@@ -71,14 +85,36 @@ def _rows(duck: "SciDuck", name: "str | None" = None) -> "list[tuple[str, str | 
     )
 
 
+def _comparisons(duck: "SciDuck") -> "dict[str, tuple[str, dict | None]]":
+    """``{key_name: (compare_with, join)}`` of the stored comparison keys;
+    ``join`` is ``{"variable", "column"}`` or None."""
+    if not duck.table_exists(COMPARISON_TABLE):
+        return {}
+    rows = duck.fetchall(
+        f"SELECT key_name, compare_with, join_variable, join_column FROM {COMPARISON_TABLE}"  # noqa: S608
+    )
+    return {
+        name: (compare_with, {"variable": variable, "column": column} if variable else None)
+        for name, compare_with, variable, column in rows
+    }
+
+
 def derived_keys(db=None) -> "list[dict]":
     """Every stored derived key: ``[{name, source, levels}]`` by name.
     ``levels`` is ``{source level (or column name): derived level}`` in the
     order it was written; ``source`` is None for column names."""
+    duck = _duck_of(db)
     by_name: dict = {}
-    for name, source, level, derived in _rows(_duck_of(db)):
+    for name, source, level, derived in _rows(duck):
         entry = by_name.setdefault(name, {"name": name, "source": source, "levels": {}})
         entry["levels"][level] = derived
+    # A comparison key says so: ``compare_with``, and ``join`` (the variable
+    # column its second key is read from, or None). A mapping key has neither
+    # field, so what a reader of mapping keys got is unchanged.
+    for name, (compare_with, join) in _comparisons(duck).items():
+        if name in by_name:
+            by_name[name]["compare_with"] = compare_with
+            by_name[name]["join"] = join
     out = sorted(by_name.values(), key=lambda entry: entry["name"])
     Log.debug(f"[derived_keys] read {len(out)} key(s): {[e['name'] for e in out]}")
     return out
@@ -103,14 +139,39 @@ def set_derived_key(
     levels: "Mapping[str, str]",
     *,
     source: "str | None" = None,
+    compare_with: "str | None" = None,
+    join: "Mapping[str, str | None] | None" = None,
     db=None,
 ) -> dict:
     """Store derived key *name*: *levels* maps each level of *source* (or
     each column name when *source* is None) to the derived level. Replaces
-    the whole definition; returns it as stored."""
+    the whole definition; returns it as stored.
+
+    *compare_with* makes it a COMPARISON key: *levels* then names the
+    outcomes (``{"equal": "Ipsi", "differ": "Contra"}``) of *source*
+    compared with *compare_with*. *join* (``{"variable", "column"}``) is the
+    variable column *compare_with* is read from when it is not a key of the
+    data; a plot that uses the key joins it."""
     duck = _duck_of(db)
     name = str(name).strip()
     source = str(source).strip() if source is not None else None
+    compare_with = str(compare_with).strip() if compare_with is not None else None
+    if compare_with is not None:
+        if not compare_with:
+            raise _refused(f"{name!r}: a comparison needs a second key to compare with.")
+        if not source:
+            raise _refused(f"{name!r}: a comparison compares two keys; it has no first key.")
+        if compare_with in (source, name):
+            raise _refused(f"{name!r} cannot compare {compare_with!r} with itself.")
+    join_row = None
+    if join is not None:
+        if compare_with is None:
+            raise _refused(f"{name!r}: only a comparison key reads a variable's column.")
+        variable = str(join.get("variable") or "").strip()
+        if not variable:
+            raise _refused(f"{name!r}: the column to join needs its variable's name.")
+        column = join.get("column")
+        join_row = {"variable": variable, "column": str(column).strip() if column else None}
     if not name:
         raise _refused("A derived key needs a name.")
     if name in _schema_keys(duck):
@@ -136,14 +197,33 @@ def set_derived_key(
         for _name, _source, level, _derived in _rows(duck, name)
         if level not in mapping
     ]
+    was_comparison = name in _comparisons(duck)
     with duck.transaction("set_derived_key"):
         appended = append_log.append(duck, DERIVED_KEY.log, wanted)
         removed = append_log.remove(duck, DERIVED_KEY.log, gone) if gone else 0
+        if compare_with is not None:
+            append_log.append(duck, DERIVED_KEY_COMPARISON.log, [{
+                "key_name": name, "compare_with": compare_with,
+                "join_variable": join_row["variable"] if join_row else None,
+                "join_column": join_row["column"] if join_row else None,
+            }])
+        elif was_comparison:
+            # The name is a mapping key now: its second key goes.
+            append_log.remove(duck, DERIVED_KEY_COMPARISON.log, [{"key_name": name}])
+    stored = {"name": name, "source": source, "levels": mapping}
+    if compare_with is not None:
+        stored.update(compare_with=compare_with, join=join_row)
+        Log.info(
+            f"[derived_keys] set {name} = ({source} compared with {compare_with}"
+            f"{' from ' + join_row['variable'] + ('.' + join_row['column'] if join_row['column'] else '') if join_row else ''}"
+            f"): {mapping} ({appended} row(s) appended, {removed} removed)"
+        )
+        return stored
     Log.info(
         f"[derived_keys] set {name} from {source or 'column names'}: {len(mapping)} level(s) -> "
         f"{sorted(set(mapping.values()))} ({appended} row(s) appended, {removed} removed)"
     )
-    return {"name": name, "source": source, "levels": mapping}
+    return stored
 
 
 def delete_derived_key(name: str, db=None) -> int:
@@ -156,6 +236,8 @@ def delete_derived_key(name: str, db=None) -> int:
         return 0
     with duck.transaction("delete_derived_key"):
         removed = append_log.remove(duck, DERIVED_KEY.log, rows)
+        if name in _comparisons(duck):
+            append_log.remove(duck, DERIVED_KEY_COMPARISON.log, [{"key_name": name}])
     Log.info(f"[derived_keys] deleted {name}: {removed} level(s)")
     return removed
 

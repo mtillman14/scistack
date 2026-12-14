@@ -492,6 +492,9 @@ export interface Capabilities {
   marks?: MarkPlan[]
   /** Each row's panel and, for a refused share, why (`panel_report`). */
   panels?: { labels: Record<string, string>; conflicts: Record<string, string> }
+  /** Figure > "One panel per": every key inside the figure and whether it
+   *  is a panel each (`capability.panel_key_report`, the one list). */
+  panel_keys?: { key: string; panel: boolean }[]
   /** Axis lines, each with why it is not drawn, or null. */
   references?: { variable: string; axis: string; problem: string | null }[]
 }

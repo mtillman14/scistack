@@ -316,6 +316,8 @@ class LayerWire(_Wire):
     #: "Group by": the keys that split this layer's marks (absent: its
     #: level says it).
     group_by: list[str] | None = _absent()
+    #: "Rows": filters on this layer only (a named where= kept to one outcome).
+    where: list[FilterWire] = _absent()
     shade: str = _one_of(SHADES)
     histogram: HistogramOptionsWire | None = _absent()
     regression: RegressionOptionsWire | None = _absent()

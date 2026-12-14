@@ -20,7 +20,7 @@ import logging
 from conftest import SESSIONS, SUBJECTS, TRIALS
 from scidb import BaseVariable
 from scistackplot import DerivedKey, Layer, PlotKind, PlotSpec, Slot, resolve
-from scistackplot.model.spec import FactorVariable
+from scistackplot.model.spec import FactorVariable, Role
 
 from scistackplotdb import ScidbSource
 
@@ -197,6 +197,9 @@ def test_one_panel_per_column_coloured_ipsi_or_contra(with_gait):
     _save(with_gait)
     spec = _keyed_spec(
         ["ColName", "IpsiContra"], figure_level="trial", key_order=["trial", "subject", "session"],
+        # Figure > "One panel per", ColName ticked: a tick in "One line per"
+        # alone keeps the columns on the same axes (2026-12-13).
+        roles={"ColName": Role.FACET},
     )
     table = ScidbSource(with_gait).layer_table(spec)
     assert not table.layer_notes, table.layer_notes

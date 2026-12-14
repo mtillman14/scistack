@@ -15,7 +15,7 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { callBackend } from '../api'
 import { dialog, dialogTitle, overlay } from './modalStyles'
 import { DerivedKeysGrid, type KeyChange } from './PlotStudio/DerivedKeysGrid'
-import { keysFrom, type DerivedKeys } from './PlotStudio/derivedKeys'
+import { keysFrom, type DerivedKeys, type ProjectComparison } from './PlotStudio/derivedKeys'
 import { DERIVED_KEYS_CHANGED_EVENT } from './PlotStudio/useProjectDerivedKeys'
 
 
@@ -28,6 +28,8 @@ interface Reply {
   levels: Record<string, string[]>
   /** The table-valued variables, grouped by the columns they share. */
   column_sets: ColumnSet[]
+  /** The project's named comparisons (comparison keys; a library). */
+  comparisons?: ProjectComparison[]
 }
 
 const asMap = (keys: StoredKey[]): DerivedKeys =>
@@ -76,7 +78,7 @@ export default function DerivedKeysDialog({ onClose }: { onClose: () => void }) 
   // A key read from the levels of something that is not a schema key (a
   // variable a plot groups by): listed so it can be renamed or removed.
   const otherSources = [...new Set(reply?.keys.map(k => k.source).filter((s): s is string => s !== null && !(reply?.schema_keys ?? []).includes(s)) ?? [])]
-  const grid = { taken: reply?.schema_keys ?? [], onChange: save, cellStyle: styles.cell, linkStyle: styles.link, log: '[derived keys]' }
+  const grid = { taken: [...(reply?.schema_keys ?? []), ...(reply?.comparisons ?? []).map(c => c.name)], onChange: save, cellStyle: styles.cell, linkStyle: styles.link, log: '[derived keys]' }
 
   return (
     <div style={overlay} onClick={onClose}>
@@ -87,6 +89,7 @@ export default function DerivedKeysDialog({ onClose }: { onClose: () => void }) 
           every plot and statistical test can use it like a schema key: one figure per it, Group by, Colour by.
           Leave a cell empty to leave that column or level out.
         </div>
+
         {error && <div style={styles.error} data-testid="derived-keys-error">{error}</div>}
         {!reply && !error && <div style={styles.hint}>Loading…</div>}
         {reply && (
@@ -111,6 +114,36 @@ export default function DerivedKeysDialog({ onClose }: { onClose: () => void }) 
                   source={source}
                   levels={reply.levels[source] ?? Object.keys(Object.assign({}, ...keysFrom(keys, source).map(n => keys[n].levels ?? {})))}
                 />
+              </div>
+            ))}
+            <div style={styles.section}>Named comparisons (where=)</div>
+            <div style={styles.hint} data-testid="derived-keys-comparison-hint">
+              A key with two levels, read off whether two keys are the same on a row (a muscle's side and the gait
+              cycle's side: Ipsi / Contra). Made in a plot, where its two keys can be picked: Plot Studio, Figure tab,
+              Filters, “+ Named comparison…”, then “Save to project”. Any plot or statistical test then lists it under
+              “From the project”.
+            </div>
+            {(reply.comparisons ?? []).map(stored => (
+              <div key={stored.name} style={{ ...styles.block, display: 'flex', gap: 8, alignItems: 'center' }} data-testid="derived-keys-comparison" data-key={stored.name}>
+                <span style={{ flex: 1 }}>
+                  <b>{stored.name}</b>: {stored.source} = {stored.join ? `${stored.join.variable}${stored.join.column ? `.${stored.join.column}` : ''}` : stored.compare_with}
+                  {' '}({[stored.levels.equal, stored.levels.differ].filter(Boolean).join(' / ')})
+                </span>
+                <button
+                  type="button"
+                  style={styles.link}
+                  data-testid="derived-keys-comparison-remove"
+                  title={`Remove ${stored.name} from the project. Plots that already use it keep their own copy.`}
+                  aria-label={`Remove the comparison ${stored.name}`}
+                  onClick={() => {
+                    console.info('[derived keys] comparison removed', stored.name)
+                    callBackend('delete_derived_key', { name: stored.name })
+                      .then(r => { take(r); window.dispatchEvent(new CustomEvent(DERIVED_KEYS_CHANGED_EVENT)) })
+                      .catch(err => setError((err as Error).message))
+                  }}
+                >
+                  ✕
+                </button>
               </div>
             ))}
             {unopened.length > 0 && (
