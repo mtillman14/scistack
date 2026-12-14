@@ -87,6 +87,28 @@ showing its options is scistackplot's.
   every hooked figure re-drew on every run
   (`test_skip_computed_skips_hooked_figures_until_a_hook_changes`).
 
+## The interactive preview of a hooked figure (2026-12-13)
+
+A hooked figure's preview is the finished matplotlib figure converted to
+plotly (`scistackplot/render/mpl_plotly.py`, lossless or the exact-file image).
+Two things learned from the user's `brand_figure` (30pt titles, 22pt ticks):
+
+- **Rotated text is placed by the centre of its box.** matplotlib aligns a
+  rotated text in the text's own frame (a y title is `ha="center",
+  va="bottom"`, so it lies wholly left of its anchor). plotly's
+  `xanchor`/`yanchor` are edges of the ROTATED box. Copying ha/va put every y
+  title half its thickness right (over the tick labels) and half its length
+  up. It was always wrong, and only visible at large sizes. `_annotation` now
+  uses `get_window_extent` centre + `center`/`middle` for any rotated text
+  (`test_a_rotated_y_title_stays_left_of_its_tick_labels`). The saved file was
+  never affected. Unrotated text keeps its ha/va anchors.
+- **What a hook does not set stays Plot Studio's.** `brand_figure` sets sizes
+  only. Its colours and the Gibson font live in
+  `set_default_font_and_text_color` (rcParams, before drawing), which is not a
+  hook (see "One phase"). So black text and the default font under that hook
+  are expected, not a GUI fault. The preview's font is the browser's for the
+  family name (`sans-serif`), the file's is matplotlib's (DejaVu Sans).
+
 ## Failure
 
 A hook that raises, or a listed hook that cannot be found, fails that figure

@@ -109,6 +109,34 @@ def test_a_branding_hook_s_fonts_and_colours_carry_over():
     assert converted.figure["layout"]["yaxis"]["tickfont"]["size"] == 22.0
 
 
+def test_a_rotated_y_title_stays_left_of_its_tick_labels():
+    """matplotlib aligns rotated text in the text's own frame, plotly by the
+    rotated box. Copying ha/va put a y title half its thickness to the right
+    (over the tick labels) and half its length up; a branding hook's 30pt
+    titles made that plain (2026-12-13). A rotated text is placed by the
+    centre of the box matplotlib drew."""
+    fig, ax = plt.subplots(figsize=(4, 3))
+    ax.plot([0, 100], [0.025, 0.075])
+    ax.set_ylabel("RHAM", fontsize=30)
+    ax.tick_params(axis="both", labelsize=22)
+    fig.tight_layout()
+    converted = to_plotly(fig)
+    assert converted.complete, converted.unconverted
+    (note,) = [n for n in converted.figure["layout"]["annotations"] if n["text"] == "RHAM"]
+    renderer = fig.canvas.get_renderer()
+    box = ax.yaxis.label.get_window_extent(renderer)
+    width, height = fig.canvas.get_width_height()
+    assert (note["xanchor"], note["yanchor"], note["textangle"]) == ("center", "middle", -90.0)
+    assert note["x"] == pytest.approx((box.x0 + box.x1) / 2 / width)
+    assert note["y"] == pytest.approx((box.y0 + box.y1) / 2 / height)
+    # Its right edge (centre + half the 30pt line) clears the tick labels.
+    tick_left = min(t.get_window_extent(renderer).x0 for t in ax.yaxis.get_majorticklabels() if t.get_text())
+    assert note["x"] * width + box.width / 2 <= tick_left
+    # ...and it is centred on the axes, not hanging from mid-axis.
+    middle = (ax.get_position().y0 + ax.get_position().y1) / 2
+    assert note["y"] == pytest.approx(middle, abs=0.01)
+
+
 def test_a_legend_is_drawn_where_it_was():
     fig, ax = plt.subplots()
     ax.plot([0, 1], [0, 1], label="pre")

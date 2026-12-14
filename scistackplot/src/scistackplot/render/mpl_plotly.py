@@ -413,13 +413,33 @@ def _annotation(text, fig, axis: _Axis | None = None) -> dict | None:
     position = text.get_transform().transform(text.get_unitless_position())
     ha = text.get_horizontalalignment()
     va = text.get_verticalalignment()
+    rotation = float(text.get_rotation() or 0.0)
+    xanchor, yanchor = _ANCHOR_X.get(ha, "center"), _ANCHOR_Y.get(va, "middle")
+    if rotation % 360.0:
+        # matplotlib aligns a rotated text in its own frame (a y title is
+        # ha="center", va="bottom": the bottom of the UNROTATED text sits at
+        # the anchor, so the title lies wholly left of it). plotly's anchors
+        # are the edges of the ROTATED box, so the same words would centre the
+        # title on the anchor (over the tick labels) with its end at
+        # mid-axis. The one point both agree on is the centre of the box
+        # matplotlib drew.
+        box = text.get_window_extent(renderer)
+        anchored_at = position
+        position = np.asarray([(box.x0 + box.x1) / 2.0, (box.y0 + box.y1) / 2.0])
+        xanchor, yanchor = "center", "middle"
+        Log.debug(
+            "[mpl-plotly] rotated text %r (%g deg, ha=%s va=%s): placed by the centre of its "
+            "box (%.1f, %.1f)px, not its anchor (%.1f, %.1f)px",
+            text.get_text()[:40], rotation, ha, va, position[0], position[1],
+            anchored_at[0], anchored_at[1], layer=LAYER,
+        )
     entry: dict[str, Any] = {
         "text": _html(text.get_text()),
         "showarrow": False,
         "font": _font(text),
-        "xanchor": _ANCHOR_X.get(ha, "center"),
-        "yanchor": _ANCHOR_Y.get(va, "middle"),
-        "textangle": -float(text.get_rotation() or 0.0),
+        "xanchor": xanchor,
+        "yanchor": yanchor,
+        "textangle": -rotation,
     }
     bbox = text.get_bbox_patch()
     if bbox is not None and bbox.get_visible():
@@ -431,7 +451,6 @@ def _annotation(text, fig, axis: _Axis | None = None) -> dict | None:
     else:
         fx, fy = fig.transFigure.inverted().transform(position)
         entry.update({"x": float(fx), "y": float(fy), "xref": "paper", "yref": "paper"})
-    del renderer
     return entry
 
 
