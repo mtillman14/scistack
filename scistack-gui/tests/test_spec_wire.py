@@ -261,7 +261,9 @@ def _maximal_plot_spec() -> PlotSpec:
             )
         ],
         derived_keys={
-            "Phase": DerivedKey("session", {"1": "A"}),
+            # A comparison key, the form that writes every field of the
+            # wire model (a mapping key has no ``compare_with`` to write).
+            "SameSession": DerivedKey("session", {"equal": "same", "differ": "other"}, compare_with="Side"),
         },
         figure_level="subject",
         mark_level="session",

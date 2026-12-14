@@ -24,6 +24,8 @@ averaged, so that surface has no COLLAPSE word.
 
 from __future__ import annotations
 
+from typing import Callable
+
 from scistacklog import Log
 
 from .spec import Role
@@ -82,6 +84,7 @@ def role_caption(
     shade: str | None = None,
     surface: str = "figure",
     only_where: "list[str] | None" = None,
+    display: "Callable[[str], str]" = str,
 ) -> list[dict[str, str]]:
     """What each key is doing in this figure, in the user's words:
     ``[{"key": "Separate figures", "value": "subject"}, …]``, outermost
@@ -90,6 +93,8 @@ def role_caption(
     the old per-factor rail already names every role on its own controls.
     ``only_where``: the key comparisons that filter the rows
     (``reduction.MatchKeys.text``), so a figure of half the rows says so.
+    ``display``: what a key is called (``LongTable.display_of``), so a joined
+    column reads ``Variable.column`` here as everywhere else.
     """
     if figure_level is None:
         return []
@@ -100,13 +105,14 @@ def role_caption(
 
     def add(label: str, names: list[str]) -> None:
         if names:
-            caption.append({"key": label, "value": ", ".join(names)})
+            caption.append({"key": label, "value": ", ".join(display(name) for name in names)})
 
     add(role_label_for(Role.ITERATE, surface), by_role.get(Role.ITERATE, []))
     add("Colour", [color] if color else [])
     add("Shade", [shade] if shade else [])
     add(role_label_for(Role.FACET, surface), by_role.get(Role.FACET, []))
     add(role_label_for(Role.COLLAPSE, surface), by_role.get(Role.COLLAPSE, []))
-    add("Only where", list(only_where or []))
+    if only_where:
+        caption.append({"key": "Only where", "value": ", ".join(only_where)})
     Log.debug("[caption] %s", caption, layer=LAYER)
     return caption

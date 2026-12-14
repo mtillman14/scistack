@@ -52,7 +52,6 @@ from ..reduce.diffbars import (
 )
 from ..text.textsize import sizes_for
 from ..reduce.weights import SAMPLE_EDGE_WIDTH, line_weight, mark_weights_meta, sample_weight, spaghetti_weight
-from ..text.xaxis import LEAF_SEPARATOR
 from .base import (
     draw_units,
     layer_subsets,
@@ -98,6 +97,8 @@ from .base import (
     shows_y_labels,
     shows_value_labels,
     sample_hover,
+    mark_hover,
+    HOVER_SEPARATOR,
     sample_legend_levels,
     sample_dropped_reason,
     sample_positions,
@@ -331,14 +332,14 @@ def render(
                     traces.extend(
                         _panel_traces(
                             unit.panel.frame, unit.figure, x_axis, y_axis, seen_legend,
-                            legend_on, legend_ranks,
+                            legend_on, legend_ranks, panel_key=unit.panel.key,
                         )
                     )
                 else:
                     traces.extend(
                         _kind_traces(
                             unit.rows, unit.drawn, unit.kind, x_axis, y_axis, seen_legend,
-                            legend_on, legend_ranks,
+                            legend_on, legend_ranks, panel_key=unit.panel.key,
                         )
                     )
             for part_panel, part in panel_parts(panel, resolved):
@@ -669,6 +670,7 @@ def _panel_traces(
     seen_legend: set[str],
     legend_on: bool = True,
     legend_ranks: dict[str, int] | None = None,
+    panel_key: "dict | None" = None,
 ) -> list[dict]:
     if frame.empty:
         return []
@@ -677,7 +679,10 @@ def _panel_traces(
     # (`render.base.layer_subsets`, shared with matplotlib).
     for kind, rows, drawn in layer_subsets(frame, resolved):
         traces.extend(
-            _kind_traces(rows, drawn, kind, x_axis, y_axis, seen_legend, legend_on, legend_ranks)
+            _kind_traces(
+                rows, drawn, kind, x_axis, y_axis, seen_legend, legend_on, legend_ranks,
+                panel_key=panel_key,
+            )
         )
     return traces
 
@@ -691,8 +696,11 @@ def _kind_traces(
     seen_legend: set[str],
     legend_on: bool = True,
     legend_ranks: dict[str, int] | None = None,
+    panel_key: "dict | None" = None,
 ) -> list[dict]:
-    """``frame``'s traces drawn as ``kind``."""
+    """``frame``'s traces drawn as ``kind``. ``panel_key`` is the panel's
+    own keys (``Panel.key``), named in each mark's tooltip
+    (``render.base.mark_hover``)."""
     encoding = resolved.encoding
     traces: list[dict] = []
 
@@ -749,7 +757,7 @@ def _kind_traces(
             # hover names the level the index stands for.
             positions, _ = x_positions(subset[encoding.x], resolved)
             x_values = [None if np.isnan(v) else float(v) for v in positions]
-            hover = _level_hover(subset, resolved, base)
+            hover = _level_hover(subset, resolved, base, panel_key)
         else:
             x_values = _values(subset[encoding.x])
             hover = {}
@@ -843,13 +851,13 @@ def _kind_traces(
                 }
             )
         elif kind is PlotKind.SPAGHETTI:
-            traces.extend(_spaghetti_traces(subset, resolved, base, color))
+            traces.extend(_spaghetti_traces(subset, resolved, base, color, panel_key))
         elif kind in (PlotKind.LINE, PlotKind.CONNECTED):
             traces.extend(
-                _line_traces(subset, resolved, base, color, markers=kind is PlotKind.CONNECTED)
+                _line_traces(subset, resolved, base, color, markers=kind is PlotKind.CONNECTED, panel_key=panel_key)
             )
         elif kind is PlotKind.BAND:
-            traces.extend(_band_traces(subset, resolved, base, color))
+            traces.extend(_band_traces(subset, resolved, base, color, panel_key))
         elif kind in BAR_KINDS:
             error = None
             if encoding.has_error and not stacked:
@@ -1030,9 +1038,10 @@ def _positional_x(resolved: ResolvedPlot) -> bool:
     ) and is_categorical_x(resolved)
 
 
-def _level_hover(subset, resolved: ResolvedPlot, base: dict) -> dict:
+def _level_hover(subset, resolved: ResolvedPlot, base: dict, panel_key: "dict | None" = None) -> dict:
     """Hover text naming the LEVEL for a mark drawn at an index position —
-    a nested leaf as ``stim · pre`` — so the hover never shows the index.
+    a nested leaf as ``group=stim; phase=pre`` (``render.base.mark_hover``,
+    the owner of a tooltip's key text) — so the hover never shows the index.
 
     Carried in ``customdata``, never ``text``: plotly PAINTS a bar trace's
     ``text`` onto the bars (``textposition`` defaults to ``auto``), so a
@@ -1041,7 +1050,7 @@ def _level_hover(subset, resolved: ResolvedPlot, base: dict) -> dict:
     hover-only for every trace type.
     """
     labels = [
-        str(v).replace(LEAF_SEPARATOR, " · ") for v in subset[resolved.encoding.x].to_numpy()
+        mark_hover(resolved, panel_key=panel_key, x=v) for v in subset[resolved.encoding.x].to_numpy()
     ]
     return {
         "customdata": labels,
@@ -1179,14 +1188,16 @@ def _sample_traces(
         order = np.argsort(positions, kind="stable")
         hover = sample_hover(rows, resolved)
         levels = [
-            str(v).replace(LEAF_SEPARATOR, " · ") for v in rows[resolved.encoding.x].to_numpy()
+            mark_hover(resolved, panel_key=panel.key, x=v) for v in rows[resolved.encoding.x].to_numpy()
         ]
         xs = [None if np.isnan(v) else float(v) for v in positions[order]]
         ys = _values(rows[resolved.encoding.y].iloc[order])
         if is_horizontal(resolved.kind):
             # Positions down the y axis, values along x (spec.is_horizontal).
             xs, ys = ys, xs
-        custom = [f"{levels[i]}<br>{hover[i]}" if hover[i] else levels[i] for i in order]
+        custom = [
+            HOVER_SEPARATOR.join(part for part in (levels[i], hover[i]) if part) for i in order
+        ]
         name = label if own_color else (str(identity) if identity is not None else label)
         joined_run = resolved.sample_join and len(rows) > 1
         batch = lone.get((legend_group, run.line_color)) if not joined_run and run.uniform else None
@@ -1297,7 +1308,7 @@ def _x_ticks(resolved: ResolvedPlot) -> dict:
     return {}
 
 
-def _spaghetti_traces(subset, resolved, base, color) -> list[dict]:
+def _spaghetti_traces(subset, resolved, base, color, panel_key=None) -> list[dict]:
     """Markers + one polyline per series per bracket (``base.series_runs``),
     at index-plus-offset positions.
 
@@ -1316,7 +1327,7 @@ def _spaghetti_traces(subset, resolved, base, color) -> list[dict]:
         order = np.argsort(positions, kind="stable")
         # A nested axis keys rows by a composed leaf; show it as "stim · pre".
         labels = [
-            str(v).replace(LEAF_SEPARATOR, " · ")
+            mark_hover(resolved, panel_key=panel_key, x=v, series_id=series_id)
             for v in rows[encoding.x].to_numpy()[order]
         ]
         traces.append(
@@ -1333,10 +1344,7 @@ def _spaghetti_traces(subset, resolved, base, color) -> list[dict]:
                 # The axis shows level labels, but the x values are indices;
                 # hover names the level and the series so neither is lost.
                 # Hover-only (see `_level_hover` on why not `text`).
-                "customdata": [
-                    f"{label}<br>{series_id}" if series_id is not None else label
-                    for label in labels
-                ],
+                "customdata": labels,
                 "hovertemplate": "%{customdata}<br>%{y}<extra>" + str(base["name"]) + "</extra>",
             }
         )
@@ -1382,7 +1390,7 @@ def _add_reference_shapes(layout, panel, resolved, x_axis: str, y_axis: str) -> 
         )
 
 
-def _line_traces(subset, resolved, base, color, *, markers: bool = False) -> list[dict]:
+def _line_traces(subset, resolved, base, color, *, markers: bool = False, panel_key=None) -> list[dict]:
     """One trace per polyline; only the first carries the legend entry. An
     uncoloured grouping layer is told apart by dash style (``dash_style``),
     the same style in every panel and colour."""
@@ -1411,13 +1419,14 @@ def _line_traces(subset, resolved, base, color, *, markers: bool = False) -> lis
                 "y": ys,
                 "line": {"color": drawn, "width": weight.line_pt, "dash": dash_style(resolved, rows)},
                 "opacity": resolved.spec.style.alpha,
-                "hovertext": str(series_id) if series_id is not None else None,
+                # Which line this is, each key named (render.base.mark_hover).
+                "hovertext": mark_hover(resolved, panel_key=panel_key, series_id=series_id) or None,
             }
         )
     return traces
 
 
-def _band_traces(subset, resolved, base, color) -> list[dict]:
+def _band_traces(subset, resolved, base, color, panel_key=None) -> list[dict]:
     """One band per series (an uncoloured grouping layer), each its own fill
     and a centre line in that series' dash style; the first carries the
     legend entry."""
@@ -1449,7 +1458,8 @@ def _band_traces(subset, resolved, base, color) -> list[dict]:
                 "x": x_values,
                 "y": _values(rows[encoding.y]),
                 "line": {"color": color, "width": 2, "dash": dash_style(resolved, rows)},
-                "hovertext": str(series_id) if series_id is not None else None,
+                # Which line this is, each key named (render.base.mark_hover).
+                "hovertext": mark_hover(resolved, panel_key=panel_key, series_id=series_id) or None,
             }
         )
     return traces

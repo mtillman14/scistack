@@ -30,7 +30,7 @@ from __future__ import annotations
 from ..model.boundary import takes_compiled
 
 from dataclasses import dataclass, field
-from typing import Any, Union
+from typing import Any, Callable, Union
 
 import numpy as np
 import pandas as pd
@@ -141,6 +141,12 @@ class MatchKeys:
         """``MuscleSide = side``: how the pair reads in a log or a caption."""
         return f"{self.left} {self.sign} {self.right}"
 
+    def text_as(self, display: "Callable[[str], str]") -> str:
+        """:attr:`text` with each key CALLED what ``display`` says
+        (``LongTable.display_of``): ``MuscleSide = SegmentedEMG.side``, for
+        a caption a person reads. Logs and warnings keep the raw names."""
+        return f"{display(self.left)} {self.sign} {display(self.right)}"
+
     def applies(self, columns: "pd.Index | list[str]") -> bool:
         return self.left in columns and self.right in columns
 
@@ -150,8 +156,21 @@ class MatchKeys:
         if not self.applies(frame.columns):
             return pd.Series(True, index=frame.index)
         left, right = frame[self.left], frame[self.right]
-        same = left.astype(str) == right.astype(str)
+        same = self.same(frame)
         return left.isna() | right.isna() | (same if self.equal else ~same)
+
+    def same(self, frame: pd.DataFrame) -> pd.Series:
+        """Whether the two keys hold the same TEXT on each row of ``frame``
+        (which has both columns). THE one statement of "two keys agree":
+        :meth:`mask` filters by it (``where=``) and a comparison key
+        (``reduce.derived_keys``) names its two outcomes. A row missing
+        either key is False here; each reader decides what that means."""
+        return frame[self.left].astype(str) == frame[self.right].astype(str)
+
+    def known(self, frame: pd.DataFrame) -> pd.Series:
+        """The rows of ``frame`` that have BOTH keys: the ones :meth:`same`
+        says something about."""
+        return frame[self.left].notna() & frame[self.right].notna()
 
 
 #: The columns ``CollapseCells.apply`` adds to its partial-NaN rows: NaN

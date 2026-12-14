@@ -277,7 +277,8 @@ def test_plotly_positions_are_index_plus_the_shared_offset(study_table):
     for trace in payload["data"]:
         if trace.get("mode") != "lines+markers":
             continue
-        subject = trace["customdata"][0].split("<br>")[-1]
+        # The tooltip names the tick's keys then the line's own (mark_hover).
+        subject = trace["customdata"][0].split("subject=")[-1]
         expected = sorted(
             leaf_at[key] + figure.series_offsets[subject]
             for key in frame.loc[frame[SERIES] == subject, X]

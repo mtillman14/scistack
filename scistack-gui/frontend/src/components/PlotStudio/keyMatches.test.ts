@@ -80,3 +80,20 @@ test('a joined column something else uses stays when its comparison goes', () =>
   const withOther = { ...one, factor_variables: [SIDE, other] } as PlotSpec
   assert.deepEqual(removeComparison(withOther, 0).factor_variables, [other])
 })
+
+test('removing a where= keeps a column a comparison key still reads', () => {
+  // IpsiContra (a derived key with `compare_with`) names both halves of the
+  // same comparison: the filter going must not un-join the column under it.
+  const keyed = {
+    ...setComparison(SPEC, 0, { left: 'MuscleSide', op: 'eq', right: 'side' }, SIDE),
+    derived_keys: { IpsiContra: { source: 'MuscleSide', compare_with: 'side', levels: { equal: 'Ipsi', differ: 'Contra' } } },
+  } as PlotSpec
+  assert.equal(groupingInUse(keyed, 'side'), true)
+  assert.equal(groupingInUse(keyed, 'MuscleSide'), true, 'either side')
+  const gone = removeComparison(keyed, 0)
+  assert.deepEqual(gone.key_matches, [])
+  assert.deepEqual(gone.factor_variables, [SIDE], 'still joined')
+  // A mapping key whose source is the column is not a comparison key ...
+  const mapped = { ...SPEC, derived_keys: { Leg: { source: 'side', levels: { L: 'left' } } } } as PlotSpec
+  assert.equal(groupingInUse(mapped, 'side'), false)
+})

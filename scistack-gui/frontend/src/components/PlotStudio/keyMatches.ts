@@ -47,10 +47,12 @@ export const signOf = (op: ComparisonOp): string => (op === 'ne' ? '≠' : '=')
 /** How a comparison reads: `MuscleSide = side`. */
 export const comparisonText = (row: KeyComparison): string => `${row.left} ${signOf(row.op)} ${row.right}`
 
-/** Whether anything but a comparison uses the grouping variable `name`: a
- *  role, the figure's colour or level, a layer's Group by, Colour by or
- *  level. Its place in the grouping order is not a use. */
+/** Whether anything but a `where=` comparison uses the grouping variable
+ *  `name`: a comparison KEY, a role, the figure's colour or level, a layer's
+ *  Group by, Colour by or level. Its place in the grouping order is not a use. */
 export function groupingInUse(spec: PlotSpec, name: string): boolean {
+  // A comparison key (a derived key with `compare_with`) reads both its sides.
+  if (Object.values(spec.derived_keys ?? {}).some(key => key.compare_with && (key.source === name || key.compare_with === name))) return true
   if (spec.roles?.[name]) return true
   if ((spec.groups ?? []).includes(name)) return true
   if (spec.color === name || spec.figure_level === name || spec.mark_level === name) return true

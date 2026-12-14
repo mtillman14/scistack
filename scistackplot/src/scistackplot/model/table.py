@@ -157,6 +157,12 @@ class FactorInfo:
     #: On a derived key (``reduce.derived_keys``, the only setter): the
     #: factor it was read from, a field factor (column names) or a key.
     derived_from: str | None = None
+    #: On a COMPARISON key (``DerivedKey.compare_with``): the key its
+    #: ``derived_from`` is compared with. Such a key is crossed with both
+    #: (a cycle has an "equal" column and a "differ" one), so it nests
+    #: innermost, and the rail moves it to the front of the key order when
+    #: it is picked as the figure level, as it does a column-name key.
+    compared_with: str | None = None
     #: On a datetime factor: ``{identity label: the Timestamp it names}``
     #: (``temporal.level_labels``). The column holds the labels; this keeps
     #: what they stand for, so "Convert to <zone>" can say how each reads.
@@ -390,6 +396,24 @@ class LongTable:
 
     def has_factor(self, name: str) -> bool:
         return any(f.name == name for f in self.factors)
+
+    def display_of(self, name: str) -> str:
+        """What the key ``name`` is CALLED wherever a person reads it: a
+        joined column as ``Variable.column`` (``FactorInfo.label``, set once
+        where the column is joined: ``sources.base.with_grouping_labels``),
+        any other key as itself. The name itself for something this table
+        does not have. Identity never changes: roles, key order and filters
+        all keep the raw name."""
+        for f in self.factors:
+            if f.name == name:
+                return f.display
+        return name
+
+    @property
+    def key_labels(self) -> dict[str, str]:
+        """``{factor: display}`` for the factors that read differently from
+        their name (:meth:`display_of`); a consumer falls back to the name."""
+        return {f.name: f.display for f in self.factors if f.display != f.name}
 
     def is_schema_key(self, name: str) -> bool:
         """Whether this factor is a dataset schema key rather than a variant,
@@ -632,6 +656,7 @@ class LongTable:
                     "depth": f.depth,
                     # A derived key's source (`reduce.derived_keys`).
                     "derived_from": f.derived_from,
+                    "compared_with": f.compared_with,
                     # A datetime factor (identity labels in time order); the
                     # panel shows the Time zone control when one is in play.
                     "temporal": f.temporal,

@@ -29,9 +29,18 @@ The SOURCE stays a key of its own. Leave it out of a layer's Group by and it
 is averaged within each derived level (a mean of the source levels' means),
 which is what a combine drew. Nothing is averaged by defining a key.
 
+A COMPARISON key (``DerivedKey.compare_with``, 2026-12-13) is read off two
+keys of the table instead: ``IpsiContra`` is "Ipsi" on the rows where
+``MuscleSide`` and ``side`` hold the same text and "Contra" where they
+differ. It is applied AFTER the keys above, so either side may be one of
+them. The comparison itself is ``reduction.MatchKeys.same``, which the
+``where=`` filter reads too: one statement of "two keys agree". A row
+missing either key has no level and is left out, with a note.
+
 Depths: a column-name key nests innermost (columns are inside a record); a
-key from another key nests just above its source (a cohort holds subjects).
-Either can be moved in the plot's Grouping order.
+key from another key nests just above its source (a cohort holds subjects);
+a comparison key nests just inside the deeper of its two sides (it is
+crossed with both). Any can be moved in the plot's Grouping order.
 
 Log lines start with ``[derived_keys]``.
 """
@@ -43,14 +52,15 @@ from typing import Mapping
 
 from scistacklog import Log
 
-from ..model.derived import DerivedKey
+from ..model.derived import COMPARISON_LEVELS, DIFFER, EQUAL, DerivedKey
 from ..model.table import FactorInfo, LongTable
 
 LAYER = "scistackplot"
 
 
 def derived_fields(table: LongTable) -> set[str]:
-    """The factors of ``table`` that keys were derived from."""
+    """The factors of ``table`` that keys were derived from (the first side
+    of a comparison key included)."""
     return {f.derived_from for f in table.factors if f.derived_from}
 
 
@@ -89,6 +99,8 @@ def apply_derived_keys(
         if not mapping:
             Log.info("[derived_keys] %s: %s has no levels (switched off)", variable, key, layer=LAYER)
             continue
+        if definition.is_comparison:
+            continue  # read off the keys this loop adds: applied below
         if definition.from_columns:
             if not fields:
                 Log.debug("[derived_keys] %s has no columns: %s does not apply", variable, key, layer=LAYER)
@@ -132,13 +144,111 @@ def apply_derived_keys(
                 f"{variable if definition.from_columns else definition.source} have no {key} "
                 f"and are left out: {_listed(unmapped)}."
             )
+    for key, definition in keys.items():
+        if not definition.is_comparison or not definition.levels:
+            continue
+        info = _compared(frame, infos, key, definition, variable, notes)
+        if info is not None:
+            infos.append(info)
+            added.append(key)
+            report[key] = list(info.levels)
     if not added:
         return table, notes
     kept = frame[added].notna().all(axis=1)
     Log.info(
         "[derived_keys] %s: %s; %d of %d row(s) kept",
         variable,
-        {key: (levels, f"from {keys[key].source or 'column names'}") for key, levels in report.items()},
+        {key: (levels, _origin(keys[key])) for key, levels in report.items()},
         int(kept.sum()), len(frame), layer=LAYER,
     )
     return replace(table, frame=frame[kept].reset_index(drop=True), factors=infos), notes
+
+
+def _origin(definition: DerivedKey) -> str:
+    """Where a key's levels are read from, for the log line."""
+    if definition.is_comparison:
+        return f"from {definition.source} compared with {definition.compare_with}"
+    return f"from {definition.source or 'column names'}"
+
+
+def _compared(
+    frame, infos: list[FactorInfo], key: str, definition: DerivedKey, variable: str, notes: list[str]
+) -> "FactorInfo | None":
+    """A comparison key's column written into ``frame`` (in place: it is the
+    caller's copy) and its factor, or None when it does not apply. A reason
+    a person can act on is appended to ``notes``.
+
+    * Neither key in the table: some other variable's, skipped (debug).
+    * One of the two missing: a note. The usual cause is a column of
+      another variable that the plot has not joined.
+    * A malformed definition (``DerivedKey.problem``): a note.
+    """
+    from .reduction import MatchKeys
+
+    left, right = definition.source, definition.compare_with
+    problem = definition.problem(key)
+    if problem is not None:
+        notes.append(problem)
+        Log.warn("[derived_keys] %s: %s", variable, problem, layer=LAYER)
+        return None
+    have = {name: name in frame.columns for name in (left, right)}
+    if not any(have.values()):
+        Log.debug(
+            "[derived_keys] %s has neither %s nor %s: %s does not apply",
+            variable, left, right, key, layer=LAYER,
+        )
+        return None
+    if not all(have.values()):
+        missing = next(name for name, there in have.items() if not there)
+        note = (
+            f"{key} compares {left} with {right}, and {variable} has no {missing}: "
+            f"{key} is not used. If {missing} is a column of another variable, "
+            f"choose it again in the key's definition to join it."
+        )
+        notes.append(note)
+        Log.warn("[derived_keys] %s", note, layer=LAYER)
+        return None
+    if key in frame.columns:
+        note = f"{key} is already a key of {variable}: the derived key of that name is not used."
+        notes.append(note)
+        Log.warn("[derived_keys] %s", note, layer=LAYER)
+        return None
+    pair = MatchKeys(left, right)
+    known = pair.known(frame)
+    same = pair.same(frame)
+    labels = {EQUAL: definition.levels.get(EQUAL), DIFFER: definition.levels.get(DIFFER)}
+    column = same.map({True: labels[EQUAL], False: labels[DIFFER]}).astype(object)
+    column[~known] = None
+    frame[key] = column
+    counts = {
+        outcome: int((known & (same if outcome == EQUAL else ~same)).sum()) for outcome in COMPARISON_LEVELS
+    }
+    unknown = int((~known).sum())
+    if unknown:
+        notes.append(
+            f"{unknown} row(s) of {variable} have no {left} or no {right}, so no {key}, and are left out."
+        )
+    for outcome in COMPARISON_LEVELS:
+        if labels[outcome] is None and counts[outcome]:
+            notes.append(
+                f"{counts[outcome]} row(s) of {variable} where {left} "
+                f"{'equals' if outcome == EQUAL else 'differs from'} {right} have no {key} "
+                f"(that outcome is not named) and are left out."
+            )
+    Log.info(
+        "[derived_keys] %s: %s = (%s compared with %s): %d %s, %d %s, %d left out (a key missing)",
+        variable, key, left, right,
+        counts[EQUAL], labels[EQUAL] or "(equal, not named)",
+        counts[DIFFER], labels[DIFFER] or "(differ, not named)",
+        unknown, layer=LAYER,
+    )
+    # The level order is equal then differ, present or not in this table,
+    # so "Ipsi" takes the same colour in a figure that has no "Contra".
+    levels = [labels[outcome] for outcome in COMPARISON_LEVELS if labels[outcome] is not None]
+    # Just inside the deeper of its two sides: the key is crossed with both.
+    depths = {f.name: f.depth for f in infos if f.depth is not None}
+    sides = [depths[name] for name in (left, right) if name in depths]
+    taken = sum(1 for f in infos if f.compared_with is not None)
+    deepest = max(depths.values(), default=0)
+    depth = (max(sides) if len(sides) == 2 else deepest) + 0.5 ** (taken + 1)
+    return FactorInfo(name=key, levels=levels, depth=depth, derived_from=left, compared_with=right)

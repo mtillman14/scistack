@@ -1017,7 +1017,7 @@ def colorable(resolved: ResolvedPlot) -> list[dict]:
             "factor": factor,
             "key": pins.entry_key(factor),
             "role": role,
-            "name": text.name(factor, factor),
+            "name": text.key(factor),
             "levels": rows,
             "truncated": len(levels) > MAX_COLORABLE_LEVELS,
         }
@@ -1310,13 +1310,91 @@ def sample_dropped_reason(panel, resolved: ResolvedPlot) -> str | None:
     return None
 
 
+#: Joins the ``key=value`` pairs of a tooltip (:func:`mark_hover`).
+HOVER_SEPARATOR = "; "
+
+
+def _hover_pairs(resolved: ResolvedPlot, pairs: "list[tuple[str, Any]]") -> str:
+    """``ColName=RHAM; trial=1; SegmentedEMG.side=R``: each key CALLED what
+    the figure calls it (``DisplayText.key``: an alias, else the table's
+    name for it, so a joined column reads ``Variable.column``) and each
+    level as the figure draws it (``DisplayText.level``)."""
+    text = resolved.text
+    return HOVER_SEPARATOR.join(f"{text.key(key)}={text.level(key, value)}" for key, value in pairs)
+
+
+def _split_id(value: Any, keys: "list[str]", separator: str) -> "list[tuple[str, Any]] | None":
+    """A composed id as ``[(key, part)]``, or None when it does not split
+    into one part per key (a level whose own text holds the separator)."""
+    parts = str(value).split(separator)
+    return list(zip(keys, parts, strict=True)) if len(parts) == len(keys) else None
+
+
+def mark_hover(
+    resolved: ResolvedPlot,
+    *,
+    panel_key: "dict[str, Any] | None" = None,
+    series_id: Any = None,
+    x: Any = None,
+) -> str:
+    """What a tooltip says a mark IS: every key that identifies it, named.
+
+    THE one owner of a tooltip's key text (user, 2026-12-13: ``RHAM | 1 | R``
+    said which values but not of what). In order: the panel's keys
+    (``panel_key``, ``Panel.key``), the tick it sits on (``x``, a composed
+    leaf of ``resolved.x_layers``) and the keys of its series id
+    (``series_id``, ``resolved.series_keys``, with the layer in front when
+    the id carries one). Keys averaged INTO the mark are not listed: it has
+    no one value of them. The figure's own keys are in its title.
+
+    An id that does not split into its keys is shown as it is (the levels,
+    unnamed), never dropped. ``""`` when nothing identifies the mark.
+    """
+    from ..model.compiled import LAYER_FACTOR
+    from ..reduce.resolve import SERIES_SEPARATOR
+    from ..text.xaxis import LEAF_SEPARATOR
+
+    pieces: list[str] = []
+    if panel_key:
+        pieces.append(_hover_pairs(resolved, list(panel_key.items())))
+    if x is not None and resolved.x_layers:
+        layers = list(resolved.x_layers)
+        # One layer: the tick is the level itself, never composed.
+        pairs = [(layers[0], x)] if len(layers) == 1 else _split_id(x, layers, LEAF_SEPARATOR)
+        pieces.append(
+            _hover_pairs(resolved, pairs) if pairs is not None
+            else str(x).replace(LEAF_SEPARATOR, " \u00b7 ")
+        )
+    elif x is not None:
+        pieces.append(str(x))
+    if series_id is not None and str(series_id) != "":
+        keys = list(resolved.series_keys)
+        pairs = _split_id(series_id, keys, SERIES_SEPARATOR) if keys else None
+        if pairs is None:
+            # A mixed-kind table puts the layer in front of every series id.
+            pairs = _split_id(series_id, [LAYER_FACTOR, *keys], SERIES_SEPARATOR)
+        if pairs is None and len(keys) == 1:
+            # One key, and its level's own text holds the separator.
+            pairs = [(keys[0], series_id)]
+        if pairs is None:
+            Log.debug(
+                "[hover] series id %r does not split into %s: shown unnamed",
+                series_id, keys, layer=LAYER,
+            )
+            pieces.append(str(series_id))
+        else:
+            pieces.append(_hover_pairs(resolved, pairs))
+    return HOVER_SEPARATOR.join(piece for piece in pieces if piece)
+
+
 def sample_hover(rows: pd.DataFrame, resolved: ResolvedPlot) -> list[str]:
-    """One label per overlay row naming its shown keys — ``subject=01 · trial=2``."""
+    """One label per overlay row naming its shown keys, ``subject=01;
+    trial=2``, written as every tooltip's keys are (:func:`_hover_pairs`)."""
     shown = [name for name in resolved.sample_shown if name in rows.columns]
     if not shown:
         return [""] * len(rows)
     return [
-        " · ".join(f"{name}={record[name]}" for name in shown)
+        _hover_pairs(resolved, [(name, record[name]) for name in shown])
         for record in rows[shown].astype(str).to_dict(orient="records")
     ]
 

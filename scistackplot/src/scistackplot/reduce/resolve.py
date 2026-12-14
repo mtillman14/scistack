@@ -1277,10 +1277,45 @@ def key_match_warnings(frame: pd.DataFrame, spec: PlotSpec) -> list[str]:
     if frame.empty:
         return []
     return [
-        _emptied_by(pair, frame)
-        for pair in filter_steps(spec).of_type(MatchKeys)
-        if pair.applies(frame.columns) and not pair.mask(frame).any()
+        *(
+            _emptied_by(pair, frame)
+            for pair in filter_steps(spec).of_type(MatchKeys)
+            if pair.applies(frame.columns) and not pair.mask(frame).any()
+        ),
+        *comparison_key_warnings(frame, spec),
     ]
+
+
+def comparison_key_warnings(frame: pd.DataFrame, spec: PlotSpec) -> list[str]:
+    """One message per comparison key (``DerivedKey.compare_with``) that a
+    ``where=`` filter on the SAME two keys leaves with one level: the filter
+    keeps the rows where they agree (or differ), so the key that names both
+    outcomes has only one left to draw, and colouring by it paints one
+    colour. Said because the two are the same comparison used two ways, and
+    having both is almost always a leftover."""
+    out: list[str] = []
+    pairs = filter_steps(spec).of_type(MatchKeys)
+    # The plot's own keys: a compiled spec keeps them on the spec it was
+    # compiled from (comparison keys are a plot's own only).
+    stored = getattr(spec, "source", None) or spec
+    for name, definition in (getattr(stored, "derived_keys", None) or {}).items():
+        if not definition.is_comparison or name not in frame.columns:
+            continue
+        sides = {definition.source, definition.compare_with}
+        for pair in pairs:
+            if {pair.left, pair.right} != sides:
+                continue
+            outcome = "equal" if pair.equal else "differ"
+            kept = definition.levels.get(outcome)
+            message = (
+                f"{name} has one level here"
+                f"{f' ({kept})' if kept else ''}: the filter where= {pair.text} keeps only the rows "
+                f"where the two keys {'agree' if pair.equal else 'differ'}. Remove that filter "
+                f"(Figure, Filters) to see both levels of {name}."
+            )
+            Log.warn("[derived_keys] %s", message, layer=LAYER)
+            out.append(message)
+    return out
 
 
 def apply_filters(frame: pd.DataFrame, spec: PlotSpec) -> pd.DataFrame:
@@ -2138,9 +2173,19 @@ def _build_figure(
             shade_label=shade_label,
             caption=role_caption(
                 roles, figure_level=spec.figure_level, color=color, shade=shade_key,
-                only_where=[pair.text for pair in filter_steps(spec).of_type(MatchKeys)],
+                only_where=[
+                    pair.text_as(table.display_of)
+                    for pair in filter_steps(spec).of_type(MatchKeys)
+                ],
+                display=table.display_of,
             ),
             sample_shown=list(overlay.shown) if overlay_frame is not None else [],
+            # The names in a series id, in the order it is composed: a
+            # summary's id is its series layers, a drawn record's also has
+            # the units (one polyline each) innermost.
+            series_keys=list(
+                reversed(series_layers if summarize_nested else [*unit_layers, *series_layers])
+            ),
             sample_join=bool(join.join) if join is not None else False,
             sample_join_reason=join.reason if join is not None else "",
             sample_offsets=sample_offsets,

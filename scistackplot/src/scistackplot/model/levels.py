@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from scistacklog import Log
 
@@ -198,6 +198,9 @@ def _with_group_level(spec, table):
     changes: dict = {}
     if own is not None:
         changes["level"] = partition.level_of(own, keys, spec.figure_level)
+        # A table's columns are no hierarchy key, so no level can say "one
+        # mark per column": the set names the column factor itself.
+        changes["split_fields"] = split_fields(own, table)
         # An older Summary switch means nothing beside a set: the set says
         # what is averaged (it is re-derived below for the numeric kinds).
         changes["summary"] = False
@@ -208,6 +211,29 @@ def _with_group_level(spec, table):
         spec.drawn_layer_names, own, keys, changes.get("level", spec.level), layer=LAYER,
     )
     return replace(spec, group_by=None, lead_group_by=None, **changes)
+
+
+def keyed_fields(table) -> list[str]:
+    """The COLUMN factors of ``table`` (``ColName``) that keys were read
+    from (``reduce.derived_keys``): the ones a layer's Group by may name.
+    A table with no column-name key has none: its columns are one panel
+    each, whatever the Group by (``roles.figure_level_roles``)."""
+    # A comparison key (`compared_with`) is read off two keys agreeing, not
+    # off the names: comparing the columns with something keys nothing.
+    keyed = {f.derived_from for f in table.factors if f.derived_from and f.compared_with is None}
+    return [f.name for f in table.field_factors if f.name in keyed]
+
+
+def split_fields(group_by: "list[str] | None", table) -> tuple[str, ...]:
+    """The column factors of ``table`` a stored Group by splits the marks
+    by: those of :func:`keyed_fields` it names. THE one statement of "the
+    columns split the marks"; left out (or with nothing stored) they are
+    averaged within each mark, which is what a column-name key alone draws."""
+    named = set(group_by or ())
+    chosen = tuple(name for name in keyed_fields(table) if name in named)
+    if chosen:
+        Log.debug("[partition] group by %s: one mark per %s too", list(group_by or ()), list(chosen), layer=LAYER)
+    return chosen
 
 
 def tick_keys(spec, inside: list[str], depths: dict, cap: int) -> tuple[list[str], list[str]] | None:
@@ -446,6 +472,8 @@ def group_by_report(
     lead: bool,
     needs_sample: bool = False,
     colour: str | None = None,
+    display: "Callable[[str], str]" = str,
+    fields: "list[str] | None" = None,
 ) -> dict | None:
     """What the rail's "One line per" row (``Layer.group_by``) shows for ``layer``
     (plan-layer-group-by-and-colour-by, 4d-4), or None without a plot level:
@@ -481,7 +509,15 @@ def group_by_report(
         drawn uncoloured. The rail offers to tick it. None otherwise.
 
     ``keys`` and ``depths`` are the layer's OWN reduction group's (its table
-    is nested for its set)."""
+    is nested for its set). ``display`` is what a key is CALLED in the
+    sentence (``LongTable.display_of``: a joined column reads
+    ``Variable.column``); every list above holds the raw names.
+
+    ``fields`` are the table's column factors a Group by may name
+    (:func:`keyed_fields`: ``ColName`` once keys are read from the column
+    names). Each is offered after the keys, innermost, and is chosen only
+    when the STORED set names it: no level means "one mark per column", so
+    a layer with nothing stored averages its columns."""
     if figure_level is None or not keys:
         return None
     cut = 0 if figure_level == WHOLE_DATASET else depths.get(figure_level, math.inf)
@@ -494,6 +530,10 @@ def group_by_report(
         named = set(keys) if own is None else {key for key in keys if depths[key] <= own}
         if lead:
             named |= set(figure_keys)
+    # The column factor(s): offered innermost, split only by a stored set.
+    columns = [name for name in (fields or []) if name not in offered]
+    offered = [*offered, *columns]
+    named = (named - set(columns)) | (set(columns) & set(layer.group_by or ()))
     chosen = [key for key in offered if key in named]
     averages = [key for key in offered if key not in named]
     unpainted = colour if colour in averages else None
@@ -519,10 +559,12 @@ def group_by_report(
         "unpainted": unpainted,
         # The row's name, "One line per" (`partition.mark_label`, the owner).
         "label": partition.mark_label(mark),
-        "marks_text": partition.mark_sentence(mark, chosen, averages)
+        "marks_text": partition.mark_sentence(
+            mark, [display(key) for key in chosen], [display(key) for key in averages]
+        )
         + (
-            f" Colour by {unpainted} paints nothing: each mark mixes its levels. "
-            f"Tick {unpainted} to colour by it."
+            f" Colour by {display(unpainted)} paints nothing: each mark mixes its levels. "
+            f"Tick {display(unpainted)} to colour by it."
             if unpainted
             else ""
         ),

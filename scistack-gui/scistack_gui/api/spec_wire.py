@@ -144,11 +144,14 @@ class LocationFilterWire(_Wire):
 
 class DerivedKeyWire(_Wire):
     """``scistackplot.DerivedKey``: a key read off another key's levels, or
-    off a table's column names (``source`` null)."""
+    off a table's column names (``source`` null). With ``compare_with`` it is
+    a comparison key: ``levels`` names the rows where ``source`` and
+    ``compare_with`` agree (``equal``) and where they differ (``differ``)."""
 
     model_config = ConfigDict(title="DerivedKey")
     source: str | None = _absent()
     levels: dict[str, str] = _absent()
+    compare_with: str | None = _absent()
 
 
 class FactorVariableWire(_Wire):

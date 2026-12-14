@@ -1124,12 +1124,15 @@ export interface Derived1 {
 }
 /**
  * ``scistackplot.DerivedKey``: a key read off another key's levels, or
- * off a table's column names (``source`` null).
+ * off a table's column names (``source`` null). With ``compare_with`` it is
+ * a comparison key: ``levels`` names the rows where ``source`` and
+ * ``compare_with`` agree (``equal``) and where they differ (``differ``).
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "DerivedKeyWire".
  */
 export interface DerivedKey {
+  compare_with?: string | null
   levels?: {
     [k: string]: string
   }

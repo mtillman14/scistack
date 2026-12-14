@@ -550,13 +550,22 @@ def figure_level_roles(spec: PlotSpec, table: LongTable) -> dict[str, Role]:
     # those keys now say how its columns are split, so the column factor is
     # averaged within each mark like any key a Group by leaves out, instead
     # of one panel per column.
-    keyed = {f.derived_from for f in table.factors if f.derived_from}
+    # ... unless the layer's Group by names the column factor too
+    # (``levels.split_fields``): then each column is its own mark, a panel
+    # each by default like any table's columns (an explicit GROUP role puts
+    # them on the same axes). User, 2026-12-13: defining a derived key took
+    # away "one panel per ColName".
+    keyed = set(layer_levels.keyed_fields(table))
+    split = set(getattr(spec, "split_fields", ()))
     for name in fields:
-        derived[name] = Role.COLLAPSE if name in keyed else Role.FACET
+        derived[name] = Role.COLLAPSE if name in keyed and name not in split else Role.FACET
     if fields:
         Log.debug(
             "[figure_level] fields=%s -> %s", fields,
-            "averaged (keys read from their names)" if keyed else "panels", layer=LAYER,
+            "panels" if not keyed
+            else "one mark per column (keys read from their names; in the Group by)" if split & keyed
+            else "averaged (keys read from their names)",
+            layer=LAYER,
         )
     if table.has_factor(PANEL_FACTOR):
         # Each layer's panel (reduce.panel_assignment): rows sharing one are

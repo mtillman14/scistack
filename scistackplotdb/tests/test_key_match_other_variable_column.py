@@ -124,3 +124,139 @@ def test_compare_offers_a_derived_key_and_a_joined_column(with_gait):
     (figure,) = resolve(spec, source.layer_table(spec))
     bars = {str(row["__x"]): row["__y"] for row in figure.panels[0].frame.to_dict("records")}
     assert bars == {"L": 0.0, "R": 18.0}
+
+
+def test_the_joined_column_is_called_by_its_qualified_name(with_gait):
+    """On a real database: the factor is ``Side``, and everything a person
+    reads calls it ``Gait.Side`` (``sources.base.with_grouping_labels``)."""
+    from scistackplot import capabilities
+
+    _save(with_gait)
+    spec = _spec(factor_variables=[SIDE], key_matches=[("MuscleSide", SIDE.factor_name)])
+    table = ScidbSource(with_gait).layer_table(spec)
+    assert table.factor("Side").name == "Side"
+    assert table.display_of("Side") == "Gait.Side"
+    assert capabilities(spec, table)["key_labels"] == {"Side": "Gait.Side"}
+    (figure,) = resolve(spec, table)
+    caption = {entry["key"]: entry["value"] for entry in figure.caption}
+    assert caption["Only where"] == "MuscleSide = Gait.Side"
+
+
+# --- a comparison KEY on the same two keys (2026-12-13) -----------------------------
+# ``IpsiContra`` names both halves of ``MuscleSide = Gait.Side`` instead of
+# keeping one: "Ipsi" where the muscle is on the trial's own leg, "Contra"
+# where it is on the other. scistackplot/tests/test_comparison_keys.py pins
+# the owner on a hand-built table; these pin it on a real database, where
+# the right side is a column of ANOTHER variable joined by the source.
+
+IPSI = DerivedKey("MuscleSide", {"equal": "Ipsi", "differ": "Contra"}, compare_with=SIDE.factor_name)
+WITH_IPSI = {**DERIVED, "IpsiContra": IPSI}
+
+
+def _keyed_spec(group_by, *, figure_level="*", colour_by="IpsiContra", **fields) -> PlotSpec:
+    fields.setdefault("factor_variables", [SIDE])
+    return PlotSpec(
+        layers=[
+            Layer(
+                "SidedEmg", PlotKind.BAR, {"value": Slot("SidedEmg")},
+                group_by=list(group_by), colour_by=colour_by,
+            )
+        ],
+        derived_keys=WITH_IPSI,
+        figure_level=figure_level,
+        **fields,
+    )
+
+
+def test_a_bar_per_outcome_of_the_comparison(with_gait, caplog):
+    _save(with_gait)
+    spec = _keyed_spec(["IpsiContra"])
+    with caplog.at_level(logging.INFO):
+        table = ScidbSource(with_gait).layer_table(spec)
+    assert not table.layer_notes, table.layer_notes
+    (figure,) = resolve(spec, table)
+    (panel,) = figure.panels
+    assert figure.color_factor == "IpsiContra" and figure.color_order == ["Ipsi", "Contra"]
+    bars = {str(colour): round(float(y), 6) for colour, y in zip(panel.frame["__color"], panel.frame["__y"])}
+    # Ipsi: LHAM on trial 1 (1) and RHAM on trial 2 (30) -> 15.5.
+    # Contra: RHAM on trial 1 (10) and LHAM on trial 2 (3) -> 6.5.
+    assert bars == {"Ipsi": 15.5, "Contra": 6.5}
+    rows = len(SUBJECTS) * len(SESSIONS) * len(TRIALS) * len(VALUES)
+    assert (
+        f"IpsiContra = (MuscleSide compared with Side): {rows // 2} Ipsi, {rows // 2} Contra, 0 left out"
+        in caplog.text
+    )
+    assert table.factor("IpsiContra").compared_with == "Side"
+
+
+def test_one_panel_per_column_coloured_ipsi_or_contra(with_gait):
+    """The user's figure: one figure per trial (the cycle here), a panel per
+    column, and each panel's one bar painted by whether its muscle is on the
+    trial's own leg. The colours swap between the L trial and the R trial;
+    the panels do not."""
+    _save(with_gait)
+    spec = _keyed_spec(
+        ["ColName", "IpsiContra"], figure_level="trial", key_order=["trial", "subject", "session"],
+    )
+    table = ScidbSource(with_gait).layer_table(spec)
+    assert not table.layer_notes, table.layer_notes
+    figures = resolve(spec, table)
+    assert [str(f.figure_key["trial"]) for f in figures] == list(TRIALS)
+    drawn = {}
+    for figure in figures:
+        assert [panel.key for panel in figure.panels] == [{"ColName": "LHAM"}, {"ColName": "RHAM"}]
+        drawn[str(figure.figure_key["trial"])] = {
+            str(panel.key["ColName"]): {
+                str(colour): round(float(y), 6)
+                for colour, y in zip(panel.frame["__color"], panel.frame["__y"])
+            }
+            for panel in figure.panels
+        }
+    assert drawn == {
+        "1": {"LHAM": {"Ipsi": 1.0}, "RHAM": {"Contra": 10.0}},  # an L trial
+        "2": {"LHAM": {"Contra": 3.0}, "RHAM": {"Ipsi": 30.0}},  # an R trial
+    }
+
+
+def test_the_key_says_so_when_the_other_variables_column_is_not_joined(with_gait, caplog):
+    _save(with_gait)
+    spec = _keyed_spec(["MuscleSide"], colour_by="MuscleSide", factor_variables=[])
+    with caplog.at_level(logging.WARNING):
+        table = ScidbSource(with_gait).layer_table(spec)
+    assert not table.has_factor("IpsiContra")
+    notes = [note for layer_notes in table.layer_notes.values() for note in layer_notes]
+    assert any(
+        note.startswith("IpsiContra compares MuscleSide with Side, and SidedEmg has no Side: IpsiContra is not used.")
+        for note in notes
+    ), notes
+    # The bars are the plain ones: the key that could not be read changed nothing.
+    (figure,) = resolve(spec, table)
+    (panel,) = figure.panels
+    assert {str(c): round(float(y), 6) for c, y in zip(panel.frame["__color"], panel.frame["__y"])} == {"L": 2.0, "R": 20.0}
+
+
+def test_the_rail_is_told_the_comparison_key_and_its_joined_side(with_gait):
+    from scistackplot import capabilities
+
+    _save(with_gait)
+    spec = _keyed_spec(["ColName", "IpsiContra"])
+    table = ScidbSource(with_gait).layer_table(spec)
+    report = capabilities(spec, table)
+    assert report["key_labels"] == {"Side": "Gait.Side"}
+    info = next(f for f in report["factors"] if f["name"] == "IpsiContra")
+    assert (info["derived_from"], info["compared_with"], info["levels"]) == ("MuscleSide", "Side", ["Ipsi", "Contra"])
+    (layer,) = report["layers"]
+    offers = {o["key"]: o["chosen"] for o in layer["group_by"]["offers"]}
+    assert offers["ColName"] is True and offers["IpsiContra"] is True and offers["MuscleSide"] is False
+    assert layer["group_by"]["unpainted"] is None
+
+
+def test_a_where_on_the_same_keys_beside_the_key_is_reported(with_gait):
+    _save(with_gait)
+    spec = _keyed_spec(["IpsiContra"], key_matches=[("MuscleSide", SIDE.factor_name)])
+    table = ScidbSource(with_gait).layer_table(spec)
+    (figure,) = resolve(spec, table)
+    (warning,) = figure.data_warnings
+    assert warning.startswith("IpsiContra has one level here (Ipsi): the filter where= MuscleSide = Side keeps only")
+    (panel,) = figure.panels
+    assert {str(c): round(float(y), 6) for c, y in zip(panel.frame["__color"], panel.frame["__y"])} == {"Ipsi": 15.5}

@@ -438,3 +438,29 @@ the merge but has no GUI control yet.
 - "Preview and file disagree on size": the preview applies
   `layout_decisions["auto_text"]` from the size it decided at (the pane in
   Fit pane). Save decides at the size it writes.
+
+## What a key is called, and tooltips that say so (2026-12-13)
+
+**One owner for a key's display name.** A joined column's NAME stays the bare
+column (`side`: roles, Group by, `key_matches` and stored specs all use it),
+and its DISPLAY is `Variable.column` (`FactorInfo.label`, set once by
+`sources.base.with_grouping_labels` in `BaseSource.get_table`). Readers:
+
+- Python: `LongTable.display_of(name)` / `LongTable.key_labels`;
+  on a figure `DisplayText.key(name)` (alias, else the table's display, else
+  the name). Used by the caption ("Only where: MuscleSide = Gait.side"), the
+  "One line per" sentence, the mark plan, the legend title, the figure title
+  and tooltips.
+- GUI: the capabilities report's `key_labels` (`{name: display}`, only where
+  they differ), read through `layers.ts` `keyLabel(capabilities, name)`. No
+  component composes `Variable.column` for a key itself.
+
+Logs keep the raw name (`[key_names] <table>: {...}` at DEBUG says the mapping).
+
+**Tooltips name every value's key.** `render.base.mark_hover` composes
+`key=value` pairs joined by `"; "` (`HOVER_SEPARATOR`): the panel's keys, then
+the x tick's, then the series' (`ResolvedPlot.series_keys`, outermost first).
+So `ColName=RHAM; trial=1; Gait.side=R`, never `RHAM | 1 | R`. An id that
+does not split into one part per key (a level containing the separator) is
+shown raw, with a `[hover]` DEBUG log. Tests: `scistackplot/tests/test_mark_hover.py`,
+`test_key_display_names.py`.

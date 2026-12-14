@@ -15,7 +15,7 @@ import { Group, Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import { StepperInput, WeightInput } from './PlotStudioControls'
 import { KIND_LABELS, MARK_WORDS, type LayerInfo } from './plotStudioTypes'
-import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
+import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, keyLabel, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
 import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
 import { DerivedKeysEditor } from './DerivedKeysEditor'
@@ -347,7 +347,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
               <GroupByRow
                 layer={name}
                 info={info.group_by}
-                levelName={levelName}
+                levelName={level => keyLabel(capabilities, levelName(level))}
                 onChange={keys => dispatchSpec({ type: 'setLayerGroupBy', layer: name, keys })}
                 onKeyOrder={() => {
                   s.showRailTab('figure', 'key order of a Group by')

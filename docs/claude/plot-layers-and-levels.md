@@ -621,3 +621,24 @@ muscle's side splits the marks, the cycle's side is what the pair filters).
 A per-level condition inside a combine ("LHAM only where side = L") was
 built first and removed the same day: ten conditions by hand for what one
 pair says.
+
+## The columns beside column-name keys (2026-12-13)
+
+Reading keys from column names (`Muscle`, `MuscleSide` from LHAM, RHAM, ...)
+used to retire `ColName`: it was averaged over and could not be chosen. Now:
+
+- "One line per" offers `ColName` innermost (`levels.group_by_report`,
+  `fields=levels.keyed_fields(table)`), unticked by default, so every plot
+  that existed draws as it did.
+- Ticked (the layer's STORED `group_by` names it): `levels.split_fields` puts
+  it in `CompiledSpec.split_fields`, and `roles.figure_level_roles` gives it
+  FACET, so there is a panel per column. An explicit `roles[ColName] = group`
+  puts the columns on the same axes instead. Unticked: COLLAPSE (averaged),
+  as before.
+- It is deliberately NOT a hierarchy key: making it one changed existing
+  drawings (a line became a band, columns split by default). So it is not
+  offered as a figure level.
+- Log: `[partition] group by [...]: one mark per [ColName] too`.
+- Tests: `scistackplot/tests/test_column_factor_beside_derived_keys.py`.
+
+Comparison keys (Ipsi / Contra) are in `derived-keys-project-store.md`.

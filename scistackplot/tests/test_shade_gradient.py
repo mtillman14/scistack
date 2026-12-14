@@ -105,7 +105,7 @@ def test_plotly_and_matplotlib_shade_alike(table):
     plotly_colours = {
         t["hovertext"]: t["line"]["color"] for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext")
     }
-    first, last = plotly_colours["pre | 1"], plotly_colours["pre | 7"]
+    first, last = plotly_colours["condition=pre; trial=1"], plotly_colours["condition=pre; trial=7"]
     assert first != last
     assert last == shade_mix(last, 1.0)
     assert all(t["line"]["dash"] == "solid" for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext"))

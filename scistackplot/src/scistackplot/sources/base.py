@@ -47,6 +47,38 @@ def lazy_attr(obj: Any, name: str, factory: Callable[[], Any]) -> Any:
         return existing
 
 
+def with_grouping_labels(
+    table: LongTable, factor_variables: "list[FactorVariable] | None"
+) -> LongTable:
+    """``table`` with every joined grouping column CALLED by its qualified
+    name (``FactorInfo.label`` = ``FactorVariable.label``:
+    ``SegmentedEMG.side``, not ``side``).
+
+    THE one place a grouping column gets its display name, for every source
+    (``get_table`` calls it on what ``_build_table`` returned). The factor's
+    NAME stays the bare column, which is what roles, the key order, filters
+    and the generated code hold; ``LongTable.display_of`` is what every
+    sentence, caption, legend title, tooltip and rail control reads.
+    A factor a source already labelled keeps its label."""
+    wanted = {
+        group.factor_name: group.label
+        for group in (factor_variables or ())
+        if group.label != group.factor_name
+    }
+    named = {
+        f.name: wanted[f.name]
+        for f in table.factors
+        if f.name in wanted and not f.label
+    }
+    if not named:
+        return table
+    Log.debug("[key_names] %s: %s", table.name, named, layer=LAYER)
+    return replace(
+        table,
+        factors=[replace(f, label=named[f.name]) if f.name in named else f for f in table.factors],
+    )
+
+
 class UnknownMeasureError(KeyError, ValueError):
     """A measure (or variable) the source does not have.
 
@@ -344,6 +376,7 @@ class BaseSource:
                         measures, factor_variables=factor_variables
                     )
                     table = self._attach_project_sources(table)
+                    table = with_grouping_labels(table, factor_variables)
                 # Size the result in cells and SAMPLES, not just rows: a row count
                 # cannot tell 4190 short arrays from 4190 quarter-million-sample
                 # ones, and that distinction is the whole question for a plot that

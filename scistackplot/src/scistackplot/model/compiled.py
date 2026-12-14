@@ -208,6 +208,12 @@ class CompiledSpec:
     #: On an overlay group: the first shown layer's Group by, for
     #: :attr:`lead_level` (settled the same way).
     lead_group_by: list[str] | None = None
+    #: The table's COLUMN factor(s) (``ColName``) this group's Group by
+    #: names, on a table whose column names were read as keys: the columns
+    #: then split the marks instead of being averaged within each
+    #: (``levels._with_group_level`` writes it, ``roles.figure_level_roles``
+    #: reads it). Empty: the columns are averaged, as when no key is ticked.
+    split_fields: tuple[str, ...] = ()
     #: On an overlay group: the level of the plot's FIRST shown layer, whose
     #: marks share one set of axes. A key that layer puts in panels is a
     #: panel for every layer (``levels.inside_roles``).

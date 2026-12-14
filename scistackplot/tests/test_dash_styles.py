@@ -128,9 +128,9 @@ def test_plotly_draws_each_series_in_its_dash(two_layer_series):
     payload = render_plotly(figure)
     lines = [t for t in payload["data"] if t.get("mode") == "lines" and t.get("hovertext")]
     by_series = {t["hovertext"]: t["line"]["dash"] for t in lines}
-    assert by_series["pre | 01"] == by_series["post | 01"] == "solid"
-    assert by_series["pre | 02"] == "dash"
-    assert by_series["post | 03"] == "dot"
+    assert by_series["session=pre; subject=01"] == by_series["session=post; subject=01"] == "solid"
+    assert by_series["session=pre; subject=02"] == "dash"
+    assert by_series["session=post; subject=03"] == "dot"
 
 
 def test_plotly_lists_the_dash_styles_in_the_legend(two_layer_series):

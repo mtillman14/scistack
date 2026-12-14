@@ -104,6 +104,9 @@ export interface FactorInfo {
   depth?: number | null
   /** On a derived key: the key (or the column-name factor) it is read from. */
   derived_from?: string | null
+  /** On a COMPARISON key: the key its `derived_from` is compared with
+   *  (`DerivedKey.compare_with`). It nests innermost, like a column-name key. */
+  compared_with?: string | null
 }
 
 /** A variable joined in as a factor, or one column of it.
@@ -476,6 +479,10 @@ export interface Capabilities {
   /** The figure's default "One mark per": the levels inside a figure. */
   /** The schema keys in this plot's order (`PlotSpec.key_order` applied). */
   key_order?: string[]
+  /** What a key is CALLED where that differs from its name: a joined column
+   *  reads `Variable.column` (`LongTable.key_labels`, the backend's). Read
+   *  through `keyLabel` in layers.ts, never built here. */
+  key_labels?: Record<string, string>
   /** The rows of the rail's grouping order, outermost first. */
   nesting?: NestingRow[]
   /** Set on an empty spec (no variable plotted): the blank studio. */

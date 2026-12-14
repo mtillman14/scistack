@@ -16,6 +16,7 @@ import {
   arrangedKeys,
   arrangementOf,
   groupedKeys,
+  panelFields,
   blankLayer,
   chooseLayerFunction,
   fillSlot,
@@ -314,4 +315,18 @@ test("removing a grouping variable takes it out of each layer's Group by and Col
   const next = removeGroupingVariable(spec as never, 'Side') as typeof spec
   assert.deepEqual(next.layers[0].group_by, ['subject'])
   assert.equal('colour_by' in next.layers[0], false)
+})
+
+test('a table\'s columns are a panel row, except while keys read from their names average them', () => {
+  // No derived key: ColName is always placed (a panel each by default).
+  assert.deepEqual(panelFields(['ColName'], [null, undefined], [['trial']]), ['ColName'])
+  assert.deepEqual(panelFields(['ColName'], [], []), ['ColName'])
+  // Muscle is read from the column names and no layer ticks ColName: averaged, nothing to place.
+  assert.deepEqual(panelFields(['ColName'], [null, 'ColName'], [['Muscle']]), [])
+  assert.deepEqual(panelFields(['ColName'], ['ColName'], [null, undefined]), [])
+  // Some layer's "One line per" ticks ColName: the row is back.
+  assert.deepEqual(panelFields(['ColName'], ['ColName'], [['Muscle'], ['ColName', 'Muscle']]), ['ColName'])
+  // A key read from another key (Cohort from subject) says nothing about the columns.
+  assert.deepEqual(panelFields(['ColName'], ['subject'], [[]]), ['ColName'])
+  assert.deepEqual(panelFields([], ['ColName'], [['ColName']]), [])
 })

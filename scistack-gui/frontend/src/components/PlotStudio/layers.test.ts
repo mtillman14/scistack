@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import type { PlotSpec } from '../../generated/api-types.js'
 import {
   WHOLE_DATASET,
+  keyLabel,
   addAxisLine,
   addLayer,
   newLayer,
@@ -435,4 +436,13 @@ test('an axis line drawn as shaded regions: the reading is a field, lines drop i
   const shaded = setLayerSpan(spec, 'Differs', 'mask')
   assert.equal(shaded.layers!.find(l => l.name === 'Differs')!.span, 'mask')
   assert.equal('span' in setLayerSpan(shaded, 'Differs', null).layers!.find(l => l.name === 'Differs')!, false)
+})
+
+test('a key is called what the backend says, and its own name otherwise', () => {
+  const capabilities = { key_labels: { side: 'SegmentedEMG.side' } }
+  assert.equal(keyLabel(capabilities, 'side'), 'SegmentedEMG.side', 'a joined column, in full')
+  assert.equal(keyLabel(capabilities, 'trial'), 'trial', 'a key the backend names nothing else')
+  assert.equal(keyLabel({}, 'side'), 'side', 'a report from before key_labels')
+  assert.equal(keyLabel(null, 'side'), 'side', 'no report yet')
+  assert.equal(keyLabel(undefined, 'side'), 'side')
 })

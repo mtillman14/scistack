@@ -1539,8 +1539,18 @@
     },
     "DerivedKeyWire": {
       "additionalProperties": false,
-      "description": "``scistackplot.DerivedKey``: a key read off another key's levels, or\noff a table's column names (``source`` null).",
+      "description": "``scistackplot.DerivedKey``: a key read off another key's levels, or\noff a table's column names (``source`` null). With ``compare_with`` it is\na comparison key: ``levels`` names the rows where ``source`` and\n``compare_with`` agree (``equal``) and where they differ (``differ``).",
       "properties": {
+        "compare_with": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "levels": {
           "additionalProperties": {
             "type": "string"

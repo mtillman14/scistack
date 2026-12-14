@@ -10,7 +10,7 @@ import { paintedBy } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
 import type { NestingRow } from './plotStudioTypes'
-import { ARRANGEMENT_LABELS, WHOLE_DATASET, arrangedKeys, arrangementOf, groupedKeys, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
+import { ARRANGEMENT_LABELS, WHOLE_DATASET, keyLabel, arrangedKeys, arrangementOf, groupedKeys, panelFields, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type Shelf } from './layers'
 
 const ROW_TITLES: Record<NestingRow['kind'], string> = {
   key: 'A schema key of the dataset',
@@ -18,13 +18,13 @@ const ROW_TITLES: Record<NestingRow['kind'], string> = {
   layers: 'The layers drawn together: above a key, each layer is its own cluster; below, every tick holds one mark per layer',
 }
 
-function rowLabel(row: NestingRow): string {
-  return row.kind === 'layers' ? 'Layers' : row.name
+function rowLabel(row: NestingRow, capabilities?: PlotStudioState['capabilities']): string {
+  return row.kind === 'layers' ? 'Layers' : keyLabel(capabilities, row.name)
 }
 
 /** A level in the rail's words. */
-function levelName(level: string): string {
-  return level === WHOLE_DATASET ? 'the whole dataset' : level
+function levelName(level: string, capabilities?: PlotStudioState['capabilities']): string {
+  return level === WHOLE_DATASET ? 'the whole dataset' : keyLabel(capabilities, level)
 }
 
 /** "One figure per": the FIRST choice of a plot, pinned above the Layers
@@ -38,9 +38,13 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
   if (!spec) return null
   const level = spec.figure_level ?? null
   const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
-  // Keys read from column names (the backend's report): they nest innermost.
+  // Keys read from column names, and comparison keys (the backend's
+  // report): they nest innermost, so picking one as the figure level moves
+  // it to the front of the key order.
   const all = capabilities?.factors ?? []
-  const innermost = all.filter(f => f.derived_from && all.find(g => g.name === f.derived_from)?.is_field).map(f => f.name)
+  const innermost = all
+    .filter(f => f.compared_with || (f.derived_from && all.find(g => g.name === f.derived_from)?.is_field))
+    .map(f => f.name)
   const levels = capabilities?.figure_levels
     ?? [WHOLE_DATASET, ...keys].map(key => ({ level: key, available: true, reason: null }))
   const refused = levels.filter(l => !l.available && l.reason)
@@ -63,14 +67,14 @@ export function OneFigurePer({ s }: { s: PlotStudioState }) {
           {level === null && <option value="">choose…</option>}
           {levels.map(l => (
             <option key={l.level} value={l.level} disabled={!l.available && l.level !== level} title={l.reason ?? undefined} data-reason={l.reason ?? undefined}>
-              {levelName(l.level)}
+              {levelName(l.level, capabilities)}
             </option>
           ))}
         </select>
       </label>
       {refused.length > 0 && (
         <div style={styles.hint} data-testid="figure-level-refused" title={refused.map(l => l.reason).join('\n')}>
-          Greyed: {refused.map(l => levelName(l.level)).join(', ')}. {refused[0].reason}
+          Greyed: {refused.map(l => levelName(l.level, capabilities)).join(', ')}. {refused[0].reason}
         </div>
       )}
     </div>
@@ -88,7 +92,13 @@ function panelCandidates(s: PlotStudioState): { keys: string[]; fields: string[]
   const between = reported.some(Boolean)
     ? groupedKeys(keys, reported)
     : arrangedKeys(keys, spec?.figure_level, lead?.level)
-  const fields = factors.filter(f => f.is_field).map(f => f.name)
+  // A table's columns: always a row, except while keys read from their
+  // names have them averaged (`panelFields`).
+  const fields = panelFields(
+    factors.filter(f => f.is_field).map(f => f.name),
+    factors.map(f => f.derived_from),
+    reported,
+  )
   return { keys, fields, arranged: [...between, ...fields.filter(name => !between.includes(name))] }
 }
 
@@ -103,7 +113,7 @@ export function offersPanelKeys(s: PlotStudioState): boolean {
  *  levels apart. Replaced "Inside each figure" and its per-key dropdowns
  *  (2026-12-13). What a role MEANS is the backend's; this writes the field. */
 export function PanelKeys({ s }: { s: PlotStudioState }) {
-  const { spec, dispatchSpec } = s
+  const { spec, dispatchSpec, capabilities } = s
   if (!spec || !offersPanelKeys(s)) return null
   const { keys, fields, arranged } = panelCandidates(s)
   return (
@@ -127,7 +137,7 @@ export function PanelKeys({ s }: { s: PlotStudioState }) {
                   dispatchSpec({ type: 'setArrangement', key, how, keys: [...keys, ...fields], byDefault })
                 }}
               />{' '}
-              {key}
+              {keyLabel(capabilities, key)}
             </span>
           </label>
         )
@@ -176,7 +186,7 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
     >
       <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
         <summary style={styles.hint}>
-          {rows.map(rowLabel).join(' › ')}{order ? ' (this plot’s own)' : ''}
+          {rows.map(row => rowLabel(row, capabilities)).join(' › ')}{order ? ' (this plot’s own)' : ''}
         </summary>
         <div style={styles.hint}>
           Levels read this list top to bottom: keys and the variables you group by alike. Drag a row, or use ↑ ↓, to put it above another: with task above subject, one figure per task holds every subject.
@@ -216,7 +226,7 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
           >
             <span style={styles.factorName} title={`${ROW_TITLES[row.kind]}. Drag to reorder.`}>
               <span style={styles.layerGrip} aria-hidden="true">⋮⋮</span>{' '}
-              {index + 1}. {rowLabel(row)}
+              {index + 1}. {rowLabel(row, capabilities)}
               {row.kind === 'variable' && <span style={styles.variantTag}>variable</span>}
             </span>
             <span>
@@ -226,7 +236,7 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
                 data-testid="key-up"
                 disabled={index === 0}
                 onClick={() => move(row.name, -1)}
-                title={`Move ${rowLabel(row)} above ${rows[index - 1] ? rowLabel(rows[index - 1]) : ''}`}
+                title={`Move ${rowLabel(row, capabilities)} above ${rows[index - 1] ? rowLabel(rows[index - 1], capabilities) : ''}`}
               >
                 ↑
               </button>
@@ -236,7 +246,7 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
                 data-testid="key-down"
                 disabled={index === rows.length - 1}
                 onClick={() => move(row.name, 1)}
-                title={`Move ${rowLabel(row)} below ${rows[index + 1] ? rowLabel(rows[index + 1]) : ''}`}
+                title={`Move ${rowLabel(row, capabilities)} below ${rows[index + 1] ? rowLabel(rows[index + 1], capabilities) : ''}`}
               >
                 ↓
               </button>
@@ -249,7 +259,7 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
                     console.info('[Plot Studio] grouping_remove', row.name)
                     dispatchSpec({ type: 'removeGroupingVariable', name: row.name })
                   }}
-                  title={`Stop grouping by ${row.name}`}
+                  title={`Stop grouping by ${rowLabel(row, capabilities)}`}
                 >
                   ✕
                 </button>
@@ -316,7 +326,7 @@ export function ColourByKeySection({ s }: { s: PlotStudioState }) {
           <option value="">{automaticColourLabel(spec.color, colorable)}</option>
           {inside.map(key => (
             <option key={key} value={key}>
-              {key}
+              {keyLabel(s.capabilities, key)}
             </option>
           ))}
         </select>
@@ -373,7 +383,7 @@ export function ShelvesSection({ s }: { s: PlotStudioState }) {
           {placed[shelf].map(key => (
             <label key={key} style={styles.factorRow}>
               <span style={styles.factorName}>
-                {key}
+                {keyLabel(capabilities, key)}
                 {shelf === 'average' && key === sample ? ' (the sample)' : ''}
               </span>
               <select

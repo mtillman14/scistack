@@ -13,13 +13,16 @@
  *
  * This section only DEFINES keys. Plotting a row only where a key equals
  * another (a muscle's side and the gait cycle's side) is a filter: the
- * Filters section's `where=` (`KeyComparisons.tsx`).
+ * Filters section's `where=` (`KeyComparisons.tsx`). NAMING the rows where
+ * two keys agree and where they differ ("Ipsi" / "Contra"), to colour or
+ * split by, is a comparison key: `ComparisonKeysEditor.tsx`, mounted here.
  */
 import { useState } from 'react'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
 import { DerivedKeysGrid, type KeyChange } from './DerivedKeysGrid'
-import { effectiveKeys, keysFrom, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
+import { ComparisonKeysEditor } from './ComparisonKeysEditor'
+import { effectiveKeys, isComparison, keysFrom, originOf, ownAfter, switchedOff, type DerivedKeys } from './derivedKeys'
 
 export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState; variable: string; columns: string[] }) {
   const { dispatchSpec } = s
@@ -39,7 +42,9 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
     ...sources.filter(name => keysFrom(keys, name).length > 0 || opened.includes(name)),
     // A key read from something this plot does not have (another plot's
     // grouping variable): still listed, so it can be switched off.
-    ...Object.values(keys).map(k => k.source).filter((x): x is string => !!x && plotKeys.includes(x)),
+    // (A comparison key maps none of its first side's levels: it has its
+    // own rows below, `ComparisonKeysEditor`.)
+    ...Object.values(keys).filter(k => !isComparison(k)).map(k => k.source).filter((x): x is string => !!x && plotKeys.includes(x)),
   ])]
   const unopened = sources.filter(name => !shown.includes(name))
   /** The rows of a source: its values in the dataset when it is a schema
@@ -107,6 +112,7 @@ export function DerivedKeysEditor({ s, variable, columns }: { s: PlotStudioState
             <DerivedKeysGrid {...grid} source={source} levels={levelsOf(source)} />
           </div>
         ))}
+        <ComparisonKeysEditor s={s} />
         {inEffect.length > 0 && (
           <div style={styles.hint} data-testid="layer-derived-keys-filter-hint">
             To plot a row only where a key equals another (a muscle's side and the gait cycle's side): Figure tab, Filters, where=.

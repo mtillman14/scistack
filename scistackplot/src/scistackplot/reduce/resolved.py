@@ -405,6 +405,11 @@ class ResolvedPlot:
     #: like ``series_offsets`` so a subject sits in the same place in every
     #: panel and both renderers and the generated code agree.
     sample_shown: list[str] = field(default_factory=list)
+    #: The keys a mark's ``__series`` id is composed of, in the order it
+    #: reads (outermost first, as ``resolve._series_key`` joins them): what
+    #: ``render.base.mark_hover`` pairs the id's parts with to write
+    #: ``trial=1; side=R``. Empty when the figure composes no series id.
+    series_keys: list[str] = field(default_factory=list)
     sample_join: bool = False
     sample_join_reason: str = ""
     sample_offsets: dict[str, float] = field(default_factory=dict)

@@ -95,7 +95,7 @@ export function ColourByRow({ layer, variable, value, schemaKeys, derivedKeys = 
             </optgroup>
           )}
           {derivedKeys.length > 0 && (
-            <optgroup label="Keys from column names">
+            <optgroup label="Derived keys">
               {derivedKeys.map(k => <option key={k} value={`key:${k}`}>{k}</option>)}
             </optgroup>
           )}

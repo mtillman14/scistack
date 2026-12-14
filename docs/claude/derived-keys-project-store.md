@@ -140,3 +140,59 @@ Frontend:
 - Statistics: `scistackstats/tests/test_derived_keys_stats.py`.
 - API: `scistack-gui/tests/test_derived_keys_api.py`.
 - Browser: `scistack-gui/tests/e2e/test_plot_keys_agree_journey.py`.
+
+## Comparison keys (2026-12-13)
+
+A second kind of derived key: two levels, read off whether TWO keys agree on
+each row. The labelled form of `where=` (`PlotSpec.key_matches`): the filter
+keeps the rows where they agree, the key names both halves so a layer can be
+coloured or split by them.
+
+```python
+DerivedKey("MuscleSide", {"equal": "Ipsi", "differ": "Contra"}, compare_with="side")
+```
+
+- **Shape.** `source` is the left key, `compare_with` the right, `levels` maps
+  the two outcomes `"equal"` / `"differ"` (`model.derived.COMPARISON_LEVELS`)
+  to what they are called. `compare_with` is written only when set, so a
+  mapping key's stored form is unchanged. `DerivedKey.problem(name)` states
+  what makes a definition unusable.
+- **Owner.** `reduce.derived_keys.apply_derived_keys` (the same owner as
+  mapping keys; comparison keys are a second pass, after every mapping key
+  exists). Equality is `reduction.MatchKeys.same`, the one `where=` uses, so
+  the two cannot disagree about what "equal" means.
+- **Rows.** A row missing either key gets no level and is dropped, with a
+  note. An outcome with no name drops its rows (one name: "keep and name the
+  rows where they agree"). Level order is always `[equal label, differ label]`,
+  so the equal label takes the first colour.
+- **Where it nests.** Innermost, like a column-name key
+  (`FactorInfo.compared_with` tells the rail). Its depth is just above the
+  deeper of its two sides.
+- **A side that is another variable's column** must be joined
+  (`PlotSpec.factor_variables`). The GUI joins it in the same edit; a spec
+  written by hand that forgets gets a layer note
+  (`X compares A with B, and V has no B: X is not used.`).
+- **Beside a `where=` on the same keys** the key has one level; that is said
+  as a figure warning (`resolve.comparison_key_warnings`).
+- **Storage: the plot only.** The project store (`_derived_key`) holds no
+  comparison key, and the project dialog does not offer one. How derived keys
+  and the rest of a plot's settings are saved (together or in parts) is to be
+  designed later; nothing here should be read as that design.
+- **GUI.** `ComparisonKeysEditor.tsx`, mounted in the Derived keys editor
+  ("+ Key from a comparison…"). The two key pickers are `useKeyPairs.tsx`,
+  shared with the Filters section's `where=` row. Pure edits:
+  `derivedKeys.ts` (`withComparisonKey`, `withoutComparisonKey`,
+  `withComparisonKeyRenamed`, `setOutcomeLabel`, `setComparisonSides`). A
+  column joined only for a key is un-joined when nothing reads it any more
+  (`keyMatches.groupingInUse` is the one "is it read" rule; a layer's Group by
+  naming the column counts, which a figure level above it causes).
+- **Log.** `[derived_keys] <variable>: <key> = (<left> compared with <right>):
+  n <equal>, m <differ>, k left out (a key missing)` at INFO; the browser
+  console logs `[Plot Studio] comparison_key ...` for every edit.
+- **Tests.** `scistackplot/tests/test_comparison_keys.py` (owner),
+  `scistackplotdb/tests/test_key_match_other_variable_column.py` (real
+  database, another variable's column), `derivedKeys.test.ts` (edits),
+  `scistack-gui/tests/e2e/test_plot_ipsi_contra_panels_journey.py` (browser).
+- **Not built.** Exported plot code does not print derived-key definitions
+  (mapping or comparison); more than two outcomes; comparing more than two
+  keys.

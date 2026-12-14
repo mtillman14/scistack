@@ -47,8 +47,8 @@ export function GroupByRow({ layer, info, levelName, onChange, onKeyOrder }: Pro
               title={
                 offer.reason
                 ?? (offer.chosen
-                  ? `Split by ${offer.key}. Click to average over it instead.`
-                  : `Averaged over ${offer.key}. Click to draw one mark per ${offer.key}.`)
+                  ? `Split by ${levelName(offer.key)}. Click to average over it instead.`
+                  : `Averaged over ${levelName(offer.key)}. Click to draw one mark per ${levelName(offer.key)}.`)
               }
               onClick={() => write(toggledGroupBy(info, offer.key), `toggle ${offer.key}`)}
               style={{
@@ -105,7 +105,7 @@ export function GroupByRow({ layer, info, levelName, onChange, onKeyOrder }: Pro
           type="button"
           data-testid="group-by-tick-colour"
           data-key={info.unpainted}
-          title={`Split the marks by ${info.unpainted} too, so each one has a single ${info.unpainted} to be coloured by`}
+          title={`Split the marks by ${levelName(info.unpainted)} too, so each one has a single ${levelName(info.unpainted)} to be coloured by`}
           onClick={() => write(toggledGroupBy(info, info.unpainted as string), `tick colour key ${info.unpainted}`)}
           style={styles.linkButton}
         >

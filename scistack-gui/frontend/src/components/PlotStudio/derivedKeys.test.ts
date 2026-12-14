@@ -4,7 +4,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  DEFAULT_OUTCOME_LABELS,
+  DIFFER,
+  EQUAL,
+  addComparisonKey,
   addKey,
+  comparisonKeyNames,
+  comparisonKeyProblem,
+  comparisonKeyText,
+  isComparison,
+  setComparisonSides,
+  setOutcomeLabel,
+  withComparisonKey,
+  withComparisonKeyRenamed,
+  withoutComparisonKey,
   effectiveKeys,
   freshKeyName,
   keysFrom,
@@ -174,4 +187,205 @@ test('reset hands a key back to the project', () => {
 test('the order levels were typed in is not a difference', () => {
   const reordered = { ...KEYS, Cohort: { source: 'subject', levels: { s02: 'old', s01: 'young' } } }
   assert.deepEqual(ownAfter(KEYS, reordered), {})
+})
+
+// --- comparison keys -----------------------------------------------------------
+// A key with two levels, read off whether two keys agree (the user's
+// Ipsi / Contra, 2026-12-13). What it does to a table is Python's
+// (`scistackplot/tests/test_comparison_keys.py`); these pin the edits.
+
+const IPSI = { source: 'MuscleSide', compare_with: 'side', levels: { equal: 'Ipsi', differ: 'Contra' } }
+const WITH_IPSI: DerivedKeys = { ...KEYS, IpsiContra: IPSI }
+const SIDE = { variable: 'SegmentedEMG', column: 'side', variant: {} }
+
+test('a comparison key is told from a mapping key', () => {
+  assert.equal(isComparison(IPSI), true)
+  assert.equal(isComparison(KEYS.Muscle), false)
+  assert.equal(isComparison(KEYS.Cohort), false)
+  assert.equal(isComparison(undefined), false)
+  assert.equal(isComparison({ source: 'a', compare_with: null, levels: {} }), false)
+  assert.equal(isComparison({ source: 'a', compare_with: '', levels: {} }), false)
+  assert.deepEqual(comparisonKeyNames(WITH_IPSI), ['IpsiContra'])
+  assert.deepEqual(comparisonKeyNames(KEYS), [])
+  assert.deepEqual(comparisonKeyNames(undefined), [])
+  assert.equal(EQUAL, 'equal')
+  assert.equal(DIFFER, 'differ')
+})
+
+test('a comparison key is not listed among the keys read from its first side', () => {
+  // It maps no level of MuscleSide: the grid "From MuscleSide" must not show it.
+  assert.deepEqual(keysFrom(WITH_IPSI, 'MuscleSide'), [])
+  assert.deepEqual(keysFrom(WITH_IPSI, null), ['Muscle', 'MuscleSide'])
+  assert.deepEqual(sourcesOf(WITH_IPSI), [null, 'subject'], 'MuscleSide is no source of a mapping')
+})
+
+test('a comparison key reads as the two keys it compares', () => {
+  assert.equal(comparisonKeyText(IPSI), 'MuscleSide = side')
+  const label = (name: string) => (name === 'side' ? 'SegmentedEMG.side' : name)
+  assert.equal(comparisonKeyText(IPSI, label), 'MuscleSide = SegmentedEMG.side')
+})
+
+test('adding a comparison key names its outcomes Same and Different to start from', () => {
+  const next = addComparisonKey(KEYS, ' Key ', 'MuscleSide', 'side')
+  assert.deepEqual(next.Key, { source: 'MuscleSide', compare_with: 'side', levels: { equal: 'Same', differ: 'Different' } })
+  assert.deepEqual(Object.keys(next), [...Object.keys(KEYS), 'Key'], 'after the keys that were there')
+  assert.deepEqual(DEFAULT_OUTCOME_LABELS, { equal: 'Same', differ: 'Different' })
+  assert.equal(KEYS.Key, undefined, 'the map given is not changed')
+})
+
+test('a comparison that says nothing is not added, and says why', () => {
+  assert.equal(comparisonKeyProblem(KEYS, 'K', 'MuscleSide', 'side'), null)
+  assert.match(comparisonKeyProblem(KEYS, '  ', 'MuscleSide', 'side')!, /Give the key a name/)
+  assert.match(comparisonKeyProblem(KEYS, 'K', 'MuscleSide', '')!, /Choose the two keys/)
+  assert.match(comparisonKeyProblem(KEYS, 'K', '', 'side')!, /Choose the two keys/)
+  assert.match(comparisonKeyProblem(KEYS, 'K', 'side', 'side')!, /compared with itself is the same on every row/)
+  assert.match(comparisonKeyProblem(KEYS, 'side', 'MuscleSide', 'side')!, /side cannot be compared with itself/)
+  assert.match(comparisonKeyProblem(KEYS, 'trial', 'MuscleSide', 'side', ['trial'])!, /trial is already a key of this plot/)
+  assert.match(comparisonKeyProblem(KEYS, 'Muscle', 'MuscleSide', 'side')!, /Muscle is already a derived key/)
+  // Editing a comparison key that exists is not "taken by itself".
+  assert.equal(comparisonKeyProblem(WITH_IPSI, 'IpsiContra', 'MuscleSide', 'side'), null)
+  for (const [name, left, right] of [['', 'a', 'b'], ['K', 'a', 'a'], ['a', 'a', 'b'], ['Muscle', 'a', 'b'], ['K', 'a', '']]) {
+    assert.equal(addComparisonKey(KEYS, name, left, right), KEYS, `${name}: ${left} = ${right}`)
+  }
+  assert.equal(addComparisonKey(KEYS, 'trial', 'a', 'b', ['trial']), KEYS)
+  assert.equal(addComparisonKey(WITH_IPSI, 'IpsiContra', 'Muscle', 'side'), WITH_IPSI, 'a name that is taken')
+})
+
+test('the two keys compared can be changed, keeping the outcome names', () => {
+  const next = setComparisonSides(WITH_IPSI, 'IpsiContra', 'Muscle', 'side')
+  assert.deepEqual(next.IpsiContra, { source: 'Muscle', compare_with: 'side', levels: { equal: 'Ipsi', differ: 'Contra' } })
+  assert.equal(setComparisonSides(WITH_IPSI, 'IpsiContra', 'MuscleSide', 'side'), WITH_IPSI, 'no change')
+  assert.equal(setComparisonSides(WITH_IPSI, 'IpsiContra', 'side', 'side'), WITH_IPSI, 'a key with itself')
+  assert.equal(setComparisonSides(WITH_IPSI, 'IpsiContra', 'IpsiContra', 'side'), WITH_IPSI, 'itself')
+  assert.equal(setComparisonSides(WITH_IPSI, 'Muscle', 'MuscleSide', 'side'), WITH_IPSI, 'a mapping key has no sides')
+  assert.equal(setComparisonSides(WITH_IPSI, 'Nope', 'MuscleSide', 'side'), WITH_IPSI)
+})
+
+test('an outcome is named, and an empty name leaves its rows out', () => {
+  const renamed = setOutcomeLabel(WITH_IPSI, 'IpsiContra', 'equal', ' Same leg ')
+  assert.deepEqual(renamed.IpsiContra.levels, { equal: 'Same leg', differ: 'Contra' })
+  const one = setOutcomeLabel(WITH_IPSI, 'IpsiContra', 'differ', '')
+  assert.deepEqual(one.IpsiContra.levels, { equal: 'Ipsi' }, 'only the rows where they agree are named')
+  assert.deepEqual(setOutcomeLabel(one, 'IpsiContra', 'differ', 'Contra').IpsiContra.levels, { equal: 'Ipsi', differ: 'Contra' })
+})
+
+test('an outcome name that would say nothing is refused', () => {
+  assert.equal(setOutcomeLabel(WITH_IPSI, 'IpsiContra', 'equal', 'Contra'), WITH_IPSI, 'both outcomes the same name')
+  assert.equal(setOutcomeLabel(WITH_IPSI, 'IpsiContra', 'equal', 'Ipsi'), WITH_IPSI, 'no change')
+  const one = setOutcomeLabel(WITH_IPSI, 'IpsiContra', 'differ', '')
+  assert.equal(setOutcomeLabel(one, 'IpsiContra', 'equal', ''), one, 'the last name: that would switch the key off')
+  assert.equal(setOutcomeLabel(WITH_IPSI, 'Muscle', 'equal', 'x'), WITH_IPSI, 'a mapping key has no outcomes')
+  assert.equal(setOutcomeLabel(WITH_IPSI, 'Nope', 'equal', 'x'), WITH_IPSI)
+})
+
+test('renaming a key a comparison compares is followed by the comparison', () => {
+  const next = renameKey(WITH_IPSI, 'MuscleSide', 'Leg')
+  assert.deepEqual(next.IpsiContra, { source: 'Leg', compare_with: 'side', levels: { equal: 'Ipsi', differ: 'Contra' } })
+  assert.deepEqual(Object.keys(next), ['Muscle', 'Leg', 'Cohort', 'IpsiContra'])
+  // Renaming the comparison key itself leaves its sides alone.
+  assert.deepEqual(renameKey(WITH_IPSI, 'IpsiContra', 'Leg match')['Leg match'], IPSI)
+  // A mapping key whose SOURCE has the old name is not a comparison: untouched.
+  assert.deepEqual(renameKey(WITH_IPSI, 'Muscle', 'M').Cohort, KEYS.Cohort)
+})
+
+test('a plot stores a comparison key that differs only in what it is compared with', () => {
+  // `ownAfter` compares definitions: the second key is part of one.
+  const project: DerivedKeys = { K: { source: 'a', levels: { equal: 'x' } } }
+  assert.deepEqual(ownAfter(project, { K: { source: 'a', levels: { equal: 'x' } } }), {})
+  assert.deepEqual(
+    ownAfter(project, { K: { source: 'a', compare_with: 'b', levels: { equal: 'x' } } }),
+    { K: { source: 'a', compare_with: 'b', levels: { equal: 'x' } } },
+  )
+  // A plot-only comparison key beside the project's mapping keys.
+  assert.deepEqual(ownAfter(KEYS, WITH_IPSI), { IpsiContra: IPSI })
+  assert.equal(originOf(KEYS, { IpsiContra: IPSI }, 'IpsiContra'), 'plot')
+  assert.equal(switchedOff(IPSI), false)
+})
+
+test('setting a comparison key joins the column of another variable it reads', () => {
+  const spec: KeyedSpec = { layers: [{ group_by: ['trial'] }], derived_keys: { MuscleSide: KEYS.MuscleSide } }
+  const next = withComparisonKey(spec, 'IpsiContra', IPSI, SIDE)
+  assert.deepEqual(next.derived_keys, { MuscleSide: KEYS.MuscleSide, IpsiContra: IPSI })
+  assert.deepEqual(next.factor_variables, [SIDE], 'joined in the same edit')
+  assert.equal('factor_variables' in spec, false, 'the spec given is not changed')
+  // Already joined (a where= reads it too): not joined twice.
+  assert.deepEqual(withComparisonKey(next, 'IpsiContra', { ...IPSI, levels: { equal: 'Same' } }, SIDE).factor_variables, [SIDE])
+  // A side that is a key of the plot: nothing to join.
+  const plain = withComparisonKey(spec, 'K', { source: 'trial', compare_with: 'cycle', levels: { equal: 'a', differ: 'b' } })
+  assert.equal('factor_variables' in plain, false)
+})
+
+test('changing the side un-joins a column nothing reads any more', () => {
+  const spec = withComparisonKey({ layers: [{}] } as KeyedSpec, 'IpsiContra', IPSI, SIDE)
+  const moved = withComparisonKey(spec, 'IpsiContra', { ...IPSI, compare_with: 'cycle' })
+  assert.deepEqual(moved.factor_variables, [], 'side was joined only for the comparison')
+  assert.equal(moved.derived_keys!.IpsiContra.compare_with, 'cycle')
+  // Renaming an outcome keeps the join: the key still reads the column.
+  const relabelled = withComparisonKey(spec, 'IpsiContra', { ...IPSI, levels: { equal: 'Same', differ: 'Other' } })
+  assert.deepEqual(relabelled.factor_variables, [SIDE])
+})
+
+test('a column something else reads stays joined', () => {
+  const base = withComparisonKey({ layers: [{}] } as KeyedSpec, 'IpsiContra', IPSI, SIDE)
+  const uses: [string, KeyedSpec][] = [
+    ['a where= condition', { ...base, key_matches: [['MuscleSide', 'side']] }],
+    ['a layer grouped by it', { ...base, layers: [{ group_by: ['side'] }] }],
+    ['a layer coloured by it', { ...base, layers: [{ colour_by: 'side' }] }],
+    ['a layer coloured by the grouping itself', { ...base, layers: [{ colour_by: SIDE }] }],
+    ['the figure level', { ...base, figure_level: 'side' }],
+    ['a panel placement', { ...base, roles: { side: 'facet' } }],
+    ['another comparison key', { ...base, derived_keys: { ...base.derived_keys, Other: { source: 'Muscle', compare_with: 'side', levels: { equal: 'a' } } } }],
+  ]
+  for (const [what, spec] of uses) {
+    assert.deepEqual(withoutComparisonKey(spec, 'IpsiContra').factor_variables, [SIDE], what)
+  }
+  assert.deepEqual(withoutComparisonKey(base, 'IpsiContra').factor_variables, [], 'nothing else: un-joined')
+})
+
+test('removing a comparison key is followed by everything that named it', () => {
+  const spec: KeyedSpec = {
+    ...withComparisonKey({} as KeyedSpec, 'IpsiContra', IPSI, SIDE),
+    figure_level: 'cycle',
+    key_order: ['IpsiContra', 'subject', 'cycle'],
+    layers: [{ group_by: ['ColName', 'IpsiContra'], colour_by: 'IpsiContra' }, { group_by: ['trial'] }],
+  }
+  const next = withoutComparisonKey(spec, 'IpsiContra')
+  assert.equal('derived_keys' in next, false, 'it was the only one the plot stored')
+  assert.deepEqual(next.key_order, ['subject', 'cycle'])
+  assert.deepEqual(next.layers, [{ group_by: ['ColName'] }, { group_by: ['trial'] }])
+  assert.deepEqual(next.factor_variables, [])
+  // As the figure level: back to the whole dataset.
+  assert.equal(withoutComparisonKey({ ...spec, figure_level: 'IpsiContra' }, 'IpsiContra').figure_level, '*')
+  // No such key, or a mapping key: left alone (its own editor removes it).
+  assert.equal(withoutComparisonKey(spec, 'Nope'), spec)
+  const mapped: KeyedSpec = { derived_keys: KEYS }
+  assert.equal(withoutComparisonKey(mapped, 'Muscle'), mapped)
+})
+
+test('renaming a comparison key is followed by everything that named it', () => {
+  const spec: KeyedSpec = {
+    ...withComparisonKey({} as KeyedSpec, 'Key', IPSI, SIDE),
+    figure_level: 'Key',
+    key_order: ['Key', 'subject'],
+    layers: [{ group_by: ['ColName', 'Key'], colour_by: 'Key' }],
+    key_matches: [['Key', 'trial']],
+  }
+  const next = withComparisonKeyRenamed(spec, 'Key', ' IpsiContra ')
+  assert.deepEqual(next.derived_keys, { IpsiContra: IPSI })
+  assert.equal(next.figure_level, 'IpsiContra')
+  assert.deepEqual(next.key_order, ['IpsiContra', 'subject'])
+  assert.deepEqual(next.layers, [{ group_by: ['ColName', 'IpsiContra'], colour_by: 'IpsiContra' }])
+  assert.deepEqual(next.key_matches, [['IpsiContra', 'trial']])
+  assert.deepEqual(next.factor_variables, [SIDE], 'the column it reads stays joined')
+})
+
+test('a comparison key is not renamed to a name that is taken or says nothing', () => {
+  const spec = withComparisonKey({ derived_keys: { Muscle: KEYS.Muscle } } as KeyedSpec, 'Key', IPSI, SIDE)
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', 'trial', ['trial', 'cycle']), spec, 'a key of the plot')
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', 'Muscle'), spec, 'another derived key')
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', 'side'), spec, 'one of its own sides')
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', 'MuscleSide'), spec, 'one of its own sides')
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', '   '), spec)
+  assert.equal(withComparisonKeyRenamed(spec, 'Key', 'Key'), spec)
+  assert.equal(withComparisonKeyRenamed(spec, 'Muscle', 'M'), spec, 'a mapping key: its own editor renames it')
 })

@@ -86,6 +86,10 @@ class DisplayText:
     #: The uncoloured series layers, OUTERMOST first — the order dash ids are
     #: composed in (``reduce._series_key``).
     dash_layers: tuple[str, ...] = ()
+    #: ``{key: text}`` for the keys CALLED something other than their name
+    #: when nothing aliases them (``LongTable.key_labels``: a joined column
+    #: is ``Variable.column``). Read by :meth:`key`.
+    displays: dict[str, str] = field(default_factory=dict)
 
     # ---- lookups -------------------------------------------------------
 
@@ -119,6 +123,12 @@ class DisplayText:
             if key in self.names:
                 return self.names[key][0]
         return default
+
+    def key(self, name: str) -> str:
+        """What the KEY ``name`` is called in a figure: its alias, else the
+        table's own name for it (:attr:`displays`), else itself. For text
+        that names a key beside its value (a tooltip's ``side=R``)."""
+        return self.name(name, self.displays.get(name, name))
 
     def name_origin(self, thing: str | None) -> str:
         if thing is None:
@@ -174,7 +184,7 @@ class DisplayText:
         schema key (``subject=03``) stays — it says which figure this is.
         """
         return ", ".join(
-            f"{self.name(factor, factor)}={self.level(factor, value)}"
+            f"{self.key(factor)}={self.level(factor, value)}"
             for factor, value in key.items()
             if not _lone_variant(table, factor)
         )
@@ -253,7 +263,9 @@ def display_text(spec: PlotSpec, table: LongTable) -> DisplayText:
             for level, text in shown.items():
                 mine.setdefault(level, (text, TIME_ZONE))
     _name_stacked_columns(spec, table, names)
-    return DisplayText(names=names, levels=levels, keys=lookup_keys(spec))
+    return DisplayText(
+        names=names, levels=levels, keys=lookup_keys(spec), displays=dict(table.key_labels)
+    )
 
 
 def _name_stacked_columns(spec, table: LongTable, names: dict) -> None:

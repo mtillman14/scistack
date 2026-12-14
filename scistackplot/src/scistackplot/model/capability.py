@@ -642,6 +642,10 @@ def capabilities(
         "kinds": entries,
         "roles": {name: str(role) for name, role in roles.items()},
         "factors": factor_summary(spec, collapsed),
+        # What each key is CALLED where it reads differently from its name
+        # (a joined column: `Variable.column`). The rail shows a key through
+        # this one map (`keyLabel` in layers.ts) and never builds the text.
+        "key_labels": key_labels(table),
         "grouping": grouping_summary(spec, collapsed),
         # One entry per layer: its slots and what each resolved to, whether
         # it is drawn and why not, and the plot types it may switch to
@@ -762,22 +766,29 @@ def mark_plan(
     shade = one_each[-1] if one_each and raw_shape is Shape.SERIES_1D and not spec.summary else None
     numeric = raw_shape is Shape.SERIES_1D or spec.x_measure is not None
 
+    # The text names each key as a person reads it (`LongTable.display_of`:
+    # a joined column is `Variable.column`); the fields keep the raw names.
+    called = table.display_of
+
+    def listed(names) -> str:
+        return ", ".join(called(name) for name in names)
+
     def text_for(kind: PlotKind) -> str:
         if numeric and spec.summary:
-            what = f"{spec.aggregate.statistic} \u00b1 {spec.aggregate.error} over {', '.join(averaged) or 'nothing'}"
+            what = f"{spec.aggregate.statistic} \u00b1 {spec.aggregate.error} over {listed(averaged) or 'nothing'}"
         elif numeric:
-            what = f"one {kind} per {shade}" if shade else f"one {kind}"
+            what = f"one {kind} per {called(shade)}" if shade else f"one {kind}"
         else:
             what = f"{kind}"
             if averaged:
-                what += f", averaged over {', '.join(averaged)}"
+                what += f", averaged over {listed(averaged)}"
         parts = [what]
         if color:
-            parts.append(f"coloured by {color}")
+            parts.append(f"coloured by {called(color)}")
         if shade and spec.shade == "gradient":
-            parts.append(f"shaded by {shade}")
+            parts.append(f"shaded by {called(shade)}")
         if panels:
-            parts.append(f"panels by {', '.join(panels)}")
+            parts.append(f"panels by {listed(panels)}")
         return "; ".join(parts)
 
     plans = [
@@ -833,6 +844,7 @@ def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = 
         "kinds": [],
         "roles": {},
         "factors": [],
+        "key_labels": {},
         "grouping": None,
         # The layers that are there but not drawn (hidden, or added and their
         # variable not chosen yet), so the rail shows their settings.
@@ -848,6 +860,22 @@ def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = 
         "bar": bar_summary(spec),
         "x_measure": {"current": spec.x_measure, "temporal": False},
     }
+
+
+def key_labels(table: LongTable) -> dict[str, str]:
+    """``{key: text}`` for every key of the plot (the first reduction
+    group's table and each overlay's) that is called something other than
+    its name: ``LongTable.key_labels``, the owner. The first table wins a
+    name two groups share."""
+    out: dict[str, str] = {}
+    for part in (table, *table.overlays):
+        if part is None:
+            continue
+        for name, text in part.key_labels.items():
+            out.setdefault(name, text)
+    if out:
+        Log.debug("[key_names] the rail is told %s", out, layer="scistackplot")
+    return out
 
 
 def level_lists(spec: PlotSpec, table: "LongTable | None", schema_keys: "Sequence[str] | None") -> dict:
@@ -1675,6 +1703,10 @@ def layer_summary(spec: PlotSpec, table: LongTable, kind_entries: list[dict] | N
                     lead=is_lead,
                     needs_sample=layer.kind in SAMPLE_NEEDING_KINDS and layer.kind is not PlotKind.BAND,
                     colour=partition.colour_of(source, layer),
+                    display=part.display_of if part is not None else str,
+                    # The column factor, once keys are read from the column
+                    # names: a chip like any key (levels.keyed_fields).
+                    fields=layer_levels.keyed_fields(part) if part is not None and levelled else [],
                 ),
                 # The style settings this layer's type has (slots.STYLE_SETTINGS).
                 "style": list(style_settings(shown_kind)),

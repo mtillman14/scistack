@@ -166,8 +166,12 @@ def test_the_rail_is_told_the_keys_like_any_other():
     (layer,) = caps["layers"]
     told = layer["group_by"]
     assert told["figure_keys"] == ["Joint"]
-    assert [(o["key"], o["chosen"]) for o in told["offers"]] == [("Side", True), ("subject", False), ("trial", False)]
-    assert told["marks_text"] == "One line per Side: the mean over subject, trial."
+    # The column factor is offered too, innermost and not ticked (2026-12-13):
+    # the columns are averaged within each mark until the set names them.
+    assert [(o["key"], o["chosen"]) for o in told["offers"]] == [
+        ("Side", True), ("subject", False), ("trial", False), ("ColName", False),
+    ]
+    assert told["marks_text"] == "One line per Side: the mean over subject, trial, ColName."
 
 
 def test_without_a_figure_per_joint_the_keys_nest_innermost():

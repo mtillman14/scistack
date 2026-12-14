@@ -185,7 +185,7 @@ def test_plotly_marks_are_placed_by_index_on_a_positional_axis(unbalanced):
     payload = render_plotly(_figure(_spec(["subject"]), unbalanced))
     bars = [t for t in payload["data"] if t["type"] == "bar"]
     assert bars and bars[0]["x"] == [0.0, 1.0]
-    assert bars[0]["customdata"] == ["pre", "post"], "hover names the level, not the index"
+    assert bars[0]["customdata"] == ["session=pre", "session=post"], "hover names the key and its level, not the index"
 
 
 def test_plotly_overlay_keeps_the_marks_legend_only(unbalanced):

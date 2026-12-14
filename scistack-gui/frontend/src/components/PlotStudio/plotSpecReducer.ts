@@ -27,7 +27,7 @@ import type { PanelOverride, YTitles } from './panelOverrides.js'
 import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } from './showSample.js'
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
-import { withOwnKeys, type DerivedKeys } from './derivedKeys.js'
+import { withComparisonKey, withComparisonKeyRenamed, withoutComparisonKey, withOwnKeys, type DerivedKey, type DerivedKeys } from './derivedKeys.js'
 import { removeComparison, setComparison, type KeyComparison } from './keyMatches.js'
 import {
   X_SLOT,
@@ -137,6 +137,12 @@ export type PlotSpecAction =
    *  `renamedFrom` -> `renamedTo` (null: removed) is followed by everything
    *  in the spec that names the key. */
   | { type: 'setOwnDerivedKeys'; keys: DerivedKeys; renamedFrom?: string; renamedTo?: string | null }
+  /** A comparison key of the plot (`derivedKeys.ts`, a `DerivedKey` with
+   *  `compare_with`): set (`join`: the column of another variable its right
+   *  side is read from), renamed, or removed. */
+  | { type: 'setComparisonKey'; name: string; key: DerivedKey; join?: FactorVariable | null }
+  | { type: 'renameComparisonKey'; from: string; to: string; taken?: string[] }
+  | { type: 'removeComparisonKey'; name: string }
   /** A key comparison of the Filters section (`keyMatches.ts`): the one at
    *  `index` set (past the end: added), `join` the column of another
    *  variable its right side is read from; or removed. */
@@ -247,6 +253,12 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return setArrangement(spec, action.key, action.how, action.keys, action.byDefault)
     case 'setOwnDerivedKeys':
       return withOwnKeys(spec, action.keys, action.renamedFrom, action.renamedTo)
+    case 'setComparisonKey':
+      return withComparisonKey(spec, action.name, action.key, action.join)
+    case 'renameComparisonKey':
+      return withComparisonKeyRenamed(spec, action.from, action.to, action.taken)
+    case 'removeComparisonKey':
+      return withoutComparisonKey(spec, action.name)
     case 'setKeyComparison':
       return setComparison(spec, action.index, action.row, action.join)
     case 'removeKeyComparison':

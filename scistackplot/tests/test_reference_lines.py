@@ -121,8 +121,8 @@ def test_both_renderers_draw_each_line_in_its_traces_colour(knee):
     shapes = [s for s in payload["layout"]["shapes"] if s.get("name", "").startswith("reference:")]
     assert len(shapes) == 6
     line_colours = {(s["x0"], s["line"]["color"]) for s in shapes}
-    assert (float(_peak("01", "post", "3")), trace_colours["post | 3"]) in line_colours
-    assert (float(_peak("01", "pre", "1")), trace_colours["pre | 1"]) in line_colours
+    assert (float(_peak("01", "post", "3")), trace_colours["condition=post; trial=3"]) in line_colours
+    assert (float(_peak("01", "pre", "1")), trace_colours["condition=pre; trial=1"]) in line_colours
 
     rendered = render_matplotlib(figure)
     fig = rendered if hasattr(rendered, "axes") else rendered.figure

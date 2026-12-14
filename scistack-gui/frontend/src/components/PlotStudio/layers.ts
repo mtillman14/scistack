@@ -197,6 +197,23 @@ export function groupedKeys(keys: string[], groupedBy: (string[] | null | undefi
   return keys.filter(key => named.has(key))
 }
 
+/** The table columns' factors (`ColName`) "One panel per" lists after the
+ *  keys. A table's columns are a panel each, so the factor is always listed
+ *  ... unless keys are read from the column names (`derivedFrom`: each
+ *  factor's `derived_from`): then the columns are averaged within each mark
+ *  until some layer's "One … per" ticks the factor (`groupedBy`), and there
+ *  is nothing to place before that. The rule is the backend's
+ *  (`levels.split_fields`); this only hides a row that would do nothing. */
+export function panelFields(
+  fields: string[],
+  derivedFrom: (string | null | undefined)[],
+  groupedBy: (string[] | null | undefined)[],
+): string[] {
+  const keyed = new Set(derivedFrom.filter(Boolean) as string[])
+  const named = new Set(groupedBy.flatMap(list => list ?? []))
+  return fields.filter(name => !keyed.has(name) || named.has(name))
+}
+
 /** The keys "Arranged as" is asked for: below the figure's level, down to
  *  the first shown layer's mark level (`markLevel`; the keys below that are
  *  averaged, the ones at or above the figure's make figures). */
@@ -747,4 +764,17 @@ export function automaticColourLabel(
 export function layerColourNote(color: string | null | undefined, layerCount: number): string | null {
   if (!color || layerCount < 2) return null
   return `Colouring by ${color} replaces each layer's own colour. Choose the automatic option to colour each layer, then set its hex in Appearance › Colours.`
+}
+
+/** What the key `name` is CALLED in the rail: the backend's text
+ *  (`capabilities.key_labels`, from `LongTable.display_of`), so a joined
+ *  column reads `SegmentedEMG.side` on every chip, row and option, and the
+ *  name itself for every other key. THE one reader: a component that prints
+ *  a key asks here. Identity (what is written to the spec, `data-key`) stays
+ *  the raw name. */
+export function keyLabel(
+  capabilities: { key_labels?: Record<string, string> } | null | undefined,
+  name: string,
+): string {
+  return capabilities?.key_labels?.[name] ?? name
 }

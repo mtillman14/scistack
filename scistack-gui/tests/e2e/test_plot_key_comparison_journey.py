@@ -294,7 +294,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     assert (row["left"], row["op"], row["right"], row["rightLabel"]) == ("MuscleSide", "eq", "key:side", "Segmented.side")
     assert row["joined"] and row["joined"].startswith("Segmented.side is joined for this comparison"), row
     assert seen["section"] == "MuscleSide = side"
-    assert "Only where: MuscleSide = side" in page.inner_text("body"), "the caption under the figure names the filter"
+    assert "Only where: MuscleSide = Segmented.side" in page.inner_text("body"), "the caption names the filter, the joined column in full"
     assert not seen["notes"] and not seen["error"], seen
     said = server_log_lines(server, r"keys compared")
     log.info("[compare] server said: %s", said)

@@ -16,79 +16,45 @@
  * by shows (`useGroupingOffers`).
  */
 import { useState } from 'react'
-import type { FactorVariable } from '../../generated/api-types'
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
-import { colourByLabel, colourByValue } from './colourBy'
-import { groupingName, leadVariable } from './layers'
+import { colourByLabel } from './colourBy'
 import { comparisonsOf, comparisonText, groupingInUse, joinedFor, type ComparisonOp, type KeyComparison } from './keyMatches'
-import { useGroupingOffers } from './useGroupingOffers'
-
-const KEY = 'key:'
+import { useKeyPairs } from './useKeyPairs'
 
 export function KeyComparisons({ s }: { s: PlotStudioState }) {
-  const { spec, dispatchSpec, capabilities, csvPath } = s
-  const variable = csvPath ? null : leadVariable(spec)
-  const { candidates, columns, error, setError, fetchColumns, groupingFor } = useGroupingOffers(variable, s.sourceParams ?? {}, 'key_comparison')
+  const { spec, dispatchSpec } = s
+  // The two key pickers and what a picked right side is (a key, or a column
+  // of another variable to join): shared with the comparison keys of the
+  // Derived keys editor (`useKeyPairs`, the one owner).
+  const { keys, error, setError, leftSelect, rightSelect, resolveRight } = useKeyPairs(s, 'key_comparison')
   // "+ Add" opens a row that is stored once its right side is chosen: a
   // comparison made up for the user could empty the figure.
   const [draft, setDraft] = useState<{ left: string; op: ComparisonOp } | null>(null)
-
-  // Every key of the plot (the backend's factors; not a variant, not a
-  // struct's field names): derived keys first, they are what is compared.
-  const factors = (capabilities?.factors ?? []).filter(f => !f.is_variant && !f.is_field)
-  const derived = factors.filter(f => f.derived_from).map(f => f.name)
-  const plain = factors.filter(f => !f.derived_from).map(f => f.name)
-  const keys = [...derived, ...plain]
   const rows = comparisonsOf(spec)
   if (!spec || (keys.length < 2 && rows.length === 0)) return null
 
-  /** How a key reads: a joined column as `Variable.column`. */
-  const label = (name: string) => {
-    const joined = joinedFor(spec, name)
-    return joined ? colourByLabel(joined) : name
-  }
-  const joinedNames = new Set((spec.factor_variables ?? []).map(groupingName))
-  // Offers not joined yet, as Colour by lists them.
-  const offered = (choice: FactorVariable) => !joinedNames.has(groupingName(choice))
-  const own = candidates.find(c => c.own)
-  const ownColumns = (own ? columns[own.variable] ?? [] : []).map(o => ({ variable: o.variable, column: o.column })).filter(offered)
-  const others = candidates.filter(c => !c.own)
-
-  const commit = async (index: number, row: KeyComparison, rawRight?: string) => {
+  /** Store the row at `index`; `rawRight` is the right select's value when
+   *  it changed (a key, or a column of another variable to join). */
+  const commit = async (index: number, row: KeyComparison, rawRight?: string): Promise<boolean> => {
+    setError('')
     try {
-      if (rawRight === undefined || rawRight.startsWith(KEY)) {
-        const next = { ...row, right: rawRight === undefined ? row.right : rawRight.slice(KEY.length) }
-        console.info('[Plot Studio] key_comparison', index, comparisonText(next))
-        dispatchSpec({ type: 'setKeyComparison', index, row: next })
+      if (rawRight === undefined) {
+        console.info('[Plot Studio] key_comparison', index, comparisonText(row))
+        dispatchSpec({ type: 'setKeyComparison', index, row })
         return true
       }
-      if (rawRight.startsWith('open:')) {
-        // A wide table: list its columns, then the user picks one.
-        await fetchColumns(rawRight.slice(5))
-        return false
-      }
-      const [name, column] = rawRight.slice(4).split('\u0000')
-      const join = await groupingFor(name, column || null)
-      const next = { ...row, right: groupingName(join) }
-      console.info('[Plot Studio] key_comparison', index, comparisonText(next), 'joined', colourByLabel(join))
-      dispatchSpec({ type: 'setKeyComparison', index, row: next, join })
+      const picked = await resolveRight(rawRight)
+      if (picked === null) return false // a wide table was opened: pick one of its columns next
+      const next = { ...row, right: picked.right }
+      console.info('[Plot Studio] key_comparison', index, comparisonText(next), picked.join ? `joined ${colourByLabel(picked.join)}` : '')
+      dispatchSpec({ type: 'setKeyComparison', index, row: next, ...(picked.join ? { join: picked.join } : {}) })
       return true
     } catch (err) {
       setError((err as Error).message)
       return false
     }
   }
-
-  const leftSelect = (value: string, onChange: (left: string) => void, testid: string) => (
-    <select data-testid={testid} aria-label="Key" value={value} style={{ ...styles.wideSelect, flex: '1 1 80px', minWidth: 0 }} onChange={e => onChange(e.target.value)}>
-      {!keys.includes(value) && <option value={value}>{value} (not in this plot)</option>}
-      {derived.length > 0 && (
-        <optgroup label="Derived keys">{derived.map(k => <option key={k} value={k}>{k}</option>)}</optgroup>
-      )}
-      <optgroup label="Keys">{plain.map(k => <option key={k} value={k}>{label(k)}</option>)}</optgroup>
-    </select>
-  )
 
   const opSelect = (value: ComparisonOp, onChange: (op: ComparisonOp) => void, testid: string) => (
     <select
@@ -103,42 +69,6 @@ export function KeyComparisons({ s }: { s: PlotStudioState }) {
       <option value="ne">≠</option>
     </select>
   )
-
-  /** The right side: every other key of the plot, then what can be joined. */
-  const rightSelect = (left: string, value: string | null, onChange: (raw: string) => void, testid: string) => {
-    const option = (choice: FactorVariable, levels?: number) => (
-      <option key={colourByValue(choice)} value={colourByValue(choice)}>
-        {colourByLabel(choice)}{levels ? ` (${levels})` : ''}
-      </option>
-    )
-    const otherOffers = others.flatMap(c =>
-      c.kind !== 'columns'
-        ? [{ variable: c.variable, column: null }].filter(offered).map(choice => option(choice, c.offer?.level_count))
-        : columns[c.variable]
-          ? columns[c.variable].filter(o => offered({ variable: o.variable, column: o.column })).map(o => option({ variable: o.variable, column: o.column }, o.level_count))
-          : [<option key={`open:${c.variable}`} value={`open:${c.variable}`}>{c.label}: list its {c.column_count} column(s)…</option>]
-    )
-    return (
-      <select
-        data-testid={testid}
-        aria-label="Key or column to compare with"
-        value={value === null ? '' : KEY + value}
-        style={{ ...styles.wideSelect, flex: '2 1 110px', minWidth: 0 }}
-        title="Another key of this plot, or a column of another variable recorded with it (a gait cycle's side)"
-        onChange={e => e.target.value && onChange(e.target.value)}
-      >
-        {value === null && <option value="">choose…</option>}
-        {value !== null && !keys.includes(value) && <option value={KEY + value}>{value} (not in this plot)</option>}
-        <optgroup label="Keys of this plot">
-          {keys.filter(k => k !== left).map(k => <option key={k} value={KEY + k}>{label(k)}</option>)}
-        </optgroup>
-        {ownColumns.length > 0 && own && (
-          <optgroup label={`Columns of ${own.variable}`}>{ownColumns.map(choice => option(choice))}</optgroup>
-        )}
-        {otherOffers.length > 0 && <optgroup label="Other variables">{otherOffers}</optgroup>}
-      </select>
-    )
-  }
 
   const rowStyle = { display: 'flex', flexWrap: 'wrap' as const, gap: 4, alignItems: 'center', marginBottom: 2 }
 
