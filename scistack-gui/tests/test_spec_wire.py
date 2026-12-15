@@ -310,7 +310,7 @@ def _maximal_stats_spec() -> StatsSpec:
                 formula="session + (1 | subject)",
                 covariates=(
                     FactorVariable.from_dict(
-                        {"variable": "Demo", "column": "Age", "variant": {"CodeIsLatest": True}}
+                        {"variable": "Demo", "column": "Age", "variant": {"CodeIsLatest": True}, "name": "age"}
                     ),
                 ),
             ),

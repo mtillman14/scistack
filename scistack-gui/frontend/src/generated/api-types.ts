@@ -141,6 +141,7 @@ export type Bars2 = DifferenceBar[]
 export type Caption2 = string | null
 export type PanelNotes2 = PanelNote[]
 export type Column = string | null
+export type Name = string | null
 export type Variable = string
 export type Variant = object | null
 
@@ -2334,6 +2335,7 @@ export interface FormulaRequest {
  */
 export interface FactorVariable1 {
   column?: Column
+  name?: Name
   variable: Variable
   variant?: Variant
 }

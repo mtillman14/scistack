@@ -2521,6 +2521,17 @@
                     ],
                     "title": "Column"
                   },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Name"
+                  },
                   "variable": {
                     "title": "Variable",
                     "type": "string"
