@@ -25,7 +25,7 @@ Only the host differs (`sidePanel/sideHost.ts`):
 
 | Host job | VS Code (`extension/src/sidePanel.ts`) | Browser |
 |---|---|---|
-| session + root graph | `side_get_state` / `side_state`, graph relayed by dagPanel.ts | the page's db name; graph from `rootGraphStore.ts`, published by PipelineDAG on every root `get_pipeline` |
+| session + root graph | `side_get_state` / `side_state`, graph relayed by dagPanel.ts | the page's db name; graph from `rootGraphStore.ts`, published by PipelineDAG on every `whole_pipeline` `get_pipeline` reply |
 | open the data view | `side_reveal_step` → `scistack.revealStep` | `openDataView()` directly |
 | Open Pipeline | `side_open_pipeline` | none (the page is the pipeline) |
 | `list_runs`, `list_data_tables` | forwarded to the active session's server | HTTP, `/api/runs`, `/api/data-tables` |
@@ -68,7 +68,24 @@ cannot filter: everything shows, with a note saying so.
 
 Only computed when the build has run states (the canvas's normal build).
 A nested scope's graph carries its own members (that scope plus what is
-inside it); the panel only reads the root's.
+inside it); the panel only reads the open hypothesis's.
+
+## Which graph the panel shows (2026-12-15)
+
+The graph reply says so itself: `whole_pipeline` is true for a hypothesis tab
+built with run states. Every hypothesis tab is top-level, `main` is only the
+default one, so switching tabs switches the panel. A submodule's graph and
+Plot Studio's stateless picker build are false and never replace it.
+
+| Piece | Owner |
+|---|---|
+| Top-level canvas or submodule | `scope_service.is_hypothesis` |
+| The flag on the reply | `graph_service.build_graph` (`whole_pipeline`; logged as `[pipeline] scope=… hypothesis=… accepts_ports=… whole_pipeline=…`) |
+| Readers | `dagPanel.ts` before `relayGraph`, `rootGraphStore.publishRootGraph` |
+
+Before this, both readers compared the scope id with `'main'`, so a second
+hypothesis tab left the panel on `main`'s graph. No reader compares a scope
+id with `'main'` now.
 
 ## Non-default settings (scidb owns the rule)
 
@@ -107,7 +124,7 @@ The console logs `[runsDock] showing N of M runs` when it hides any.
 
 ```
 canvas webview ──get_pipeline──▶ dagPanel.ts ──▶ Python
-                                    │ (root scope only)
+                                    │ (whole_pipeline only)
                                     ▼
                               relayGraph(sessionId, graph)   sidePanel.ts (module map)
                                     │ active session?

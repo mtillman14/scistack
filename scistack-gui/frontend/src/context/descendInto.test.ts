@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import * as assert from 'node:assert'
-import { descendInto } from './descendInto.js'
+import { descendInto, jumpPath } from './descendInto.js'
 
 const crumb = (pipeline_id: string) => ({ pipeline_id })
 const main = crumb('main')
@@ -44,4 +44,30 @@ test('a pipeline earlier on the path goes back to it', () => {
 test('after a direct jump, a placement of the root still navigates', () => {
   // jumpTo builds [main, x] even when x isn't inside main, so x can place main.
   assert.deepStrictEqual(descendInto([main, crumb('x')], crumb('main')), [main])
+})
+
+// 2026-12-15: a sidebar jump always started the path at `main`, so opening a
+// submodule from a second hypothesis tab moved the user to main's tab.
+test('a submodule opens under the hypothesis the user is in', () => {
+  const second = crumb('pipe:second')
+  assert.deepStrictEqual(jumpPath([second], crumb('a'), false), [second, crumb('a')])
+  assert.deepStrictEqual(jumpPath([main], crumb('a'), false), [main, crumb('a')])
+})
+
+test('a jump from deep inside starts again at the same hypothesis', () => {
+  const second = crumb('pipe:second')
+  assert.deepStrictEqual(
+    jumpPath([second, crumb('a'), crumb('b')], crumb('c'), false),
+    [second, crumb('c')],
+  )
+})
+
+test('a hypothesis is its own root, main or any other', () => {
+  const second = crumb('pipe:second')
+  assert.deepStrictEqual(jumpPath([main, crumb('a')], second, true), [second])
+  assert.deepStrictEqual(jumpPath([second, crumb('a')], main, true), [main])
+})
+
+test('jumping to the open root does not nest it under itself', () => {
+  assert.deepStrictEqual(jumpPath([main, crumb('a')], main, false), [main])
 })

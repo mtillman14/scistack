@@ -2043,7 +2043,28 @@ def build_graph(
             },
         )
 
-    result = {"nodes": nodes, "edges": edges, "pipeline_id": pipeline_id}
+    from scistack_gui.services.scope_service import accepts_ports, is_hypothesis
+
+    # Top-level canvas (any hypothesis tab) or submodule: scope_service owns the
+    # answer, and readers take what follows from it here, never from their own
+    # idea of which scope id is the root.
+    #   accepts_ports:  the canvas shows "Add input/output port" (a submodule).
+    #   whole_pipeline: this graph describes a whole pipeline with its verdicts,
+    #                   so the left panel shows it (a hypothesis, built with run
+    #                   states; not a submodule, not Plot Studio's stateless
+    #                   picker build).
+    top_level = is_hypothesis(db, pipeline_id)
+    result = {
+        "nodes": nodes,
+        "edges": edges,
+        "pipeline_id": pipeline_id,
+        "accepts_ports": accepts_ports(db, pipeline_id),
+        "whole_pipeline": top_level and with_run_states,
+    }
+    logger.info(
+        "[pipeline] scope=%s hypothesis=%s accepts_ports=%s whole_pipeline=%s",
+        pipeline_id, top_level, result["accepts_ports"], result["whole_pipeline"],
+    )
     if with_run_states:
         # The Activity Bar tree's "Exclusions (N)" (GitHub #28): carried on the
         # graph the extension host already relays, so it needs no endpoint.

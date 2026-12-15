@@ -428,6 +428,29 @@ def extract_to_submodule(pipeline_id: str, node_ids: list[str], name: str) -> di
     return {"ok": True, "pipeline_id": new_pid, "use_id": use_id}
 
 
+def is_hypothesis(db, pipeline_id: str) -> bool:
+    """Whether this canvas is a hypothesis tab: a top-level pipeline that nothing
+    places. Every hypothesis is equal: ``main`` is only the default one.
+
+    The one owner of "top-level or submodule?". The graph reply carries what
+    follows from it (``accepts_ports``, ``whole_pipeline``), so no reader
+    compares a scope id with ``main``.
+    """
+    from scistack_gui.stores import pipeline_store as ps
+
+    return pipeline_id in {h["pipeline_id"] for h in ps.list_hypotheses(db)}
+
+
+def accepts_ports(db, pipeline_id: str) -> bool:
+    """Whether input/output nodes may be added to this canvas: only a submodule.
+
+    A port on a hypothesis could never connect. ``check_new_port`` enforces
+    this and the graph reply carries it, so the canvas shows its "Add
+    input/output port" buttons from the same answer.
+    """
+    return not is_hypothesis(db, pipeline_id)
+
+
 def check_new_port(db, node_type: str, label: str, pipeline_id: str) -> None:
     """Refuse a port on a canvas nothing can place, or a duplicate name.
 
@@ -436,7 +459,12 @@ def check_new_port(db, node_type: str, label: str, pipeline_id: str) -> None:
     """
     from scistack_gui.stores import pipeline_store as ps
 
-    if pipeline_id in {h["pipeline_id"] for h in ps.list_hypotheses(db)}:
+    if not accepts_ports(db, pipeline_id):
+        logger.info(
+            "[scope_service] check_new_port: refused %s %r on '%s': a hypothesis "
+            "takes no ports",
+            node_type, label, pipeline_id,
+        )
         raise PortError(
             "Input and output nodes belong inside a submodule. This canvas is a "
             "hypothesis, which nothing places, so its ports could never connect."

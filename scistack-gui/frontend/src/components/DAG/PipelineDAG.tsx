@@ -213,6 +213,12 @@ export default function PipelineDAG() {
     { open: false, name: '', error: '' }
   )
   const [portDraft, setPortDraft] = useState<{ nodeType: 'inputPortNode' | 'outputPortNode'; name: string; error: string } | null>(null)
+  // Whether the open canvas takes input/output nodes: a submodule does, a
+  // hypothesis tab does not. The backend owns the rule (scope_service.
+  // accepts_ports) and says so on every graph reply; kept with the scope it
+  // answered for, so a tab switch never shows the last canvas's answer.
+  const [portScope, setPortScope] = useState<{ scope: string; accepts: boolean } | null>(null)
+  const acceptsPorts = portScope?.scope === currentScope && portScope.accepts
   // Build-time warnings the backend wants the user to SEE, not just log.
   // Today there is one kind (`wiring_ambiguity`); the shape is deliberately
   // generic so the next one does not need a second channel.
@@ -242,12 +248,19 @@ export default function PipelineDAG() {
     // Fetch pipeline first — _build_graph has a side effect (graduate_manual_node)
     // that writes to layout.json. Layout must be read AFTER that write, otherwise
     // savedPositions will have stale keys and dagre will recalculate positions.
-    const data = await callBackend('get_pipeline', { pipeline_id: currentScope }) as { nodes: Node[]; edges: Edge[]; warnings?: GraphWarning[] }
+    const data = await callBackend('get_pipeline', { pipeline_id: currentScope }) as { nodes: Node[]; edges: Edge[]; warnings?: GraphWarning[]; accepts_ports?: boolean }
     const tPipeline = performance.now()
     if (discardedAfter(tPipeline - refresh.startedAt, 0)) return
-    // The browser left panel reads the root graph from here (VS Code relays
-    // it from extension/src/dagPanel.ts instead). Nested scopes are ignored.
-    publishRootGraph(currentScope, data)
+    const accepts = data.accepts_ports === true
+    setPortScope(prev => {
+      if (prev?.scope === requestedScope && prev.accepts === accepts) return prev
+      console.info('[scope] port buttons', { scope: requestedScope, accepts_ports: accepts })
+      return { scope: requestedScope, accepts }
+    })
+    // The browser left panel reads the open hypothesis's graph from here (VS
+    // Code relays it from extension/src/dagPanel.ts instead). The backend
+    // marks which replies those are (`whole_pipeline`); a submodule's is not.
+    publishRootGraph(data)
     // §7b of docs/claude/node-identity.md: two nodes wired identically
     // compute the same thing, so runs are attributed to one of them until
     // they differ. That is surprising and recoverable, so it is a popup and
@@ -1157,7 +1170,7 @@ export default function PipelineDAG() {
             </div>
           </Panel>
         )}
-        {currentScope !== 'main' && selectedIds.length <= 1 && (
+        {acceptsPorts && selectedIds.length <= 1 && (
           <Panel position="top-left">
             <div style={styles.extractPanel}>
               {!portDraft ? (

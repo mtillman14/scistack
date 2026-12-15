@@ -16,3 +16,21 @@ export function descendInto<C extends { pipeline_id: string }>(path: C[], crumb:
   if (existing === path.length - 1) return path
   return path.slice(0, existing + 1)
 }
+
+/**
+ * The breadcrumb after opening a pipeline by name (the sidebar's submodule
+ * list, a "where it is used" link), not by stepping into a placement.
+ *
+ * A hypothesis is its own root: every hypothesis tab is top-level, and `main`
+ * is only the default one. A submodule opens under the hypothesis the user is
+ * in (the path's first crumb), whichever that is.
+ */
+export function jumpPath<C extends { pipeline_id: string }>(
+  path: C[],
+  crumb: C,
+  isHypothesis: boolean,
+): C[] {
+  if (isHypothesis) return [crumb]
+  const root = path[0]
+  return root.pipeline_id === crumb.pipeline_id ? [root] : [root, crumb]
+}

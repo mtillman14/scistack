@@ -182,6 +182,7 @@ own copy of the glue, and that copy feeds its placement just as well.
 | Outside -> port -> inside | `ports.resolve_wiring`, called once from `edge_view.effective_edges` |
 | What a canvas draws | `EdgeView.drawn_list` |
 | What a node is wired to | `EdgeView.wiring_list` |
+| Which canvas takes ports (a submodule; never a hypothesis tab, `main` or any other) | `scope_service.accepts_ports` (from `is_hypothesis`): `check_new_port` refuses with it, and the graph reply's `accepts_ports` is what shows the canvas's "Add input/output port" buttons |
 | One wiring per submodule | `ports.placement_conflict`, called by `put_edge` |
 | A value has one owner | `execution_service._refuse_params_on_ports`, at compile |
 | What an extract moves (sources, sinks and outside glue stay) | `ports.split_selection`, before `plan_boundary` |

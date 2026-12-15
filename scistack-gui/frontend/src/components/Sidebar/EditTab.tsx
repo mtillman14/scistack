@@ -274,7 +274,7 @@ export default function EditTab() {
   // pipelines get their own tab strip (HypothesisTabs) — this list is
   // submodules only, so drag-onto-canvas here always means "place a
   // reusable submodule," never "place a whole hypothesis."
-  const { currentScope, jumpTo, renameInPath, bumpGraph, graphVersion } = useScope()
+  const { currentScope, jumpTo, ascendTo, renameInPath, bumpGraph, graphVersion } = useScope()
   const [pipelines, setPipelines] = useState<PipelineInfo[]>([])
   const [hypothesisIds, setHypothesisIds] = useState<Set<string>>(new Set())
   const [libraryPipelineIds, setLibraryPipelineIds] = useState<Set<string>>(new Set())
@@ -604,15 +604,15 @@ export default function EditTab() {
   }
 
   /** After a submodule's Delete: refresh the lists and, when it was the open
-   *  canvas, land on whatever pipeline is left (not a hardcoded 'main' —
-   *  'main' itself may be hidden). */
+   *  canvas, go back to the hypothesis it was opened from (the path's first
+   *  crumb), whichever tab that is. */
   const afterPipelineGone = (pid: string) => {
     setPipeError('')
     fetchPipelines()
     fetchHiddenPipelines()
     if (pid === currentScope) {
-      const remaining = pipelines.find(p => p.pipeline_id !== pid)
-      if (remaining) jumpTo(remaining.pipeline_id, remaining.name)
+      console.info('[scope] the open submodule was deleted; back to its hypothesis', { deleted: pid })
+      ascendTo(0)
     } else {
       bumpGraph()
     }
@@ -808,9 +808,7 @@ export default function EditTab() {
                     jumpTo(p.pipeline_id, p.name)
                     selectListItem('submodule', p.pipeline_id, p.name)
                   }}
-                  onContextMenu={p.pipeline_id !== 'main'
-                    ? e => openPaletteMenu(e, 'submodule', p.pipeline_id, p.name)
-                    : undefined}
+                  onContextMenu={e => openPaletteMenu(e, 'submodule', p.pipeline_id, p.name)}
                   data-testid="palette-item"
                   data-label={p.name}
                   style={{
@@ -827,22 +825,20 @@ export default function EditTab() {
                     : 'Click to open; drag onto the canvas to place as a node'}
                 >
                   <span style={{ flex: 1 }}>⧉ {p.name}</span>
-                  {p.pipeline_id !== 'main' && (
-                    <>
-                      <ExportLibraryButton pipelineId={p.pipeline_id} />
-                      <button
-                        style={styles.rowBtn}
-                        title="Rename pipeline"
-                        onClick={e => {
-                          e.stopPropagation()
-                          setRenamingPid(p.pipeline_id)
-                          setRenameDraft(p.name)
-                        }}
-                      >
-                        ✎
-                      </button>
-                    </>
-                  )}
+                  {/* Every row here is a submodule: hypotheses (main included) are
+                      filtered out above (submoduleItems). */}
+                  <ExportLibraryButton pipelineId={p.pipeline_id} />
+                  <button
+                    style={styles.rowBtn}
+                    title="Rename pipeline"
+                    onClick={e => {
+                      e.stopPropagation()
+                      setRenamingPid(p.pipeline_id)
+                      setRenameDraft(p.name)
+                    }}
+                  >
+                    ✎
+                  </button>
                 </div>
               )
             ))}

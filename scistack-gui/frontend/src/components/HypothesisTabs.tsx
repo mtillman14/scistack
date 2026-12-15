@@ -8,8 +8,9 @@
  *
  * Switching tabs uses ScopeContext's `jumpToRoot`, which resets the
  * breadcrumb to a single crumb naming the hypothesis itself — hypotheses
- * are true top-level siblings, not scopes nested under 'main' (unlike the
- * Submodules sidebar's `jumpTo`, which does prepend the root crumb).
+ * are true top-level siblings, not scopes nested under 'main'. (The
+ * Submodules sidebar's `jumpTo` opens a submodule under whichever hypothesis
+ * is open, keeping that first crumb.)
  * A tab reads as "current" whenever the breadcrumb's ROOT is that
  * hypothesis, so it stays highlighted while the user has descended into
  * one of its submodules.

@@ -524,6 +524,42 @@ class TestManualPorts:
         assert r.json()["ok"] is False
         assert r.json()["reason"] == "invalid_port"
 
+    def test_refused_on_a_second_hypothesis(self, client):
+        """Every hypothesis tab is top-level: `main` is only the default one."""
+        hyp = client.post("/api/hypotheses", json={"name": "second"}).json()["pipeline_id"]
+        r = _place(client, "p", "inputPortNode", "x", hyp)
+        assert r.json()["ok"] is False
+        assert r.json()["reason"] == "invalid_port"
+
+    def test_the_graph_says_which_canvas_takes_ports(self, client):
+        """The canvas shows "Add input/output port" from `accepts_ports`, the
+        same rule that refuses the port: no hypothesis tab, every submodule."""
+        hyp = client.post("/api/hypotheses", json={"name": "second"}).json()["pipeline_id"]
+        sub = self._submodule(client)
+
+        def accepts(pid):
+            return client.get("/api/pipeline", params={"pipeline_id": pid}).json()["accepts_ports"]
+
+        assert accepts("main") is False
+        assert accepts(hyp) is False
+        assert accepts(sub) is True
+
+    def test_the_graph_says_whether_it_is_a_whole_pipeline(self, client):
+        """The left panel shows the graph marked `whole_pipeline`: any
+        hypothesis tab built with run states, never a submodule, never Plot
+        Studio's stateless picker build."""
+        hyp = client.post("/api/hypotheses", json={"name": "second"}).json()["pipeline_id"]
+        sub = self._submodule(client)
+
+        def whole(pid, **params):
+            r = client.get("/api/pipeline", params={"pipeline_id": pid, **params})
+            return r.json()["whole_pipeline"]
+
+        assert whole("main") is True
+        assert whole(hyp) is True
+        assert whole(sub) is False
+        assert whole(hyp, run_states="false") is False
+
     def test_duplicate_name_refused_per_direction(self, client):
         pid = self._submodule(client)
         assert _place(client, "p1", "inputPortNode", "x", pid).json()["ok"] is True

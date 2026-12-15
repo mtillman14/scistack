@@ -3,7 +3,8 @@
  *
  * Composition is a DAG (one pipeline can be used by many parents), so the
  * breadcrumb is the navigation PATH taken — a list of crumbs — not a unique
- * address (decision G3). The root scope ('main') is always the first crumb.
+ * address (decision G3). The first crumb is the open hypothesis: 'main' or
+ * any other, all equally top-level.
  *
  * PipelineDAG re-fetches whenever currentScope or graphVersion changes;
  * scope mutations (create/delete pipeline, place/remove a use, binding
@@ -27,7 +28,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
 import { callBackend, pageUndo } from '../api'
 import { survivingBreadcrumb } from './survivingBreadcrumb'
-import { descendInto } from './descendInto'
+import { descendInto, jumpPath } from './descendInto'
 import { NodeDrafts } from './nodeDrafts'
 
 export interface BindingSpec {
@@ -111,17 +112,39 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
     setBreadcrumb(prev => prev.slice(0, index + 1))
   }, [])
 
-  // Direct sidebar jump: the path taken is "from the root, straight here".
+  // Open a pipeline by name (sidebar list, "where it is used" link): a
+  // submodule opens under the hypothesis the user is in, a hypothesis as its
+  // own root (descendInto.ts's jumpPath). Which one the target is, the
+  // backend says (list_hypotheses); nothing here assumes 'main' is the root.
   const jumpTo = useCallback((pipeline_id: string, name: string) => {
-    setBreadcrumb(pipeline_id === ROOT_CRUMB.pipeline_id
-      ? [ROOT_CRUMB]
-      : [ROOT_CRUMB, { use_id: null, pipeline_id, name, binding: null }])
+    const go = (isHypothesis: boolean) => {
+      const before = pathRef.current
+      const after = jumpPath(before, { use_id: null, pipeline_id, name, binding: null }, isHypothesis)
+      pathRef.current = after
+      setBreadcrumb(after)
+      console.info('[scope] jump', {
+        to: pipeline_id,
+        is_hypothesis: isHypothesis,
+        from: before.map(c => c.pipeline_id),
+        path: after.map(c => c.pipeline_id),
+      })
+    }
+    callBackend('list_hypotheses')
+      .then(res => {
+        const { hypotheses } = res as { hypotheses: { pipeline_id: string }[] }
+        go(hypotheses.some(h => h.pipeline_id === pipeline_id))
+      })
+      .catch(err => {
+        console.warn('[scope] jump: could not list hypotheses; opening as a submodule', err)
+        go(false)
+      })
   }, [])
 
   // Hypothesis navigation: hypotheses are true top-level siblings (see
   // pipeline_store.py's module docstring — 'main' is just the default one),
-  // not scopes nested under 'main'. Unlike jumpTo, this never prepends the
-  // root crumb — the target IS its own root.
+  // not scopes nested under 'main'. The caller (the tab strip) already knows
+  // the target is a hypothesis, so this needs no lookup: the target IS its
+  // own root.
   const jumpToRoot = useCallback((pipeline_id: string, name: string) => {
     setBreadcrumb([{ use_id: null, pipeline_id, name, binding: null }])
   }, [])

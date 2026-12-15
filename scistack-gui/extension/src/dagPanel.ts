@@ -395,12 +395,17 @@ export class DagPanel {
             (msg.params ?? {}) as Record<string, unknown>,
           );
           // The Activity Bar panel shows the canvas's own verdicts (GitHub #28):
-          // relayed from the root canvas's graph, no endpoint of its own.
+          // relayed from the open hypothesis's graph, no endpoint of its own.
+          // The backend marks which replies those are (`whole_pipeline`,
+          // graph_service.build_graph): any hypothesis tab, never a submodule
+          // or Plot Studio's stateless picker build.
           if (method === 'get_pipeline') {
-            const scope = ((msg.params ?? {}) as { pipeline_id?: string }).pipeline_id;
-            if (!scope || scope === 'main') {
-              relayGraph(this.session.id, result);
-            }
+            const graph = result as { whole_pipeline?: boolean; pipeline_id?: string } | null;
+            const relay = graph?.whole_pipeline === true;
+            console.debug(
+              `[side] get_pipeline '${graph?.pipeline_id}' ${relay ? 'relayed' : 'not relayed: not a whole pipeline'}`,
+            );
+            if (relay) relayGraph(this.session.id, result);
           }
           // Send response back to Webview with the matching id
           this.panel.webview.postMessage({
