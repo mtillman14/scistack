@@ -49,7 +49,7 @@ interface Props {
 }
 
 export default function VariablePickPopup({ title, subtitle, eligible, refusal, onPick, onCancel }: Props) {
-  const { nodes, edges, loading, error, path, ascendTo } = usePipelineCanvas()
+  const { nodes, edges, loading, error, path, ascendTo, roots, openRoot } = usePipelineCanvas()
   const decorated = useMemo(
     () => nodes.map(node => {
       if (node.type !== 'variableNode') return node
@@ -84,6 +84,8 @@ export default function VariablePickPopup({ title, subtitle, eligible, refusal, 
       selection={INERT_VARIANT_SELECTION}
       path={path}
       onAscend={ascendTo}
+      roots={roots}
+      onRoot={openRoot}
       footer={null}
       onCancel={onCancel}
     />

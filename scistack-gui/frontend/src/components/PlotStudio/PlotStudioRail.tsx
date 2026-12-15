@@ -981,28 +981,10 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
           a fixed value is kept even where it overlaps, and the notice
           below says so. */}
       <Section title="X axis">
-        {(() => {
-          // Offered only when it would change something: the plot holds
-          // x levels this figure has no data for (ResolvedPlot.missing_x).
-          const missing = gridMeta.missing_x ?? []
-          if (missing.length === 0) return null
-          const shown = missing.slice(0, 6).join(', ') + (missing.length > 6 ? ', …' : '')
-          return (
-            <label
-              style={styles.checkRow}
-              title={`Keep an empty tick for each level the rest of the plot has but this figure does not (${shown}), so the gap reads as missing data. Unticked, the axis holds only this figure's levels and the marks get wider.`}
-            >
-              <input
-                type="checkbox"
-                checked={spec?.show_missing_levels !== false}
-                onChange={e => setShowMissingLevels(e.target.checked)}
-              />
-              <span style={styles.checkLabel}>
-                Show missing levels ({missing.length}: {shown})
-              </span>
-            </label>
-          )
-        })()}
+        {/* "Show missing levels" is not offered for now (user, 2026-12-15):
+            a figure's axis holds its own levels only. The engine still has
+            `PlotSpec.show_missing_levels` (off by default) and still lists
+            `meta.missing_x`; the box comes back when this is made a choice. */}
         <label
           style={styles.factorRow}
           title="Auto rotates only when the labels would overlap upright"

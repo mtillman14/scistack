@@ -2032,9 +2032,9 @@ def _build_figure(
                     "x axis: %d level(s) of the plot have no data in this figure "
                     "(%s): %s",
                     len(x_axis.missing),
-                    "drawn as empty ticks"
+                    "drawn as empty ticks (show_missing_levels=True)"
                     if spec.show_missing_levels
-                    else "left off the axis (show_missing_levels=False)",
+                    else "left off the axis (show_missing_levels is off, the default)",
                     _describe_missing(x_axis.missing),
                     layer=LAYER,
                 )

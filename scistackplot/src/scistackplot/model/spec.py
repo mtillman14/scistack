@@ -1793,7 +1793,11 @@ class PlotSpec:
     #: this figure — a subject's figure without session 2 under a fan-out —
     #: never a level a filter removed. ``reduce._x_axis_levels`` is the one
     #: reader; ``ResolvedPlot.missing_x`` lists the levels either way.
-    show_missing_levels: bool = True
+    #: OFF unless a script asks (user, 2026-12-15): a key nested inside a
+    #: figure key (each movement belongs to one group) made every figure
+    #: "miss" the other figures' levels, 108 ticks for 4 bars. Plot Studio
+    #: has no control for it for now.
+    show_missing_levels: bool = False
     #: How datetimes holding several zones share the figure (user, 2026-10-22):
     #: ``"local"`` puts each value at its own wall clock; a zone label
     #: (``"UTC"``, ``"Europe/Berlin"``, ``"+02:00"``) converts every aware
@@ -2239,7 +2243,7 @@ class PlotSpec:
             groups=list(raw.get("groups") or []),
             color=raw.get("color"),
             hooks=bool(raw.get("hooks", True)),
-            show_missing_levels=bool(raw.get("show_missing_levels", True)),
+            show_missing_levels=bool(raw.get("show_missing_levels", False)),
             time_zone=str(raw.get("time_zone") or "local"),
             facet=_facet_from_dict(raw.get("facet") or {}),
             y_axis=YAxis.from_dict(raw.get("y_axis") or {}),

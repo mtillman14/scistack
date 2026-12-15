@@ -298,6 +298,15 @@ def set_derived_key(
     if source == name:
         raise _refused(f"{name!r} cannot be derived from itself.")
     mapping = {str(level).strip(): str(derived).strip() for level, derived in dict(levels).items()}
+    trimmed = {
+        str(text) for pair in dict(levels).items() for text in pair if str(text) != str(text).strip()
+    }
+    if trimmed:
+        Log.warn(
+            f"[whitespace] derived key {name}: {len(trimmed)} level(s) had surrounding whitespace "
+            f"and are stored without it: {sorted(trimmed)[:10]}. A column or key value that is "
+            f"stored WITH the whitespace is not matched by them; save that data again."
+        )
     if not mapping:
         raise _refused(f"{name!r} needs at least one level.")
     empty = [level for level, derived in mapping.items() if not level or not derived]

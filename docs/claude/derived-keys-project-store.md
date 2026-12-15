@@ -43,6 +43,11 @@ Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages A1, A2).
 > - **Variables are picked on the pipeline graph**: `GroupingDagPopup`
 >   (asked with an empty measure = project-wide) for a variable key,
 >   `VariablePickPopup` for "the column names of which variable".
+>   A picker has one tab per hypothesis tab (2026-12-15:
+>   `DagPicker.usePipelineCanvas` reads `list_hypotheses`; `PickerDialog`
+>   requires `roots` / `onRoot`). Before, it drew the first tab's canvas
+>   only, so a variable drawn on another tab (ROM_df) could not be picked.
+>   Guard: `pickerCanvas.test.ts`.
 > - **A variable key has a name of its own (2026-12-15).** It is named
 >   after its column unless given one: `set_variable_key(variable, column,
 >   variant=, name=)`, and the window's Name box renames it

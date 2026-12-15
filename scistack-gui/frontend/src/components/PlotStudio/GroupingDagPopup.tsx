@@ -214,7 +214,7 @@ export default function GroupingDagPopup({
   purpose = 'group',
 }: Props) {
   const covariate = purpose === 'covariate'
-  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo } = usePipelineCanvas()
+  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo, roots, openRoot } = usePipelineCanvas()
   // The variable whose opening variant has been applied: the same rule as the
   // variant picker's `openedOn` (opening another canvas fetches again).
   const openedOn = useRef<string | null>(null)
@@ -514,6 +514,8 @@ export default function GroupingDagPopup({
       selection={choosing ? INERT_VARIANT_SELECTION : selectionValue}
       path={path}
       onAscend={ascendTo}
+      roots={roots}
+      onRoot={openRoot}
       sidebar={sidebar}
       footer={
         <>

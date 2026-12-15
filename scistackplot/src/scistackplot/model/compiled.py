@@ -163,7 +163,7 @@ class CompiledSpec:
     join_sample: bool | None = None
     sample_color: str | None = None
     sample_in_legend: bool = True
-    show_missing_levels: bool = True
+    show_missing_levels: bool = False
     time_zone: str = "local"
     histogram: HistogramOptions = field(default_factory=HistogramOptions)
     regression: RegressionOptions = field(default_factory=RegressionOptions)

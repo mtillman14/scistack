@@ -295,7 +295,7 @@ export default function VariantDagPopup({
   // The pipeline canvas, independent of which variable is chosen — and shared
   // with the grouping picker, which draws the same graph to ask a different
   // question (see `DagPicker`).
-  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo } = usePipelineCanvas()
+  const { nodes, edges, scope, loading, error: canvasError, path, ascendTo, roots, openRoot } = usePipelineCanvas()
   const [graph, setGraph] = useState<VariantGraph | null>(null)
   const [selection, setSelection] = useState<Record<string, unknown>>(initial)
   const [name, setName] = useState(initialName)
@@ -554,6 +554,8 @@ export default function VariantDagPopup({
       selection={value}
       path={path}
       onAscend={ascendTo}
+      roots={roots}
+      onRoot={openRoot}
       below={
         !choosing && unmapped.length > 0 ? (
           <div data-testid="variant-unmapped" style={localStyles.unmapped}>

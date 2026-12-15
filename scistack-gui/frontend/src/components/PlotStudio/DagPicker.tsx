@@ -82,6 +82,31 @@ export function usePipelineCanvas() {
   const [loading, setLoading] = useState(true)
   const fetched = useRef(new Map<string, PickerCanvas>())
   const scope = path[path.length - 1].pipeline_id
+  // The project's top-level canvases (its hypothesis tabs), root first.
+  // Until 2026-12-15 a picker began at 'main' and offered no way to any
+  // other tab, so a variable drawn only on a second tab could not be picked
+  // (ROM_df, wanted as a derived key's column names).
+  const [roots, setRoots] = useState<PickerCrumb[]>([ROOT_PICKER_CRUMB])
+  useEffect(() => {
+    let cancelled = false
+    callBackend('list_hypotheses')
+      .then(res => {
+        if (cancelled) return
+        const next = pickerRoots((res as { hypotheses?: PickerCrumb[] }).hypotheses)
+        console.info('[dag picker] top-level canvases', next.map(r => r.pipeline_id))
+        setRoots(next)
+      })
+      .catch(err => console.warn('[dag picker] could not list the hypothesis tabs; only main is offered', err))
+    return () => { cancelled = true }
+  }, [])
+  const openRoot = useCallback((pipeline_id: string) => {
+    setPath(prev => {
+      const root = roots.find(r => r.pipeline_id === pipeline_id)
+      if (!root || (prev.length === 1 && prev[0].pipeline_id === pipeline_id)) return prev
+      console.info('[dag picker] tab', root.pipeline_id, root.name)
+      return [root]
+    })
+  }, [roots])
 
   const open = useCallback((pipeline_id: string, name: string) => {
     console.info('[dag picker] open nested pipeline', pipeline_id, name)
@@ -163,7 +188,17 @@ export function usePipelineCanvas() {
     error,
     path,
     ascendTo,
+    /** Every top-level canvas (hypothesis tab), and the way to one. */
+    roots,
+    openRoot,
   }
+}
+
+/** The top-level canvases a picker offers, from `list_hypotheses`: 'main'
+ *  alone when the project has no tab (or the list could not be read). */
+export function pickerRoots(hypotheses: { pipeline_id: string; name: string }[] | null | undefined): PickerCrumb[] {
+  const listed = (hypotheses ?? []).map(h => ({ pipeline_id: h.pipeline_id, name: h.name || h.pipeline_id }))
+  return listed.length > 0 ? listed : [ROOT_PICKER_CRUMB]
 }
 
 /**
@@ -237,6 +272,8 @@ export function PickerDialog({
   selection,
   path,
   onAscend,
+  roots,
+  onRoot,
   onCancel,
 }: {
   title: string
@@ -270,6 +307,11 @@ export function PickerDialog({
    *  inside a submodule with no way out. */
   path: PickerCrumb[]
   onAscend: (index: number) => void
+  /** The project's top-level canvases (hypothesis tabs) and the way to one
+   *  (`usePipelineCanvas`). REQUIRED: without them a variable drawn on
+   *  another tab than the first cannot be reached. */
+  roots: PickerCrumb[]
+  onRoot: (pipeline_id: string) => void
   onCancel: () => void
 }) {
   // Escape cancels — a modal that traps you is worse than one you can leave.
@@ -293,6 +335,31 @@ export function PickerDialog({
           </div>
           <span style={pickerStyles.subtitle}>{subtitle}</span>
         </div>
+
+        {/* One tab per top-level canvas, as the Pipeline view has them.
+            Only when there is more than one. */}
+        {roots.length > 1 && (
+          <div data-testid="dag-picker-tabs" role="tablist" style={pickerStyles.breadcrumb}>
+            {roots.map(root => {
+              const current = path[0]?.pipeline_id === root.pipeline_id
+              return (
+                <button
+                  key={root.pipeline_id}
+                  type="button"
+                  role="tab"
+                  data-testid="dag-picker-tab"
+                  data-pipeline={root.pipeline_id}
+                  aria-selected={current}
+                  style={current ? pickerStyles.crumbCurrent : pickerStyles.crumb}
+                  onClick={() => onRoot(root.pipeline_id)}
+                  title={current ? 'The tab shown' : `Show the ${root.name} tab's canvas`}
+                >
+                  {root.name}
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {/* Only once a nested pipeline is open: at the root there is nowhere
             to go back to, and the dialog looks as it did before submodules. */}

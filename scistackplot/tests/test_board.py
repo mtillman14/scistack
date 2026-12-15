@@ -392,14 +392,52 @@ def test_only_the_columns_are_offered_not_used_never_a_schema_key():
     assert report["aside"] == {} and set(report["unuse"]) == {"joint_side"}
 
 
-def test_unkeyed_columns_cannot_be_set_aside_and_the_reason_is_said():
-    """ColName with no key read from the names: there is nothing to average
-    the columns into, so "Not used" refuses with the same words as
-    "Averaged together"."""
-    report = _board(PlotSpec(layers=[gait.layer()], figure_level="cycle"))
+def test_unkeyed_columns_can_be_set_aside_and_are_averaged_into_each_mark():
+    """ColName with no key read from the names (ROM_df's "ROM - Left" and
+    "ROM - Right", scistack-debug.log 2026-12-15): refused until then
+    ("nothing to average them into"), which left "Not used" unusable for
+    such a table. Allowed: the stored role averages the columns."""
+    spec = PlotSpec(layers=[gait.layer()], figure_level="cycle")
+    report = _board(spec)
     offer = report["aside"]["ColName"]
-    assert not offer["available"] and offer["patch"] is None
-    assert "nothing to average them into" in offer["reason"]
+    assert offer["available"] and offer["reason"] is None
+    assert offer["patch"]["roles"]["ColName"] == "collapse"
+
+    after = board.apply_patch(spec, offer["patch"])
+    assert after.set_aside == ["ColName"]
+    report = _board(after)
+    rows = report["layers"][gait.VARIABLE]["rows"]
+    assert all("ColName" not in keys for keys in rows.values()), "its chip is in Not used only"
+    assert set(report["set_aside"]) == {"ColName"}
+    assert report["layers"][gait.VARIABLE]["counts"]["panels"] == 1, "no longer a panel per column"
+
+
+def test_unkeyed_columns_can_be_averaged_and_moved_back_to_a_row():
+    spec = PlotSpec(layers=[gait.layer()], figure_level="cycle")
+    move, averaged = _move(spec, "ColName", "average")
+    assert move["patch"]["roles"]["ColName"] == "collapse"
+    assert "ColName" in _board(averaged)["layers"][gait.VARIABLE]["rows"]["average"]
+    _, split = _move(averaged, "ColName", "mark")
+    assert getattr(split.roles["ColName"], "value", split.roles["ColName"]) == "group"
+    assert "ColName" in _board(split)["layers"][gait.VARIABLE]["rows"]["mark"]
+    _, panels = _move(averaged, "ColName", "panel")
+    assert "ColName" in _board(panels)["layers"][gait.VARIABLE]["rows"]["panel"]
+
+
+def test_the_members_list_says_when_a_mark_is_a_mean_across_the_columns():
+    """Only the user knows whether a mean of the columns is meant (left and
+    right of one quantity) or nonsense (different quantities): the list
+    says it is one, and names the columns."""
+    spec = PlotSpec(layers=[gait.layer()], figure_level="cycle")
+    split = sp.mark_members(spec, build_layer_table(spec, gait.table_for), gait.VARIABLE)
+    assert split["columns_note"] is None, "a panel per column averages none of them"
+
+    averaged = _move(spec, "ColName", "average")[1]
+    members = sp.mark_members(averaged, build_layer_table(averaged, gait.table_for), gait.VARIABLE)
+    assert "ColName" in members["averaged"]
+    note = members["columns_note"]
+    assert "mean across the table's" in note and "ColName is averaged" in note
+    assert repr(gait.COLUMNS[0]) in note
 
 
 def test_columns_set_aside_that_a_layer_still_splits_by_are_shown_where_they_are_drawn(monkeypatch):

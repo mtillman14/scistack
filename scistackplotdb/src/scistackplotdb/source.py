@@ -704,6 +704,26 @@ class ScidbSource(BaseSource):
             for name in factors
         }
 
+        # Stored names that differ only by surrounding whitespace are two
+        # levels here (two columns, NaN in one wherever the other is filled:
+        # scistack-debug.log 2026-12-15, " ROM - Left" beside "ROM - Left").
+        # New saves are trimmed (`sciduckdb.trimmed_names`); this says it for
+        # the records that are already stored.
+        from sciduckdb import differing_by_whitespace
+
+        for name, order in level_order.items():
+            alike = differing_by_whitespace(order or [])
+            if alike:
+                Log.warn(
+                    "[whitespace] %s: %s value(s) of %s differ only by surrounding whitespace and "
+                    "are plotted as separate %s: %s. Save the data again to store them trimmed%s.",
+                    measures[0], len(alike), name,
+                    "columns" if name in field_columns else "levels",
+                    [[repr(v) for v in group] for group in alike[:6]],
+                    " (or rename one column in the source if both are in one table)" if name in field_columns else "",
+                    layer=LAYER,
+                )
+
         table = LongTable.from_frame(
             frame,
             factors=factors,

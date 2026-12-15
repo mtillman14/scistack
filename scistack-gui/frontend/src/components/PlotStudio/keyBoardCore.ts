@@ -247,6 +247,9 @@ export interface MarkMembers {
   figures?: number
   averaged?: string[]
   unequal?: boolean
+  /** Said when each mark is a mean across the table's columns (`ColName`
+   *  averaged): the backend's words (`board.columns_note`). */
+  columns_note?: string | null
   marks: MarkMembersEntry[]
 }
 

@@ -28,6 +28,8 @@ from .commit_log import commit_revisions, set_writer_kind, writer_kind
 from .statement_timing import StatementTally, statement_tally
 from .codec import (
     schema_str,
+    trimmed_names,
+    differing_by_whitespace,
     bulk_df_to_storage_rows,
     column_type_change,
     describe_data_kind,
@@ -62,6 +64,8 @@ __all__ = [
     "LogTable",
     "OldTableShapeError",
     "schema_str",
+    "trimmed_names",
+    "differing_by_whitespace",
     "DuckConnection",
     "DatabaseFileTooNewError",
     "connect_file",

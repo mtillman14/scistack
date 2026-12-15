@@ -267,8 +267,6 @@ def refusal(state: LayerState, key: str, row: str, *, needs_sample: bool = False
     if key in state.fields:
         if row == FIGURE:
             return f"{key} is the table's columns: every record holds all of them, so they cannot make separate figures."
-        if row == AVERAGE and key not in state.keyed:
-            return f"{key} is the table's columns, and no derived key names them: there is nothing to average them into."
     if needs_sample and row != AVERAGE:
         after = state.placed.with_key(key, row, list(state.order))
         if not after.average:
@@ -327,6 +325,18 @@ def moved(
         # Unkeyed columns are a panel each unless told otherwise.
         roles[key] = Role.GROUP.value
         groups.append(key)
+    if key in selected.fields and key not in selected.keyed and row == AVERAGE:
+        # ... and no Group by can name them (``levels.keyed_fields``), so
+        # leaving them out of one says nothing: the stored role does. The
+        # columns are then averaged into each mark, in every layer (user,
+        # 2026-12-15: allowed; whether a mean of "ROM - Left" and
+        # "ROM - Right" is meant is the user's to judge, and the members
+        # list says it: :func:`columns_note`).
+        roles[key] = Role.COLLAPSE.value
+        Log.info(
+            "[board] %s (the table's columns, no key read from their names) -> averaged "
+            "into each mark, in every layer: stored as roles[%s] = collapse", key, key, layer=LAYER,
+        )
 
     layer_patch: dict[str, dict] = {}
     for state in layers:
@@ -417,7 +427,9 @@ def set_aside(source, stored: dict, layers: list[LayerState], key: str) -> dict:
 
 def set_aside_refusal(layers: list[LayerState], key: str) -> str | None:
     """Why ``key`` cannot be set aside, or None: the reason it cannot be
-    averaged in one of the layers that have it (:func:`refusal`)."""
+    averaged in one of the layers that have it (:func:`refusal`). Nothing
+    refuses today (unkeyed columns were refused until 2026-12-15); kept so
+    the report has one place to ask."""
     for state in layers:
         if key in state.order:
             reason = refusal(state, key, AVERAGE)
@@ -770,6 +782,7 @@ def _mark_members(spec, table, layer: str, figure: "dict[str, Any] | None" = Non
         )
     sizes = sorted({entry["records"] for entry in marks})
     unequal = len(sizes) > 1
+    note = columns_note(board.state, frame, averaged, mark)
     Log.info(
         "[members] %s, figure %s (of %d): %d %s(s), averaged over %s, %s record(s) each",
         layer, shown, figures, len(marks), mark, averaged,
@@ -782,8 +795,30 @@ def _mark_members(spec, table, layer: str, figure: "dict[str, Any] | None" = Non
         )
     return {
         "available": True, "reason": None, "layer": layer, "mark": mark, "figure": shown, "figures": figures,
-        "averaged": averaged, "unequal": unequal, "marks": marks,
+        "averaged": averaged, "unequal": unequal, "marks": marks, "columns_note": note,
     }
+
+
+def columns_note(state: LayerState, frame: "pd.DataFrame", averaged: list[str], mark: str) -> str | None:
+    """What to say when a mark is a mean ACROSS THE TABLE'S COLUMNS
+    (``ColName`` is averaged), or None. THE one wording, shown above the
+    members list: only the user knows whether the columns are one quantity
+    measured several ways (left and right) or different quantities, where a
+    mean of them means nothing."""
+    columns = [key for key in averaged if key in state.fields]
+    if not columns:
+        return None
+    key = columns[0]
+    names = [str(v) for v in frame[key].drop_duplicates().tolist()]
+    if len(names) < 2:
+        return None
+    listed = ", ".join(repr(n) for n in names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+    note = (
+        f"Each {mark} is a mean across the table's {len(names)} columns ({listed}): {key} is averaged. "
+        f"If the columns are different quantities, move {key} to a row that separates them."
+    )
+    Log.info("[members] %s: %s", state.name, note, layer=LAYER)
+    return note
 
 
 def mark_members(spec, table, layer: str, figure: "dict[str, Any] | None" = None, limit: int = MEMBER_LIMIT) -> dict:

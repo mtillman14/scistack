@@ -145,7 +145,7 @@ def full_spec() -> PlotSpec:
         groups=["limb", "session"],
         color="limb",
         hooks=False,
-        show_missing_levels=False,
+        show_missing_levels=True,
         time_zone="UTC",
         facet=FacetOptions(
             n_rows=2,

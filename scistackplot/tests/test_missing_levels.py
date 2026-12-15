@@ -1,6 +1,6 @@
 """``PlotSpec.show_missing_levels``: an x level the PLOT holds but a figure
-has no data for keeps an empty tick (on, the default), or is left off that
-figure's axis (off).
+has no data for is left off that figure's axis (off, the default since
+2026-12-15), or keeps an empty tick (on, for a script that asks).
 
 "Missing" is relative to the plot's FILTERED rows across every figure of the
 fan-out (``reduce._x_axis_levels`` reads ``_Plan.frame``): subject 02 never
@@ -63,7 +63,8 @@ def _flat(**changes) -> PlotSpec:
             "side": Role.COLLAPSE,
             "trial": Role.COLLAPSE,
         }, groups=["session"])
-    return replace(spec, **changes)
+    # On unless the test says otherwise: these tests describe the empty ticks.
+    return replace(spec, **{"show_missing_levels": True, **changes})
 
 
 def _nested(**changes) -> PlotSpec:
@@ -74,7 +75,8 @@ def _nested(**changes) -> PlotSpec:
             "side": Role.GROUP,
             "trial": Role.COLLAPSE,
         }, groups=["side", "session"])
-    return replace(spec, **changes)
+    # On unless the test says otherwise: these tests describe the empty ticks.
+    return replace(spec, **{"show_missing_levels": True, **changes})
 
 
 def _figure(spec: PlotSpec, table: LongTable, subject: str):
@@ -94,13 +96,22 @@ def _ticks(figure) -> list[str]:
 # --- the spec field ---------------------------------------------------------
 
 
-def test_defaults_on_and_round_trips():
-    assert _flat().show_missing_levels is True
-    off = _flat(show_missing_levels=False)
-    assert PlotSpec.from_dict(off.to_dict()).show_missing_levels is False
-    raw = _flat().to_dict()
+def test_defaults_off_and_round_trips():
+    """Off unless asked (user, 2026-12-15: 108 ticks for 4 bars when the x
+    keys were nested inside a figure key)."""
+    assert PlotSpec.of("StepLength", PlotKind.BAR).show_missing_levels is False
+    on = _flat()
+    assert PlotSpec.from_dict(on.to_dict()).show_missing_levels is True
+    raw = on.to_dict()
     raw.pop("show_missing_levels")
-    assert PlotSpec.from_dict(raw).show_missing_levels is True, "absent means on"
+    assert PlotSpec.from_dict(raw).show_missing_levels is False, "absent means off"
+
+
+def test_by_default_a_figure_holds_only_its_own_levels(table):
+    spec = replace(_flat(), show_missing_levels=PlotSpec.of("StepLength", PlotKind.BAR).show_missing_levels)
+    figure = _figure(spec, table, "02")
+    assert _ticks(figure) == ["pre", "post"]
+    assert figure.missing_x == ["mid"]
 
 
 # --- the preview ------------------------------------------------------------

@@ -187,7 +187,7 @@ def _maximal_plot_spec() -> PlotSpec:
         groups=["session"],
         color="session",
         hooks=False,
-        show_missing_levels=False,
+        show_missing_levels=True,
         time_zone="UTC",
         facet=FacetOptions(
             n_rows=2,

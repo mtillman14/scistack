@@ -68,3 +68,20 @@ test('a step with nothing to select still gets a selection', () => {
   const grouping = readFileSync(join(PLOT_STUDIO, 'GroupingDagPopup.tsx'), 'utf8')
   assert.match(grouping, /selection=\{choosing \? INERT_VARIANT_SELECTION : /)
 })
+
+// 2026-12-15: a picker drew the first hypothesis tab's canvas only, so a
+// variable drawn on another tab (ROM_df) could not be picked as a derived
+// key's column names. The tabs come from `usePipelineCanvas` and are a
+// REQUIRED prop of the dialog, so no picker can leave them out.
+test('every picker offers every hypothesis tab', () => {
+  const dialog = readFileSync(join(PLOT_STUDIO, 'DagPicker.tsx'), 'utf8')
+  assert.match(dialog, /callBackend\('list_hypotheses'\)/)
+  assert.match(dialog, /\n\s+roots: PickerCrumb\[\]\n/)
+  assert.match(dialog, /\n\s+onRoot: \(pipeline_id: string\) => void\n/)
+  const pickers = tsxFiles().filter(([name, source]) => name !== 'DagPicker.tsx' && source.includes('<PickerDialog'))
+  assert.ok(pickers.length >= 3, 'the three pickers are found')
+  for (const [name, source] of pickers) {
+    assert.ok(source.includes('roots={roots}') && source.includes('onRoot={openRoot}'),
+      `${name} must pass the hypothesis tabs to PickerDialog`)
+  }
+})

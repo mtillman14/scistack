@@ -326,17 +326,20 @@ that looks like a data problem. `LongTable` carries each factor's real level
 order; sources that know better (SciDB knows its declared `schema_key_types`)
 supply it explicitly, and everything else falls back to a natural sort.
 
-## Missing levels stay visible
+## Missing levels
 
-A figure with no data for an x level that the rest of the plot has keeps an
-empty tick for it: under `subject=ITERATE`, the figure of a subject who never
-ran session 2 still shows a session 2 slot, so the gap reads as missing data.
-`PlotSpec.show_missing_levels=False` leaves those ticks off, which makes the
-remaining marks wider. "Missing" is measured against the plot's filtered
-rows, so a level you filtered out never comes back as an empty tick. Leaves
-of a nested axis work the same way, and no position is ever made for a
-combination no figure has. Either way `ResolvedPlot.missing_x` lists the
-levels, and the exported code draws the same ticks as the preview.
+A figure's x axis holds the levels that figure has data for. Under
+`subject=ITERATE`, the figure of a subject who never ran session 2 has no
+session 2 slot. `PlotSpec.show_missing_levels=True` keeps an empty tick for
+each level the rest of the plot has, so the gap reads as missing data; it is
+off by default (2026-12-15) because keys nested inside a figure key (each
+movement belongs to one group, one figure per group) made every figure
+"miss" every other figure's levels. Plot Studio has no control for it for
+now. "Missing" is measured against the plot's filtered rows, so a level you
+filtered out never comes back as an empty tick. Leaves of a nested axis work
+the same way, and no position is ever made for a combination no figure has.
+Either way `ResolvedPlot.missing_x` lists the levels, and the exported code
+draws the same ticks as the preview.
 
 ## Rendering
 

@@ -205,7 +205,7 @@ for what each control writes, wherever the group is now mounted.
 | **Appearance** (starts closed; by scale: X axis, Y axis, Panels, Colours, Text, Marks, Labels, Size, Figure hooks) | Size | Aspect | `style.{width,height}` via `commitSize` (aspect is DERIVED from the size; Custom is a disabled readout; the toolbar's Lock aspect checkbox → `figureSize.resizeFigure`) |
 | | Y axis | scope ticks, Min/Max | `y_axis.{scope,minimum,maximum}` |
 | | Panels (only with 2+ faceted panels, from `layout.meta.panel_overrides`) | Y titles (every panel / first column only); Panel dropdown (+ "Not in this figure"); Min/Max, Y title, Show (follow/show/hide), Clear | `style.y_titles`; `panel_overrides` via `panelOverrides.ts` (docs/claude/per-panel-overrides.md) |
-| | X axis | Show missing levels (only when the figure lacks some of the plot's x levels; `meta.missing_x`), Rotation, Show, Hide labels the legend repeats | `show_missing_levels`, `style.{tick_rotation,tick_every,hide_legend_ticks}` |
+| | X axis | Rotation, Show, Hide labels the legend repeats | `show_missing_levels`, `style.{tick_rotation,tick_every,hide_legend_ticks}` |
 | | Marks | Line weight, Sample weight | `style.{line_weight,sample_weight}` |
 | | Text | Font (empty = the target's default), Print / Slide, per-element sizes, Reset. "Auto-size" and the "Proportions" grid are HIDDEN since 2026-12-15 (user; flags `textSizes.AUTOSIZE_SHOWN`, `PROPORTIONS_SHOWN`; the code and the engine's reading of stored ratios stand) | `style.text` (`base` = Font, `target` = Print/Slide; auto: `autosize`) |
 | | Legend | Place (automatic, a side, above / below, a corner inside a panel), Panel (inside, several panels) | `style.legend`, `style.legend_panel` ([plot-legend-placement.md](plot-legend-placement.md)) |
@@ -298,3 +298,13 @@ Right rail: Saved plots (`SavedPlotsRail.tsx`), then Presets (`PresetsSection.ts
   `design_update`) and takes the table's edits (`design_changed` →
   `design_apply`). Opening the newest version of a linked plot applies the
   stored design (`plot_saved_open` reply: `design_linked`, `design_version`).
+
+## Show missing levels: not offered for now (2026-12-15)
+
+The X axis section's "Show missing levels" box is gone and
+`PlotSpec.show_missing_levels` is off by default: a figure's axis holds its
+own levels. With keys nested inside a figure key (ROM_df: each movement
+belongs to one `group`, one figure per group) every figure "missed" the
+other figures' levels: 108 ticks for 4 bars (`spec/images/wrong_bar_graph_26.12.15.png`).
+The engine still honours `True` from a script and still lists
+`meta.missing_x`. To come back as a user choice later (user decision).

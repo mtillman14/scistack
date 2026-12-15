@@ -60,7 +60,7 @@ const HINT =
   + 'The first key of a row is the outermost: hold a key and use ◀ ▶, or drop it on another key of its row, to reorder. '
   + 'Not used holds the project’s derived keys this plot ignores: drag one to a row (or click it) to use it, drop a used one there to stop. '
   + 'Only the keys that apply to the plotted data are listed. '
-  + 'ColName can be dropped there too: the columns are then averaged in every layer and kept out of the rows above. '
+  + 'ColName can be dropped there too: the columns are then averaged into each mark in every layer and kept out of the rows above (“What is in each …?” says so). '
   + 'Under the figure’s rows, each derived key in use lists its levels: click one to leave it out of the plot (a where= key: all rows, or one outcome).'
 
 
@@ -657,6 +657,11 @@ function MarkMembersList({ s, layer }: { s: PlotStudioState; layer: string }) {
       {members.unequal && (
         <div style={{ ...styles.hint, color: 'var(--ps-warn)' }} data-testid="board-members-unequal">
           The {mark}s do not all average the same number of records.
+        </div>
+      )}
+      {members.columns_note && (
+        <div style={{ ...styles.hint, color: 'var(--ps-warn)' }} data-testid="board-members-columns">
+          {members.columns_note}
         </div>
       )}
       {members.marks.map((entry, index) => (

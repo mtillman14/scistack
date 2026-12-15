@@ -104,6 +104,7 @@ Rules:
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`
 - [Tab scope and key chains](tab-scope.md) — `tab-scope.md`
 - [Name rules: keys, derived keys, parameters](name-rules.md) — `name-rules.md`
+- [Surrounding whitespace is not part of a name](whitespace-in-names.md) — `whitespace-in-names.md`
 - [Planning keys, ragged keys and "not recorded"](planning-keys.md) — `planning-keys.md`
 - [Schema keys: order, contiguity and gaps](schema-hierarchy-contiguity.md) — `schema-hierarchy-contiguity.md`
 - [SciStack Project Setup Guide](scistack-gui-project-setup-guide.md) — `scistack-gui-project-setup-guide.md`

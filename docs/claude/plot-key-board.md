@@ -193,9 +193,19 @@ table, so for it "Not used" means: it splits nothing, in any layer.
   "Averaged together" (`board.brought_back`). Set-aside keys are left out of
   every layer's `rows`. Moving one straight to a row also takes it out of
   the list.
-- **Refused**: unkeyed `ColName` (no key read from the column names), with
-  the same reason as "Averaged together": there is nothing to average the
-  columns into. The row says "not here" and the status line the reason.
+- **Unkeyed `ColName` is allowed (2026-12-15, user decision).** It was
+  refused ("there is nothing to average them into") the day the row was
+  made, which left "Not used" unusable for a table like ROM_df (`ROM - Left`,
+  `ROM - Right`, no key read from the names). No Group by can name unkeyed
+  columns (`levels.keyed_fields`), so the move stores a ROLE instead:
+  `board.moved` writes `roles[ColName] = collapse` for "Averaged together"
+  and "Not used", as it already wrote `group` for the marks' row. The role
+  is the plot's, so the columns are averaged in every layer.
+- **The list says it.** `mark_members(...)["columns_note"]`
+  (`board.columns_note`, the one wording) is set when a mark is a mean
+  across two or more columns: it names them and says to move `ColName` to a
+  row if they are different quantities. Shown above "What is in each …?"
+  (`board-members-columns`), and logged (`[members]`).
 - **GUI**: `keyBoardCore.notUsedOffer` picks the backend's offer for the
   held key (`unuse` or `aside`); a set-aside chip is
   `data-testid="board-aside-chip"`, a click brings it back.

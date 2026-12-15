@@ -45,7 +45,71 @@ def schema_str(value):
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     text = datetime_key_text(value)
-    return str(value) if text is None else text
+    if text is not None:
+        return text
+    return _trimmed_key_value(str(value))
+
+
+#: Key values already reported as trimmed (one WARN each, not one per query).
+_TRIMMED_REPORTED: set = set()
+
+
+def _trimmed_key_value(text: str) -> str:
+    """*text* without surrounding whitespace: ``" Hip"`` and ``"Hip"`` are
+    one key value (user, 2026-12-15). Here, inside :func:`schema_str`, so a
+    save and a query spell it alike. A value that is ONLY whitespace is left
+    as it is (trimming it would make it the empty value)."""
+    trimmed = text.strip()
+    if trimmed == text or not trimmed:
+        return text
+    if text not in _TRIMMED_REPORTED and len(_TRIMMED_REPORTED) < 200:
+        _TRIMMED_REPORTED.add(text)
+        logger.warning(
+            "[whitespace] schema key value %r has surrounding whitespace: stored and "
+            "queried as %r. A record saved before 2026-12-15 under the untrimmed "
+            "spelling is not found by it; save it again.", text, trimmed,
+        )
+    return trimmed
+
+
+def trimmed_names(names) -> "tuple[dict, list[tuple[str, str]]]":
+    """Surrounding whitespace taken off column (or dict key) *names*: THE
+    rule, read by every save (``scidb`` ``save_batch``) and by whoever warns
+    about stored names (``differing_by_whitespace``).
+
+    Returns ``(renames, kept)``: ``renames`` maps each name that changes to
+    its trimmed spelling; ``kept`` lists ``(name, trimmed)`` for each name
+    left AS IT IS because trimming it would collide with another column
+    (``" ROM - Left"`` beside ``"ROM - Left"`` in one table: two columns
+    cannot become one) or leave nothing. Non-string names are never touched.
+    """
+    names = list(names)
+    taken = {n for n in names if not isinstance(n, str) or n.strip() == n}
+    renames: dict = {}
+    kept: list = []
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        trimmed = name.strip()
+        if trimmed == name:
+            continue
+        if not trimmed or trimmed in taken:
+            kept.append((name, trimmed))
+            continue
+        taken.add(trimmed)
+        renames[name] = trimmed
+    return renames, kept
+
+
+def differing_by_whitespace(names) -> "list[list[str]]":
+    """Groups of *names* that are the same once surrounding whitespace is
+    taken off (``[["ROM - Left", " ROM - Left"]]``): what a reader of stored
+    names warns about. Empty when every name is distinct after trimming."""
+    groups: dict = {}
+    for name in names:
+        if isinstance(name, str):
+            groups.setdefault(name.strip(), []).append(name)
+    return [found for found in groups.values() if len(set(found)) > 1]
 
 
 # ---------------------------------------------------------------------------

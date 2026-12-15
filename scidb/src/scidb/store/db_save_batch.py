@@ -26,6 +26,7 @@ from scidb.store.schema_values import schema_str
 from sciduckdb import bulk_df_to_storage_rows
 from sciduckdb import infer_data_columns
 from sciduckdb import record_schema_mismatch
+from sciduckdb import trimmed_names
 from sciduckdb import value_to_storage_row
 from scifor.outputs import is_empty_table
 from typing import Any
@@ -61,6 +62,116 @@ def _array_values_as_numpy(type_name: str, data_items: list) -> list:
         Log.debug(
             f"save_batch({type_name}): array.array values of {converted} "
             f"record(s) converted to numpy arrays"
+        )
+    return out
+
+
+def _columns_joined(frame: "pd.DataFrame", colliding: list) -> "tuple[pd.DataFrame, dict, list]":
+    """*frame* with each column of *colliding* (``(name, trimmed)`` pairs
+    from ``trimmed_names``: trimming ``name`` gives a column that is already
+    there) joined INTO that column, when no row holds a different value in
+    both: each row takes whichever of the two is filled. That is the table a
+    concat of ``"ROM - Left"`` and ``" ROM - Left"`` sheets makes (each NaN
+    where the other is filled). A pair that disagrees in some row is left as
+    two columns: joining would throw one of the two values away.
+
+    Returns ``(frame, joined, left)``: ``joined`` maps each name that was
+    joined to its column, ``left`` the pairs not joined. A new frame when
+    anything was joined."""
+    joined: dict = {}
+    left: list = []
+    for name, trimmed in colliding:
+        target = frame[trimmed] if trimmed and trimmed in frame.columns else None
+        extra = frame[name]
+        if not isinstance(target, pd.Series) or not isinstance(extra, pd.Series):
+            left.append((name, trimmed))
+            continue
+        both = target.notna() & extra.notna()
+        try:
+            differ = bool((both & ~(target == extra)).any())
+        except Exception:  # noqa: BLE001 - cells that cannot be compared are not known to agree
+            differ = bool(both.any())
+        if differ:
+            left.append((name, trimmed))
+            continue
+        frame = frame.drop(columns=[name])
+        frame[trimmed] = target.combine_first(extra)
+        joined[name] = trimmed
+    return frame, joined, left
+
+
+def _names_trimmed(type_name: str, data_items: list, schema_keys: "list[str]", data_names: bool = True) -> list:
+    """*data_items* with surrounding whitespace taken off what NAMES things
+    (user, 2026-12-15; the rule is ``sciduckdb.trimmed_names``): a table's
+    column names, a dict's keys, and the text values of the schema keys in
+    the metadata. ``" ROM - Left"`` in one subject's spreadsheet made a
+    third column beside ``"ROM - Left"``, NaN wherever the other was filled.
+    Before anything is typed or hashed, so the record IS the trimmed one.
+    The caller's objects are not changed. Every change is a WARN; a name
+    that cannot be trimmed (it would collide) is left and said too."""
+    keys = set(schema_keys)
+    out = []
+    renamed: dict = {}
+    merged: dict = {}
+    kept: dict = {}
+    values: dict = {}
+    for data, meta in data_items:
+        names = None
+        if not data_names:
+            pass
+        elif isinstance(data, pd.DataFrame):
+            names = list(data.columns)
+        elif isinstance(data, dict):
+            names = list(data.keys())
+        if names is not None and any(isinstance(n, str) and n != n.strip() for n in names):
+            renames, left = trimmed_names(names)
+            if isinstance(data, pd.DataFrame) and left:
+                if renames:
+                    data = data.rename(columns=renames)
+                    renamed.update(renames)
+                    renames = {}
+                data, joined, left = _columns_joined(data, left)
+                merged.update(joined)
+            kept.update(left)
+            if renames:
+                renamed.update(renames)
+                data = (
+                    data.rename(columns=renames)
+                    if isinstance(data, pd.DataFrame)
+                    else {renames.get(k, k): v for k, v in data.items()}
+                )
+        fixed = {
+            k: v.strip() for k, v in meta.items()
+            if k in keys and isinstance(v, str) and v.strip() and v != v.strip()
+        }
+        if fixed:
+            values.update({(k, meta[k]): v for k, v in fixed.items()})
+            meta = {**meta, **fixed}
+        out.append((data, meta))
+    if renamed:
+        Log.warn(
+            f"[whitespace] {type_name}: {len(renamed)} column name(s) had surrounding "
+            f"whitespace and are saved without it: {renamed}"
+        )
+    if merged:
+        Log.warn(
+            f"[whitespace] {type_name}: column(s) that differ from another column only by "
+            f"surrounding whitespace were joined into it (no row had a different value in "
+            f"both): {merged}"
+        )
+    if kept:
+        Log.warn(
+            f"[whitespace] {type_name}: column name(s) that differ from another column "
+            f"only by surrounding whitespace are saved AS THEY ARE, because some row holds "
+            f"a DIFFERENT value in each (or they are a dict's keys) and one of the two "
+            f"would be lost: {sorted(kept.items())}. Rename or remove one in the source."
+        )
+    if values:
+        Log.warn(
+            f"[whitespace] {type_name}: schema key value(s) had surrounding whitespace "
+            f"and are saved without it: "
+            + ", ".join(f"{k}={old!r} -> {new!r}" for (k, old), new in list(values.items())[:20])
+            + (f" (+{len(values) - 20} more)" if len(values) > 20 else "")
         )
     return out
 
@@ -166,6 +277,12 @@ class BatchSaveMixin:
         # as any stored table: the columnar ("custom": True) table. Loads then hand each
         # record's frame to from_db (_deserialize_custom_subdf).
         rows.is_custom = self._has_custom_serialization(variable_class)
+        # Names without surrounding whitespace, before anything is typed or
+        # hashed. A custom class's value is its own business (its to_db()
+        # names the columns): only its metadata is trimmed.
+        data_items = _names_trimmed(
+            type_name, data_items, list(self.dataset_schema_keys), data_names=not rows.is_custom
+        )
         if rows.is_custom:
             _t = time.perf_counter()
             data_items = [
