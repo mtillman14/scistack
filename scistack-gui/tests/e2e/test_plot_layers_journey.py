@@ -679,10 +679,14 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     assert parked.locator('[data-testid="older-key-roles"]').count() == 0, "replaced by the levels"
     figure = page.get_by_test_id("rail-group-Figure")
     assert figure.get_by_text("Schema keys", exact=True).count() == 1, "the location picker is in Figure"
-    # Filters, Key order and Colours left Figure with the Derived keys window
-    # (.claude/plan-derived-keys-window.md): the key board says all three.
-    for gone in ("Filters", "Key order", "Colours"):
+    # Filters and Key order left Figure with the Derived keys window
+    # (.claude/plan-derived-keys-window.md): the key board says both.
+    for gone in ("Filters", "Key order"):
         assert figure.get_by_text(gone, exact=True).count() == 0, f"{gone} is no longer a Figure section"
+    # Colours left with them and came back the next day (2026-12-15, user:
+    # per-level hex colours are necessary); Legend is new that day.
+    for back in ("Colours", "Legend"):
+        assert figure.get_by_text(back, exact=True).count() >= 1, f"{back} is a Figure section"
     assert page.smoke_errors == [], page.smoke_errors
 
 

@@ -1,7 +1,7 @@
 {
- "hash": "f2c319a1ee67f52bcd69b64296bbeefeac1a73f17eedf9a3feae11e157b7f159",
+ "hash": "52d48d44393ff47199c08248cdc3a45d8b07adeed24049651a7360974580033a",
  "target": "webview",
- "commit": "4f4c9f6e-dirty",
+ "commit": "33bf7cbf-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -238,8 +238,8 @@
   "src/context/descendInto.ts": "726972dd3e3644a66159dc68e9ad278d67f9ce550c2c75f4fe1035b9d1850370",
   "src/context/nodeDrafts.ts": "54e52eba1c8e3d20e8b6aa72ce7d36794b83bb24d81a213a514c8297ca5d107d",
   "src/context/survivingBreadcrumb.ts": "2e79b2c287922a1ef2a55b531dff4c3277037409feb4ed2f650962cd22346277",
-  "src/generated/api-schema.json": "a540c8199e16c91b262a07976e18d8a12c52669b1ef3445fd3de148f91c96c15",
-  "src/generated/api-types.ts": "81a9c270e819849140c5b934c6ea5117eff6941094c9a2cf973e8169aa8b68b5",
+  "src/generated/api-schema.json": "20b7d7f04aea482c4836c5873c2acd760811906362048f2d3d52e6b610004641",
+  "src/generated/api-types.ts": "688b8c2e2af2e8dadd35f42edf2271846a9e52125fc30f2e61abd2c6f603a1db",
   "src/history.ts": "844d24a8e9112666bb8ac084f913114641cc06ff7a129aedbbf5acf5f2bf47a2",
   "src/hooks/useBackendMessage.ts": "9df4f72b67b502469b1486ed2082f79c8c3ec9ad5ab7f95d62100c513688bfd4",
   "src/hooks/useCommittedInput.ts": "603696b7b837faae6a8ceecfa943832257ff251418db429b6c06ec91a6858e73",

@@ -129,7 +129,7 @@ def _maximal_layer() -> Layer:
         panel="Other",
         axis="y",
         colour="#ff0000",
-        colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}),
+        colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}, name="sex"),
         group_by=["subject", "session"],
         where=[Filter("session", include=["pre"], exclude=["post"], minimum=0.0, maximum=9.0)],
         span="mask",
@@ -260,7 +260,7 @@ def _maximal_plot_spec() -> PlotSpec:
         ),
         factor_variables=[
             FactorVariable.from_dict(
-                {"variable": "Demo", "column": "Sex", "variant": {"CodeIsLatest": True}}
+                {"variable": "Demo", "column": "Sex", "variant": {"CodeIsLatest": True}, "name": "sex"}
             )
         ],
         derived_keys={

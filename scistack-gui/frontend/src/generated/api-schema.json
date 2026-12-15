@@ -4977,6 +4977,12 @@
           },
           "type": "object"
         },
+        "set_aside": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "show_missing_levels": {
           "type": "boolean"
         },
@@ -4992,12 +4998,6 @@
               "type": "null"
             }
           ]
-        },
-        "set_aside": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
         },
         "time_zone": {
           "type": "string"

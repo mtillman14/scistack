@@ -159,6 +159,7 @@ def test_names_and_levels_reach_the_labels(scalar_table):
     assert first.labels.title == "Participant=P1"
     # Identity stays raw.
     assert first.figure_key == {"subject": "01"}
+    assert "pre" in [str(v) for v in first.x_order]
 
 
 def test_an_empty_title_is_no_title_and_an_unset_one_is_the_automatic_one(scalar_table):
@@ -177,7 +178,6 @@ def test_an_empty_title_is_no_title_and_an_unset_one_is_the_automatic_one(scalar
     assert typed.labels.title == "Step length"
     # It survives the wire: "" is not read back as "not said".
     assert PlotSpec.from_dict(_bar(roles=roles, style=StyleOptions(title="")).to_dict()).style.title == ""
-    assert "pre" in [str(v) for v in first.x_order]
 
 
 def test_style_labels_still_win_over_name_aliases(scalar_table):

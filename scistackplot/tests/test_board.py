@@ -358,9 +358,12 @@ def test_the_columns_can_be_set_aside_and_are_then_averaged_and_out_of_the_rows(
     assert all("ColName" not in keys for keys in rows.values()), "its chip is in Not used only"
     assert set(report["set_aside"]) == {"ColName"} and "ColName" not in report["aside"]
     assert report["keys"]["ColName"]["kind"] == "columns", "the Not used row reads its label here"
-    # One line per joint now: the two sides' columns are averaged together.
-    assert report["layers"][gait.VARIABLE]["counts"]["marks"] == 3
-    assert _drawn(after)["marks"] == 3
+    # One mark per joint now, holding the two sides' columns. This layer
+    # does not summarise, so each record is still drawn (2 lines per joint,
+    # no longer told apart); a summarising layer draws their mean.
+    counts = report["layers"][gait.VARIABLE]["counts"]
+    assert (counts["marks"], counts["records_min"], counts["records_max"]) == (3, 2, 2)
+    assert _drawn(after)["marks"] == 6
 
 
 def test_set_aside_columns_come_back_averaged_or_straight_to_a_row():

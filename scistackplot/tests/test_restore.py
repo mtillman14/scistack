@@ -86,7 +86,7 @@ def full_layer() -> Layer:
         level="session",
         axis="y",
         colour="#123456",
-        colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}),
+        colour_by=FactorVariable("Demographics", "Sex", {"Code:load": "latest"}, name="sex"),
         group_by=["subject", "session"],
         where=[Filter("session", include=["pre"], exclude=["post"], minimum=0.0, maximum=9.0)],
         span="mask",
@@ -231,7 +231,7 @@ def full_spec() -> PlotSpec:
             exclude_levels={"session": ["post"]},
         ),
         factor_variables=[
-            FactorVariable("Demographics", "Sex", {"CodeIsLatest": True})
+            FactorVariable("Demographics", "Sex", {"CodeIsLatest": True}, name="sex")
         ],
         derived_keys={
             "Joint": DerivedKey(None, {"StepLength": "HIP", "StepWidth": "KNEE"}),

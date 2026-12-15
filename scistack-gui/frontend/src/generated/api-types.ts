@@ -1094,10 +1094,10 @@ export interface PlotSpec {
   roles?: {
     [k: string]: Role
   }
+  set_aside?: string[]
   show_missing_levels?: boolean
   stat_marks?: StatMarks
   style?: StyleOptions | null
-  set_aside?: string[]
   time_zone?: string
   uses?: string[]
   y_axis?: YAxis
