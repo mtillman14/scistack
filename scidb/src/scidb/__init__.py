@@ -148,8 +148,18 @@ from scidb.store.key_orders import (
     key_orders,
     set_key_order,
 )
-from scidb.store.key_scope import KeyScopeRefused, key_scope, set_key_scope
+from scidb.store.key_scope import KeyScopeRefused, key_scope, key_scopes, set_key_scope
 from scidb.store.key_scope import within as within_key_scope
+# Public names for the GUI and the MATLAB bridge (scidb.store.key_scope,
+# key_orders and key_names are not in SUPPORTED_MODULES): the values a key
+# holds, the ambient scope merged into `locations`, a scope's key chain, the
+# values scoped orders name, and why a parameter name is refused.
+from scidb.store.key_scope import known_values as key_scope_known_values
+from scidb.store.key_scope import with_scope as with_key_scope
+from scidb.store.key_orders import chain_for as key_chain_for
+from scidb.store.key_orders import stated_values as key_order_stated_values
+from scidb.store.key_names import derived_key_conflicts as derived_key_name_conflicts
+from scidb.store.key_names import parameter_name_refusal
 
 # Batch execution (Layer 2 — DB-backed, no lineage)
 from scidb.run.foreach import for_each
@@ -376,8 +386,15 @@ __all__ = [
     # Key scopes (the key values a tab's steps run within; scidb.store.key_scope)
     "KeyScopeRefused",
     "key_scope",
+    "key_scopes",
     "set_key_scope",
     "within_key_scope",
+    "with_key_scope",
+    "key_scope_known_values",
+    "key_chain_for",
+    "key_order_stated_values",
+    "parameter_name_refusal",
+    "derived_key_name_conflicts",
     # Derived keys (plots and statistics only; scidb.store.derived_keys)
     "DerivedKeyRefused",
     "derived_key",

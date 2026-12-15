@@ -145,3 +145,19 @@ def test_a_data_column_named_like_a_key_but_for_case_loads_with_both(path, caplo
     assert set(long["Group"]) == {"Lower", "Upper"} and set(long["group"]) == {"1"}
     assert "named like a schema key but for case: [('Group', 'group')]" in caplog.text
     db.close()
+
+
+def test_a_conflict_stored_before_the_rule_is_listed_for_rename(path, monkeypatch):
+    """A database from before the rule holds a derived key and a schema key of
+    one name. It is listed (not `proposed`) so the dialog can offer the rename."""
+    from scidb.store import key_names
+
+    db = _open(path)
+    with monkeypatch.context() as m:
+        m.setattr(key_names, "name_owners", lambda *a, **k: [])  # as stored before the rule
+        set_derived_key("Session", {"s1": "a"}, db=db)
+    assert key_names.derived_key_conflicts(db) == [{"name": "Session", "schema_key": "session", "proposed": False}]
+    assert key_names.derived_key_conflicts(db, ["Session"])[0]["proposed"] is False, "the stored key is the reason"
+    rename_derived_key("Session", "visit", db)
+    assert key_names.derived_key_conflicts(db) == []
+    db.close()

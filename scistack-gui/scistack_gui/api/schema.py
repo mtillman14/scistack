@@ -22,9 +22,12 @@ Database metadata — the handler table for both transports (``api/handlers.py``
     GET  /api/schema/key-orders         get_key_orders    — stored key orders + planning keys
     POST /api/schema/key-orders         set_key_order     — store a named / per-group order
     POST /api/schema/key-orders/delete  delete_key_order  — delete one (never the default)
+    POST /api/schema/key-chains         save_key_chains   — the schema canvas's save: deletes + stores, one transaction
     GET  /api/schema/derived-keys         get_derived_keys   — the project's derived keys + what the dialog lists
     POST /api/schema/derived-keys         set_derived_key    — store one (replaces it whole)
     POST /api/schema/derived-keys/delete  delete_derived_key — delete one
+    POST /api/schema/derived-keys/rename  rename_derived_key — rename one, definition unchanged
+    POST /api/schema/name-conflicts       get_name_conflicts — derived keys named like a schema key
 
 The inventory statuses, the two views ("missing only" / "all") and the CSV
 layout are owned by ``scidb.provenance.inventory``; these handlers only cap the rows the
@@ -328,6 +331,35 @@ def _delete_key_order(db, req: KeyOrderDelete) -> dict:
     return _get_key_orders(db)
 
 
+class KeyChainsSave(BaseModel):
+    """What the schema canvas saves: the scoped orders to delete and to
+    store, as one change."""
+
+    remove: list[str] = []
+    set: list[KeyOrderUpdate] = []
+
+
+def _save_key_chains(db, req: KeyChainsSave) -> dict:
+    """Every write of one canvas save, in one transaction: a refused order
+    leaves the stored orders exactly as they were (never half a drawing)."""
+    from scidb import delete_key_order, set_key_order
+
+    logger.info(
+        "[schema] save_key_chains: delete %r, set %r",
+        req.remove, [(o.name, o.scope, o.keys) for o in req.set],
+    )
+    try:
+        with db.transaction("save_key_chains"):
+            for name in req.remove:
+                delete_key_order(name, db=db)
+            for order in req.set:
+                set_key_order(order.name, order.keys, scope=order.scope, db=db)
+    except ValueError as exc:
+        logger.info("[schema] save_key_chains refused, nothing written: %s", exc)
+        raise
+    return _get_key_orders(db)
+
+
 # --- Derived keys (scidb.store.derived_keys owns every rule; plots and
 # statistics only: .claude/plan-derived-keys-and-group-by-structure.md) --------
 
@@ -359,6 +391,41 @@ class DerivedKeyUpdate(BaseModel):
 
 class DerivedKeyDelete(BaseModel):
     name: str
+
+
+class DerivedKeyRename(BaseModel):
+    name: str
+    new_name: str
+    #: Schema keys a pending change would add (the dialog's draft), so the
+    #: reply also lists conflicts that change would cause.
+    proposed: list[str] = []
+
+
+class NameConflictsQuery(BaseModel):
+    proposed: list[str] = []
+
+
+def _get_name_conflicts(db, req: NameConflictsQuery) -> dict:
+    """Derived keys named like a schema key (scidb.store.key_names owns the
+    rule): what the Schema Keys dialog offers to rename."""
+    from scidb import derived_key_name_conflicts
+
+    return {"derived": derived_key_name_conflicts(db, req.proposed)}
+
+
+def _rename_derived_key(db, req: DerivedKeyRename) -> dict:
+    """Rename one derived key, definition unchanged (scidb refuses a taken
+    name), and answer with the conflicts that remain."""
+    from scidb import DerivedKeyRefused, rename_derived_key
+
+    logger.info("[schema] rename_derived_key %r -> %r", req.name, req.new_name)
+    try:
+        rename_derived_key(req.name, req.new_name, db=db)
+    except DerivedKeyRefused as exc:
+        logger.info("[schema] rename_derived_key %r refused: %s", req.name, exc)
+        raise
+    _keys_changed(f"renamed {req.name!r} to {req.new_name.strip()!r}")
+    return _get_name_conflicts(db, NameConflictsQuery(proposed=req.proposed))
 
 
 def _get_derived_keys(db) -> dict:
@@ -529,9 +596,12 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     Handler("get_key_orders", "/schema/key-orders", None, _get_key_orders, http_method="GET"),
     Handler("set_key_order", "/schema/key-orders", KeyOrderUpdate, _set_key_order, http_errors=_BAD_REQUEST, undoable=False),
     Handler("delete_key_order", "/schema/key-orders/delete", KeyOrderDelete, _delete_key_order, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("save_key_chains", "/schema/key-chains", KeyChainsSave, _save_key_chains, http_errors=_BAD_REQUEST, undoable=False),
     Handler("get_derived_keys", "/schema/derived-keys", None, _get_derived_keys, http_method="GET"),
     Handler("set_derived_key", "/schema/derived-keys", DerivedKeyUpdate, _set_derived_key, http_errors=_BAD_REQUEST, undoable=False),
     Handler("delete_derived_key", "/schema/derived-keys/delete", DerivedKeyDelete, _delete_derived_key, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("rename_derived_key", "/schema/derived-keys/rename", DerivedKeyRename, _rename_derived_key, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("get_name_conflicts", "/schema/name-conflicts", NameConflictsQuery, _get_name_conflicts, undoable=False),
     Handler("get_info", "/info", None, _get_info, needs_db=False, http_method="GET"),
     Handler("get_schema", "/schema", None, _get_schema, http_method="GET"),
     Handler("get_variables_list", "/variables", None, _get_variables_list, needs_db=False, http_method="GET"),

@@ -591,7 +591,7 @@ def rename_declaration(kind: str, old: str, new: str) -> dict:
     if new == old:
         return {"ok": True, "name": old, "unchanged": True}
     if kind == "parameter":
-        from scidb.store.key_names import parameter_name_refusal
+        from scidb import parameter_name_refusal
 
         refusal = parameter_name_refusal(new)
         if refusal:

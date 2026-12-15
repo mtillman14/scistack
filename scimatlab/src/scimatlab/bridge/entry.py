@@ -201,9 +201,9 @@ def for_each_prepare(
     # The key scope this run is in (scidb.store.key_scope; a GUI command sets
     # it with set_ambient): narrows combos and loaded rows through
     # `locations`, exactly as scidb.for_each does for a Python run.
-    from scidb.store import key_scope as _key_scope
+    from scidb import with_key_scope
 
-    locations = _key_scope.with_scope(locations)
+    locations = with_key_scope(locations)
     from scidb.run.bindings import COMBO_KEY, RECORD_ID_COLUMN
     from scidb.run import external_loop
     from scidb.model.log import Log

@@ -2427,7 +2427,7 @@ def node_schema_level(
 
     # In a tab with a key scope (`task = ROM`) only that scope's keys are
     # offered (scidb.store.key_orders.chain_for owns which those are).
-    from scidb.store.key_orders import chain_for
+    from scidb import key_chain_for as chain_for
     from scistack_gui.services import key_scope_service
 
     tab_scope = key_scope_service.node_values(db, node_id)

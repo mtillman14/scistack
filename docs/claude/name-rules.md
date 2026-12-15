@@ -29,5 +29,16 @@ variable VIEW still renames the key column (`group_1`); `db_save` warns.
 
 Deferred: treating such a column as the key itself.
 
+## Fixing a conflict
+
+The Schema Keys dialog lists each derived key named like a schema key (stored
+before the rule, or clashing with a key being typed) with "Rename the derived
+key" (`key_names.derived_key_conflicts`, endpoint `rename_derived_key`). The
+derived key is the one renamed because records name the schema key.
+
+The GUI and the MATLAB bridge reach all of this through `scidb`'s public
+names (`scidb.parameter_name_refusal`, `scidb.key_chain_for`, ...), never
+`scidb.store.*`: `test_scidb_boundary.py` in each consumer enforces it.
+
 Tests: `scidb/tests/test_key_names.py`,
 `scistackplotdb/tests/test_column_named_like_a_key.py`.

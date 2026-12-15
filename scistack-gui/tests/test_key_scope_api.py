@@ -129,3 +129,56 @@ def test_a_key_order_scope_takes_several_values(client):
     assert r.status_code == 200, r.text
     stored = {o["name"]: o["scope"] for o in r.json()["orders"]}
     assert stored["both"] == {"session": ["pre", "post"]}
+
+
+def test_a_derived_key_named_like_a_proposed_schema_key_is_offered_for_rename(client):
+    """The Schema Keys dialog's "Rename the derived key…": one call renames
+    it, and the reply says what still conflicts."""
+    from scidb import derived_keys, set_derived_key
+
+    db = get_db()
+    set_derived_key("Joint", {"pre": "early", "post": "late"}, source="session", db=db)
+    r = client.post("/api/schema/name-conflicts", json={"proposed": ["joint", "movement"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["derived"] == [{"name": "Joint", "schema_key": "joint", "proposed": True}]
+    assert client.post("/api/schema/name-conflicts", json={}).json()["derived"] == []
+
+    # A name that is itself taken is refused with scidb's sentence.
+    bad = client.post(
+        "/api/schema/derived-keys/rename", json={"name": "Joint", "new_name": "subject", "proposed": ["joint"]}
+    )
+    assert bad.status_code == 400
+    assert "schema key" in bad.text
+
+    ok = client.post(
+        "/api/schema/derived-keys/rename", json={"name": "Joint", "new_name": "xsens_joint", "proposed": ["joint"]}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["derived"] == []
+    assert [e["name"] for e in derived_keys(db)] == ["xsens_joint"]
+
+
+def test_a_canvas_save_is_all_or_nothing(client):
+    keep = {"name": "pre", "keys": ["session", "subject"], "scope": {"session": "pre"}}
+    assert client.post("/api/schema/key-orders", json=keep).status_code == 200
+    before = client.get("/api/schema/key-orders").json()["orders"]
+
+    # The second order names a key that does not exist: the delete and the
+    # first order must not stay written.
+    bad = client.post("/api/schema/key-chains", json={
+        "remove": ["pre"],
+        "set": [
+            {"name": "post", "keys": ["session"], "scope": {"session": "post"}},
+            {"name": "broken", "keys": ["nope"], "scope": {"session": "x"}},
+        ],
+    })
+    assert bad.status_code == 400, bad.text
+    assert client.get("/api/schema/key-orders").json()["orders"] == before
+
+    ok = client.post("/api/schema/key-chains", json={
+        "remove": ["pre"],
+        "set": [{"name": "post", "keys": ["session"], "scope": {"session": "post"}}],
+    })
+    assert ok.status_code == 200, ok.text
+    names = [o["name"] for o in ok.json()["orders"]]
+    assert "post" in names and "pre" not in names

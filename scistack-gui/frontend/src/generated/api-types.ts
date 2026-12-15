@@ -211,6 +211,7 @@ export interface ApiParams {
   get_hidden_edges: HiddenEdgesQuery
   get_layout: ScopeQuery
   get_merge_columns: MergeColumnsQuery
+  get_name_conflicts: NameConflictsQuery
   get_pipeline: PipelineQuery
   get_pipeline_interface: PipelineRef
   get_pipeline_plan: PipelinePlanQuery
@@ -283,6 +284,7 @@ export interface ApiParams {
   remove_library: LibraryName
   remove_pipeline_use: UseRef
   remove_project_path: PathBody
+  rename_derived_key: DerivedKeyRename
   rename_path_input: PathInputRename
   rename_pipeline: PipelineRename
   rename_port: PortRename
@@ -297,6 +299,7 @@ export interface ApiParams {
   run_report: RunReportQuery
   save_function_code: SaveFunctionCodeRequest
   save_glue: SaveGlueRequest
+  save_key_chains: KeyChainsSave
   schema_inventory: InventoryRequest
   schema_key_proposal: SchemaKeyProposalRequest
   schema_key_type_impact: SchemaKeyTypeQuery
@@ -803,6 +806,13 @@ export interface ScopeQuery {
  */
 export interface MergeColumnsQuery {
   node_id: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "NameConflictsQuery".
+ */
+export interface NameConflictsQuery {
+  proposed?: string[]
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
@@ -1846,6 +1856,15 @@ export interface ParameterName {
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "DerivedKeyRename".
+ */
+export interface DerivedKeyRename {
+  name: string
+  new_name: string
+  proposed?: string[]
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "PathInputRename".
  */
 export interface PathInputRename {
@@ -2002,6 +2021,28 @@ export interface SaveGlueRequest {
   source: string
 }
 /**
+ * What the schema canvas saves: the scoped orders to delete and to
+ * store, as one change.
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyChainsSave".
+ */
+export interface KeyChainsSave {
+  remove?: string[]
+  set?: KeyOrderUpdate[]
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyOrderUpdate".
+ */
+export interface KeyOrderUpdate {
+  keys: string[]
+  name: string
+  scope?: {
+    [k: string]: string | string[]
+  } | null
+}
+/**
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "InventoryRequest".
  */
@@ -2066,17 +2107,6 @@ export interface KeyExpectationUpdate {
   key: string
   sharing?: string | null
   values_text?: string | null
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "KeyOrderUpdate".
- */
-export interface KeyOrderUpdate {
-  keys: string[]
-  name: string
-  scope?: {
-    [k: string]: string | string[]
-  } | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 
-from scidb.store import key_scope
+import scidb
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ def pipeline_values(db, pipeline_id: "str | None") -> dict:
     if not pipeline_id:
         return {}
     try:
-        return key_scope.key_scope(pipeline_id, db)
+        return scidb.key_scope(pipeline_id, db)
     except Exception as exc:  # an old or read-only database has no table: no scope
         logger.debug("[key_scope] %s: not read (%r)", pipeline_id, exc)
         return {}
@@ -51,7 +51,7 @@ def all_stated(db) -> dict:
     """Every stored scope, ``{pipeline_id: {key: [values]}}``; empty on a
     database without the table."""
     try:
-        return key_scope.key_scopes(db)
+        return scidb.key_scopes(db)
     except Exception as exc:
         logger.debug("[key_scope] scopes not read (%r)", exc)
         return {}
@@ -70,15 +70,15 @@ def choices(db) -> dict:
         keys = list(db.dataset_schema_keys)
         # Values a project has declared before any record holds them: by a
         # tab's scope, or by the scope of a stored key order (`task = ROM`).
-        from scidb.store.key_orders import stated_values
-
-        named: dict[str, list[str]] = {k: list(v) for k, v in stated_values(db).items()}
+        named: dict[str, list[str]] = {
+            k: list(v) for k, v in scidb.key_order_stated_values(db).items()
+        }
         for values in all_stated(db).values():
             for key, vals in values.items():
                 named.setdefault(key, []).extend(vals)
         out: dict[str, list[str]] = {}
         for key in keys:
-            known = key_scope.known_values(key, db)
+            known = scidb.key_scope_known_values(key, db)
             merged = list(dict.fromkeys([*known, *named.get(key, [])]))
             out[key] = merged if len(merged) <= MAX_CHOICES else []
         return out
@@ -90,12 +90,12 @@ def choices(db) -> dict:
 @contextmanager
 def node_scope(db, node_id: "str | None", stated: "dict | None" = None):
     """Run the body inside the scope of *node_id*'s canvas."""
-    with key_scope.within(node_values(db, node_id, stated)) as values:
+    with scidb.within_key_scope(node_values(db, node_id, stated)) as values:
         yield values
 
 
 @contextmanager
 def pipeline_scope(db, pipeline_id: "str | None"):
     """Run the body inside the scope stated on *pipeline_id*."""
-    with key_scope.within(pipeline_values(db, pipeline_id)) as values:
+    with scidb.within_key_scope(pipeline_values(db, pipeline_id)) as values:
         yield values

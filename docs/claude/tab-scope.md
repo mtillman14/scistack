@@ -43,15 +43,15 @@ value suggestions (`stated_values`).
 The **schema canvas** (Schema Keys dialog → "Draw the chains") draws the
 scoped orders as one graph: a key is one node, a branch edge carries the
 values it is for. `keyChainGraph.ts` translates orders ↔ graph; saving writes
-scoped orders through `set_key_order` / `delete_key_order`. Nothing else is
-stored, and positions are not kept.
+scoped orders through `save_key_chains` (one transaction: a refused order
+leaves every stored order as it was). Nothing else is stored, and positions
+are not kept.
 
 ## Limits
 
 - Scope values are compared as trimmed text, case-sensitive.
 - The MATLAB route is wired (`scimatlab.bridge.entry.for_each_prepare`) but
   was not run against MATLAB.
-- Saving the canvas is several writes, not one transaction.
 
 Tests: `scidb/tests/test_key_scope.py`, `test_key_chain.py`,
 `scistack-gui/tests/test_key_scope_api.py`, frontend `keyScope.test.ts`,

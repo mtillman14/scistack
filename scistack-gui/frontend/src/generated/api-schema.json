@@ -1507,6 +1507,29 @@
       "title": "DerivedKeyDelete",
       "type": "object"
     },
+    "DerivedKeyRename": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "new_name": {
+          "type": "string"
+        },
+        "proposed": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "new_name"
+      ],
+      "title": "DerivedKeyRename",
+      "type": "object"
+    },
     "DerivedKeyUpdate": {
       "description": "One derived key as the window saves it. ``kind`` says which fields\nare read (``scidb.store.derived_keys`` owns every rule).",
       "properties": {
@@ -3206,6 +3229,27 @@
       "title": "KdeOptions",
       "type": "object"
     },
+    "KeyChainsSave": {
+      "description": "What the schema canvas saves: the scoped orders to delete and to\nstore, as one change.",
+      "properties": {
+        "remove": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/KeyOrderUpdate"
+          },
+          "type": "array"
+        }
+      },
+      "title": "KeyChainsSave",
+      "type": "object"
+    },
     "KeyExpectationUpdate": {
       "properties": {
         "key": {
@@ -3936,6 +3980,19 @@
         "node_id"
       ],
       "title": "MergeColumnsQuery",
+      "type": "object"
+    },
+    "NameConflictsQuery": {
+      "properties": {
+        "proposed": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "NameConflictsQuery",
       "type": "object"
     },
     "NamedInScope": {
@@ -7727,6 +7784,9 @@
     "get_merge_columns": {
       "$ref": "#/$defs/MergeColumnsQuery"
     },
+    "get_name_conflicts": {
+      "$ref": "#/$defs/NameConflictsQuery"
+    },
     "get_pipeline": {
       "$ref": "#/$defs/PipelineQuery"
     },
@@ -7943,6 +8003,9 @@
     "remove_project_path": {
       "$ref": "#/$defs/PathBody"
     },
+    "rename_derived_key": {
+      "$ref": "#/$defs/DerivedKeyRename"
+    },
     "rename_path_input": {
       "$ref": "#/$defs/PathInputRename"
     },
@@ -7984,6 +8047,9 @@
     },
     "save_glue": {
       "$ref": "#/$defs/SaveGlueRequest"
+    },
+    "save_key_chains": {
+      "$ref": "#/$defs/KeyChainsSave"
     },
     "schema_inventory": {
       "$ref": "#/$defs/InventoryRequest"
@@ -8217,6 +8283,7 @@
     "get_hidden_edges",
     "get_layout",
     "get_merge_columns",
+    "get_name_conflicts",
     "get_pipeline",
     "get_pipeline_interface",
     "get_pipeline_plan",
@@ -8289,6 +8356,7 @@
     "remove_library",
     "remove_pipeline_use",
     "remove_project_path",
+    "rename_derived_key",
     "rename_path_input",
     "rename_pipeline",
     "rename_port",
@@ -8303,6 +8371,7 @@
     "run_report",
     "save_function_code",
     "save_glue",
+    "save_key_chains",
     "schema_inventory",
     "schema_key_proposal",
     "schema_key_type_impact",

@@ -274,6 +274,13 @@ export default function SchemaKeysDialog({ nodeId = null, fnName = '', dataColum
         {dropped.length > 0 && (
           <div style={styles.note}>Removed: {dropped.join(', ')}</div>
         )}
+        {!loading && (
+          <NameConflicts
+            proposed={(hasData ? treeText : keys.join(' ')).match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []}
+            refetchOn={error}
+            onRenamed={() => setError(null)}
+          />
+        )}
         {!nodeId && !loading && <KeyRoles />}
         {!nodeId && !loading && <KeyOrders />}
         {error && <div style={styles.error}>{error}</div>}
@@ -359,6 +366,71 @@ function KeyRoles() {
             {ROLE_ORDER.map(role => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}
           </select>
         </label>
+      ))}
+      {error && <div style={styles.error}>{error}</div>}
+    </div>
+  )
+}
+
+interface DerivedConflict { name: string; schema_key: string; proposed: boolean }
+
+/**
+ * "Rename the derived key…": the derived keys named like a schema key, each
+ * with a new name to give it. Which names conflict, and whether a new name
+ * is free, are scidb's (`scidb.store.key_names`); this lists and asks.
+ * Read when the dialog opens and again after each refused change, with the
+ * keys being typed, so the refusal's fix is one click away.
+ */
+function NameConflicts({ proposed, refetchOn, onRenamed }: {
+  proposed: string[]
+  refetchOn: unknown
+  onRenamed: () => void
+}) {
+  const [conflicts, setConflicts] = useState<DerivedConflict[]>([])
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const take = (r: unknown) => setConflicts((r as { derived: DerivedConflict[] }).derived)
+
+  useEffect(() => {
+    callBackend('get_name_conflicts', { proposed }).then(take).catch(err => console.warn('[SchemaKeys] name conflicts not read', err))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refetchOn])
+
+  const rename = async (name: string) => {
+    const newName = (drafts[name] ?? '').trim()
+    try {
+      take(await callBackend('rename_derived_key', { name, new_name: newName, proposed }))
+      console.info('[SchemaKeys] derived key renamed', name, '->', newName)
+      setError(null)
+      onRenamed()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  if (conflicts.length === 0) return null
+  return (
+    <div style={{ marginTop: 10 }} data-testid="name-conflicts">
+      <div style={styles.heading}>Derived keys named like a schema key</div>
+      <div style={styles.note}>
+        A name means one thing. Rename the derived key: its definition stays, and a plot that
+        uses it shows the old name on its key board to be picked again.
+      </div>
+      {conflicts.map(c => (
+        <div key={c.name} style={styles.row}>
+          <span style={{ ...styles.mono, minWidth: 120 }}>{c.name}</span>
+          <span style={styles.tag}>{c.proposed ? `would clash with the new key ${c.schema_key}` : `clashes with the key ${c.schema_key}`}</span>
+          <input
+            style={styles.input}
+            value={drafts[c.name] ?? ''}
+            placeholder={`new name, e.g. ${c.name.toLowerCase()}_group`}
+            onChange={e => setDrafts(d => ({ ...d, [c.name]: e.target.value }))}
+            onKeyDown={e => { if (e.key === 'Enter' && (drafts[c.name] ?? '').trim()) void rename(c.name) }}
+          />
+          <button type="button" style={styles.small} disabled={!(drafts[c.name] ?? '').trim()} onClick={() => void rename(c.name)}>
+            Rename the derived key
+          </button>
+        </div>
       ))}
       {error && <div style={styles.error}>{error}</div>}
     </div>

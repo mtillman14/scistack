@@ -59,7 +59,7 @@ def create_parameter(
         return {"ok": False, "error": err}
     if name in registry.get_parameters_registry():
         return {"ok": False, "error": f"A Parameter named '{name}' already exists."}
-    from scidb.store.key_names import parameter_name_refusal
+    from scidb import parameter_name_refusal
 
     refusal = parameter_name_refusal(name)
     if refusal:

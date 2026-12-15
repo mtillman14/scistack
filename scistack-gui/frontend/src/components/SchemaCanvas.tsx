@@ -151,16 +151,13 @@ function Canvas({ orders, onSaved }: Props) {
   const save = async () => {
     setSaving(true)
     try {
-      // Deletes first, so a chain renamed by its values frees its scope.
-      for (const name of plan.remove) await callBackend('delete_key_order', { name })
-      for (const order of plan.set) await callBackend('set_key_order', order)
+      // One call, one transaction: refused means nothing was written.
+      await callBackend('save_key_chains', plan)
       console.info('[SchemaCanvas] saved', plan)
       setMessage('')
       onSaved()
     } catch (err) {
-      // Earlier writes of this save stay written: read again to show what is stored.
       setMessage((err as Error).message)
-      onSaved()
     } finally {
       setSaving(false)
     }

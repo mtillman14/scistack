@@ -116,6 +116,31 @@ def owner_text(owners: Sequence[tuple[str, str]]) -> str:
     return " and ".join(f"a {kind} ({stored!r})" for kind, stored in owners)
 
 
+def derived_key_conflicts(db=None, proposed: "Sequence[str]" = ()) -> list[dict]:
+    """The derived keys whose name a schema key has, or would have:
+    ``[{"name", "schema_key", "proposed"}]``. *proposed* are schema keys a
+    pending change would add; ``proposed`` is True for a conflict only they
+    cause. What a "rename the derived key" offer lists: renaming the derived
+    key is always the fix, because records name the schema key."""
+    from scidb.store import derived_keys as dk
+    from scidb.store.key_orders import _duck_of, stored_default
+
+    duck = _duck_of(db)
+    stored = list(stored_default(duck) or [])
+    out: list[dict] = []
+    for entry in dk.derived_keys(duck):
+        name = entry["name"]
+        held = next((k for k in stored if same_name(k, name)), None)
+        wanted = next((str(k) for k in proposed if same_name(str(k), name)), None)
+        if held is not None or wanted is not None:
+            out.append(
+                {"name": name, "schema_key": held if held is not None else wanted, "proposed": held is None}
+            )
+    if out:
+        Log.info(f"[names] derived keys named like a schema key: {[(c['name'], c['schema_key']) for c in out]}")
+    return out
+
+
 def conflicts(duck: "SciDuck", *, root: "Path | str | None" = None) -> list[str]:
     """One sentence per name held by more than one of schema keys, derived
     keys and Parameters, each saying what to rename. Logged WARN: a project
