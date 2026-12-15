@@ -346,3 +346,73 @@ def test_one_figure_per_variable_cannot_be_a_pipeline_step_and_says_why(with_sid
     table = source.layer_table(spec)
     with pytest.raises(EndpointExportError, match="one figure per Side, a recorded variable rather than a schema key"):
         endpoint_iterate_keys(spec, table)
+
+
+# --- a variable key with a name of its own (FactorVariable.name; user, 2026-12-15) ---
+
+
+def _renamed_bars() -> PlotSpec:
+    """The bars of ``_bars`` per session and Side, with Side joined as the key
+    ``TrialSide`` (a project's renamed variable key)."""
+    from dataclasses import replace
+
+    spec = _bars(["TrialSide", "session", "subject", "trial"], level="session", variables=())
+    return replace(spec, factor_variables=[FactorVariable("Side", name="TrialSide")])
+
+
+def test_a_renamed_variable_key_is_the_column_under_its_own_name(with_side):
+    """The table has TrialSide and no Side, the figure groups by it, and the
+    numbers are the ones the column's own name gives."""
+    renamed = FactorVariable("Side", name="TrialSide")
+    assert (renamed.factor_name, renamed.source_name, renamed.label, renamed.qualified) == (
+        "TrialSide", "Side", "TrialSide", "Side",
+    )
+    assert FactorVariable.from_dict(renamed.to_dict()) == renamed
+    assert "name" not in FactorVariable("Side").to_dict(), "an unnamed grouping is stored as before"
+    assert FactorVariable("Side", name="Side").name is None, "its own name is no name"
+
+    source = ScidbSource(with_side)
+    spec = _renamed_bars()
+    table = source.layer_table(spec)
+    assert table.has_factor("TrialSide") and not table.has_factor("Side")
+    assert sorted(table.frame["TrialSide"].unique()) == ["Left", "Right"]
+    (figure,) = resolve(spec, table)
+    plain = _bars(["Side", "session", "subject", "trial"], level="session")
+    (expected,) = resolve(plain, source.layer_table(plain))
+    assert _by_tick(figure) == _by_tick(expected)
+
+
+def test_the_exported_code_gives_a_renamed_variable_key_its_name(with_side):
+    """The generated function receives the column under its own name
+    (``as_table``) and renames it, as the interactive join does: run, it
+    draws the bars the preview does."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    source = ScidbSource(with_side)
+    spec = _renamed_bars()
+    code = generate_endpoint(spec, source.layer_table(spec))
+    assert "rename(columns={'Side': 'TrialSide'})" in code.function_source
+    namespace: dict = {}
+    exec(compile(code.function_source, "<generated>", "exec"), namespace)  # noqa: S102
+    function = namespace[code.function_name]
+    frames = {"StepLength": source.get_table(["StepLength"]).frame[[*KEYS, "StepLength"]].reset_index(drop=True)}
+    frames["Side"] = source.get_table(["Side"]).frame[[*KEYS, "Side"]].reset_index(drop=True)
+    args = [
+        "figure.png" if name == "filename"
+        else next(frame for variable, frame in frames.items() if variable.lower() in name.lower().replace("_", ""))
+        for name in inspect.signature(function).parameters
+    ]
+    figure = function(*args)
+    try:
+        bars = sorted(
+            round(float(patch.get_height()), 6)
+            for ax in figure.axes for patch in ax.patches
+            if patch.get_width() > 0 and patch.get_height() != 0
+        )
+    finally:
+        plt.close(figure)
+    values = _values(source)
+    assert bars == sorted(_cell(values, session, s) for session in SESSIONS for s in ("Left", "Right"))

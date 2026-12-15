@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  AUTOSIZE_SHOWN,
+  PROPORTIONS_SHOWN,
   autoSummary,
   basePlaceholder,
   baseTitle,
@@ -204,7 +206,11 @@ test('an unsearched default reference says so (plan-plot-render-time Stage 3)', 
   // A render no longer searches; the default reference is reported with
   // searched: false, and the Auto-size button is what searches.
   const unsearched = { ...AUTO_META, auto: { ...AUTO_META.auto, reference: 10, searched: false } }
-  assert.equal(autoSummary(unsearched), 'Default 10 pt (not searched: Auto-size searches)')
+  // The Auto-size button is hidden (AUTOSIZE_SHOWN), so the line does not point at it.
+  assert.equal(AUTOSIZE_SHOWN, false)
+  assert.equal(PROPORTIONS_SHOWN, false)
+  assert.equal(autoSummary(unsearched), 'Default 10 pt')
+  assert.ok(!baseTitle(unsearched).includes('Auto-size'))
   const searched = { ...AUTO_META, auto: { ...AUTO_META.auto, searched: true } }
   assert.equal(autoSummary(searched), 'Reference 9.5 pt of 8–12; one step larger: x ticks rotate 45°')
 })

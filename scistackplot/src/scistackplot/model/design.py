@@ -101,6 +101,8 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "factor_variables": _D,
     # Which of the project's derived keys the rows are keyed by.
     "uses": _D,
+    # Written with the sets that average the key in every layer.
+    "set_aside": _D,
     "derived_keys": _D,
     "key_matches": _D,
 }
@@ -174,6 +176,7 @@ LABELS: dict[str, str] = {
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
     "uses": "Derived keys in use",
+    "set_aside": "Keys not used",
     "derived_keys": "Derived keys",
     "key_matches": "Key comparisons",
 }

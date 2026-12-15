@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { NEW_GUIDE, asGuideSpec, initialView, roleChanges } from './plotGuide.js'
+import { NEW_GUIDE, STEP_BY_STEP_SHOWN, asGuideSpec, initialView, roleChanges } from './plotGuide.js'
 import { applyAction, currentStep, next } from '../StatStudio/Guided/guideSteps.js'
 import type { GuideStep } from '../StatStudio/Guided/guideSteps.js'
 
@@ -10,9 +10,12 @@ const step = (id: string): GuideStep => ({
 })
 const STEPS = ['measure', 'unit', 'factors', 'figure'].map(step)
 
-test('a fresh figure opens step by step until the viewer chose Advanced', () => {
-  assert.equal(initialView(null, {}), 'guided')
-  assert.equal(initialView('guided', {}), 'guided')
+test('while Step by step is hidden, every figure opens on its settings (user 2026-12-15)', () => {
+  // STEP_BY_STEP_SHOWN = false: the rail has no Step by step button, so a
+  // viewer whose last view was step by step must not be left in it.
+  assert.equal(STEP_BY_STEP_SHOWN, false)
+  assert.equal(initialView(null, {}), 'advanced')
+  assert.equal(initialView('guided', {}), 'advanced')
   assert.equal(initialView('advanced', {}), 'advanced')
   assert.equal(initialView(null, { plotNode: true }), 'advanced')
 })

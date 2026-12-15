@@ -951,7 +951,7 @@ def test_the_rail_has_a_layers_and_a_figure_tab_and_the_board_says_what_each_row
     seen = page.evaluate(LEVELS_AND_CHIPS)
     screenshot(page, server, "tabs-1-layers")
     log.info("[tabs dom] layers: %s", json.dumps(seen))
-    assert seen["tabs"] == [["layers", "true"], ["figure", "false"], ["guided", "false"]]
+    assert seen["tabs"] == [["layers", "true"], ["figure", "false"], ["guided", None]]
     assert seen["layersShown"] and not seen["figureShown"] and seen["boardShown"]
     rows = seen["boardRows"]
     assert [rows[r]["title"] for r in ("figure", "panel", "average")] == ["Separate figures", "Separate panels", "Averaged together"]
@@ -969,7 +969,7 @@ def test_the_rail_has_a_layers_and_a_figure_tab_and_the_board_says_what_each_row
     seen = page.evaluate(LEVELS_AND_CHIPS)
     screenshot(page, server, "tabs-2-figure")
     log.info("[tabs dom] figure: %s", json.dumps(seen))
-    assert seen["tabs"] == [["layers", "false"], ["figure", "true"], ["guided", "false"]]
+    assert seen["tabs"] == [["layers", "false"], ["figure", "true"], ["guided", None]]
     assert seen["figureShown"] and not seen["layersShown"] and seen["boardShown"], "the board stays above both tabs"
     assert seen["schemaKeysBeforePanels"], "Schema keys, then Panels"
     assert seen["gone"] == [], "Filters and Key order are not sections of the Figure tab any more"

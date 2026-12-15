@@ -46,6 +46,16 @@ export interface ProjectKey {
 interface KeyedLayer { name?: string; where?: Filter[] | null }
 interface KeyedSpec { uses?: string[] | null; filters?: Filter[] | null; layers?: KeyedLayer[] }
 
+/** The project's keys as a panel holds them, after a read that returned
+ *  `keys`: the same object when nothing differs (no new `version`, so the
+ *  panel does not resolve its figure again), else the keys and the next
+ *  version. A panel hears of one change twice (the window's event and the
+ *  backend's push, `useProjectDerivedKeys`); the second read lands here. */
+export function keysRead<T extends { keys: ProjectKey[]; version: number }>(prev: T, keys: ProjectKey[]): T {
+  if (prev.version > 0 && JSON.stringify(prev.keys) === JSON.stringify(keys)) return prev
+  return { ...prev, keys, version: prev.version + 1 }
+}
+
 /** One line that says what a key is, for the window's list and a chip's tooltip. */
 export function keyText(key: ProjectKey): string {
   if (key.kind === 'where') return key.formula ?? ''
@@ -169,13 +179,56 @@ export function withLayerKeptOutcome<S extends KeyedSpec>(spec: S, layer: string
   return { ...spec, layers }
 }
 
+/** The keys of the other three kinds among `project` that the plot uses,
+ *  in the order of `uses`: the ones whose LEVELS a plot chooses among (a
+ *  where key's two outcomes have their own control, `keptOutcome`). */
+export function levelKeysInUse(project: ProjectKey[], uses: string[] | null | undefined): ProjectKey[] {
+  const byName = new Map(project.map(key => [key.name, key]))
+  return (uses ?? []).map(name => byName.get(name)).filter((key): key is ProjectKey => key !== undefined && key.kind !== 'where')
+}
+
+/** The levels of the key `name` the FIGURE keeps (every layer), or null:
+ *  all of them. The same stored filter a where key's kept outcome is
+ *  (`spec.filters`, read by `scistackplot.reduce.reduction.ValueFilter`). */
+export function keptLevels(spec: KeyedSpec | null | undefined, name: string): string[] | null {
+  const include = (spec?.filters ?? []).find(f => f.column === name)?.include
+  return include && include.length > 0 ? include.map(String) : null
+}
+
+/** `spec` plotting only the rows where the key `name` is one of `levels`
+ *  (in every layer). Null, or every one of `all` (the key's levels in the
+ *  data): no filter, so a level the data gains later is plotted too. The
+ *  same spec for an empty choice: a plot of no row is not a choice. */
+export function withKeptLevels<S extends KeyedSpec>(spec: S, name: string, levels: string[] | null, all: string[]): S {
+  if (levels && levels.length === 0) return spec
+  const others = (spec.filters ?? []).filter(f => f.column !== name)
+  const everyOne = levels === null || all.every(level => levels.includes(level))
+  if (everyOne) return others.length === (spec.filters ?? []).length ? spec : { ...spec, filters: others }
+  // In the data's order, whatever order they were ticked in.
+  const include = [...all.filter(level => levels.includes(level)), ...levels.filter(level => !all.includes(level))]
+  return { ...spec, filters: [...others, { column: name, include }] }
+}
+
+/** The levels kept after `level` is ticked or unticked: `kept` null means
+ *  all of `all`. The last kept level cannot be unticked (the same list). */
+export function toggledLevel(all: string[], kept: string[] | null, level: string): string[] {
+  const now = kept ?? all
+  if (!now.includes(level)) return [...now, level]
+  return now.length > 1 ? now.filter(l => l !== level) : now
+}
+
 /** `spec` after the project's keys changed: a filter on a where key the
  *  plot uses that includes a name the key no longer gives an outcome (the
  *  outcome was renamed in the window) is removed, from the figure and from
  *  each layer. Left alone it would keep no row and empty the figure. The
  *  same object when nothing is stale. */
 export function followingProjectKeys<S extends KeyedSpec>(spec: S, project: ProjectKey[]): S {
-  const names = new Map(whereKeysInUse(project, spec.uses).map(key => [key.name, namedOutcomes(key).map(o => key.levels?.[o])]))
+  const names = new Map<string, (string | null | undefined)[]>(whereKeysInUse(project, spec.uses).map(key => [key.name, namedOutcomes(key).map(o => key.levels?.[o])]))
+  // A column-name or typed key's levels are the project's too (a level
+  // renamed in the window); a variable key's are the data's, not known here.
+  for (const key of levelKeysInUse(project, spec.uses)) {
+    if (key.kind !== 'variable') names.set(key.name, Object.values(key.levels ?? {}))
+  }
   const stale = (f: Filter) => {
     const labels = names.get(f.column)
     return labels !== undefined && (f.include ?? []).some(value => !labels.includes(String(value)))

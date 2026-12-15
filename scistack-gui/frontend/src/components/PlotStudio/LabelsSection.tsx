@@ -99,6 +99,22 @@ export default function LabelsSection({
         What the figure's text reads as. A box sets it for this plot; an empty box
         shows the project's alias or the raw text. ↑ project applies it to every plot.
       </div>
+      {/* No figure title at all: `style.title = ""`. Unset (null) is the
+          automatic one (the figure's keys); the engine draws nothing for ""
+          (`reduce.resolve`: only None is replaced). */}
+      <label style={styles.row} title="Untick to draw no title over the figure. Ticked with an empty box, the figure is named by its keys (subject=01).">
+        <input
+          type="checkbox"
+          data-testid="figure-title-shown"
+          checked={titles.title !== ''}
+          disabled={canvasFieldState(instance, 'title')?.readOnly}
+          onChange={e => {
+            console.info('[Plot Studio] figure title', e.target.checked ? 'shown (automatic)' : 'omitted')
+            onTitle('title', e.target.checked ? null : '')
+          }}
+        />
+        <span>Figure title</span>
+      </label>
       {(['title', 'x_label', 'y_label'] as const).map(key => (
         <TextRow
           key={key}
@@ -110,7 +126,7 @@ export default function LabelsSection({
             }[key]
           }
           value={titles[key] ?? null}
-          placeholder="automatic"
+          placeholder={key === 'title' && titles.title === '' ? 'no title (type one, or tick Figure title)' : 'automatic'}
           onChange={value => onTitle(key, value)}
           state={canvasFieldState(instance, key)}
         />

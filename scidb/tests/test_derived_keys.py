@@ -277,14 +277,12 @@ def test_one_name_is_one_key_whatever_its_kind(path):
     db.close()
 
 
-def test_a_key_a_formula_uses_cannot_be_deleted_or_renamed(path):
+def test_a_key_a_formula_uses_cannot_be_deleted(path):
     db = _open(path)
     _with_sides(db)
     set_where_key("IpsiContra", "MuscleSide == side", db=db)
     with pytest.raises(DerivedKeyRefused, match="used by the formula of IpsiContra"):
         delete_derived_key("side", db)
-    with pytest.raises(DerivedKeyRefused, match="used by the formula of IpsiContra"):
-        rename_derived_key("MuscleSide", "Leg", db=db)
     assert delete_derived_key("IpsiContra", db) == 1
     assert delete_derived_key("side", db) == 1
     assert [e["name"] for e in derived_keys(db)] == ["MuscleSide"]
@@ -305,10 +303,58 @@ def test_renaming_keeps_the_definition(path, caplog):
     assert rename_derived_key("Muscle", "MuscleName", db=db) == {"name": "MuscleName", "source": None, "levels": MUSCLE}
     with pytest.raises(DerivedKeyRefused, match="already a derived key"):
         rename_derived_key("MuscleName", "Laterality", db=db)
-    with pytest.raises(DerivedKeyRefused, match="cannot be renamed"):
-        rename_derived_key("side", "Side", db=db)
     with pytest.raises(DerivedKeyRefused, match="is not a derived key"):
         rename_derived_key("Nope", "X", db=db)
+    with pytest.raises(DerivedKeyRefused, match="is a schema key"):
+        rename_derived_key("MuscleName", "subject", db=db)
+    db.close()
+
+
+def test_a_variable_key_can_be_given_a_name_of_its_own(path, caplog):
+    """User, 2026-12-15: SegmentedXSENS.side made a key called ``side``,
+    which said nothing about WHICH side; it could not be renamed."""
+    db = _open(path)
+    named = set_variable_key("SegmentedEMG", "side", variant={"Code:load": "latest"}, name=" cycle_side ", db=db)
+    assert named["name"] == "cycle_side"
+    assert derived_key("cycle_side", db)["variable"] == {
+        "variable": "SegmentedEMG", "column": "side", "variant": {"Code:load": "latest"},
+    }
+    assert derived_key("side", db) is None, "one key, under the name it was given"
+    assert derived_key_kind(derived_key("cycle_side", db)) == "variable"
+    assert "cycle_side" in formula_keys(db)
+    with pytest.raises(DerivedKeyRefused, match="is a schema key"):
+        set_variable_key("SegmentedEMG", "side", name="trial", db=db)
+    db.close()
+
+
+def test_renaming_a_key_carries_the_formulas_that_name_it(path, caplog):
+    """The variable key ``side`` is already in ``MuscleSide == side`` when
+    the user wants to call it ``cycle_side``: the formula follows, on
+    either side of the comparison, and the outcome names stay."""
+    db = _open(path)
+    _with_sides(db)
+    set_where_key("IpsiContra", "MuscleSide == side", true="Ipsi", false="Contra", db=db)
+    set_where_key("Flipped", "side != MuscleSide", db=db)
+    set_where_key("Left", 'MuscleSide == "side"', db=db)
+    with caplog.at_level("INFO"):
+        renamed = rename_derived_key("side", "cycle_side", db=db)
+    assert renamed == {
+        "name": "cycle_side",
+        "variable": {"variable": "SegmentedEMG", "column": "side", "variant": {"Code:load": "latest"}},
+    }
+    by_name = {e["name"]: e for e in derived_keys(db)}
+    assert "side" not in by_name
+    assert by_name["IpsiContra"]["formula"] == "MuscleSide == cycle_side"
+    assert by_name["IpsiContra"]["levels"] == {"true": "Ipsi", "false": "Contra"}
+    assert by_name["Flipped"]["formula"] == "cycle_side != MuscleSide"
+    assert by_name["Left"]["formula"] == 'MuscleSide == "side"', "a quoted text is not a key"
+    assert "renamed side -> cycle_side; formulas that name it follow: ['Flipped', 'IpsiContra']" in caplog.text
+    # A column-name key a formula uses is renamed the same way.
+    rename_derived_key("MuscleSide", "Leg", db=db)
+    assert derived_key("IpsiContra", db)["formula"] == "Leg == cycle_side"
+    from scidb.store.derived_keys import used_by
+
+    assert used_by("Leg", db) == ["Flipped", "IpsiContra", "Left"]
     db.close()
 
 

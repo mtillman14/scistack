@@ -51,6 +51,7 @@ from scistackplot import (
     StatsCorner,
 )
 from scistackplot.reduce.diffbars import STAT_LABELS, STAT_PAIRS
+from scistackplot.reduce.legendplace import LEGEND_PLACES
 from scistackplot.reduce.panels import Y_TITLES
 from scistackplot.model.spec import REFERENCE_AXES, SHADES
 from scistackstats.spec import (
@@ -164,6 +165,9 @@ class FactorVariableWire(_Wire):
     variable: str
     column: str | None = _absent()
     variant: dict[str, Any] | None = _absent()
+    #: What the key is called, when not the column's own name (a renamed
+    #: variable key).
+    name: str | None = _absent()
 
 
 class AggregationWire(_Wire):
@@ -374,6 +378,8 @@ class StyleOptionsWire(_Wire):
     tick_every: int | None = _absent()
     y_titles: str = _one_of(Y_TITLES)
     not_plotted_note: bool = _absent()
+    legend: str = _one_of(LEGEND_PLACES)
+    legend_panel: dict[str, str] = _absent()
 
 
 class PanelOverrideWire(_Wire):
@@ -457,6 +463,8 @@ class PlotSpecWire(_Wire):
     #: The project's derived keys this plot uses, by name (the key board's
     #: "Not used" row holds the others; definitions: ``get_derived_keys``).
     uses: list[str] = _absent()
+    #: Keys of the data the plot sets aside (the board's "Not used" row).
+    set_aside: list[str] = _absent()
     #: Definitions written into a spec (a script's). Plot Studio stores none.
     derived_keys: dict[str, DerivedKeyWire] = _absent()
     figure_level: str | None = _absent()

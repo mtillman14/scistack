@@ -1097,6 +1097,7 @@ export interface PlotSpec {
   show_missing_levels?: boolean
   stat_marks?: StatMarks
   style?: StyleOptions | null
+  set_aside?: string[]
   time_zone?: string
   uses?: string[]
   y_axis?: YAxis
@@ -1175,6 +1176,7 @@ export interface Matcher {
  */
 export interface FactorVariable {
   column?: string | null
+  name?: string | null
   variable: string
   variant?: {
     [k: string]: unknown
@@ -1404,6 +1406,19 @@ export interface StatMarks {
 export interface StyleOptions {
   height?: number
   hide_legend_ticks?: boolean
+  legend?:
+    | 'auto'
+    | 'right'
+    | 'left'
+    | 'above'
+    | 'below'
+    | 'upper_right'
+    | 'upper_left'
+    | 'lower_right'
+    | 'lower_left'
+  legend_panel?: {
+    [k: string]: string
+  }
   log_x?: boolean
   log_y?: boolean
   not_plotted_note?: boolean

@@ -32,6 +32,7 @@ from ..reduce.categorical import (
     categorical_problem,
     is_categorical_measure,
 )
+from ..reduce.legendplace import legend_place_problem
 from ..reduce.panels import y_titles_problem
 from .shape import Shape
 from ..reduce.stacking import stacks
@@ -1561,6 +1562,9 @@ def validate(spec: PlotSpec, table: LongTable) -> None:
     problem = y_titles_problem(spec.style.y_titles)
     if problem is not None:
         raise RoleError(f"style.y_titles {problem}.")
+    problem = legend_place_problem(spec.style.legend)
+    if problem:
+        raise RoleError(f"style.legend {problem}.")
 
     # --- datetimes (scistackplot.reduce.temporal) ------------------------------
     try:

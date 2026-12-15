@@ -88,7 +88,8 @@ export default function DerivedKeysDialog({ onClose, theme = DEFAULT_PLOT_THEME 
       const next = (await callBackend('set_derived_key', body)) as Reply
       setReply(next)
       setError(null)
-      const name = body.kind === 'variable' ? (body.column || body.variable || '') : (body.name ?? '').trim()
+      // A variable key with no name is named after its column (the store's rule).
+      const name = (body.name ?? '').trim() || (body.kind === 'variable' ? (body.column || body.variable || '') : '')
       setSelection(prev => ({ ...prev, [body.kind as KeyKind]: name }))
       console.info('[derived keys] saved', body.kind, name, body.rename_from ? `(was ${body.rename_from})` : '')
       window.dispatchEvent(new CustomEvent(DERIVED_KEYS_CHANGED_EVENT))
@@ -181,10 +182,10 @@ export default function DerivedKeysDialog({ onClose, theme = DEFAULT_PLOT_THEME 
             <div style={styles.detail} data-testid="derived-keys-detail" data-key={selected?.name ?? ''}>
               {tab === 'variable' ? (
                 selected
-                  ? <VariableDetail entry={selected} onRepick={() => setPicking(true)} onDelete={() => remove(selected.name)} />
+                  ? <VariableDetail key={detailKey} entry={selected} save={save} onRepick={() => setPicking(true)} onDelete={() => remove(selected.name)} />
                   : <div style={styles.hint}>No variable is used as a key yet. “+ New key” opens the pipeline graph: pick a variable, and a column when it is a table.</div>
               ) : !selected && !adding ? null : tab === 'where' ? (
-                <WhereDetail key={detailKey} {...detail} entry={selected} reply={reply} onDelete={selected ? () => remove(selected.name) : undefined} />
+                <WhereDetail key={detailKey} {...detail} entry={selected} reply={reply} onPickVariable={() => setPicking(true)} onDelete={selected ? () => remove(selected.name) : undefined} />
               ) : (
                 <MappingDetail key={detailKey} {...detail} kind={tab} entry={selected} reply={reply} onDelete={selected ? () => remove(selected.name) : undefined} />
               )}
@@ -369,12 +370,15 @@ function MappingDetail({ kind, entry, reply, taken, save, onDelete }: {
 
 // --- where= --------------------------------------------------------------------------
 
-function WhereDetail({ entry, reply, taken, save, onDelete }: {
+function WhereDetail({ entry, reply, taken, save, onDelete, onPickVariable }: {
   entry: ProjectKey | null
   reply: Reply
   taken: string[]
   save: Save
   onDelete?: () => void
+  /** Opens the pipeline graph to make a recorded variable a key (the
+   *  Categorical variables tab's picker), so a formula can name it. */
+  onPickVariable: () => void
 }) {
   const [name, setName] = useState(entry?.name ?? freshKeyName(taken))
   const [formula, setFormula] = useState(entry?.formula ?? '')
@@ -410,6 +414,8 @@ function WhereDetail({ entry, reply, taken, save, onDelete }: {
         />
         <span style={styles.note}>
           One comparison: a key, then == or !=, then another key or a text in quotes.
+          A formula names keys, not variables: to compare with a recorded variable’s values (SegmentedXSENS.side),
+          make the variable a key first with “+ A variable’s values…” below, then click it.
         </span>
       </label>
       <div style={styles.field}>
@@ -438,6 +444,19 @@ function WhereDetail({ entry, reply, taken, save, onDelete }: {
             </div>
           )
         })}
+        <div style={styles.paletteRow}>
+          <span style={styles.paletteLabel} />
+          <button
+            type="button"
+            data-testid="derived-key-add-variable"
+            style={styles.add}
+            title="Pick a recorded variable (and a column, when it is a table) on the pipeline graph. It becomes a key under Categorical variables, where it can be renamed, and is listed here to click into the formula."
+            onMouseDown={e => e.preventDefault()}
+            onClick={onPickVariable}
+          >
+            + A variable’s values…
+          </button>
+        </div>
       </div>
       <div style={styles.inline}>
         <label style={styles.field}>
@@ -459,17 +478,21 @@ function WhereDetail({ entry, reply, taken, save, onDelete }: {
 
 // --- Categorical variables -----------------------------------------------------------
 
-function VariableDetail({ entry, onRepick, onDelete }: { entry: ProjectKey; onRepick: () => void; onDelete: () => void }) {
+function VariableDetail({ entry, save, onRepick, onDelete }: { entry: ProjectKey; save: Save; onRepick: () => void; onDelete: () => void }) {
   const held = entry.variable
   const variant = Object.entries(held?.variant ?? {})
+  const [name, setName] = useState(entry.name)
+  /** The same variable under a new name; where formulas that use it follow (the store's rename). */
+  const rename = () => {
+    if (!held || !name.trim() || name.trim() === entry.name) return
+    void save({ kind: 'variable', name, variable: held.variable, column: held.column, variant: held.variant, rename_from: entry.name })
+  }
   return (
     <>
-      <div style={styles.nameRow}>
-        <div style={styles.field}>
-          Name
-          <span style={styles.value} data-testid="derived-key-name-fixed" title="A variable key is named after its column (or its variable), which is what the column is called in a plot's table.">{entry.name}</span>
-        </div>
-        <button type="button" style={styles.danger} data-testid="derived-key-delete" title={`Delete ${entry.name} from the project`} onClick={onDelete}>Delete key</button>
+      <NameRow entry={entry} draft={name} setDraft={setName} onCommit={rename} onDelete={onDelete} />
+      <div style={styles.note}>
+        Named after its column unless you rename it (side → cycle_side). The name is what plots and where= formulas call it;
+        formulas that use it follow a rename. A plot that already uses it must pick it again from “Not used”.
       </div>
       <div style={styles.field}>
         Variable
@@ -528,7 +551,9 @@ function VariableKeyPicker({ stored, save, onClose }: { stored: ProjectKey[]; sa
             stored.some(key => key.variable?.variable === g.variable && (key.variable?.column ?? null) === g.column)
           for (const group of groups) {
             if (isStored(group) && Object.keys(group.variant ?? {}).length === 0) continue
-            const ok = await save({ kind: 'variable', variable: group.variable, column: group.column, variant: group.variant })
+            // A stored key picked again keeps its name (it may have been renamed).
+            const name = stored.find(key => key.variable?.variable === group.variable && (key.variable?.column ?? null) === group.column)?.name
+            const ok = await save({ kind: 'variable', name, variable: group.variable, column: group.column, variant: group.variant })
             if (!ok) break
           }
         }}

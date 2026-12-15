@@ -95,6 +95,44 @@ def test_a_rename_is_one_edit_and_a_refused_one_keeps_the_old_name(client, popul
     assert [k["name"] for k in client.get("/api/schema/derived-keys").json()["keys"]] == ["Leg"]
 
 
+def test_a_variable_key_is_renamed_and_its_formula_follows(client, populated_db):
+    """The window's Name box of a variable key (user, 2026-12-15)."""
+    post = lambda body: client.post("/api/schema/derived-keys", json=body)  # noqa: E731
+    post({"kind": "columns", "name": "MuscleSide", "levels": {"LHAM": "L", "RHAM": "R"}})
+    side = {"kind": "variable", "variable": "SegmentedEMG", "column": "side", "variant": {"Code:load": "latest"}}
+    assert post(side).status_code == 200
+    post({"kind": "where", "name": "IpsiContra", "formula": "MuscleSide == side"})
+    r = post({**side, "name": "cycle_side", "rename_from": "side"})
+    assert r.status_code == 200, r.text
+    by_name = {k["name"]: k for k in r.json()["keys"]}
+    assert set(by_name) == {"IpsiContra", "MuscleSide", "cycle_side"}
+    assert by_name["cycle_side"]["kind"] == "variable"
+    assert by_name["cycle_side"]["variable"]["column"] == "side"
+    assert by_name["IpsiContra"]["formula"] == "MuscleSide == cycle_side"
+    # Picked again on the graph (a new variant): it keeps its name.
+    r = post({**side, "name": "cycle_side", "variant": {}})
+    assert [k["name"] for k in r.json()["keys"] if k["kind"] == "variable"] == ["cycle_side"]
+
+
+def test_every_open_panel_is_told_when_the_keys_change(client, populated_db, monkeypatch):
+    """The Derived keys window may be in the pipeline's webview and Plot
+    Studio in a tab of its own: a key made in one never appeared in the
+    other's "Not used" row (user, 2026-12-15). A refused edit tells no one."""
+    from scistack_gui.runtime import ws_hub
+
+    pushed: list[dict] = []
+    monkeypatch.setattr(ws_hub, "push_message", pushed.append)
+    post = lambda body: client.post("/api/schema/derived-keys", json=body)  # noqa: E731
+    assert post({"kind": "columns", "name": "MuscleSide", "levels": {"LHAM": "L"}}).status_code == 200
+    assert post({"kind": "where", "name": "Left", "formula": 'MuscleSide == "L"'}).status_code == 200
+    assert pushed == [{"type": "derived_keys_changed"}] * 2
+    assert post({"kind": "where", "name": "Bad", "formula": "nothing"}).status_code == 400
+    assert client.post("/api/schema/derived-keys/delete", json={"name": "MuscleSide"}).status_code == 400
+    assert len(pushed) == 2
+    assert client.post("/api/schema/derived-keys/delete", json={"name": "Left"}).status_code == 200
+    assert len(pushed) == 3
+
+
 def test_a_key_a_formula_uses_is_not_deleted(client, populated_db):
     post = lambda body: client.post("/api/schema/derived-keys", json=body)  # noqa: E731
     post({"kind": "columns", "name": "MuscleSide", "levels": {"LHAM": "L"}})

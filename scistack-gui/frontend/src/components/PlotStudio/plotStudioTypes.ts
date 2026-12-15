@@ -470,6 +470,10 @@ export interface Capabilities {
    *  rather than `describe.table.factors`, which is the pre-selection view. */
   factors?: FactorInfo[]
   grouping?: GroupingInfo
+  /** For each of the project's derived keys: why it cannot mean anything
+   *  for THIS plot (a per-muscle key beside joint angles), or null when it
+   *  applies (`plot_service.project_key_relevance`). Follows the layers. */
+  project_keys?: Record<string, string | null>
   /** One entry per layer, axis lines included (`capability.layer_summary`). */
   layers?: LayerInfo[]
   /** The types "+ Add layer" offers, each refused with its reason when it

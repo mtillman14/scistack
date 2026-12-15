@@ -1,3 +1,5 @@
+> **2026-12-15:** the Colours section is BACK in Figure settings (user: "necessary"; `ColorsSection.tsx` restored from history, mounted before Text in `AppearanceGroup`). `ProjectColorEdit` has one definition, in `colorEdit.ts`. The note below is the history of its one-day removal.
+
 > **2026-12-14:** the Colours section was removed from Plot Studio's Figure settings (user decision), and `ColorsSection.tsx` with it. The engine still reads `PlotSpec.colors`, `style.mark_color` and the project's `[colors]`; the GUI has no editor for them now (a layer's own colour is still in its Layer settings). What follows about the section is history.
 
 # Plot colours: pinned mark colours per level

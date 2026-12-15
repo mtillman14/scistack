@@ -180,3 +180,12 @@ test('what paints the marks is the backend\'s answer per layer, not the figure s
   assert.equal(paintedBy({ marks: [mark(null)] }), '')
   assert.equal(paintedBy(null), '')
 })
+
+test('the two halves of the key board fold on their own, and start open', () => {
+  assert.equal(DEFAULT_OPEN.boardFigure, true)
+  assert.equal(DEFAULT_OPEN.boardLayer, true)
+  const stored = parseOpenGroups('{"boardFigure": false}')
+  assert.equal(stored.boardFigure, false)
+  assert.equal(stored.boardLayer, true, 'a state stored before the halves folded keeps the default')
+  assert.deepEqual(parseOpenGroups(serializeOpenGroups(stored)), stored)
+})

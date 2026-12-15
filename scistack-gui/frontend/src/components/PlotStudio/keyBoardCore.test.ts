@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  applyBoardPatch, boardLayerName, neighbourInRow, placedBeside, chipCountText, countsText, memberTitle, moveOf, namedText, rowCountText, rowsWith,
+  applyBoardPatch, boardLayerName, halfSummary, neighbourInRow, notUsedOffer, placedBeside, placingStep, chipCountText, countsText, memberTitle, moveOf, namedText, rowCountText, rowsWith,
   type BoardReport,
 } from './keyBoardCore.js'
 
@@ -122,4 +122,54 @@ test('a key is reordered within its row by moving its name in the one order', ()
   assert.equal(neighbourInRow(['trial', 'cycle', 'side'], 'cycle', -1), 'trial')
   assert.equal(neighbourInRow(['trial', 'cycle', 'side'], 'side', 1), null)
   assert.equal(neighbourInRow(['trial'], 'rep', 1), null)
+})
+
+test('what dropping a key on "Not used" does is the backend\'s offer, for a derived key and for a key of the data', () => {
+  const patch = { figure_by: ['subject'], figure_level: 'subject', key_order: ['subject', 'trial'], roles: {}, groups: [], mark_level: null, layers: { Angles: { group_by: ['subject'] } } }
+  const board: BoardReport = {
+    ...BOARD,
+    unuse: { joint_side: { ...patch, uses: [] } },
+    aside: {
+      trial: { available: true, reason: null, patch: { ...patch, set_aside: ['trial'] } },
+      ColName: { available: false, reason: 'ColName is the table\'s columns, and no derived key names them: there is nothing to average them into.', patch: null },
+    },
+    set_aside: { cycle: { ...patch, set_aside: [] } },
+  }
+  assert.deepEqual(notUsedOffer(board, 'joint_side'), { patch: board.unuse!.joint_side, reason: null, derived: true })
+  const aside = notUsedOffer(board, 'trial')!
+  assert.equal(aside.derived, false)
+  assert.deepEqual(aside.patch!.set_aside, ['trial'])
+  // Refused: no patch, and the reason to show.
+  const refused = notUsedOffer(board, 'ColName')!
+  assert.equal(refused.patch, null)
+  assert.match(refused.reason!, /nothing to average them into/)
+  // Already there, unknown, or nothing held: no offer.
+  assert.equal(notUsedOffer(board, 'cycle'), undefined)
+  assert.equal(notUsedOffer(board, null), undefined)
+  assert.equal(notUsedOffer(BOARD, 'trial'), undefined)
+  // The patch is applied verbatim: the list is stored, the layer's set replaced.
+  const after = applyBoardPatch({ layers: [{ name: 'Angles', group_by: ['subject', 'trial'] }] }, aside.patch!) as { set_aside?: string[]; layers: { group_by: string[] }[] }
+  assert.deepEqual(after.set_aside, ['trial'])
+  assert.deepEqual(after.layers[0].group_by, ['subject'])
+})
+
+test('a key dragged from "Not used" to a row is placed when a report shows it on the board', () => {
+  // User, 2026-12-15: a click used the key, which then had to be found in
+  // the row its default gave. BOARD shows trial (averaged) and joint_side.
+  assert.deepEqual(placingStep(BOARD, 'Angles', 'Gender', 'panel'), { step: 'wait' }, 'no report shows it yet')
+  assert.deepEqual(placingStep(null, 'Angles', 'trial', 'figure'), { step: 'wait' })
+  assert.deepEqual(placingStep(BOARD, null, 'trial', 'figure'), { step: 'wait' })
+  assert.deepEqual(placingStep(BOARD, 'Angles', 'joint_side', 'mark'), { step: 'done' }, 'its default was the row asked for')
+  const next = placingStep(BOARD, 'Angles', 'trial', 'figure')
+  assert.equal(next.step, 'move')
+  assert.equal(next.step === 'move' && next.move, moveOf(BOARD, 'Angles', 'trial', 'figure'), "the backend's own move")
+  // A row the backend refuses, or offers no move to: it stays where it is.
+  const refused = placingStep(BOARD, 'Angles', 'joint_side', 'figure')
+  assert.equal(refused.step, 'refused')
+})
+
+test('a folded half of the board says its rows in one line', () => {
+  const rows = BOARD.layers.Angles.rows!
+  assert.equal(halfSummary(rows, ['figure', 'panel'], 'line'), 'Separate figures: subject, joint · Separate panels: none')
+  assert.equal(halfSummary(rows, ['mark', 'average'], 'line', key => key.toUpperCase()), 'Separate lines: JOINT_SIDE · Averaged together: TRIAL, CYCLE, SIDE')
 })

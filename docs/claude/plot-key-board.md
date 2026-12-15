@@ -169,3 +169,76 @@ Removed with Filters: the per-key level pickers (tick which values of a
 non-schema key to plot) and the min/max range on a scalar measure. The
 engine still reads `spec.filters`; the GUI only writes a where key's
 outcome there now. Schema keys are still chosen in Figure > locations.
+
+## "Not used" for the table's columns (2026-12-15)
+
+Asked for: "I need to be able to move non-derived keys, e.g. ColName, into
+the Not used section", then narrowed the same day: ONLY `ColName`. A schema
+key of the records' address is always in a row and is never offered "Not
+used" (`board.aside` holds column factors only). `ColName` cannot leave the
+table, so for it "Not used" means: it splits nothing, in any layer.
+
+- **What is written** (`board.set_aside`, the one owner): the key leaves
+  the figure set, the panels, every layer's `group_by` and a Colour by (so
+  it is averaged in every layer), and its name joins `PlotSpec.set_aside`.
+  Its place in the key order and its filters stay.
+- **`PlotSpec.set_aside` decides only where the chip is shown.** The engine
+  does not read it: the averaging is in the sets. A name in it that some
+  layer splits by after all (a layer added later, a spec edited by hand) is
+  shown in the row it is drawn in, with a WARN (`[board] set aside but still
+  split by a layer`).
+- **The report**: `board.aside[key] = {available, reason, patch}` for the
+  table's column factor(s) only (a used project key has `unuse`);
+  `board.set_aside[key]` is the patch that brings a set-aside key back to
+  "Averaged together" (`board.brought_back`). Set-aside keys are left out of
+  every layer's `rows`. Moving one straight to a row also takes it out of
+  the list.
+- **Refused**: unkeyed `ColName` (no key read from the column names), with
+  the same reason as "Averaged together": there is nothing to average the
+  columns into. The row says "not here" and the status line the reason.
+- **GUI**: `keyBoardCore.notUsedOffer` picks the backend's offer for the
+  held key (`unuse` or `aside`); a set-aside chip is
+  `data-testid="board-aside-chip"`, a click brings it back.
+- **Tests**: `scistackplot/tests/test_board.py` (the last five),
+  `keyBoardCore.test.ts`.
+
+## Drag from "Not used" to a row; only the keys that apply (2026-12-15)
+
+- **Drag.** A chip in "Not used" is draggable to any of the four rows (a
+  click still uses it where its default puts it). A project key is not in
+  the table until it is used, so the backend has no move for it: the drop
+  dispatches `useDerivedKey`, remembers `{key, row}` (`placing`), and when a
+  report shows the key on the board applies the backend's own move
+  (`keyBoardCore.placingStep`: wait / done / move / refused). A refused row
+  leaves the key where its default put it, logged. A set-aside `ColName`
+  chip is dragged with the ordinary move (its patch clears `set_aside`).
+- **Only the keys that apply.** `capabilities.project_keys = {key: reason |
+  null}` (`plot_service.project_key_relevance`; the rule is
+  `scistackplot.model.derived.relevance`): a column-name key applies when
+  the plot draws one of the columns it names, a typed or where key when
+  every key it reads applies or is a key of the rows. Computed with every
+  report from the columns of ALL plotted variables, so it follows the
+  layers as they are added and removed. A variable key the data cannot
+  join (`describe.groupable_refused`) is treated the same. Keys that do not
+  apply are not listed; one line under the row says how many
+  (`board-not-applying`, the tooltip names each with its reason). Unknown
+  columns or keys (no catalog read yet) rule nothing out.
+- **Log**: `[derived_keys] plot of [...]: n of m project key(s) do not
+  apply: {...}` (GUI service, INFO).
+- **Tests**: `scistackplot/tests/test_derived_keys_owner.py` (the last),
+  `keyBoardCore.test.ts` (placingStep).
+
+## The two halves fold (2026-12-15)
+
+The rail was out of room, and a figure's or a layer's keys are rarely
+touched once set. "Whole figure · every layer" and "This layer · <name>"
+each fold on their own: the heading is the toggle
+(`data-testid="board-half-toggle"`, `data-half`), and folded it says the
+half's rows in one line (`keyBoardCore.halfSummary`). The open state is two
+more ids of the rail's one owner (`sidebarGroups`: `boardFigure`,
+`boardLayer`; kept per viewer in localStorage, both open by default). The
+body is hidden, not unmounted. While a key is held both halves are open (a
+folded half has no row to drop on) and fold again when it is let go. "Not used"
+is part of the layer half and folds with it (user, same day); the folded
+heading then says how many keys wait there ("· Not used: 2"). The status
+line and "What is in each line?" stay visible.

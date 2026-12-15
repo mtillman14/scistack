@@ -666,7 +666,47 @@ def capability_report(spec, table, *, db=None, csv_path: str | None = None) -> d
 
     keys = dataset_keys(db, csv_path) if (db is not None or csv_path) else None
     report = capabilities(spec, table, plot_types=plot_type_signatures(), schema_keys=keys)
+    if db is not None and not csv_path:
+        report["project_keys"] = project_key_relevance(db, spec, table)
     return with_slot_columns(report, db, csv_path) if (db is not None or csv_path) else report
+
+
+def project_key_relevance(db, spec, table) -> dict:
+    """``{key: reason or None}`` for each of the project's derived keys: why
+    it cannot mean anything for THIS plot (a per-muscle key beside joint
+    angles), or None when it applies. The rule is
+    ``scistackplot.model.derived.relevance``; this gathers what it reads:
+    the columns of every variable the plot draws (the catalog's, as
+    remembered) and the keys of its rows. Recomputed with every report, so
+    it follows the layers as they are added and removed. A read that fails
+    rules nothing out."""
+    from scistackplot.model.derived import relevance
+
+    from scistack_gui.runtime.db import db_connection
+
+    try:
+        with db_connection("plot_project_keys"):
+            project = get_source(db).project_keys()
+        if not project:
+            return {}
+        known = _DATASET_COLUMNS.get(_keys_key(db, None))
+        layered = getattr(spec, "source", None) or spec
+        variables = [] if layered.is_empty else list(layered.plotted_variables())
+        columns: "set[str] | None" = None
+        if known is not None and variables and all(v in known for v in variables):
+            columns = {c for v in variables for c in known[v] if len(known[v]) > 1}
+        keys = None if table is None else {f.name for f in table.factors if not f.is_field} | set(table.schema_levels)
+        out = relevance(project, columns, keys)
+    except Exception as exc:  # noqa: BLE001 - a readout; every key is then offered
+        logger.warning("[derived_keys] which keys apply to this plot is not known: %s", exc)
+        return {}
+    left_out = {name: why for name, why in out.items() if why}
+    logger.info(
+        "[derived_keys] plot of %s (columns %s, keys %s): %d of %d project key(s) do not apply: %s",
+        variables, "unknown" if columns is None else len(columns),
+        "unknown" if keys is None else sorted(keys), len(left_out), len(out), left_out,
+    )
+    return out
 
 
 def variant_graph(
@@ -1168,6 +1208,8 @@ def spec_summary(spec_payload: dict) -> dict:
     return {
         "figure_level": spec_payload.get("figure_level"),
         "figure_by": spec_payload.get("figure_by"),
+        "uses": spec_payload.get("uses") or [],
+        "set_aside": spec_payload.get("set_aside") or [],
         "roles": spec_payload.get("roles") or {},
         "groups": spec_payload.get("groups") or [],
         "key_order": spec_payload.get("key_order"),

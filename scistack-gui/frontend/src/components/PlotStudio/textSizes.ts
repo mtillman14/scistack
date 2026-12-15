@@ -180,13 +180,28 @@ export function basePlaceholder(meta: ResolvedTextSizes | undefined | null): str
   return typeof meta?.base === 'number' && meta?.auto ? `auto · ${formatPt(meta.base)}` : 'auto'
 }
 
+/** The "Auto-size" button of Figure > Text: HIDDEN since 2026-12-15 (user:
+ *  "more trouble than it's worth; it may come back"). Nothing is deleted:
+ *  the search (`scistackplot.autosize`, `useFigureSize.autosizeText`) and
+ *  its handler stand, and `true` here brings the button back. */
+export const AUTOSIZE_SHOWN = false
+
+/** The "Proportions" grid of Figure > Text (each element's ratio, floor
+ *  and ceiling): HIDDEN since 2026-12-15 (user: unused, and the rail is
+ *  out of room). The engine still reads `style.text.ratios / floors /
+ *  ceilings`, so a saved plot that set them draws as it did; they just
+ *  cannot be edited here. `true` brings the grid back. */
+export const PROPORTIONS_SHOWN = false
+
 /** One line on what auto decided: the reference, its range, and the rule
  *  that limited it (or what still fails at the bottom). Null when fixed. */
 export function autoSummary(meta: ResolvedTextSizes | undefined | null): string | null {
   const auto = meta?.auto
   if (!auto) return null
   const span = auto.span ? ` of ${formatPt(auto.span[0])}–${formatPt(auto.span[1])}` : ''
-  if (auto.searched === false) return `Default ${formatPt(auto.reference)} pt (not searched: Auto-size searches)`
+  if (auto.searched === false) {
+    return `Default ${formatPt(auto.reference)} pt${AUTOSIZE_SHOWN ? ' (not searched: Auto-size searches)' : ''}`
+  }
   const head = `Reference ${formatPt(auto.reference)} pt${span}`
   if (auto.failing.length) return `${head} (the bottom); still failing: ${auto.failing.join('; ')}`
   if (auto.limit.length) return `${head}; one step larger: ${auto.limit.join('; ')}`
@@ -197,9 +212,9 @@ export function autoSummary(meta: ResolvedTextSizes | undefined | null): string 
 export function baseTitle(meta: ResolvedTextSizes | undefined | null): string {
   const intro =
     'Empty = the default reference (10 pt Print, 20 pt Slide); every element is the ' +
-    'reference x its ratio, held inside its floor and ceiling. Auto-size searches the ' +
-    'largest reference the figure lays out cleanly and types it here. A number fixes the ' +
-    'reference (no floors or ceilings)'
+    'reference x its ratio, held inside its floor and ceiling. ' +
+    (AUTOSIZE_SHOWN ? 'Auto-size searches the largest reference the figure lays out cleanly and types it here. ' : '') +
+    'A number fixes the reference (no floors or ceilings)'
   const auto = meta?.auto
   const summary = autoSummary(meta)
   if (!auto || !summary) return intro

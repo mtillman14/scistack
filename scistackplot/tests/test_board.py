@@ -328,3 +328,87 @@ def test_a_used_project_key_is_offered_a_way_out_that_removes_every_mention():
 
 def test_a_plot_that_names_no_project_key_has_nothing_to_take_out():
     assert _board(_wanted())["unuse"] == {}
+
+
+# --- "Not used" for the table's columns (board.set_aside; user, 2026-12-15) -------
+
+
+def _columns_keyed_by_joint() -> PlotSpec:
+    """Only ``joint`` is read from the column names, so LHIP and RHIP are
+    told apart by ColName alone: it has a chip (6 columns, 3 joints)."""
+    spec = PlotSpec(layers=[gait.layer()], derived_keys={"joint": gait.DERIVED_KEYS["joint"]}, figure_level="cycle")
+    if "ColName" not in _board(spec)["layers"][gait.VARIABLE]["rows"]["mark"]:
+        spec = _move(spec, "ColName", "mark")[1]
+    return spec
+
+
+def test_the_columns_can_be_set_aside_and_are_then_averaged_and_out_of_the_rows():
+    spec = _columns_keyed_by_joint()
+    report = _board(spec)
+    assert report["layers"][gait.VARIABLE]["rows"]["mark"][-1] == "ColName"
+    assert report["set_aside"] == {}
+    offer = report["aside"]["ColName"]
+    assert offer["available"] and offer["reason"] is None
+
+    after = board.apply_patch(spec, offer["patch"])
+    assert after.set_aside == ["ColName"]
+    assert all("ColName" not in (layer.group_by or []) for layer in after.layers)
+    report = _board(after)
+    rows = report["layers"][gait.VARIABLE]["rows"]
+    assert all("ColName" not in keys for keys in rows.values()), "its chip is in Not used only"
+    assert set(report["set_aside"]) == {"ColName"} and "ColName" not in report["aside"]
+    assert report["keys"]["ColName"]["kind"] == "columns", "the Not used row reads its label here"
+    # One line per joint now: the two sides' columns are averaged together.
+    assert report["layers"][gait.VARIABLE]["counts"]["marks"] == 3
+    assert _drawn(after)["marks"] == 3
+
+
+def test_set_aside_columns_come_back_averaged_or_straight_to_a_row():
+    spec = _columns_keyed_by_joint()
+    spec = board.apply_patch(spec, _board(spec)["aside"]["ColName"]["patch"])
+    report = _board(spec)
+    # A click on its chip: back in Averaged together, the figure unchanged.
+    back = board.apply_patch(spec, report["set_aside"]["ColName"])
+    assert back.set_aside == []
+    assert "ColName" in _board(back)["layers"][gait.VARIABLE]["rows"]["average"]
+    assert _drawn(back) == _drawn(spec)
+    # Or dragged to a row: it is used again, there.
+    _, moved = _move(spec, "ColName", "mark")
+    assert moved.set_aside == []
+    after = _board(moved)
+    assert "ColName" in after["layers"][gait.VARIABLE]["rows"]["mark"] and after["set_aside"] == {}
+
+
+def test_only_the_columns_are_offered_not_used_never_a_schema_key():
+    """A key of the records' address is always in a row (user, 2026-12-15);
+    a project's derived key in use has its own way out (``unuse``)."""
+    from dataclasses import replace
+
+    assert set(_board(_columns_keyed_by_joint())["aside"]) == {"ColName"}
+    report = _board(replace(_wanted(), uses=["joint_side"]))
+    assert report["aside"] == {} and set(report["unuse"]) == {"joint_side"}
+
+
+def test_unkeyed_columns_cannot_be_set_aside_and_the_reason_is_said():
+    """ColName with no key read from the names: there is nothing to average
+    the columns into, so "Not used" refuses with the same words as
+    "Averaged together"."""
+    report = _board(PlotSpec(layers=[gait.layer()], figure_level="cycle"))
+    offer = report["aside"]["ColName"]
+    assert not offer["available"] and offer["patch"] is None
+    assert "nothing to average them into" in offer["reason"]
+
+
+def test_columns_set_aside_that_a_layer_still_splits_by_are_shown_where_they_are_drawn(monkeypatch):
+    from dataclasses import replace
+
+    from scistacklog import Log
+
+    said: list[str] = []
+    real = Log.warn
+    monkeypatch.setattr(Log, "warn", lambda message, *args, **kw: (said.append(message % args), real(message, *args, **kw))[1])
+    spec = replace(_columns_keyed_by_joint(), set_aside=["ColName"])
+    report = _board(spec)
+    assert "ColName" in report["layers"][gait.VARIABLE]["rows"]["mark"]
+    assert report["set_aside"] == {}
+    assert any("set aside but still split by a layer" in line and "ColName" in line for line in said)

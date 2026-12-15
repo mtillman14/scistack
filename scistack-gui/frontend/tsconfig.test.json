@@ -63,6 +63,8 @@
     "src/components/PlotStudio/groups.ts",
     "src/components/PlotStudio/groups.test.ts",
     "src/components/PlotStudio/groups.cases.test.ts",
+    "src/components/PlotStudio/legendPlace.ts",
+    "src/components/PlotStudio/legendPlace.test.ts",
     "src/components/PlotStudio/keyBoardCore.ts",
     "src/components/PlotStudio/keyBoardCore.test.ts",
     "src/components/PlotStudio/layers.ts",

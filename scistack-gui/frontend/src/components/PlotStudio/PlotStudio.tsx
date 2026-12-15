@@ -43,7 +43,7 @@ import SchemaLocationPicker, { type PathStep } from './SchemaLocationPicker'
 import { reportStudioOpen } from '../Studio/studioOpen'
 // The rail's Group and Section are shared with StatStudio (one look, one owner).
 import { Group, Section } from '../Studio/RailGroup'
-import { NEW_GUIDE, PLOT_VIEW_STORAGE_KEY, asGuideSpec, initialView, roleChanges, type StudioView } from '../Studio/plotGuide'
+import { NEW_GUIDE, PLOT_VIEW_STORAGE_KEY, STEP_BY_STEP_SHOWN, asGuideSpec, initialView, roleChanges, type StudioView } from '../Studio/plotGuide'
 import GuidedStudio from '../StatStudio/Guided/GuidedStudio'
 import { clampToBlocked, type GuidePayload } from '../StatStudio/Guided/guideSteps'
 import type { GuideState, StatsSpec } from '../StatStudio/statsSpec'
@@ -671,8 +671,9 @@ export default function PlotStudio(props: Props) {
               style={advanced && railTab === 'figure' ? styles.viewOn : styles.viewOff}
               onClick={() => showRailTab('figure')} title="Settings of the whole figure, shared by every layer: which records, panels, key order, axes, colours, text, size">Figure</button>
       <span style={{ flex: 1 }} />
-      {/* A plot_ node's own figure has no step-by-step view. */}
-      {!plotNode && (
+      {/* A plot_ node's own figure has no step-by-step view; the view is
+          hidden for every figure while STEP_BY_STEP_SHOWN is false. */}
+      {STEP_BY_STEP_SHOWN && !plotNode && (
         <button type="button" data-testid="rail-tab-guided" aria-pressed={view === 'guided'}
                 style={view === 'guided' ? styles.viewOn : styles.viewOff}
                 onClick={() => switchView('guided')} title="One decision at a time, each explained">Step by step</button>

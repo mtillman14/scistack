@@ -41,6 +41,16 @@ from ..reduce.resolved import (
 from ..model.roles import overlay_in_legend
 from ..model.spec import BAR_KINDS, PlotKind, is_horizontal
 from ..reduce.stacking import stack_bases, stacks
+from ..reduce.legendplace import (
+    LEGEND_ABOVE,
+    LEGEND_AUTO,
+    LEGEND_BELOW,
+    LEGEND_LEFT,
+    LEGEND_RIGHT,
+    LEGEND_SIDES,
+    is_inside,
+    legend_panel_index,
+)
 from ..reduce.diffbars import (
     LINE_PT,
     PanelFrame,
@@ -429,6 +439,9 @@ def render(
         layout["font"]["family"] = PREVIEW_FONT_FAMILY
         if decisions is not None:
             _apply_decisions(layout, resolved, decisions)
+        # After the decisions: the export's place wins over the spec's
+        # (an automatic legend it moved below).
+        _place_legend(layout, resolved, _legend_where(resolved, decisions), panel_axes)
         width_px = layout.get("width")
         note = footnote_text(resolved, float(width_px) * 0.75 if width_px else 700.0)
         if note:
@@ -1803,6 +1816,73 @@ LEGEND_FIXED_PX = 48
 MAX_LEGEND_PX = 320
 
 
+def _legend_where(resolved: ResolvedPlot, decisions: dict | None) -> str:
+    """Where the preview draws the legend (``reduce.legendplace``, never
+    "auto"): the export's decision when there is one (``mpl._Legend.where``),
+    else what the spec asks, an automatic place being the right."""
+    decided = (decisions or {}).get("legend")
+    if decided:
+        return decided.get("where") or (LEGEND_BELOW if decided.get("below") else LEGEND_RIGHT)
+    place = resolved.spec.style.legend
+    return LEGEND_RIGHT if place == LEGEND_AUTO else place
+
+
+def _legend_row_px(resolved: ResolvedPlot) -> int:
+    """Room for a legend above or below the panels when the export has not
+    measured it: one row of entries (an estimate, like :func:`_right_margin`)."""
+    return int(round(sizes_for(resolved).legend * 2.6))
+
+
+def _place_legend(layout: dict, resolved: ResolvedPlot, where: str, panel_axes: dict) -> None:
+    """Put the preview's legend at *where*: the one place that positions it.
+    The room an outside legend needs is in the margins already (`_frame`).
+
+    The right is the layout's stated default. A corner is the corner of one
+    panel's domain (``legendplace.legend_panel_index`` picks the panel, as
+    the export does), over a translucent white box so the marks under it do
+    not run through the text.
+    """
+    if not layout.get("showlegend"):
+        return
+    legend = layout.setdefault("legend", {})
+    if where == LEGEND_BELOW:
+        legend.update(
+            orientation="h", x=0.5, xanchor="center", y=0.0, yanchor="bottom",
+            yref="container",
+        )
+    elif where == LEGEND_ABOVE:
+        # Just over the panels; the figure title keeps the top of the margin.
+        legend.update(orientation="h", x=0.5, xanchor="center", y=1.0, yanchor="bottom")
+        if isinstance(layout.get("title"), dict):
+            layout["title"].update(yref="container", y=1.0, yanchor="top", pad={"t": 8})
+    elif where == LEGEND_LEFT:
+        legend.update(x=0.0, xanchor="left", xref="container", y=0.5, yanchor="middle")
+    elif is_inside(where):
+        index = legend_panel_index(
+            resolved.spec.style.legend_panel, [panel.key for panel in resolved.panels]
+        )
+        x_axis, y_axis = panel_axes.get(index) or ("x", "y")
+        x0, x1 = (layout.get("xaxis" + x_axis[1:]) or {}).get("domain") or [0.0, 1.0]
+        y0, y1 = (layout.get("yaxis" + y_axis[1:]) or {}).get("domain") or [0.0, 1.0]
+        upper, at_right = where.startswith("upper"), where.endswith("right")
+        inset = 0.01
+        legend.update(
+            x=x1 - inset if at_right else x0 + inset,
+            xanchor="right" if at_right else "left",
+            y=y1 - inset if upper else y0 + inset,
+            yanchor="top" if upper else "bottom",
+            bgcolor="rgba(255,255,255,0.8)",
+            bordercolor=PAPER.text,
+            borderwidth=1,
+        )
+        Log.debug(
+            "preview legend inside panel %d (%s/%s) at %s", index, x_axis, y_axis, where,
+            layer=LAYER,
+        )
+        return
+    Log.debug("preview legend at the %s", where, layer=LAYER)
+
+
 def _right_margin(resolved: ResolvedPlot) -> int:
     """Room on the right for the legend, sized from the longest entry."""
     entries = [resolved.text.color_level(level) for level in legend_levels(resolved)]
@@ -1902,14 +1982,27 @@ def _frame(
     if reach is not None:
         left = max(left, math.ceil(reach.left_outer_pt + REACH_PAD_PX))
         bottom = max(bottom, math.ceil(reach.below_outer_pt + REACH_PAD_PX))
-    right = _right_margin(resolved) if legend_on else BARE_RIGHT_MARGIN
-    if legend is not None:
-        if legend["below"]:
-            right = BARE_RIGHT_MARGIN
-            bottom += round(legend["height_frac"] * decided_px[1])
+    # The legend's room, on the side it is drawn (`_place_legend`): the
+    # export's measured strip when decided, an estimate otherwise. A corner
+    # legend is inside a panel and takes none.
+    right = BARE_RIGHT_MARGIN
+    top = BASE_TOP_MARGIN
+    if legend_on:
+        where = _legend_where(resolved, decisions)
+        if legend is not None:
+            wide = round(legend["width_frac"] * decided_px[0])
+            tall = round(legend["height_frac"] * decided_px[1])
         else:
-            right = max(BARE_RIGHT_MARGIN, round(legend["width_frac"] * decided_px[0]))
-    margin = {"l": left, "r": right, "t": BASE_TOP_MARGIN, "b": bottom}
+            wide, tall = _right_margin(resolved), _legend_row_px(resolved)
+        if where == LEGEND_RIGHT:
+            right = max(BARE_RIGHT_MARGIN, wide)
+        elif where == LEGEND_LEFT:
+            left += wide
+        elif where == LEGEND_BELOW:
+            bottom += tall
+        elif where == LEGEND_ABOVE:
+            top += tall
+    margin = {"l": left, "r": right, "t": top, "b": bottom}
 
     if reach is None or size is None:
         gaps = _gaps(n_rows, n_cols, _x_depth(resolved))
@@ -1920,7 +2013,7 @@ def _frame(
         return _Frame(margin, gaps)
 
     plot_w = max(1.0, size[0] - left - right)
-    plot_h = max(1.0, size[1] - BASE_TOP_MARGIN - bottom)
+    plot_h = max(1.0, size[1] - top - bottom)
     need_x = max(MIN_CELL_GAP_PX, reach.left_inner_pt + REACH_PAD_PX)
     need_y = max(MIN_CELL_GAP_PX, reach.below_inner_pt + REACH_PAD_PX)
     gaps = (
@@ -2321,17 +2414,12 @@ def _apply_decisions(layout: dict, resolved: ResolvedPlot, decisions: dict) -> N
         spec_legend = layout.setdefault("legend", {})
         spec_legend["font"] = {"size": legend["font_pt"]}
         title = spec_legend.setdefault("title", {})
-        if "wrap_title" in legend["steps"] and not legend["below"]:
+        if "wrap_title" in legend["steps"] and _legend_where(resolved, decisions) in LEGEND_SIDES:
             title["text"] = " /<br>".join(
                 part for part in str(title.get("text", "")).split(" / ")
             )
         title["font"] = {"size": legend.get("title_font_pt", legend["font_pt"])}
-        # The room it needs is in the margins already (`_frame`).
-        if legend["below"]:
-            spec_legend.update(
-                orientation="h", x=0.5, xanchor="center", y=0.0, yanchor="bottom",
-                yref="container",
-            )
+        # Its place is `_place_legend`'s (called after this).
 
     layout["meta"]["label_fit"] = {
         "decided_at_in": [decisions.get("width_in"), decisions.get("height_in")],

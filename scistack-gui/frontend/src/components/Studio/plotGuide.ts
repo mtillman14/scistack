@@ -22,6 +22,14 @@ export const PLOT_VIEW_STORAGE_KEY = 'scistack.plotStudio.view'
 
 export const NEW_GUIDE: GuideState = { mode: 'guided', done: [] }
 
+/** Plot Studio's "Step by step" view: HIDDEN since 2026-12-15 (user: "I may
+ *  want to reimplement this in the future, but for now please remove it").
+ *  Nothing is deleted: the view, its guide payload and `useStepByStep`
+ *  stand. While false the rail has no "Step by step" button and every figure
+ *  opens on its settings; `true` brings both back. StatStudio's own
+ *  step-by-step view is not this flag's. */
+export const STEP_BY_STEP_SHOWN = false
+
 /**
  * The view a figure opens in. A saved plot, and a `plot_` node's own figure,
  * open on every setting (as a saved StatStudio table reopens in its view);
@@ -29,7 +37,7 @@ export const NEW_GUIDE: GuideState = { mode: 'guided', done: [] }
  * the first time.
  */
 export function initialView(stored: string | null, opts: { plotNode?: boolean }): StudioView {
-  if (opts.plotNode) return 'advanced'
+  if (opts.plotNode || !STEP_BY_STEP_SHOWN) return 'advanced'
   return stored === 'advanced' ? 'advanced' : 'guided'
 }
 

@@ -227,6 +227,8 @@ def _maximal_plot_spec() -> PlotSpec:
             tick_every=2,
             y_titles="first_column",
             not_plotted_note=True,
+            legend="upper_left",
+            legend_panel={"session": "pre"},
         ),
         aliases={"session": Alias(name="Session", levels={"1": "Pre"})},
         colors={"session": {"1": "#000000"}},
@@ -277,6 +279,8 @@ def _maximal_plot_spec() -> PlotSpec:
         key_matches=[("Side", "session")],
         # The project's derived keys this plot uses (the rest are "Not used").
         uses=["Cohort"],
+        # A key of the data set aside (the board's "Not used" row).
+        set_aside=["trial"],
     )
 
 

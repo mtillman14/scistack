@@ -195,3 +195,46 @@ def test_a_plot_has_the_project_keys_it_names_and_no_other():
     assert apply_derived_keys(table, keys, "EMG")[0].has_factor("Cohort")
     assert not apply_derived_keys(table, keys, "EMG")[0].has_factor("Muscle")
 
+
+
+# --- which of a project's keys apply to one plot (model.derived.relevance) ---------
+
+
+def test_a_key_that_cannot_mean_anything_for_the_plotted_data_is_said_with_its_reason():
+    """User, 2026-12-15: a plot of joint angles listed the EMG's per-muscle
+    keys in "Not used". A column-name key applies when the plot has one of
+    its columns; a typed or where key when what it reads applies."""
+    from scistackplot.model.derived import DerivedKey, ProjectKey, relevance, where_key
+
+    project = {
+        "joint": ProjectKey("joint", derived=DerivedKey(None, {"LHIP": "HIP", "RHIP": "HIP"})),
+        "muscle": ProjectKey("muscle", derived=DerivedKey(None, {"LHAM": "HAM", "RHAM": "HAM"})),
+        "muscle_side": ProjectKey("muscle_side", derived=DerivedKey(None, {"LHAM": "L", "RHAM": "R"})),
+        "joint_side": ProjectKey("joint_side", derived=DerivedKey(None, {"LHIP": "L", "RHIP": "R"})),
+        "Cohort": ProjectKey("Cohort", derived=DerivedKey("subject", {"s01": "young"})),
+        "Visit": ProjectKey("Visit", derived=DerivedKey("visit", {"1": "first"})),
+        "cycle_side": ProjectKey("cycle_side", grouping=object()),
+        "joint_laterality": ProjectKey(
+            "joint_laterality", derived=where_key({"left": "joint_side", "op": "==", "right": "cycle_side"}, {"true": "Ipsi", "false": "Contra"})
+        ),
+        "muscle_laterality": ProjectKey(
+            "muscle_laterality", derived=where_key({"left": "muscle_side", "op": "==", "right": "cycle_side"}, {"true": "Ipsi", "false": "Contra"})
+        ),
+        "LeftOnly": ProjectKey("LeftOnly", derived=where_key({"left": "joint_side", "op": "==", "right": "L", "literal": True}, {"true": "Left"})),
+    }
+    angles = relevance(project, {"LHIP", "RHIP", "LKNEE", "RKNEE"}, {"subject", "trial", "cycle"})
+    assert {name for name, why in angles.items() if why is None} == {
+        "joint", "joint_side", "Cohort", "cycle_side", "joint_laterality", "LeftOnly",
+    }
+    assert angles["muscle"] == "none of the columns it names is plotted"
+    assert angles["muscle_laterality"] == "it is read from muscle_side: none of the columns it names is plotted"
+    assert angles["Visit"] == "it is read from visit: this data has no key visit"
+    # The same project beside the EMG: the other half applies.
+    emg = relevance(project, {"LHAM", "RHAM"}, {"subject", "trial", "cycle"})
+    assert emg["muscle"] is None and emg["muscle_laterality"] is None and emg["joint"] is not None
+    # Both variables in one plot (a layer added): every column-name key applies.
+    both = relevance(project, {"LHIP", "RHIP", "LHAM", "RHAM"}, {"subject", "trial", "cycle"})
+    assert all(why is None for name, why in both.items() if name != "Visit")
+    # Not known (no catalog read, a blank plot): nothing is ruled out.
+    assert all(why is None for why in relevance(project, None, None).values())
+    assert relevance({}, set(), set()) == {} and relevance(None, None, None) == {}

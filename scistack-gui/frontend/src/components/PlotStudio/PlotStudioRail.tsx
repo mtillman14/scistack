@@ -16,9 +16,9 @@ import { barCount } from './differenceBars'
 import { isLocked, isTicked, rugScaleNote, joinTooltip, joinChoice, type JoinChoice, sampleColorChoice, MARK_COLOR } from './showSample'
 import DifferenceBarsSection from './DifferenceBarsSection'
 import TestResultsSection from './TestResultsSection'
-import { textTarget, fixedTickNote, basePlaceholder, baseTitle, textTargets, hasFixedSizes, textSizeRows, textSizeOf, rowTitle, placeholderFor, autoSummary, hasTextTables, proportionRows, formatPt, drawnLabel } from './textSizes'
+import { AUTOSIZE_SHOWN, PROPORTIONS_SHOWN, textTarget, fixedTickNote, basePlaceholder, baseTitle, textTargets, hasFixedSizes, textSizeRows, textSizeOf, rowTitle, placeholderFor, autoSummary, hasTextTables, proportionRows, formatPt, drawnLabel } from './textSizes'
 import { formatLimit } from './timeZone'
-import { offersPanels, type YTitles } from './panelOverrides'
+import { matchId, offersPanels, type YTitles } from './panelOverrides'
 import PanelsSection from './PanelsSection'
 import { weightTitle } from './markWeights'
 import { Fragment } from 'react'
@@ -29,6 +29,8 @@ import FigureHooksSection from './FigureHooksSection'
 import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { withOption, withSlot } from './plotTypes'
 import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
+import ColorsSection from './ColorsSection'
+import { LEGEND_PLACES, LEGEND_PLACE_LABELS, isInsidePlace, legendPanelId, legendPanelMatch, offersLegendPanel, type LegendPlace } from './legendPlace'
 import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection } from './FigureGroup'
 import { DerivedKeysInUse } from './DerivedKeysButton'
@@ -1126,6 +1128,87 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
         </div>
       </Section>
 
+      {/* Mark colours per painted level, and the
+          single mark colour of an uncoloured figure. Back since 2026-12-15
+          (removed the day before; user: "necessary"). A CSV plot has no
+          project: the plot's own colours only. */}
+      <Section
+        title="Colours"
+        hint="The colour of each level of the key that paints the marks. Click a swatch to pick, or type a hex code or a colour name. An empty box shows the project's colour or the palette's. Which key paints a layer is its Colour by, in the Layer settings."
+      >
+        <ColorsSection
+          colorable={
+            (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)
+              ?.colorable ?? []
+          }
+          colors={spec?.colors}
+          markColor={plotMarkColor(spec)}
+          onColors={setColors}
+          onMarkColor={setMarkColor}
+          onProject={writeProjectColor}
+          projectEnabled={!csvPath}
+        />
+      </Section>
+
+      {/* Where the legend goes (StyleOptions.legend / legend_panel; the
+          places are Python's, reduce.legendplace). Its text size is in Text
+          and its entries' names in Labels. */}
+      <Section
+        title="Legend"
+        hint="Where the legend is drawn, in the preview, the saved image and the exported code. Beside the panels its entries are in a column; above or below, in rows; inside, in a corner of one panel."
+      >
+        {(() => {
+          const place = ((spec?.style?.legend as LegendPlace | undefined) ?? 'auto')
+          const panels = panelMeta?.panels ?? []
+          const drawn = (figures[0]?.figure?.layout as { showlegend?: boolean } | undefined)?.showlegend
+          return (
+            <>
+              <label style={styles.factorRow}>
+                <span style={styles.factorName}>Place</span>
+                <select
+                  data-testid="legend-place"
+                  value={place}
+                  onChange={e => {
+                    console.info('[Plot Studio] legend place', e.target.value)
+                    setStyle({ legend: e.target.value as LegendPlace })
+                  }}
+                  style={styles.select}
+                >
+                  {LEGEND_PLACES.map(name => (
+                    <option key={name} value={name}>{LEGEND_PLACE_LABELS[name]}</option>
+                  ))}
+                </select>
+              </label>
+              {offersLegendPanel(place, panels) && (
+                <label style={styles.factorRow} title="The panel whose axes the legend is drawn inside.">
+                  <span style={styles.factorName}>Panel</span>
+                  <select
+                    data-testid="legend-panel"
+                    value={legendPanelId(spec?.style?.legend_panel, panels)}
+                    onChange={e => setStyle({ legend_panel: legendPanelMatch(e.target.value, panels) })}
+                    style={styles.select}
+                  >
+                    {panels.map(panel => (
+                      <option key={matchId(panel.match)} value={matchId(panel.match)}>
+                        {panel.display_title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {drawn === false && (
+                <div style={styles.hint} data-testid="legend-none">
+                  This figure draws no legend (nothing is coloured by a key with several levels), so the place has nothing to move yet.
+                </div>
+              )}
+              {isInsidePlace(place) && drawn !== false && (
+                <div style={styles.hint}>Inside a panel the legend can cover marks; pick the emptiest corner.</div>
+              )}
+            </>
+          )
+        })()}
+      </Section>
+
       {/* One box per text element (StyleOptions.text). Font empty =
           the target's default reference (textsize.DEFAULT_REFERENCE);
           Auto-size searches the largest one the figure lays out cleanly
@@ -1143,7 +1226,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             onChange={base => setTextSize('base', base)}
             title={baseTitle(textMeta)}
           />
-          <button
+          {AUTOSIZE_SHOWN && <button
             type="button"
             style={styles.inlineButton}
             data-testid="autosize-text"
@@ -1155,7 +1238,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             onClick={autosizeText}
           >
             {autosizing ? 'Sizing…' : 'Auto-size'}
-          </button>
+          </button>}
           <label
             style={styles.factorRow}
             title={
@@ -1220,6 +1303,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             ceilings), stored as typed and never altered by sizing.
             Placeholders are Python's effective values; Drawn is what
             this layout drew, marked when held at a bound. */}
+        {PROPORTIONS_SHOWN && <>
         <div style={styles.textSizesHeader}>
           <span style={styles.textProportionsTitle}>Proportions</span>
           {hasTextTables(spec?.style?.text) && (
@@ -1281,6 +1365,7 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             </Fragment>
           ))}
         </div>
+        </>}
       </Section>
 
       {/* Both mark weights in one place: a spaghetti's own points + lines

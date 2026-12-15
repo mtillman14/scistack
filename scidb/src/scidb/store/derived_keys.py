@@ -38,8 +38,9 @@ Two more kinds are stored in ``_derived_key_definition`` (2026-12-14,
   never another where key, so no definition can depend on itself.
 * a VARIABLE key: a recorded categorical variable (``Gender``), or one column
   of a table-valued one (``Demographics.Sex``), used as a key. Its name is
-  the column's own name (the variable's when it has one column), which is
-  what the column is called in a plot's table.
+  the column's own name (the variable's when it has one column) unless it is
+  given one (``cycle_side`` for ``SegmentedXSENS.side``); the key's name is
+  what the column is called in a plot's table and in a where formula.
 
 The project is the ONLY owner of a derived key: a plot or a statistics
 design names the ones it uses (``PlotSpec.uses``) and holds no definition.
@@ -360,12 +361,14 @@ def set_variable_key(
     column: "str | None" = None,
     *,
     variant: "Mapping[str, Any] | None" = None,
+    name: "str | None" = None,
     db=None,
 ) -> dict:
     """Store a variable key: the recorded *variable* (or its *column*, for a
     table-valued one) used as a key, read from *variant* (a selection, as a
-    plot slot's; empty: every variant). Its name is the column's own name
-    (the variable's without a column). Returns it as stored.
+    plot slot's; empty: every variant). Its *name* is the column's own name
+    (the variable's without a column) when none is given. Replaces the whole
+    definition of that name; returns it as stored.
 
     Whether the variable has few enough values to group by is the reader's
     check (the picker that offers it): this module cannot see the data."""
@@ -374,7 +377,7 @@ def set_variable_key(
     column = str(column).strip() if column else None
     if not variable:
         raise _refused("A variable key needs its variable's name.")
-    name = _name_checked(duck, column or variable, VARIABLE)
+    name = _name_checked(duck, str(name or "").strip() or column or variable, VARIABLE)
     definition = {"variable": variable, "column": column, "variant": dict(variant or {})}
     _store_definition(duck, name, VARIABLE, definition, "set_variable_key")
     Log.info(f"[derived_keys] set {name} = variable {variable}{'.' + column if column else ''} (variant {definition['variant'] or 'any'})")
@@ -412,8 +415,12 @@ def delete_derived_key(name: str, db=None) -> int:
 
 def rename_derived_key(name: str, new_name: str, db=None) -> dict:
     """Derived key *name* stored as *new_name*, the definition unchanged;
-    returns it as stored. Refused while a where key's formula names it, and
-    for a variable key (its name is its column's)."""
+    returns it as stored. Every where key whose formula names it is stored
+    again with the new name in its formula, in the same transaction (a
+    formula never names a key that is not there).
+
+    A plot that uses the key holds its OLD name (``PlotSpec.uses``): it
+    stops using it, and shows the name on its key board to be taken out."""
     duck = _duck_of(db)
     entry = derived_key(name, duck)
     if entry is None:
@@ -422,22 +429,37 @@ def rename_derived_key(name: str, new_name: str, db=None) -> dict:
     if new_name == name:
         return entry
     kind = kind_of(entry)
-    if kind == VARIABLE:
-        raise _refused(f"{name!r} is named after its variable's column: it cannot be renamed.")
-    users = used_by(name, duck)
-    if users:
-        raise _in_use_refusal(name, users, "renaming")
     if derived_key(new_name, duck) is not None:
         raise _refused(f"{new_name!r} is already a derived key.")
+    new_name = _name_checked(duck, new_name, kind)
+    reading = used_by(name, duck)
+    users = [e for e in derived_keys(duck) if e["name"] in reading]
     with duck.transaction("rename_derived_key"):
         if kind == WHERE:
             stored = set_where_key(
                 new_name, entry["formula"], true=entry["levels"][TRUE], false=entry["levels"][FALSE], db=duck
             )
+        elif kind == VARIABLE:
+            held = entry["variable"]
+            stored = set_variable_key(
+                held["variable"], held["column"], variant=held["variant"], name=new_name, db=duck
+            )
         else:
             stored = set_derived_key(new_name, entry["levels"], source=entry["source"], db=duck)
+        for user in users:
+            where = dict(user["where"])
+            if where["left"] == name:
+                where["left"] = new_name
+            if not where["literal"] and where["right"] == name:
+                where["right"] = new_name
+            set_where_key(
+                user["name"], where_text(where), true=user["levels"][TRUE], false=user["levels"][FALSE], db=duck
+            )
         delete_derived_key(name, duck)
-    Log.info(f"[derived_keys] renamed {name} -> {new_name}")
+    Log.info(
+        f"[derived_keys] renamed {name} -> {new_name}"
+        + (f"; formulas that name it follow: {[u['name'] for u in users]}" if users else "")
+    )
     return stored
 
 

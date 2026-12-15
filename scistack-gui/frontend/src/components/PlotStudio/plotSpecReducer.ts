@@ -28,7 +28,7 @@ import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } fr
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
 import { applyBoardPatch, type BoardPatch } from './keyBoardCore.js'
-import { followingProjectKeys, withKeptOutcome, withKeyUsed, withLayerKeptOutcome, withoutKeyUsed, type Outcome, type ProjectKey } from './projectKeys.js'
+import { followingProjectKeys, withKeptLevels, withKeptOutcome, withKeyUsed, withLayerKeptOutcome, withoutKeyUsed, type Outcome, type ProjectKey } from './projectKeys.js'
 import {
   X_SLOT,
   Y_SLOT,
@@ -87,7 +87,7 @@ export type { FacetOptions, MatchOp, Matcher, YAxis }
 export type StylePatch = Partial<
   Pick<
     StyleOptions,
-    'width' | 'height' | 'tick_rotation' | 'tick_every' | 'hide_legend_ticks' | 'not_plotted_note' | 'y_titles'
+    'width' | 'height' | 'tick_rotation' | 'tick_every' | 'hide_legend_ticks' | 'not_plotted_note' | 'y_titles' | 'legend' | 'legend_panel'
   >
 >
 
@@ -138,6 +138,9 @@ export type PlotSpecAction =
   | { type: 'dropDerivedKey'; name: string }
   /** Plot only the rows of one outcome of a where key (null: all). */
   | { type: 'keepWhereOutcome'; key: ProjectKey; outcome: Outcome | null }
+  /** Which LEVELS of a derived key the figure plots (null: all): an
+   *  ordinary filter on the key. `all` is the key's levels in the data. */
+  | { type: 'keepKeyLevels'; key: string; levels: string[] | null; all: string[] }
   /** The same for ONE layer's rows (`Layer.where`). */
   | { type: 'keepLayerWhereOutcome'; layer: string; key: ProjectKey; outcome: Outcome | null }
   /** The project's keys changed (the Derived keys window saved). */
@@ -253,6 +256,8 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
     }
     case 'keepWhereOutcome':
       return withKeptOutcome(spec, action.key, action.outcome)
+    case 'keepKeyLevels':
+      return withKeptLevels(spec, action.key, action.levels, action.all)
     case 'keepLayerWhereOutcome':
       return withLayerKeptOutcome(spec, action.layer, action.key, action.outcome)
     case 'followProjectKeys':

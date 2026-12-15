@@ -159,6 +159,24 @@ def test_names_and_levels_reach_the_labels(scalar_table):
     assert first.labels.title == "Participant=P1"
     # Identity stays raw.
     assert first.figure_key == {"subject": "01"}
+
+
+def test_an_empty_title_is_no_title_and_an_unset_one_is_the_automatic_one(scalar_table):
+    """User, 2026-12-15: "sometimes I want it, sometimes I don't". Unset
+    (None) names the figure by its keys; "" draws no title at all, in the
+    preview and in the saved image; a typed one is drawn as typed."""
+    from scistackplot import StyleOptions
+
+    roles = {"subject": Role.ITERATE, "session": Role.GROUP, "trial": Role.COLLAPSE}
+    automatic = resolve(_bar(roles=roles), scalar_table)[0]
+    assert automatic.labels.title == "subject=01"
+    none = resolve(_bar(roles=roles, style=StyleOptions(title="")), scalar_table)[0]
+    assert none.labels.title == ""
+    assert not (render_plotly(none)["layout"].get("title") or {}).get("text")
+    typed = resolve(_bar(roles=roles, style=StyleOptions(title="Step length")), scalar_table)[0]
+    assert typed.labels.title == "Step length"
+    # It survives the wire: "" is not read back as "not said".
+    assert PlotSpec.from_dict(_bar(roles=roles, style=StyleOptions(title="")).to_dict()).style.title == ""
     assert "pre" in [str(v) for v in first.x_order]
 
 

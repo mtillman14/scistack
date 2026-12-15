@@ -35,6 +35,13 @@ from ..reduce.categorical import (
 from ..reduce.cell import cell_collapses, collapse_step, effective_shape
 from ..reduce.chain import collapse_passes
 from ..reduce.compare import comparison_title, plan_comparison
+from ..reduce.legendplace import (
+    LEGEND_ABOVE,
+    LEGEND_BELOW,
+    LEGEND_LEFT,
+    corner_words,
+    is_inside,
+)
 from ..reduce.panels import Y_TITLES_FIRST_COLUMN, overrides_by_key, panel_key_text
 from ..reduce.resolve import (
     apply_filters,
@@ -611,6 +618,19 @@ def _factor_level_lines(table, factor: str) -> list[str]:
     return [f"df[{factor!r}] = df[{factor!r}].fillna({MISSING_LEVEL!r}).astype(str)"]
 
 
+def _key_name_lines(frame: str, group: FactorVariable) -> list[str]:
+    """The line that gives a grouping column its KEY's name, when the key
+    has one of its own (``FactorVariable.name``: a renamed variable key).
+    Nothing otherwise. Mirrors ``ScidbSource._keyed_values`` /
+    ``_attach_groupings``, the interactive path's rename."""
+    if group.factor_name == group.source_name:
+        return []
+    return [
+        f"# {group.qualified} is the key {group.factor_name!r}",
+        f"{frame} = {frame}.rename(columns={{{group.source_name!r}: {group.factor_name!r}}})",
+    ]
+
+
 def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> list[str]:
     """Melt, filters, 1-D explosion, aggregation — the order resolve() uses.
 
@@ -636,8 +656,9 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
             # (ScidbSource._attach_groupings).
             lines.extend(
                 [
-                    f"# {group.label}: a column of the plotted variable, "
+                    f"# {group.qualified}: a column of the plotted variable, "
                     f"already on every row",
+                    *_key_name_lines("df", group),
                     *_factor_level_lines(table, factor),
                     "",
                 ]
@@ -648,13 +669,16 @@ def _preamble(spec, table, roles, shape, categorical_lines: list[str] = ()) -> l
         # loader, and a ColumnSelection keeps the column's own name
         # (`scifor.foreach._prepare_input`). Either way the column is already
         # named `factor`, which is why nothing is renamed here and the
-        # interactive path's column name is the exported one.
+        # interactive path's column name is the exported one. (A key given a
+        # name of its own, `FactorVariable.name`, is renamed to it:
+        # `_key_name_lines`.)
         lines.extend(
             [
-                f"# {group.label}: one value per {param}'s schema level, "
+                f"# {group.qualified}: one value per {param}'s schema level, "
                 f"broadcast to every row",
                 f"_on = [c for c in {param}.columns if c in df.columns]",
-                f"_group = {param}[[*_on, {factor!r}]].drop_duplicates(subset=_on)",
+                f"_group = {param}[[*_on, {group.source_name!r}]].drop_duplicates(subset=_on)",
+                *_key_name_lines("_group", group),
                 'df = df.merge(_group, on=_on, how="left")',
                 # Mirrors ScidbSource._attach_factor_variables: a row the
                 # grouping says nothing about is labelled, not dropped, or the
@@ -2612,7 +2636,7 @@ def _plot_call(
     lines.extend(paper_axes_code("g.axes.flat"))
     lines.append(f"g.figure.set_size_inches({style.width}, {style.height})")
     lines.extend(_fitted_tick_lines(spec, table, roles, shape))
-    lines.extend(_exact_size_layout_lines(style))
+    lines.extend(_exact_size_layout_lines(style, facets))
     lines.append("return g.figure")
     return lines
 
@@ -2698,7 +2722,72 @@ def _fitted_tick_lines(spec, table: LongTable, roles, shape) -> list[str]:
     return lines
 
 
-def _exact_size_layout_lines(style) -> list[str]:
+#: Most entries a row of the exported legend holds (above / below). The
+#: saved image fits the columns to the figure's width (``mpl._legend_in_rows``);
+#: the script states a number the reader can change.
+EXPORT_LEGEND_COLUMNS = 6
+
+
+def _legend_place_layout_lines(style, facets: list[str]) -> list[str]:
+    """The legend where ``style.legend`` puts it (``reduce.legendplace``),
+    for a place other than seaborn's own (the right): moved with
+    ``sns.move_legend``, then the panels laid out beside it. The
+    ``g.legend is not None`` branch of :func:`_exact_size_layout_lines`."""
+    place = style.legend
+    measure = [
+        "    g.figure.canvas.draw()",
+        "    _box = g.legend.get_window_extent()",
+    ]
+    if place == LEGEND_LEFT:
+        return [
+            '    sns.move_legend(g, "center left", bbox_to_anchor=(0.0, 0.5))',
+            *measure,
+            f"    _legend = _box.width / g.figure.dpi / {style.width}",
+            "    g.figure.tight_layout(rect=(_legend + 0.02, 0, 1, 1))",
+        ]
+    columns = f"ncol=min(len(g.legend.get_texts()), {EXPORT_LEGEND_COLUMNS})"
+    if place == LEGEND_BELOW:
+        return [
+            f'    sns.move_legend(g, "lower center", bbox_to_anchor=(0.5, 0.0), {columns})',
+            *measure,
+            f"    _legend = _box.height / g.figure.dpi / {style.height}",
+            "    g.figure.tight_layout(rect=(0, _legend + 0.02, 1, 1))",
+        ]
+    if place == LEGEND_ABOVE:
+        # Under the figure title when there is one.
+        top = 0.93 if style.title else 1.0
+        return [
+            f'    sns.move_legend(g, "upper center", bbox_to_anchor=(0.5, {top}), {columns})',
+            *measure,
+            f"    _legend = _box.height / g.figure.dpi / {style.height}",
+            f"    g.figure.tight_layout(rect=(0, 0, 1, {1.0 if not style.title else 0.98} - _legend - 0.02))",
+        ]
+    # A corner inside one panel: the panel named by its facet values, else
+    # the first (legendplace.legend_panel_index). Nothing is reserved.
+    upper, at_right = place.startswith("upper"), place.endswith("right")
+    anchor = (0.98 if at_right else 0.02, 0.98 if upper else 0.02)
+    key = tuple(style.legend_panel.get(name) for name in facets)
+    lines = ["    _legend_ax = g.axes.flat[0]"]
+    if facets and all(text is not None for text in key):
+        lines.extend(
+            [
+                "    for _key, _ax in g.axes_dict.items():",
+                "        _values = _key if isinstance(_key, tuple) else (_key,)",
+                f"        if tuple(str(_v) for _v in reversed(_values)) == {key!r}:",
+                "            _legend_ax = _ax",
+            ]
+        )
+    lines.extend(
+        [
+            f"    sns.move_legend(g, {corner_words(place)!r}, bbox_to_anchor={anchor!r},",
+            "                    bbox_transform=_legend_ax.transAxes, frameon=True)",
+            "    g.figure.tight_layout()",
+        ]
+    )
+    return lines
+
+
+def _exact_size_layout_lines(style, facets: list[str] | None = None) -> list[str]:
     """Lay the grid out INSIDE the figure, so it saves at exactly its size.
 
     seaborn places its legend at the figure's right edge and, when it adds
@@ -2707,6 +2796,15 @@ def _exact_size_layout_lines(style) -> list[str]:
     The script then saves without ``bbox_inches="tight"`` — the same contract
     as ``figure_file.write_figure``.
     """
+    if style.legend in (LEGEND_LEFT, LEGEND_ABOVE, LEGEND_BELOW) or is_inside(style.legend):
+        return [
+            f"# Laid out inside the figure, the legend {corner_words(style.legend)}: "
+            "it saves at exactly this size.",
+            "if g.legend is not None:",
+            *_legend_place_layout_lines(style, list(facets or [])),
+            "else:",
+            "    g.figure.tight_layout()",
+        ]
     return [
         "# Laid out inside the figure: it saves at exactly this size.",
         "if g.legend is not None:",

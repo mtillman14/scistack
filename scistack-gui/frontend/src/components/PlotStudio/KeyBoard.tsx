@@ -8,6 +8,9 @@
  * does nothing to the plot. A click on one uses it; a used key is dropped
  * there to stop using it (the backend's patch, `board.unuse`). Keys are
  * made and edited in the Derived keys window, opened from here.
+ * A key of the data (a schema key, ColName) can be dropped there too: it is
+ * then averaged in every layer and shown only in that row (`board.aside`,
+ * `board.set_aside`); a click brings it back to "Averaged together".
  *
  * Every key is a chip in exactly one of four rows. The top two are the whole
  * figure's (Separate figures, Separate panels: every layer); the bottom two
@@ -31,10 +34,13 @@ import { Section } from '../Studio/RailGroup'
 import { styles } from './plotStudioStyles'
 import { keyLabel, selectedLayerName } from './layers'
 import { DerivedKeysButton } from './DerivedKeysButton'
-import { keptOutcome, keyText, namedOutcomes, notUsed, usedButAbsent, whereKeysInUse, type Outcome, type ProjectKey } from './projectKeys'
+import {
+  keptLevels, keptOutcome, keyText, levelKeysInUse, namedOutcomes, notUsed, toggledLevel, usedButAbsent, whereKeysInUse,
+  type Outcome, type ProjectKey,
+} from './projectKeys'
 import { LayerRowsRow } from './LayerRowsRow'
 import {
-  FIGURE_ROWS, LAYER_ROWS, ORIGIN_GLYPH, ROW_TITLE, boardLayerName, chipCountText, countsText, moveOf, neighbourInRow, placedBeside,
+  FIGURE_ROWS, LAYER_ROWS, ORIGIN_GLYPH, ROW_TITLE, boardLayerName, chipCountText, countsText, moveOf, neighbourInRow, halfSummary, notUsedOffer, placedBeside, placingStep,
   memberTitle, namedText, rowCountText, rowsWith, type BoardLayer, type BoardReport, type BoardRow, type MarkMembers,
 } from './keyBoardCore'
 
@@ -52,15 +58,20 @@ const HINT =
   + 'a row: each row shows what it would become, and the line under the board says the whole result, before you drop. '
   + 'The number on a key is how many values it has in the rows plotted. '
   + 'The first key of a row is the outermost: hold a key and use ◀ ▶, or drop it on another key of its row, to reorder. '
-  + 'Not used holds the project’s derived keys this plot ignores: click one to use it, drop a used one there to stop.'
+  + 'Not used holds the project’s derived keys this plot ignores: drag one to a row (or click it) to use it, drop a used one there to stop. '
+  + 'Only the keys that apply to the plotted data are listed. '
+  + 'ColName can be dropped there too: the columns are then averaged in every layer and kept out of the rows above. '
+  + 'Under the figure’s rows, each derived key in use lists its levels: click one to leave it out of the plot (a where= key: all rows, or one outcome).'
 
 
 export function KeyBoard({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, dispatchSpec, selectedLayer } = s
+  const { spec, capabilities, dispatchSpec, selectedLayer, openGroups, toggleGroup } = s
   const board = capabilities?.board
   // The key being held (clicked, or dragged) and the row it is over.
   const [held, setHeld] = useState<string | null>(null)
   const [over, setOver] = useState<BoardRow | null>(null)
+  // The pointer is over "Not used" (not one of the four rows).
+  const [overUnused, setOverUnused] = useState(false)
   // A drop shows at once; the backend's next report replaces it. Until it
   // does, the moves on offer describe the placement BEFORE the drop (each
   // patch is whole), so a second move waits: `pending`.
@@ -82,7 +93,31 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
     }, 20000)
     return () => window.clearTimeout(giveUp)
   }, [dropped, s.specError, s.busy])
-  const pending = dropped !== null
+  // A project key dragged from "Not used" straight to a row: it is used
+  // first (the backend has no move for a key that is not in the table),
+  // and placed when the next report shows it on the board.
+  const [placing, setPlacing] = useState<{ key: string; row: BoardRow } | null>(null)
+  useEffect(() => {
+    if (!placing || !spec) return
+    const layerNow = boardLayerName(board, selectedLayerName(spec, selectedLayer))
+    const next = placingStep(board, layerNow, placing.key, placing.row)
+    if (next.step === 'wait') return
+    setPlacing(null)
+    if (next.step === 'refused') console.info('[Plot Studio] board: used', placing.key, 'but it cannot go to', placing.row, '-', next.reason)
+    if (next.step !== 'move' || !layerNow) return
+    console.info('[Plot Studio] board_move (from Not used)', placing.key, '->', placing.row, `(${layerNow})`)
+    setDropped({ key: placing.key, row: placing.row, layer: layerNow })
+    dispatchSpec({ type: 'applyBoardMove', patch: next.move.patch! })
+  }, [placing, board, spec, selectedLayer, dispatchSpec])
+  useEffect(() => {
+    if (!placing) return
+    const giveUp = window.setTimeout(() => {
+      console.warn('[Plot Studio] board: no report showed', placing.key, 'on the board after 20 s; it is used but not placed')
+      setPlacing(null)
+    }, 20000)
+    return () => window.clearTimeout(giveUp)
+  }, [placing])
+  const pending = dropped !== null || placing !== null
   // "What is in each line?", open or not.
   const [inspecting, setInspecting] = useState(false)
   if (!spec || !board) return null
@@ -140,7 +175,11 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
   const onBoard = Object.keys(board.keys)
   const unused = notUsed(project, spec.uses, onBoard)
   const absent = usedButAbsent(spec.uses, onBoard)
-  const unusePatch = held ? board.unuse?.[held] : undefined
+  // What dropping the held key on "Not used" does (the backend's offer).
+  const offer = notUsedOffer(board, held)
+  const unusePatch = offer?.patch ?? undefined
+  // The keys of the data that are set aside, each with its way back.
+  const parked = Object.keys(board.set_aside ?? {})
   /** Why a variable key cannot be used by THIS plot, or null: the backend's
    *  offer for the plotted variable (`describe.groupable_variables`). */
   const cannotUse = (key: ProjectKey): string | null => {
@@ -150,16 +189,45 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
     return s.describe?.groupable_refused?.[variable]
       ?? `${variable} is not recorded at or above this data's level, so its values cannot label these rows.`
   }
+  // A key that cannot mean anything for this plot's data is not listed
+  // (the backend's reason; a variable key's is `cannotUse`).
+  const whyNot = (key: ProjectKey): string | null => capabilities?.project_keys?.[key.name] ?? cannotUse(key)
+  const offered = unused.filter(key => whyNot(key) === null)
+  const notApplying = unused.filter(key => whyNot(key) !== null)
+  const heldUnused = held !== null && offered.some(key => key.name === held)
+  /** Use the project's key `name` and put it in `row` (a drag from "Not used"). */
+  const useAndPlace = (name: string, row: BoardRow) => {
+    setHeld(null)
+    setOver(null)
+    if (pending) return
+    console.info('[Plot Studio] derived key used, to be placed in', row, name)
+    setPlacing({ key: name, row })
+    dispatchSpec({ type: 'useDerivedKey', name, project })
+  }
+  /** A key dropped on (or clicked into) `row`, wherever it came from. */
+  const dropIn = (key: string, row: BoardRow) => {
+    if (offered.some(k => k.name === key)) useAndPlace(key, row)
+    else move(key, row)
+  }
   const use = (name: string) => {
     console.info('[Plot Studio] derived key used', name)
     dispatchSpec({ type: 'useDerivedKey', name, project })
   }
   const unuse = (name: string) => {
-    const patch = board.unuse?.[name]
+    const dropped = notUsedOffer(board, name)
     setHeld(null)
     setOver(null)
+    if (pending || !dropped?.patch) {
+      if (dropped && !dropped.patch) console.info('[Plot Studio] board: not used refused', name, dropped.reason)
+      return
+    }
+    console.info(dropped.derived ? '[Plot Studio] derived key not used any more' : '[Plot Studio] board: key set aside (averaged in every layer)', name)
+    dispatchSpec({ type: 'applyBoardMove', patch: dropped.patch })
+  }
+  const bringBack = (name: string) => {
+    const patch = board.set_aside?.[name]
     if (pending || !patch) return
-    console.info('[Plot Studio] derived key not used any more', name)
+    console.info('[Plot Studio] board: key used again (Averaged together)', name)
     dispatchSpec({ type: 'applyBoardMove', patch })
   }
 
@@ -192,7 +260,7 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
 
   const renderRow = (row: BoardRow) => {
     const target = held && heldRow !== row ? moveOf(board, layerName, held, row) : undefined
-    const open = Boolean(target?.available) && !pending
+    const open = (Boolean(target?.available) || heldUnused) && !pending
     // Nothing in a row changes size while a key is held (a row that grew
     // under the pointer moved the drop): the row's own count becomes what
     // it would be, in the same place; the whole sentence is the status line.
@@ -204,13 +272,13 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
         role={open ? 'button' : undefined}
         tabIndex={open ? 0 : undefined}
         aria-label={open ? `Move ${keyLabel(capabilities, held!)} to ${ROW_TITLE[row](mark)}` : undefined}
-        style={{ ...local.row, ...(target ? local.rowOpen : null), ...(open && over === row ? local.rowOver : null), ...(open ? { cursor: 'pointer' } : null) }}
-        onClick={() => { if (open) move(held!, row) }}
-        onKeyDown={e => { if (open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); move(held!, row) } }}
-        onMouseEnter={() => { if (target) setOver(row) }}
+        style={{ ...local.row, ...(target || heldUnused ? local.rowOpen : null), ...(open && over === row ? local.rowOver : null), ...(open ? { cursor: 'pointer' } : null) }}
+        onClick={() => { if (open) dropIn(held!, row) }}
+        onKeyDown={e => { if (open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); dropIn(held!, row) } }}
+        onMouseEnter={() => { if (target || heldUnused) setOver(row) }}
         onMouseLeave={() => setOver(now => (now === row ? null : now))}
         onDragOver={e => {
-          if (!target) return
+          if (!target && !heldUnused) return
           setOver(row)
           if (open) e.preventDefault()
         }}
@@ -218,7 +286,7 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
         onDrop={e => {
           e.preventDefault()
           const key = e.dataTransfer.getData('text/plain') || held
-          if (key) move(key, row)
+          if (key) dropIn(key, row)
         }}
       >
         <div style={local.rowHead}>
@@ -233,6 +301,8 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
             >
               {target.available ? `→ ${rowCountText(row, target.counts, mark)}` : 'not here'}
             </span>
+          ) : heldUnused ? (
+            <span data-testid="board-target" data-row={row} data-available="1" style={{ ...local.rowCount, ...local.countAfter }}>→ use it here</span>
           ) : held && heldRow === row && rows[row].length > 1 ? (
             <span style={local.rowCount} data-testid="board-reorder" data-row={row}>
               {([-1, 1] as const).map(delta => (
@@ -280,18 +350,41 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
   const aimed = held && over && over !== heldRow ? moveOf(board, layerName, held, over) : undefined
   const status = !held
     ? `Now: ${countsText(layer.counts, mark)}.`
+    : heldUnused
+      ? over ? `${held} → ${ROW_TITLE[over](mark)}: this plot uses it, placed here.` : `${held}: drop it on a row to use it there.`
+    : overUnused && offer
+      ? offer.patch
+        ? `${keyLabel(capabilities, held)} → Not used: ${offer.derived ? 'this plot ignores it' : 'averaged in every layer, and kept out of the rows above'}.`
+        : offer.reason
     : !aimed
       ? `${keyLabel(capabilities, held)}: choose a row. Each one shows what it would become.`
       : !aimed.available
         ? aimed.reason
         : `${keyLabel(capabilities, held)} → ${ROW_TITLE[over!](mark)}: ${countsText(aimed.counts, mark)}`
           + `${FIGURE_ROWS.includes(over!) ? ', in every layer' : ''}.${aimed.counts.too_many ? ' Too many to read.' : ''}`
-  const statusWarn = Boolean(aimed && (!aimed.available || aimed.counts.too_many))
+  // Each half folds on its own (`sidebarGroups`, kept per viewer). A held
+  // key opens both: a folded half has no row to drop it on.
+  const figureOpen = openGroups.boardFigure || held !== null
+  const layerOpen = openGroups.boardLayer || held !== null
+  const label = (key: string) => keyLabel(capabilities, key)
+  const statusWarn = Boolean((aimed && (!aimed.available || aimed.counts.too_many)) || (held && overUnused && offer && !offer.patch))
 
   // The layer's Colour by key, when it is averaged (`group_by_report`).
   const unpainted = capabilities?.layers?.find(l => l.name === layerName)?.group_by?.unpainted ?? null
   // The where keys the plot uses and this plot's data has.
   const whereKeys = whereKeysInUse(project, spec.uses).filter(key => onBoard.includes(key.name))
+  // The other derived keys in use, each with its levels in the data BEFORE
+  // the plot's filters (`capabilities.factors`), so an unticked level stays
+  // listed to be ticked again.
+  const levelKeys = levelKeysInUse(project, spec.uses)
+    .filter(key => onBoard.includes(key.name))
+    .map(key => {
+      const all = (capabilities?.factors?.find(f => f.name === key.name)?.levels ?? []).map(String)
+      const kept = keptLevels(spec, key.name)
+      // A kept level the data no longer shows stays listed, to be unticked.
+      return { key, all: [...all, ...(kept ?? []).filter(level => !all.includes(level))], kept }
+    })
+    .filter(entry => entry.all.length > 1)
   return (
     <div
       data-testid="key-board"
@@ -302,7 +395,15 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
       onKeyDown={e => { if (e.key === 'Escape') setHeld(null) }}
     >
       <Section title="Where each key goes" hint={HINT}>
-        <div style={local.half}>Whole figure · every layer</div>
+        <HalfHeader
+          id="figure"
+          title="Whole figure · every layer"
+          open={figureOpen}
+          forced={held !== null && !openGroups.boardFigure}
+          summary={halfSummary(rows, FIGURE_ROWS, mark, label)}
+          onToggle={() => toggleGroup('boardFigure')}
+        />
+        <div style={{ display: figureOpen ? 'block' : 'none' }} data-testid="board-half-body" data-half="figure">
         {FIGURE_ROWS.map(renderRow)}
         {/* Which rows the figure keeps of each where key it uses (the key
             is defined in the Derived keys window). */}
@@ -329,7 +430,51 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
             </select>
           </label>
         ))}
-        <div style={{ ...local.half, ...local.layerHalf }} data-testid="board-layer">This layer · {layerName}</div>
+        {/* Which LEVELS the figure plots of each other derived key it uses:
+            the same stored filter as "Only where". All of them unless said. */}
+        {levelKeys.map(({ key, all, kept }) => (
+          <div key={key.name} style={styles.factorRow} data-testid="key-levels" data-key={key.name} data-kept={(kept ?? all).join(',')}>
+            <span style={styles.factorName} title={`Which levels of ${key.name} are plotted, in every layer. Click a level to leave it out or put it back; at least one stays.`}>
+              Only {key.name}
+            </span>
+            <span style={styles.chipGrid}>
+              {all.map(level => {
+                const on = (kept ?? all).includes(level)
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    aria-label={`${key.name} ${level}`}
+                    data-testid="key-level"
+                    data-level={level}
+                    style={{ ...styles.chip, ...(on ? styles.chipOn : styles.chipOther), ...(on ? null : { opacity: 0.6, textDecoration: 'line-through' }) }}
+                    onClick={() => {
+                      const next = toggledLevel(all, kept, level)
+                      console.info('[Plot Studio] key levels', key.name, next.length === all.length ? 'all' : next)
+                      dispatchSpec({ type: 'keepKeyLevels', key: key.name, levels: next, all })
+                    }}
+                  >
+                    {level}
+                  </button>
+                )
+              })}
+            </span>
+          </div>
+        ))}
+        </div>
+        <div style={local.layerHalf} data-testid="board-layer">
+          <HalfHeader
+            id="layer"
+            title={`This layer · ${layerName}`}
+            open={layerOpen}
+            forced={held !== null && !openGroups.boardLayer}
+            summary={halfSummary(rows, LAYER_ROWS, mark, label) + (offered.length + parked.length > 0 ? ` · Not used: ${offered.length + parked.length}` : '')}
+            onToggle={() => toggleGroup('boardLayer')}
+          />
+        </div>
+        <div style={{ display: layerOpen ? 'block' : 'none' }} data-testid="board-half-body" data-half="layer">
         {note && <div style={styles.hint}>{selected}: {note}</div>}
         {LAYER_ROWS.map(renderRow)}
         {unpainted && (
@@ -342,14 +487,8 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
         )}
         {/* Which rows THIS layer keeps of a named where= (`Layer.where`). */}
         <LayerRowsRow s={s} layer={layerName} />
-        <div
-          data-testid="board-status"
-          aria-live="polite"
-          style={{ ...local.status, ...(held ? local.statusHeld : null), ...(statusWarn ? local.countWarn : null) }}
-        >
-          {status}
-        </div>
-        {/* The project's derived keys this plot does not use. */}
+        {/* The project's derived keys this plot does not use: part of the
+            layer's half, so it folds with it (user, 2026-12-15). */}
         {!s.csvPath && (
           <div
             data-testid="board-row"
@@ -357,10 +496,14 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
             role={unusePatch && !pending ? 'button' : undefined}
             tabIndex={unusePatch && !pending ? 0 : undefined}
             aria-label={unusePatch ? `Stop using ${keyLabel(capabilities, held!)} in this plot` : undefined}
+            title={offer && !offer.patch ? offer.reason ?? undefined : undefined}
             style={{ ...local.row, ...local.layerHalf, ...(unusePatch ? { ...local.rowOpen, cursor: 'pointer' } : null) }}
             onClick={() => { if (unusePatch && held) unuse(held) }}
             onKeyDown={e => { if (unusePatch && held && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); unuse(held) } }}
-            onDragOver={e => { if (unusePatch && !pending) e.preventDefault() }}
+            onMouseEnter={() => setOverUnused(true)}
+            onMouseLeave={() => setOverUnused(false)}
+            onDragOver={e => { setOverUnused(true); if (unusePatch && !pending) e.preventDefault() }}
+            onDragLeave={() => setOverUnused(false)}
             onDrop={e => {
               e.preventDefault()
               const key = e.dataTransfer.getData('text/plain') || held
@@ -368,28 +511,51 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
             }}
           >
             <div style={local.rowHead}>
-              <span style={local.rowTitle}>Not used · derived keys</span>
-              <span style={local.rowCount}>{unusePatch ? '→ ignored by this plot' : <DerivedKeysButton s={s} />}</span>
+              <span style={local.rowTitle}>Not used</span>
+              <span
+                style={{ ...local.rowCount, ...(offer && !offer.patch ? local.countWarn : null) }}
+                data-testid={offer ? 'board-unused-target' : undefined}
+                data-available={offer ? (offer.patch ? '1' : '0') : undefined}
+              >
+                {!offer ? <DerivedKeysButton s={s} /> : !offer.patch ? 'not here' : offer.derived ? '→ ignored by this plot' : '→ averaged in every layer'}
+              </span>
             </div>
             <div style={styles.chipGrid}>
-              {unused.map(key => {
-                const why = cannotUse(key)
-                return (
-                  <button
-                    key={key.name}
-                    type="button"
-                    data-testid="board-unused-chip"
-                    data-key={key.name}
-                    data-kind={key.kind}
-                    disabled={why !== null}
-                    title={why ?? `${keyText(key)}. Click to use this key in the plot; then move it to its row.`}
-                    style={{ ...styles.chip, ...styles.chipOther, ...local.unusedChip, ...(why ? { opacity: 0.5, cursor: 'not-allowed' } : null) }}
-                    onClick={e => { e.stopPropagation(); use(key.name) }}
-                  >
-                    {key.name}
-                  </button>
-                )
-              })}
+              {parked.map(name => (
+                <button
+                  key={name}
+                  type="button"
+                  data-testid="board-aside-chip"
+                  data-key={name}
+                  draggable
+                  aria-pressed={held === name}
+                  onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); setHeld(name) }}
+                  onDragEnd={() => { setHeld(null); setOver(null) }}
+                  title={`${board.keys[name]?.text ?? 'Key'}. Not used: averaged in every layer. Drag it to a row, or click to return it to Averaged together.`}
+                  style={{ ...styles.chip, ...styles.chipOther, ...local.unusedChip }}
+                  onClick={e => { e.stopPropagation(); bringBack(name) }}
+                >
+                  {ORIGIN_GLYPH[board.keys[name]?.kind ?? 'schema']}{board.keys[name]?.label ?? name}
+                </button>
+              ))}
+              {offered.map(key => (
+                <button
+                  key={key.name}
+                  type="button"
+                  draggable
+                  data-testid="board-unused-chip"
+                  data-key={key.name}
+                  data-kind={key.kind}
+                  aria-pressed={held === key.name}
+                  title={`${keyText(key)}. Drag it to a row to use it there, or click to use it where the plot puts it.`}
+                  style={{ ...styles.chip, ...(held === key.name ? styles.chipOn : styles.chipOther), ...local.unusedChip, cursor: 'grab' }}
+                  onClick={e => { e.stopPropagation(); use(key.name) }}
+                  onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key.name); setHeld(key.name) }}
+                  onDragEnd={() => { setHeld(null); setOver(null) }}
+                >
+                  {key.name}
+                </button>
+              ))}
               {absent.map(name => (
                 <button
                   key={name}
@@ -407,12 +573,32 @@ export function KeyBoard({ s }: { s: PlotStudioState }) {
                   {name} ✕
                 </button>
               ))}
-              {unused.length === 0 && absent.length === 0 && (
-                <span style={local.empty}>{project.length === 0 ? 'the project has no derived key yet' : 'every derived key is used'}</span>
+              {offered.length === 0 && absent.length === 0 && parked.length === 0 && (
+                <span style={local.empty}>{project.length === 0 ? 'the project has no derived key yet' : notApplying.length > 0 ? 'no other key applies to this data' : 'every derived key is used'}</span>
               )}
             </div>
+            {/* The project's keys that cannot mean anything for this data
+                are not listed; one line says how many, the tooltip which and why. */}
+            {notApplying.length > 0 && (
+              <div
+                style={local.empty}
+                data-testid="board-not-applying"
+                data-keys={notApplying.map(key => key.name).join(',')}
+                title={notApplying.map(key => `${key.name}: ${whyNot(key)}`).join('\n')}
+              >
+                {notApplying.length} project key{notApplying.length === 1 ? '' : 's'} not shown: {notApplying.length === 1 ? 'it does' : 'they do'} not apply to this data
+              </div>
+            )}
           </div>
         )}
+        </div>
+        <div
+          data-testid="board-status"
+          aria-live="polite"
+          style={{ ...local.status, ...(held ? local.statusHeld : null), ...(statusWarn ? local.countWarn : null) }}
+        >
+          {status}
+        </div>
         <button
           type="button"
           style={styles.linkButton}
@@ -493,6 +679,34 @@ function MarkMembersList({ s, layer }: { s: PlotStudioState; layer: string }) {
   )
 }
 
+/** The heading of one half of the board, which folds it. Folded, it says
+ *  the half's rows in one line. */
+function HalfHeader({ id, title, open, forced, summary, onToggle }: {
+  id: 'figure' | 'layer'
+  title: string
+  open: boolean
+  /** Open only because a key is held: it folds again when the key is let go. */
+  forced: boolean
+  summary: string
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-testid="board-half-toggle"
+      data-half={id}
+      aria-expanded={open}
+      title={open ? (forced ? 'Open while a key is held' : 'Fold these rows away') : summary}
+      style={local.halfButton}
+      onClick={() => { console.info('[Plot Studio] board half', id, open && !forced ? 'folded' : 'opened'); onToggle() }}
+    >
+      <span style={local.halfChevron}>{open ? '▾' : '▸'}</span>
+      <span style={local.halfTitle}>{title}</span>
+      {!open && <span style={local.halfSummary} data-testid="board-half-summary" data-half={id}>{summary}</span>}
+    </button>
+  )
+}
+
 function BoardChip({ name, row, board, layer, held, onPick, onDragStart, onDragEnd, onDropOn }: {
   name: string
   row: BoardRow
@@ -533,7 +747,13 @@ function BoardChip({ name, row, board, layer, held, onPick, onDragStart, onDragE
 }
 
 const local: Record<string, React.CSSProperties> = {
-  half: { fontSize: 10, color: 'var(--ps-text-secondary)', fontWeight: 700, margin: '2px 0 3px' },
+  halfButton: {
+    display: 'flex', alignItems: 'baseline', gap: 5, width: '100%', minWidth: 0, padding: 0, margin: '2px 0 3px',
+    background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left',
+  },
+  halfChevron: { fontSize: 9, color: 'var(--ps-text-muted)', flexShrink: 0, width: 9 },
+  halfTitle: { fontSize: 10, color: 'var(--ps-text-secondary)', fontWeight: 700, flexShrink: 0 },
+  halfSummary: { fontSize: 10, color: 'var(--ps-text-faint)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   layerHalf: { borderTop: '1px solid var(--ps-border)', paddingTop: 5, marginTop: 5 },
   row: { border: '1px solid transparent', borderRadius: 4, padding: '2px 4px', marginBottom: 2 },
   rowOpen: { border: '1px dashed var(--ps-accent-border)' },

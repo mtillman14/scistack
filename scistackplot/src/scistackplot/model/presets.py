@@ -126,6 +126,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "style.tick_rotation": _T,
     "style.tick_every": _T,
     "style.y_titles": _T,
+    "style.legend": _T,
+    "style.legend_panel": _T,
     "style.not_plotted_note": _T,
     # A plotted variable's OWN alias entry is variable text; every other
     # entry (schema keys, levels, other variables) is template. Handled by
@@ -148,6 +150,7 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     # Names the target's own keys and columns: the target's, never the preset's.
     # Names keys of the project, like the roles that place them.
     "uses": _T,
+    "set_aside": _T,
     "derived_keys": _T,
     # Names keys read from the target's own columns, like derived_keys.
     "key_matches": _T,

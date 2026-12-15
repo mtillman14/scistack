@@ -43,6 +43,35 @@ Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages A1, A2).
 > - **Variables are picked on the pipeline graph**: `GroupingDagPopup`
 >   (asked with an empty measure = project-wide) for a variable key,
 >   `VariablePickPopup` for "the column names of which variable".
+> - **A variable key has a name of its own (2026-12-15).** It is named
+>   after its column unless given one: `set_variable_key(variable, column,
+>   variant=, name=)`, and the window's Name box renames it
+>   (`SegmentedXSENS.side` as `cycle_side`). The name is the column in a
+>   plot's table: `FactorVariable.name`, read only through
+>   `FactorVariable.factor_name`; the source's join
+>   (`ScidbSource._keyed_values`, `_attach_groupings`) and the generated
+>   code (`codegen._key_name_lines`) rename the column from
+>   `source_name`. `ScidbSource.project_keys` passes the key's name.
+> - **A rename carries the formulas (2026-12-15).** `rename_derived_key`
+>   stores every where key that names the key again with the new name, in
+>   one transaction; only DELETING a key a formula uses is refused. A plot
+>   holds the old name in `uses`: its board shows it with ✕.
+> - **A formula names keys, not variables.** To compare with a recorded
+>   variable, make it a key first: the where= tab's "+ A variable's
+>   values…" opens the same graph picker as the Categorical variables tab.
+> - **Every open panel is told (2026-12-15).** The window may be in the
+>   pipeline's webview and Plot Studio in a tab of its own, where the
+>   window event never arrives (a new where key was missing from "Not
+>   used"). `set_derived_key` / `delete_derived_key` push
+>   `derived_keys_changed` (`api/schema.py`); `useProjectDerivedKeys`
+>   reads again on it. A read that finds the same keys changes nothing
+>   (`projectKeys.keysRead`).
+> - **Which levels a plot keeps (2026-12-15).** For a column-name, typed or
+>   variable key in use, the board lists its levels under the figure's rows
+>   ("Only <key>"): click one to leave it out. The same stored filter as a
+>   where key's outcome (`spec.filters`; `projectKeys.withKeptLevels`,
+>   action `keepKeyLevels`); every level kept stores no filter. Levels come
+>   from `capabilities.factors[].levels` (before filters).
 > - **Tests**: `scidb/tests/test_derived_keys.py`,
 >   `scistackplot/tests/test_comparison_keys.py`, `test_derived_keys_figures.py`,
 >   `test_board.py` (unuse), `scistack-gui/tests/test_derived_keys_api.py`,

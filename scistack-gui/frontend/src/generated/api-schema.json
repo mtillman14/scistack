@@ -2315,6 +2315,16 @@
             }
           ]
         },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "variable": {
           "type": "string"
         },
@@ -4983,6 +4993,12 @@
             }
           ]
         },
+        "set_aside": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "time_zone": {
           "type": "string"
         },
@@ -6600,6 +6616,26 @@
         },
         "hide_legend_ticks": {
           "type": "boolean"
+        },
+        "legend": {
+          "enum": [
+            "auto",
+            "right",
+            "left",
+            "above",
+            "below",
+            "upper_right",
+            "upper_left",
+            "lower_right",
+            "lower_left"
+          ],
+          "type": "string"
+        },
+        "legend_panel": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "log_x": {
           "type": "boolean"

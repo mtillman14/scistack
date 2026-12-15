@@ -35,6 +35,16 @@ export interface BoardPatch {
    *  project's keys the plot still uses, and the filters left. */
   uses?: string[]
   filters?: unknown[]
+  /** Only in a patch that sets a key of the data aside or brings it back
+   *  (`board.set_aside`, `board.brought_back`), or moves a set-aside key. */
+  set_aside?: string[]
+}
+
+/** Moving a key of the DATA to "Not used" (`board.set_aside`): the patch, or why not. */
+export interface BoardAside {
+  available: boolean
+  reason: string | null
+  patch: BoardPatch | null
 }
 
 export interface BoardMove {
@@ -78,6 +88,26 @@ export interface BoardReport {
   /** For each key on the board that the plot uses from its project
    *  (`spec.uses`): the patch that moves it to "Not used" (`board.unused`). */
   unuse?: Record<string, BoardPatch>
+  /** For every other key on the board (a key of the data): what moving it
+   *  to "Not used" writes: averaged in every layer (`board.set_aside`). */
+  aside?: Record<string, BoardAside>
+  /** The keys of the data that ARE set aside, each with the patch that
+   *  brings it back to "Averaged together" (`board.brought_back`). They are
+   *  in no layer's rows. */
+  set_aside?: Record<string, BoardPatch>
+}
+
+/** What dropping `key` on "Not used" does, as the backend offers it: a
+ *  project's derived key stops being used (`unuse`), a key of the data is
+ *  set aside (`aside`). Undefined when the key cannot be dropped there at
+ *  all; `patch` null when it is refused, with the reason. */
+export function notUsedOffer(board: BoardReport | null | undefined, key: string | null): { patch: BoardPatch | null; reason: string | null; derived: boolean } | undefined {
+  if (!board || !key) return undefined
+  const unuse = board.unuse?.[key]
+  if (unuse) return { patch: unuse, reason: null, derived: true }
+  const aside = board.aside?.[key]
+  if (aside) return { patch: aside.available ? aside.patch : null, reason: aside.reason, derived: false }
+  return undefined
 }
 
 /** The glyph in front of a key that is not a schema key (its tooltip says
@@ -128,12 +158,40 @@ export function rowCountText(row: BoardRow, counts: BoardCounts, mark: string): 
   return counts.records_max > 1 ? `${recordsText(counts)} records per ${mark}` : 'nothing averaged'
 }
 
+/** One line for a folded half of the board: each of its rows with its
+ *  keys, outermost first ("Separate figures: subject, joint · Separate
+ *  panels: none"). Display only. */
+export function halfSummary(rows: Record<BoardRow, string[]>, half: BoardRow[], mark: string, label: (key: string) => string = key => key): string {
+  return half.map(row => `${ROW_TITLE[row](mark)}: ${(rows[row] ?? []).map(label).join(', ') || 'none'}`).join(' · ')
+}
+
 /** The number on a chip: its values in the rows plotted, or "1 per line"
  *  for an averaged key that cannot vary inside a mark. */
 export function chipCountText(layer: BoardLayer, key: string, row: BoardRow): string {
   if (row === 'average' && layer.constant?.includes(key)) return `1 per ${layer.mark ?? 'mark'}`
   const n = layer.values?.[key]
   return n === undefined ? '' : String(n)
+}
+
+/** What to do about a project key that was dragged from "Not used" to
+ *  `row`: it was used first (the backend has no move for a key that is not
+ *  in the table), and is placed when a report shows it on the board.
+ *  `wait`: no report shows it yet. `done`: it is already in that row.
+ *  `move`: the backend's move, to apply. `refused`: it cannot go there (it
+ *  stays where its default put it), with the reason. */
+export type PlacingStep =
+  | { step: 'wait' }
+  | { step: 'done' }
+  | { step: 'move'; move: BoardMove }
+  | { step: 'refused'; reason: string }
+
+export function placingStep(board: BoardReport | null | undefined, layer: string | null, key: string, row: BoardRow): PlacingStep {
+  const rows = layer ? board?.layers[layer]?.rows : undefined
+  if (!board?.available || !layer || !rows || !board.keys[key]) return { step: 'wait' }
+  if (rows[row]?.includes(key)) return { step: 'done' }
+  const chosen = moveOf(board, layer, key, row)
+  if (!chosen?.available || !chosen.patch) return { step: 'refused', reason: chosen?.reason ?? 'the board offers no such move' }
+  return { step: 'move', move: chosen }
 }
 
 /** `rows` with `key` shown in `row` at once (a drop shows before the

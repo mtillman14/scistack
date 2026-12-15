@@ -207,8 +207,9 @@ for what each control writes, wherever the group is now mounted.
 | | Panels (only with 2+ faceted panels, from `layout.meta.panel_overrides`) | Y titles (every panel / first column only); Panel dropdown (+ "Not in this figure"); Min/Max, Y title, Show (follow/show/hide), Clear | `style.y_titles`; `panel_overrides` via `panelOverrides.ts` (docs/claude/per-panel-overrides.md) |
 | | X axis | Show missing levels (only when the figure lacks some of the plot's x levels; `meta.missing_x`), Rotation, Show, Hide labels the legend repeats | `show_missing_levels`, `style.{tick_rotation,tick_every,hide_legend_ticks}` |
 | | Marks | Line weight, Sample weight | `style.{line_weight,sample_weight}` |
-| | Text | Font (empty = auto), Print / Slide, per-element sizes, Reset | `style.text` (`base` = Font, `target` = Print/Slide; auto: `autosize`) |
-| | Labels | titles, aliases, ↑/✕ project | `style.{title,x_label,y_label}`, `aliases`, project `[aliases]` |
+| | Text | Font (empty = the target's default), Print / Slide, per-element sizes, Reset. "Auto-size" and the "Proportions" grid are HIDDEN since 2026-12-15 (user; flags `textSizes.AUTOSIZE_SHOWN`, `PROPORTIONS_SHOWN`; the code and the engine's reading of stored ratios stand) | `style.text` (`base` = Font, `target` = Print/Slide; auto: `autosize`) |
+| | Legend | Place (automatic, a side, above / below, a corner inside a panel), Panel (inside, several panels) | `style.legend`, `style.legend_panel` ([plot-legend-placement.md](plot-legend-placement.md)) |
+| | Labels | titles ("Figure title" unticked = no title: `style.title = ""`; empty box = automatic), aliases, ↑/✕ project | `style.{title,x_label,y_label}`, `aliases`, project `[aliases]` |
 | | Colours | Coloured by <key> (read-only; chosen in Figure or Grouping), swatch picker + hex/rgb box per painted level, Marks row, ↑/✕ project | `colors`, `style.mark_color`, project `[colors]` |
 | **Figure toolbar** | — | Preview at (default Fit pane), W, H, unit (in/mm/px) | view state `previewMode`; W/H write `style.{width,height}` via `commitSize`; unit is per-viewer localStorage `scistack.plotStudio.sizeUnit` |
 | | — | Format, Save image / Save all, Save data (CSV) + depth chooser, Export code, Add to pipeline | actions, nothing in the spec |
@@ -282,7 +283,7 @@ Right rail: Saved plots (`SavedPlotsRail.tsx`), then Presets (`PresetsSection.ts
 - **Role words** come from `scistackplot.model.role_labels` (figure surface):
   Compare · Separate panels · Separate figures · Average over. No `.tsx`
   file may hold one (`Studio/studioOpen.test.ts`).
-- **Step by step | Advanced** switch at the top of the rail. Step by step
+- **HIDDEN since 2026-12-15** (user; flag `Studio/plotGuide.STEP_BY_STEP_SHOWN`, every figure now opens on its settings; the code stands). What follows describes it as built. **Step by step | Advanced** switch at the top of the rail. Step by step
   replaces the rail with StatStudio's `GuidedStudio` on the screens a figure
   shares with a table (`stats_plot_guide`), with the live figure beside it.
   View state only (per viewer `scistack.plotStudio.view`); a saved plot and

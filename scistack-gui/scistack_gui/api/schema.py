@@ -338,7 +338,7 @@ class DerivedKeyUpdate(BaseModel):
     #: ``columns`` (read off column names), ``typed`` (a key's levels mapped
     #: by hand), ``where`` (a formula) or ``variable`` (a recorded variable).
     kind: str = "columns"
-    #: Not read for ``variable``: that key is named after its column.
+    #: ``variable``: empty names the key after its column (or its variable).
     name: str = ""
     #: The name the key was stored under, when this edit renames it.
     rename_from: str | None = None
@@ -366,6 +366,21 @@ def _get_derived_keys(db) -> dict:
     return describe(db)
 
 
+#: Pushed to every open panel after the project's derived keys change. The
+#: Derived keys window may be open in the pipeline's webview while a Plot
+#: Studio tab is its own webview: only a push reaches both
+#: (docs/claude/gui-notification-routing.md). The frontend's one listener is
+#: ``useProjectDerivedKeys``.
+DERIVED_KEYS_CHANGED = "derived_keys_changed"
+
+
+def _keys_changed(what: str) -> None:
+    from scistack_gui.runtime.ws_hub import push_message
+
+    logger.info("[schema] derived keys changed (%s): telling every open panel", what)
+    push_message({"type": DERIVED_KEYS_CHANGED})
+
+
 def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
     from scidb import (
         DerivedKeyRefused, rename_derived_key, set_derived_key, set_variable_key, set_where_key,
@@ -384,7 +399,7 @@ def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
             if req.kind == "where":
                 set_where_key(req.name, req.formula or "", true=req.true, false=req.false, db=db)
             elif req.kind == "variable":
-                set_variable_key(req.variable or "", req.column, variant=req.variant, db=db)
+                set_variable_key(req.variable or "", req.column, variant=req.variant, name=req.name, db=db)
             elif req.kind in ("columns", "typed"):
                 set_derived_key(req.name, req.levels, source=req.source if req.kind == "typed" else None, db=db)
             else:
@@ -392,6 +407,7 @@ def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
     except DerivedKeyRefused as exc:
         logger.info("[schema] set_derived_key %r refused: %s", req.name, exc)
         raise
+    _keys_changed(f"set {req.name or req.column or req.variable!r}")
     return _get_derived_keys(db)
 
 
@@ -404,6 +420,7 @@ def _delete_derived_key(db, req: DerivedKeyDelete) -> dict:
     except ValueError as exc:  # DerivedKeyRefused: a where key's formula uses it
         logger.info("[schema] delete_derived_key %r refused: %s", req.name, exc)
         raise
+    _keys_changed(f"deleted {req.name!r}")
     return _get_derived_keys(db)
 
 

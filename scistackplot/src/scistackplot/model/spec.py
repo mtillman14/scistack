@@ -22,6 +22,7 @@ from typing import Any
 from ..reduce.compare import Comparison
 from .derived import DerivedKey
 from ..reduce.diffbars import DifferenceBar, Derived, StatMarks
+from ..reduce.legendplace import LEGEND_AUTO
 from ..reduce.panels import Y_TITLES_EVERY_PANEL, PanelOverride
 from scistacklog import Log
 
@@ -551,9 +552,17 @@ class FactorVariable:
     #: (defaulting to latest), so the empty case is a hand-written spec or one
     #: predating this field.
     variant: tuple[tuple[str, Any], ...] = ()
+    #: What the KEY is called, when that is not the column's own name: a
+    #: project's variable key that was renamed (``cycle_side`` for
+    #: ``SegmentedXSENS.side``; ``scidb.store.derived_keys``). None, the
+    #: usual case: the column's own name. :attr:`factor_name` is the one
+    #: reader.
+    name: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "variant", _hashable_selection(self.variant))
+        named = str(self.name).strip() if self.name else None
+        object.__setattr__(self, "name", named if named and named != self.source_name else None)
 
     @property
     def selection(self) -> dict[str, Any]:
@@ -561,24 +570,42 @@ class FactorVariable:
         return {key: value for key, value in self.variant}
 
     @property
-    def factor_name(self) -> str:
-        """The column this factor occupies in the long table.
+    def source_name(self) -> str:
+        """The column as the variable's OWN frame names it (the column's name,
+        or the variable's when it has one column): what a plot endpoint
+        receives from ``as_table`` (``scifor.foreach._prepare_input`` keeps
+        schema keys plus the selected column)."""
+        return self.column or self.variable
 
-        The **column's own name**, not ``Variable.column``: a plot endpoint
-        receives the same column under that name from ``as_table``
-        (``scifor.foreach._prepare_input`` keeps schema keys plus the selected
-        column), so the interactive path and the generated code agree with no
-        rename on either side. A name that collides with something already in
+    @property
+    def factor_name(self) -> str:
+        """The column this factor occupies in the long table. THE one
+        statement of it: every role, filter, formula and the generated code
+        read this.
+
+        The **column's own name** (:attr:`source_name`), not
+        ``Variable.column``, so the interactive path and the generated code
+        agree with no rename on either side; or :attr:`name` when the key was
+        given one of its own, in which case the two places the column arrives
+        (the source's join, the generated function) rename it from
+        :attr:`source_name`. A name that collides with something already in
         the frame is refused where the join happens — never silently merged
         over.
         """
-        return self.column or self.variable
+        return self.name or self.source_name
+
+    @property
+    def qualified(self) -> str:
+        """``Variable.column`` (or ``Variable``): which recorded values these
+        are, whatever the key is called."""
+        return f"{self.variable}.{self.column}" if self.column else self.variable
 
     @property
     def label(self) -> str:
         """How the GUI names it — qualified, because a bare column name does not
-        say which variable it came from once two sheets are in play."""
-        return f"{self.variable}.{self.column}" if self.column else self.variable
+        say which variable it came from once two sheets are in play. A key
+        given a name of its own reads as that name."""
+        return self.name or self.qualified
 
     def is_own_column(self, measure: str) -> bool:
         """Whether this grouping is a column of the PLOTTED variable itself.
@@ -603,6 +630,9 @@ class FactorVariable:
             # A dict on the wire, a tuple in memory. JSON has no tuples, and the
             # GUI edits this as an object like every other selection.
             "variant": self.selection,
+            # Written only when the key has a name of its own, so every
+            # stored grouping reads as before.
+            **({"name": self.name} if self.name else {}),
         }
 
     @classmethod
@@ -611,6 +641,7 @@ class FactorVariable:
             variable=raw["variable"],
             column=raw.get("column"),
             variant=raw.get("variant") or (),
+            name=raw.get("name"),
         )
 
 
@@ -1694,6 +1725,14 @@ class StyleOptions:
     #: Off by default (user, 2026-11-01); the preview and the saved image draw
     #: it. Inert when nothing is left out.
     not_plotted_note: bool = False
+    #: Where the legend goes (``reduce.legendplace.LEGEND_PLACES``):
+    #: ``"auto"`` (right, below when it cannot fit), a side, above / below,
+    #: or a corner inside one panel's axes.
+    legend: str = LEGEND_AUTO
+    #: The panel a corner legend is drawn in: its facet values as text
+    #: (``PanelOverride.match``'s shape). Empty = the first panel. Read
+    #: only for a corner place (``legendplace.legend_panel_index``).
+    legend_panel: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: dict | None) -> "StyleOptions":
@@ -1701,7 +1740,12 @@ class StyleOptions:
         (``restore_spec`` is the tolerant reader)."""
         raw = dict(raw or {})
         text = raw.pop("text", None) or {}
-        return cls(**raw, text=TextSizes(**text))
+        panel = raw.pop("legend_panel", None) or {}
+        return cls(
+            **raw,
+            text=TextSizes(**text),
+            legend_panel={str(name): str(value) for name, value in panel.items()},
+        )
 
 
 @dataclass(frozen=True)
@@ -1807,6 +1851,14 @@ class PlotSpec:
     #: is in the key board's "Not used" row. ``sources.base.spec_in_use`` is
     #: the one place the names become definitions (``model.derived.in_use``).
     uses: list[str] = field(default_factory=list)
+    #: Keys of the DATA (a schema key, a joined variable, the table's
+    #: columns) the plot sets aside: the key board's "Not used" row. Such a
+    #: key splits nothing, so it is averaged in every layer; the move that
+    #: puts it there (``model.board.set_aside``) writes that into every
+    #: layer's set, and this list only says its chip is shown under "Not
+    #: used" instead of under each layer's "Averaged together". A name here
+    #: that a layer splits by after all is shown where it is drawn.
+    set_aside: list[str] = field(default_factory=list)
     #: Definitions written INTO the spec: ``{key name: DerivedKey}``. A
     #: script's own, and what ``spec_in_use`` fills from :attr:`uses` for the
     #: engine and the exported code to read. Plot Studio never stores one.
@@ -2138,6 +2190,7 @@ class PlotSpec:
             "location_filter": self.location_filter.to_dict(),
             "factor_variables": [f.to_dict() for f in self.factor_variables],
             "uses": list(self.uses),
+            "set_aside": list(self.set_aside),
             "derived_keys": {name: key.to_dict() for name, key in self.derived_keys.items()},
             "key_matches": [list(pair) for pair in self.key_matches] or None,
             "figure_level": self.figure_level,
@@ -2214,6 +2267,7 @@ class PlotSpec:
                 for f in (raw.get("factor_variables") or [])
             ],
             uses=list(dict.fromkeys(str(name) for name in (raw.get("uses") or []))),
+            set_aside=list(dict.fromkeys(str(name) for name in (raw.get("set_aside") or []))),
             derived_keys={
                 str(name): DerivedKey.from_dict(definition)
                 for name, definition in (raw.get("derived_keys") or {}).items()

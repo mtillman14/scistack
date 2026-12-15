@@ -33,6 +33,17 @@ from ..reduce.resolved import (
 )
 from ..model.spec import BAR_KINDS, PlotKind, is_horizontal
 from ..reduce.stacking import stack_bases, stacks
+from ..reduce.legendplace import (
+    LEGEND_ABOVE,
+    LEGEND_AUTO,
+    LEGEND_BELOW,
+    LEGEND_LEFT,
+    LEGEND_RIGHT,
+    LEGEND_ROWS,
+    corner_words,
+    is_inside,
+    legend_panel_index,
+)
 from ..model.table import natural_sort_key
 from ..text.paper import PAPER, apply_paper_axes, describe_paper, figure_rc_params
 from ..text.textsize import ResolvedSizes, sizes_for
@@ -375,15 +386,20 @@ def _render(resolved: ResolvedPlot):
             # width put the legend on top of the rightmost panels in the exported
             # PNG while the interactive plotly view kept it outside — the same
             # figure reading two different ways depending on how you looked at it.
-            legend = _apply_legend(fig, resolved)
+            legend = _apply_legend(fig, resolved, panel_axes)
             labelled = _labelled_cells(axes, resolved, n_rows, n_cols)
             note_room = _draw_not_plotted_note(fig, resolved)
             rect = _reserve_bottom(_arrange(fig, labelled, resolved, legend), note_room)
             fig.tight_layout(rect=rect)
             # The data's labels outrank the legend: if, with the legend at the
             # right, the x labels still cannot fit, the legend gives the width
-            # back and goes below the panels (spec/images/graph2.png).
-            if legend is not None and not legend.below:
+            # back and goes below the panels (spec/images/graph2.png). Only
+            # when its place is automatic: a place the user chose is kept.
+            if (
+                legend is not None
+                and legend.where == LEGEND_RIGHT
+                and resolved.spec.style.legend == LEGEND_AUTO
+            ):
                 overlap = _x_labels_crowded(fig, labelled, resolved)
                 if overlap is not None:
                     legend = _legend_below(
@@ -2227,6 +2243,12 @@ class _Legend:
     blocks: list[str]
     font_pt: float
     below: bool = False
+    #: Where it was drawn (``reduce.legendplace``): a side, above / below,
+    #: or a corner. Never "auto": this is the place decided. ``below`` is
+    #: ``where == "below"``, kept for its readers.
+    where: str = LEGEND_RIGHT
+    #: The index of the panel a corner legend is in (``resolved.panels``).
+    panel: int | None = None
     #: Fractions of the figure the layout keeps free for it.
     width_frac: float = 0.0
     height_frac: float = 0.0
@@ -2241,6 +2263,8 @@ class _Legend:
     def describe(self) -> dict:
         return {
             "below": self.below,
+            "where": self.where,
+            "panel": self.panel,
             "font_pt": self.font_pt,
             "title_font_pt": self.title_pt if self.title_pt is not None else self.font_pt,
             "columns": self.columns,
@@ -2315,19 +2339,31 @@ def _legend_title(blocks: list[str], wrapped: bool) -> str | None:
 
 def _draw_legend(
     fig, handles, labels, title, font_pt, *, title_pt=None, below=False, columns=1,
-    handle_style=None,
+    handle_style=None, where=None, top=1.0, ax=None,
 ):
+    """Draw the legend at *where* (``reduce.legendplace``; ``below=True``
+    is the older spelling of "below"). *top* is the figure fraction a legend
+    above the panels hangs from (under the figure title); *ax* is the panel a
+    corner legend is drawn inside."""
     style = handle_style or LEGEND_HANDLES
-    kwargs = (
-        {"loc": "lower center", "bbox_to_anchor": (0.5, 0.0), "ncol": columns}
-        if below
-        else {"loc": "center right"}
-    )
-    return fig.legend(
+    place = where or (LEGEND_BELOW if below else LEGEND_RIGHT)
+    if place == LEGEND_BELOW:
+        kwargs = {"loc": "lower center", "bbox_to_anchor": (0.5, 0.0), "ncol": columns}
+    elif place == LEGEND_ABOVE:
+        kwargs = {"loc": "upper center", "bbox_to_anchor": (0.5, top), "ncol": columns}
+    elif place == LEGEND_LEFT:
+        kwargs = {"loc": "center left"}
+    elif is_inside(place):
+        kwargs = {"loc": corner_words(place)}
+    else:
+        kwargs = {"loc": "center right"}
+    owner = ax if ax is not None else fig
+    return owner.legend(
         handles,
         labels,
         title=title,
-        frameon=False,
+        # Inside a panel it sits over the marks: a frame keeps it readable.
+        frameon=ax is not None,
         fontsize=font_pt,
         # Unfixed, the title follows the entries through every shrink.
         title_fontsize=title_pt if title_pt is not None else font_pt,
@@ -2377,9 +2413,41 @@ def _legend_ladder(sizes: ResolvedSizes) -> list[float]:
     return ladder
 
 
-def _apply_legend(fig, resolved: ResolvedPlot) -> _Legend | None:
-    """Draw the legend to the right of the panels, narrowed to fit
-    :data:`LEGEND_BUDGET`; below the panels when it cannot be.
+def _legend_inside(fig, resolved: ResolvedPlot, entries, text, panel_axes) -> _Legend:
+    """The legend in a corner of one panel's axes (``style.legend`` a
+    corner; ``style.legend_panel`` the panel). One column at the legend's
+    own size: nothing is reserved for it and nothing is fitted, since it
+    takes no room from the panels."""
+    handles, labels, blocks = entries
+    style = resolved.spec.style
+    index = legend_panel_index(style.legend_panel, [panel.key for panel in resolved.panels])
+    ax = (panel_axes or {}).get(index)
+    if ax is None:
+        ax = next((a for a in fig.axes if a.get_visible()), fig.axes[0])
+        Log.warn("legend panel %d has no axes; drawn in the first visible one", index, layer=LAYER)
+    size = text.legend
+    title_pt = text.legend_title_for(size)
+    artist = _draw_legend(
+        fig, handles, labels, _legend_title(blocks, len(blocks) > 1), size,
+        title_pt=title_pt, where=style.legend, ax=ax,
+    )
+    Log.info(
+        "legend inside panel %d (%s), %s: %d entr(ies), font %gpt",
+        index, resolved.panels[index].title or "the only panel", style.legend, len(labels), size,
+        layer=LAYER,
+    )
+    return _Legend(
+        artist, handles, labels, blocks, size, where=style.legend, panel=index,
+        title_pt=title_pt, text=text, reason="placed inside the panel (style.legend)",
+    )
+
+
+def _apply_legend(fig, resolved: ResolvedPlot, panel_axes=None) -> _Legend | None:
+    """Draw the legend where ``style.legend`` says (``reduce.legendplace``).
+
+    Automatic (the default): to the right of the panels, narrowed to fit
+    :data:`LEGEND_BUDGET`; below the panels when it cannot be. A side the
+    user chose is narrowed the same way but STAYS on that side.
 
     The narrowing steps, least destructive first: wrap the title at " / ",
     shorten the line samples, shrink the text (never below the tick labels'
@@ -2394,6 +2462,18 @@ def _apply_legend(fig, resolved: ResolvedPlot) -> _Legend | None:
     text = sizes_for(resolved)
     sizes = _legend_ladder(text)
     base = sizes[0]
+    place = resolved.spec.style.legend
+    if is_inside(place):
+        return _legend_inside(fig, resolved, entries, text, panel_axes)
+    if place in LEGEND_ROWS:
+        return _legend_in_rows(
+            fig,
+            _Legend(None, handles, labels, blocks, base, text=text),
+            "placed there (style.legend)",
+            where=place,
+            moved=False,
+        )
+    side = LEGEND_LEFT if place == LEGEND_LEFT else LEGEND_RIGHT
 
     # (step name, wrapped title, handle style, font) in the order tried.
     attempts = [("as_is", False, LEGEND_HANDLES, base)]
@@ -2409,30 +2489,50 @@ def _apply_legend(fig, resolved: ResolvedPlot) -> _Legend | None:
         title = _legend_title(blocks, wrapped)
         title_pt = text.legend_title_for(size)
         artist = _draw_legend(
-            fig, handles, labels, title, size, title_pt=title_pt, handle_style=style
+            fig, handles, labels, title, size, title_pt=title_pt, handle_style=style,
+            where=side,
         )
         width, _ = _legend_size(fig, artist, labels, title)
         width += LEGEND_PAD
         if step != "as_is" and step not in steps:
             steps.append(step)
         Log.debug(
-            "legend at the right, %s: %.0f%% of the width (budget %.0f%%)",
-            step, 100 * width, 100 * LEGEND_BUDGET, layer=LAYER,
+            "legend at the %s, %s: %.0f%% of the width (budget %.0f%%)",
+            side, step, 100 * width, 100 * LEGEND_BUDGET, layer=LAYER,
         )
         if width <= LEGEND_BUDGET:
             legend = _Legend(
                 artist, handles, labels, blocks, size,
-                width_frac=width, steps=steps, title_pt=title_pt, text=text,
+                width_frac=width, steps=steps, title_pt=title_pt, text=text, where=side,
             )
             Log.info(
-                "legend at the right: %d entr(ies), %.0f%% of the width, font %gpt, "
+                "legend at the %s: %d entr(ies), %.0f%% of the width, font %gpt, "
                 "title %gpt%s",
-                len(labels), 100 * width, size, title_pt,
+                side, len(labels), 100 * width, size, title_pt,
                 f" ({', '.join(steps)})" if steps else "",
                 layer=LAYER,
             )
             return legend
         artist.remove()
+
+    if place != LEGEND_AUTO:
+        # The user put it on this side: it stays, as narrow as it gets.
+        artist = _draw_legend(
+            fig, handles, labels, title, size, title_pt=title_pt, handle_style=style,
+            where=side,
+        )
+        Log.warn(
+            "the legend at the %s takes %.0f%% of the figure width even narrowed "
+            "(budget %.0f%%); it stays there because style.legend says so. Place it "
+            "above or below, or leave it automatic, to give the panels the width",
+            side, 100 * width, 100 * LEGEND_BUDGET,
+            layer=LAYER,
+        )
+        return _Legend(
+            artist, handles, labels, blocks, size,
+            width_frac=width, steps=steps, title_pt=title_pt, text=text, where=side,
+            reason=f"{100 * width:.0f}% of the width, kept at the {side} (style.legend)",
+        )
 
     return _legend_below(
         fig,
@@ -2443,7 +2543,33 @@ def _apply_legend(fig, resolved: ResolvedPlot) -> _Legend | None:
 
 
 def _legend_below(fig, legend: _Legend, reason: str) -> _Legend:
-    """Move the legend below the panels.
+    """Move the legend below the panels (:func:`_legend_in_rows`)."""
+    return _legend_in_rows(fig, legend, reason, where=LEGEND_BELOW)
+
+
+def _legend_top(fig) -> tuple[float, float]:
+    """``(y, extra)`` for a legend ABOVE the panels: the figure fraction
+    it hangs from (just under the figure title, the very top without one)
+    and the extra height to reserve for the gap under the title."""
+    title = getattr(fig, "_suptitle", None)
+    if title is None or not title.get_text():
+        return 1.0, 0.0
+    pad = X_GROUP_GAP_PT / 72.0 / (fig.get_size_inches()[1] or 1.0)
+    try:
+        box = title.get_window_extent(fig.canvas.get_renderer())
+        height_px = fig.get_size_inches()[1] * fig.dpi or 1.0
+        return max(0.5, box.y0 / height_px - pad), 0.02
+    except Exception:  # a backend without a usable renderer
+        Log.debug("figure title not measurable; legend hung at 0.93", layer=LAYER)
+        return 0.93, 0.02
+
+
+def _legend_in_rows(
+    fig, legend: _Legend, reason: str, *, where: str = LEGEND_BELOW, moved: bool = True
+) -> _Legend:
+    """Draw the legend in rows below (or above) the panels. *moved* says the
+    fit put it there (a step of the fit, which the auto text size counts);
+    False when the user chose the place.
 
     As many columns as fit :data:`LEGEND_BELOW_WIDTH` (fewest rows), at the
     full font; if that is still taller than :data:`LEGEND_BELOW_HEIGHT`, the
@@ -2458,6 +2584,7 @@ def _legend_below(fig, legend: _Legend, reason: str) -> _Legend:
     sizes = _legend_ladder(text)
     base = sizes[0]
     title = _legend_title(legend.blocks, False)
+    top, title_gap = _legend_top(fig) if where == LEGEND_ABOVE else (1.0, 0.0)
 
     artist = None
     for size in sizes:
@@ -2467,7 +2594,7 @@ def _legend_below(fig, legend: _Legend, reason: str) -> _Legend:
                 artist.remove()
             artist = _draw_legend(
                 fig, legend.handles, legend.labels, title, size,
-                title_pt=title_pt, below=True, columns=columns,
+                title_pt=title_pt, where=where, top=top, columns=columns,
             )
             width, height = _legend_size(fig, artist, legend.labels, title)
             if width <= LEGEND_BELOW_WIDTH or columns == 1:
@@ -2481,18 +2608,20 @@ def _legend_below(fig, legend: _Legend, reason: str) -> _Legend:
         legend.labels,
         legend.blocks,
         size,
-        below=True,
-        height_frac=height + pad,
+        below=where == LEGEND_BELOW,
+        where=where,
+        # Above, tight_layout keeps the title's own room under this strip.
+        height_frac=height + pad + title_gap,
         columns=columns,
-        steps=[*legend.steps, "below", *(["shrink"] if size < base else [])],
+        steps=[*legend.steps, *([where] if moved else []), *(["shrink"] if size < base else [])],
         reason=reason,
         title_pt=title_pt,
         text=text,
     )
     Log.info(
-        "legend moved below the panels: %s — %d entr(ies) in %d column(s), "
+        "legend %s the panels: %s — %d entr(ies) in %d column(s), "
         "font %gpt, title %gpt, %.0f%% of the height",
-        reason, len(legend.labels), columns, size, title_pt, 100 * moved.height_frac,
+        where, reason, len(legend.labels), columns, size, title_pt, 100 * moved.height_frac,
         layer=LAYER,
     )
     if height > LEGEND_BELOW_HEIGHT:
@@ -2509,10 +2638,13 @@ def _legend_below(fig, legend: _Legend, reason: str) -> _Legend:
 def _arrange(fig, labelled, resolved: ResolvedPlot, legend: _Legend | None) -> tuple:
     """The ``tight_layout`` rect leaving room for the legend and a shared x
     title (which sits just above a legend that is below the panels)."""
-    below = legend.height_frac if legend is not None and legend.below else 0.0
+    where = legend.where if legend is not None else None
+    below = legend.height_frac if where == LEGEND_BELOW else 0.0
+    above = legend.height_frac if where == LEGEND_ABOVE else 0.0
+    left = legend.width_frac if where == LEGEND_LEFT else 0.0
+    right = legend.width_frac if where == LEGEND_RIGHT else 0.0
     title = _shared_x_title(fig, labelled, resolved, y=below)
-    right = legend.width_frac if legend is not None and not legend.below else 0.0
-    return (0.0, below + title, 1.0 - right, 1.0)
+    return (left, below + title, 1.0 - right, 1.0 - above)
 
 
 def _x_labels_crowded(fig, labelled, resolved: ResolvedPlot) -> float | None:

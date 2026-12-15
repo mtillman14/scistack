@@ -19,6 +19,13 @@ name in ``PlotSpec.uses`` (.claude/plan-derived-keys-window.md). Such a key
 is not in the table, so this module has nothing to count for it: the rail
 lists them (it has the project's keys) and adds a name to ``uses`` itself.
 Taking a key OUT of use is :func:`unused`, a patch like a move's.
+
+The table's own columns (``ColName``) can be set aside too. They cannot
+leave the table, so "Not used" means for them: averaged in every layer, the
+chip out of every layer's rows (:func:`set_aside`, ``PlotSpec.set_aside``;
+user, 2026-12-15). :func:`brought_back` returns it to "Averaged together".
+Schema keys are not offered this: a key of the records' address is always
+in a row (user, same day).
 This module answers three questions and owns nothing else:
 
 * :func:`placement`: the row of every key, READ from the roles the figure
@@ -387,6 +394,48 @@ def unused(source, stored: dict, layers: list[LayerState], key: str) -> dict:
     return patch
 
 
+def set_aside(source, stored: dict, layers: list[LayerState], key: str) -> dict:
+    """The stored fields after a key of the DATA is set aside (the board's
+    "Not used" row): THE one statement of what that writes. The key leaves
+    the figure set, the panels, every layer's set and a Colour by, so it is
+    averaged in every layer, and its name joins ``PlotSpec.set_aside``. It
+    keeps its place in the key order and its filters (the rows plotted do
+    not change). A move's fields (:func:`moved`) plus ``set_aside`` and, per
+    layer, ``colour_by``."""
+    first = next((s for s in layers if s.lead), layers[0])
+    patch = moved(stored, layers, first.name, key, AVERAGE)
+    for layer in source.layers:
+        fields = patch["layers"].setdefault(layer.name, {})
+        if "group_by" in fields:
+            fields["group_by"] = [k for k in fields["group_by"] if k != key]
+        if layer.colour_by == key:
+            fields["colour_by"] = None
+    patch["set_aside"] = [*(k for k in source.set_aside if k != key), key]
+    Log.debug("[board] %s set aside (averaged in every layer): set_aside %s", key, patch["set_aside"], layer=LAYER)
+    return patch
+
+
+def set_aside_refusal(layers: list[LayerState], key: str) -> str | None:
+    """Why ``key`` cannot be set aside, or None: the reason it cannot be
+    averaged in one of the layers that have it (:func:`refusal`)."""
+    for state in layers:
+        if key in state.order:
+            reason = refusal(state, key, AVERAGE)
+            if reason is not None:
+                return reason
+    return None
+
+
+def brought_back(source, stored: dict, layers: list[LayerState], key: str) -> dict:
+    """The stored fields after a set-aside key is used again: it stays
+    averaged in every layer (to be moved from there) and leaves
+    ``PlotSpec.set_aside``, so each layer's "Averaged together" shows it."""
+    first = next((s for s in layers if s.lead), layers[0])
+    patch = moved(stored, layers, first.name, key, AVERAGE)
+    patch["set_aside"] = [k for k in source.set_aside if k != key]
+    return patch
+
+
 def apply_patch(spec, patch: dict):
     """``spec`` (a ``PlotSpec``) with a :func:`moved` patch applied: what the
     rail does with the patch it is sent, for library callers and tests."""
@@ -402,6 +451,8 @@ def apply_patch(spec, patch: dict):
     extra = {}
     if "uses" in patch:
         extra["uses"] = list(patch["uses"])
+    if "set_aside" in patch:
+        extra["set_aside"] = list(patch["set_aside"])
     if "filters" in patch:
         extra["filters"] = [Filter(**flt) for flt in patch["filters"]]
     return replace(
@@ -526,6 +577,16 @@ def board_report(spec, table, entries: list[dict]) -> dict:
         ``{key: patch}`` for each key on the board that the plot uses from
         its project (``PlotSpec.uses``): what moving it to "Not used"
         writes (:func:`unused`).
+    ``aside``
+        ``{key: {available, reason, patch}}`` for the table's column
+        factor(s) (``ColName``): what moving it to "Not used" writes
+        (:func:`set_aside`), or why it cannot go there. No other key of
+        the data is offered it.
+    ``set_aside``
+        ``{key: patch}`` for each key that IS set aside
+        (``PlotSpec.set_aside``, and averaged in every layer): the patch
+        that brings it back (:func:`brought_back`). These keys are left out
+        of every layer's ``rows``: the "Not used" row shows them.
     """
     if spec.figure_level is None:
         # A plot from before levels: each key has a role of its own. The
@@ -540,7 +601,7 @@ def board_report(spec, table, entries: list[dict]) -> dict:
                 "figure_by": [], "figure_level": partition.WHOLE_DATASET, "key_order": list(spec.key_order),
                 "roles": {}, "groups": [], "mark_level": None, "layers": {},
             },
-            "keys": {}, "layers": {}, "moves": [], "unuse": {},
+            "keys": {}, "layers": {}, "moves": [], "unuse": {}, "aside": {}, "set_aside": {},
         }
     started = time.perf_counter()
     boards, reasons = _layer_boards(spec, table, entries)
@@ -594,7 +655,42 @@ def board_report(spec, table, entries: list[dict]) -> dict:
         for key in (getattr(source, "uses", None) or [])
         if states and key in keys
     }
-    return {"available": True, "reason": None, "keys": keys, "layers": layers, "moves": moves, "unuse": unuse}
+    # Keys of the data and "Not used". A name in ``set_aside`` is shown there
+    # only while every layer averages it: one a layer splits by after all (a
+    # spec edited by hand, a layer added since) is shown where it is drawn.
+    named = [key for key in (getattr(source, "set_aside", None) or []) if key in keys]
+    parked = [key for key in named if all(s.placed.row_of(key) in (AVERAGE, None) for s in states)]
+    if set(named) - set(parked):
+        Log.warn(
+            "[board] set aside but still split by a layer, so shown in its row: %s",
+            sorted(set(named) - set(parked)), layer=LAYER,
+        )
+    for key in parked:
+        for name in layers:
+            rows = layers[name].get("rows")
+            if rows:
+                rows[AVERAGE] = [k for k in rows[AVERAGE] if k != key]
+    for move in moves:
+        # A set-aside key that is moved to a row is used again.
+        if move["patch"] is not None and move["key"] in named:
+            move["patch"]["set_aside"] = [k for k in source.set_aside if k != move["key"]]
+    back = {key: brought_back(source, stored, states, key) for key in parked} if states else {}
+    aside: dict[str, dict] = {}
+    columns = {key for state in states for key in state.fields}
+    for key in keys:
+        if key not in columns or key in unuse or key in parked:
+            continue
+        reason = set_aside_refusal(states, key)
+        aside[key] = {
+            "available": reason is None, "reason": reason,
+            "patch": None if reason is not None else set_aside(source, stored, states, key),
+        }
+    if parked:
+        Log.info("[board] not used (keys of the data, averaged in every layer): %s", parked, layer=LAYER)
+    return {
+        "available": True, "reason": None, "keys": keys, "layers": layers, "moves": moves,
+        "unuse": unuse, "aside": aside, "set_aside": back,
+    }
 
 
 # How many records of one mark are listed (the count is always the whole).

@@ -15,9 +15,17 @@
  *   the spec; they never decide anything the backend decides.
  */
 
-export type GroupId = 'layer' | 'data' | 'figure' | 'chart' | 'structure' | 'statistics' | 'appearance' | 'parked'
+export type GroupId =
+  | 'layer' | 'data' | 'figure' | 'chart' | 'structure' | 'statistics' | 'appearance' | 'parked'
+  // The two halves of the key board ("Where each key goes"), which is
+  // pinned above the tabs: each folds on its own (user, 2026-12-15: once a
+  // figure's or a layer's keys are set they are rarely touched again, and
+  // the rail was out of room).
+  | 'boardFigure' | 'boardLayer'
 
-export const GROUP_ORDER: GroupId[] = ['layer', 'figure', 'parked', 'data', 'chart', 'structure', 'statistics', 'appearance']
+export const GROUP_ORDER: GroupId[] = [
+  'layer', 'figure', 'parked', 'data', 'chart', 'structure', 'statistics', 'appearance', 'boardFigure', 'boardLayer',
+]
 
 /** Appearance is long and visited last, so it starts closed. */
 export const DEFAULT_OPEN: Record<GroupId, boolean> = {
@@ -31,6 +39,8 @@ export const DEFAULT_OPEN: Record<GroupId, boolean> = {
   // "Not yet redesigned": the controls the three-section rail has not
   // taken in yet (rail plan, D4). Closed until wanted.
   parked: false,
+  boardFigure: true,
+  boardLayer: true,
 }
 
 export const OPEN_GROUPS_STORAGE_KEY = 'scistack.plotStudio.openGroups'

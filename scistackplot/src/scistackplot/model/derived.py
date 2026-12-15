@@ -200,3 +200,61 @@ def in_use(
     for name in uses or ():
         take(str(name), True)
     return keys, groupings, missing
+
+
+def relevance(
+    project: "Mapping[str, ProjectKey] | None",
+    columns: "set[str] | None",
+    keys: "set[str] | None",
+) -> "dict[str, str | None]":
+    """Which of a project's keys can mean anything for ONE plot: ``{name:
+    None}`` when the key applies, ``{name: reason}`` when it does not. THE
+    one statement of "this key is not this data's" (the key board leaves
+    such a key out of "Not used"; user, 2026-12-15: per-muscle keys beside a
+    plot of joint angles).
+
+    ``columns`` are the column names of every table-valued variable the
+    plot draws, ``keys`` the keys its rows have (schema keys and joined
+    columns). None for either means "not known": nothing is ruled out on
+    ignorance.
+
+    * a column-name key applies when the plot has one of the columns it names;
+    * a typed key applies when its source is a key of the rows, or a
+      project key that applies;
+    * a where key applies when each key its formula reads does;
+    * a variable key is not judged here: whether it can be joined is the
+      source's question (``ScidbSource.groupable_variables``).
+    """
+    project = project or {}
+    out: dict[str, str | None] = {}
+
+    def side(name: str, seen: tuple[str, ...]) -> str | None:
+        if name in project:
+            return of(name, seen)
+        if keys is None or name in keys:
+            return None
+        return f"this data has no key {name}"
+
+    def of(name: str, seen: tuple[str, ...] = ()) -> str | None:
+        if name in out:
+            return out[name]
+        if name in seen:
+            return None
+        entry = project[name]
+        reason: str | None = None
+        derived = entry.derived
+        if derived is not None and derived.from_columns:
+            if columns is not None and not (set(derived.levels) & columns):
+                reason = "none of the columns it names is plotted"
+        elif derived is not None:
+            for read in derived.reads:
+                why = side(read, (*seen, name))
+                if why is not None:
+                    reason = f"it is read from {read}: {why}"
+                    break
+        out[name] = reason
+        return reason
+
+    for name in project:
+        of(name)
+    return out

@@ -526,8 +526,13 @@ class ScidbSource(BaseSource):
                 out[name] = ProjectKey(name, derived=where_key(entry["where"], entry["levels"]))
             elif kind == "variable":
                 held = entry["variable"]
+                # The key's name is the column's in the table (a renamed
+                # variable key: `FactorVariable.name`).
                 out[name] = ProjectKey(
-                    name, grouping=FactorVariable(held["variable"], held.get("column"), held.get("variant") or {})
+                    name,
+                    grouping=FactorVariable(
+                        held["variable"], held.get("column"), held.get("variant") or {}, name=name
+                    ),
                 )
             else:
                 out[name] = ProjectKey(name, derived=DerivedKey.from_dict(entry))
@@ -815,6 +820,19 @@ class ScidbSource(BaseSource):
                 raise ValueError(
                     f"Grouping by {group.label!r} twice would add a column "
                     f"named {factor!r}, which this table already has."
+                )
+            if factor != group.source_name:
+                # A key with a name of its own (`FactorVariable.name`): the
+                # column carried on the rows takes the key's name here, as a
+                # joined one does in `_keyed_values`.
+                if factor in frame.columns:
+                    raise ValueError(
+                        f"{group.qualified!r} is used as the key {factor!r}, and this "
+                        f"table already has a column of that name. Rename the key."
+                    )
+                frame = frame.rename(columns={group.source_name: factor})
+                Log.info(
+                    "[derived_keys] %s carried as the key %r", group.qualified, factor, layer=LAYER
                 )
             # Same labelling as a joined grouping, and as the generated code
             # (`codegen._preamble`): a row with no value is `MISSING_LEVEL`,
