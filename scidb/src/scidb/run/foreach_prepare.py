@@ -47,6 +47,7 @@ from scidb.store.database import database_or_none
 from scidb.store.database import dataset_schema_keys_of
 from scidb.store.schema_values import schema_str
 from scidb.store.unrecorded import location_text
+from scidb.store import key_scope
 from scidb.store.schema_values import canonical_discovered_combos, scidb_key_type_errors
 from scifor import ColName
 from scifor import Fixed
@@ -472,6 +473,12 @@ def _resolve_iterables(
         f"user_explicit_keys={sorted(user_explicit_keys)}"
     )
 
+    # Step 1b: the key scope this run is in (scidb.store.key_scope, e.g. a
+    # tab stated `task = ROM`). Each scoped key the step iterates takes the
+    # scope's values here, so Step 2 does not ask the database for it and a
+    # value the database has never seen still iterates.
+    _scoped = key_scope.apply_to_iterables(metadata_iterables, user_explicit_keys)
+
     # Step 2: Resolve empty lists to all distinct values from the database
     needs_resolve = [
         k for k, v in metadata_iterables.items() if isinstance(v, list) and len(v) == 0
@@ -560,6 +567,7 @@ def _resolve_iterables(
                 user_explicit_keys,
                 log=Log.debug,
                 unsupplyable_keys=_unsupplyable,
+                fixed_values=_scoped,
             )
             # O(1) per run and it decides what actually executes, so INFO:
             # 419 disk combos vs a 952-cell Cartesian product is the difference

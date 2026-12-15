@@ -1,0 +1,131 @@
+"""A hypothesis tab's key scope through the GUI's handlers (the rule and the
+store are scidb's: ``scidb/tests/test_key_scope.py``).
+Plan: .claude/plan-tab-scope-and-conditional-keys.md stage 2."""
+
+import pytest
+from scidb.store import key_scope
+
+from scistack_gui.runtime.db import get_db
+from scistack_gui.services import key_scope_service
+from scistack_gui.stores import pipeline_store as ps
+
+
+@pytest.fixture
+def tab(client):
+    return client.post("/api/hypotheses", json={"name": "ROM"}).json()["pipeline_id"]
+
+
+def _tabs(client) -> dict:
+    return client.get("/api/hypotheses").json()
+
+
+def test_a_tab_has_no_scope_until_one_is_stated(client, tab):
+    listed = {h["pipeline_id"]: h for h in _tabs(client)["hypotheses"]}
+    assert listed[tab]["key_scope"] == {}
+    assert key_scope_service.pipeline_values(get_db(), tab) == {}
+
+
+def test_stating_a_scope_stores_it_on_the_tab_only(client, tab):
+    r = client.put(f"/api/hypotheses/{tab}", json={"pipeline_id": tab, "key_scope": {"session": ["post"]}})
+    assert r.status_code == 200, r.text
+    body = _tabs(client)
+    listed = {h["pipeline_id"]: h["key_scope"] for h in body["hypotheses"]}
+    assert listed[tab] == {"session": ["post"]}
+    assert listed["main"] == {}, "the root canvas is not scoped by a tab's statement"
+    assert "post" in body["key_scope_choices"]["session"], "the values a key holds are offered"
+    # Editing the question alone leaves the scope as it is.
+    client.put(f"/api/hypotheses/{tab}", json={"pipeline_id": tab, "research_question": "Does ROM change?"})
+    assert key_scope.key_scope(tab, get_db()) == {"session": ["post"]}
+    # {} clears it.
+    client.put(f"/api/hypotheses/{tab}", json={"pipeline_id": tab, "key_scope": {}})
+    assert key_scope.key_scope(tab, get_db()) == {}
+
+
+def test_a_value_the_database_does_not_hold_yet_is_accepted_and_offered(client, tab):
+    client.put(f"/api/hypotheses/{tab}", json={"pipeline_id": tab, "key_scope": {"session": ["ROM"]}})
+    assert "ROM" in _tabs(client)["key_scope_choices"]["session"]
+
+
+def test_a_scope_on_something_that_is_not_a_schema_key_is_a_400_with_the_reason(client, tab):
+    r = client.put(f"/api/hypotheses/{tab}", json={"pipeline_id": tab, "key_scope": {"joint": ["Knee"]}})
+    assert r.status_code == 400
+    assert "Not schema keys: ['joint']" in r.text
+
+
+def test_a_node_is_in_the_scope_of_the_canvas_it_sits_on(client, tab):
+    db = get_db()
+    key_scope.set_key_scope(tab, {"session": ["post"]}, db)
+    placed = f"fn__bandpass_filter__abc::{tab}"
+    with key_scope_service.node_scope(db, placed) as values:
+        assert values == {"session": ["post"]}
+        assert key_scope.current() == {"session": ["post"]}
+    assert key_scope.current() == {}, "left on exit"
+    with key_scope_service.node_scope(db, "fn__bandpass_filter__abc") as values:
+        assert values == {}, "a node on the root canvas is in no tab's scope"
+    assert ps.list_hypotheses(db), "sanity: the tab exists"
+
+
+def test_a_matlab_command_enters_the_scope_and_leaves_it():
+    from scistack_gui.services.matlab_command_format import generate_matlab_command
+
+    def command(scope):
+        return generate_matlab_command(
+            "loadRom", "/tmp/x.duckdb", ["subject", "task"], run_id="r1", key_scope=scope
+        )
+
+    scoped = command({"task": ["ROM"]})
+    enter = """py.scidb.store.key_scope.set_ambient('{"task": ["ROM"]}');"""
+    leave = "py.scidb.store.key_scope.set_ambient(py.None);"
+    assert enter in scoped
+    assert scoped.index(enter) < scoped.index("scidb.for_each(") < scoped.rindex(leave)
+    assert scoped.count(leave) >= 2, "left on the success path and on the catch path"
+    assert "key_scope" not in command(None), "a tab with no scope writes nothing"
+
+
+def test_set_ambient_takes_the_json_a_matlab_command_passes():
+    assert key_scope.set_ambient('{"task": ["ROM"]}') == {"task": ["ROM"]}
+    assert key_scope.current() == {"task": ["ROM"]}
+    assert key_scope.set_ambient(None) == {}
+    assert key_scope.current() == {}
+
+
+def test_an_exported_python_script_runs_its_steps_inside_the_scope(client):
+    from scistack_gui.services.code_export_service import export_pipeline_to_code
+
+    db = get_db()
+    plain = export_pipeline_to_code(db, "main")["script"]
+    assert "within_key_scope" not in plain
+    key_scope.set_key_scope("main", {"session": ["post"]}, db)
+    script = export_pipeline_to_code(db, "main")["script"]
+    assert "with scidb.within_key_scope({'session': ['post']}):\n" in script
+    assert "\n    for_each(bandpass_filter, " in script, "the steps are inside the block"
+    compile(script, "exported.py", "exec")
+
+
+def test_a_scoped_tabs_step_is_offered_only_its_chains_keys(client, tab):
+    """Stage 3: the scoped key order of `session = post` is that group's chain."""
+    from scidb import set_key_order
+
+    from scistack_gui.services.execution_service import node_schema_level
+
+    db = get_db()
+    placed = f"fn__bandpass_filter__abc::{tab}"
+    before = node_schema_level(db, placed, "bandpass_filter")
+    assert set(before["offered"]) == {"subject", "session"}
+    key_scope.set_key_scope(tab, {"session": ["post"]}, db)
+    set_key_order("post only", ["session"], scope={"session": "post"}, db=db)
+    after = node_schema_level(db, placed, "bandpass_filter")
+    assert "session" in after["offered"]
+    assert set(after["offered"]) <= set(before["offered"])
+    # The same node on the root canvas is not scoped.
+    assert set(node_schema_level(db, "fn__bandpass_filter__abc", "bandpass_filter")["offered"]) == {"subject", "session"}
+
+
+def test_a_key_order_scope_takes_several_values(client):
+    r = client.post(
+        "/api/schema/key-orders",
+        json={"name": "both", "keys": ["session", "subject"], "scope": {"session": ["pre", "post"]}},
+    )
+    assert r.status_code == 200, r.text
+    stored = {o["name"]: o["scope"] for o in r.json()["orders"]}
+    assert stored["both"] == {"session": ["pre", "post"]}

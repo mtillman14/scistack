@@ -2075,7 +2075,7 @@ export interface KeyOrderUpdate {
   keys: string[]
   name: string
   scope?: {
-    [k: string]: string
+    [k: string]: string | string[]
   } | null
 }
 /**
@@ -2445,6 +2445,7 @@ export interface HypothesisUpdate {
   evidence_against?: unknown[] | null
   evidence_for?: unknown[] | null
   hypothesis_statement?: string | null
+  key_scope?: object | null
   pipeline_id: string
   research_question?: string | null
 }

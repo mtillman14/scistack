@@ -11,8 +11,13 @@ Several orders can be stored:
   Written by database creation, ``change_schema_keys`` and
   ``extend_schema_keys``, and filled from ``_schema``'s columns the first time a
   database without it opens.
-* A **scoped** order (``scope`` = planning-key values, e.g. ``{"task": "10MWT"}``)
-  is the order that planning group shows in: one preset per group.
+* A **scoped** order (``scope`` = planning-key values, e.g. ``{"task": "10MWT"}``,
+  or several values of a key, ``{"task": ["6MWT", "10MWT"]}``) is the order
+  that planning group shows in: one preset per group. It is also that group's
+  **chain**: the keys it lists are the keys the group uses, e.g. ``task = ROM``
+  with ``subject, session, task, group, joint, movement`` (:func:`chain_for`;
+  plan-tab-scope-and-conditional-keys.md stage 3). The chain is a default
+  only: where records exist, the keys they name are added to it.
 * An unscoped non-default order is a named preset the user picks.
 
 An order may list any subset of the keys; the keys it leaves out follow, in the
@@ -51,10 +56,31 @@ class KeyOrderRefused(ValueError):
     """A stored key order was refused: the message names the reason."""
 
 
+def _scope_values(value: Any) -> list[str]:
+    """One scope entry's values as text: ``"ROM"`` or ``["6MWT", "10MWT"]``."""
+    items = [value] if isinstance(value, (str, int, float)) else list(value or [])
+    return list(dict.fromkeys(str(v).strip() for v in items if str(v).strip()))
+
+
 def _scope_text(scope: "Mapping[str, Any] | None") -> "str | None":
+    """The stored spelling of a scope: one value stays text (as stored
+    before a scope could hold several), several are a list."""
     if not scope:
         return None
-    return json.dumps({str(k): str(v) for k, v in sorted(scope.items())}, sort_keys=True)
+    out: dict[str, Any] = {}
+    for key, value in sorted(scope.items()):
+        values = _scope_values(value)
+        if values:
+            out[str(key)] = values[0] if len(values) == 1 else values
+    return json.dumps(out, sort_keys=True) if out else None
+
+
+def scope_matches(scope: "Mapping[str, Any]", location: "Mapping[str, Any]") -> bool:
+    """Does *location* sit in an order's *scope*? It names every scope key
+    with one of that key's values. THE matching rule of scoped orders."""
+    return all(
+        key in location and str(location[key]) in _scope_values(value) for key, value in scope.items()
+    )
 
 
 def _rows(duck: "SciDuck") -> "list[tuple[str, str | None, int, str]]":
@@ -215,7 +241,7 @@ def _order_for(location: "Mapping[str, Any]", orders: "list[dict]", default: lis
         scope = entry["scope"]
         if not scope:
             continue
-        if all(k in location and str(location[k]) == str(v) for k, v in scope.items()):
+        if scope_matches(scope, location):
             if best is None or len(scope) > best[0]:
                 best = (len(scope), entry["keys"])
     return complete(best[1], default) if best else list(default)
@@ -239,6 +265,71 @@ def key_orders_for(locations: "Sequence[Mapping[str, Any]]", db=None) -> "list[l
     return out
 
 
+def stated_values(db=None) -> "dict[str, list[str]]":
+    """``{key: [values]}`` named by the scopes of the stored orders: values a
+    project has declared for a key, whether or not a record holds them yet."""
+    out: dict[str, list[str]] = {}
+    for entry in key_orders(db):
+        for key, value in (entry["scope"] or {}).items():
+            merged = [*out.get(key, []), *_scope_values(value)]
+            out[key] = list(dict.fromkeys(merged))
+    return out
+
+
+def keys_named_within(values: "Mapping[str, Sequence[str]]", db=None) -> list[str]:
+    """The schema keys named by a location that holds, for every key of
+    *values*, one of its values; in the default order. The truth a chain is
+    completed with."""
+    duck = _duck_of(db)
+    default = stored_default(duck) or []
+    scoped = {k: list(v) for k, v in values.items() if k in default and v}
+    if not scoped or not default:
+        return []
+    where = " AND ".join(
+        f'CAST("{key}" AS VARCHAR) IN ({", ".join("?" for _ in vals)})' for key, vals in scoped.items()
+    )
+    counts = ", ".join(f'COUNT("{key}")' for key in default)
+    row = duck.fetchone(
+        f"SELECT {counts} FROM _schema WHERE {where}",  # noqa: S608
+        [v for vals in scoped.values() for v in vals],
+    )
+    return [key for key, n in zip(default, row or [], strict=False) if n]
+
+
+def chain_for(values: "Mapping[str, Sequence[str]]", db=None) -> "list[str] | None":
+    """The keys a key scope uses (a tab scoped to ``{"task": ["ROM"]}``), or
+    None when nothing says: then every key is in play, as with no scope.
+
+    The keys of each stored order whose scope the values sit in (for every
+    key of the order's scope, *values* names it and each of its values is
+    one of the order's), then the keys the scope's own records name. Several
+    matching orders add up, in the order they are stored."""
+    duck = _duck_of(db)
+    default = stored_default(duck) or []
+    scoped = {str(k): [str(v) for v in vals] for k, vals in (values or {}).items() if vals}
+    if not scoped:
+        return None
+    chain: list[str] = []
+    used: list[str] = []
+    for entry in key_orders(duck):
+        scope = entry["scope"]
+        if not scope:
+            continue
+        if all(k in scoped and set(scoped[k]) <= set(_scope_values(v)) for k, v in scope.items()):
+            used.append(entry["name"])
+            chain.extend(k for k in entry["keys"] if k not in chain)
+    named = keys_named_within(scoped, duck)
+    chain.extend(k for k in named if k not in chain)
+    if not chain:
+        Log.debug(f"[key_orders] chain_for({scoped}): no scoped order and no record: every key is in play")
+        return None
+    # A scoped key belongs to its own chain.
+    chain.extend(k for k in scoped if k in default and k not in chain)
+    ordered = [k for k in default if k in chain] if not used else chain
+    Log.debug(f"[key_orders] chain_for({scoped}): {ordered} (orders {used or 'none'}; records name {named})")
+    return ordered
+
+
 def set_key_order(
     name: str,
     keys: Sequence[str],
@@ -247,8 +338,10 @@ def set_key_order(
     db=None,
 ) -> list[str]:
     """Store a named order, or with *scope* (planning-key values, e.g.
-    ``{"task": "10MWT"}``) the order that group shows in. It may list a subset
-    of the keys; the rest follow in the default order. Returns it completed.
+    ``{"task": "10MWT"}`` or ``{"task": ["6MWT", "10MWT"]}``) the order that
+    group shows in, which is also the group's chain (:func:`chain_for`). It
+    may list a subset of the keys; the rest follow in the default order.
+    Returns it completed.
 
     The default order is the dataset's key list and is changed through
     ``change_schema_keys``, never here."""

@@ -38,7 +38,8 @@ from typing import TYPE_CHECKING, Sequence
 from scidb.model.log import Log
 from scifor.schema import SchemaTree, as_tree
 from scidb.store import tables as table_registry
-from scidb.store import key_orders, schema_tree_store
+from scidb.store import key_orders, key_scope, schema_tree_store
+from scidb.store.key_names import same_name
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -97,8 +98,30 @@ def validate_schema_keys(keys: Sequence[str]) -> list[str]:
             raise ValueError(f"Schema key {key!r} may not contain a double quote")
         if key in seen:
             raise ValueError(f"Schema key {key!r} is listed twice")
+        twin = next((other for other in seen if same_name(other, key)), None)
+        if twin is not None:
+            raise ValueError(
+                f"Schema keys {twin!r} and {key!r} differ only by case: the database reads them as one name"
+            )
         seen.add(key)
     return keys
+
+
+def _refuse_taken_names(duck, old_keys: Sequence[str], new_keys: Sequence[str], root) -> None:
+    """A new (added or renamed-to) schema key that a derived key or a
+    Parameter already has is refused, naming the owner (``key_names.name_owners``)."""
+    from scidb.store import key_names
+
+    parameters = key_names.parameter_names_at(root)
+    for key in new_keys:
+        if key in old_keys:
+            continue
+        taken = [o for o in key_names.name_owners(duck, key, parameters=parameters) if o[0] != key_names.SCHEMA_KEY]
+        if taken:
+            raise ValueError(
+                f"{key!r} is already {key_names.owner_text(taken)}. Rename that first: "
+                "a name means one thing across schema keys, derived keys and parameters."
+            )
 
 
 def propose_schema_keys(
@@ -198,6 +221,7 @@ def change_schema_keys(
         for new in renames.values():
             if new in old_keys and new not in renames:
                 raise ValueError(f"Cannot rename a key to {new!r}: it is an existing key")
+        _refuse_taken_names(db._duck, old_keys, new_keys, root)
     except ValueError as exc:
         Log.warn(f"[schema_keys_change] refused: {exc}")
         raise SchemaKeysChangeRefused(str(exc)) from exc
@@ -537,6 +561,8 @@ def _change_in_place(db, keyed: list, new_tree: SchemaTree, renames: dict, delet
     reordered = current_order != new_keys
     key_orders.rename_keys(duck, renames)
     key_orders.write_default(duck, new_keys)
+    key_scope.rename_keys(duck, renames)
+    key_scope.drop_keys(duck, new_keys)
     result.reordered = reordered
 
     _carry_declarations(duck, renames, deleted, reason or "change_schema_keys")

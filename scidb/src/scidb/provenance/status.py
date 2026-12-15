@@ -1268,12 +1268,19 @@ def step_status(
     step = _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level)
     timings["resolve"] = time.perf_counter() - t0
     flt = None
+    # The key scope the caller is in (a tab stated `task = ROM`) narrows the
+    # verdict like a locations= selection does (key_scope.with_scope).
+    from scidb.store import key_scope
+
+    locations = key_scope.with_scope(locations)
     if locations is not None:
         from scifor.locations import LocationFilter
 
         flt = LocationFilter.of(locations)
         if flt.is_empty():
             flt = None
+        elif key_scope.current():
+            Log.info(f"[status] {step.fn_name}: counted within {key_scope.describe(key_scope.current())}")
     outs = [
         variable_status(db, step, name, variant=variant, location_filter=flt, timings=timings)
         for name in step.outputs

@@ -52,6 +52,11 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
         if n.get("type") == "functionNode" and (n.get("data") or {}).get("output_types")
     ]
     registry = _status_registry(db, {n["data"].get("label") for n in fn_nodes if n["data"].get("label")})
+    # Each node is judged inside the key scope of the tab it sits on
+    # (`task = ROM`): a chip never counts another tab's locations.
+    from scistack_gui.services import key_scope_service
+
+    stated_scopes = key_scope_service.all_stated(db)
     done = failed = 0
     slowest = (0.0, "")
     for node in fn_nodes:
@@ -72,14 +77,15 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
             if outputs != list(data["output_types"]):
                 logger.debug("[step_status] %s (%s): handles %s -> classes %s",
                              node["id"], fn_name, data["output_types"], outputs)
-            v = step_status(
-                db,
-                registry.get(fn_name) or fn_name,
-                outputs=outputs,
-                fn_registry=registry,
-                inputs=inputs or None,
-                level=data.get("schemaLevel"),
-            )
+            with key_scope_service.node_scope(db, node["id"], stated_scopes):
+                v = step_status(
+                    db,
+                    registry.get(fn_name) or fn_name,
+                    outputs=outputs,
+                    fn_registry=registry,
+                    inputs=inputs or None,
+                    level=data.get("schemaLevel"),
+                )
             verdict = _compact(v)
             if data.get("disconnected"):
                 verdict["reasons"] = [dict(DISCONNECTED_REASON), *verdict["reasons"]]

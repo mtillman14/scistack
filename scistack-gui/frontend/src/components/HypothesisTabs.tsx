@@ -38,6 +38,8 @@ import { useBackendMessage } from '../hooks/useBackendMessage'
 import { useScope } from '../context/ScopeContext'
 import ProjectExportButton from './ProjectExportButton'
 import VerifyButton from './VerifyButton'
+import KeyScopeChip from './KeyScopeChip'
+import type { KeyScope } from './keyScope'
 
 export interface HypothesisInfo {
   pipeline_id: string
@@ -46,6 +48,8 @@ export interface HypothesisInfo {
   hypothesis_statement: string
   evidence_for: string[]
   evidence_against: string[]
+  /** The key values the tab's steps run within (`{task: ["ROM"]}`); {} for none. */
+  key_scope?: KeyScope
 }
 
 interface HiddenPipelineInfo {
@@ -57,6 +61,7 @@ interface HiddenPipelineInfo {
 export default function HypothesisTabs() {
   const { breadcrumb, jumpToRoot, renameInPath, bumpGraph } = useScope()
   const [hypotheses, setHypotheses] = useState<HypothesisInfo[]>([])
+  const [scopeChoices, setScopeChoices] = useState<Record<string, string[]>>({})
   const [hiddenPipelines, setHiddenPipelines] = useState<HiddenPipelineInfo[]>([])
   const [showHidden, setShowHidden] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -73,7 +78,11 @@ export default function HypothesisTabs() {
 
   const fetchHypotheses = useCallback(() => {
     callBackend('list_hypotheses')
-      .then(d => setHypotheses((d as { hypotheses: HypothesisInfo[] }).hypotheses))
+      .then(d => {
+        const reply = d as { hypotheses: HypothesisInfo[]; key_scope_choices?: Record<string, string[]> }
+        setHypotheses(reply.hypotheses)
+        setScopeChoices(reply.key_scope_choices ?? {})
+      })
       .catch(console.error)
   }, [])
 
@@ -471,6 +480,12 @@ export default function HypothesisTabs() {
           onKeyDown={e => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
           }}
+        />
+        <KeyScopeChip
+          pipelineId={currentHyp.pipeline_id}
+          scope={currentHyp.key_scope ?? {}}
+          choices={scopeChoices}
+          onSaved={() => { fetchHypotheses(); bumpGraph() }}
         />
       </div>
     )}

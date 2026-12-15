@@ -70,6 +70,9 @@ class HypothesisUpdate(BaseModel):
     hypothesis_statement: str | None = None
     evidence_for: list | None = None
     evidence_against: list | None = None
+    #: The tab's key scope, ``{key: [values]}`` (scidb.store.key_scope).
+    #: Omitted: unchanged. ``{}``: no scope.
+    key_scope: dict | None = None
 
 
 class ExtractToSubmodule(BaseModel):
@@ -184,6 +187,7 @@ def _update_hypothesis(req: HypothesisUpdate) -> dict:
         hypothesis_statement=req.hypothesis_statement,
         evidence_for=req.evidence_for,
         evidence_against=req.evidence_against,
+        key_scope=req.key_scope,
     )
 
 

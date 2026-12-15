@@ -3052,6 +3052,7 @@ def resolve_pathinput_discovery(
     condense_numeric: bool = False,
     unsupplyable_keys: "set | None" = None,
     key_types: "dict[str, str] | None" = None,
+    fixed_values: "dict[str, list] | None" = None,
 ) -> "tuple[dict, list[dict] | None]":
     """Fill empty metadata iterables from PathInput filesystem discovery,
     then drop any key a fully static PathInput (no ``{key}`` placeholders)
@@ -3086,12 +3087,21 @@ def resolve_pathinput_discovery(
             resolution failed to fill; ``pi.placeholder_keys()`` says what this
             template could ever supply), which is why this is an input rather
             than something computed here after discovery.
+        fixed_values: ``{key: values}`` STATED for this run and not asked of
+            the disk (scidb's key scope, e.g. ``{"task": ["ROM"]}``). A fixed
+            key the template names keeps only the files under those values. A
+            fixed key the template does not name does not vote in the "every
+            iterated key is a placeholder" test either; each file found is
+            filed under each of its values (:func:`fix_discovered_combos`), so
+            a loader whose path names no task still iterates the files that
+            exist, not a product that invents ones.
 
     Returns:
         ``(metadata_iterables, discovered_combos | None)``.
     """
     if pi is None:
         return metadata_iterables, None
+    fixed_values = {k: list(v) for k, v in (fixed_values or {}).items() if k in metadata_iterables}
     metadata_iterables, discovered_combos = pi.apply_discovery(
         metadata_iterables,
         user_explicit_keys,
@@ -3131,7 +3141,13 @@ def resolve_pathinput_discovery(
     # missing file (2026-09-13; see
     # .claude/matlab-run-timing-and-phantom-combos-plan.md). The set is decided
     # before discovery runs, so a key on its way out no longer votes.
-    _iterated_keys = set(metadata_iterables.keys()) - set(unsupplyable_keys or ())
+    _iterated_keys = (
+        set(metadata_iterables.keys()) - set(unsupplyable_keys or ()) - set(fixed_values)
+    )
+    if discovered_combos is not None and fixed_values:
+        discovered_combos = fix_discovered_combos(
+            discovered_combos, fixed_values, placeholder_keys, log=log
+        )
     if discovered_combos is not None and not _iterated_keys <= placeholder_keys:
         if log is not None:
             log(
@@ -3142,6 +3158,28 @@ def resolve_pathinput_discovery(
             )
         discovered_combos = None
     return metadata_iterables, discovered_combos
+
+
+def fix_discovered_combos(
+    combos: "list[dict]", fixed_values: dict, placeholder_keys: set, log=None
+) -> "list[dict]":
+    """*combos* (one per file found) under the stated *fixed_values*: a fixed
+    key the template names keeps only the combos holding one of its values
+    (compared as text); a fixed key it does not name is added to every combo,
+    once per value."""
+    named = {k: {str(v) for v in vals} for k, vals in fixed_values.items() if k in placeholder_keys}
+    added = {k: list(vals) for k, vals in fixed_values.items() if k not in placeholder_keys}
+    kept = [c for c in combos if all(str(c.get(k)) in allowed for k, allowed in named.items())]
+    out = kept
+    for key, values in added.items():
+        out = [{**combo, key: value} for combo in out for value in values]
+    if log is not None:
+        log(
+            f"discovery under stated values {fixed_values}: {len(combos)} file(s) found, "
+            f"{len(kept)} inside {sorted(named)} -> {len(out)} combo(s) "
+            f"(added {sorted(added)}: a key the template does not name)"
+        )
+    return out
 
 
 def _get_raw_df(var_spec: Any) -> "pd.DataFrame | None":

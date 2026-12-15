@@ -148,6 +148,8 @@ from scidb.store.key_orders import (
     key_orders,
     set_key_order,
 )
+from scidb.store.key_scope import KeyScopeRefused, key_scope, set_key_scope
+from scidb.store.key_scope import within as within_key_scope
 
 # Batch execution (Layer 2 — DB-backed, no lineage)
 from scidb.run.foreach import for_each
@@ -371,6 +373,11 @@ __all__ = [
     "key_orders",
     "set_key_order",
     "delete_key_order",
+    # Key scopes (the key values a tab's steps run within; scidb.store.key_scope)
+    "KeyScopeRefused",
+    "key_scope",
+    "set_key_scope",
+    "within_key_scope",
     # Derived keys (plots and statistics only; scidb.store.derived_keys)
     "DerivedKeyRefused",
     "derived_key",

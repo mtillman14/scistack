@@ -198,6 +198,12 @@ def for_each_prepare(
     """
     # JSON text from +scidb/for_each.m -> mapping (cleanup-audit F6).
     locations = _locations_from_matlab(locations)
+    # The key scope this run is in (scidb.store.key_scope; a GUI command sets
+    # it with set_ambient): narrows combos and loaded rows through
+    # `locations`, exactly as scidb.for_each does for a Python run.
+    from scidb.store import key_scope as _key_scope
+
+    locations = _key_scope.with_scope(locations)
     from scidb.run.bindings import COMBO_KEY, RECORD_ID_COLUMN
     from scidb.run import external_loop
     from scidb.model.log import Log

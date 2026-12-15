@@ -159,6 +159,25 @@ class SaveMixin:
         self._duck.execute(
             variable_view_sql(view_name, table_name, self.dataset_schema_keys)
         )
+        from scidb.store.key_names import same_name_pairs
+
+        columns = [
+            row[0]
+            for row in self._duck.fetchall(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+                [table_name],
+            )
+        ]
+        pairs = same_name_pairs(columns, self.dataset_schema_keys)
+        if pairs:
+            # The database reads `Group` and `group` as one column name, so
+            # in the view it renames the key column (`group_1`). scidb's own
+            # readers never go through the view; this is for SQL written by hand.
+            Log.warn(
+                f"[save] {variable_class.__name__}: data column(s) named like a schema key but "
+                f"for case {pairs}. In the view \"{view_name}\" the database renames each such "
+                "key column (for example group_1). Rename the data column to avoid this."
+            )
 
     def _save_record_event(
         self: "DatabaseManager",

@@ -38,6 +38,7 @@ from scifor.project.entities_file import (
 from scistacklog import Log
 
 from scidb.model.parameter import Parameter
+from scidb.store.key_names import parameter_name_refusal
 from scidb.model.variable import BaseVariable
 
 
@@ -107,6 +108,13 @@ def materialize(declared: DeclaredEntities) -> EntitiesFile:
     for variable in declared.variables:
         result.variables[variable.name] = _make_variable_class(variable.name)
     for declared_param in declared.parameters:
+        # One name, one meaning (scidb.store.key_names): a Parameter named
+        # like a schema key is refused, so no table can hold both.
+        refusal = parameter_name_refusal(declared_param.name)
+        if refusal is not None:
+            result.errors.append(EntityError(declared_param.name, declared_param.line, refusal))
+            result.lines.pop(declared_param.name, None)
+            continue
         result.parameters[declared_param.name] = _make_parameter(
             declared_param.name, declared_param.values, declared_param.line, declared.path
         )

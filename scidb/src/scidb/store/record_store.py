@@ -30,6 +30,7 @@ from typing import Any
 import pandas as pd
 
 from scidb.model.log import Log
+from scidb.store.key_names import same_name_pairs
 from scidb.store.record_exclusion import not_excluded_sql
 from scidb.store.sciduck import SciDuck
 
@@ -130,6 +131,9 @@ def record_variable_dtype(duck, variable_name: str, dtype_json: str) -> bool:
 #: their data table ``t`` and schema location ``s``. Every per-variable read
 #: filters on ``_record.type``: ``_registered_types.table_name`` is not
 #: unique, so a shared table read without it would mix two variables.
+#: Alias prefix of the schema key columns in :meth:`RecordStore.long_frame`.
+_KEY_ALIAS = "__schema_key_"
+
 _RECORDS_OF_TYPE = (
     "JOIN _record r ON t.record_id = r.record_id "
     "LEFT JOIN _schema s ON r.schema_id = s.schema_id "
@@ -203,9 +207,17 @@ class RecordStore:
         DataFrame fetch types each column, and an integer key with one NULL
         among its rows would arrive as float64 and stringify as "1.0".
         """
+        keys = self.schema_keys()
         data_select = "".join(f', t."{column}"' for column in columns)
+        # The keys are selected under positional aliases and named in the
+        # frame afterwards. DuckDB compares column names ignoring case and
+        # renames the second of two equal ones, so a data column `Group`
+        # beside the key `group` returned the key as `group_1` and every
+        # reader of this frame failed on the missing key (Plot Studio,
+        # 2026-12-15: "['group', 'joint', 'movement'] not in index").
+        # pandas tells the two apart, so both keep their own name.
         schema_select = "".join(
-            f', CAST(s."{key}" AS VARCHAR) AS "{key}"' for key in self.schema_keys()
+            f', CAST(s."{key}" AS VARCHAR) AS "{_KEY_ALIAS}{i}"' for i, key in enumerate(keys)
         )
         query = (
             f"SELECT t.record_id{data_select}{schema_select} "
@@ -213,6 +225,13 @@ class RecordStore:
         )
         t0 = time.perf_counter()
         frame = self._duck.fetchdf(query, [type_name])
+        frame.columns = ["record_id", *columns, *keys]
+        same = same_name_pairs(columns, keys)
+        if same:
+            Log.info(
+                f"RecordStore.long_frame({type_name}): data column(s) named like a schema key "
+                f"but for case: {same}; each keeps its own name in the frame"
+            )
         Log.debug(
             f"RecordStore.long_frame({type_name}): {len(frame)} record(s), "
             f"{len(columns)} data column(s) in {time.perf_counter() - t0:.3f}s"

@@ -1156,7 +1156,11 @@ def _run_target(
         from scidb.provenance.run_summary import recording_suppressed
 
         quiet = recording_suppressed() if prep.try_run else nullcontext()
-        with relay, redirect_stdout(buf), run_origin(ORIGIN_GUI), names, quiet:
+        from scistack_gui.services import key_scope_service
+
+        # The key scope of the tab the node sits on (`task = ROM`).
+        tab_scope = key_scope_service.node_scope(run.db, run.node_id)
+        with relay, redirect_stdout(buf), run_origin(ORIGIN_GUI), names, quiet, tab_scope:
             result_tbl = for_each(
                 fn,
                 inputs=call.inputs,

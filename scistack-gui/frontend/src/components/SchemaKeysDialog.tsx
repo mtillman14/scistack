@@ -35,6 +35,8 @@ import type { RerunNodeDetail } from './DAG/runFailures'
 import { dialog, dialogTitle, overlay } from './modalStyles'
 import { declarationOf, describeBranches, formatSchemaText, parseSchemaText } from './schemaText'
 import { referenceLines, type ChangeResult } from './schemaKeysResult'
+import { parseValues } from './keyScope'
+import SchemaCanvas from './SchemaCanvas'
 
 interface Proposal {
   existing: string[]
@@ -363,7 +365,9 @@ function KeyRoles() {
   )
 }
 
-interface KeyOrderEntry { name: string; scope: Record<string, string> | null; keys: string[] }
+interface KeyOrderEntry { name: string; scope: Record<string, string | string[]> | null; keys: string[] }
+/** A scope entry's values as the dialog shows and edits them: `6MWT, 10MWT`. */
+const scopeValuesText = (v: string | string[]) => (Array.isArray(v) ? v.join(', ') : v)
 
 /**
  * Stored key orders (scidb.store.key_orders; .claude/plan-order-free-keys.md
@@ -382,6 +386,7 @@ function KeyOrders() {
   const [scopeValue, setScopeValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [suggesting, setSuggesting] = useState(false)
+  const [drawing, setDrawing] = useState(false)
 
   const take = (r: unknown) => {
     const d = r as { orders: KeyOrderEntry[]; planning_keys: string[] }
@@ -393,7 +398,9 @@ function KeyOrders() {
 
   const save = async () => {
     const keys = keysText.split(',').map(k => k.trim()).filter(Boolean)
-    const scope = scopeKey && scopeValue.trim() ? { [scopeKey]: scopeValue.trim() } : null
+    // Several values (`6MWT, 10MWT`) make one order for all of them.
+    const values = parseValues(scopeValue)
+    const scope = scopeKey && values.length > 0 ? { [scopeKey]: values.length === 1 ? values[0] : values } : null
     try {
       take(await callBackend('set_key_order', { name: name.trim(), keys, scope }))
       console.info('[SchemaKeys] key order saved', name, keys, scope)
@@ -415,17 +422,28 @@ function KeyOrders() {
     setName(o.name)
     setKeysText(o.keys.join(', '))
     const [k, v] = Object.entries(o.scope ?? {})[0] ?? ['', '']
-    setScopeKey(k); setScopeValue(v)
+    setScopeKey(k); setScopeValue(scopeValuesText(v))
   }
+
+  // Any schema key can scope an order (scidb's rule); planning keys, the
+  // usual choice, are listed first.
+  const allKeys = orders.find(o => o.name === 'default')?.keys ?? []
+  const scopeKeys = [...planning, ...allKeys.filter(k => !planning.includes(k))]
 
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ ...styles.heading, display: 'flex', justifyContent: 'space-between' }}>
         <span>Key orders (display)</span>
-        <button type="button" style={styles.small} onClick={() => setSuggesting(s => !s)}>
-          {suggesting ? 'Close suggestion' : 'Suggest from PathInputs'}
-        </button>
+        <span style={{ display: 'flex', gap: 6 }}>
+          <button type="button" style={styles.small} onClick={() => setDrawing(d => !d)} title="Draw which keys each group uses, as a graph">
+            {drawing ? 'Close canvas' : 'Draw the chains'}
+          </button>
+          <button type="button" style={styles.small} onClick={() => setSuggesting(s => !s)}>
+            {suggesting ? 'Close suggestion' : 'Suggest from PathInputs'}
+          </button>
+        </span>
       </div>
+      {drawing && <SchemaCanvas orders={orders} onSaved={() => void reload()} />}
       {suggesting && (
         <SuggestPanel
           currentKeys={orders.find(o => o.name === 'default')?.keys ?? []}
@@ -434,13 +452,14 @@ function KeyOrders() {
       )}
       <div style={styles.note}>
         The order rows nest in. A per-group order applies to one planning group in the data
-        view; nothing a record means or a step&apos;s identity depends on it.
+        view, and lists the keys that group uses: a tab scoped to that group (Within: task = ROM)
+        offers those keys as levels. Nothing a record means or a step&apos;s identity depends on it.
       </div>
       {orders.map(o => (
         <div key={o.name} style={styles.row}>
           <span style={{ ...styles.mono, minWidth: 120 }}>{o.name}</span>
           <span style={styles.tag}>
-            {o.name === 'default' ? 'the key list' : o.scope ? Object.entries(o.scope).map(([k, v]) => `${k}=${v}`).join(', ') : 'preset'}
+            {o.name === 'default' ? 'the key list' : o.scope ? Object.entries(o.scope).map(([k, v]) => `${k} = ${scopeValuesText(v)}`).join('; ') : 'preset'}
           </span>
           <span style={{ ...styles.mono, flex: 1 }}>{o.keys.join(' / ')}</span>
           {o.name !== 'default' && (
@@ -454,12 +473,12 @@ function KeyOrders() {
       <div style={styles.row}>
         <input style={{ ...styles.input, flex: '0 0 110px' }} value={name} placeholder="name" onChange={e => setName(e.target.value)} />
         <input style={styles.input} value={keysText} placeholder="task, speed (the rest follow)" onChange={e => setKeysText(e.target.value)} />
-        <select value={scopeKey} onChange={e => setScopeKey(e.target.value)} title="A planning key: the order is for one of its values">
+        <select value={scopeKey} onChange={e => setScopeKey(e.target.value)} title="The order is for these values of this key (usually a planning key, such as task)">
           <option value="">any group (preset)</option>
-          {planning.map(k => <option key={k} value={k}>{k} =</option>)}
+          {scopeKeys.map(k => <option key={k} value={k}>{k} =</option>)}
         </select>
         {scopeKey && (
-          <input style={{ ...styles.input, flex: '0 0 80px' }} value={scopeValue} placeholder="value" onChange={e => setScopeValue(e.target.value)} />
+          <input style={{ ...styles.input, flex: '0 0 130px' }} value={scopeValue} placeholder="value, or several" title="One value, or several separated by commas (6MWT, 10MWT): one order for all of them" onChange={e => setScopeValue(e.target.value)} />
         )}
         <button type="button" style={styles.small} onClick={() => void save()} disabled={!name.trim() || !keysText.trim()}>Save</button>
       </div>

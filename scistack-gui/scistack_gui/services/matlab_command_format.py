@@ -945,7 +945,7 @@ def variable_input_type_names(variable_inputs: "dict | None") -> list[str]:
     return names
 
 
-def _run_origin_lines(step: "str | None" = None) -> list[str]:
+def _run_origin_lines(step: "str | None" = None, key_scope: "dict | None" = None) -> list[str]:
     """Label the runs this script starts as GUI runs.
 
     A command the GUI generated read the intent store (column selections, run
@@ -961,10 +961,17 @@ def _run_origin_lines(step: "str | None" = None) -> list[str]:
         # like the node, so a later script run of that name is attributed
         # to it. Cleared again by _run_origin_reset_lines.
         lines.append(f"py.scidb.provenance.intent.set_ambient_step({_matlab_char(step)});")
+    if key_scope:
+        # The tab's key scope (`task = ROM`; scidb.store.key_scope): every
+        # for_each this script starts runs within it, as the Python route's
+        # `with key_scope.within(...)` does. Cleared by the reset lines.
+        import json
+
+        lines.append(f"py.scidb.store.key_scope.set_ambient({_matlab_char(json.dumps(key_scope))});")
     return lines
 
 
-def _run_origin_reset_lines(step: "str | None" = None) -> list[str]:
+def _run_origin_reset_lines(step: "str | None" = None, key_scope: "dict | None" = None) -> list[str]:
     """Put the origin back to ``script`` once the generated run is over.
 
     ``set_ambient_origin`` has no scope to exit, and a MATLAB session outlives
@@ -975,6 +982,8 @@ def _run_origin_reset_lines(step: "str | None" = None) -> list[str]:
     lines = ["py.scidb.provenance.intent.set_ambient_origin('script');"]
     if step:
         lines.append("py.scidb.provenance.intent.set_ambient_step(py.None);")
+    if key_scope:
+        lines.append("py.scidb.store.key_scope.set_ambient(py.None);")
     return lines
 
 
@@ -1157,7 +1166,7 @@ def _setup_guard_open_lines(run_id: "str | None") -> list[str]:
 
 
 def _setup_guard_close_lines(
-    db_path: str, run_id: "str | None", step: "str | None" = None
+    db_path: str, run_id: "str | None", step: "str | None" = None, key_scope: "dict | None" = None
 ) -> list[str]:
     """Close the setup guard: put the origin back, report, rethrow.
 
@@ -1169,7 +1178,7 @@ def _setup_guard_close_lines(
     return [
         "catch scistack_err__",
         "    try",
-        *[f"        {line}" for line in _run_origin_reset_lines(step)],
+        *[f"        {line}" for line in _run_origin_reset_lines(step, key_scope)],
         "    catch",
         "    end",
         *_run_marker_finish_lines(
@@ -1205,8 +1214,12 @@ def generate_matlab_command(
     step: "str | None" = None,
     where: "str | None" = None,
     declared_values: "dict | None" = None,
+    key_scope: "dict | None" = None,
 ) -> str:
     """Generate a complete MATLAB script to run a pipeline function.
+
+    *key_scope*: the key values of the tab the node sits on
+    (``{"task": ["ROM"]}``); the script's runs happen within it.
 
     Parameters
     ----------
@@ -1291,7 +1304,7 @@ def generate_matlab_command(
     # addpath entries, timed per directory (cleanup-audit F29)
     lines.extend(timing.addpath_section(addpath_dirs))
     lines.extend(
-        timing.section(_run_origin_lines(step), "scistack_t_origin__", "run_origin")
+        timing.section(_run_origin_lines(step, key_scope), "scistack_t_origin__", "run_origin")
     )
 
     lines.extend(
@@ -1322,7 +1335,7 @@ def generate_matlab_command(
             "configure_database",
         )
     )
-    lines.extend(_setup_guard_close_lines(db_path, run_id, step))
+    lines.extend(_setup_guard_close_lines(db_path, run_id, step, key_scope))
 
     if not variants:
         # No variant info — generate a template from the canvas wiring alone:
@@ -1434,10 +1447,10 @@ def generate_matlab_command(
         lines.extend(
             _run_marker_finish_lines(db_path, run_id, ok=False, indent="    ")
         )
-        lines.extend("    " + line for line in _run_origin_reset_lines(step))
+        lines.extend("    " + line for line in _run_origin_reset_lines(step, key_scope))
         lines.append("    rethrow(scistack_err__);")
         lines.append("end")
-        lines.extend(_run_origin_reset_lines(step))
+        lines.extend(_run_origin_reset_lines(step, key_scope))
         lines.extend(timing.total_lines())
         lines.extend(_run_marker_finish_lines(db_path, run_id, ok=True))
         return "\n".join(lines)
@@ -1499,10 +1512,10 @@ def generate_matlab_command(
     lines.extend(
         _run_marker_finish_lines(db_path, run_id, ok=False, indent="    ")
     )
-    lines.extend("    " + line for line in _run_origin_reset_lines(step))
+    lines.extend("    " + line for line in _run_origin_reset_lines(step, key_scope))
     lines.append("    rethrow(scistack_err__);")
     lines.append("end")
-    lines.extend(_run_origin_reset_lines(step))
+    lines.extend(_run_origin_reset_lines(step, key_scope))
     lines.extend(timing.total_lines())
     lines.extend(_run_marker_finish_lines(db_path, run_id, ok=True))
     return "\n".join(lines)
@@ -1908,6 +1921,7 @@ def generate_matlab_pipeline_command(
     entities_script: str | None = None,
     entities_file: str | None = None,
     run_id: "str | None" = None,
+    key_scope: "dict | None" = None,
 ) -> str:
     """Generate a complete MATLAB script that runs a whole GUI pipeline
     scope through ``scidb.Pipeline`` — deferred registration of every
@@ -1987,7 +2001,7 @@ def generate_matlab_pipeline_command(
     # addpath entries, timed per directory (cleanup-audit F29)
     lines.extend(timing.addpath_section(addpath_dirs))
     lines.extend(
-        timing.section(_run_origin_lines(), "scistack_t_origin__", "run_origin")
+        timing.section(_run_origin_lines(None, key_scope), "scistack_t_origin__", "run_origin")
     )
 
     all_step_path_inputs = {
@@ -2023,7 +2037,7 @@ def generate_matlab_pipeline_command(
             "configure_database",
         )
     )
-    lines.extend(_setup_guard_close_lines(db_path, run_id))
+    lines.extend(_setup_guard_close_lines(db_path, run_id, None, key_scope))
 
     all_var_types: set[str] = set()
     resolved_steps: list[tuple[str, list[dict], dict]] = []
@@ -2123,10 +2137,10 @@ def generate_matlab_pipeline_command(
     lines.extend(
         _run_marker_finish_lines(db_path, run_id, ok=False, indent="    ")
     )
-    lines.extend("    " + line for line in _run_origin_reset_lines())
+    lines.extend("    " + line for line in _run_origin_reset_lines(None, key_scope))
     lines.append("    rethrow(scistack_err__);")
     lines.append("end")
-    lines.extend(_run_origin_reset_lines())
+    lines.extend(_run_origin_reset_lines(None, key_scope))
     lines.extend(timing.total_lines())
     lines.extend(_run_marker_finish_lines(db_path, run_id, ok=True))
     return "\n".join(lines)

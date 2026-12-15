@@ -2425,7 +2425,14 @@ def node_schema_level(
     from scifor.distribute import distribute_target_choices
     from scistackplot.model.role_labels import role_label_for
 
-    offered = level_choices(db.schema_tree, levels, level.keys)
+    # In a tab with a key scope (`task = ROM`) only that scope's keys are
+    # offered (scidb.store.key_orders.chain_for owns which those are).
+    from scidb.store.key_orders import chain_for
+    from scistack_gui.services import key_scope_service
+
+    tab_scope = key_scope_service.node_values(db, node_id)
+    chain = chain_for(tab_scope, db) if tab_scope else None
+    offered = level_choices(db.schema_tree, levels, level.keys, chain=chain)
     return {
         **level.to_json(rule, offered),
         "schema_keys": list(db.dataset_schema_keys),
@@ -3013,8 +3020,11 @@ def plan_pipeline(db, pipeline_id: str, target: str = "") -> list[dict]:
     if route == "python":
         built: dict = {}
         try:
+            from scistack_gui.services import key_scope_service
+
             pipe = build_backend_pipeline(db, pipeline_id, built)
-            entries = pipe.plan(target=target or None)
+            with key_scope_service.pipeline_scope(db, pipeline_id):
+                entries = pipe.plan(target=target or None)
             compiled_nodes = {
                 spec.tag for p in built.values() for spec in p.steps
             }
@@ -3156,7 +3166,10 @@ def run_pipeline(
         pipe = _as_placed(db, pipeline_id, build_backend_pipeline(db, pipeline_id, built), built)
         # Compiled from the canvas, so it read the intent store: label every
         # run it starts (rule 3, docs/claude/intent-and-fact.md).
-        with run_origin(ORIGIN_GUI):
+        from scistack_gui.services import key_scope_service
+
+        # Inside the tab's key scope (`task = ROM`), submodules included.
+        with run_origin(ORIGIN_GUI), key_scope_service.pipeline_scope(db, pipeline_id):
             if mode == "all":
                 if pipe is built.get(f"{pipeline_id}::placed"):
                     # The as-placed runner has no own steps: run what it uses.

@@ -293,9 +293,10 @@ def _set_schema_key_type(db, req: SchemaKeyTypeUpdate) -> dict:
 class KeyOrderUpdate(BaseModel):
     name: str
     keys: list[str]
-    #: Planning-key values the order is for ({"task": "10MWT"}), or None for a
-    #: named preset.
-    scope: dict[str, str] | None = None
+    #: Planning-key values the order is for ({"task": "10MWT"}; several values
+    #: of a key as a list, {"task": ["6MWT", "10MWT"]}), or None for a named
+    #: preset.
+    scope: dict[str, str | list[str]] | None = None
 
 
 class KeyOrderDelete(BaseModel):

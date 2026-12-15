@@ -482,6 +482,15 @@ def _run_for_each(call: ForEachCall) -> "pd.DataFrame | Step | None":
 
     call = call.with_selection(where=_normalize_where(call.selection.where))
 
+    # --- The key scope this run is in (scidb.store.key_scope: a tab stated
+    #     `task = ROM`): narrows which combinations run and which rows each
+    #     call reads, through `locations`. The scoped keys' VALUES are set in
+    #     prepare (apply_to_iterables). Here, after registration, so a
+    #     deferred step takes the scope of the run that executes it. ---
+    from scidb.store import key_scope
+
+    call = call.with_selection(locations=key_scope.with_scope(call.selection.locations))
+
     # --- Resolve the active database + schema_filter/schema_keys. Seeds
     #     metadata_iterables from schema_keys when the caller used
     #     schema_keys/schema_filter instead of explicit iterables; actual DB

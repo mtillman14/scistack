@@ -262,8 +262,14 @@ def _name_checked(duck: "SciDuck", name: str, kind: str) -> str:
     name = str(name).strip()
     if not name:
         raise _refused("A derived key needs a name.")
-    if name in _schema_keys(duck):
+    from scidb.store import key_names
+
+    owners = key_names.name_owners(duck, name)
+    taken = [o for o in owners if o[0] != key_names.DERIVED_KEY or o[1] != name]
+    if any(kind == key_names.SCHEMA_KEY for kind, _ in taken):
         raise _refused(f"{name!r} is a schema key: a derived key needs a name of its own.")
+    if taken:
+        raise _refused(f"{name!r} is already {key_names.owner_text(taken)}: a derived key needs a name of its own.")
     existing = next((e for e in derived_keys(duck) if e["name"] == name), None)
     if existing is not None:
         other = kind_of(existing)

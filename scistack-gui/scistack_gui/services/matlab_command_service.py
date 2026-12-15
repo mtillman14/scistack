@@ -13,7 +13,7 @@ from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
-from scistack_gui.services import where_service
+from scistack_gui.services import key_scope_service, where_service
 
 logger = logging.getLogger(__name__)
 
@@ -1029,6 +1029,8 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         run_id=params.get("run_id"),
         # The node's step name (Q6), so a MATLAB run is named like the node.
         step=_step_name_of(db, _node_id) if _node_id else None,
+        # The key scope of the tab the node sits on (`task = ROM`).
+        key_scope=key_scope_service.node_values(db, _node_id) or None,
     )
     logger.info(
         "generate_matlab_command: fn=%s, command_length=%d", function_name, len(cmd)
@@ -1426,6 +1428,8 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         entities_script=_entities_script(),
         entities_file=_entities_file(),
         run_id=params.get("run_id"),
+        # The tab's key scope (`task = ROM`).
+        key_scope=key_scope_service.pipeline_values(db, pipeline_id) or None,
     )
     logger.info(
         "generate_matlab_pipeline_command: pipeline=%s, command_length=%d",

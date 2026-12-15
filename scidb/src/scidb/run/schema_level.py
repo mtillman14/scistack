@@ -212,14 +212,26 @@ def input_levels(duck, variable_types, path_inputs, schema_keys) -> list[list[st
 # ---------------------------------------------------------------------------
 
 
-def level_choices(tree, levels, keys) -> Offered:
+def level_choices(tree, levels, keys, chain=None) -> Offered:
     """Which level checkboxes to offer for inputs at *levels*, with *keys*
-    ticked (``SchemaTree.offered``; keys the tree does not know are ignored)."""
+    ticked (``SchemaTree.offered``; keys the tree does not know are ignored).
+
+    *chain*: the keys the step's key scope uses (``key_orders.chain_for``; a
+    tab scoped to ``task = ROM``). Then only those are offered, plus any key
+    already ticked, so a ROM step is not offered ``trial`` and ``cycle``.
+    None: no scope says, every coherent key is offered."""
     known = set(tree.keys)
-    return tree.offered(
+    offered = tree.offered(
         [[k for k in (lv or []) if k in known] for lv in levels or []],
         [k for k in keys if k in known],
     )
+    if chain is None:
+        return offered
+    kept = tuple(k for k in offered.keys if k in set(chain) or k in set(keys))
+    left_out = [k for k in offered.keys if k not in kept]
+    if left_out:
+        Log.debug(f"[level] within the key scope's chain {list(chain)}: not offered {left_out}")
+    return Offered(kept, {k: why for k, why in offered.disabled.items() if k in kept})
 
 
 def resolve_schema_level(

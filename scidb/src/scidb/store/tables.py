@@ -1123,6 +1123,20 @@ SCHEMA_KEY_ORDER = _core_log(
     kept="the dataset's key orders: they go with the keys, not with the data",
 )
 
+# Key scopes (scidb.store.key_scope, THE owner): the schema key values a group
+# of steps runs within, e.g. scope = a hypothesis tab's pipeline id, key =
+# "task", values = '["ROM"]'. Append-only: one logical row per (scope, key).
+KEY_SCOPE = _core_log(
+    "_key_scope",
+    columns={
+        "scope": "VARCHAR NOT NULL",
+        "key": "VARCHAR NOT NULL",
+        "values": "VARCHAR",
+    },
+    keys=("scope", "key"),
+    kept="what each tab is scoped to: a statement about the pipeline, not data",
+)
+
 # The project's derived keys (scidb.store.derived_keys, THE owner): a key
 # read off another key's levels, or off a table-valued variable's column
 # names (``source`` NULL). Plots and statistics only; no record and no

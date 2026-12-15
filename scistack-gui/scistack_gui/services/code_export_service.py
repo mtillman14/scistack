@@ -442,6 +442,12 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     libraries = sorted({lib for spec in steps if (lib := library_of(spec.fn))})
     if libraries:
         lines += [f"import {lib}" for lib in libraries] + [""]
+    # The tab's key scope (`task = ROM`): the script's steps run inside it,
+    # as the GUI's run does (scidb.within_key_scope).
+    from scistack_gui.services import key_scope_service
+
+    tab_scope = key_scope_service.pipeline_values(db, pipeline_id)
+    header_len = len(lines)
     for spec in steps:
         fn_name = function_name(spec.fn)
         outputs = [o for o in spec.outputs if isinstance(o, type)]
@@ -483,6 +489,16 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
         call += ")"
         lines.append(call)
         lines.append("")
+
+    if tab_scope and len(lines) > header_len:
+        body = [("    " + line if line else line) for line in lines[header_len:]]
+        lines[header_len:] = [
+            "import scidb",
+            "",
+            f"with scidb.within_key_scope({tab_scope!r}):",
+            *body,
+        ]
+        logger.info("[export] %s: steps written within key scope %s", pipeline_id, tab_scope)
 
     skip_lines, warnings = _skip_comments(db, pipeline_id, "#")
     lines.extend(skip_lines)
@@ -799,6 +815,17 @@ def _generate_matlab_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     iter_args = _matlab_iteration_args(schema_iterables)
 
     lines = [_matlab_header(db), ""]
+    # The tab's key scope (`task = ROM`), entered before the steps and left
+    # after them (MATLAB has no `with`; scidb.store.key_scope.set_ambient).
+    import json
+
+    from scistack_gui.services import key_scope_service
+
+    tab_scope = key_scope_service.pipeline_values(db, pipeline_id) if order else {}
+    if tab_scope:
+        scope_text = json.dumps(tab_scope).replace("'", "''")
+        lines += [f"py.scidb.store.key_scope.set_ambient('{scope_text}');", ""]
+        logger.info("[export] %s: steps written within key scope %s", pipeline_id, tab_scope)
     for i in order:
         fn_label, target, options = steps[i]
         inputs = build_run_inputs(target, fn_label, db, node_id=target.get("node_id"))
@@ -825,6 +852,9 @@ def _generate_matlab_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
             lines.append(comment)
         lines.append(call)
         lines.append("")
+
+    if tab_scope:
+        lines += ["py.scidb.store.key_scope.set_ambient(py.None);", ""]
 
     skip_lines, warnings = _skip_comments(db, pipeline_id, "%")
     from scistack_gui.services.matlab_command_service import unapplied_bindings

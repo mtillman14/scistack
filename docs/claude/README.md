@@ -102,6 +102,8 @@ Rules:
 - [Node re-keying race and per-node glue resolution](node-rekey-and-per-node-glue.md) — `node-rekey-and-per-node-glue.md` (two builds re-keying one hand-placed node; MATLAB command resolving edges per function, not per node)
 - [Pending Constants in scistack-gui](scistack-gui-pending-constants.md) — `scistack-gui-pending-constants.md`
 - [Branched schema keys](branched-schema-keys.md) — `branched-schema-keys.md`
+- [Tab scope and key chains](tab-scope.md) — `tab-scope.md`
+- [Name rules: keys, derived keys, parameters](name-rules.md) — `name-rules.md`
 - [Planning keys, ragged keys and "not recorded"](planning-keys.md) — `planning-keys.md`
 - [Schema keys: order, contiguity and gaps](schema-hierarchy-contiguity.md) — `schema-hierarchy-contiguity.md`
 - [SciStack Project Setup Guide](scistack-gui-project-setup-guide.md) — `scistack-gui-project-setup-guide.md`

@@ -40,6 +40,7 @@ from sciduckdb import (
 
 from scidb.provenance import query as provenance_query
 from scidb.store import schema_types
+from scidb.store import key_names
 from scidb.store import schema_tree_store
 from scidb.store.record_exclusion import not_excluded_sql
 from scidb.run.bindings import variant_signature
@@ -705,6 +706,14 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
                 except Exception:
                     self._duck.close()  # a refused tree must not leave the file locked
                     raise
+
+            with timer.phase("name_conflicts"):
+                # A project that already has one name for two things still
+                # opens; each conflict is a WARN saying what to rename.
+                try:
+                    key_names.conflicts(self._duck)
+                except Exception as exc:
+                    Log.debug(f"[names] conflicts not checked: {exc!r}")
 
             with timer.phase("schema_key_types"):
                 self._refresh_schema_key_types()

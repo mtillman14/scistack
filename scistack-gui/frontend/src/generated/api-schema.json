@@ -3002,6 +3002,19 @@
           ],
           "default": null
         },
+        "key_scope": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "tsType": "object",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "pipeline_id": {
           "type": "string"
         },
@@ -3276,7 +3289,17 @@
           "anyOf": [
             {
               "additionalProperties": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
               },
               "type": "object"
             },

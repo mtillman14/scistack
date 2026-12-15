@@ -590,6 +590,12 @@ def rename_declaration(kind: str, old: str, new: str) -> dict:
         return {"ok": False, "error": err, "reason": "invalid_name"}
     if new == old:
         return {"ok": True, "name": old, "unchanged": True}
+    if kind == "parameter":
+        from scidb.store.key_names import parameter_name_refusal
+
+        refusal = parameter_name_refusal(new)
+        if refusal:
+            return {"ok": False, "error": f"'{new}': {refusal}.", "reason": "invalid_name"}
     if _resolves_as_any_kind(new):
         logger.info(
             "[target_file_service] Refusing to rename %s '%s' -> '%s': the new "

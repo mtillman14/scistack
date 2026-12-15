@@ -84,7 +84,15 @@ def list_hypotheses() -> dict:
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.runtime.db import get_db
 
-    return {"hypotheses": ps.list_hypotheses(get_db())}
+    db = get_db()
+    from scistack_gui.services import key_scope_service
+
+    hypotheses = ps.list_hypotheses(db)
+    stated = key_scope_service.all_stated(db)
+    for hyp in hypotheses:
+        # The tab's key scope (`task = ROM`); {} when it has none.
+        hyp["key_scope"] = stated.get(hyp["pipeline_id"], {})
+    return {"hypotheses": hypotheses, "key_scope_choices": key_scope_service.choices(db)}
 
 
 def create_hypothesis(name: str) -> dict:
@@ -101,10 +109,18 @@ def update_hypothesis(
     hypothesis_statement: str | None = None,
     evidence_for: list | None = None,
     evidence_against: list | None = None,
+    key_scope: dict | None = None,
 ) -> dict:
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.runtime.db import get_db
 
+    if key_scope is not None:
+        # scidb owns the rule and the store; its refusal (a ValueError) is
+        # the handler's 400 with the reason.
+        from scidb import set_key_scope
+
+        stored = set_key_scope(pipeline_id, key_scope, db=get_db())
+        logger.info("[key_scope] %s set to %s", pipeline_id, stored)
     ps.update_hypothesis(
         get_db(),
         pipeline_id,
