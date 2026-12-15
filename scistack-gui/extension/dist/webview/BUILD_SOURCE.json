@@ -1,7 +1,7 @@
 {
  "hash": "3f7027243e2ce91d014c60cc8275f480e45a9f3e0cbd556237b2f6fc63242207",
  "target": "webview",
- "commit": "53641f25-dirty",
+ "commit": "167026bb",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
