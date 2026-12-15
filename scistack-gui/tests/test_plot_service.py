@@ -2257,8 +2257,7 @@ def test_schema_keys_no_longer_write_row_filters():
     silently disagreed with the location filter it sits beside.
 
     Asserted on the source because the alternative is a browser: the section
-    renders one button, and `setLevelFilter` must be reachable only from the
-    Filters section below it.
+    renders one button, and nothing in the rail may write a per-column Filter.
     """
     # The rail groups live in PlotStudioRail.tsx since the grug plotstudio_split.
     source = _frontend_source("frontend/src/components/PlotStudio/PlotStudioRail.tsx")
@@ -2283,16 +2282,12 @@ def test_schema_keys_no_longer_write_row_filters():
     )
     assert "setLocationPickerOpen" in body, "the section should open the picker"
 
-    # `setLevelFilter` itself survives — the Filters section (non-schema
-    # factors: a struct's fields, a joined group variable) still needs it.
-    # The rail uses it; its definition lives in whichever PlotStudio state
-    # hook owns its section (use*.tsx since the grug plotstudio_split).
-    assert "setLevelFilter" in source.split(body, 1)[1], "the Filters section lost setLevelFilter"
-    from pathlib import Path
-
-    studio = Path(__file__).parent.parent / "frontend/src/components/PlotStudio"
-    defined = [p.name for p in studio.glob("*.tsx") if "const setLevelFilter" in p.read_text()]
-    assert defined, "setLevelFilter is no longer defined anywhere in PlotStudio"
+    # The Filters section left the rail with the Derived keys window
+    # (.claude/plan-derived-keys-window.md): rows are kept by a where key's
+    # "Only where" on the key board, so nothing in the rail writes a
+    # per-column Filter or a range filter any more.
+    for gone in ("setLevelFilter", "setRangeFilter", "<LevelPicker", "<RangeFilter", 'title="Filters"'):
+        assert gone not in source, f"the rail still has {gone}: the Filters section was removed, not hidden"
 
 
 def test_the_picker_only_ever_reads():
