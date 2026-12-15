@@ -1170,7 +1170,7 @@ DERIVED_KEY_DEFINITION = _core_log(
     "_derived_key_definition",
     columns={
         "key_name": "VARCHAR NOT NULL",
-        "kind": "VARCHAR NOT NULL",
+        "kind": "VARCHAR",
         "definition": "VARCHAR",
     },
     keys=("key_name",),
