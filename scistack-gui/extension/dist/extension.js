@@ -1202,10 +1202,13 @@ var DagPanel = class {
             msg.params ?? {}
           );
           if (method === "get_pipeline") {
-            const scope = (msg.params ?? {}).pipeline_id;
-            if (!scope || scope === "main") {
+            const graph = result;
+            const relay = graph?.whole_pipeline === true;
+            console.debug(
+              `[side] get_pipeline '${graph?.pipeline_id}' ${relay ? "relayed" : "not relayed: not a whole pipeline"}`
+            );
+            if (relay)
               relayGraph(this.session.id, result);
-            }
           }
           this.panel.webview.postMessage({
             id: msg.id,
