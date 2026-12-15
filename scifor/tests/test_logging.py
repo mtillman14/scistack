@@ -389,3 +389,18 @@ def test_a_genuinely_empty_run_does_not_warn(caplog):
     assert not any(
         "every one of" in m for m in messages(caplog, logging.WARNING)
     )
+
+
+def test_failure_warn_describes_what_the_function_received(caplog):
+    """A function written for one struct, handed a combo's several rows: the
+    WARN says what arrived (scistack-debug.log 2026-12-14)."""
+    set_schema(["subject"])
+    df = pd.DataFrame({"subject": [1, 1], "emg": [{"RHAM": 1}, {"RHAM": 2}]})
+    with caplog.at_level(logging.WARNING, logger="scifor"):
+        for_each(
+            lambda data: data["RHAM"],
+            inputs={"data": scifor.ColumnSelection(df, ["emg"])},
+            subject=[1],
+        )
+    (warn,) = [m for m in messages(caplog) if m.startswith("iteration failed")]
+    assert "received: data=ndarray[object] 2 of dict" in warn

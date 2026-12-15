@@ -3,6 +3,7 @@
 // docs/claude/grugbrain-principles.md); PlotStudio.tsx is the consumer.
 import type { PlotTypeSummary, SlotChoice } from './plotTypes'
 import type { GroupByInfo } from './groupBy'
+import type { BoardReport } from './keyBoardCore.js'
 export type { GroupByInfo, GroupByOffer } from './groupBy'
 import { type Role as PlotSpecRole, type FactorVariable as GeneratedFactorVariable, type Filter as GeneratedFilter, type PlotSpec } from '../../generated/api-types'
 import { type KindTile } from './kindTiles'
@@ -495,6 +496,9 @@ export interface Capabilities {
   /** Figure > "One panel per": every key inside the figure and whether it
    *  is a panel each (`capability.panel_key_report`, the one list). */
   panel_keys?: { key: string; panel: boolean }[]
+  /** The key board: every key's row, and what each move would draw and
+   *  write (`scistackplot.model.board`, the one owner). */
+  board?: BoardReport
   /** Axis lines, each with why it is not drawn, or null. */
   references?: { variable: string; axis: string; problem: string | null }[]
 }

@@ -458,6 +458,9 @@ class PlotSpecWire(_Wire):
     figure_level: str | None = _absent()
     mark_level: str | None = _absent()
     key_order: list[str] | None = _absent()
+    #: The keys that make the figures, as a set (the key board's "Separate
+    #: figures"); [] is one figure of everything.
+    figure_by: list[str] | None = _absent()
     #: Key comparisons: [[left, right]] (agree) or [[left, right, "ne"]] (differ).
     key_matches: list[list[str]] | None = _absent()
 

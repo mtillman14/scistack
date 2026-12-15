@@ -5,6 +5,18 @@ and the toolbar over the figure. This file answers "where does control X go,
 and which field does it write?" when a control is added or moved.
 The design history is in `.claude/plot-studio-sidebar-redesign.md`.
 
+## The key board (2026-12-14)
+
+Where each key goes (figures, panels, lines, averaged) is ONE control, pinned
+above the tabs: [plot-key-board.md](plot-key-board.md). It replaced "One
+figure per" (`OneFigurePer`), each layer's "One line per" (`GroupByRow.tsx`)
+and Figure > Panels "One panel per" (`PanelKeys`), which are gone, with the
+reducer actions `setFigureLevel`, `setLayerGroupBy` and `setArrangement`.
+Rows below that name those three describe the rail as it was. The named
+comparison's "Plot: all / only" select and the layer's "Rows" select moved
+onto the board ("Only where"). Figure > Key order stays: it orders the
+keys, and cannot change which row of the board a key is in.
+
 ## Layers and Figure tabs (2026-12-13, later the same day)
 
 The rail's two LEVELS of settings are two tabs (`railTab` / `showRailTab` in

@@ -23,7 +23,6 @@ import {
   removeGroupingVariable,
   groupingName,
   LAYER_ROW,
-  setArrangement,
   setFigureLevel,
   setKeyOrder,
   setLayerKind,
@@ -138,70 +137,6 @@ test('a figure level below the default mark level drops that default; one above 
 
 // ---- one panel per ---------------------------------------------------------------
 
-test('a panel is stored as facet; a key goes back to the axes with nothing stored', () => {
-  const spec: PlotSpec = { figure_level: 'subject', layers: [] }
-  const panels = setArrangement(spec, 'session', 'panels', KEYS)
-  assert.deepEqual([panels.roles, panels.groups], [{ session: 'facet' }, []])
-
-  const axes = setArrangement(panels, 'session', 'axes', KEYS)
-  assert.deepEqual([axes.roles, axes.groups], [{}, []])
-
-  // Several keys between panels at once.
-  const two = setArrangement(panels, 'trial', 'panels', KEYS)
-  assert.deepEqual(two.roles, { session: 'facet', trial: 'facet' })
-})
-
-test('a table\'s columns share the axes only when told, and a panel each is said aloud', () => {
-  const spec: PlotSpec = { figure_level: 'subject', layers: [] }
-  const axes = setArrangement(spec, 'ColName', 'axes', [...KEYS, 'ColName'], [], true)
-  assert.deepEqual([axes.roles, axes.groups], [{ ColName: 'group' }, ['ColName']])
-  const back = setArrangement(axes, 'ColName', 'panels', [...KEYS, 'ColName'], [], true)
-  assert.deepEqual([back.roles, back.groups], [{ ColName: 'facet' }, []])
-})
-
-test('a role saved as "same axes" is replaced, and arranging never touches the colour', () => {
-  const spec: PlotSpec = { figure_level: 'subject', roles: { session: 'group' }, groups: ['session'], color: 'session', layers: [] }
-  const panels = setArrangement(spec, 'session', 'panels', KEYS)
-  assert.deepEqual([panels.roles, panels.groups, panels.color], [{ session: 'facet' }, [], 'session'])
-})
-
-test('arranging one key leaves another key\'s colour alone', () => {
-  const spec: PlotSpec = { figure_level: 'subject', roles: { trial: 'group' }, groups: ['trial'], color: 'trial', layers: [] }
-  const next = setArrangement(spec, 'session', 'panels', KEYS)
-  assert.deepEqual([next.roles, next.groups, next.color], [{ trial: 'group', session: 'facet' }, ['trial'], 'trial'])
-})
-
-test('the panels own their keys: every layer that has the key is split by it, ticked or not', () => {
-  // The user's report (2026-12-13): ColName ticked under "One panel per"
-  // while the layer's "One line per" left it out, so it was averaged.
-  const order = ['subject', 'cycle', 'muscle', 'ColName']
-  const layer = { name: 'EMG', kind: 'line', slots: {} }
-  const spec = { figure_level: 'cycle', layers: [layer, { name: 'Other', kind: 'line', slots: {} }] } as unknown as PlotSpec
-  const split = [
-    { name: 'EMG', figure_keys: ['subject', 'cycle'], keys: ['muscle'], panel_keys: [], offered: ['muscle', 'ColName'] },
-    // A layer whose table has no such key is left alone.
-    { name: 'Other', figure_keys: ['subject', 'cycle'], keys: [], panel_keys: [], offered: [] },
-  ]
-  const ticked = setArrangement(spec, 'ColName', 'panels', order, split, true)
-  assert.deepEqual(ticked.roles, { ColName: 'facet' })
-  assert.deepEqual(ticked.layers?.[0].group_by, ['subject', 'cycle', 'muscle', 'ColName'])
-  assert.equal('group_by' in (ticked.layers?.[1] ?? {}), false)
-
-  // Unticked: back on the same axes and still TICKED in "One line per"
-  // (nothing is averaged by surprise).
-  const reported = [{ name: 'EMG', figure_keys: ['subject', 'cycle'], keys: ['muscle'], panel_keys: ['ColName'], offered: ['muscle'] }]
-  const unticked = setArrangement(ticked, 'ColName', 'axes', order, reported, true)
-  assert.deepEqual(unticked.roles, { ColName: 'group' })
-  assert.deepEqual(unticked.layers?.[0].group_by, ['subject', 'cycle', 'muscle', 'ColName'])
-
-  // A key the layer averaged is split once it is a panel.
-  const averaged = [{ name: 'EMG', figure_keys: ['subject', 'cycle'], keys: [], panel_keys: [], offered: ['muscle', 'ColName'] }]
-  const muscle = setArrangement(spec, 'muscle', 'panels', order, averaged)
-  assert.deepEqual(muscle.layers?.[0].group_by, ['subject', 'cycle', 'muscle'])
-})
-
-// ---- key order -----------------------------------------------------------------
-
 test('reordering the keys keeps where each key inside the figure was placed', () => {
   // Seen in the browser (2026-12-12): session and trial both panels, trial
   // moved above session, and both were back on the axes.
@@ -315,3 +250,17 @@ test("removing a grouping variable takes it out of each layer's Group by and Col
   assert.equal('colour_by' in next.layers[0], false)
 })
 
+
+test('a grouping variable that was a figure key leaves the figures with it', () => {
+  // In the browser (2026-12-14): figures per Side, ✕ on Side, and the plot
+  // kept a figure key it no longer had: 12 figures instead of 1.
+  const spec: PlotSpec = {
+    figure_by: ['subject', 'Side'], figure_level: 'Side', key_order: ['subject', 'Side', 'trial'],
+    factor_variables: [{ variable: 'Side' }], layers: [],
+  }
+  const next = removeGroupingVariable(spec, 'Side')
+  assert.deepEqual(next.figure_by, ['subject'])
+  assert.equal(next.figure_level, 'subject', 'the last key left')
+  const only = removeGroupingVariable({ ...spec, figure_by: ['Side'] }, 'Side')
+  assert.deepEqual([only.figure_by, only.figure_level], [[], '*'])
+})

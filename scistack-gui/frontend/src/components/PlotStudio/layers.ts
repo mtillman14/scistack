@@ -11,7 +11,7 @@
  */
 
 import type { Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
-import { layersFollowingKey } from './derivedKeys.js'
+import { figuresFollowingKey, layersFollowingKey } from './derivedKeys.js'
 
 /** `scistackplot.WHOLE_DATASET`: one figure for everything. */
 export const WHOLE_DATASET = '*'
@@ -136,6 +136,7 @@ export function removeGroupingVariable<S extends PlotSpec>(spec: S, name: string
     else delete next.key_order
   }
   if (spec.figure_level === name) next.figure_level = WHOLE_DATASET
+  Object.assign(next, figuresFollowingKey(spec, name, null))
   if (spec.mark_level === name) delete next.mark_level
   return next
 }
@@ -157,73 +158,6 @@ export function moveKeyTo(order: string[], key: string, index: number): string[]
  *  whether a key splits at all; this only places it. (Until 2026-12-12 there
  *  were also "Automatic" and "by colour": the first now always means the
  *  default below, and colour is each layer's Colour by.) */
-export type Arrangement = 'axes' | 'panels'
-
-export const ARRANGEMENT_LABELS: Record<Arrangement, string> = {
-  axes: 'On the same axes',
-  panels: 'In separate panels',
-}
-
-/** One row of Figure > "One panel per": a key drawn inside the figure and
- *  whether it is a panel each. The list is the backend's
- *  (`capabilities.panel_keys`, `capability.panel_key_report`): this file
- *  used to work the rows out from each layer's "One line per", so a key
- *  could be shown ticked for panels while a layer averaged it (2026-12-13). */
-export interface PanelKeyRow {
-  key: string
-  panel: boolean
-}
-
-/** What a layer's "One line per" reports (`capabilities.layers[].group_by`),
- *  as far as placing a key needs it. */
-export interface LayerSplit {
-  name: string
-  figure_keys: string[]
-  /** The keys ticked in "One line per". */
-  keys: string[]
-  /** The keys split by the figure's panels (never offered to the layer). */
-  panel_keys: string[]
-  /** Every key "One line per" offers the layer, ticked or not. */
-  offered: string[]
-}
-
-/** Tick or untick `key` in Figure > "One panel per".
- *
- *  The panels own their keys: a panel key always splits the marks
- *  (`scistackplot.model.partition.split_set`), so "One line per" cannot
- *  contradict this. Every layer that has the key (`layers`) gets it in its
- *  stored set either way: ticked, it is a panel each; unticked, it comes back
- *  to "One line per" TICKED, on the same axes, so nothing is averaged by
- *  surprise (user, 2026-12-13).
- *
- *  Stored: `facet` for a panel each. For the same axes nothing, except a
- *  table's columns (`isField`), which are a panel each unless told `group`.
- *  `keys` is the plot's key order (outermost first), which orders what is
- *  written. The colour is not touched: it is paint. */
-export function setArrangement<S extends PlotSpec>(
-  spec: S, key: string, how: Arrangement, keys: string[], layers: LayerSplit[] = [], isField = false,
-): S {
-  const roles: Record<string, string> = { ...(spec.roles ?? {}) }
-  if (how === 'panels') roles[key] = 'facet'
-  else if (isField) roles[key] = 'group'
-  else delete roles[key]
-  const grouped = new Set((spec.groups ?? []).filter(name => name !== key))
-  if (roles[key] === 'group') grouped.add(key)
-  const ordered = [...keys.filter(name => grouped.has(name)), ...[...grouped].filter(name => !keys.includes(name))]
-  let next: S = { ...spec, roles: roles as S['roles'], groups: ordered }
-  for (const layer of layers) {
-    if (!layer.offered.includes(key) && !layer.panel_keys.includes(key)) continue
-    const inside = new Set([...layer.keys, ...layer.panel_keys, key])
-    const set = [
-      ...layer.figure_keys,
-      ...keys.filter(name => inside.has(name) && !layer.figure_keys.includes(name)),
-      ...[...inside].filter(name => !keys.includes(name) && !layer.figure_keys.includes(name)),
-    ]
-    next = setLayerGroupBy(next, layer.name, set)
-  }
-  return next
-}
-
 /** One `[key, value]` step: a location the Data view opened Plot Studio ON. */
 export type FigureStep = [string, string]
 
@@ -617,14 +551,6 @@ export function setShade<S extends PlotSpec>(spec: S, shade: 'gradient' | 'mono'
     return shade === 'mono' ? withoutKey(l, 'shade') : { ...l, shade }
   })
   return { ...spec, layers }
-}
-
-/** "Group by": the keys that split a layer's records into marks
- *  (`scistackplot.model.partition`, the owner of what a set means). The set
- *  replaces the older level and Summary switch, which are dropped so one
- *  field says it. */
-export function setLayerGroupBy<S extends PlotSpec>(spec: S, name: string, keys: string[]): S {
-  return mapLayer(spec, name, l => ({ ...withoutKey(withoutKey(l, 'level'), 'summary'), group_by: [...keys] }))
 }
 
 /** What the backend says about one function a layer may be drawn by

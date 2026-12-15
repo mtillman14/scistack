@@ -1850,6 +1850,35 @@ class PlotSpec:
     #: lacks is ignored. ``model.levels.ordered_keys`` is the one rule,
     #: ``reduce.layers.reorder_keys`` applies it to a plot's table.
     key_order: list[str] = field(default_factory=list)
+    #: The keys that make the FIGURES, as a set: one figure per combination
+    #: of their levels ("Separate figures" on Plot Studio's key board). None
+    #: = not said: ``figure_level`` and ``key_order`` say it, as before.
+    #: ``[]`` is one figure for the whole dataset.
+    #:
+    #: THE owner of "which keys make figures" when set: ``figure_level`` and
+    #: ``key_order`` are then DERIVED from it, here at construction
+    #: (``partition.figure_nesting``), so every reader of those two fields
+    #: sees the set without knowing it exists. A level is a cut in an order,
+    #: so "one figure per joint" used to mean re-ordering the keys, which
+    #: took other keys out of the figures (scistack-debug.log 2026-12-14);
+    #: a set names its keys and touches no other.
+    #: Plan ``.claude/plan-plot-studio-key-board.md``, stage 1.
+    figure_by: list[str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.figure_by is None:
+            return
+        from .partition import figure_nesting
+
+        order, level = figure_nesting(self.figure_by, self.key_order)
+        if self.figure_level not in (None, level):
+            Log.warn(
+                "[figure_by] figures per %s, but figure_level says %r: the set wins (level %r)",
+                list(self.figure_by), self.figure_level, level, layer="scistackplot",
+            )
+        object.__setattr__(self, "figure_by", list(dict.fromkeys(self.figure_by)))
+        object.__setattr__(self, "key_order", order)
+        object.__setattr__(self, "figure_level", level)
 
     # ---- convenience accessors ------------------------------------------
 
@@ -2112,6 +2141,8 @@ class PlotSpec:
             "figure_level": self.figure_level,
             "mark_level": self.mark_level,
             "key_order": list(self.key_order) or None,
+            # [] is a statement (one figure of everything); None is absent.
+            "figure_by": None if self.figure_by is None else list(self.figure_by),
         }
         # Only a spec handed facts for one resolve (`diffbars.with_derived`)
         # carries them: the request payload is how they reach the resolve.
@@ -2187,6 +2218,7 @@ class PlotSpec:
             figure_level=raw.get("figure_level"),
             mark_level=raw.get("mark_level") or None,
             key_order=[str(key) for key in (raw.get("key_order") or [])],
+            figure_by=None if raw.get("figure_by") is None else [str(key) for key in raw["figure_by"]],
             key_matches=[key_match(pair) for pair in (raw.get("key_matches") or [])],
         )
 

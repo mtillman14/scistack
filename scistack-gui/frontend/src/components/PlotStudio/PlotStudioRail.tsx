@@ -31,7 +31,7 @@ import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { withOption, withSlot } from './plotTypes'
 import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
-import { ShelvesSection, PanelKeys, offersPanelKeys } from './FigureGroup'
+import { ShelvesSection } from './FigureGroup'
 import { KeyComparisons } from './KeyComparisons'
 import { ComparisonKeysEditor } from './ComparisonKeysEditor'
 
@@ -953,19 +953,19 @@ export function StatisticsGroup({ s }: { s: PlotStudioState }) {
 }
 
 /** Figure > Panels: everything about panels, in the order it is decided.
- *  Which keys are a panel each (`PanelKeys`), the grid they are laid on
+ *  Which keys are a panel each is the key board's (KeyBoard.tsx); here the
+ *  grid they are laid on
  *  (`PanelGridControls`), then one panel's own y limits and y title
  *  (`PanelsSection`). Nothing when the figure has none of the three. */
 export function FigurePanelsSection({ s }: { s: PlotStudioState }) {
   const { spec, faceted, panelMeta, setPanelOverrides, setStyle } = s
   const perPanel = offersPanels(panelMeta) && panelMeta
-  if (!offersPanelKeys(s) && !faceted && !perPanel) return null
+  if (!faceted && !perPanel) return null
   return (
     <Section
       title="Panels"
-      hint="Which keys get a panel per level; then the grid: set rows or columns (the other follows from the number of panels) and name what belongs in each one, blank takes whatever is left, in order; then settings for one panel over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure."
+      hint="Which keys get a panel each is chosen on the board above (Separate panels). Here, the grid: set rows or columns (the other follows from the number of panels) and name what belongs in each one, blank takes whatever is left, in order; then settings for one panel over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure."
     >
-      <PanelKeys s={s} />
       {faceted && <PanelGridControls s={s} />}
       {perPanel && (
       <PanelsSection

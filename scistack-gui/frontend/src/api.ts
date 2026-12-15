@@ -504,6 +504,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     plot_describe_function: { path: '/api/plot/describe-function', method: 'POST', body: true },
     plot_capabilities:      { path: '/api/plot/capabilities', method: 'POST', body: true },
     plot_resolve:           { path: '/api/plot/resolve', method: 'POST', body: true },
+    plot_mark_members:      { path: '/api/plot/mark-members', method: 'POST', body: true },
     plot_variant_graph:     { path: '/api/plot/variant-graph', method: 'POST', body: true },
     plot_grouping_graph:    { path: '/api/plot/grouping-graph', method: 'POST', body: true },
     plot_grouping_columns:  { path: '/api/plot/grouping-columns', method: 'POST', body: true },

@@ -1037,6 +1037,42 @@ def per_combo_chain(chain: Sequence[GlueSpec]) -> list[GlueSpec]:
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
+
+
+def _describe_glue_input(value: Any) -> str:
+    """'a DataFrame with columns [...]' / 'a dict with keys [...]' / 'a float':
+    what a glue was given, for the note on its error."""
+    import pandas as pd
+
+    if isinstance(value, pd.DataFrame):
+        return f"a DataFrame with columns {[str(c) for c in value.columns][:20]}"
+    if isinstance(value, dict):
+        return f"a dict with keys {[str(k) for k in value][:20]}"
+    return f"a {type(value).__name__}"
+
+
+def _call_glue(spec: GlueSpec, value: Any, param: str) -> Any:
+    """Call one glue body. Its own error is re-raised UNCHANGED (type and
+    traceback: :func:`scifor.failures.failure_from_exception` finds the
+    user's line in it), with a note naming the glue, the input, and what the
+    glue was given. The note reaches the journal through
+    :func:`scifor.failures.exception_message`; without it a glue's
+    ``KeyError: 'seconds'`` named neither the glue nor the input
+    (run=c94d0f1b, 2026-12-14)."""
+    try:
+        return spec.call(value)
+    except GlueError:
+        raise
+    except Exception as exc:
+        given = _describe_glue_input(value)
+        exc.add_note(f"in glue '{spec.name}' on input '{param}', given {given}")
+        Log.debug(
+            f"[glue] '{param}': {spec.name} raised {type(exc).__name__}: {exc} "
+            f"(given {given})"
+        )
+        raise
+
+
 def apply_glue_chain(
     value: Any,
     chain: Sequence[GlueSpec],
@@ -1063,7 +1099,7 @@ def apply_glue_chain(
     for spec in chain:
         if not isinstance(value, pd.DataFrame):
             t0 = time.perf_counter()
-            value = spec.call(value)
+            value = _call_glue(spec, value, param)
             Log.debug(
                 f"[glue] '{param}': applied {spec.name} to "
                 f"{type(value).__name__} (non-table, no row check) in "
@@ -1095,7 +1131,7 @@ def _apply_one_to_frame(
     n_before = len(visible)
 
     t0 = time.perf_counter()
-    out = spec.call(visible)
+    out = _call_glue(spec, visible, param)
     elapsed = time.perf_counter() - t0
 
     if not isinstance(out, pd.DataFrame):
@@ -1437,6 +1473,7 @@ def fuse_glue(
                 )
         if per_key:
             fusion.per_combo[param] = per_key
+            _note_selection_before_glue(param, data, frame, per_key, schema_keys)
 
         _route_provenance(
             fusion, loaded_inputs, param, chain, frame, rewrap, source=data
@@ -1558,6 +1595,51 @@ def per_path_glue(chains: GlueChains) -> "dict[str, PerPathGlue]":
         for p in sorted(chains)
         if chain_language(chains[p]) == "python"
     }
+
+
+def _note_selection_before_glue(
+    param: str, data: Any, frame: Any, per_key: Sequence[GlueSpec], schema_keys
+) -> None:
+    """Say what a per-iteration glue behind a ColumnSelection will receive.
+
+    The glue runs on the value the consumer gets, after scifor sliced AND
+    selected (:class:`scifor.ColumnSelection`): ONE column arrives as that
+    column's value (a dict, an array, a number), not a table. A glue written
+    as ``df['seconds']`` then fails with ``KeyError: 'seconds'`` on every
+    combination, with nothing saying why (run=c94d0f1b, 2026-12-14). Several
+    columns arrive as a sub-table: INFO only. Iterate selections (one call
+    per column) and column groups are for_columns' to describe.
+    """
+    import scifor as _scifor
+
+    cs = data.data if isinstance(data, _scifor.Fixed) else data
+    if not isinstance(cs, _scifor.ColumnSelection) or frame is None:
+        return
+    if cs.iterate or cs.groups is not None:
+        return
+    try:
+        selected = _scifor.resolve_selected_columns(data, list(schema_keys or []))
+    except ValueError as e:
+        Log.debug(f"[glue] '{param}': selection not resolvable before the loop ({e})")
+        return
+    names = chain_names(per_key)
+    if len(selected) != 1:
+        Log.info(
+            f"[glue] '{param}': per-iteration glue {names} receives a table of the "
+            f"selected column(s) {selected} for each combination"
+        )
+        return
+    col = selected[0]
+    sample = "missing from the loaded table"
+    if col in frame.columns:
+        values = frame[col].dropna() if len(frame) else frame[col]
+        sample = f"e.g. a {type(values.iloc[0]).__name__}" if len(values) else "no values"
+    Log.warn(
+        f"[glue] '{param}': per-iteration glue {names} receives the VALUE of the "
+        f"one selected column '{col}' ({sample}), not a table. A glue that reads "
+        f"df['{col}'] will fail with KeyError: '{col}'. Remove the column "
+        f"selection to give the glue the table, or write the glue for the bare value."
+    )
 
 
 def _select_before_glue(cs: Any, frame: Any, param: str, schema_keys) -> Any:

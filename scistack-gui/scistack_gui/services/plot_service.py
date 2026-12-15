@@ -574,6 +574,28 @@ def capabilities_for(db, spec_payload: dict, *, csv_path: str | None = None) -> 
     return capability_report(spec, table, db=db, csv_path=csv_path)
 
 
+def mark_members_for(
+    db, spec_payload: dict, layer: str, figure: dict | None = None, *, csv_path: str | None = None,
+) -> dict:
+    """Which records each mark of ``layer`` averages in one figure
+    (``scistackplot.mark_members``, the owner): the key board's "What is in
+    each line?". Loaded like the capability report, so it lists the rows the
+    figure is drawn from."""
+    import scistackplot
+
+    if custom_plot_service.is_custom(spec_payload):
+        return {"available": False, "reason": "A plot_ function draws this figure its own way.", "layer": layer, "marks": []}
+    started = time.perf_counter()
+    _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_mark_members")
+    members = scistackplot.mark_members(spec, table, layer, figure)
+    logger.info(
+        "[plot] mark_members(%s, figure %s): %d mark(s)%s in %.0f ms",
+        layer, members.get("figure"), len(members["marks"]),
+        "" if members["available"] else f" ({members['reason']})", 1000 * (time.perf_counter() - started),
+    )
+    return members
+
+
 #: ``{source key: the dataset's schema keys, outermost first}``, as the
 #: catalog last listed them (``_describe``). The capability report needs them
 #: for "One figure per" (a key the plotted data lacks is offered greyed, a
@@ -1145,6 +1167,7 @@ def spec_summary(spec_payload: dict) -> dict:
     layers = spec_payload.get("layers") or []
     return {
         "figure_level": spec_payload.get("figure_level"),
+        "figure_by": spec_payload.get("figure_by"),
         "roles": spec_payload.get("roles") or {},
         "groups": spec_payload.get("groups") or [],
         "key_order": spec_payload.get("key_order"),

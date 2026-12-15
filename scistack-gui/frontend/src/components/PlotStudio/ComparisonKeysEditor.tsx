@@ -40,7 +40,7 @@ import { joinedFor } from './keyMatches'
 import { DERIVED_KEYS_CHANGED_EVENT } from './useProjectDerivedKeys'
 import {
   DEFAULT_OUTCOME_LABELS, DIFFER, EQUAL, comparisonKeyNames, comparisonKeyProblem, comparisonKeyText,
-  comparisonKeyOf, comparisonsToUse, freshKeyName, keptOutcome, sameComparison, setComparisonSides, setOutcomeLabel,
+  comparisonKeyOf, comparisonsToUse, freshKeyName, sameComparison, setComparisonSides, setOutcomeLabel,
   type DerivedKeys, type Outcome, type ProjectComparison,
 } from './derivedKeys'
 import { useKeyPairs } from './useKeyPairs'
@@ -250,26 +250,6 @@ export function ComparisonKeysEditor({ s }: { s: PlotStudioState }) {
                 </label>
               ))}
             </div>
-            <label style={rowStyle}>
-              <span style={styles.hint}>Plot</span>
-              <select
-                data-testid="comparison-key-keep"
-                aria-label={`Which rows of ${name} are plotted`}
-                value={keptOutcome(spec, name) ?? ''}
-                style={text}
-                title={`Plot every row, or only the rows where ${label(left)} equals (or differs from) ${label(right)}. Stored as a filter on ${name}: the caption says "Only where: ${name} = …".`}
-                onChange={e => {
-                  const outcome = (e.target.value || null) as Outcome | null
-                  console.info('[Plot Studio] comparison_key keep', name, outcome ?? 'all')
-                  dispatchSpec({ type: 'keepComparisonOutcome', name, outcome })
-                }}
-              >
-                <option value="">all rows</option>
-                {([EQUAL, DIFFER] as Outcome[]).filter(outcome => key.levels?.[outcome]).map(outcome => (
-                  <option key={outcome} value={outcome}>only {key.levels?.[outcome]}</option>
-                ))}
-              </select>
-            </label>
           </div>
         )
       })}

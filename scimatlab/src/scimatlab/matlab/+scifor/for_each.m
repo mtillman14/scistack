@@ -842,6 +842,10 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
         failed = false;
         for p = 1:n_inputs
             d = plan.inputs{p};
+            % The glue (scidb's _input_transforms) is reported as a glue
+            % failure, not as "failed to filter": the input was filtered;
+            % the glue raised on what it was given (run=c94d0f1b).
+            context = sprintf('failed to filter %s', input_names{p});
             try
                 if iterate_pos(p)
                     iterate_tables{p} = prepare_data(inputs.(input_names{p}), d, plan, c, opts);
@@ -851,6 +855,7 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
                     end
                     loaded{p} = prepare_value(inputs.(input_names{p}), d, plan, c, metadata, opts);
                     if ~isempty(transforms{p})
+                        context = sprintf('glue on %s failed', input_names{p});
                         transform = transforms{p};
                         loaded{p} = transform(loaded{p});
                     end
@@ -863,7 +868,7 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
                     rethrow(err);
                 end
                 [state, k] = record_iteration_failure(state, err, c, metadata_str, ...
-                    sprintf('failed to filter %s', input_names{p}), fn_name, 'prepare_inputs');
+                    context, fn_name, 'prepare_inputs');
                 [stop_err, state] = note_stop(opts.on_error, stop_err, err, state, k);
                 failed = true;
                 break;
@@ -903,8 +908,10 @@ function [state, stop_err] = run_combos(fn, fn_name, inputs, plan, opts)
             if ismember(err.identifier, plan.fatal_ids)
                 rethrow(err);
             end
+            received = loaded;
+            received(iterate_pos) = iterate_tables(iterate_pos);
             [state, k] = record_iteration_failure(state, err, c, metadata_str, ...
-                sprintf('%s raised', fn_name), fn_name, 'call');
+                sprintf('%s raised', fn_name), fn_name, 'call', input_names, received);
             state.skipped = state.skipped + 1;
             [stop_err, state] = note_stop(opts.on_error, stop_err, err, state, k);
             if ~isempty(stop_err)
@@ -1367,7 +1374,7 @@ function f = new_failures()
 end
 
 
-function [state, k] = record_iteration_failure(state, err, c, metadata_str, context, fn_name, stage)
+function [state, k] = record_iteration_failure(state, err, c, metadata_str, context, fn_name, stage, input_names, received)
 %RECORD_ITERATION_FAILURE  Keep one failure record per reason (the first,
 %   from scifor.failure_from_mexception) and the combos that hit it; the
 %   summary is Python's (assemble). Every failure logs a [skip] line at
@@ -1375,7 +1382,8 @@ function [state, k] = record_iteration_failure(state, err, c, metadata_str, cont
 %   expected outcome). The MATLAB error report rides only on the FIRST
 %   reason of each identifier: messages usually embed a value (a path), so
 %   every combo would be its own reason, and 533 missing files once wrote
-%   ~11,200 report lines (2026-09-13).
+%   ~11,200 report lines (2026-09-13). INPUT_NAMES / RECEIVED (call failures
+%   only) add the type and size of each input to that first WARN.
     reason = sprintf('%s: %s', err.identifier, err.message);
     is_no_data = strcmp(err.identifier, 'scifor:NoData');
     if is_no_data
@@ -1402,21 +1410,55 @@ function [state, k] = record_iteration_failure(state, err, c, metadata_str, cont
         failures.index(reason) = k;
         if ~is_no_data
             where = describe_user_frame(record.user_frame);
+            if nargin > 7
+                where = sprintf('%s] [received: %s', where, ...
+                    describe_received(input_names, received));
+            end
             id_key = ['id:' err.identifier];
             if isKey(failures.reported_ids, id_key)
                 scifor.Log.warn('iteration failed: %s — %s: %s [%s]', ...
-                    metadata_str, context, err.message, where);
+                    metadata_str, context, record.message, where);
             else
                 failures.reported_ids(id_key) = true;
                 scifor.Log.warn(['iteration failed: %s — %s: %s [%s] ' ...
                     '(first %s; report follows)\n%s'], ...
-                    metadata_str, context, err.message, where, err.identifier, ...
+                    metadata_str, context, record.message, where, err.identifier, ...
                     getReport(err, 'extended', 'hyperlinks', 'off'));
             end
         end
     end
     state.failures = failures;
     scifor.Log.debug('[skip] %s: %s: %s', metadata_str, context, err.message);
+end
+
+
+function text = describe_received(input_names, values)
+%DESCRIBE_RECEIVED  "name=<size and type>" for each input a failed call was
+%   given: names and sizes, never values. MATLAB twin of
+%   scifor.failures.describe_received.
+    parts = cell(1, numel(values));
+    for p = 1:numel(values)
+        v = values{p};
+        dims = char(strjoin(string(size(v)), 'x'));
+        if isstruct(v)
+            what = sprintf('struct array (%s)', describe_names(fieldnames(v)));
+        elseif istable(v)
+            what = sprintf('table (%s)', describe_names(v.Properties.VariableNames));
+        else
+            what = class(v);
+        end
+        parts{p} = sprintf('%s=%s %s', char(input_names{p}), dims, what);
+    end
+    text = strjoin(parts, ', ');
+end
+
+
+function text = describe_names(names)
+    n = min(numel(names), 8);
+    text = char(strjoin(string(names(1:n)), ', '));
+    if numel(names) > n
+        text = [text ', ...'];
+    end
 end
 
 

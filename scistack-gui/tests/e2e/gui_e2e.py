@@ -537,24 +537,85 @@ def db_values(project: Path, db_file: str, keys: list[str], names: list[str]) ->
     return json.loads(line[len("DBVALUES"):])
 
 
-# --- Plot Studio: a layer's "Group by" row ---------------------------------------
+# --- Plot Studio: the key board (KeyBoard.tsx) -----------------------------------
 
-#: JS expression: what the selected layer's Group by row shows, or null.
-#: ``value`` is the innermost chosen key ('' for one mark per figure), so a
-#: journey can still say "one bar per session".
-GROUP_BY_JS = """(() => {
-  const g = document.querySelector('[data-testid="layer-group-by"]');
-  if (!g) return null;
-  const keys = g.dataset.keys ? g.dataset.keys.split(',') : [];
+#: JS expression: the key board as the page shows it, or null. ``rows`` is
+#: each row's keys (figure, panel: the whole figure's; mark, average: the
+#: layer named by ``layer``), ``order`` every key outermost first, ``counts``
+#: the text at each row's right edge, ``pending`` whether a move is waiting
+#: for the backend's report.
+BOARD_JS = """(() => {
+  const b = document.querySelector('[data-testid="key-board"]');
+  if (!b) return null;
+  const rows = { figure: [], panel: [], mark: [], average: [] };
+  for (const c of b.querySelectorAll('[data-testid="board-chip"]')) rows[c.dataset.row].push(c.dataset.key);
+  const counts = {};
+  for (const c of b.querySelectorAll('[data-testid="board-count"]')) counts[c.dataset.row] = c.textContent.trim();
   return {
-    value: keys.length ? keys[keys.length - 1] : '',
-    keys,
-    stored: g.dataset.stored === '1',
-    options: [...g.querySelectorAll('[data-testid="group-by-key"]')].map(b => ({
-      value: b.dataset.key, chosen: b.dataset.chosen === '1', disabled: b.disabled, reason: b.dataset.reason || null,
-    })),
+    layer: b.dataset.layer, rows, counts, pending: b.dataset.pending === '1',
+    order: b.dataset.order ? b.dataset.order.split(',') : [],
   };
 })()"""
+
+#: JS expression: the selected layer's lower half of the board in the shape
+#: the journeys read a layer's split in: ``keys`` are the keys that split
+#: its marks (the figure's, its own, the panels'), ``value`` the innermost
+#: of its own ('' for one mark per figure), ``options`` every key it may be
+#: split by and whether it is (``chosen``: in Separate lines).
+GROUP_BY_JS = """(() => {
+  const d = __BOARD__;
+  if (!d) return null;
+  const inside = d.order.filter(k => d.rows.mark.includes(k) || d.rows.average.includes(k));
+  return {
+    value: d.rows.mark.length ? d.rows.mark[d.rows.mark.length - 1] : '',
+    keys: [...d.rows.figure, ...d.rows.mark, ...d.rows.panel],
+    options: inside.map(k => ({ value: k, chosen: d.rows.mark.includes(k) })),
+  };
+})()""".replace("__BOARD__", BOARD_JS)
+
+
+def board(page) -> dict | None:
+    """The key board as the page shows it (``BOARD_JS``)."""
+    return page.evaluate(f"() => {BOARD_JS}")
+
+
+def board_move(page, key: str, row: str):
+    """Put ``key`` in ``row`` (figure, panel, mark, average) by a click on its
+    chip and then on the row. Returns the ``/api/plot/resolve`` response, or
+    None when the key is already there. Waits until the board shows it and
+    has the backend's new report (a second move is refused until then)."""
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    chip = page.locator(f'[data-testid="board-chip"][data-key="{key}"]')
+    chip.wait_for(timeout=STEP_TIMEOUT_MS)
+    if chip.get_attribute("data-row") == row:
+        return None
+    chip.click()
+    target = page.locator(f'[data-testid="board-target"][data-row="{row}"]')
+    target.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert target.get_attribute("data-available") == "1", f"{key} cannot go to {row}: {target.inner_text()}"
+    # The resolve that SENT the move: a move always writes `figure_by`, and
+    # the opening plot's own resolve (it has none) can still be in flight.
+    with page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and '"figure_by"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
+    ) as resolved:
+        target.click()
+    page.locator(f'[data-testid="board-chip"][data-key="{key}"][data-row="{row}"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    logger.info("board: %s -> %s: %s", key, row, board(page))
+    return resolved.value
+
+
+def figures_by(page, keys: list[str]):
+    """Make exactly ``keys`` a figure each ("Separate figures"). A key that
+    leaves the figures becomes a line each, as the board puts it. Returns
+    the last resolve response, or None when nothing had to change."""
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    last = None
+    for key in keys:
+        last = board_move(page, key, "figure") or last
+    for key in [k for k in board(page)["rows"]["figure"] if k not in keys]:
+        last = board_move(page, key, "mark") or last
+    return last
 
 
 def rail_tab(page, name: str) -> None:
@@ -567,38 +628,21 @@ def rail_tab(page, name: str) -> None:
 
 
 def group_down_to(page, level: str):
-    """Click the selected layer's Group by chips until it is split by exactly
-    the offered keys down to and including ``level`` (what "one mark per
-    <level>" meant). Keys are taken away innermost first and added outermost
-    first, so every step on the way is a level too. Returns the last
-    ``/api/plot/resolve`` response, or None when nothing had to change."""
-    # The chips are drawn from the resolve's answer, which can land after the
-    # caller's own wait (seen in CI: no chip offered yet). Wait for this one;
-    # if it never comes, the assertion below says what was offered.
-    try:
-        page.locator(f'[data-testid="layer-group-by"] [data-testid="group-by-key"][data-key="{level}"]').first.wait_for(state="attached", timeout=30_000)
-    except Exception:
-        pass
-    rail_tab(page, "layers")
+    """Move keys on the board until the selected layer's marks are split by
+    exactly the keys inside the figure down to and including ``level`` (what
+    "one mark per <level>" meant); the keys below it are averaged. Returns
+    the last ``/api/plot/resolve`` response, or None when nothing changed."""
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator(f'[data-testid="board-chip"][data-key="{level}"]').wait_for(timeout=STEP_TIMEOUT_MS)
     offers = page.evaluate(f"() => ({GROUP_BY_JS} || {{options: []}}).options.map(o => [o.value, o.chosen])")
     keys = [key for key, _ in offers]
-    assert level in keys, f"{level!r} is not offered: {keys}"
+    assert level in keys, f"{level!r} is not inside the figure: {keys}"
     want = set(keys[: keys.index(level) + 1])
-    steps = [key for key, chosen in reversed(offers) if chosen and key not in want]
-    steps += [key for key, chosen in offers if not chosen and key in want]
     last = None
-    for key in steps:
-        with page.expect_response(
-            lambda r: "/api/plot/resolve" in r.url and '"group_by"' in (r.request.post_data or ""), timeout=STEP_TIMEOUT_MS
-        ) as resolved:
-            page.locator(f'[data-testid="group-by-key"][data-key="{key}"]').click()
-        last = resolved.value
-        page.wait_for_function(
-            """([key, chosen]) => {
-              const b = document.querySelector(`[data-testid="group-by-key"][data-key="${key}"]`);
-              return b && (b.dataset.chosen === '1') === chosen;
-            }""",
-            arg=[key, key in want],
-            timeout=STEP_TIMEOUT_MS,
-        )
+    for key, chosen in reversed(offers):
+        if chosen and key not in want:
+            last = board_move(page, key, "average") or last
+    for key, chosen in offers:
+        if not chosen and key in want:
+            last = board_move(page, key, "mark") or last
     return last

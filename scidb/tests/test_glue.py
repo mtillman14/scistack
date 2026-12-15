@@ -1140,3 +1140,108 @@ class TestColumnSelectionBeforeGlue:
         assert db._duck.fetchall(
             "SELECT COUNT(*) FROM _record WHERE type = 'Analyzed'"
         )[0][0] == n == 2
+
+
+def glue_read_seconds(events):
+    return events["seconds"]
+
+
+class TestGlueErrorsNameTheGlue:
+    """run=c94d0f1b (2026-12-14): a per-iteration glue behind a one-column
+    selection got the column's VALUE (a dict), read ``df['seconds']``, and
+    every combination failed with a bare ``KeyError: 'seconds'`` that MATLAB
+    labelled "SciStack internal error". The glue's error now carries a note
+    naming the glue, and the run warns before the loop starts."""
+
+    def test_the_error_keeps_its_type_and_names_the_glue(self):
+        with pytest.raises(KeyError) as info:
+            apply_glue_chain({"L": 1}, [_spec(glue_read_seconds)], param="gaitEvents")
+
+        assert info.value.__notes__ == [
+            "in glue 'glue_read_seconds' on input 'gaitEvents', given a dict with keys ['L']"
+        ]
+
+    def test_a_table_glue_error_says_which_columns_it_was_given(self):
+        with pytest.raises(KeyError) as info:
+            apply_glue_chain(_frame(hidden=True), [_spec(glue_read_seconds)], param="emg")
+
+        (note,) = info.value.__notes__
+        assert "a DataFrame with columns" in note
+        assert "__record_id" not in note  # hidden columns stay hidden
+
+    def test_the_failure_record_blames_the_glue_line_and_shows_the_note(self):
+        from scifor.failures import failure_from_exception
+
+        with pytest.raises(KeyError) as info:
+            apply_glue_chain({"L": 1}, [_spec(glue_read_seconds)], param="gaitEvents")
+        record = failure_from_exception(
+            info.value, fn_name="split", metadata={}, stage="prepare_inputs"
+        )
+
+        assert record.blame == "user_code"
+        assert record.user_frame is not None
+        assert record.user_frame.function == "glue_read_seconds"
+        assert "in glue 'glue_read_seconds' on input 'gaitEvents'" in record.message
+
+    def test_a_glue_contract_error_gets_no_note(self):
+        def glue_drop_rows(emg):
+            return emg.iloc[:1]
+
+        with pytest.raises(GlueRowsChangedError) as info:
+            apply_glue_chain(_frame(), [_spec(glue_drop_rows)], param="emg")
+        assert not getattr(info.value, "__notes__", None)
+
+
+class TestSelectionBeforePerIterationGlueWarns:
+    """A per-iteration glue receives what the consumer receives: ONE selected
+    column arrives as its value, not a table. Said once per run, before the
+    loop (run=c94d0f1b)."""
+
+    def _warnings(self, db, caplog, spec, *, whole_table):
+        def glue_keep(emg):
+            return emg
+
+        def consume(emg):
+            return 0.0
+
+        with caplog.at_level(logging.INFO, logger="scidb"):
+            for_each(
+                consume,
+                inputs={"emg": spec},
+                outputs=[Analyzed],
+                db=db,
+                save=False,
+                skip_computed=False,
+                glue={"emg": _spec(glue_keep, whole_table=whole_table)},
+                subject=[],
+                session=[],
+            )
+        return [
+            r for r in caplog.records if "[glue] 'emg': per-iteration glue" in r.getMessage()
+        ]
+
+    def test_one_selected_column_warns_that_the_glue_gets_its_value(self, db, caplog):
+        _seed_dataframe_variable(db)
+
+        (record,) = self._warnings(db, caplog, RawEMG[["signal"]], whole_table=False)
+
+        assert record.levelno == logging.WARNING
+        msg = record.getMessage()
+        assert "['glue_keep']" in msg
+        assert "VALUE of the one selected column 'signal'" in msg
+        assert "KeyError: 'signal'" in msg
+
+    def test_several_selected_columns_are_only_info(self, db, caplog):
+        _seed_dataframe_variable(db)
+
+        (record,) = self._warnings(
+            db, caplog, RawEMG[["signal", "baseline"]], whole_table=False
+        )
+
+        assert record.levelno == logging.INFO
+        assert "['signal', 'baseline']" in record.getMessage()
+
+    def test_a_whole_table_glue_is_not_warned_about(self, db, caplog):
+        _seed_dataframe_variable(db)
+
+        assert self._warnings(db, caplog, RawEMG[["signal"]], whole_table=True) == []

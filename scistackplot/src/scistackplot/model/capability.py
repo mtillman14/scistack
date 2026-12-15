@@ -575,7 +575,13 @@ def capabilities(
         for ref in spec.references
     ]
 
+    layers = layer_summary(spec, table, entries, roles)
+    from .board import board_report
+
     return {
+        # The key board: every key's row, and what each move would draw and
+        # write (`model.board`, the one owner).
+        "board": board_report(kind_spec, table, layers),
         # What the FIGURE is — scalar while a cell collapse is in effect. The
         # panel keys its scalar-only controls (the measure range filter) off
         # this, and they apply to the collapsed value, which is the only thing
@@ -650,7 +656,7 @@ def capabilities(
         # One entry per layer: its slots and what each resolved to, whether
         # it is drawn and why not, and the plot types it may switch to
         # (`layer_summary`, the one owner).
-        "layers": layer_summary(spec, table, entries, roles),
+        "layers": layers,
         # Figure > "One panel per": every key inside the figure and whether
         # it is a panel each (`panel_key_report`, the one list the rail shows).
         "panel_keys": panel_key_report(spec, table, roles),
@@ -825,6 +831,7 @@ def empty_capabilities(spec: PlotSpec, *, schema_keys: "Sequence[str] | None" = 
     Log.info("[empty_spec] capabilities: no variable plotted", layer="scistackplot")
     return {
         "empty": True,
+        "board": {"available": False, "reason": no_data, "keys": {}, "layers": {}, "moves": []},
         "marks": [],
         "panels": {"labels": {}, "conflicts": {}},
         "panel_keys": [],

@@ -11,6 +11,7 @@ frontend's route map (``frontend/src/api.ts``) names the same paths, and
     POST /api/plot/describe                 plot_describe
     POST /api/plot/describe-function        plot_describe_function
     POST /api/plot/capabilities             plot_capabilities
+    POST /api/plot/mark-members             plot_mark_members
     POST /api/plot/variant-graph            plot_variant_graph
     POST /api/plot/grouping-graph           plot_grouping_graph
     POST /api/plot/grouping-columns         plot_grouping_columns
@@ -482,6 +483,21 @@ def _capabilities(db, req: SpecRequest) -> dict:
     return plot_service.capabilities_for(db, req.spec, csv_path=req.csv_path)
 
 
+class MarkMembersRequest(BaseModel):
+    """The key board's "What is in each line?": which records each mark of
+    ``layer`` averages, in the figure named by ``figure`` (its key values;
+    the first figure when omitted)."""
+
+    spec: PlotSpecParam
+    layer: str
+    figure: dict[str, Any] | None = None
+    csv_path: str | None = None
+
+
+def _mark_members(db, req: MarkMembersRequest) -> dict:
+    return plot_service.mark_members_for(db, req.spec, req.layer, req.figure, csv_path=req.csv_path)
+
+
 def _variant_graph(db, req: VariantGraphRequest) -> dict:
     return plot_service.variant_graph(
         db,
@@ -777,6 +793,11 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
     ),
     Handler(
         "plot_capabilities", "/plot/capabilities", SpecRequest, _capabilities,
+        holds_db_lock=False, http_errors=_BAD_REQUEST, db_optional=True, undoable=False,
+    ),
+    # On demand (a click on the key board), never with every edit.
+    Handler(
+        "plot_mark_members", "/plot/mark-members", MarkMembersRequest, _mark_members,
         holds_db_lock=False, http_errors=_BAD_REQUEST, db_optional=True, undoable=False,
     ),
     Handler(

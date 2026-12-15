@@ -74,6 +74,7 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "mark_level": _D,
     # Which key is above which decides what a level averages: design.
     "key_order": _D,
+    "figure_by": _D,
     "roles": _D,
     "groups": _D,
     # Which key paints the marks. The key itself is in `groups`.
@@ -164,6 +165,7 @@ LABELS: dict[str, str] = {
     "figure_level": "One figure per",
     "mark_level": "One mark per",
     "key_order": "Key order",
+    "figure_by": "Separate figures",
     "groups": "Grouping order",
     "time_zone": "Time zone",
     "filters": "Filters",

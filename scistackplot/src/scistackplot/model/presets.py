@@ -98,6 +98,7 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "figure_level": _T,
     "mark_level": _T,
     "key_order": _T,
+    "figure_by": _T,
     "roles": _T,
     "groups": _T,
     "color": _T,

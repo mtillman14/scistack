@@ -3652,6 +3652,47 @@
       "title": "LocationTreeRequest",
       "type": "object"
     },
+    "MarkMembersRequest": {
+      "description": "The key board's \"What is in each line?\": which records each mark of\n``layer`` averages, in the figure named by ``figure`` (its key values;\nthe first figure when omitted).",
+      "properties": {
+        "csv_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "figure": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "tsType": "object",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layer": {
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/PlotSpecWire"
+        }
+      },
+      "required": [
+        "spec",
+        "layer"
+      ],
+      "title": "MarkMembersRequest",
+      "type": "object"
+    },
     "MarksRequest": {
       "properties": {
         "csv_path": {
@@ -4764,6 +4805,19 @@
             "$ref": "#/$defs/FactorVariableWire"
           },
           "type": "array"
+        },
+        "figure_by": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "figure_level": {
           "anyOf": [
@@ -7667,6 +7721,9 @@
     "plot_location_tree": {
       "$ref": "#/$defs/LocationTreeRequest"
     },
+    "plot_mark_members": {
+      "$ref": "#/$defs/MarkMembersRequest"
+    },
     "plot_new_file": {
       "$ref": "#/$defs/NewFileRequest"
     },
@@ -8072,6 +8129,7 @@
     "plot_grouping_graph",
     "plot_layer_label",
     "plot_location_tree",
+    "plot_mark_members",
     "plot_new_file",
     "plot_preset_apply",
     "plot_preset_hide",

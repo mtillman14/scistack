@@ -251,6 +251,7 @@ export interface ApiParams {
   plot_grouping_graph: GroupingGraphRequest
   plot_layer_label: LayerLabelRequest
   plot_location_tree: LocationTreeRequest
+  plot_mark_members: MarkMembersRequest
   plot_new_file: NewFileRequest
   plot_preset_apply: PresetApplyRequest
   plot_preset_hide: PresetHideRequest
@@ -1078,6 +1079,7 @@ export interface PlotSpec {
   difference_bars?: DifferenceBar[]
   facet?: FacetOptions
   factor_variables?: FactorVariable[]
+  figure_by?: string[] | null
   figure_level?: string | null
   filters?: Filter[]
   groups?: string[]
@@ -1568,6 +1570,20 @@ export interface LocationTreeRequest {
   problems_only?: boolean | null
   selection?: object | null
   variable: string
+}
+/**
+ * The key board's "What is in each line?": which records each mark of
+ * ``layer`` averages, in the figure named by ``figure`` (its key values;
+ * the first figure when omitted).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "MarkMembersRequest".
+ */
+export interface MarkMembersRequest {
+  csv_path?: string | null
+  figure?: object | null
+  layer: string
+  spec: PlotSpec
 }
 /**
  * "New plot type" / "New hook": write a starting template into a code folder.

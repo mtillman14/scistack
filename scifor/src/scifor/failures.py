@@ -417,9 +417,18 @@ class FailureGroup:
         }
 
 
+def exception_message(exc: BaseException) -> str:
+    """The message a failure record shows: ``str(exc)`` plus any notes
+    (``exc.add_note``), capped. Notes carry context the raiser could not put
+    in the message, e.g. which glue node raised (``scidb.run.glue``), and
+    reach the journal only through here."""
+    notes = [str(n) for n in (getattr(exc, "__notes__", None) or ())]
+    return _cap("\n".join([str(exc), *notes]) if notes else str(exc))
+
+
 def exception_reason(exc: BaseException) -> str:
     """``"{Type}: {message}"`` with the message capped — the grouping key."""
-    return f"{type(exc).__name__}: {_cap(str(exc))}"
+    return f"{type(exc).__name__}: {exception_message(exc)}"
 
 
 def _cap(text: str) -> str:
@@ -523,6 +532,47 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
     return chain
 
 
+def describe_received(inputs: dict) -> str:
+    """``name=<type and size>`` for each input a failed call was given.
+
+    Logged with a failure: the error often points at a line far from the
+    cause (docs/claude/column-selection.md, several rows per combo). Types,
+    sizes and names only, never values."""
+    return ", ".join(f"{name}={_describe_value(v)}" for name, v in inputs.items())
+
+
+def _describe_value(value: Any) -> str:
+    kind = type(value).__name__
+    try:
+        shape = getattr(value, "shape", None)
+        columns = getattr(value, "columns", None)
+        if columns is not None and shape is not None:
+            return f"{kind} {_size(shape)} ({_names(columns)})"
+        if shape:
+            text = f"{kind}[{value.dtype}] {_size(shape)}"
+            if value.dtype == object and value.size:
+                text += f" of {type(value.flat[0]).__name__}"
+            return text
+        if isinstance(value, dict):
+            return f"dict ({_names(value)})"
+        if isinstance(value, (str, bytes, list, tuple)):
+            return f"{kind} of length {len(value)}"
+        return kind
+    except Exception:
+        # A description must never hide the failure it is describing.
+        return kind
+
+
+def _size(shape) -> str:
+    return "x".join(str(n) for n in shape)
+
+
+def _names(names) -> str:
+    names = [str(n) for n in names]
+    more = ", ..." if len(names) > 8 else ""
+    return ", ".join(names[:8]) + more
+
+
 def failure_from_exception(
     exc: BaseException,
     *,
@@ -585,7 +635,7 @@ def failure_from_exception(
         metadata={str(k): str(v) for k, v in metadata.items()},
         stage=stage,
         exc_type=type(exc).__name__,
-        message=_cap(str(exc)),
+        message=exception_message(exc),
         frames=tuple(frames),
         user_frame=user_frame,
         no_data=no_data,

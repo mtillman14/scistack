@@ -1764,6 +1764,10 @@ def _level_for_kind(
     """
     if spec.roles:
         return None
+    if getattr(spec, "figure_by", None) is not None:
+        # The figures were chosen key by key (`PlotSpec.figure_by`): never
+        # the untouched default, whatever level the set lowers to.
+        return None
     measure = spec.y_measure
     was = default_figure_level(table, measure, shape=current, kind=spec.kind)
     if spec.figure_level != was:

@@ -61,6 +61,7 @@ from .failures import (
     UserValueError,
     attach_stopped_run,
     call_user_function,
+    describe_received,
     describe_value_kinds,
     exception_reason,
     failure_from_exception,
@@ -132,6 +133,7 @@ def _record_iteration_failure(
     metadata_str: str,
     stage: str,
     context: str,
+    received: "dict | None" = None,
 ) -> ComboFailure:
     """Track a per-iteration failure for the end-of-run summary.
 
@@ -156,9 +158,10 @@ def _record_iteration_failure(
     groups[reason] = FailureGroup(example=failure, combos=[metadata_str])
     if no_data:
         return failure
+    got = f"received: {describe_received(received)} " if received else ""
     Log.warn(
         f"iteration failed: {metadata_str} — {context}: {exc} "
-        f"[{format_user_frame(failure.user_frame)}] "
+        f"[{format_user_frame(failure.user_frame)}] {got}"
         f"(first occurrence; traceback follows)",
         layer="scifor",
         exc_info=True,
@@ -1484,6 +1487,7 @@ def run_combo(plan: RunPlan, metadata: dict, hooks: LoopHooks, tally: RunTally) 
             metadata_str=metadata_str,
             stage="call",
             context=f"{plan.fn_name} raised",
+            received={**filtered_inputs, **iterate_dfs},
         )
         return ComboResult(failure=failure, error=e)
 

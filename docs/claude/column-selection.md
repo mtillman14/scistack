@@ -63,6 +63,48 @@ directly on the instance in the `selected_columns` property
 | Single column, several rows | `numpy.ndarray` (`.to_numpy()`, never a pandas extension array) | numeric/cell array (table column) |
 | Multiple columns | `pandas.DataFrame` (subset of columns) | MATLAB `table` (subtable) |
 
+## A selected column when the combo has several rows
+
+A selection delivers one column, not one record per call. If a combo holds
+several rows, the function receives all of their cells at once:
+
+| the column holds | one row | several rows, Python | several rows, MATLAB |
+|---|---|---|---|
+| numbers | the number | numpy array | numeric array |
+| structs (`struct-columns.md`) | the struct (dict) | numpy object array of dicts | struct array |
+
+A function written for one struct then fails on the struct array. In MATLAB,
+`data.(field)` on an N-element struct array expands to N values, so the error
+points at whatever received them, not at the input:
+
+```
+MATLAB:maxrhs: Too many input arguments.
+    n_points_original = length(data.(fieldName));
+```
+
+Why a combo holds several rows: the upstream step returned a table per
+iteration and was run without `distribute`, so each record is the whole table.
+Seen 2026-12-14 (scistack-debug.log, `timeNormalizeData`):
+
+| upstream split | `distribute` | saved |
+|---|---|---|
+| `SegmentedEMG` | `cycle` | 44 records, one per cycle |
+| `SegmentedXSENS` | none | 10 records, one per trial, 44 rows in all |
+
+The same function on `SegmentedXSENS` received every cycle of a trial at once.
+The fix is in the pipeline: run the split with `distribute=cycle`.
+
+How to check in the log:
+
+- `generate_matlab_command: <upstream>: emitting non-default run option(s)`
+  shows `distribute` when it was set; `run_options=None` means it was not.
+- `save_batch(<Var>): N items ... data: DataFrame RxC` gives the record count
+  and the shape of the first record. R > 1 means several rows per record.
+- The first `iteration failed:` WARN of each reason ends with
+  `received: data=4x1 struct array (RHIP, ...)`: the size and type of every
+  input handed to the function (`describe_received` in `scifor/failures.py`
+  and `+scifor/for_each.m`).
+
 ## How It Works (Python)
 
 1. `MyVar["col"]` creates `ColumnSelection(MyVar, ["col"])` (scidb's subclass).

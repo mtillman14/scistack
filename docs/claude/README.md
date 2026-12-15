@@ -48,6 +48,7 @@ Rules:
 - [Named Variant Rows, and the Variant-Selection DAG](plot-variant-rows.md) — `plot-variant-rows.md` — **superseded by layers (2026-12-09)**
 - [Per-panel overrides](per-panel-overrides.md) — `per-panel-overrides.md`
 - [Plot Studio controls: where each one lives and what it writes](plot-studio-controls.md) — `plot-studio-controls.md`
+- [The key board: where each key of a plot goes](plot-key-board.md) — `plot-key-board.md` — **figures / panels / lines / averaged in one place; `figure_by`; what a move writes; "What is in each line?"**
 - [Plot Studio's rail compared with ggplot2's layers](plot-studio-vs-ggplot2.md) — `plot-studio-vs-ggplot2.md`
 - [Plot levels, layers, panels and axis lines: how they fit together](plot-layers-and-levels.md) — `plot-layers-and-levels.md` — **the layers model: layers, slots, one variant per slot**
 - [Plot layers and slots: what a plot is, and who owns each part](plot-layers-and-slots.md) — `plot-layers-and-slots.md` — **layers, slots, one variant per slot, the lead layer, the opening level, exports**

@@ -36,7 +36,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +125,8 @@ DOM = """() => {
     oldRow: document.querySelectorAll('[data-testid="derived-key-match"]').length,
     filterHint: Boolean(document.querySelector('[data-testid="layer-derived-keys-filter-hint"]')),
     colourBy: q('layer-colour-by') ? q('layer-colour-by').value : null,
-    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
+    // The selected layer's half of the key board: [key, is it a line each (true) or averaged (false)].
+    groupBy: [...document.querySelectorAll('[data-testid="board-chip"]')].filter(b => b.dataset.row === 'mark' || b.dataset.row === 'average').map(b => [b.dataset.key, b.dataset.row === 'mark']),
     section: section ? section.dataset.comparisons : null,
     add: Boolean(q('key-comparison-add')),
     rows: all('key-comparison').map(row => ({
@@ -215,7 +216,7 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figure")
 
     # The muscle and its side, typed once against the column names.
@@ -234,19 +235,19 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     assert seen["filterHint"], "Derived keys says where the filter is"
 
     # One figure per muscle; a line per MuscleSide, coloured by it.
-    with _resolving(page, '"figure_level":"Muscle"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("Muscle")
-    _body(resolved.value)
+    # On the key board: Muscle is the one key in Separate figures, MuscleSide
+    # the one in Separate lines, every other key is averaged.
+    moved = figures_by(page, ["Muscle"])
+    assert moved is not None, "Muscle was not a figure each before"
+    _body(moved)
+    sent = _sent(moved)
+    assert sent["figure_level"] == "Muscle" and sent["figure_by"] == ["Muscle"], sent
     wait(page, "d.groupBy.some(g => g[0] === 'MuscleSide')")
-    for _ in range(6):
-        state = dict(page.evaluate(DOM)["groupBy"])
-        change = next((k for k, on in state.items() if on != (k == "MuscleSide")), None)
-        if change is None:
-            break
-        with _resolving(page, '"group_by"') as resolved:
-            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
-        _body(resolved.value)
-        wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {'true' if change == 'MuscleSide' else 'false'})")
+    for key, is_line in page.evaluate(DOM)["groupBy"]:
+        if is_line != (key == "MuscleSide"):
+            _body(board_move(page, key, "mark" if key == "MuscleSide" else "average"))
+    seen = board(page)
+    assert seen["rows"]["figure"] == ["Muscle"] and seen["rows"]["mark"] == ["MuscleSide"] and seen["rows"]["panel"] == [], seen
     if page.evaluate(DOM)["colourBy"] != "key:MuscleSide":
         with _resolving(page, '"colour_by":"MuscleSide"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:MuscleSide")
@@ -292,12 +293,15 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     seen = dom(page, server, "4-own-leg")
     assert seen["figure"]["lines"] == {"L": [1], "R": [12]}, "LHAM on left cycles, RHAM on right cycles"
     assert seen["figure"]["colours"] == before["figure"]["colours"], "still coloured by MuscleSide, the same colours"
-    # The layer's own controls are in the Layers tab.
+    # The layer's own controls are in the Layers tab; the key board is
+    # pinned above both tabs.
     page.get_by_test_id("rail-tab-layers").click()
     layer = page.evaluate(DOM)
     page.get_by_test_id("rail-tab-figure").click()
     assert layer["colourBy"] == "key:MuscleSide"
     assert dict(layer["groupBy"]).get("side") is not True, "the joined column splits no mark"
+    placed = board(page)["rows"]
+    assert placed["figure"] == ["Muscle"] and placed["mark"] == ["MuscleSide"] and placed["panel"] == [], placed
     (row,) = seen["rows"]
     assert (row["left"], row["op"], row["right"], row["rightLabel"]) == ("MuscleSide", "eq", "key:side", "Segmented.side")
     assert row["joined"] and row["joined"].startswith("Segmented.side is joined for this comparison"), row
@@ -393,13 +397,17 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
         page.get_by_test_id("comparison-key-keep").select_option("")
     _body(resolved.value)
     wait(page, f"{_lines(page)} === '[6,7]'")
-    assert "Only where" not in page.inner_text("body")
+    # The caption ("Only where: …") is gone. The key board keeps its own
+    # "Only where" label on the select just used, so the colon matters.
+    assert "Only where:" not in page.inner_text("body")
+    assert page.get_by_test_id("comparison-key-keep").input_value() == ""
 
     # The layer's Derived keys names it and says where it is edited.
     assert page.get_by_test_id("layer-derived-keys-filter-hint").get_attribute("data-keys") == "IpsiContra"
 
-    # --- stage 2: ONE layer's rows (Layer settings, "Rows") -------------------
-    page.get_by_test_id("rail-tab-layers").click()
+    # --- stage 2: ONE layer's rows ("Rows", on the key board's layer half) ----
+    # The board is pinned above the tabs: no tab to switch to.
+    assert board(page)["layer"] == "EmgNorm", board(page)
     rows = page.locator('[data-testid="layer-rows-keep"][data-key="IpsiContra"]')
     with _resolving(page, '"where"') as resolved:
         rows.select_option("equal")
@@ -414,7 +422,6 @@ def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
     _body(resolved.value)
     assert "where" not in _sent(resolved.value)["layers"][0]
     wait(page, f"{_lines(page)} === '[6,7]'")
-    page.get_by_test_id("rail-tab-figure").click()
 
     # --- stage 3: the project's library ---------------------------------------
     # "Save to project" stores the definition and the column it joins.

@@ -36,6 +36,7 @@ import {
   renameKey,
   setLevel,
   sourcesOf,
+  figuresFollowingKey,
   specFollowingKey,
   switchedOff,
   withOwnKeys,
@@ -514,4 +515,16 @@ test('the project\'s comparisons a plot does not hold are the ones it may use', 
   assert.equal(sameComparison({ ...IPSI, compare_with: 'cycle' }, stored), false)
   assert.equal(sameComparison(IPSI, undefined), false)
   assert.equal(sameComparison(KEYS.Muscle, stored), false)
+})
+
+test('the keys that are a figure each follow a rename and a removal', () => {
+  const spec = { ...SPEC, figure_by: ['subject', 'Muscle'], figure_level: 'Muscle' }
+  const renamed = specFollowingKey(spec, 'Muscle', 'Group')
+  assert.deepEqual([renamed.figure_by, renamed.figure_level], [['subject', 'Group'], 'Group'])
+  const removed = specFollowingKey(spec, 'Muscle', null)
+  assert.deepEqual([removed.figure_by, removed.figure_level], [['subject'], 'subject'])
+  assert.deepEqual(figuresFollowingKey({ figure_by: ['Muscle'] }, 'Muscle', null), { figure_by: [], figure_level: '*' })
+  // A plot that stores no set, or whose set does not name the key: nothing.
+  assert.deepEqual(figuresFollowingKey({}, 'Muscle', null), {})
+  assert.deepEqual(figuresFollowingKey({ figure_by: ['subject'] }, 'Muscle', 'Group'), {})
 })

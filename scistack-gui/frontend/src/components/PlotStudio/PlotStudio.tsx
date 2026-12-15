@@ -222,7 +222,7 @@ import { DataGroup, StructureGroup } from './PlotStudioRail'
 import { LayersList } from './LayersList'
 import { LayerSettings, CoarserNotice } from './LayerSettings'
 import { FigureSettings, ParkedGroup } from './FigureSettings'
-import { OneFigurePer } from './FigureGroup'
+import { KeyBoard } from './KeyBoard'
 import { RoleCaption, type CaptionItem } from './FigureGroup'
 
 // A difference bar or panel that arrives without one of its dicts goes to
@@ -731,11 +731,11 @@ export default function PlotStudio(props: Props) {
         >
           {/* Two tabs (docs/claude/plot-studio-controls.md): Layers (the list
               and the selected layer's settings) and Figure (what every layer
-              shares). "One figure per" stays above both. */}
+              shares). The key board stays above both. */}
           <div style={styles.railPinned}>
             {viewSwitch}
-            {/* The first choice of a plot: what one figure is. */}
-            <OneFigurePer s={s} />
+            {/* Where each key goes: figures, panels, marks, averaged. */}
+            <KeyBoard s={s} />
             <div style={{ display: figureTab ? 'none' : 'block' }}>
               <LayersList s={s} />
             </div>

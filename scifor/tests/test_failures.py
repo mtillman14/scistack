@@ -471,3 +471,27 @@ def test_remedy_name_lists_survive_matlab_one_element_encoding():
     assert g["remedy"]["data_columns"] == ["score"]
     assert g["remedy"]["schema_keys"] == ["subject", "visit"]
     assert g["remedy"]["dataset_empty"] is True
+
+
+def test_exception_notes_reach_the_record_and_its_grouping_key():
+    """A note (``exc.add_note``) is how scidb's glue names itself on the
+    glue's own error (run=c94d0f1b); it reaches the journal only if the
+    record's message carries it. The reason the loop groups by and the
+    record's reason must stay the same text."""
+    from scifor.failures import exception_message, exception_reason, failure_from_exception
+
+    try:
+        {}["seconds"]
+    except KeyError as exc:
+        exc.add_note("in glue 'g' on input 'x', given a dict with keys []")
+        record = failure_from_exception(exc, fn_name="f", metadata={}, stage="prepare_inputs")
+
+    assert exception_message(exc) == "'seconds'\nin glue 'g' on input 'x', given a dict with keys []"
+    assert record.message == exception_message(exc)
+    assert record.reason == exception_reason(exc)
+
+
+def test_an_exception_without_notes_keeps_its_message():
+    from scifor.failures import exception_message
+
+    assert exception_message(ValueError("plain")) == "plain"

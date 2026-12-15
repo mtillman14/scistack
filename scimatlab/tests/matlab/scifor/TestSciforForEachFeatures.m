@@ -819,6 +819,25 @@ classdef TestSciforForEachFeatures < matlab.unittest.TestCase
             tc.verifyEqual(height(result), 0);
         end
 
+        function test_failure_warn_describes_what_the_function_received(tc)
+        %   A function written for one struct, handed a combo's several rows:
+        %   the WARN says what arrived (scistack-debug.log 2026-12-14).
+            scifor.set_schema(["subject"]);
+            log_file = [tempname '.log'];
+            previous = py.scistacklog.Log.get_path();
+            py.scistacklog.Log.set_path(log_file);
+            restore = onCleanup(@() py.scistacklog.Log.set_path(previous));
+
+            tbl = table([1;1], 'VariableNames', {'subject'});
+            tbl.emg = [struct('RHAM', [1 2 3]); struct('RHAM', [4 5 6])];
+            scifor.for_each(@(s) length(s.RHAM), ...
+                struct('s', scifor.ColumnSelection(tbl, "emg")), ...
+                subject=[1]);
+
+            tc.verifySubstring(fileread(log_file), ...
+                'received: s=2x1 struct array (RHAM)');
+        end
+
         function test_column_selection_with_where(tc)
         %   ColumnSelection + where filter.
             scifor.set_schema(["subject"]);

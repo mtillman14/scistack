@@ -125,6 +125,19 @@ the step loop, and `run_pipeline(report_sink=...)` fills the caller's list in a
   (field names parsed from the .m source vs the Python dicts).
 - **Not covered:** the sidecar tier (`matlab -batch`) does not read the
   marker's failures.
+- **A Python exception is classified by Python (since 2026-12-14).** When
+  `err` is a `matlab.exception.PyException` (e.g. a Python glue in
+  `_input_transforms`), `failure_from_mexception.m` asks
+  `scifor.matlab_loop.failure_json(err.ExceptionObject, ...)` for the record:
+  `failure_from_exception` on the Python traceback, plus `combo`. MATLAB's own
+  stack ends at the `py.` call and has no user frame, so before this every
+  Python error read "SciStack internal error, not caused by your code"
+  (run=c94d0f1b). If that call fails, a WARN is logged and the MATLAB record is
+  built as before. DEBUG: `failure_from_mexception: Python <Type> in <fn>
+  classified by Python -> blame=...`. Tests: `test_matlab_failure_record_shape.py`
+  `test_failure_json_*`, `tests/matlab/scifor/TestSciforPythonFailures.m`.
+- Exception notes (`exc.add_note`) are part of the record's message and of its
+  grouping reason (`scifor.failures.exception_message`, the one place).
 
 ## 5. Diagnostics to grep
 

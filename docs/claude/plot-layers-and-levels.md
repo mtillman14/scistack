@@ -43,6 +43,12 @@ the layers (slots, variants, the lead layer) is in
 
 ## Levels first: "One figure per" and "One mark per" (2026-12-12)
 
+> Since 2026-12-14 the rail asks this on the key board
+> ([plot-key-board.md](plot-key-board.md)): the figures are a SET of keys
+> (`PlotSpec.figure_by`, lowered to `figure_level` + `key_order`), and each
+> layer's marks are its `group_by`. The level rules below still decide a
+> plot that stores no set.
+
 Plan: `.claude/plan-plot-studio-levels-first-rail.md` (user decisions L1–L4).
 It replaces the "function decides" half of D1 (2026-12-10). Owner:
 `scistackplot/model/levels.py` (read by `roles.figure_level_roles`, which

@@ -95,10 +95,8 @@ test('comparison undefined is stored as null (raw values)', () => {
   assert.equal(next?.layers?.[0].comparison, null)
 })
 
-test('Figure actions edit the plot level, mode, shade, panels and axis lines (layers.ts)', () => {
-  let spec = plotSpecReducer(BASE, { type: 'setFigureLevel', level: 'subject' })!
-  assert.equal(spec.figure_level, 'subject')
-  spec = plotSpecReducer(spec, { type: 'setSummary', summary: true })!
+test('Figure actions edit the mode, shade, panels and axis lines (layers.ts)', () => {
+  let spec = plotSpecReducer(BASE, { type: 'setSummary', summary: true })!
   assert.equal(spec.layers?.[0].summary, true)
   spec = plotSpecReducer(spec, { type: 'setShade', shade: 'gradient' })!
   assert.equal(spec.layers?.[0].shade, 'gradient')
@@ -122,10 +120,31 @@ test('the Layers list and Layer settings edits are reducer actions', () => {
   assert.deepEqual(names(plotSpecReducer(spec, { type: 'moveLayer', layer: 'B', index: 0 })), ['B', 'A'])
   assert.equal(plotSpecReducer(spec, { type: 'setLayerVisible', layer: 'A', visible: false })?.layers?.[0].visible, false)
   assert.equal(names(plotSpecReducer(spec, { type: 'duplicateLayer', layer: 'A' })).length, 3)
-  assert.deepEqual(plotSpecReducer(spec, { type: 'setLayerGroupBy', layer: 'B', keys: ['session'] })?.layers?.[1].group_by, ['session'])
   const styled = plotSpecReducer(spec, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: 0.4 })
   assert.equal(styled?.layers?.[0].alpha, 0.4)
   assert.equal('alpha' in (plotSpecReducer(styled, { type: 'setLayerStyle', layer: 'A', field: 'alpha', value: null })?.layers?.[0] ?? {}), false)
   const fn = plotSpecReducer(spec, { type: 'setLayerFunction', layer: 'A', entry: { kind: 'band', slots: ['value'], summary: true, level: 'session' } })
   assert.deepEqual([fn?.layers?.[0].kind, fn?.layers?.[0].summary, fn?.layers?.[0].level], ['band', true, 'session'])
+})
+
+test('a key board move applies the backend\'s patch and nothing else', () => {
+  const spec = {
+    ...({} as PlotSpecFields),
+    name: 'p', figure_level: 'cycle', style: { width: 4 },
+    layers: [{ name: 'A', kind: 'line', level: 'trial', slots: {} }, { name: 'B', kind: 'line', slots: {} }],
+  } as unknown as PlotSpecFields
+  const next = plotSpecReducer(spec, {
+    type: 'applyBoardMove',
+    patch: {
+      figure_by: ['subject'], figure_level: 'subject', key_order: ['subject'], roles: { side: 'facet' }, groups: [],
+      mark_level: null, layers: { A: { group_by: ['subject', 'side'], level: null, summary: false } },
+    },
+  }) as unknown as Record<string, unknown>
+  assert.deepEqual(next.figure_by, ['subject'])
+  assert.equal(next.figure_level, 'subject')
+  assert.deepEqual(next.roles, { side: 'facet' })
+  assert.deepEqual(next.style, { width: 4 }, 'what the move does not name is kept')
+  const [a, b] = next.layers as Record<string, unknown>[]
+  assert.deepEqual(a, { name: 'A', kind: 'line', slots: {}, group_by: ['subject', 'side'], summary: false })
+  assert.deepEqual(b, { name: 'B', kind: 'line', slots: {} })
 })

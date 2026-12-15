@@ -32,6 +32,8 @@ interface KeyedLayer {
 export interface KeyedSpec {
   derived_keys?: DerivedKeys | null
   figure_level?: string | null
+  /** The keys that are a figure each (`PlotSpec.figure_by`, the key board's). */
+  figure_by?: string[] | null
   key_order?: string[] | null
   layers?: KeyedLayer[]
   /** Key comparisons (`PlotSpec.key_matches`; edited in `keyMatches.ts`). */
@@ -155,12 +157,26 @@ export function layersFollowingKey<L extends KeyedLayer>(layers: L[], from: stri
   })
 }
 
+/** The figures' keys (`PlotSpec.figure_by`) following a key: renamed in
+ *  place, or taken out (`to` null). The level is written as the backend
+ *  lowers the set (`partition.figure_nesting`: its last key, the whole
+ *  dataset for none), so the two never disagree on the way there. Nothing
+ *  for a plot that stores no set, or whose set does not name the key. */
+export function figuresFollowingKey(
+  spec: Pick<KeyedSpec, 'figure_by'>, from: string, to: string | null,
+): { figure_by?: string[]; figure_level?: string } {
+  if (!spec.figure_by?.includes(from)) return {}
+  const by = swapped(spec.figure_by, from, to)
+  return { figure_by: by, figure_level: by.length > 0 ? by[by.length - 1] : WHOLE }
+}
+
 /** Everywhere a plot names a key: the figure level, the grouping order,
  *  each layer's Group by and Colour by, and the pairs that must agree.
  *  `to` null removes it. */
 export function specFollowingKey<S extends KeyedSpec>(spec: S, from: string, to: string | null): S {
   const next: S = { ...spec }
   if (spec.figure_level === from) next.figure_level = to ?? WHOLE
+  Object.assign(next, figuresFollowingKey(spec, from, to))
   if (spec.key_order) next.key_order = swapped(spec.key_order, from, to)
   if (spec.layers) next.layers = layersFollowingKey(spec.layers, from, to)
   // A comparison's keys are its first two elements (a third says "differ",

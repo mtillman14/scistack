@@ -1,4 +1,4 @@
-// Figure-level pieces of the rail: "One figure per …" (FigureSettings), the
+// Figure-level pieces of the rail: the key order (FigureSettings), the
 // parked "Colours by key", the role caption over the preview and the shelves.
 // Every edit is a `plotSpecReducer` action (layers.ts); every sentence about
 // what the figure DOES is the backend's, shown verbatim (NOTE 3). Axis lines
@@ -10,7 +10,7 @@ import { paintedBy } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
 import type { Colorable } from './colorEdit'
 import type { NestingRow } from './plotStudioTypes'
-import { ARRANGEMENT_LABELS, WHOLE_DATASET, keyLabel, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Arrangement, type LayerSplit, type PanelKeyRow, type Shelf } from './layers'
+import { keyLabel, automaticColourLabel, insideKeys, layerColourNote, layerNames, moveKey, moveKeyTo, shelvesOf, SHELF_LABELS, SHELF_ROLE, type Shelf } from './layers'
 
 const ROW_TITLES: Record<NestingRow['kind'], string> = {
   key: 'A schema key of the dataset',
@@ -20,126 +20,6 @@ const ROW_TITLES: Record<NestingRow['kind'], string> = {
 
 function rowLabel(row: NestingRow, capabilities?: PlotStudioState['capabilities']): string {
   return row.kind === 'layers' ? 'Layers' : keyLabel(capabilities, row.name)
-}
-
-/** A level in the rail's words. */
-function levelName(level: string, capabilities?: PlotStudioState['capabilities']): string {
-  return level === WHOLE_DATASET ? 'the whole dataset' : keyLabel(capabilities, level)
-}
-
-/** "One figure per": the FIRST choice of a plot, pinned above the Layers
- *  list (levels-first plan, Stage 4). Every key at or above the level gets
- *  its own figure (`roles.figure_level_roles`). The levels and the reason a
- *  level is greyed are the backend's (`capabilities.figure_levels`,
- *  `levels.figure_level_report`): a level the plotted data does not have
- *  cannot make a figure. */
-export function OneFigurePer({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, schemaKeys, dispatchSpec } = s
-  if (!spec) return null
-  const level = spec.figure_level ?? null
-  const keys = capabilities?.key_order ?? schemaKeys.map(f => f.name)
-  // Keys read from column names, and comparison keys (the backend's
-  // report): they nest innermost, so picking one as the figure level moves
-  // it to the front of the key order.
-  const all = capabilities?.factors ?? []
-  const innermost = all
-    .filter(f => f.compared_with || (f.derived_from && all.find(g => g.name === f.derived_from)?.is_field))
-    .map(f => f.name)
-  const levels = capabilities?.figure_levels
-    ?? [WHOLE_DATASET, ...keys].map(key => ({ level: key, available: true, reason: null }))
-  const refused = levels.filter(l => !l.available && l.reason)
-  return (
-    <div style={{ padding: '6px 0 2px' }} data-testid="one-figure-per">
-      <label style={styles.factorRow}>
-        <span style={{ ...styles.factorName, fontWeight: 700 }}>One figure per</span>
-        <select
-          data-testid="figure-level-select"
-          value={level ?? ''}
-          onChange={e => {
-            if (!e.target.value) return
-            console.info('[Plot Studio] figure_level', level, '->', e.target.value)
-            dispatchSpec({ type: 'setFigureLevel', level: e.target.value, keys, innermost })
-          }}
-          style={styles.wideSelect}
-          title="What one figure is. Every key at or above this level gets its own figure; the keys below it are drawn inside each figure."
-        >
-          {/* Only for a plot saved before levels: its keys have roles set one by one. */}
-          {level === null && <option value="">choose…</option>}
-          {levels.map(l => (
-            <option key={l.level} value={l.level} disabled={!l.available && l.level !== level} title={l.reason ?? undefined} data-reason={l.reason ?? undefined}>
-              {levelName(l.level, capabilities)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {refused.length > 0 && (
-        <div style={styles.hint} data-testid="figure-level-refused" title={refused.map(l => l.reason).join('\n')}>
-          Greyed: {refused.map(l => levelName(l.level, capabilities)).join(', ')}. {refused[0].reason}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** The rows of "One panel per": the backend's list (`capabilities.panel_keys`). */
-function panelRows(s: PlotStudioState): PanelKeyRow[] {
-  return s.spec?.figure_level ? s.capabilities?.panel_keys ?? [] : []
-}
-
-/** Whether Figure > Panels has keys to offer (`PanelKeys` draws something). */
-export function offersPanelKeys(s: PlotStudioState): boolean {
-  return panelRows(s).length > 0
-}
-
-/** "One panel per" (Figure > Panels): which keys inside the figure are a
- *  panel each. THE owner of that question: a ticked key always splits the
- *  marks, so a layer's "One line per" offers only the other keys and cannot
- *  contradict it (user, 2026-12-13). The rows and their ticks are the
- *  backend's; this writes the role and each layer's set (`setArrangement`). */
-export function PanelKeys({ s }: { s: PlotStudioState }) {
-  const { spec, dispatchSpec, capabilities, factors } = s
-  const rows = panelRows(s)
-  // A click shows at once; the backend's answer (the next report) replaces it.
-  const [clicked, setClicked] = useState<Record<string, boolean>>({})
-  useEffect(() => setClicked({}), [capabilities?.panel_keys])
-  if (!spec || rows.length === 0) return null
-  const order = capabilities?.key_order ?? []
-  const keys = [...order, ...rows.map(row => row.key).filter(key => !order.includes(key))]
-  const layers: LayerSplit[] = (capabilities?.layers ?? []).flatMap(layer => (layer.group_by ? [{
-    name: layer.name,
-    figure_keys: layer.group_by.figure_keys,
-    keys: layer.group_by.keys,
-    panel_keys: layer.group_by.panel_keys ?? [],
-    offered: layer.group_by.offers.map(offer => offer.key),
-  }] : []))
-  return (
-    <div data-testid="panel-keys">
-      <div style={styles.factorName}>One panel per</div>
-      {rows.map(({ key, panel }) => (
-        <label key={key} style={styles.factorRow} data-testid="panel-key-row" data-key={key}>
-          <span>
-            <input
-              type="checkbox"
-              data-testid="panel-key"
-              data-key={key}
-              checked={clicked[key] ?? panel}
-              onChange={e => {
-                setClicked(now => ({ ...now, [key]: e.target.checked }))
-                const how: Arrangement = e.target.checked ? 'panels' : 'axes'
-                const isField = Boolean(factors.find(f => f.name === key)?.is_field)
-                console.info('[Plot Studio] arrange', key, panel ? 'panels' : 'axes', '->', how, { layers: layers.map(l => l.name), isField })
-                dispatchSpec({ type: 'setArrangement', key, how, keys, layers, isField })
-              }}
-            />{' '}
-            {keyLabel(capabilities, key)}
-          </span>
-        </label>
-      ))}
-      <div style={styles.hint}>
-        A ticked key always gets a panel per level. Unticked keys stay on the same axes: there, each layer's “One … per” and Colour by tell their levels apart.
-      </div>
-    </div>
-  )
 }
 
 /** "Grouping order" (Figure settings): the plot's one nesting order of keys
@@ -155,6 +35,9 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
   const keys = capabilities?.key_order ?? dataset
   // The one grouping order: schema keys, the variables grouped by, and the
   // layers when two or more are drawn together (the backend's rows).
+  // The keys that are a figure each (`PlotSpec.figure_by`, the key board's)
+  // always nest outermost: the backend puts them first whatever is written
+  // here, so moving one only orders the figures.
   const rows: NestingRow[] = capabilities?.nesting ?? keys.map(name => ({ name, kind: 'key' as const }))
   const variables = rows.filter(row => row.kind === 'variable')
   const refused = Object.entries(describe?.groupable_refused ?? {})
@@ -175,14 +58,14 @@ export function GroupingOrderSection({ s }: { s: PlotStudioState }) {
   return (
     <Section
       title="Key order · every layer"
-      hint="Which key is outside which. One order for the whole figure: One figure per, each layer's “One … per” (Layers tab) and the panels all nest in it. A layer's “One … per” chooses WHICH keys split its marks; this chooses their order."
+      hint="Which key is outside which: the figures, the panels and the legend nest in this order, for every layer. WHERE each key goes (figures, panels, lines, averaged) is the board above; this only orders them. The keys that are a figure each always come first."
     >
       <details data-testid="key-order" open={Boolean(order) || variables.length > 0}>
         <summary style={styles.hint}>
           {rows.map(row => rowLabel(row, capabilities)).join(' › ')}{order ? ' (this plot’s own)' : ''}
         </summary>
         <div style={styles.hint}>
-          Levels read this list top to bottom: keys and the variables you group by alike. Drag a row, or use ↑ ↓, to put it above another: with task above subject, one figure per task holds every subject.
+          Read top to bottom, outermost first: keys and the variables you group by alike. Drag a row, or use ↑ ↓, to put it above another.
         </div>
         {rows.map((row, index) => (
           <div

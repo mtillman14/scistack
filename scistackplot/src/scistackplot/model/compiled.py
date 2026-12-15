@@ -192,6 +192,10 @@ class CompiledSpec:
     #: The plot's own key order (``PlotSpec.key_order``); already applied to
     #: the stacked table this spec is read with.
     key_order: list[str] = field(default_factory=list)
+    #: The figure keys as a stored set (``PlotSpec.figure_by``), or None.
+    #: Already lowered into ``figure_level`` / ``key_order`` above; carried
+    #: so a reader can tell "chosen key by key" from a level.
+    figure_by: "list[str] | None" = None
     #: Pairs of keys that must agree (``PlotSpec.key_matches``).
     key_matches: list[tuple[str, ...]] = field(default_factory=list)
     summary: bool = False
@@ -707,6 +711,7 @@ def _compile_one(spec: PlotSpec, whole: PlotSpec | None = None) -> CompiledSpec:
         figure_level=spec.figure_level,
         mark_level=spec.mark_level,
         key_order=list(spec.key_order),
+        figure_by=None if spec.figure_by is None else list(spec.figure_by),
         key_matches=list(spec.key_matches),
         name=spec.name,
         layers=list(spec.layers),

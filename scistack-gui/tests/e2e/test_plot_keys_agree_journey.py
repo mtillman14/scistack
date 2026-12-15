@@ -24,7 +24,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board, figures_by, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -102,17 +102,19 @@ DOM = """() => {
   const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
   const all = id => [...document.querySelectorAll(`[data-testid="${id}"]`)].filter(visible)
   const q = id => all(id)[0] || null
-  const select = id => {
-    const el = q(id)
-    return el ? { value: el.value, options: [...el.options].map(o => o.value) } : null
-  }
   const plot = [...document.querySelectorAll('.js-plotly-plot')].filter(p => p.clientWidth > 400)[0]
   const nums = a => Array.from(a || []).map(v => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))
   const keys = document.querySelector('[data-testid="layer-derived-keys"]')
   return {
     columnKeys: keys ? keys.dataset.keys : null,
-    figureLevel: select('figure-level-select'),
-    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
+    // The key board (pinned above the rail's tabs): every key the plot can
+    // place (`keys`, in key order) and the ones that are a figure each.
+    board: (b => (b ? {
+      keys: b.dataset.order ? b.dataset.order.split(',') : [],
+      figures: [...b.querySelectorAll('[data-testid="board-chip"][data-row="figure"]')].map(c => c.dataset.key),
+    } : null))(document.querySelector('[data-testid="key-board"]')),
+    // The selected layer's half of it: [key, is it a line each (true) or averaged (false)].
+    groupBy: [...document.querySelectorAll('[data-testid="board-chip"]')].filter(b => b.dataset.row === 'mark' || b.dataset.row === 'average').map(b => [b.dataset.key, b.dataset.row === 'mark']),
     keyOrder: [...document.querySelectorAll('[data-testid="key-order-row"]')].map(el => el.dataset.key),
     groupPicker: [...document.querySelectorAll('div, h2, h3, span')].some(e => e.children.length === 0 && /^Group by which variable\\?$/.test(e.textContent.trim())),
     pager: (document.body.innerText.match(/[0-9]+ of [0-9]+/) || [null])[0],
@@ -184,7 +186,7 @@ def _open(page, server) -> None:
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figure")
 
 
@@ -281,17 +283,22 @@ def test_a_projects_derived_keys_are_declared_once_and_a_plot_may_change_one(pag
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
-    wait(page, "d.figure && d.figureLevel.options.includes('Muscle') && d.figureLevel.options.includes('Half')")
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    wait(page, "d.figure && d.board && d.board.keys.includes('Muscle') && d.board.keys.includes('Half')")
     page.get_by_test_id("layer-derived-keys").locator("summary").click()
     wait(page, "d.columnKeys === 'Half,Muscle' && d.origins.Muscle === 'project'")
     seen = dom(page, server, "project-4-in-a-plot")
     assert seen["origins"] == {"Muscle": "project", "Half": "project"}
 
-    with _resolving(page, '"figure_level":"Muscle"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("Muscle")
-    body = _body(resolved.value)
-    assert "derived_keys" not in _sent(resolved.value) or not _sent(resolved.value)["derived_keys"], "the plot stores none of its own"
+    # One figure per muscle: on the key board, Muscle is the only key in
+    # Separate figures (several moves, so several resolves: the last counts).
+    moved = figures_by(page, ["Muscle"])
+    assert moved is not None, "Muscle was not a figure each before"
+    body = _body(moved)
+    sent = _sent(moved)
+    assert sent["figure_level"] == "Muscle" and sent["figure_by"] == ["Muscle"], sent
+    assert not sent.get("derived_keys"), "the plot stores none of its own"
+    assert board(page)["rows"]["figure"] == ["Muscle"], board(page)
     wait(page, "d.pager === '1 of 2' && d.figure && /HAM/.test(d.figure.title)")
     assert body["figure_count"] == 2, "HAM and RF"
 
@@ -318,7 +325,7 @@ def test_a_projects_derived_keys_are_declared_once_and_a_plot_may_change_one(pag
         page.locator('[data-testid="layer-derived-keys-source"][data-source="cycle"] [data-testid="derived-key-remove"][data-key="Half"]').click()
     _body(resolved.value)
     assert _sent(resolved.value)["derived_keys"] == {"Half": {"source": "cycle", "levels": {}}}
-    wait(page, "d.origins.Half === 'off' && !d.figureLevel.options.includes('Half')")
+    wait(page, "d.origins.Half === 'off' && !d.board.keys.includes('Half')")
     dom(page, server, "project-6-off-here")
     assert set(_stored(page, server)) == {"Half", "Muscle"}
     said = server_log_lines(server, r"\[derived_keys\]")

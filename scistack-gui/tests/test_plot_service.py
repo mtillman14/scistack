@@ -3329,3 +3329,70 @@ def test_the_report_lists_the_columns_a_table_valued_variable_has_to_choose_from
 
     single = plot_service.describe(populated_db, "RawSignal")
     assert next(iter(single["capabilities"]["layers"][0]["slots"].values()))["all_columns"] == []
+
+
+# --- The key board (scistackplot.model.board), through the service -----------
+
+
+def _apply_patch(spec: dict, patch: dict) -> dict:
+    """A move's patch on the WIRE spec, as the frontend applies it
+    (`keyBoardCore.applyBoardPatch`): verbatim, null removes a field."""
+    out = {k: v for k, v in spec.items() if k != "layers"}
+    for field, value in patch.items():
+        if field == "layers":
+            continue
+        if value is None:
+            out.pop(field, None)
+        else:
+            out[field] = value
+    out["layers"] = []
+    for layer in spec["layers"]:
+        edited = dict(layer)
+        for field, value in patch["layers"].get(layer["name"], {}).items():
+            if value is None:
+                edited.pop(field, None)
+            else:
+                edited[field] = value
+        out["layers"].append(edited)
+    return out
+
+
+def test_a_board_move_draws_what_the_board_said_it_would(populated_db):
+    """The report offers every move with its counts and its patch; the patch,
+    applied as the frontend applies it, resolves to that many figures."""
+    spec = plot_service.describe(populated_db, "RawSignal")["spec"]
+    board = plot_service.capabilities_for(populated_db, spec)["board"]
+    assert board["available"], board["reason"]
+    (name,) = [n for n, layer in board["layers"].items() if layer["available"]]
+    before = board["layers"][name]
+    offered = [m for m in board["moves"] if m["layer"] == name and m["available"]]
+    assert offered, "a plot with keys has somewhere to move them"
+    for move in offered:
+        moved = _apply_patch(spec, move["patch"])
+        after = plot_service.capabilities_for(populated_db, moved)["board"]["layers"][name]
+        assert move["key"] in after["rows"][move["row"]], (move["key"], move["row"], after["rows"])
+        assert after["counts"] == move["counts"], (move["key"], move["row"])
+        assert plot_service.resolve_figures(populated_db, moved, figure_index=0)["figure_count"] == move["counts"]["figures"]
+    assert sorted(k for row in before["rows"].values() for k in row) == sorted(board["keys"])
+
+
+def test_mark_members_lists_the_records_of_each_mark_of_the_figure_shown(populated_db):
+    spec = plot_service.describe(populated_db, "RawSignal")["spec"]
+    board = plot_service.capabilities_for(populated_db, spec)["board"]
+    (name,) = [n for n, layer in board["layers"].items() if layer["available"]]
+    # Average over every key that can be: one mark holding several records.
+    for key in list(board["layers"][name]["rows"]["mark"]) + list(board["layers"][name]["rows"]["figure"]):
+        board = plot_service.capabilities_for(populated_db, spec)["board"]
+        (move,) = [m for m in board["moves"] if (m["layer"], m["key"], m["row"]) == (name, key, "average")]
+        if move["available"]:
+            spec = _apply_patch(spec, move["patch"])
+    counts = plot_service.capabilities_for(populated_db, spec)["board"]["layers"][name]["counts"]
+    members = plot_service.mark_members_for(populated_db, spec, name)
+    assert members["available"], members["reason"]
+    assert len(members["marks"]) == counts["marks"] * counts["panels"]
+    assert max(m["records"] for m in members["marks"]) == counts["records_max"] > 1
+    for mark in members["marks"]:
+        assert len(mark["rows"]) == mark["records"]
+        assert all(len(row) == len(members["averaged"]) for row in mark["rows"])
+    json.dumps(members)
+    assert not plot_service.mark_members_for(populated_db, spec, "no such layer")["available"]

@@ -15,9 +15,12 @@ Cycles 1 and 3 are left, 2 and 4 right. So
 
 What this pins, all four of the user's notes at once:
 
-1. the tooltip names the key of every value (``cycle=1; ColName=LHAM; ...``);
-2. ``ColName`` can be ticked in "One line per" beside derived keys, and
-   gives a panel per column;
+1. the tooltip names the key of every value (``MuscleSide=L; IpsiContra=Ipsi;
+   ColName=LHAM``);
+2. a panel per column, beside derived keys: on the key board the columns
+   have no chip of their own here, because ``MuscleSide`` already names
+   each column (one level per column), so ``MuscleSide`` in "Separate
+   panels" IS a panel per column;
 3. the joined column reads ``Segmented.side`` wherever it is named;
 4. the comparison key is made in the Derived keys editor, in one row.
 
@@ -38,7 +41,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -147,8 +150,11 @@ DOM = """() => {
     error: q('comparison-key-error') ? q('comparison-key-error').textContent.trim() : null,
     colourBy: q('layer-colour-by') ? q('layer-colour-by').value : null,
     colourOptions: q('layer-colour-by') ? options(q('layer-colour-by')) : [],
-    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1', b.textContent.trim()]),
-    figureLevels: q('figure-level-select') ? options(q('figure-level-select')) : [],
+    // The selected layer's half of the key board: [key, true in "Separate
+    // lines" / false in "Averaged together", the chip's text].
+    groupBy: [...document.querySelectorAll('[data-testid="board-chip"]')].filter(b => b.dataset.row === 'mark' || b.dataset.row === 'average').map(b => [b.dataset.key, b.dataset.row === 'mark', b.textContent.trim()]),
+    figureKeys: [...document.querySelectorAll('[data-testid="board-chip"][data-row="figure"]')].map(b => b.dataset.key),
+    panelKeys: [...document.querySelectorAll('[data-testid="board-chip"][data-row="panel"]')].map(b => b.dataset.key),
     notes: all('layer-notes').map(n => n.textContent.trim()),
     figures: plots.map(plot => ({
       title: ((plot.layout.title || {}).text) || null,
@@ -211,17 +217,19 @@ COLUMN = "var:Segmented\x00side"
 
 
 def _tick_only(page, wanted: set[str]) -> None:
-    """Tick exactly ``wanted`` in "One line per", one button at a time."""
+    """Leave exactly ``wanted`` in the board's "Separate lines" for the
+    selected layer, every other key of the layer in "Averaged together",
+    one move at a time."""
     for _ in range(10):
         state = {key: on for key, on, _text in page.evaluate(DOM)["groupBy"]}
         change = next((k for k, on in state.items() if on != (k in wanted)), None)
         if change is None:
             return
-        with _resolving(page, '"group_by"') as resolved:
-            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
-        _body(resolved.value)
+        moved = board_move(page, change, "mark" if change in wanted else "average")
+        assert moved is not None
+        _body(moved)
         wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {'true' if change in wanted else 'false'})")
-    raise AssertionError(f"One line per never settled on {wanted}: {page.evaluate(DOM)['groupBy']}")
+    raise AssertionError(f"Separate lines never settled on {wanted}: {page.evaluate(DOM)['groupBy']}")
 
 
 def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
@@ -231,7 +239,7 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.figures.length > 0")
 
     # The muscle's side, typed once against the column names.
@@ -316,30 +324,43 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     wait(page, "d.error && d.error.includes('nothing would be told apart') && d.rows[0].differ === 'Contra'")
 
     # One figure per cycle; a line per column and per outcome, coloured by the outcome.
-    with _resolving(page, '"figure_level":"cycle"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("cycle")
-    _body(resolved.value)
+    # On the key board: subject, the joined side (it sits above the cycle)
+    # and cycle in "Separate figures".
+    log.info("[ipsi] the board before the figure keys are set: %s", board(page))
+    resolved = figures_by(page, ["subject", "side", "cycle"])
+    if resolved is not None:
+        _body(resolved)
+        sent = _sent(resolved)
+        assert sent["figure_level"] == "cycle" and sorted(sent["figure_by"]) == ["cycle", "side", "subject"], sent
+    wait(page, "d.figureKeys.join() === 'subject,side,cycle'")
     page.get_by_test_id("rail-tab-layers").click()
-    wait(page, "d.groupBy.some(g => g[0] === 'IpsiContra') && d.groupBy.some(g => g[0] === 'ColName')")
-    offered = {key: text for key, _on, text in page.evaluate(DOM)["groupBy"]}
-    log.info("[ipsi] One line per offers %s", offered)
-    assert "ColName" in offered, "the columns can be ticked beside derived keys (note 2)"
-    # The user's report (2026-12-13): ColName ticked under Figure > "One panel
-    # per" and NOT under "One line per" drew one panel. The panel tick alone
-    # is enough now, and "One line per" stops offering the key.
+    wait(page, "d.groupBy.some(g => g[0] === 'IpsiContra') && d.groupBy.some(g => g[0] === 'MuscleSide')")
+    on_board = board(page)
+    log.info("[ipsi] the board holds %s", on_board)
+    # The columns (ColName) get no chip while a key read from the column
+    # names says which column a row is (board.board_keys): MuscleSide has one
+    # level per column, so it stands for them on the board (note 2).
+    assert "ColName" not in on_board["order"], on_board
+    # The user's report (2026-12-13): the panel key ticked under "One panel
+    # per" and NOT under "One line per" drew one panel. A key is in ONE row
+    # of the board now: "Separate panels" alone is enough, and the key
+    # leaves the layer's rows.
     _tick_only(page, {"IpsiContra"})
-    page.get_by_test_id("rail-tab-figure").click()
-    with _resolving(page, '"roles"') as resolved:
-        page.locator('[data-testid="panel-key"][data-key="ColName"]').set_checked(True)
-    _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert sent["roles"] == {"ColName": "facet"}, sent["roles"]
-    assert "ColName" in sent["layers"][0]["group_by"], "the layer's set is written with the panel key in it"
-    page.get_by_test_id("rail-tab-layers").click()
-    wait(page, "!d.groupBy.some(g => g[0] === 'ColName') && d.groupBy.some(g => g[0] === 'IpsiContra' && g[1] === true)")
-    said = page.get_by_test_id("layer-panel-keys")
-    assert said.get_attribute("data-keys") == "ColName", "the row says which keys the panels split"
-    log.info("[ipsi] One line per says: %s", said.inner_text())
+    resolved = board_move(page, "MuscleSide", "panel")
+    assert resolved is not None
+    _body(resolved)
+    sent = _sent(resolved)
+    assert sent["roles"] == {"MuscleSide": "facet"}, sent["roles"]
+    assert sent["figure_by"] == ["subject", "side", "cycle"] and sent["figure_level"] == "cycle", sent
+    assert sent["layers"][0]["group_by"] == ["subject", "side", "cycle", "IpsiContra", "MuscleSide"], (
+        "the layer's set is written with the panel key in it"
+    )
+    wait(page, "!d.groupBy.some(g => g[0] === 'MuscleSide') && d.groupBy.some(g => g[0] === 'IpsiContra' && g[1] === true)")
+    on_board = board(page)
+    log.info("[ipsi] the board with a panel per column: %s", on_board)
+    assert on_board["rows"]["panel"] == ["MuscleSide"], "the board says which keys the panels split"
+    assert on_board["counts"]["panel"] == "2 panels per figure", on_board["counts"]
+    assert on_board["counts"]["mark"] == "1 line per panel", on_board["counts"]
     if page.evaluate(DOM)["colourBy"] != "key:IpsiContra":
         with _resolving(page, '"colour_by":"IpsiContra"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:IpsiContra")
@@ -370,8 +391,9 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
             hover = trace["hover"]
             column = next(c for c in ("LHAM", "RHAM") if f"ColName={c}" in hover)
             outcome = "Ipsi" if (column == "LHAM") == left_cycle else "Contra"
-            # Note 1: every value in the tooltip says which key it is of.
-            assert f"ColName={column}; IpsiContra={outcome}" in hover, (cycle, column, hover)
+            # Note 1: every value in the tooltip says which key it is of
+            # (the panel key, the line key, the column).
+            assert hover == f"MuscleSide={MUSCLE_SIDE[column]}; IpsiContra={outcome}; ColName={column}", (cycle, column, hover)
             assert " | " not in hover, hover
             assert trace["name"] == outcome, trace
             painted[column] = trace["axis"]
@@ -380,18 +402,17 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     assert len(colours["Ipsi"]) == 1 and len(colours["Contra"]) == 1, colours
     assert colours["Ipsi"] != colours["Contra"], "two colours, and each means the same on an L cycle and an R one"
 
-    # Unticking the panel key puts the columns back on the same axes, TICKED
-    # in "One line per": nothing is averaged by surprise.
-    page.get_by_test_id("rail-tab-figure").click()
-    with _resolving(page, '"roles"') as resolved:
-        page.locator('[data-testid="panel-key"][data-key="ColName"]').set_checked(False)
-    _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert sent["roles"] == {"ColName": "group"} and "ColName" in sent["layers"][0]["group_by"], sent
+    # Out of "Separate panels" into "Separate lines": the columns are back on
+    # the same axes, still a line each: nothing is averaged by surprise.
+    resolved = board_move(page, "MuscleSide", "mark")
+    assert resolved is not None
+    _body(resolved)
+    sent = _sent(resolved)
+    assert sent["roles"] == {}, "no panel role left"
+    assert sent["layers"][0]["group_by"] == ["subject", "side", "cycle", "MuscleSide", "IpsiContra"], sent
     wait(page, f"{drawn} && new Set(d.figures[0].traces.filter(t => t.hover).map(t => t.axis)).size === 1")
-    page.get_by_test_id("rail-tab-layers").click()
-    wait(page, "d.groupBy.some(g => g[0] === 'ColName' && g[1] === true)")
-    assert page.get_by_test_id("layer-panel-keys").count() == 0
+    wait(page, "d.groupBy.some(g => g[0] === 'MuscleSide' && g[1] === true)")
+    assert page.evaluate(DOM)["panelKeys"] == [], "no panel key left on the board"
     dom(page, server, "6-columns-back-on-the-same-axes")
 
     # The joined column is called Segmented.side in the Figure tab too.
@@ -400,8 +421,8 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     rail = page.inner_text("body")
     assert "Segmented.side" in rail, "the joined column by its qualified name (note 3)"
 
-    # ✕ removes the key and what named it. The joined column STAYS here: the
-    # figure level put it in the layer's Group by (side sits above cycle), so
+    # ✕ removes the key and what named it. The joined column STAYS here: it
+    # is one of the board's figure keys, so it is in the layer's Group by and
     # something still reads it. (Un-joining a column nothing reads is pinned
     # in derivedKeys.test.ts; its row in the key order has its own ✕.)
     page.get_by_test_id("rail-tab-figure").click()
@@ -411,7 +432,7 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
     sent = _sent(resolved.value)
     assert list(sent.get("derived_keys") or {}) == ["MuscleSide"], sent.get("derived_keys")
     (layer,) = sent["layers"]
-    assert "IpsiContra" not in layer["group_by"] and "ColName" in layer["group_by"], layer["group_by"]
+    assert "IpsiContra" not in layer["group_by"] and "MuscleSide" in layer["group_by"], layer["group_by"]
     assert layer.get("colour_by") is None, "the colour that named the key went with it"
     assert "side" in layer["group_by"]
     assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")]

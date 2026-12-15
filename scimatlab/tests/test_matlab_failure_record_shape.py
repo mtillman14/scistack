@@ -180,3 +180,46 @@ def test_run_failure_group_json_ignores_non_exceptions():
     from scimatlab.bridge import run_failure_group_json
 
     assert run_failure_group_json("not an exception", "f") == ""
+
+
+def _raise_in_user_code():
+    events = {"L": 1}
+    return events["seconds"]
+
+
+def test_failure_json_is_the_matlab_record_shape_classified_by_python():
+    """A Python exception reaching MATLAB's loop (a Python glue in
+    _input_transforms) is recorded by Python: MATLAB's stack ends at the
+    py. call, so classified there it read "internal" (run=c94d0f1b)."""
+    import json
+
+    from scifor import matlab_loop
+
+    try:
+        _raise_in_user_code()
+    except KeyError as exc:
+        exc.add_note("in glue 'g' on input 'x', given a dict with keys ['L']")
+        record = json.loads(matlab_loop.failure_json(exc, "fn", "subject=1", "prepare_inputs"))
+
+    text = (_MATLAB / "+scifor" / "failure_from_mexception.m").read_text()
+    assert set(record) == _struct_fields(text, "failure = struct(")
+    assert record["combo"] == "subject=1"
+    assert record["stage"] == "prepare_inputs"
+    assert record["exc_type"] == "KeyError"
+    assert record["blame"] == "user_code"
+    assert record["user_frame"]["function"] == "_raise_in_user_code"
+    assert "in glue 'g' on input 'x'" in record["message"]
+    # It reads back as the record MATLAB's loop sends to assemble.
+    assert ComboFailure.from_dict(record).blame == "user_code"
+
+
+def test_failure_json_declines_a_non_exception():
+    from scifor import matlab_loop
+
+    assert matlab_loop.failure_json("not an exception", "fn", "s=1", "call") == ""
+
+
+def test_matlab_delegates_python_exceptions_to_failure_json():
+    text = (_MATLAB / "+scifor" / "failure_from_mexception.m").read_text()
+    assert "matlab.exception.PyException" in text
+    assert "py.scifor.matlab_loop.failure_json(err.ExceptionObject" in text

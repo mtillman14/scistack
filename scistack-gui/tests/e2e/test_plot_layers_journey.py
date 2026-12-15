@@ -1,6 +1,6 @@
 """The layers-and-levels journey in a real browser (layers plan, Stage 12).
 
-Open Plot Studio on a trial-level signal → "One figure per subject" → Summary
+Open Plot Studio on a trial-level signal → subject in "Separate figures" on the key board → Summary
 → add each trial's peak time as an axis line (the user's example). Each step is checked on the
 real ``/api/plot/resolve`` reply the built bundle receives: one figure per
 subject, the caption naming the roles, a band, and the mean peak time with
@@ -21,7 +21,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import GROUP_BY_JS, STEP_TIMEOUT_MS, group_down_to, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import BOARD_JS, GROUP_BY_JS, STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +95,20 @@ def _resolved(response) -> dict:
     return body
 
 
+def _figures_by(page, keys: list[str]):
+    """``figures_by`` once the plot that opened is drawn. A move made while
+    the opening ``/api/plot/resolve`` is still in flight is answered first by
+    THAT resolve (the spec before the move), which is not the reply the
+    journey reads (seen 2026-12-14: figure_level "trial" came back for a
+    move of trial out of the figures)."""
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('.js-plotly-plot')].some(p => p.clientWidth > 400 && (p.data || []).length)",
+        timeout=STEP_TIMEOUT_MS,
+    )
+    return figures_by(page, keys)
+
+
 RAIL_DOM = """() => {
   const rect = el => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)] }
   const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
@@ -125,7 +139,8 @@ RAIL_DOM = """() => {
     name: settings && settings.querySelector('[data-testid="layer-name"]') ? settings.querySelector('[data-testid="layer-name"]').value : null,
     fn: select('layer-function'),
     level: __GROUP_BY__,
-    figureLevel: select('figure-level-select'),
+    // The key board, pinned above the tabs: each row's keys and counts.
+    board: __BOARD__,
     inputs: [...document.querySelectorAll('[data-testid^="layer-input-"]')].filter(visible).map(b => [b.dataset.testid, b.textContent.trim()]),
     labels: settings ? [...settings.querySelectorAll('label > span:first-child, div > span:first-child')].filter(visible).map(e => e.textContent.trim()) : [],
     markText: (() => { const n = settings && settings.querySelector('[data-testid="layer-mark-text"]'); return n ? n.textContent : null })(),
@@ -152,7 +167,7 @@ RAIL_DOM = """() => {
     coarser: (() => { const n = document.querySelector('[data-testid="coarser-notice"]'); return n ? n.textContent : null })(),
     warning: (() => { const n = document.querySelector('[data-testid="layer-coarser"]'); return n && visible(n) ? n.textContent : null })(),
   }
-}""".replace("__GROUP_BY__", GROUP_BY_JS)
+}""".replace("__GROUP_BY__", GROUP_BY_JS).replace("__BOARD__", BOARD_JS)
 
 
 def rail_dom(page, step: str) -> dict:
@@ -172,11 +187,7 @@ def test_one_figure_per_subject_summary_and_an_axis_line(page, server):
 
     # Plot Studio opens on Step by step; the rail is the Advanced view.
     page.get_by_test_id("rail-tab-layers").click()
-    level = page.get_by_test_id("figure-level-select")
-    level.wait_for(timeout=STEP_TIMEOUT_MS)
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("subject")
-    body = _resolved(resolved.value)
+    body = _resolved(_figures_by(page, ["subject"]))
     log.info("[journey] level=subject -> %d figure(s)", body["figure_count"])
     assert body["figure_count"] == 2, "one figure per subject"
     caption = body["figures"][0]["figure"]["layout"]["meta"]["caption"]
@@ -242,11 +253,10 @@ def test_event_lines_and_the_type_first_add_layer(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    level = page.get_by_test_id("figure-level-select")
-    level.wait_for(timeout=STEP_TIMEOUT_MS)
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("trial")
-    _resolved(resolved.value)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    moved = _figures_by(page, ["subject", "trial"])
+    if moved is not None:
+        _resolved(moved)
 
     add = page.get_by_test_id("add-layer")
     add.wait_for(timeout=STEP_TIMEOUT_MS)
@@ -436,19 +446,20 @@ def _sent(response) -> dict:
 def test_the_three_section_rail_layers_list(page, server):
     """The rail's first two sections (plan-plot-studio-three-section-rail):
     the Layers list (select, duplicate, hide, reorder, delete) and the
-    selected layer's settings (plot type, one line per)."""
+    selected layer's settings (plot type), with the key board above them
+    saying which keys split the selected layer's lines."""
+    page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text[:600]))
     open_canvas(page, server)
     node(page, "variable", "KneeAngle").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    level = page.get_by_test_id("figure-level-select")
-    level.wait_for(timeout=STEP_TIMEOUT_MS)
-    # The resolve that SENT the new level: the opening plot's own resolve can
-    # still be in flight here, and it answers with its six figures.
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and _sent(r).get("figure_level") == "subject", timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("subject")
-    assert _resolved(resolved.value)["figure_count"] == 2
+    # Subject is the one key in Separate figures (the plot opens with a
+    # figure per trial: six). The move's own resolve is the one read.
+    moved = _figures_by(page, ["subject"])
+    assert moved is not None, "the plot opened with trial a figure each too"
+    assert (_sent(moved).get("figure_level"), _sent(moved).get("figure_by")) == ("subject", ["subject"]), _sent(moved)
+    assert _resolved(moved)["figure_count"] == 2
 
     rows = page.get_by_test_id("layers-list").get_by_test_id("layer-row")
     settings = page.get_by_test_id("layer-settings")
@@ -471,7 +482,8 @@ def test_the_three_section_rail_layers_list(page, server):
     assert dom["oldGroupsVisible"] == [], "the old groups are behind Not yet redesigned"
     assert dom["name"] == first and dom["fn"]["value"] == "line"
     assert dom["inputs"] and dom["inputs"][0][1].startswith("⋔ KneeAngle"), dom["inputs"]
-    assert dom["figureLevel"]["value"] == "subject"
+    assert dom["board"]["rows"] == {"figure": ["subject"], "panel": [], "mark": ["trial"], "average": []}, dom["board"]
+    assert dom["board"]["layer"] == first, "the board's lower half is the selected layer's"
 
     # Duplicate: a copy right after it, selected, every setting kept.
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url and len(_sent(r).get("layers", [])) == 2, timeout=STEP_TIMEOUT_MS) as resolved:
@@ -498,12 +510,16 @@ def test_the_three_section_rail_layers_list(page, server):
 
     # The copy becomes the mean ± spread, on top of the trials' lines: its
     # LEVEL says so (levels-first rail, L2: a line and its mean are one type).
-    resolved_response = group_down_to(page, "subject")
-    assert resolved_response is not None, "the copy drew every trial: taking trial away is a click"
+    assert board(page)["layer"] == copy, "the board's lower half follows the selected layer"
+    resolved_response = board_move(page, "trial", "average")
+    assert resolved_response is not None, "the copy drew every trial: averaging trial is one move"
     body = _resolved(resolved_response)
     layers = _sent(resolved_response)["layers"]
+    # A move on the board writes every layer's split in full (figure keys +
+    # its line keys + panel keys): the first layer's, unsaid before, is now
+    # said, and is the same split.
     assert [(layer["kind"], layer.get("group_by"), layer.get("level")) for layer in layers] == [
-        ("line", None, None), ("line", ["subject"], None),
+        ("line", ["subject", "trial"], None), ("line", ["subject"], None),
     ]
     log.info("[rail] line + mean: %d figure(s), the mean grouped by %r", body["figure_count"], layers[1].get("group_by"))
     log.info("[rail] sent spec: %s", json.dumps(_sent(resolved_response))[:3000])
@@ -512,31 +528,42 @@ def test_the_three_section_rail_layers_list(page, server):
     screenshot(page, server, "rail-3-line-and-mean")
     assert [r["kind"] for r in dom["rows"]] == ["Line", "Line"]
     assert dom["fn"]["value"] == "line"
-    # Group by: the backend's offers. A layer drawn over another is offered
-    # the figure's key too (leaving it out makes it coarser than the figure, D6).
-    assert [(o["value"], o["chosen"], o["disabled"]) for o in dom["level"]["options"]] == [
-        ("subject", True, False), ("trial", False, False),
-    ], dom["level"]
+    # The board's lower half, for the copy: trial is the one key inside the
+    # figure, and it is averaged. The figure's key is not a chip of the
+    # layer's rows (a line coarser than its figure cannot be made here).
+    assert [(o["value"], o["chosen"]) for o in dom["level"]["options"]] == [("trial", False)], dom["level"]
+    assert dom["level"]["keys"] == ["subject"] and dom["level"]["value"] == "", dom["level"]
+    assert dom["board"]["layer"] == copy and dom["board"]["rows"] == {"figure": ["subject"], "panel": [], "mark": [], "average": ["trial"]}, dom["board"]
+    assert dom["board"]["counts"] == {
+        "figure": "2 figures", "panel": "1 panel per figure", "mark": "1 line per panel", "average": "3 records per line",
+    }, dom["board"]
     assert "Line thickness" in dom["labels"] and dom["colourInput"], dom["labels"]
     assert dom["coarser"] is None and dom["warning"] is None
     # Seen in the screenshot (2026-12-10): the mean read "one line per trial", the line's words.
     assert dom["markText"] is None, dom["markText"]
 
-    # One figure per trial: the mean (once per subject) now covers several
-    # figures. Allowed, with a popup saying what is drawn (D6).
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and _sent(r).get("figure_level") == "trial", timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("trial")
-    assert _resolved(resolved.value)["figure_count"] == 6, "one figure per trial, each with its subject's mean"
-    page.get_by_test_id("coarser-notice").wait_for(timeout=STEP_TIMEOUT_MS)
-    dom = rail_dom(page, "coarser than the figure")
-    screenshot(page, server, "rail-4-coarser-popup")
-    assert "is called once per subject" in dom["coarser"] and "one figure per trial" in dom["coarser"], dom["coarser"]
-    page.get_by_test_id("coarser-notice").get_by_role("button", name="OK").click()
-    dom = rail_dom(page, "popup dismissed")
-    assert dom["coarser"] is None and "is called once per subject" in dom["warning"], "the sentence stays in the Layer settings"
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url and _sent(r).get("figure_level") == "subject", timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("subject")
-    _resolved(resolved.value)
+    # Trial to Separate figures: a figure key splits EVERY layer, so the copy
+    # is one line per trial again (the board cannot leave a layer coarser
+    # than its figure, so nothing warns about one).
+    moved = board_move(page, "trial", "figure")
+    assert moved is not None
+    assert _resolved(moved)["figure_count"] == 6, "one figure per trial"
+    sent = _sent(moved)
+    assert (sent.get("figure_level"), sent.get("figure_by")) == ("trial", ["subject", "trial"]), sent
+    assert [layer.get("group_by") for layer in sent["layers"]] == [["subject", "trial"], ["subject", "trial"]], sent["layers"]
+    dom = rail_dom(page, "trial is a figure each")
+    screenshot(page, server, "rail-4-trial-a-figure")
+    assert dom["board"]["rows"] == {"figure": ["subject", "trial"], "panel": [], "mark": [], "average": []}, dom["board"]
+    assert dom["board"]["counts"]["figure"] == "6 figures" and dom["board"]["counts"]["average"] == "nothing averaged", dom["board"]
+    assert dom["coarser"] is None and dom["warning"] is None
+    # Back out of the figures: trial is a line each in both layers; averaged
+    # again in the copy, it is the subject's mean as before.
+    moved = board_move(page, "trial", "mark")
+    assert _resolved(moved)["figure_count"] == 2
+    assert [layer.get("group_by") for layer in _sent(moved)["layers"]] == [["subject", "trial"], ["subject", "trial"]], _sent(moved)["layers"]
+    moved = board_move(page, "trial", "average")
+    assert _resolved(moved)["figure_count"] == 2
+    assert [layer.get("group_by") for layer in _sent(moved)["layers"]] == [["subject", "trial"], ["subject"]], _sent(moved)["layers"]
 
     # Untick the copy: left out of the figure, its settings kept.
     with page.expect_response(lambda r: "/api/plot/resolve" in r.url and '"visible":false' in (r.request.post_data or "").replace(" ", ""), timeout=STEP_TIMEOUT_MS) as resolved:
@@ -585,11 +612,7 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    level = page.get_by_test_id("figure-level-select")
-    level.wait_for(timeout=STEP_TIMEOUT_MS)
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
-        level.select_option("subject")
-    _resolved(resolved.value)
+    _resolved(_figures_by(page, ["subject"]))
     rows = page.get_by_test_id("layers-list").get_by_test_id("layer-row")
     first = rail_dom(page, "opened")["settingsLayer"]
     before = page.evaluate(FIGURE_DOM)
@@ -652,7 +675,7 @@ def test_the_layer_settings_edit_the_figure_on_screen(page, server):
     assert "Data" not in dom["oldGroupsVisible"], dom["oldGroupsVisible"]
     parked = page.get_by_test_id("rail-group-Not yet redesigned")
     assert parked.get_by_text("Colours by key", exact=True).count() == 0, "replaced by each layer's Colour by"
-    assert parked.get_by_text("Grouping", exact=True).count() == 0, "replaced by Group by, Figure > Panels and Grouping order"
+    assert parked.get_by_text("Grouping", exact=True).count() == 0, "replaced by the key board and Figure > Key order"
     assert parked.locator('[data-testid="older-key-roles"]').count() == 0, "replaced by the levels"
     figure = page.get_by_test_id("rail-group-Figure")
     assert figure.get_by_text("Schema keys", exact=True).count() == 1, "the location picker is in Figure"

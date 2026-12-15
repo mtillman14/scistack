@@ -86,6 +86,25 @@ def lowered(group: list[str], inside: list[str]) -> tuple[list[str], str | None]
     return [*chosen, *rest], (chosen[-1] if chosen else None)
 
 
+def figure_nesting(figure_by: list[str], key_order: "list[str] | None") -> tuple[list[str], str]:
+    """A SET of figure keys (``PlotSpec.figure_by``) as the machinery draws
+    it: ``(key order, figure level)``. The set's keys come first, in the
+    order the set lists them, then the rest of ``key_order`` as it was; the
+    level is the set's last key, so the keys at or above the cut are exactly
+    the set. An empty set is one figure of the whole dataset.
+
+    The figure counterpart of :func:`lowered` (a layer's Group by), and THE
+    one place a figure set becomes a level: ``PlotSpec.__post_init__`` calls
+    it, so no reader of ``figure_level`` / ``key_order`` can see a set that
+    was not lowered. Keys the order does not name follow in the dataset's
+    order (``levels.ordered_keys``), all inside the figure."""
+    chosen = list(dict.fromkeys(figure_by))
+    order = [*chosen, *(key for key in (key_order or []) if key not in chosen)]
+    level = chosen[-1] if chosen else WHOLE_DATASET
+    Log.debug("[figure_by] figures per %s -> key order %s, level %s", chosen or "dataset", order, level, layer=LAYER)
+    return order, level
+
+
 def panel_keys(roles) -> list[str]:
     """The keys a plot STORES as a panel each (``PlotSpec.roles``, FACET), in
     the order stored."""

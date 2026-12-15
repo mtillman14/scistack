@@ -19,8 +19,6 @@ import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, keyLabel, isAxisLine, layersOf, lead
 import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
 import { DerivedKeysEditor } from './DerivedKeysEditor'
-import { GroupByRow } from './GroupByRow'
-import { LayerRowsRow } from './LayerRowsRow'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
 import { functionLabel } from './LayersList'
@@ -28,10 +26,6 @@ import { weightTitle } from './markWeights'
 
 const SLOT_LABELS: Record<string, string> = { value: 'Variable', x: 'x', y: 'y' }
 
-/** A level in the rail's words. */
-export function levelName(level: string): string {
-  return level === WHOLE_DATASET ? 'the whole dataset' : level
-}
 /** `Layer` defaults (scistackplot.model.spec.Layer), shown as placeholders. */
 const DEFAULT_ALPHA = 0.85
 const DEFAULT_MARKER = 36
@@ -342,26 +336,8 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
 
         {!axisLine && !blank && (
           <>
-            {/* 3. Group by: the keys that split this layer's marks. What is
-                left out is averaged (model.partition, the owner). */}
-            {info?.group_by && (
-              <GroupByRow
-                layer={name}
-                info={info.group_by}
-                levelName={level => keyLabel(capabilities, levelName(level))}
-                onChange={keys => dispatchSpec({ type: 'setLayerGroupBy', layer: name, keys })}
-                onKeyOrder={() => {
-                  s.showRailTab('figure', 'key order of a Group by')
-                  window.setTimeout(() => {
-                    const order = document.querySelector('[data-testid="key-order"]') as HTMLDetailsElement | null
-                    if (order) { order.open = true; order.scrollIntoView({ block: 'center' }) }
-                  }, 0)
-                }}
-              />
-            )}
-            {/* Rows: which outcome of a named comparison this layer draws
-                (`Layer.where`); the other layers are not filtered. */}
-            <LayerRowsRow s={s} layer={name} />
+            {/* Which keys split this layer's marks is the key board's
+                (KeyBoard.tsx), above the tabs. */}
             {/* 4. Colour by: this layer's own, independent of the others. A
                 key its Group by leaves out still splits the marks (the
                 sentence above says so; model.partition, the owner). */}

@@ -1469,11 +1469,44 @@ def open_plans() -> "list[int]":
     return sorted(_PLANS)
 
 
+def failure_json(exc: Any, fn_name: str, combo: str, stage: str, no_data: bool = False) -> str:
+    """The failure record (``ComboFailure.to_dict`` JSON, plus MATLAB's
+    ``combo``) of a PYTHON exception that reached MATLAB's loop, e.g. a Python
+    glue that raised inside ``_input_transforms``.
+
+    ``+scifor/failure_from_mexception.m`` calls this for a
+    ``matlab.exception.PyException``: MATLAB's own stack ends at the
+    ``py.`` call and never holds the user's Python line, so classified there
+    every Python error would read "internal". Python's traceback is still on
+    the exception object, and :func:`scifor.failures.failure_from_exception`
+    is the one classifier. Returns ``""`` when *exc* is not an exception, so
+    MATLAB falls back to its native record.
+    """
+    from .failures import failure_from_exception
+
+    if not isinstance(exc, BaseException):
+        Log.debug(f"[matlab-failure] failure_json: {type(exc).__name__} is not an exception",
+                  layer=LAYER)
+        return ""
+    stage_value = stage if stage in ("prepare_inputs", "call", "run") else "call"
+    record = failure_from_exception(
+        exc, fn_name=str(fn_name), metadata={}, stage=stage_value, no_data=bool(no_data)
+    )
+    Log.debug(
+        f"[matlab-failure] Python {type(exc).__name__} in {fn_name} ({combo}) classified by "
+        f"Python: blame={record.blame}, user frame="
+        f"{f'{record.user_frame.file}:{record.user_frame.line}' if record.user_frame else 'none'}",
+        layer=LAYER,
+    )
+    return json.dumps({**record.to_dict(), "combo": str(combo)}, default=str)
+
+
 __all__ = [
     "MatlabWireError",
     "assemble",
     "close",
     "discard",
+    "failure_json",
     "log_progress",
     "matlab_number",
     "matlab_output_names",

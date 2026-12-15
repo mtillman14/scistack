@@ -63,6 +63,8 @@
     "src/components/PlotStudio/groups.ts",
     "src/components/PlotStudio/groups.test.ts",
     "src/components/PlotStudio/groups.cases.test.ts",
+    "src/components/PlotStudio/keyBoardCore.ts",
+    "src/components/PlotStudio/keyBoardCore.test.ts",
     "src/components/PlotStudio/layers.ts",
     "src/components/PlotStudio/layers.test.ts",
     "src/components/PlotStudio/derivedKeys.test.ts",

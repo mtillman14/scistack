@@ -26,7 +26,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -132,6 +132,7 @@ def server(tmp_path_factory):
 DOM = """() => {
   const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
   const q = id => document.querySelector(`[data-testid="${id}"]`)
+  const chips = [...document.querySelectorAll('[data-testid="board-chip"]')]
   const select = id => {
     const el = q(id)
     return el && visible(el) ? {
@@ -153,10 +154,13 @@ DOM = """() => {
     axis: select('layer-axis'),
     colourBy: select('layer-colour-by'),
     span: select('layer-span'),
-    figureLevel: select('figure-level-select'),
+    // The key board: which keys are a figure each, and every key on it.
+    figureKeys: chips.filter(c => c.dataset.row === 'figure').map(c => c.dataset.key),
+    boardKeys: chips.map(c => c.dataset.key),
     columnKeys: q('layer-derived-keys') ? q('layer-derived-keys').dataset.keys : null,
     keyLevels: [...document.querySelectorAll('[data-testid="derived-key-level"]')].map(el => [el.dataset.key, el.dataset.level, el.value]),
-    groupBy: [...document.querySelectorAll('[data-testid="group-by-key"]')].map(b => [b.dataset.key, b.dataset.chosen === '1']),
+    // The selected layer's half of the board: [key, true in "Separate lines" / false in "Averaged together"].
+    groupBy: chips.filter(c => c.dataset.row === 'mark' || c.dataset.row === 'average').map(c => [c.dataset.key, c.dataset.row === 'mark']),
     pager: (document.body.innerText.match(/[0-9]+ of [0-9]+/) || [null])[0],
     title: plot && plot.layout.title ? (plot.layout.title.text || '') : '',
     colourByError: q('layer-colour-by-error') ? q('layer-colour-by-error').textContent : null,
@@ -207,6 +211,17 @@ def _resolving(page, needle: str = ""):
     )
 
 
+def _figure_per_trial(page) -> None:
+    """One figure per subject x trial: on the key board, ``subject`` and
+    ``trial`` in "Separate figures" and nothing else there."""
+    resolved = figures_by(page, ["subject", "trial"])
+    if resolved is not None:
+        sent = _sent(resolved)
+        assert sent["figure_by"] == ["subject", "trial"] and sent["figure_level"] == "trial", sent
+        assert _body(resolved)["figure_count"] == 4, "one figure per subject x trial"
+    assert page.evaluate(DOM)["figureKeys"] == ["subject", "trial"]
+
+
 def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server):
     page.on("console", lambda m: ("[layers]" in m.text or "[Plot Studio]" in m.text) and log.info("[browser] %s", m.text))
     open_canvas(page, server)
@@ -214,10 +229,9 @@ def test_heel_strikes_per_cycle_on_a_trials_trace_coloured_by_side(page, server)
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
-    with _resolving(page, '"figure_level":"trial"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("trial")
-    assert _body(resolved.value)["figure_count"] == 4, "one figure per subject x trial"
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    _figure_per_trial(page)
+    wait(page, "d.pager === '1 of 4'")  # one figure per subject x trial
 
     # A second layer: Segmented, drawn as an axis line.
     page.get_by_test_id("add-layer").click()
@@ -305,10 +319,8 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
-    with _resolving(page, '"figure_level":"trial"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("trial")
-    _body(resolved.value)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
+    _figure_per_trial(page)
 
     page.get_by_test_id("add-layer").click()
     wait(page, "d.settingsLayer === 'Layer'")
@@ -366,18 +378,19 @@ def _typed(page, locator, text: str, needle: str):
 def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(page, server):
     """Plan-layer-group-by-and-colour-by, 4f. ``Angles`` is a table with the
     columns LHIP, RHIP, LKNEE, RKNEE. The joint and the side are typed once
-    against the column names; from then on Joint is offered under One figure
-    per and Side as a Group by chip and a Colour by, like any schema key."""
+    against the column names; from then on Joint and Side are chips of the key
+    board (Joint moved to "Separate figures", Side to "Separate lines") and
+    Side a Colour by, like any schema key."""
     page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text))
     open_canvas(page, server)
     node(page, "variable", "Angles").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
-    page.get_by_test_id("figure-level-select").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
     wait(page, "d.columnKeys === ''")
     seen = dom(page, server, "keys-1-none")
-    assert "Joint" not in [o["value"] for o in seen["figureLevel"]["options"]]
+    assert "Joint" not in seen["boardKeys"]
 
     page.get_by_test_id("layer-derived-keys").locator("summary").click()
     for name, levels in (
@@ -392,31 +405,38 @@ def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(pa
             cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
             assert cell.input_value() == column, "a new key starts with every column as its own level"
             _typed(page, cell, level, f'"{column}":"{level}"')
-    wait(page, "d.columnKeys === 'Joint,Side' && d.figureLevel.options.some(o => o.value === 'Joint')")
+    wait(page, "d.columnKeys === 'Joint,Side' && d.boardKeys.includes('Joint') && d.boardKeys.includes('Side')")
     seen = dom(page, server, "keys-2-typed")
     assert not seen["notes"], seen["notes"]
 
-    with _resolving(page, '"figure_level":"Joint"') as resolved:
-        page.get_by_test_id("figure-level-select").select_option("Joint")
-    assert _sent(resolved.value)["derived_keys"]["Side"] == {
+    # Joint alone in "Separate figures" (the last move's request is the one read).
+    resolved = figures_by(page, ["Joint"])
+    assert resolved is not None, "Joint was not a figure key before"
+    sent = _sent(resolved)
+    assert sent["derived_keys"]["Side"] == {
         "source": None, "levels": {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"},
     }
-    assert _sent(resolved.value)["key_order"][0] == "Joint", "one figure per Joint, not per subject x trial x Joint"
-    _body(resolved.value)
+    assert sent["figure_by"] == ["Joint"] and sent["figure_level"] == "Joint", sent
+    assert sent["key_order"][0] == "Joint", "one figure per Joint, not per subject x trial x Joint"
+    _body(resolved)
     wait(page, "d.pager === '1 of 2' && d.groupBy.some(g => g[0] === 'Side')")
     seen = dom(page, server, "keys-3-figure-per-joint")
-    assert "Joint" not in [key for key, _ in seen["groupBy"]], "the figure's key is not a chip: every mark is split by it"
+    assert seen["figureKeys"] == ["Joint"]
+    assert "Joint" not in [key for key, _ in seen["groupBy"]], "the figure's key is not in the layer's rows: every mark is split by it"
 
-    # One mean line per side: only Side chosen.
-    for _ in range(4):
+    # One mean line per side: Side alone in "Separate lines", every other
+    # key of the layer in "Averaged together".
+    for _ in range(6):
         state = dict(page.evaluate(DOM)["groupBy"])
         change = next((k for k, on in state.items() if on != (k == "Side")), None)
         if change is None:
             break
-        with _resolving(page, '"group_by"') as resolved:
-            page.locator(f'[data-testid="group-by-key"][data-key="{change}"]').click()
-        _body(resolved.value)
-        wait(page, f"d.groupBy.some(g => g[0] === {change!r} && g[1] === {change == 'Side'!r})".replace("True", "true").replace("False", "false"))
+        moved = board_move(page, change, "mark" if change == "Side" else "average")
+        assert moved is not None
+        _body(moved)
+    else:
+        raise AssertionError(f"the layer's rows never settled on Side alone: {page.evaluate(DOM)['groupBy']}")
+    assert dict(page.evaluate(DOM)["groupBy"]).get("Side") is True
     with _resolving(page, '"colour_by":"Side"') as resolved:
         page.get_by_test_id("layer-colour-by").select_option(label="Side")
     sent = _sent(resolved.value)

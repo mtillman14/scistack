@@ -23,6 +23,16 @@ function failure = failure_from_mexception(err, fn_name, metadata_str, stage, no
     MESSAGE_MAX_CHARS = 2000;
     FRAMES_MAX = 50;
 
+    % A Python exception (e.g. a Python glue in _input_transforms) is
+    % classified by Python: MATLAB's stack ends at the py. call and never
+    % holds the user's Python line, so the rule below would read every one
+    % as 'internal' (run=c94d0f1b, 2026-12-14). Python's traceback is still
+    % on the exception object.
+    failure = python_failure(err, fn_name, metadata_str, stage, no_data);
+    if ~isempty(failure)
+        return;
+    end
+
     exc_type = char(err.identifier);
     if isempty(exc_type)
         exc_type = 'MException';
@@ -78,4 +88,33 @@ function failure = failure_from_mexception(err, fn_name, metadata_str, stage, no
         'blame', blame, ...
         'probable', probable, ...
         'remedy', []);
+end
+
+
+function failure = python_failure(err, fn_name, metadata_str, stage, no_data)
+%PYTHON_FAILURE  The record Python's scifor.failures builds for a Python
+%   exception (scifor.matlab_loop.failure_json), or [] for a MATLAB error
+%   or when that call fails (logged; the native record is used instead).
+    failure = [];
+    if ~isa(err, 'matlab.exception.PyException') || ~isprop(err, 'ExceptionObject')
+        return;
+    end
+    try
+        txt = char(py.scifor.matlab_loop.failure_json(err.ExceptionObject, ...
+            char(fn_name), char(metadata_str), char(stage), logical(no_data)));
+        if isempty(txt)
+            return;
+        end
+        failure = jsondecode(txt);
+        if isempty(failure.metadata)
+            failure.metadata = struct();
+        end
+        scifor.Log.debug('failure_from_mexception: Python %s in %s classified by Python -> blame=%s', ...
+            failure.exc_type, char(fn_name), failure.blame);
+    catch py_err
+        failure = [];
+        scifor.Log.warn(['failure_from_mexception: could not classify the Python error ' ...
+            'in %s through Python (%s: %s); using MATLAB''s stack'], ...
+            char(fn_name), py_err.identifier, py_err.message);
+    end
 end

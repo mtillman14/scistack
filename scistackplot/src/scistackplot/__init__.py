@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .model.board import board_report, mark_members
 from .model.capability import (
     available_plots,
     capabilities,
@@ -434,6 +435,8 @@ __all__ = [
     "grouping_summary",
     "factors_menu",
     "capabilities",
+    "board_report",
+    "mark_members",
     "Assignment",
     "GroupingLayers",
     "default_assignment",

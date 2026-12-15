@@ -702,6 +702,54 @@ whole-table glue (N -> M cols)`. Tests: `scidb/tests/test_glue.py`
 `TestColumnSelectionBeforeGlue`, and `scimatlab/tests/test_bridge_glue.py`
 `TestColumnSelectionBeforePythonGlueInAMatlabRun`.
 
+**The warning (since 2026-12-14).** A per-iteration glue behind a selection of
+**one** column receives that column's *value* (a dict, an array, a number), not
+a table. A glue written as `df['seconds']` then fails on every combination with
+a bare `KeyError: 'seconds'` (run=c94d0f1b). `fuse_glue` now says so once per
+run, before the loop:
+`WARN [glue] '<param>': per-iteration glue [<names>] receives the VALUE of the
+one selected column '<col>' (e.g. a dict), not a table. ...`. Several selected
+columns log an INFO naming the sub-table's columns. Iterate selections, column
+groups and whole-table glue are not warned about. Owner:
+`scidb.run.glue._note_selection_before_glue` (columns from
+`scifor.resolve_selected_columns`). Tests: `scidb/tests/test_glue.py`
+`TestSelectionBeforePerIterationGlueWarns`.
+
+**A glue's own error names the glue (since 2026-12-14).** `_call_glue` re-raises
+the glue body's exception unchanged (type and traceback), with a note
+(`exc.add_note`): `in glue '<name>' on input '<param>', given a dict with keys
+[...]`. `scifor.failures.exception_message` puts notes in the failure record's
+message, so the note reaches the journal and the GUI. In a MATLAB run the
+record of a Python exception is built by Python (see
+error-surfacing.md §4), so the blame is `user_code` with the glue's line as the
+user frame, and the MATLAB loop's context reads `glue on <param> failed`, not
+`failed to filter <param>`. Tests: `TestGlueErrorsNameTheGlue`,
+`tests/matlab/scifor/TestSciforPythonFailures.m`.
+
+**The warning (since 2026-12-14).** A per-iteration glue behind a selection of
+**one** column receives that column's *value* (a dict, an array, a number), not
+a table. A glue written as `df['seconds']` then fails on every combination with
+a bare `KeyError: 'seconds'` (run=c94d0f1b). `fuse_glue` now says so once per
+run, before the loop:
+`WARN [glue] '<param>': per-iteration glue [<names>] receives the VALUE of the
+one selected column '<col>' (e.g. a dict), not a table. ...`. Several selected
+columns log an INFO naming the sub-table's columns. Iterate selections, column
+groups and whole-table glue are not warned about. Owner:
+`scidb.run.glue._note_selection_before_glue` (columns from
+`scifor.resolve_selected_columns`). Tests: `scidb/tests/test_glue.py`
+`TestSelectionBeforePerIterationGlueWarns`.
+
+**A glue's own error names the glue (since 2026-12-14).** `_call_glue` re-raises
+the glue body's exception unchanged (type and traceback), with a note
+(`exc.add_note`): `in glue '<name>' on input '<param>', given a dict with keys
+[...]`. `scifor.failures.exception_message` puts notes in the failure record's
+message, so the note reaches the journal and the GUI. In a MATLAB run the
+record of a Python exception is built by Python (see
+error-surfacing.md §4), so the blame is `user_code` with the glue's line as the
+user frame, and the MATLAB loop's context reads `glue on <param> failed`, not
+`failed to filter <param>`. Tests: `TestGlueErrorsNameTheGlue`,
+`tests/matlab/scifor/TestSciforPythonFailures.m`.
+
 ## 5. A glue node is not a step
 
 Glue has no run button and no run state (D5). It is transient by construction,
