@@ -432,7 +432,11 @@ def test_figure_level_first_then_a_blank_layer_its_data_its_type_and_its_level(p
     assert [(l["name"], l.get("kind"), l["slots"]["value"]["variable"]) for l in layers] == [
         ("StepLength", "bar", "StepLength"), ("PeakTime", "bar", "PeakTime"),
     ]
-    wait(page, "d.settingsLayer === 'PeakTime' && d.plotType && d.plotType.value === 'bar' && d.level")
+    # The layer's name and plot type are in the spec as soon as the pick is
+    # made; the board is the backend's report, which React applies after the
+    # reply lands. Until then the board still shows the layer that had rows
+    # (StepLength), so wait for the report too (CI 2026-12-15 read in between).
+    wait(page, "d.settingsLayer === 'PeakTime' && d.plotType && d.plotType.value === 'bar' && d.level && d.board.layer === 'PeakTime'")
     seen = dom(page, server, "8-filled")
     assert seen["rows"][1] == {"name": "PeakTime", "selected": True, "noVariable": False, "kind": "Bar + error"}
     assert seen["inputs"] == [{"slot": "value", "text": "⋔ PeakTime", "empty": False}], "the control stays"
