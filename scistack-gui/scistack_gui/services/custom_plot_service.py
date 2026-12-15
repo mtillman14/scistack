@@ -308,7 +308,7 @@ def _load(db, spec_payload: dict, *, label: str):
 
     with db_connection(label, needed=True):
         source = plot_service.get_source(db)
-        spec = plot_service._spec_from_payload(spec_payload)
+        spec = source.spec_in_use(plot_service._spec_from_payload(spec_payload))
         call, notes = build_call(db, source, spec)
     return source, spec, call, notes
 

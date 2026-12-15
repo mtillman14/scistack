@@ -28,8 +28,7 @@ import { joinSetting, sampleColorSetting, toggleShowSample, type JoinChoice } fr
 import type { SpecAliases } from './aliasEdit.js'
 import type { SpecColors } from './colorEdit.js'
 import { applyBoardPatch, type BoardPatch } from './keyBoardCore.js'
-import { withComparisonKey, withComparisonKeyRenamed, withComparisonNamed, withKeptOutcome, withLayerKeptOutcome, withoutComparisonKey, withOwnKeys, type DerivedKey, type DerivedKeys, type Outcome } from './derivedKeys.js'
-import { removeComparison, setComparison, type KeyComparison } from './keyMatches.js'
+import { followingProjectKeys, withKeptOutcome, withKeyUsed, withLayerKeptOutcome, withoutKeyUsed, type Outcome, type ProjectKey } from './projectKeys.js'
 import {
   X_SLOT,
   Y_SLOT,
@@ -40,7 +39,6 @@ import {
   duplicateLayer,
   moveLayer,
   setLayerVisible,
-  removeGroupingVariable,
   setKeyOrder,
   setSlotColumns,
   type FunctionChoice,
@@ -60,6 +58,8 @@ import {
   setSlotVariant,
   setSummary,
   valueSlotName,
+  figuresFollowingKey,
+  layersFollowingKey,
 } from './layers.js'
 
 import type {
@@ -125,29 +125,23 @@ export type PlotSpecAction =
   // Figure (layers.ts)
   // Levels first (layers.ts)
   | { type: 'setKeyOrder'; order: string[]; dataset: string[] }
-  | { type: 'removeGroupingVariable'; name: string }
+  /** The figures' keys in a new order (the key board's Figures row): the
+   *  same set, so what a figure IS does not change; the level is written as
+   *  the backend lowers the set (its last key). */
+  | { type: 'setFigureOrder'; order: string[] }
   | { type: 'setSlotColumns'; layer: string; slot: string; columns: string[] | null; all?: string[] }
-  /** The plot's OWN derived keys (`derivedKeys.ownAfter` works them out);
-   *  `renamedFrom` -> `renamedTo` (null: removed) is followed by everything
-   *  in the spec that names the key. */
-  | { type: 'setOwnDerivedKeys'; keys: DerivedKeys; renamedFrom?: string; renamedTo?: string | null }
-  /** A comparison key of the plot (`derivedKeys.ts`, a `DerivedKey` with
-   *  `compare_with`): set (`join`: the column of another variable its right
-   *  side is read from), renamed, or removed. */
-  | { type: 'setComparisonKey'; name: string; key: DerivedKey; join?: FactorVariable | null }
-  | { type: 'renameComparisonKey'; from: string; to: string; taken?: string[] }
-  | { type: 'removeComparisonKey'; name: string }
-  /** Plot only the rows of one outcome of a comparison key (null: all). */
-  | { type: 'keepComparisonOutcome'; name: string; outcome: Outcome | null }
+  /** The project's derived key `name` used by this plot (out of the key
+   *  board's "Not used" row; `projectKeys.ts`). Taking one out that is on
+   *  the board is the backend's patch (`applyBoardMove`, `board.unuse`). */
+  | { type: 'useDerivedKey'; name: string; project?: ProjectKey[] }
+  /** A used key the board does not show (deleted, or not this data's) let go. */
+  | { type: 'dropDerivedKey'; name: string }
+  /** Plot only the rows of one outcome of a where key (null: all). */
+  | { type: 'keepWhereOutcome'; key: ProjectKey; outcome: Outcome | null }
   /** The same for ONE layer's rows (`Layer.where`). */
-  | { type: 'keepLayerComparisonOutcome'; layer: string; name: string; outcome: Outcome | null }
-  /** Name the `where=` condition at `index` (`withComparisonNamed`). */
-  | { type: 'nameKeyComparison'; index: number; name: string; taken?: string[] }
-  /** A key comparison of the Filters section (`keyMatches.ts`): the one at
-   *  `index` set (past the end: added), `join` the column of another
-   *  variable its right side is read from; or removed. */
-  | { type: 'setKeyComparison'; index: number; row: KeyComparison; join?: FactorVariable | null }
-  | { type: 'removeKeyComparison'; index: number }
+  | { type: 'keepLayerWhereOutcome'; layer: string; key: ProjectKey; outcome: Outcome | null }
+  /** The project's keys changed (the Derived keys window saved). */
+  | { type: 'followProjectKeys'; keys: ProjectKey[] }
   | { type: 'setSummary'; summary: boolean; layer?: string }
   | { type: 'setShade'; shade: 'gradient' | 'mono'; layer?: string }
   | { type: 'setLayerPanel'; layer: string; anchor: string | null }
@@ -243,28 +237,26 @@ export function plotSpecReducer<S extends PlotSpecFields>(spec: S | null, action
       return onLayer(spec, action.layer, l => (l.kind ? withX(l, action.name) : l))
     case 'setTimeZone':
       return { ...spec, time_zone: action.mode }
+    case 'setFigureOrder':
+      return action.order.length === 0 ? spec : { ...spec, figure_by: action.order, figure_level: action.order[action.order.length - 1] }
     case 'setKeyOrder':
       return setKeyOrder(spec, action.order, action.dataset)
-    case 'removeGroupingVariable':
-      return removeGroupingVariable(spec, action.name)
-    case 'setOwnDerivedKeys':
-      return withOwnKeys(spec, action.keys, action.renamedFrom, action.renamedTo)
-    case 'setComparisonKey':
-      return withComparisonKey(spec, action.name, action.key, action.join)
-    case 'renameComparisonKey':
-      return withComparisonKeyRenamed(spec, action.from, action.to, action.taken)
-    case 'removeComparisonKey':
-      return withoutComparisonKey(spec, action.name)
-    case 'keepComparisonOutcome':
-      return withKeptOutcome(spec, action.name, action.outcome)
-    case 'keepLayerComparisonOutcome':
-      return withLayerKeptOutcome(spec, action.layer, action.name, action.outcome)
-    case 'nameKeyComparison':
-      return withComparisonNamed(spec, action.index, action.name, action.taken)
-    case 'setKeyComparison':
-      return setComparison(spec, action.index, action.row, action.join)
-    case 'removeKeyComparison':
-      return removeComparison(spec, action.index)
+    case 'useDerivedKey':
+      return withKeyUsed(spec, action.name, action.project)
+    case 'dropDerivedKey': {
+      // Everything that named it lets go: its filters (`withoutKeyUsed`),
+      // the figures, the order, each layer's Group by and Colour by.
+      const next = { ...withoutKeyUsed(spec, action.name), ...figuresFollowingKey(spec, action.name, null) }
+      if (next.key_order) next.key_order = next.key_order.filter(key => key !== action.name)
+      if (next.layers) next.layers = layersFollowingKey(next.layers, action.name, null)
+      return next
+    }
+    case 'keepWhereOutcome':
+      return withKeptOutcome(spec, action.key, action.outcome)
+    case 'keepLayerWhereOutcome':
+      return withLayerKeptOutcome(spec, action.layer, action.key, action.outcome)
+    case 'followProjectKeys':
+      return followingProjectKeys(spec, action.keys)
     case 'setSlotColumns':
       return setSlotColumns(spec, action.layer, action.slot, action.columns, action.all)
     case 'addBlankLayer':

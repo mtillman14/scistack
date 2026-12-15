@@ -25,18 +25,25 @@ Rules (they live here and nowhere else):
   groups by): it is not checked against the schema, because a plot may
   group by a recorded variable this module cannot see.
 
-A COMPARISON key (a named ``where=``) is the second kind: two levels, read
-off whether ``source`` and ``compare_with`` agree on a row::
+Two more kinds are stored in ``_derived_key_definition`` (2026-12-14,
+.claude/plan-derived-keys-window.md), one row per key:
 
-    IpsiContra  MuscleSide compared with side: {equal: Ipsi, differ: Contra}
+* a WHERE key (a named ``where=``): a formula and a name for each outcome::
 
-Its outcome names are stored like any levels; ``compare_with`` and the
-variable column it is read from (``join``, when it is not a key of the data)
-are one row of ``_derived_key_comparison``. A project's comparison keys are
-a LIBRARY: a plot or a statistics design uses one by taking a copy
-(``scistackplot`` merges only mapping keys into every plot, because a
-comparison drops rows that lack a side and may need a join). What the two
-outcome levels are called and mean is ``scistackplot.model.derived``.
+      IpsiContra  MuscleSide == side      True: Ipsi, False: Contra
+      LeftLeg     side != "R"             True: Left, False: Right
+
+  The formula is ``<key> == <key or "text">`` or ``!=`` (:func:`parse_where`,
+  THE grammar). Its keys are schema keys or derived keys of the other kinds,
+  never another where key, so no definition can depend on itself.
+* a VARIABLE key: a recorded categorical variable (``Gender``), or one column
+  of a table-valued one (``Demographics.Sex``), used as a key. Its name is
+  the column's own name (the variable's when it has one column), which is
+  what the column is called in a plot's table.
+
+The project is the ONLY owner of a derived key: a plot or a statistics
+design names the ones it uses (``PlotSpec.uses``) and holds no definition.
+:func:`kind_of` tells the four kinds apart, for every reader.
 
 Storage is append-only (``.claude/plan-duckdb-owned-state.md`` D1):
 ``_derived_key__log`` holds one logical row per ``(key_name, level)``; the
@@ -47,18 +54,27 @@ Log lines start with ``[derived_keys]``.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Mapping
+import json
+import re
+from typing import TYPE_CHECKING, Any, Mapping
 
 from sciduckdb import append_log
 
 from scidb.model.log import Log
-from scidb.store.tables import DERIVED_KEY, DERIVED_KEY_COMPARISON
+from scidb.store.tables import DERIVED_KEY, DERIVED_KEY_COMPARISON, DERIVED_KEY_DEFINITION
 
 if TYPE_CHECKING:
     from scidb.store.sciduck import SciDuck
 
 TABLE = DERIVED_KEY.name
 COMPARISON_TABLE = DERIVED_KEY_COMPARISON.name
+DEFINITION_TABLE = DERIVED_KEY_DEFINITION.name
+
+#: The four kinds (:func:`kind_of`).
+COLUMNS, TYPED, WHERE, VARIABLE = "columns", "typed", "where", "variable"
+#: A where key's two outcomes, as its ``levels`` names them.
+TRUE, FALSE = "true", "false"
+DEFAULT_OUTCOMES = {TRUE: "True", FALSE: "False"}
 
 
 class DerivedKeyRefused(ValueError):
@@ -85,38 +101,125 @@ def _rows(duck: "SciDuck", name: "str | None" = None) -> "list[tuple[str, str | 
     )
 
 
-def _comparisons(duck: "SciDuck") -> "dict[str, tuple[str, dict | None]]":
-    """``{key_name: (compare_with, join)}`` of the stored comparison keys;
-    ``join`` is ``{"variable", "column"}`` or None."""
+def _retired_comparisons(duck: "SciDuck") -> set[str]:
+    """Names stored as comparison keys before 2026-12-14 (their second key
+    is a row of ``_derived_key_comparison``). They are not read: a where key
+    replaced them, and nothing converts one (beta, user decision). Named
+    here so their ``equal`` / ``differ`` rows are not taken for a typed key."""
     if not duck.table_exists(COMPARISON_TABLE):
+        return set()
+    return {row[0] for row in duck.fetchall(f"SELECT key_name FROM {COMPARISON_TABLE}")}  # noqa: S608
+
+
+def _definitions(duck: "SciDuck") -> "dict[str, tuple[str, dict]]":
+    """``{key_name: (kind, definition)}`` of the where and variable keys."""
+    if not duck.table_exists(DEFINITION_TABLE):
         return {}
-    rows = duck.fetchall(
-        f"SELECT key_name, compare_with, join_variable, join_column FROM {COMPARISON_TABLE}"  # noqa: S608
-    )
-    return {
-        name: (compare_with, {"variable": variable, "column": column} if variable else None)
-        for name, compare_with, variable, column in rows
-    }
+    rows = duck.fetchall(f"SELECT key_name, kind, definition FROM {DEFINITION_TABLE}")  # noqa: S608
+    return {name: (kind, json.loads(definition or "{}")) for name, kind, definition in rows}
+
+
+def kind_of(entry: "Mapping[str, Any]") -> str:
+    """Which of the four kinds a :func:`derived_keys` entry is: ``columns``
+    (read off column names), ``typed`` (a key's levels mapped by hand),
+    ``where`` or ``variable``. THE one test, for every reader."""
+    if entry.get("where") is not None:
+        return WHERE
+    if entry.get("variable") is not None:
+        return VARIABLE
+    return COLUMNS if entry.get("source") is None else TYPED
+
+
+def where_text(where: "Mapping[str, Any]") -> str:
+    """A parsed where (``{left, op, right, literal}``) as its formula:
+    ``MuscleSide == side``, ``side != "R"``."""
+    right = json.dumps(str(where["right"])) if where.get("literal") else str(where["right"])
+    return f"{where['left']} {where['op']} {right}"
+
+
+_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
+
+
+def parse_where(formula: str, keys: "list[str] | None" = None) -> dict:
+    """``formula`` as ``{left, op, right, literal}``. THE grammar of a where
+    key::
+
+        <key> == <key>        <key> != <key>
+        <key> == "text"       <key> != 'text'      <key> == 3
+
+    One comparison; no ``and`` / ``or``. The right side is a key unless it
+    is quoted or a number. With *keys* (the names a formula may use) an
+    unknown name is refused, and the message lists what can be used."""
+    text = str(formula or "").strip()
+    found = re.search(r"==|!=", text)
+    if found is None:
+        raise _refused(
+            f"{text!r} is not a formula: write <key> == <key>, or <key> != \"text\" "
+            f"(two equals signs; one comparison)."
+        )
+    left, op, right = text[: found.start()].strip(), found.group(), text[found.end():].strip()
+    if re.search(r"==|!=", right) or re.search(r"\b(and|or)\b", right):
+        raise _refused(f"{text!r}: a formula is one comparison (no 'and' / 'or', one == or !=).")
+    if not left or not right:
+        raise _refused(f"{text!r}: a formula needs something on both sides of {op}.")
+    literal = False
+    if len(right) >= 2 and right[0] == right[-1] and right[0] in "\"'":
+        right, literal = right[1:-1], True
+    elif _NUMBER.match(right):
+        literal = True
+    if keys is not None:
+        usable = ", ".join(keys) or "none"
+        if left not in keys:
+            raise _refused(f"{left!r} is not a key a formula can use. Keys: {usable}.")
+        if not literal and right not in keys:
+            raise _refused(
+                f"{right!r} is not a key a formula can use; put text in quotes ({left} {op} \"{right}\"). "
+                f"Keys: {usable}."
+            )
+    if not literal and left == right:
+        raise _refused(f"{text!r} compares {left} with itself: every row would be the same.")
+    return {"left": left, "op": op, "right": right, "literal": literal}
 
 
 def derived_keys(db=None) -> "list[dict]":
-    """Every stored derived key: ``[{name, source, levels}]`` by name.
-    ``levels`` is ``{source level (or column name): derived level}`` in the
-    order it was written; ``source`` is None for column names."""
+    """Every stored derived key, by name. One entry per key, shaped by its
+    kind (:func:`kind_of`):
+
+    * columns / typed: ``{name, source, levels}``; ``levels`` is ``{source
+      level (or column name): derived level}`` in the order written,
+      ``source`` None for column names;
+    * where: ``{name, where: {left, op, right, literal}, formula, levels}``;
+      ``levels`` names the two outcomes (``{"true": "Ipsi", "false": "Contra"}``);
+    * variable: ``{name, variable: {variable, column, variant}}``.
+    """
     duck = _duck_of(db)
+    retired = _retired_comparisons(duck)
     by_name: dict = {}
     for name, source, level, derived in _rows(duck):
+        if name in retired:
+            continue
         entry = by_name.setdefault(name, {"name": name, "source": source, "levels": {}})
         entry["levels"][level] = derived
-    # A comparison key says so: ``compare_with``, and ``join`` (the variable
-    # column its second key is read from, or None). A mapping key has neither
-    # field, so what a reader of mapping keys got is unchanged.
-    for name, (compare_with, join) in _comparisons(duck).items():
-        if name in by_name:
-            by_name[name]["compare_with"] = compare_with
-            by_name[name]["join"] = join
+    if retired:
+        Log.debug(f"[derived_keys] not read (comparison keys stored before where keys): {sorted(retired)}")
+    for name, (kind, definition) in _definitions(duck).items():
+        if kind == WHERE:
+            where = {k: definition.get(k) for k in ("left", "op", "right", "literal")}
+            by_name[name] = {
+                "name": name, "where": where, "formula": where_text(where),
+                "levels": {TRUE: definition.get(TRUE), FALSE: definition.get(FALSE)},
+            }
+        elif kind == VARIABLE:
+            by_name[name] = {
+                "name": name,
+                "variable": {
+                    "variable": definition.get("variable"),
+                    "column": definition.get("column"),
+                    "variant": definition.get("variant") or {},
+                },
+            }
     out = sorted(by_name.values(), key=lambda entry: entry["name"])
-    Log.debug(f"[derived_keys] read {len(out)} key(s): {[e['name'] for e in out]}")
+    Log.debug(f"[derived_keys] read {len(out)} key(s): {[(e['name'], kind_of(e)) for e in out]}")
     return out
 
 
@@ -134,48 +237,55 @@ def _schema_keys(duck: "SciDuck") -> list[str]:
     return stored_default(duck) or []
 
 
+def formula_keys(db=None) -> list[str]:
+    """The names a where formula may use: the schema keys, then every
+    derived key that is not itself a where key."""
+    duck = _duck_of(db)
+    return [*_schema_keys(duck), *(e["name"] for e in derived_keys(duck) if kind_of(e) != WHERE)]
+
+
+def used_by(name: str, db=None) -> list[str]:
+    """The where keys whose formula names *name* (so it cannot be deleted
+    or renamed while they stand)."""
+    return [
+        entry["name"]
+        for entry in derived_keys(db)
+        if kind_of(entry) == WHERE
+        and (entry["where"]["left"] == name or (not entry["where"]["literal"] and entry["where"]["right"] == name))
+    ]
+
+
+def _name_checked(duck: "SciDuck", name: str, kind: str) -> str:
+    """*name* trimmed, refused when it is empty, a schema key, or a derived
+    key of ANOTHER kind (one name, one key)."""
+    name = str(name).strip()
+    if not name:
+        raise _refused("A derived key needs a name.")
+    if name in _schema_keys(duck):
+        raise _refused(f"{name!r} is a schema key: a derived key needs a name of its own.")
+    existing = next((e for e in derived_keys(duck) if e["name"] == name), None)
+    if existing is not None:
+        other = kind_of(existing)
+        mapping = {COLUMNS, TYPED}
+        if other != kind and not (other in mapping and kind in mapping):
+            raise _refused(f"{name!r} is already a derived key of another kind ({other}).")
+    return name
+
+
 def set_derived_key(
     name: str,
     levels: "Mapping[str, str]",
     *,
     source: "str | None" = None,
-    compare_with: "str | None" = None,
-    join: "Mapping[str, str | None] | None" = None,
     db=None,
 ) -> dict:
     """Store derived key *name*: *levels* maps each level of *source* (or
     each column name when *source* is None) to the derived level. Replaces
-    the whole definition; returns it as stored.
-
-    *compare_with* makes it a COMPARISON key: *levels* then names the
-    outcomes (``{"equal": "Ipsi", "differ": "Contra"}``) of *source*
-    compared with *compare_with*. *join* (``{"variable", "column"}``) is the
-    variable column *compare_with* is read from when it is not a key of the
-    data; a plot that uses the key joins it."""
+    the whole definition; returns it as stored. (A where key is
+    :func:`set_where_key`'s, a variable key :func:`set_variable_key`'s.)"""
     duck = _duck_of(db)
-    name = str(name).strip()
     source = str(source).strip() if source is not None else None
-    compare_with = str(compare_with).strip() if compare_with is not None else None
-    if compare_with is not None:
-        if not compare_with:
-            raise _refused(f"{name!r}: a comparison needs a second key to compare with.")
-        if not source:
-            raise _refused(f"{name!r}: a comparison compares two keys; it has no first key.")
-        if compare_with in (source, name):
-            raise _refused(f"{name!r} cannot compare {compare_with!r} with itself.")
-    join_row = None
-    if join is not None:
-        if compare_with is None:
-            raise _refused(f"{name!r}: only a comparison key reads a variable's column.")
-        variable = str(join.get("variable") or "").strip()
-        if not variable:
-            raise _refused(f"{name!r}: the column to join needs its variable's name.")
-        column = join.get("column")
-        join_row = {"variable": variable, "column": str(column).strip() if column else None}
-    if not name:
-        raise _refused("A derived key needs a name.")
-    if name in _schema_keys(duck):
-        raise _refused(f"{name!r} is a schema key: a derived key needs a name of its own.")
+    name = _name_checked(duck, name, COLUMNS if source is None else TYPED)
     if source == "":
         raise _refused("A derived key's source is a key name, or nothing for column names.")
     if source == name:
@@ -197,28 +307,13 @@ def set_derived_key(
         for _name, _source, level, _derived in _rows(duck, name)
         if level not in mapping
     ]
-    was_comparison = name in _comparisons(duck)
     with duck.transaction("set_derived_key"):
         appended = append_log.append(duck, DERIVED_KEY.log, wanted)
         removed = append_log.remove(duck, DERIVED_KEY.log, gone) if gone else 0
-        if compare_with is not None:
-            append_log.append(duck, DERIVED_KEY_COMPARISON.log, [{
-                "key_name": name, "compare_with": compare_with,
-                "join_variable": join_row["variable"] if join_row else None,
-                "join_column": join_row["column"] if join_row else None,
-            }])
-        elif was_comparison:
-            # The name is a mapping key now: its second key goes.
+        if name in _retired_comparisons(duck):
+            # The name is a mapping key now: the retired second key goes.
             append_log.remove(duck, DERIVED_KEY_COMPARISON.log, [{"key_name": name}])
     stored = {"name": name, "source": source, "levels": mapping}
-    if compare_with is not None:
-        stored.update(compare_with=compare_with, join=join_row)
-        Log.info(
-            f"[derived_keys] set {name} = ({source} compared with {compare_with}"
-            f"{' from ' + join_row['variable'] + ('.' + join_row['column'] if join_row['column'] else '') if join_row else ''}"
-            f"): {mapping} ({appended} row(s) appended, {removed} removed)"
-        )
-        return stored
     Log.info(
         f"[derived_keys] set {name} from {source or 'column names'}: {len(mapping)} level(s) -> "
         f"{sorted(set(mapping.values()))} ({appended} row(s) appended, {removed} removed)"
@@ -226,20 +321,124 @@ def set_derived_key(
     return stored
 
 
-def delete_derived_key(name: str, db=None) -> int:
-    """Delete derived key *name*; returns how many levels it had (0 when it
-    was not stored)."""
+def _store_definition(duck: "SciDuck", name: str, kind: str, definition: dict, label: str) -> None:
+    with duck.transaction(label):
+        append_log.append(
+            duck, DERIVED_KEY_DEFINITION.log,
+            [{"key_name": name, "kind": kind, "definition": json.dumps(definition, sort_keys=True)}],
+        )
+
+
+def set_where_key(
+    name: str,
+    formula: str,
+    *,
+    true: "str | None" = DEFAULT_OUTCOMES[TRUE],
+    false: "str | None" = DEFAULT_OUTCOMES[FALSE],
+    db=None,
+) -> dict:
+    """Store where key *name*: *formula* (:func:`parse_where`) and what the
+    rows are called where it holds (*true*) and where it does not (*false*).
+    An outcome given no name (None / empty) is left out of every plot that
+    uses the key. Replaces the whole definition; returns it as stored."""
     duck = _duck_of(db)
+    name = _name_checked(duck, name, WHERE)
+    usable = [key for key in formula_keys(duck) if key != name]
+    where = parse_where(formula, usable)
+    names = {TRUE: str(true or "").strip() or None, FALSE: str(false or "").strip() or None}
+    if names[TRUE] is None and names[FALSE] is None:
+        raise _refused(f"{name!r}: name at least one of its two outcomes.")
+    if names[TRUE] == names[FALSE]:
+        raise _refused(f"{name!r} gives both outcomes the same name ({names[TRUE]}): nothing would be told apart.")
+    _store_definition(duck, name, WHERE, {**where, **names}, "set_where_key")
+    Log.info(f"[derived_keys] set {name} where {where_text(where)}: true -> {names[TRUE]}, false -> {names[FALSE]}")
+    return {"name": name, "where": where, "formula": where_text(where), "levels": names}
+
+
+def set_variable_key(
+    variable: str,
+    column: "str | None" = None,
+    *,
+    variant: "Mapping[str, Any] | None" = None,
+    db=None,
+) -> dict:
+    """Store a variable key: the recorded *variable* (or its *column*, for a
+    table-valued one) used as a key, read from *variant* (a selection, as a
+    plot slot's; empty: every variant). Its name is the column's own name
+    (the variable's without a column). Returns it as stored.
+
+    Whether the variable has few enough values to group by is the reader's
+    check (the picker that offers it): this module cannot see the data."""
+    duck = _duck_of(db)
+    variable = str(variable or "").strip()
+    column = str(column).strip() if column else None
+    if not variable:
+        raise _refused("A variable key needs its variable's name.")
+    name = _name_checked(duck, column or variable, VARIABLE)
+    definition = {"variable": variable, "column": column, "variant": dict(variant or {})}
+    _store_definition(duck, name, VARIABLE, definition, "set_variable_key")
+    Log.info(f"[derived_keys] set {name} = variable {variable}{'.' + column if column else ''} (variant {definition['variant'] or 'any'})")
+    return {"name": name, "variable": definition}
+
+
+def _in_use_refusal(name: str, users: list[str], doing: str) -> "DerivedKeyRefused":
+    return _refused(
+        f"{name!r} is used by the formula of {', '.join(users)}: change or delete "
+        f"{'it' if len(users) == 1 else 'them'} before {doing} {name!r}."
+    )
+
+
+def delete_derived_key(name: str, db=None) -> int:
+    """Delete derived key *name*; returns how many rows it had (0 when it
+    was not stored). Refused while a where key's formula names it."""
+    duck = _duck_of(db)
+    users = used_by(name, duck)
+    if users:
+        raise _in_use_refusal(name, users, "deleting")
     rows = [{"key_name": name, "level": level} for _n, _s, level, _d in _rows(duck, name)]
-    if not rows:
+    defined = name in _definitions(duck)
+    if not rows and not defined:
         Log.debug(f"[derived_keys] delete {name}: not stored")
         return 0
     with duck.transaction("delete_derived_key"):
-        removed = append_log.remove(duck, DERIVED_KEY.log, rows)
-        if name in _comparisons(duck):
+        removed = append_log.remove(duck, DERIVED_KEY.log, rows) if rows else 0
+        if defined:
+            removed += append_log.remove(duck, DERIVED_KEY_DEFINITION.log, [{"key_name": name}])
+        if name in _retired_comparisons(duck):
             append_log.remove(duck, DERIVED_KEY_COMPARISON.log, [{"key_name": name}])
-    Log.info(f"[derived_keys] deleted {name}: {removed} level(s)")
+    Log.info(f"[derived_keys] deleted {name}: {removed} row(s)")
     return removed
+
+
+def rename_derived_key(name: str, new_name: str, db=None) -> dict:
+    """Derived key *name* stored as *new_name*, the definition unchanged;
+    returns it as stored. Refused while a where key's formula names it, and
+    for a variable key (its name is its column's)."""
+    duck = _duck_of(db)
+    entry = derived_key(name, duck)
+    if entry is None:
+        raise _refused(f"{name!r} is not a derived key.")
+    new_name = str(new_name).strip()
+    if new_name == name:
+        return entry
+    kind = kind_of(entry)
+    if kind == VARIABLE:
+        raise _refused(f"{name!r} is named after its variable's column: it cannot be renamed.")
+    users = used_by(name, duck)
+    if users:
+        raise _in_use_refusal(name, users, "renaming")
+    if derived_key(new_name, duck) is not None:
+        raise _refused(f"{new_name!r} is already a derived key.")
+    with duck.transaction("rename_derived_key"):
+        if kind == WHERE:
+            stored = set_where_key(
+                new_name, entry["formula"], true=entry["levels"][TRUE], false=entry["levels"][FALSE], db=duck
+            )
+        else:
+            stored = set_derived_key(new_name, entry["levels"], source=entry["source"], db=duck)
+        delete_derived_key(name, duck)
+    Log.info(f"[derived_keys] renamed {name} -> {new_name}")
+    return stored
 
 
 def _refused(msg: str) -> DerivedKeyRefused:

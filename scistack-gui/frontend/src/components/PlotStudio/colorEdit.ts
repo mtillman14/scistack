@@ -164,3 +164,11 @@ export const PICKER_DEBOUNCE_MS = 250
  *  the .tsx, because plotTheme.test.ts forbids colour literals in components
  *  (a chrome colour belongs to plotTheme.ts); these are help text, not paint. */
 export const COLOR_FORMATS = '#rrggbb, rgb(r, g, b) or a colour name'
+
+/** One project edit, as `plot_project_color_set` takes it. */
+export interface ProjectColorEdit {
+  /** null = the single mark colour (`[colors] default`). */
+  thing: string | null
+  level?: string | null
+  color?: string | null
+}

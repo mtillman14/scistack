@@ -97,9 +97,9 @@ def build_layer_table(
     layers' reasons in ``layer_notes``. The lead group failing raises, as a
     plot whose every layer fails always did.
 
-    ``derived_keys`` are the derived keys IN EFFECT (the project's merged
-    with the plot's own, ``model.derived.merged``; the source passes them).
-    None: the plot's own alone."""
+    ``derived_keys`` are the derived keys IN EFFECT (the project's keys the
+    plot uses and any written into the spec, ``BaseSource.spec_in_use``; the
+    source passes them). None: the spec's own alone."""
     from ..model.compiled import group_spec, reduction_groups
 
     if derived_keys is not None:

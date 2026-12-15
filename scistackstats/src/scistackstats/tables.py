@@ -398,15 +398,18 @@ def table_request(stats_spec: StatsSpec, dv: DV) -> dict[str, Any]:
 def load_tables(source: Any, stats_spec: StatsSpec) -> dict[str, LongTable]:
     """``{dv.variable: LongTable}`` through any scistackplot ``DataSource``."""
     out: dict[str, LongTable] = {}
+    # The project's derived keys the design uses (``PlotSpec.uses``), as the
+    # definitions and joined variables read below: the source owns which
+    # (``BaseSource.spec_in_use``), reduce.derived_keys what a key does.
+    in_use = getattr(source, "spec_in_use", None)
+    if in_use is not None:
+        stats_spec = replace(stats_spec, design=in_use(stats_spec.design))
     for dv in stats_spec.targets:
         if dv.variable in out:
             continue
         request = table_request(stats_spec, dv)
         table = source.get_table(request["measures"], factor_variables=request["factor_variables"])
-        # Derived keys in effect (the project's, the design's own winning):
-        # the source owns the merge, reduce.derived_keys what a key does.
-        keys_for = getattr(source, "derived_keys_for", None)
-        keys = keys_for(stats_spec.design) if keys_for else dict(stats_spec.design.derived_keys)
+        keys = dict(stats_spec.design.derived_keys)
         table, notes = apply_derived_keys(table, keys, dv.variable)
         for note in notes:
             Log.warn("[derived_keys] %s: %s", dv.variable, note, layer=LAYER)

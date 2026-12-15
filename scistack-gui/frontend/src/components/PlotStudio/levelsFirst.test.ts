@@ -20,7 +20,6 @@ import {
   leadLayer,
   moveKey,
   moveKeyTo,
-  removeGroupingVariable,
   groupingName,
   LAYER_ROW,
   setFigureLevel,
@@ -194,32 +193,6 @@ test('a grouping variable is named by its column, else by the variable', () => {
   assert.equal(groupingName({ variable: 'Demographics', column: 'Sex' }), 'Sex')
 })
 
-test('removing a grouping variable takes everything that named it', () => {
-  const spec: PlotSpec = {
-    figure_level: 'Side',
-    mark_level: 'Side',
-    key_order: ['Side', 'task', 'subject', 'trial'],
-    roles: { Side: 'group', task: 'facet' },
-    groups: ['Side'],
-    color: 'Side',
-    factor_variables: [{ variable: 'Side' }, { variable: 'Demographics', column: 'Sex' }],
-    layers: [
-      { name: 'A', kind: 'bar', level: 'Side', slots: { value: { variable: 'StepLength' } } },
-      { name: 'B', kind: 'bar', level: 'task', slots: { value: { variable: 'StepLength' } } },
-    ],
-  }
-  const next = plotSpecReducer(spec, { type: 'removeGroupingVariable', name: 'Side' })!
-  assert.deepEqual(next.factor_variables, [{ variable: 'Demographics', column: 'Sex' }])
-  assert.deepEqual(next.key_order, ['task', 'subject', 'trial'])
-  assert.deepEqual([next.roles, next.groups, next.color], [{ task: 'facet' }, [], null])
-  assert.equal(next.figure_level, WHOLE_DATASET, 'a figure per Side falls back to the whole dataset')
-  assert.equal('mark_level' in next, false)
-  assert.deepEqual(next.layers!.map(l => l.level ?? null), [null, 'task'])
-  // The other variable, by its column name.
-  assert.deepEqual(removeGroupingVariable(next, 'Sex').factor_variables, [])
-  // Not a grouping variable: unchanged.
-  assert.equal(removeGroupingVariable(spec, 'task'), spec)
-})
 
 test('dragging a row onto another puts it in that place', () => {
   const rows = ['subject', 'task', 'Side', 'trial', LAYER_ROW]
@@ -237,30 +210,5 @@ test('dragging a row onto another puts it in that place', () => {
   assert.deepEqual(moveKeyTo(rows, 'Side', 1), moveKey(rows, 'Side', -1))
 })
 
-test("removing a grouping variable takes it out of each layer's Group by and Colour by", () => {
-  const spec = {
-    figure_level: '*',
-    factor_variables: [{ variable: 'Side' }],
-    layers: [
-      { name: 'A', kind: 'bar', group_by: ['Side', 'subject'], colour_by: 'Side', slots: { value: { variable: 'StepLength' } } },
-    ],
-  }
-  const next = removeGroupingVariable(spec as never, 'Side') as typeof spec
-  assert.deepEqual(next.layers[0].group_by, ['subject'])
-  assert.equal('colour_by' in next.layers[0], false)
-})
 
 
-test('a grouping variable that was a figure key leaves the figures with it', () => {
-  // In the browser (2026-12-14): figures per Side, ✕ on Side, and the plot
-  // kept a figure key it no longer had: 12 figures instead of 1.
-  const spec: PlotSpec = {
-    figure_by: ['subject', 'Side'], figure_level: 'Side', key_order: ['subject', 'Side', 'trial'],
-    factor_variables: [{ variable: 'Side' }], layers: [],
-  }
-  const next = removeGroupingVariable(spec, 'Side')
-  assert.deepEqual(next.figure_by, ['subject'])
-  assert.equal(next.figure_level, 'subject', 'the last key left')
-  const only = removeGroupingVariable({ ...spec, figure_by: ['Side'] }, 'Side')
-  assert.deepEqual([only.figure_by, only.figure_level], [[], '*'])
-})

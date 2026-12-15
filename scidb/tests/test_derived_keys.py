@@ -13,8 +13,14 @@ from scidb import (
     configure_database,
     delete_derived_key,
     derived_key,
+    derived_key_kind,
     derived_keys,
+    formula_keys,
+    parse_where,
+    rename_derived_key,
     set_derived_key,
+    set_variable_key,
+    set_where_key,
 )
 
 KEYS = ["subject", "trial"]
@@ -141,64 +147,189 @@ def test_names_and_levels_are_stored_as_trimmed_text(path):
     db.close()
 
 
-# --- comparison keys: a named where= (plan-named-where-filters, stage 3) -------------
-
-IPSI = {"equal": "Ipsi", "differ": "Contra"}
-JOIN = {"variable": "SegmentedEMG", "column": "side"}
+# --- where keys and variable keys (.claude/plan-derived-keys-window.md) ----------------
 
 
-def test_a_comparison_key_is_stored_with_its_second_key_and_its_join(path):
+def _with_sides(db):
+    set_derived_key("MuscleSide", SIDE, db=db)
+    set_variable_key("SegmentedEMG", "side", variant={"Code:load": "latest"}, db=db)
+
+
+def test_the_four_kinds_are_told_apart_in_one_place(path):
     db = _open(path)
-    stored = set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
-    assert stored == {"name": "IpsiContra", "source": "MuscleSide", "levels": IPSI, "compare_with": "side", "join": JOIN}
-    assert derived_key("IpsiContra", db) == stored
-    # A mapping key beside it reads as it always did: no new field.
-    set_derived_key("Muscle", MUSCLE, db=db)
-    assert derived_key("Muscle", db) == {"name": "Muscle", "source": None, "levels": MUSCLE}
-    db.close()
-    # It is in the file, not in memory.
-    db = _open(path)
-    assert [k["name"] for k in derived_keys(db)] == ["IpsiContra", "Muscle"]
-    assert derived_key("IpsiContra", db)["join"] == JOIN
-    db.close()
-
-
-def test_a_comparison_of_two_keys_of_the_data_joins_nothing(path):
-    db = _open(path)
-    stored = set_derived_key("SameTrial", {"equal": "yes"}, source="trial", compare_with="subject", db=db)
-    assert stored["compare_with"] == "subject" and stored["join"] is None
-    assert derived_key("SameTrial", db)["levels"] == {"equal": "yes"}, "one named outcome is enough"
-    db.close()
-
-
-def test_setting_it_again_replaces_both_halves_and_deleting_removes_both(path):
-    db = _open(path)
-    set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
-    set_derived_key("IpsiContra", {"equal": "Own leg"}, source="MuscleSide", compare_with="cycle", db=db)
-    assert derived_key("IpsiContra", db) == {
-        "name": "IpsiContra", "source": "MuscleSide", "levels": {"equal": "Own leg"}, "compare_with": "cycle", "join": None,
+    _with_sides(db)
+    set_derived_key("Cohort", {"s01": "young"}, source="subject", db=db)
+    set_where_key("IpsiContra", "MuscleSide == side", true="Ipsi", false="Contra", db=db)
+    assert {entry["name"]: derived_key_kind(entry) for entry in derived_keys(db)} == {
+        "Cohort": "typed", "IpsiContra": "where", "MuscleSide": "columns", "side": "variable",
     }
-    # The same name as a mapping key: it is no comparison any more.
-    set_derived_key("IpsiContra", SIDE, db=db)
-    assert derived_key("IpsiContra", db) == {"name": "IpsiContra", "source": None, "levels": SIDE}
-    set_derived_key("IpsiContra", IPSI, source="MuscleSide", compare_with="side", join=JOIN, db=db)
-    assert delete_derived_key("IpsiContra", db) == 2
-    assert derived_keys(db) == []
-    assert db._duck.fetchall("SELECT * FROM _derived_key_comparison") == []
     db.close()
 
 
-@pytest.mark.parametrize("kwargs, said", [
-    ({"source": "MuscleSide", "compare_with": " "}, "needs a second key"),
-    ({"source": None, "compare_with": "side"}, "has no first key"),
-    ({"source": "side", "compare_with": "side"}, "with itself"),
-    ({"source": "MuscleSide", "compare_with": "IpsiContra"}, "with itself"),
-    ({"source": "MuscleSide", "join": JOIN}, "only a comparison key"),
-    ({"source": "MuscleSide", "compare_with": "side", "join": {"column": "side"}}, "needs its variable"),
-])
-def test_a_comparison_key_that_says_nothing_is_refused(path, kwargs, said):
+def test_a_where_key_is_stored_with_its_formula_and_outcome_names(path, caplog):
     db = _open(path)
+    _with_sides(db)
+    with caplog.at_level("INFO"):
+        stored = set_where_key("IpsiContra", "  MuscleSide==side ", true="Ipsi", false="Contra", db=db)
+    assert stored == {
+        "name": "IpsiContra",
+        "where": {"left": "MuscleSide", "op": "==", "right": "side", "literal": False},
+        "formula": "MuscleSide == side",
+        "levels": {"true": "Ipsi", "false": "Contra"},
+    }
+    assert "[derived_keys] set IpsiContra where MuscleSide == side: true -> Ipsi, false -> Contra" in caplog.text
+    db.close()
+    db = _open(path)  # it is in the file, not in memory
+    assert derived_key("IpsiContra", db) == stored
+    db.close()
+
+
+def test_outcomes_are_called_true_and_false_unless_named(path):
+    db = _open(path)
+    _with_sides(db)
+    assert set_where_key("Same", "MuscleSide == side", db=db)["levels"] == {"true": "True", "false": "False"}
+    only = set_where_key("Same", "MuscleSide == side", true="Own leg", false="", db=db)
+    assert only["levels"] == {"true": "Own leg", "false": None}, "an outcome with no name is left out of a plot"
+    db.close()
+
+
+@pytest.mark.parametrize("formula, where, text", [
+    ('side == "L"', {"left": "side", "op": "==", "right": "L", "literal": True}, 'side == "L"'),
+    ("side != 'L'", {"left": "side", "op": "!=", "right": "L", "literal": True}, 'side != "L"'),
+    ("trial == 3", {"left": "trial", "op": "==", "right": "3", "literal": True}, 'trial == "3"'),
+    ("MuscleSide != side", {"left": "MuscleSide", "op": "!=", "right": "side", "literal": False}, "MuscleSide != side"),
+])
+def test_the_formula_grammar(path, formula, where, text):
+    db = _open(path)
+    _with_sides(db)
+    stored = set_where_key("W", formula, db=db)
+    assert stored["where"] == where and stored["formula"] == text
+    assert parse_where(stored["formula"]) == where, "the printed formula reads back the same"
+    db.close()
+
+
+@pytest.mark.parametrize("formula, said", [
+    ("MuscleSide = side", "is not a formula"),
+    ("MuscleSide", "is not a formula"),
+    ("== side", "both sides"),
+    ("MuscleSide == side and trial == 1", "one comparison"),
+    ("Nope == side", "'Nope' is not a key a formula can use"),
+    ("side == Left", "put text in quotes"),
+    ("side == side", "with itself"),
+    ("W == side", "'W' is not a key a formula can use"),
+])
+def test_a_formula_that_cannot_be_read_is_refused_and_says_why(path, formula, said):
+    db = _open(path)
+    _with_sides(db)
     with pytest.raises(DerivedKeyRefused, match=said):
-        set_derived_key("IpsiContra", IPSI, db=db, **kwargs)
+        set_where_key("W", formula, db=db)
+    assert derived_key("W", db) is None
+    db.close()
+
+
+def test_a_formula_may_use_schema_keys_and_the_other_kinds_but_no_where_key(path):
+    db = _open(path)
+    _with_sides(db)
+    set_where_key("IpsiContra", "MuscleSide == side", db=db)
+    assert formula_keys(db) == ["subject", "trial", "MuscleSide", "side"]
+    with pytest.raises(DerivedKeyRefused, match="'IpsiContra' is not a key a formula can use"):
+        set_where_key("Again", 'IpsiContra == "True"', db=db)
+    db.close()
+
+
+def test_both_outcomes_need_different_names_and_one_at_least(path):
+    db = _open(path)
+    _with_sides(db)
+    with pytest.raises(DerivedKeyRefused, match="same name"):
+        set_where_key("W", "MuscleSide == side", true="X", false="X", db=db)
+    with pytest.raises(DerivedKeyRefused, match="at least one"):
+        set_where_key("W", "MuscleSide == side", true="", false=None, db=db)
+    db.close()
+
+
+def test_a_variable_key_is_named_after_its_column_or_its_variable(path, caplog):
+    db = _open(path)
+    with caplog.at_level("INFO"):
+        side = set_variable_key("SegmentedEMG", "side", variant={"Code:load": "latest"}, db=db)
+    assert side == {
+        "name": "side",
+        "variable": {"variable": "SegmentedEMG", "column": "side", "variant": {"Code:load": "latest"}},
+    }
+    assert set_variable_key("Gender", db=db)["name"] == "Gender"
+    assert "[derived_keys] set side = variable SegmentedEMG.side" in caplog.text
+    assert derived_key("Gender", db)["variable"] == {"variable": "Gender", "column": None, "variant": {}}
+    with pytest.raises(DerivedKeyRefused, match="is a schema key"):
+        set_variable_key("Demographics", "subject", db=db)
+    with pytest.raises(DerivedKeyRefused, match="needs its variable"):
+        set_variable_key(" ", db=db)
+    db.close()
+
+
+def test_one_name_is_one_key_whatever_its_kind(path):
+    db = _open(path)
+    _with_sides(db)
+    with pytest.raises(DerivedKeyRefused, match="already a derived key of another kind \\(variable\\)"):
+        set_derived_key("side", SIDE, db=db)
+    with pytest.raises(DerivedKeyRefused, match="another kind \\(columns\\)"):
+        set_where_key("MuscleSide", "subject == trial", db=db)
+    # The two mapping kinds are one: the same name read from a key instead.
+    assert set_derived_key("MuscleSide", {"s01": "L"}, source="subject", db=db)["source"] == "subject"
+    db.close()
+
+
+def test_a_key_a_formula_uses_cannot_be_deleted_or_renamed(path):
+    db = _open(path)
+    _with_sides(db)
+    set_where_key("IpsiContra", "MuscleSide == side", db=db)
+    with pytest.raises(DerivedKeyRefused, match="used by the formula of IpsiContra"):
+        delete_derived_key("side", db)
+    with pytest.raises(DerivedKeyRefused, match="used by the formula of IpsiContra"):
+        rename_derived_key("MuscleSide", "Leg", db=db)
+    assert delete_derived_key("IpsiContra", db) == 1
+    assert delete_derived_key("side", db) == 1
+    assert [e["name"] for e in derived_keys(db)] == ["MuscleSide"]
+    db.close()
+
+
+def test_renaming_keeps_the_definition(path, caplog):
+    db = _open(path)
+    _with_sides(db)
+    set_where_key("IpsiContra", "MuscleSide == side", true="Ipsi", false="Contra", db=db)
+    with caplog.at_level("INFO"):
+        renamed = rename_derived_key("IpsiContra", "Laterality", db=db)
+    assert renamed["name"] == "Laterality" and renamed["formula"] == "MuscleSide == side"
+    assert renamed["levels"] == {"true": "Ipsi", "false": "Contra"}
+    assert derived_key("IpsiContra", db) is None
+    assert "[derived_keys] renamed IpsiContra -> Laterality" in caplog.text
+    set_derived_key("Muscle", MUSCLE, db=db)
+    assert rename_derived_key("Muscle", "MuscleName", db=db) == {"name": "MuscleName", "source": None, "levels": MUSCLE}
+    with pytest.raises(DerivedKeyRefused, match="already a derived key"):
+        rename_derived_key("MuscleName", "Laterality", db=db)
+    with pytest.raises(DerivedKeyRefused, match="cannot be renamed"):
+        rename_derived_key("side", "Side", db=db)
+    with pytest.raises(DerivedKeyRefused, match="is not a derived key"):
+        rename_derived_key("Nope", "X", db=db)
+    db.close()
+
+
+def test_a_comparison_key_stored_before_where_keys_is_not_read(path):
+    """Before 2026-12-14 a named where= was rows of ``_derived_key`` plus a
+    row of ``_derived_key_comparison``. Nothing converts one (beta); it must
+    not be taken for a typed key with levels ``equal`` / ``differ``."""
+    from sciduckdb import append_log
+    from scidb.store.tables import DERIVED_KEY, DERIVED_KEY_COMPARISON
+
+    db = _open(path)
+    duck = db._duck
+    with duck.transaction("old comparison"):
+        append_log.append(duck, DERIVED_KEY.log, [
+            {"key_name": "Old", "source": "MuscleSide", "level": "equal", "derived": "Ipsi", "position": 0},
+        ])
+        append_log.append(duck, DERIVED_KEY_COMPARISON.log, [
+            {"key_name": "Old", "compare_with": "side", "join_variable": None, "join_column": None},
+        ])
     assert derived_keys(db) == []
+    # The name can be taken by a key made now.
+    assert set_derived_key("Old", MUSCLE, db=db)["levels"] == MUSCLE
+    assert [e["name"] for e in derived_keys(db)] == ["Old"]
     db.close()

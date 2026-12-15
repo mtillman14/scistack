@@ -1160,6 +1160,23 @@ DERIVED_KEY_COMPARISON = _core_log(
     kept="the project's named comparisons (where=): the second key of a comparison key",
 )
 
+# A WHERE key (a named ``where=``: a formula, two outcome names) and a
+# VARIABLE key (a recorded categorical variable used as a key), one logical
+# row per key_name. ``definition`` is JSON; its shape per ``kind`` is
+# scidb.store.derived_keys' (the owner). Since 2026-12-14 this replaces
+# ``_derived_key_comparison``, which is declared above only so a project
+# file that has it keeps opening: nothing writes it any more.
+DERIVED_KEY_DEFINITION = _core_log(
+    "_derived_key_definition",
+    columns={
+        "key_name": "VARCHAR NOT NULL",
+        "kind": "VARCHAR NOT NULL",
+        "definition": "VARCHAR",
+    },
+    keys=("key_name",),
+    kept="the project's where= keys and categorical-variable keys",
+)
+
 # Why a location got no output in a run: one row per location that failed
 # or had no data (scidb.provenance.outcomes). Successes are already recorded
 # by the graph, so they are not repeated here. Not tied to ``_run``: a run

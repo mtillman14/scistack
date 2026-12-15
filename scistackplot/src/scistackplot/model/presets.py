@@ -146,6 +146,8 @@ FIELD_CLASSES: dict[str, FieldClass] = {
     "location_filter": _T,
     "factor_variables": _R,
     # Names the target's own keys and columns: the target's, never the preset's.
+    # Names keys of the project, like the roles that place them.
+    "uses": _T,
     "derived_keys": _T,
     # Names keys read from the target's own columns, like derived_keys.
     "key_matches": _T,

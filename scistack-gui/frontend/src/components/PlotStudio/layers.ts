@@ -10,8 +10,55 @@
  * reads back what the backend reported. Nothing here decides a role.
  */
 
-import type { Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
-import { figuresFollowingKey, layersFollowingKey } from './derivedKeys.js'
+import type { Filter, Layer, PlotKind, PlotSpec, Slot } from '../../generated/api-types.js'
+
+interface KeyedLayer {
+  name?: string
+  group_by?: string[] | null
+  colour_by?: unknown
+  level?: string | null
+  /** The layer's own row filters (`Layer.where`): one on a key follows it. */
+  where?: Filter[] | null
+}
+
+const swapped = (keys: string[], from: string, to: string | null) =>
+  keys.flatMap(k => (k !== from ? [k] : to === null ? [] : [to]))
+
+/** Each layer's Group by, Colour by and own filters with the key `from`
+ *  renamed to `to` (null: taken out). THE one place a layer follows a key
+ *  that is renamed or removed: the figure's own colour followed such an
+ *  edit and a layer's did not, which left the layer naming a key that no
+ *  longer existed (found 2026-12-12). The same array when nothing named it. */
+export function layersFollowingKey<L extends KeyedLayer>(layers: L[], from: string, to: string | null): L[] {
+  if (!layers.some(l => l.colour_by === from || l.group_by?.includes(from) || l.where?.some(f => f.column === from))) return layers
+  return layers.map(layer => {
+    const out = { ...layer }
+    if (layer.group_by) out.group_by = swapped(layer.group_by, from, to)
+    if (layer.where?.some(f => f.column === from)) {
+      const where = layer.where.flatMap(f => (f.column !== from ? [f] : to === null ? [] : [{ ...f, column: to }]))
+      if (where.length > 0) out.where = where
+      else delete out.where
+    }
+    if (layer.colour_by === from) {
+      if (to === null) delete out.colour_by
+      else out.colour_by = to
+    }
+    return out
+  })
+}
+
+/** The figures' keys (`PlotSpec.figure_by`) following a key: renamed in
+ *  place, or taken out (`to` null). The level is written as the backend
+ *  lowers the set (`partition.figure_nesting`: its last key, the whole
+ *  dataset for none), so the two never disagree on the way there. Nothing
+ *  for a plot that stores no set, or whose set does not name the key. */
+export function figuresFollowingKey(
+  spec: { figure_by?: string[] | null }, from: string, to: string | null,
+): { figure_by?: string[]; figure_level?: string } {
+  if (!spec.figure_by?.includes(from)) return {}
+  const by = swapped(spec.figure_by, from, to)
+  return { figure_by: by, figure_level: by.length > 0 ? by[by.length - 1] : '*' }
+}
 
 /** `scistackplot.WHOLE_DATASET`: one figure for everything. */
 export const WHOLE_DATASET = '*'
@@ -110,35 +157,6 @@ export const LAYER_ROW = 'Layer'
  *  its column, else the variable). */
 export function groupingName(group: { variable: string; column?: string | null }): string {
   return group.column ?? group.variable
-}
-
-/** Stop grouping by the recorded variable `name` (the ✕ of its row in the
- *  grouping order). Everything that named it goes with it: its role, its
- *  place in the order, the colour. A level that was AT it falls back: the
- *  figure to the whole dataset, a mark level to the default. */
-export function removeGroupingVariable<S extends PlotSpec>(spec: S, name: string): S {
-  const kept = (spec.factor_variables ?? []).filter(group => groupingName(group) !== name)
-  if (kept.length === (spec.factor_variables ?? []).length) return spec
-  const roles = { ...(spec.roles ?? {}) }
-  delete roles[name]
-  const next = {
-    ...spec,
-    factor_variables: kept,
-    roles,
-    groups: (spec.groups ?? []).filter(group => group !== name),
-    color: spec.color === name ? null : spec.color,
-    // A layer's own Group by and Colour by let go of it too.
-    layers: layersFollowingKey(layersOf(spec), name, null).map(l => (l.level === name ? withoutKey(l, 'level') : l)),
-  }
-  if (spec.key_order) {
-    const order = spec.key_order.filter(key => key !== name)
-    if (order.length > 0) next.key_order = order
-    else delete next.key_order
-  }
-  if (spec.figure_level === name) next.figure_level = WHOLE_DATASET
-  Object.assign(next, figuresFollowingKey(spec, name, null))
-  if (spec.mark_level === name) delete next.mark_level
-  return next
 }
 
 /** `order` with `key` moved to position `index` (dragging its row onto the

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  applyBoardPatch, boardLayerName, chipCountText, countsText, memberTitle, moveOf, namedText, rowCountText, rowsWith,
+  applyBoardPatch, boardLayerName, neighbourInRow, placedBeside, chipCountText, countsText, memberTitle, moveOf, namedText, rowCountText, rowsWith,
   type BoardReport,
 } from './keyBoardCore.js'
 
@@ -108,4 +108,18 @@ test('a mark in the list is named by its values and says what it averages', () =
   assert.equal(memberTitle(entry, 'line'), 'task 6MWT · joint_side R: mean of 23 records')
   assert.equal(memberTitle({ ...entry, panel: {}, mark: {}, records: 1 }, 'line'), 'the line: 1 record, drawn as is')
   assert.equal(namedText({ side: null }, key => key.toUpperCase()), 'SIDE —')
+})
+
+test('a key is reordered within its row by moving its name in the one order', () => {
+  const order = ['subject', 'joint', 'trial', 'cycle', 'side']
+  // cycle before trial: only those two change places, the rest keep their neighbours.
+  assert.deepEqual(placedBeside(order, 'cycle', 'trial', false), ['subject', 'joint', 'cycle', 'trial', 'side'])
+  assert.deepEqual(placedBeside(order, 'trial', 'side', true), ['subject', 'joint', 'cycle', 'side', 'trial'])
+  // Nothing would move, the key itself, a key the order does not name: no edit.
+  assert.equal(placedBeside(order, 'trial', 'cycle', false), null)
+  assert.equal(placedBeside(order, 'trial', 'trial', false), null)
+  assert.equal(placedBeside(order, 'rep', 'trial', false), null)
+  assert.equal(neighbourInRow(['trial', 'cycle', 'side'], 'cycle', -1), 'trial')
+  assert.equal(neighbourInRow(['trial', 'cycle', 'side'], 'side', 1), null)
+  assert.equal(neighbourInRow(['trial'], 'rep', 1), null)
 })

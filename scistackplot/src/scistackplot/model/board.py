@@ -13,6 +13,12 @@ row            what the key does                          stored as
 =============  =========================================  ==============
 
 The first two are the whole figure's; the last two are each layer's own.
+
+A fifth row, "Not used", is the project's derived keys the plot does not
+name in ``PlotSpec.uses`` (.claude/plan-derived-keys-window.md). Such a key
+is not in the table, so this module has nothing to count for it: the rail
+lists them (it has the project's keys) and adds a name to ``uses`` itself.
+Taking a key OUT of use is :func:`unused`, a patch like a move's.
 This module answers three questions and owns nothing else:
 
 * :func:`placement`: the row of every key, READ from the roles the figure
@@ -43,7 +49,7 @@ from typing import TYPE_CHECKING, Any
 from scistacklog import Log
 
 from . import partition
-from .spec import LAYER_FACTOR, PlotKind, Role
+from .spec import LAYER_FACTOR, Filter, PlotKind, Role
 
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
@@ -351,18 +357,57 @@ def moved(
     }
 
 
+def unused(source, stored: dict, layers: list[LayerState], key: str) -> dict:
+    """The stored fields after the plot stops using the project's derived
+    key ``key`` (the board's "Not used" row): THE one statement of what
+    that writes. ``source`` is the plot as stored (a ``PlotSpec``).
+
+    The key leaves ``uses`` and everything that names it: the figure set,
+    the panels, every layer's set and its own ``where``, a Colour by, the
+    key order, and the filters on it (a where key's "only Ipsi" must not
+    come back unasked when the key is used again). The patch has a move's
+    fields (:func:`moved`) plus ``uses``, ``filters`` and, per layer,
+    ``where`` / ``colour_by``."""
+    from dataclasses import asdict
+
+    first = next((s for s in layers if s.lead), layers[0])
+    patch = moved(stored, layers, first.name, key, AVERAGE)
+    patch["key_order"] = [k for k in patch["key_order"] if k != key]
+    patch["uses"] = [name for name in source.uses if name != key]
+    patch["filters"] = [asdict(flt) for flt in source.filters if flt.column != key]
+    for layer in source.layers:
+        fields = patch["layers"].setdefault(layer.name, {})
+        if "group_by" in fields:
+            fields["group_by"] = [k for k in fields["group_by"] if k != key]
+        if any(flt.column == key for flt in layer.where):
+            fields["where"] = [asdict(flt) for flt in layer.where if flt.column != key] or None
+        if layer.colour_by == key:
+            fields["colour_by"] = None
+    Log.info("[board] %s not used any more: uses %s", key, patch["uses"], layer=LAYER)
+    return patch
+
+
 def apply_patch(spec, patch: dict):
     """``spec`` (a ``PlotSpec``) with a :func:`moved` patch applied: what the
     rail does with the patch it is sent, for library callers and tests."""
     from dataclasses import replace
 
-    layers = [
-        replace(layer, **patch["layers"][layer.name]) if layer.name in patch["layers"] else layer
-        for layer in spec.layers
-    ]
+    def edited(layer):
+        fields = dict(patch["layers"].get(layer.name) or {})
+        if "where" in fields:
+            fields["where"] = [Filter(**flt) for flt in (fields["where"] or [])]
+        return replace(layer, **fields) if fields else layer
+
+    layers = [edited(layer) for layer in spec.layers]
+    extra = {}
+    if "uses" in patch:
+        extra["uses"] = list(patch["uses"])
+    if "filters" in patch:
+        extra["filters"] = [Filter(**flt) for flt in patch["filters"]]
     return replace(
         spec,
         layers=layers,
+        **extra,
         figure_by=list(patch["figure_by"]),
         figure_level=patch["figure_level"],
         key_order=list(patch["key_order"]),
@@ -477,6 +522,10 @@ def board_report(spec, table, entries: list[dict]) -> dict:
         ``[{layer, key, row, available, reason, counts, patch}]``: every
         other row of every key, what moving there would draw, and the
         stored fields it writes (:func:`moved`).
+    ``unuse``
+        ``{key: patch}`` for each key on the board that the plot uses from
+        its project (``PlotSpec.uses``): what moving it to "Not used"
+        writes (:func:`unused`).
     """
     if spec.figure_level is None:
         # A plot from before levels: each key has a role of its own. The
@@ -491,7 +540,7 @@ def board_report(spec, table, entries: list[dict]) -> dict:
                 "figure_by": [], "figure_level": partition.WHOLE_DATASET, "key_order": list(spec.key_order),
                 "roles": {}, "groups": [], "mark_level": None, "layers": {},
             },
-            "keys": {}, "layers": {}, "moves": [],
+            "keys": {}, "layers": {}, "moves": [], "unuse": {},
         }
     started = time.perf_counter()
     boards, reasons = _layer_boards(spec, table, entries)
@@ -539,7 +588,13 @@ def board_report(spec, table, entries: list[dict]) -> dict:
         "[board] %d layer(s), %d key(s), %d what-if move(s) in %.0f ms",
         len(boards), len(keys), len(moves), 1000 * (time.perf_counter() - started), layer=LAYER,
     )
-    return {"available": True, "reason": None, "keys": keys, "layers": layers, "moves": moves}
+    source = spec.source if getattr(spec, "source", None) is not None else spec
+    unuse = {
+        key: unused(source, stored, states, key)
+        for key in (getattr(source, "uses", None) or [])
+        if states and key in keys
+    }
+    return {"available": True, "reason": None, "keys": keys, "layers": layers, "moves": moves, "unuse": unuse}
 
 
 # How many records of one mark are listed (the count is always the whole).

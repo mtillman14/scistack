@@ -646,3 +646,114 @@ def group_down_to(page, level: str):
         if not chosen and key in want:
             last = board_move(page, key, "mark") or last
     return last
+
+
+# --- the project's derived keys (the Derived keys window, the board's "Not used" row) ---
+# .claude/plan-derived-keys-window.md. The project is the only owner of a
+# key; a plot names the ones it uses (``spec.uses``).
+
+
+def make_key(server, **body) -> dict:
+    """Store one derived key in the project, as the window does
+    (``POST /api/schema/derived-keys``, body ``DerivedKeyUpdate``). For a
+    journey that is not ABOUT the window; make it before Plot Studio opens
+    (the page learns of a key from the window's own event, or on opening)."""
+    reply = api_post(server, "schema/derived-keys", body)
+    logger.info("derived key stored: %s -> %s", body, [(k["name"], k["kind"]) for k in reply["keys"]])
+    return reply
+
+
+def stored_keys(server) -> dict:
+    """The project's derived keys by name."""
+    return {key["name"]: key for key in api_get(server, "schema/derived-keys")["keys"]}
+
+
+def not_used(page) -> list[str]:
+    """The keys in the board's "Not used" row."""
+    return page.locator('[data-testid="board-unused-chip"]').evaluate_all("els => els.map(el => el.dataset.key)")
+
+
+def use_key(page, key: str):
+    """Use the project's derived key ``key`` in this plot: a click on its
+    chip in "Not used". Returns the ``/api/plot/resolve`` response that
+    carried it; waits until the key is a chip of the board."""
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    chip = page.locator(f'[data-testid="board-unused-chip"][data-key="{key}"]')
+    chip.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert chip.is_enabled(), f"{key} cannot be used here: {chip.get_attribute('title')}"
+    with page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and f'"{key}"' in (r.request.post_data or "") and '"uses"' in (r.request.post_data or ""),
+        timeout=STEP_TIMEOUT_MS,
+    ) as resolved:
+        chip.click()
+    page.locator(f'[data-testid="board-chip"][data-key="{key}"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    logger.info("board: %s used: %s", key, board(page))
+    return resolved.value
+
+
+def unuse_key(page, key: str):
+    """Stop using ``key``: a click on its chip, then on the "Not used" row.
+    Returns the resolve response; waits until the chip is back in that row."""
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator(f'[data-testid="board-chip"][data-key="{key}"]').click()
+    row = page.locator('[data-testid="board-row"][data-row="unused"]')
+    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+        row.click()
+    page.locator(f'[data-testid="board-unused-chip"][data-key="{key}"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    logger.info("board: %s not used: %s", key, board(page))
+    return resolved.value
+
+
+def board_nudge(page, key: str, direction: str):
+    """Reorder ``key`` WITHIN its row: hold its chip, then "◀ outer"
+    (``direction`` "earlier") or "inner ▶" ("later"). The first key of a row
+    nests outermost. Returns the resolve response."""
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    page.locator(f'[data-testid="board-chip"][data-key="{key}"]').click()
+    button = page.get_by_test_id(f"board-{direction}")
+    button.wait_for(timeout=STEP_TIMEOUT_MS)
+    assert button.is_enabled(), f"{key} has no neighbour to move {direction} past: {board(page)}"
+    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+        button.click()
+    page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
+    logger.info("board: %s moved %s in its row: %s", key, direction, board(page))
+    return resolved.value
+
+
+def open_keys_window(page, where: str = "header"):
+    """Open the Derived keys window: from the header's ⋯ menu, or ("board")
+    from Plot Studio's key board. Returns the dialog; waits for its list."""
+    with page.expect_response(lambda r: "/api/schema/derived-keys" in r.url and r.request.method == "GET", timeout=STEP_TIMEOUT_MS):
+        if where == "header":
+            page.get_by_test_id("header-more").click()
+            page.get_by_test_id("derived-keys-button").click()
+        else:
+            page.get_by_test_id("board-derived-keys").click()
+    dialog = page.get_by_test_id("derived-keys-dialog")
+    dialog.get_by_test_id("derived-keys-list").wait_for(timeout=STEP_TIMEOUT_MS)
+    return dialog
+
+
+def keys_tab(dialog, kind: str) -> None:
+    """Show one tab of the window: columns, where, variable or typed."""
+    dialog.locator(f'[data-testid="derived-keys-tab"][data-kind="{kind}"]').click()
+    dialog.locator(f'[data-testid="derived-keys-list"][data-kind="{kind}"]').wait_for(timeout=STEP_TIMEOUT_MS)
+
+
+def key_saved(page):
+    """Context: the window's next save (``POST /api/schema/derived-keys``)."""
+    return page.expect_response(
+        lambda r: r.url.endswith("/api/schema/derived-keys") and r.request.method == "POST", timeout=STEP_TIMEOUT_MS
+    )
+
+
+def type_and_save(page, locator, text: str) -> dict:
+    """Type into one of the window's boxes and leave it (it saves on
+    leaving). Returns the reply; fails with the refusal when refused."""
+    with key_saved(page) as saved:
+        locator.fill(text)
+        locator.press("Enter")
+    assert saved.value.status == 200, saved.value.text()[:1000]
+    return saved.value.json()

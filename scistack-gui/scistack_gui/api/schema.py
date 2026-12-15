@@ -332,17 +332,28 @@ def _delete_key_order(db, req: KeyOrderDelete) -> dict:
 
 
 class DerivedKeyUpdate(BaseModel):
-    name: str
-    #: The key whose levels are mapped; None = a table's column names.
+    """One derived key as the window saves it. ``kind`` says which fields
+    are read (``scidb.store.derived_keys`` owns every rule)."""
+
+    #: ``columns`` (read off column names), ``typed`` (a key's levels mapped
+    #: by hand), ``where`` (a formula) or ``variable`` (a recorded variable).
+    kind: str = "columns"
+    #: Not read for ``variable``: that key is named after its column.
+    name: str = ""
+    #: The name the key was stored under, when this edit renames it.
+    rename_from: str | None = None
+    #: typed: the key whose levels are mapped. columns: None.
     source: str | None = None
-    #: {source level or column name: derived level}. For a comparison key:
-    #: what its outcomes are called, ``{"equal": ..., "differ": ...}``.
-    levels: dict[str, str]
-    #: A COMPARISON key (a named where=): the key ``source`` is compared with.
-    compare_with: str | None = None
-    #: The variable column ``compare_with`` is read from when it is not a
-    #: key of the data: ``{"variable": ..., "column": ...}``.
-    join: dict[str, str | None] | None = None
+    #: columns / typed: {source level or column name: derived level}.
+    levels: dict[str, str] = {}
+    #: where: ``MuscleSide == side``, and what each outcome's rows are called.
+    formula: str | None = None
+    true: str | None = None
+    false: str | None = None
+    #: variable: the variable, the column of a table-valued one, its variant.
+    variable: str | None = None
+    column: str | None = None
+    variant: dict | None = None
 
 
 class DerivedKeyDelete(BaseModel):
@@ -356,22 +367,28 @@ def _get_derived_keys(db) -> dict:
 
 
 def _set_derived_key(db, req: DerivedKeyUpdate) -> dict:
-    from scidb import DerivedKeyRefused, set_derived_key
+    from scidb import (
+        DerivedKeyRefused, rename_derived_key, set_derived_key, set_variable_key, set_where_key,
+    )
 
     logger.info(
-        "[schema] set_derived_key %r from %s%s: %d level(s)", req.name, req.source or "column names",
-        f" compared with {req.compare_with} (join {req.join})" if req.compare_with else "", len(req.levels),
+        "[schema] set_derived_key %s %r%s: source=%r levels=%d formula=%r variable=%r column=%r",
+        req.kind, req.name, f" (was {req.rename_from!r})" if req.rename_from else "",
+        req.source, len(req.levels), req.formula, req.variable, req.column,
     )
     try:
-        if req.compare_with:
-            # What a comparison's two outcomes may be called is the plot
-            # library's rule (``DerivedKey.problem``), said before storing.
-            from scistackplot.model.derived import DerivedKey
-
-            said = DerivedKey(req.source, dict(req.levels), compare_with=req.compare_with).problem(req.name)
-            if said:
-                raise DerivedKeyRefused(said)
-        set_derived_key(req.name, req.levels, source=req.source, compare_with=req.compare_with or None, join=req.join, db=db)
+        # One transaction: a rename that is then refused leaves the old name.
+        with db.transaction("set_derived_key"):
+            if req.rename_from and req.rename_from != req.name.strip():
+                rename_derived_key(req.rename_from, req.name, db=db)
+            if req.kind == "where":
+                set_where_key(req.name, req.formula or "", true=req.true, false=req.false, db=db)
+            elif req.kind == "variable":
+                set_variable_key(req.variable or "", req.column, variant=req.variant, db=db)
+            elif req.kind in ("columns", "typed"):
+                set_derived_key(req.name, req.levels, source=req.source if req.kind == "typed" else None, db=db)
+            else:
+                raise DerivedKeyRefused(f"{req.kind!r} is not a kind of derived key.")
     except DerivedKeyRefused as exc:
         logger.info("[schema] set_derived_key %r refused: %s", req.name, exc)
         raise
@@ -382,7 +399,11 @@ def _delete_derived_key(db, req: DerivedKeyDelete) -> dict:
     from scidb import delete_derived_key
 
     logger.info("[schema] delete_derived_key %r", req.name)
-    delete_derived_key(req.name, db=db)
+    try:
+        delete_derived_key(req.name, db=db)
+    except ValueError as exc:  # DerivedKeyRefused: a where key's formula uses it
+        logger.info("[schema] delete_derived_key %r refused: %s", req.name, exc)
+        raise
     return _get_derived_keys(db)
 
 

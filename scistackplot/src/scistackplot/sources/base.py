@@ -205,20 +205,47 @@ class BaseSource:
     def describe(self) -> dict:
         return self._table().describe()
 
-    def project_derived_keys(self) -> dict:
-        """The derived keys the data's PROJECT declares, ``{name: DerivedKey}``
-        (``model.derived``). A source with no project has none; ``ScidbSource``
-        reads the store. Read on every :meth:`layer_table`, so an edit in the
-        Derived keys dialog shows on the next resolve."""
+    def project_keys(self) -> dict:
+        """The derived keys the data's PROJECT declares, ``{name:
+        model.derived.ProjectKey}``. A source with no project has none;
+        ``ScidbSource`` reads the store. Read on every :meth:`spec_in_use`,
+        so an edit in the Derived keys window shows on the next resolve."""
         return {}
 
-    def derived_keys_for(self, spec: "PlotSpec") -> dict:
-        """The derived keys in effect for ``spec``: THE one place the
-        project's meet the plot's own (``model.derived.merged``). Plots read
-        it in :meth:`layer_table`; statistics in ``scistackstats.tables``."""
-        from ..model.derived import merged
+    def spec_in_use(self, spec: "PlotSpec") -> "PlotSpec":
+        """``spec`` with the project's keys it USES (``PlotSpec.uses``)
+        written in as the definitions and joined variables the engine reads
+        (``derived_keys``, ``factor_variables``). THE one place a plot meets
+        its project's keys (``model.derived.in_use`` says which). What the
+        spec already carries of its own wins by name (a script's).
 
-        return merged(self.project_derived_keys(), getattr(spec, "derived_keys", None))
+        Idempotent. :meth:`layer_table` applies it, so every table is right;
+        a caller that goes on to compile, caption or export the spec applies
+        it too and reads the result (the GUI's ``plot_service._load``,
+        ``scistackstats.tables.load_tables``). It is never what a plot
+        stores: Plot Studio keeps the names only."""
+        from dataclasses import replace
+
+        from ..model.derived import in_use
+
+        uses = list(getattr(spec, "uses", None) or ())
+        if not uses:
+            return spec
+        keys, groupings, missing = in_use(self.project_keys(), uses)
+        if missing:
+            Log.warn(
+                "[derived_keys] %s uses %s, which the project does not have (deleted?): not applied",
+                spec.display_name(), missing, layer=LAYER,
+            )
+        derived = {**keys, **spec.derived_keys}
+        joined = [*spec.factor_variables, *(g for g in groupings if g not in spec.factor_variables)]
+        if derived == dict(spec.derived_keys) and joined == list(spec.factor_variables):
+            return spec
+        Log.debug(
+            "[derived_keys] %s uses %s: keys %s, joined %s",
+            spec.display_name(), uses, list(keys), [g.label for g in groupings], layer=LAYER,
+        )
+        return replace(spec, derived_keys=derived, factor_variables=joined)
 
     def layer_table(self, spec: "PlotSpec") -> LongTable:
         """The ONE stacked table of a layered spec's drawn layers
@@ -236,7 +263,8 @@ class BaseSource:
         from ..model.compiled import reduction_groups
         from ..reduce.layers import build_layer_table
 
-        derived_keys = self.derived_keys_for(spec)
+        spec = self.spec_in_use(spec)
+        derived_keys = dict(spec.derived_keys)
         # Which reduction group each layer is in (compiled.reduction_groups):
         # the tables are built per group, so a Summary toggled on ONE layer
         # (a new grouping) must not reuse the old grouping's tables.

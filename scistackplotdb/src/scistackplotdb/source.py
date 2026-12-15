@@ -504,19 +504,34 @@ class ScidbSource(BaseSource):
                 )
             return None
 
-    def project_derived_keys(self) -> dict:
+    def project_keys(self) -> dict:
         """The project's derived keys (``scidb.store.derived_keys``, the
-        owner), as the plot library's value. A store that cannot be read is
-        no keys, said once per call: the plot still draws."""
-        from scidb import derived_keys
-        from scistackplot.model.derived import DerivedKey
+        owner), each as the plot library's value for its kind
+        (``model.derived.ProjectKey``): a where key as the comparison it
+        states, a variable key as the variable to join. A store that cannot
+        be read is no keys, said once per call: the plot still draws."""
+        from scidb import derived_key_kind, derived_keys
+        from scistackplot.model.derived import DerivedKey, ProjectKey, where_key
+        from scistackplot.model.spec import FactorVariable
 
         try:
             stored = derived_keys(self._db)
         except Exception as exc:  # noqa: BLE001 - a plot must not fail on a bookkeeping read
             Log.warn("[derived_keys] the project's derived keys were not read: %s", exc, layer=LAYER)
             return {}
-        return {entry["name"]: DerivedKey.from_dict(entry) for entry in stored}
+        out: dict = {}
+        for entry in stored:
+            name, kind = entry["name"], derived_key_kind(entry)
+            if kind == "where":
+                out[name] = ProjectKey(name, derived=where_key(entry["where"], entry["levels"]))
+            elif kind == "variable":
+                held = entry["variable"]
+                out[name] = ProjectKey(
+                    name, grouping=FactorVariable(held["variable"], held.get("column"), held.get("variant") or {})
+                )
+            else:
+                out[name] = ProjectKey(name, derived=DerivedKey.from_dict(entry))
+        return out
 
     def _revalidate(self, variables: list[str]) -> None:
         """``get_table``'s pre-check: a variable whose content fingerprint moved
@@ -1532,13 +1547,18 @@ class ScidbSource(BaseSource):
         categorical groups lead — so the two cannot drift about what comes
         first.
         """
-        measure = base_variable(measure)  # a text measure groups as its variable
-        own = self._levels_of(measure)
+        # No measure: the PROJECT's question ("which variables could be a key
+        # of some plot", the Derived keys window). The level rule below is a
+        # plot's, so it is not applied; a plot that cannot join one is told
+        # so when it uses the key.
+        project_wide = not measure
+        measure = base_variable(measure) if measure else ""  # a text measure groups as its variable
+        own = [] if project_wide else self._levels_of(measure)
         offered: list[dict] = []
         rejected: dict[str, str] = {}
 
         for candidate in registered_variables(self._db):
-            if candidate == measure:
+            if not project_wide and candidate == measure:
                 # The measure's OWN columns (`Gait.Side`) may group it: they are
                 # carried on each row rather than joined, so the level rule
                 # below is moot. Only a wide measure has any — a single data
@@ -1547,7 +1567,7 @@ class ScidbSource(BaseSource):
                 if entry:
                     offered.append(entry)
                 continue
-            levels = self._levels_of(candidate)
+            levels = [] if project_wide else self._levels_of(candidate)
             if len(levels) > len(own) or own[: len(levels)] != levels:
                 # Deeper than the data, or a different branch: `_attach_factor_
                 # variables` would refuse it, and there are far too many of
@@ -1682,7 +1702,7 @@ class ScidbSource(BaseSource):
         when ``variable`` IS the measure (its own ``Side`` column grouping it),
         a numeric column is a plotted field, not a numeric sheet column.
         """
-        measure = base_variable(measure)  # a text measure groups as its variable
+        measure = base_variable(measure) if measure else ""  # a text measure groups as its variable
         rejected: dict[str, str] = {}
         types = data_column_types_for(self._db, variable)
         # The plotted variable's own numeric columns are its FIELDS — what the

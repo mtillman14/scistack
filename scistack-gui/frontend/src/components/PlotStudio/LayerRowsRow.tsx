@@ -1,27 +1,29 @@
 /**
- * "Rows" (Layer settings): which rows of a NAMED comparison THIS layer
- * draws: all of them, or one outcome only (only Ipsi). One select per
- * comparison key of the plot; nothing is drawn when the plot has none.
+ * "Rows" (the key board's layer half): which rows of a where key THIS layer
+ * draws: all of them, or one outcome only (only Ipsi). One select per where
+ * key the plot uses; nothing is drawn when it uses none.
  *
  * Stored as the layer's own filter (`Layer.where`, read by
  * `scistackplot.model.compiled._stacked_filters`); the figure's filter on
- * the same key is Figure > Filters and applies to every layer. The edit is
- * `derivedKeys.withLayerKeptOutcome`.
+ * the same key is the board's "Only where" and applies to every layer. The
+ * edit is `projectKeys.withLayerKeptOutcome`; the key is defined in the
+ * Derived keys window.
  */
 import type { PlotStudioState } from './usePlotStudio'
 import { styles } from './plotStudioStyles'
-import { DIFFER, EQUAL, comparisonKeyNames, keptOutcome, layerKeptOutcome, type DerivedKeys, type Outcome } from './derivedKeys'
+import { keptOutcome, layerKeptOutcome, namedOutcomes, whereKeysInUse, type Outcome } from './projectKeys'
 
 export function LayerRowsRow({ s, layer }: { s: PlotStudioState; layer: string }) {
   const { spec, dispatchSpec } = s
-  const own = (spec?.derived_keys ?? {}) as DerivedKeys
-  const names = comparisonKeyNames(own)
-  if (!spec || names.length === 0) return null
+  // The where keys the plot uses that this plot's data has (the board lists them).
+  const onBoard = s.capabilities?.board?.keys ?? {}
+  const keys = whereKeysInUse(s.projectDerivedKeys.keys, spec?.uses).filter(key => key.name in onBoard)
+  if (!spec || keys.length === 0) return null
   return (
     <div data-testid="layer-rows" data-layer={layer}>
-      {names.map(name => {
-        const key = own[name]
-        const figure = keptOutcome(spec, name)
+      {keys.map(key => {
+        const name = key.name
+        const figure = keptOutcome(spec, key)
         return (
           <label key={name} style={styles.factorRow}>
             <span style={styles.factorName}>Rows</span>
@@ -29,17 +31,17 @@ export function LayerRowsRow({ s, layer }: { s: PlotStudioState; layer: string }
               data-testid="layer-rows-keep"
               data-key={name}
               aria-label={`Which rows of ${name} this layer draws`}
-              value={layerKeptOutcome(spec, layer, name) ?? ''}
+              value={layerKeptOutcome(spec, layer, key) ?? ''}
               style={styles.wideSelect}
-              title={`Draw this layer on every row, or only where ${name} is one of its two outcomes. The other layers are not filtered.${figure ? ` The figure already keeps only ${key.levels?.[figure]} (Figure tab, Filters).` : ''}`}
+              title={`Draw this layer on every row, or only where ${name} is one of its two outcomes. The other layers are not filtered.${figure ? ` The figure already keeps only ${key.levels?.[figure]} (“Only where”, above).` : ''}`}
               onChange={e => {
                 const outcome = (e.target.value || null) as Outcome | null
                 console.info('[Plot Studio] layer rows', layer, name, outcome ?? 'all')
-                dispatchSpec({ type: 'keepLayerComparisonOutcome', layer, name, outcome })
+                dispatchSpec({ type: 'keepLayerWhereOutcome', layer, key, outcome })
               }}
             >
               <option value="">{name}: all</option>
-              {([EQUAL, DIFFER] as Outcome[]).filter(outcome => key.levels?.[outcome]).map(outcome => (
+              {namedOutcomes(key).map(outcome => (
                 <option key={outcome} value={outcome}>{name}: only {key.levels?.[outcome]}</option>
               ))}
             </select>

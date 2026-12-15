@@ -242,6 +242,8 @@ def full_spec() -> PlotSpec:
         # what this set lowers to (``partition.figure_nesting``).
         figure_by=["session", "subject"],
         key_matches=[("Side", "session")],
+        # The project's derived keys this plot uses (the rest are "Not used").
+        uses=["Cohort"],
     )
 
 

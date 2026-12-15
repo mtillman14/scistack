@@ -1,9 +1,8 @@
 """Derived keys in statistics (plan-derived-keys-and-group-by-structure, A2).
 
-A statistic reads the SAME derived keys a plot does: the project's, with the
-design's own winning by name (the source owns the merge,
-``BaseSource.derived_keys_for``; ``scistackplot.reduce.derived_keys`` what a
-key does to a table). ``Cohort`` is read off ``subject``: S01 to S03 are
+A statistic reads the SAME derived keys a plot does: the project's keys its
+design names in ``uses`` (the source owns which, ``BaseSource.spec_in_use``;
+``scistackplot.reduce.derived_keys`` what a key does to a table). ``Cohort`` is read off ``subject``: S01 to S03 are
 young, S04 to S06 old, so a cohort is a between-subject factor.
 """
 
@@ -33,8 +32,10 @@ class Project(DataFrameSource):
         super().__init__(table)
         self._project_keys = keys
 
-    def project_derived_keys(self):
-        return dict(self._project_keys)
+    def project_keys(self):
+        from scistackplot.model.derived import ProjectKey
+
+        return {name: ProjectKey(name, derived=key) for name, key in self._project_keys.items()}
 
 
 def _means(spec: StatsSpec, source) -> dict[tuple[str, str], tuple[int, float]]:
@@ -65,8 +66,8 @@ def _same(got, expected) -> None:
         assert got[key][1] == pytest.approx(mean), key
 
 
-def test_a_statistic_groups_by_a_project_key_it_never_declared(caplog):
-    spec = StatsSpec(design=bar_spec(roles=ROLES, groups=GROUPS))
+def test_a_statistic_groups_by_a_project_key_its_design_uses(caplog):
+    spec = StatsSpec(design=bar_spec(roles=ROLES, groups=GROUPS, uses=["Cohort"]))
     with caplog.at_level(logging.INFO):
         got = _means(spec, Project(popcorn_table(), COHORT))
     _same(got, _expected(YOUNG_FIRST_3))
@@ -74,9 +75,9 @@ def test_a_statistic_groups_by_a_project_key_it_never_declared(caplog):
     assert "[derived_keys] Ratings: {'Cohort': (['young', 'old'], 'from subject')}" in caplog.text
 
 
-def test_the_designs_own_definition_overrides_the_projects():
+def test_a_definition_written_into_the_design_wins_over_the_projects():
     own = {"Cohort": DerivedKey("subject", YOUNG_FIRST_2)}
-    spec = StatsSpec(design=bar_spec(roles=ROLES, groups=GROUPS, derived_keys=own))
+    spec = StatsSpec(design=bar_spec(roles=ROLES, groups=GROUPS, uses=["Cohort"], derived_keys=own))
     got = _means(spec, Project(popcorn_table(), COHORT))
     _same(got, _expected(YOUNG_FIRST_2))
     assert {cohort: n for (cohort, _), (n, _) in got.items()} == {"young": 2, "old": 4}
@@ -158,12 +159,12 @@ def test_a_named_comparison_filters_the_rows_of_a_statistic():
         assert got[brand][1] == pytest.approx(float(row["mean"])), brand
 
 
-def test_the_projects_comparison_is_used_only_by_a_design_that_holds_it(caplog):
-    """A project's comparison keys are a library (``model.derived.merged``):
-    a design that does not hold one is not handed it, and loses no row."""
+def test_a_project_key_is_used_only_by_a_design_that_names_it():
+    """A key the design does not name is "Not used": it is not handed the
+    key, and loses no row to it."""
     project = Project(popcorn_table(), FAVOURITE)
     plain = StatsSpec(design=bar_spec())
     table = load_tables(project, plain)["Ratings"]
-    assert "Favourite" not in table.frame.columns and "FavouriteBrand" in table.frame.columns
-    held = StatsSpec(design=bar_spec(derived_keys={"Favourite": FAVOURITE["Favourite"]}))
-    assert set(load_tables(project, held)["Ratings"].frame["Favourite"]) == {"Own", "Other"}
+    assert "Favourite" not in table.frame.columns
+    used = StatsSpec(design=bar_spec(uses=["Favourite"]))
+    assert set(load_tables(project, used)["Ratings"].frame["Favourite"]) == {"Own", "Other"}

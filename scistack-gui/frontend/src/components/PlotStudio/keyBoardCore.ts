@@ -31,6 +31,10 @@ export interface BoardPatch {
   groups: string[]
   mark_level: null
   layers: Record<string, Record<string, unknown>>
+  /** Only in a patch that takes a key out of use (`board.unused`): the
+   *  project's keys the plot still uses, and the filters left. */
+  uses?: string[]
+  filters?: unknown[]
 }
 
 export interface BoardMove {
@@ -71,6 +75,9 @@ export interface BoardReport {
   keys: Record<string, BoardKey>
   layers: Record<string, BoardLayer>
   moves: BoardMove[]
+  /** For each key on the board that the plot uses from its project
+   *  (`spec.uses`): the patch that moves it to "Not used" (`board.unused`). */
+  unuse?: Record<string, BoardPatch>
 }
 
 /** The glyph in front of a key that is not a schema key (its tooltip says
@@ -195,4 +202,24 @@ export function namedText(values: Record<string, unknown>, label: (key: string) 
 export function memberTitle(entry: MarkMembersEntry, mark: string, label?: (key: string) => string): string {
   const name = namedText({ ...entry.panel, ...entry.mark }, label) || `the ${mark}`
   return `${name}: ${entry.records === 1 ? '1 record, drawn as is' : `mean of ${entry.records} records`}`
+}
+
+/** `order` with `key` put just before `target` (or just after it): how a
+ *  key is reordered WITHIN a row of the board. `order` is the whole nesting
+ *  order (or, for the figures' row, the figures' keys); only the two keys'
+ *  relative place changes, every other key keeps its neighbours. Null when
+ *  either key is not in the order, or nothing would move. What the order
+ *  MEANS (which key nests outside which) is Python's (`partition.lowered`,
+ *  `partition.figure_nesting`). */
+export function placedBeside(order: string[], key: string, target: string, after: boolean): string[] | null {
+  if (key === target || !order.includes(key) || !order.includes(target)) return null
+  const next = order.filter(k => k !== key)
+  next.splice(next.indexOf(target) + (after ? 1 : 0), 0, key)
+  return next.join('\u0000') === order.join('\u0000') ? null : next
+}
+
+/** The key beside `key` in its row: the one before it (-1) or after it (+1), or null at an end. */
+export function neighbourInRow(row: string[], key: string, delta: -1 | 1): string | null {
+  const at = row.indexOf(key)
+  return at < 0 ? null : row[at + delta] ?? null
 }

@@ -19,7 +19,7 @@ import { withTextSize, resetTextSizes, type TextTable, withTextTable, resetTextT
 import { type TitleTexts, type ProjectAliasEdit } from './LabelsSection'
 import { type SpecAliases } from './aliasEdit'
 import { type SpecColors } from './colorEdit'
-import { type ProjectColorEdit } from './ColorsSection'
+import { type ProjectColorEdit } from './colorEdit'
 import { type LocationSelection } from './locationSelection'
 import { type PathStep } from './SchemaLocationPicker'
 import type { StudioCoreState } from './useStudioCore'

@@ -393,57 +393,6 @@ export function useLayers(s: StudioCoreState & StepByStepState) {
   }, [spec?.roles, spec?.groups, factorDepths, factors])
 
   const groupableVariables = describe?.groupable_variables ?? []
-  const [groupPickerOpen, setGroupPickerOpen] = useState(false)
-
-  /** Apply the picker's selection: replace `factor_variables` wholesale.
-   *
-   *  Wholesale because the popup shows every grouping at once and opens with
-   *  the current ones ticked — so what comes back IS the answer, unticking
-   *  included. Merging would make unticking impossible.
-   *
-   *  Each grouping still arrives with a role (`roles.role_for_new_grouping`,
-   *  published on the capability report): a grouping ticked is a request for
-   *  one mark per level, so it joins the grouping list — or becomes a facet
-   *  when the tick layers are full. Never left to default. */
-  const applyGroupings = useCallback(
-    (groups: { variable: string; column: string | null; variant: Record<string, unknown> }[]) => {
-      setGroupPickerOpen(false)
-      setSpec(prev => {
-        if (!prev) return prev
-        const names = new Set(groups.map(g => g.column ?? g.variable))
-        const gone = (prev.factor_variables ?? [])
-          .map(f => f.column ?? f.variable)
-          .filter(name => !names.has(name))
-        const fresh = (capsSpecRef.current === specKey && grouping?.new_grouping_role) || 'group'
-        const roles = { ...prev.roles }
-        for (const name of gone) delete roles[name]
-        let layers = (prev.groups ?? []).filter(name => !gone.includes(name))
-        const color = prev.color && gone.includes(prev.color) ? null : prev.color
-        // Under a figure level a grouping variable is a row of the grouping
-        // order like any key: the levels decide what it does, so it gets no
-        // role of its own (an explicit one would win over them). Its place
-        // in the order is the backend's default until the user moves it.
-        const levelled = Boolean(prev.figure_level)
-        for (const group of groups) {
-          const name = group.column ?? group.variable
-          if (roles[name] || levelled) continue // a decision already made is never overwritten
-          roles[name] = fresh
-          if (fresh === 'group') layers = placeGroupLayer(layers, name, factorDepths)
-        }
-        const next = { ...prev, factor_variables: groups, roles, groups: layers, color }
-        if (gone.length > 0 && prev.key_order) {
-          const order = prev.key_order.filter(key => !gone.includes(key))
-          if (order.length > 0) next.key_order = order
-          else delete next.key_order
-        }
-        if (prev.figure_level && gone.includes(prev.figure_level)) next.figure_level = '*'
-        if (prev.mark_level && gone.includes(prev.mark_level)) delete next.mark_level
-        console.info('[grouping] group by', groups.map(g => g.column ?? g.variable), levelled ? '(rows of the grouping order)' : '(roles set)', 'removed', gone)
-        return next
-      })
-    },
-    [factorDepths, grouping?.new_grouping_role, specKey]
-  )
   // Rows come from the SPEC, annotations from the backend. The spec is the
   // source of truth and updates on the keystroke; `capabilities` is a debounced
   // echo, so rendering rows from it would make "+ Add layer" appear to do
@@ -504,9 +453,6 @@ export function useLayers(s: StudioCoreState & StepByStepState) {
     pickerSelection,
     groupLayers,
     groupableVariables,
-    groupPickerOpen,
-    setGroupPickerOpen,
-    applyGroupings,
     layerRows,
   }
 }

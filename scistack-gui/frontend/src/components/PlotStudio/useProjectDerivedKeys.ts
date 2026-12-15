@@ -1,31 +1,28 @@
 /**
  * The project's derived keys, for a Plot Studio (or Stat Studio) panel: read
- * once, and again whenever the "Derived keys" dialog saves
+ * once, and again whenever the Derived keys window saves
  * (`DERIVED_KEYS_CHANGED_EVENT`). `version` counts the reads, so a panel can
  * resolve its figure again when the project's keys move.
+ *
+ * The project is the only owner of a definition; a plot names the keys it
+ * uses (`spec.uses`, `projectKeys.ts`).
  *
  * A plot from a CSV file has no project: `enabled` false reads nothing.
  */
 import { useEffect, useState } from 'react'
 import { callBackend } from '../../api'
-import type { DerivedKeys, ProjectComparison } from './derivedKeys'
+import type { ProjectKey } from './projectKeys'
 
 /** Fired after the project's derived keys change, so open panels re-read them. */
 export const DERIVED_KEYS_CHANGED_EVENT = 'scistack:derived-keys-changed'
 
-interface Stored { name: string; source: string | null; levels: Record<string, string> }
-
 export interface ProjectDerivedKeys {
-  keys: DerivedKeys
-  /** The project's named comparisons (comparison keys): a library a plot
-   *  takes a copy from; never in effect by themselves (`model.derived.merged`). */
-  comparisons: ProjectComparison[]
-  /** Each schema key's values in the dataset (the rows of a key read from it). */
-  levels: Record<string, string[]>
+  /** Every key of the project, each with its `kind`. */
+  keys: ProjectKey[]
   version: number
 }
 
-const NONE: ProjectDerivedKeys = { keys: {}, comparisons: [], levels: {}, version: 0 }
+const NONE: ProjectDerivedKeys = { keys: [], version: 0 }
 
 export function useProjectDerivedKeys(enabled: boolean): ProjectDerivedKeys {
   const [state, setState] = useState<ProjectDerivedKeys>(NONE)
@@ -36,10 +33,9 @@ export function useProjectDerivedKeys(enabled: boolean): ProjectDerivedKeys {
       callBackend('get_derived_keys', {})
         .then(reply => {
           if (!live) return
-          const { keys, levels, comparisons } = reply as { keys: Stored[]; levels: Record<string, string[]>; comparisons?: ProjectComparison[] }
-          const next = Object.fromEntries(keys.map(k => [k.name, { source: k.source, levels: k.levels }]))
-          console.info('[Plot Studio] project derived keys', Object.keys(next), 'comparisons', (comparisons ?? []).map(c => c.name))
-          setState(prev => ({ keys: next, comparisons: comparisons ?? [], levels: levels ?? {}, version: prev.version + 1 }))
+          const { keys } = reply as { keys: ProjectKey[] }
+          console.info('[Plot Studio] project derived keys', keys.map(k => `${k.name}:${k.kind}`))
+          setState(prev => ({ keys, version: prev.version + 1 }))
         })
         .catch(err => console.warn('[Plot Studio] project derived keys not read', err))
     }

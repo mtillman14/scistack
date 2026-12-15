@@ -191,7 +191,7 @@ def _compared(
         notes.append(problem)
         Log.warn("[derived_keys] %s: %s", variable, problem, layer=LAYER)
         return None
-    have = {name: name in frame.columns for name in (left, right)}
+    have = {name: name in frame.columns for name in definition.reads}
     if not any(have.values()):
         Log.debug(
             "[derived_keys] %s has neither %s nor %s: %s does not apply",
@@ -203,7 +203,7 @@ def _compared(
         note = (
             f"{key} compares {left} with {right}, and {variable} has no {missing}: "
             f"{key} is not used. If {missing} is a column of another variable, "
-            f"choose it again in the key's definition to join it."
+            f"make it a key first (Derived keys, Categorical variables)."
         )
         notes.append(note)
         Log.warn("[derived_keys] %s", note, layer=LAYER)
@@ -213,9 +213,15 @@ def _compared(
         notes.append(note)
         Log.warn("[derived_keys] %s", note, layer=LAYER)
         return None
-    pair = MatchKeys(left, right)
-    known = pair.known(frame)
-    same = pair.same(frame)
+    if definition.literal:
+        # Compared as text, like the two-key form (``MatchKeys.same``).
+        known = frame[left].notna()
+        same = frame[left].astype(str) == str(right)
+        right = repr(str(right))  # how the notes and the log say a text
+    else:
+        pair = MatchKeys(left, right)
+        known = pair.known(frame)
+        same = pair.same(frame)
     labels = {EQUAL: definition.levels.get(EQUAL), DIFFER: definition.levels.get(DIFFER)}
     column = same.map({True: labels[EQUAL], False: labels[DIFFER]}).astype(object)
     column[~known] = None
@@ -247,8 +253,8 @@ def _compared(
     levels = [labels[outcome] for outcome in COMPARISON_LEVELS if labels[outcome] is not None]
     # Just inside the deeper of its two sides: the key is crossed with both.
     depths = {f.name: f.depth for f in infos if f.depth is not None}
-    sides = [depths[name] for name in (left, right) if name in depths]
+    sides = [depths[name] for name in definition.reads if name in depths]
     taken = sum(1 for f in infos if f.compared_with is not None)
     deepest = max(depths.values(), default=0)
-    depth = (max(sides) if len(sides) == 2 else deepest) + 0.5 ** (taken + 1)
+    depth = (max(sides) if len(sides) == len(definition.reads) else deepest) + 0.5 ** (taken + 1)
     return FactorInfo(name=key, levels=levels, depth=depth, derived_from=left, compared_with=right)

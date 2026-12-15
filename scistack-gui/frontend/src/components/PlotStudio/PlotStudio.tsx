@@ -39,7 +39,6 @@ import UndoButtons from '../UndoButtons'
 import { injectedDbName } from '../../session'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import VariantDagPopup from './VariantDagPopup'
-import GroupingDagPopup from './GroupingDagPopup'
 import SchemaLocationPicker, { type PathStep } from './SchemaLocationPicker'
 import { reportStudioOpen } from '../Studio/studioOpen'
 // The rail's Group and Section are shared with StatStudio (one look, one owner).
@@ -137,7 +136,6 @@ import {
   type TextTable,
 } from './textSizes'
 import LabelsSection, { type ProjectAliasEdit, type TitleTexts } from './LabelsSection'
-import ColorsSection, { type ProjectColorEdit } from './ColorsSection'
 import PanelsSection from './PanelsSection'
 import DifferenceBarsSection from './DifferenceBarsSection'
 import CompareSection from './CompareSection'
@@ -214,7 +212,7 @@ import {
   type RailWidth,
 } from './sidebarGroups'
 import { SAVE_DPI, Capabilities, DescribeResponse, FigurePayload, Filter, GridMeta, KIND_LABELS, KindInfo, ResolveResponse, Role, Spec, applyPickedLocation, fallbackRoles, shapeBadge } from './plotStudioTypes'
-import { FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LevelPicker, LimitInput, RangeFilter, RuleSlots, Shell, SizeInput, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
+import { FigureNavigator, FigureSizeInput, GridSizeInput, GroupingList, LimitInput, RuleSlots, Shell, SizeInput, StepperInput, WeightInput, groupingPlacement, sampleNote } from './PlotStudioControls'
 import { styles } from './plotStudioStyles'
 import { X_SLOT, layersOf, leadVariable } from './layers'
 import { usePlotStudio } from './usePlotStudio'
@@ -535,9 +533,6 @@ export default function PlotStudio(props: Props) {
     pickerSelection,
     groupLayers,
     groupableVariables,
-    groupPickerOpen,
-    setGroupPickerOpen,
-    applyGroupings,
     layerRows,
     emptyLayers,
     summarizing,
@@ -832,23 +827,6 @@ export default function PlotStudio(props: Props) {
         />
       )}
 
-      {/* "Group by…": pick a variable on the canvas, then its columns and the
-          variant of it that supplies the labels. Not offered on the CSV path —
-          a flat table has no separately-recorded variable to join in. */}
-      {groupPickerOpen && !csvPath && (
-        <GroupingDagPopup
-          measure={describe?.variable ?? variable}
-          candidates={groupableVariables}
-          refusals={describe?.groupable_refused ?? {}}
-          selected={(spec?.factor_variables ?? []).map(f => ({
-            variable: f.variable,
-            column: f.column ?? null,
-          }))}
-          sourceParams={sourceParams}
-          onCancel={() => setGroupPickerOpen(false)}
-          onApply={applyGroupings}
-        />
-      )}
 
       {locationPickerOpen && (
         <SchemaLocationPicker

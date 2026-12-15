@@ -18,7 +18,6 @@ import { KIND_LABELS, MARK_WORDS, type LayerInfo } from './plotStudioTypes'
 import { VALUE_SLOT, WHOLE_DATASET, X_SLOT, keyLabel, isAxisLine, layersOf, leadLayer, selectedLayerName, toggleColumn } from './layers'
 import type { ErrorBand } from '../../generated/api-types'
 import { ColourByRow } from './ColourByRow'
-import { DerivedKeysEditor } from './DerivedKeysEditor'
 import { drawnLayerColour, type Colorable } from './colorEdit'
 import { ChartGroup } from './PlotStudioRail'
 import { functionLabel } from './LayersList'
@@ -230,9 +229,6 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
                       </button>
                     </div>
                   </details>
-                )}
-                {filled?.variable && slot !== X_SLOT && (
-                  <DerivedKeysEditor s={s} variable={filled.variable} columns={allColumns} />
                 )}
               </div>
             )

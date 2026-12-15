@@ -1098,6 +1098,7 @@ export interface PlotSpec {
   stat_marks?: StatMarks
   style?: StyleOptions | null
   time_zone?: string
+  uses?: string[]
   y_axis?: YAxis
 }
 /**
@@ -1138,6 +1139,7 @@ export interface DerivedKey {
   levels?: {
     [k: string]: string
   }
+  literal?: boolean
   source?: string | null
 }
 /**
@@ -2011,19 +2013,28 @@ export interface SchemaKeyTypeQuery {
   key_type?: string | null
 }
 /**
+ * One derived key as the window saves it. ``kind`` says which fields
+ * are read (``scidb.store.derived_keys`` owns every rule).
+ *
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "DerivedKeyUpdate".
  */
 export interface DerivedKeyUpdate {
-  compare_with?: string | null
-  join?: {
-    [k: string]: string | null
-  } | null
-  levels: {
+  column?: string | null
+  false?: string | null
+  formula?: string | null
+  kind?: string
+  levels?: {
     [k: string]: string
   }
-  name: string
+  name?: string
+  rename_from?: string | null
   source?: string | null
+  true?: string | null
+  variable?: string | null
+  variant?: {
+    [k: string]: unknown
+  } | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

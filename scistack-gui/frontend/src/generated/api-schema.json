@@ -1508,8 +1508,9 @@
       "type": "object"
     },
     "DerivedKeyUpdate": {
+      "description": "One derived key as the window saves it. ``kind`` says which fields\nare read (``scidb.store.derived_keys`` owns every rule).",
       "properties": {
-        "compare_with": {
+        "column": {
           "anyOf": [
             {
               "type": "string"
@@ -1520,20 +1521,10 @@
           ],
           "default": null
         },
-        "join": {
+        "false": {
           "anyOf": [
             {
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "object"
+              "type": "string"
             },
             {
               "type": "null"
@@ -1541,14 +1532,42 @@
           ],
           "default": null
         },
+        "formula": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "default": "columns",
+          "type": "string"
+        },
         "levels": {
           "additionalProperties": {
             "type": "string"
           },
+          "default": {},
           "type": "object"
         },
         "name": {
+          "default": "",
           "type": "string"
+        },
+        "rename_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "source": {
           "anyOf": [
@@ -1560,12 +1579,42 @@
             }
           ],
           "default": null
+        },
+        "true": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "variable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
-      "required": [
-        "name",
-        "levels"
-      ],
       "title": "DerivedKeyUpdate",
       "type": "object"
     },
@@ -1588,6 +1637,9 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "literal": {
+          "type": "boolean"
         },
         "source": {
           "anyOf": [
@@ -4932,6 +4984,12 @@
         },
         "time_zone": {
           "type": "string"
+        },
+        "uses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "y_axis": {
           "$ref": "#/$defs/YAxisWire"

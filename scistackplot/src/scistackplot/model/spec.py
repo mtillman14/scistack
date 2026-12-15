@@ -1801,14 +1801,15 @@ class PlotSpec:
     #: demographics table. They classify as CATEGORICAL and take a role like
     #: any other factor.
     factor_variables: list[FactorVariable] = field(default_factory=list)
-    #: Derived keys of this plot's OWN: ``{key name: DerivedKey}``, a key
-    #: read off a table-valued variable's column names (``Joint`` from LHIP,
-    #: RHIP, LKNEE …) or off another key's levels (``Cohort`` from subject).
-    #: From then on each is a key like any schema key: a figure level, a chip
-    #: in a layer's Group by, a Colour by, a row of the Grouping order.
-    #: A project stores its own (``scidb.store.derived_keys``); a plot's own
-    #: wins by NAME, and one with no levels switches the project's off
-    #: (``model.derived.merged``, read at ``sources.base.layer_table``).
+    #: The PROJECT's derived keys this plot uses, by name
+    #: (``scidb.store.derived_keys`` owns every definition; the Derived keys
+    #: window edits them). A key not named here does nothing to the plot: it
+    #: is in the key board's "Not used" row. ``sources.base.spec_in_use`` is
+    #: the one place the names become definitions (``model.derived.in_use``).
+    uses: list[str] = field(default_factory=list)
+    #: Definitions written INTO the spec: ``{key name: DerivedKey}``. A
+    #: script's own, and what ``spec_in_use`` fills from :attr:`uses` for the
+    #: engine and the exported code to read. Plot Studio never stores one.
     #: ``reduce.derived_keys`` is the one owner of what a definition does.
     derived_keys: dict[str, DerivedKey] = field(default_factory=dict)
     #: Pairs of keys that must AGREE: ``[("MuscleSide", "side")]`` keeps a row
@@ -2136,6 +2137,7 @@ class PlotSpec:
             "filters": [asdict(f) for f in self.filters],
             "location_filter": self.location_filter.to_dict(),
             "factor_variables": [f.to_dict() for f in self.factor_variables],
+            "uses": list(self.uses),
             "derived_keys": {name: key.to_dict() for name, key in self.derived_keys.items()},
             "key_matches": [list(pair) for pair in self.key_matches] or None,
             "figure_level": self.figure_level,
@@ -2211,6 +2213,7 @@ class PlotSpec:
                 _factor_variable_from_raw(f)
                 for f in (raw.get("factor_variables") or [])
             ],
+            uses=list(dict.fromkeys(str(name) for name in (raw.get("uses") or []))),
             derived_keys={
                 str(name): DerivedKey.from_dict(definition)
                 for name, definition in (raw.get("derived_keys") or {}).items()

@@ -171,7 +171,7 @@ const InertPathInput = (p: { data: { label?: string } }) => (
 )
 
 /** Step two: the chosen variable's variants, exactly as the variant picker. */
-const variantNodeTypes = {
+export const variantNodeTypes = {
   variableNode: InertVariable,
   functionNode: FunctionNode,
   glueNode: VariantSupplierNode,

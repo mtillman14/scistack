@@ -1,7 +1,7 @@
 // What a variable's rows can be labelled by: other recorded variables, and
 // the columns of wide tables (its own, or another variable's). One loader
 // for every control that offers them: a layer's Colour by (`ColourByRow`)
-// and the Filters section's key comparisons (`KeyComparisons`).
+// and the Filters section's key comparisons.
 //
 // The backend decides the offers (`plot_grouping_graph`: variables, and
 // whether one is a wide table; `plot_grouping_columns`: a wide table's

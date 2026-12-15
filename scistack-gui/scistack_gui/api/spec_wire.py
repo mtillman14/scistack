@@ -152,6 +152,8 @@ class DerivedKeyWire(_Wire):
     source: str | None = _absent()
     levels: dict[str, str] = _absent()
     compare_with: str | None = _absent()
+    #: ``compare_with`` is a text, not a second key (``side == "L"``).
+    literal: bool = _absent()
 
 
 class FactorVariableWire(_Wire):
@@ -452,8 +454,10 @@ class PlotSpecWire(_Wire):
     filters: list[FilterWire] = _absent()
     location_filter: LocationFilterWire = _absent()
     factor_variables: list[FactorVariableWire] = _absent()
-    #: The plot's own derived keys, by name (the project's are not sent:
-    #: ``get_derived_keys``).
+    #: The project's derived keys this plot uses, by name (the key board's
+    #: "Not used" row holds the others; definitions: ``get_derived_keys``).
+    uses: list[str] = _absent()
+    #: Definitions written into a spec (a script's). Plot Studio stores none.
     derived_keys: dict[str, DerivedKeyWire] = _absent()
     figure_level: str | None = _absent()
     mark_level: str | None = _absent()

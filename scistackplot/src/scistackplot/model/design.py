@@ -99,6 +99,8 @@ DESIGN_FIELDS: dict[str, SyncClass] = {
     "filters": _D,
     "location_filter": _D,
     "factor_variables": _D,
+    # Which of the project's derived keys the rows are keyed by.
+    "uses": _D,
     "derived_keys": _D,
     "key_matches": _D,
 }
@@ -171,6 +173,7 @@ LABELS: dict[str, str] = {
     "filters": "Filters",
     "location_filter": "Schema locations",
     "factor_variables": "Joined factors",
+    "uses": "Derived keys in use",
     "derived_keys": "Derived keys",
     "key_matches": "Key comparisons",
 }

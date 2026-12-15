@@ -9,8 +9,8 @@
 // without their own header (moves only: every field they write is unchanged).
 import type { PlotStudioState } from './usePlotStudio'
 import { Group } from '../Studio/RailGroup'
-import { AppearanceGroup, DataGroup, FigurePanelsSection, FiltersSection, SchemaKeysSection, StructureGroup, StatisticsGroup } from './PlotStudioRail'
-import { ColourByKeySection, GroupingOrderSection } from './FigureGroup'
+import { AppearanceGroup, DataGroup, FigurePanelsSection, SchemaKeysSection, StructureGroup, StatisticsGroup } from './PlotStudioRail'
+import { ColourByKeySection } from './FigureGroup'
 import { WHOLE_DATASET } from './layers'
 
 export function FigureSettings({ s }: { s: PlotStudioState }) {
@@ -26,12 +26,11 @@ export function FigureSettings({ s }: { s: PlotStudioState }) {
       onToggle={() => toggleGroup('figure')}
       summary={`${per} · ${figWidth}×${figHeight}`}
     >
-      {/* First, which records the figure holds: locations, then value
-          filters and `where=`. Then how they are laid out. */}
+      {/* First, which records the figure holds (locations), then how they
+          are laid out. Which rows a where= keeps and the order of the keys
+          are the key board's (`KeyBoard`). */}
       <SchemaKeysSection s={s} />
-      <FiltersSection s={s} />
       <FigurePanelsSection s={s} />
-      <GroupingOrderSection s={s} />
       <AppearanceGroup s={s} bare />
     </Group>
   )
@@ -60,7 +59,7 @@ export function ParkedGroup({ s }: { s: PlotStudioState }) {
       summary="compare · statistics"
     >
       {csvPath && <ColourByKeySection s={s} />}
-      <DataGroup s={s} bare layers={false} locations={false} filters={false} />
+      <DataGroup s={s} bare layers={false} locations={false} />
       <StructureGroup s={s} legacy={!spec?.figure_level} layout={false} />
       {(summarizing || capabilities?.sample_overlay || capabilities?.difference_bars?.available) && (
         <StatisticsGroup s={s} />

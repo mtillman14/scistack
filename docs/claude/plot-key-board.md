@@ -135,3 +135,37 @@ asks on demand, never with every edit.
 | Patch applied verbatim, count wording | `keyBoardCore.test.ts`, `plotSpecReducer.test.ts` |
 | A real browser: click, drag, inspect | `scistack-gui/tests/e2e/test_plot_key_board_journey.py` |
 | Shared e2e helpers | `gui_e2e.py`: `board`, `board_move`, `figures_by`, `group_down_to` |
+
+## "Not used" and the Derived keys window (2026-12-14)
+
+A fifth row under the layer's half: the project's derived keys this plot
+does not use (`projectKeys.notUsed`: the project's keys minus `spec.uses`
+minus the keys on the board). Click one to use it (`uses` gains the name;
+the board then shows it in the row its default gives, to be moved). Drop or
+click a held used key there to stop using it: the backend's patch
+`board.unuse[key]`. A name in `uses` the board does not show (deleted, or
+not this data's) is listed with ✕. A variable key the plotted variable
+cannot join is disabled with the backend's reason. The "Add a key" links
+and the unnamed-pairs line are gone: keys are made in the Derived keys
+window ("Derived keys…" on this row). "Only where" lists the where keys in use.
+
+## Order within a row; Filters and Key order sections removed (2026-12-14)
+
+Figure > "Key order · every layer" and Figure > "Filters" are gone (user
+decision). The order of the keys is now the order of the chips in a row of
+the board, outermost first:
+
+- Hold a chip: its row's head shows "◀ outer" / "inner ▶"; or drop the chip
+  on another chip of its own row (it goes before it).
+- Figures row: writes `figure_by` in the new order (`setFigureOrder`; the
+  set is the same, so what a figure is does not change).
+- Panels, marks and Averaged rows: write the plot's ONE `key_order`
+  (`setKeyOrder`, the action the old section used), for every layer. The
+  edit only moves a name in the list (`keyBoardCore.placedBeside`); what the
+  order means is `partition.lowered` / `figure_nesting`.
+- "Not used" has no order.
+
+Removed with Filters: the per-key level pickers (tick which values of a
+non-schema key to plot) and the min/max range on a scalar measure. The
+engine still reads `spec.filters`; the GUI only writes a where key's
+outcome there now. Schema keys are still chosen in Figure > locations.

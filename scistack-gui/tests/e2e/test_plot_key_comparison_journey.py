@@ -1,23 +1,24 @@
-"""Each sided muscle on its own leg's gait cycles, in a real browser: the
-Filters section's "Rows where two keys compare" (`PlotSpec.key_matches`).
+"""Each sided muscle on its own leg's gait cycles, in a real browser: a
+where= key of the project (``OwnLeg``: ``MuscleSide == side``) and the key
+board's "Only where" (.claude/plan-derived-keys-window.md).
 
 The user's case (2026-12-13): ``EmgNorm`` holds one column per sided muscle
 (LHAM, RHAM) for every gait cycle, and which leg a cycle is lives in
 ``Segmented.side``, a text column of ANOTHER variable at the same location.
 Wanted: one figure per muscle, coloured by the muscle's side, where the L
-line is LHAM on left cycles only and the R line RHAM on right cycles only,
-set in ONE place (before: Colour by, Group by and a row hidden under Derived
-keys all had to be set, and the plot lost its colours on the way).
+line is LHAM on left cycles only and the R line RHAM on right cycles only.
 
 Cycles 1 and 3 are left, 2 and 4 right. LHAM is 1 on a left cycle and 11 on
 a right one; RHAM is 2 on a left cycle and 12 on a right one. So the HAM
 figure's lines are
 
-    no comparison              L 6   R 7    (each muscle over both legs' cycles)
-    MuscleSide = Segmented.side  L 1   R 12   (each muscle on its own leg's cycles)
-    MuscleSide ≠ Segmented.side  L 11  R 2    (each muscle on the other leg's)
+    every row                  L 6   R 7    (each muscle over both legs' cycles)
+    only where OwnLeg is True  L 1   R 12   (each muscle on its own leg's cycles)
+    only where it is False     L 11  R 2    (each muscle on the other leg's)
 
-The numbers on screen say which rule ran.
+The numbers on screen say which rule ran. The where= is DEFINED in the
+Derived keys window (the formula, a name per outcome); which rows a plot
+keeps is chosen on its key board, for the figure or for one layer.
 
 Opt-in like every e2e test (gui_e2e.py). Run only this:
 
@@ -36,7 +37,10 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed, server_log_lines  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
+    STEP_TIMEOUT_MS, board, board_move, figures_by, gui_server, key_saved, keys_tab, make_key, node, open_canvas, open_keys_window,
+    page, screenshot, seed, server_log_lines, stored_keys, type_and_save, unuse_key, use_key,
+)
 
 log = logging.getLogger(__name__)
 
@@ -110,38 +114,24 @@ def server(tmp_path_factory):
         yield srv
 
 
-#: The rail and the figure, as the browser has them.
+#: The key board and the figure, as the browser has them.
 DOM = """() => {
   const visible = el => Boolean(el && el.offsetParent !== null && el.getBoundingClientRect().height > 0)
   const all = id => [...document.querySelectorAll(`[data-testid="${id}"]`)].filter(visible)
   const q = id => all(id)[0] || null
-  const options = el => [...el.options].map(o => [o.value, o.textContent.trim()])
   const plot = [...document.querySelectorAll('.js-plotly-plot')].filter(p => p.clientWidth > 400)[0]
   const nums = a => Array.from(a || []).map(v => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v))
-  const keys = document.querySelector('[data-testid="layer-derived-keys"]')
-  const section = q('key-comparisons')
   return {
-    derivedKeys: keys ? keys.dataset.keys : null,
-    oldRow: document.querySelectorAll('[data-testid="derived-key-match"]').length,
-    filterHint: Boolean(document.querySelector('[data-testid="layer-derived-keys-filter-hint"]')),
     colourBy: q('layer-colour-by') ? q('layer-colour-by').value : null,
     // The selected layer's half of the key board: [key, is it a line each (true) or averaged (false)].
     groupBy: [...document.querySelectorAll('[data-testid="board-chip"]')].filter(b => b.dataset.row === 'mark' || b.dataset.row === 'average').map(b => [b.dataset.key, b.dataset.row === 'mark']),
-    section: section ? section.dataset.comparisons : null,
-    add: Boolean(q('key-comparison-add')),
-    rows: all('key-comparison').map(row => ({
-      text: row.dataset.text,
-      left: row.querySelector('[data-testid="key-comparison-left"]').value,
-      op: row.querySelector('[data-testid="key-comparison-op"]').value,
-      right: row.querySelector('[data-testid="key-comparison-right"]').value,
-      rightLabel: (o => (o ? o.textContent.trim() : null))(row.querySelector('[data-testid="key-comparison-right"]').selectedOptions[0]),
-      joined: (j => (j ? j.textContent.trim() : null))(row.querySelector('[data-testid="key-comparison-joined"]')),
-    })),
-    draft: q('key-comparison-draft') ? {
-      left: options(q('key-comparison-draft').querySelector('[data-testid="key-comparison-left"]')),
-      right: options(q('key-comparison-draft').querySelector('[data-testid="key-comparison-right"]')),
-    } : null,
-    error: q('key-comparison-error') ? q('key-comparison-error').textContent.trim() : null,
+    notUsed: all('board-unused-chip').map(c => c.dataset.key),
+    keep: Object.fromEntries(all('where-key-keep').map(el => [el.dataset.key, el.value])),
+    layerKeep: Object.fromEntries(all('layer-rows-keep').map(el => [el.dataset.key, el.value])),
+    // The editors the window replaced: none of them is in the page.
+    replaced: ['layer-derived-keys', 'comparison-keys', 'key-comparisons', 'key-comparison-add'].filter(id => document.querySelector(`[data-testid="${id}"]`)),
+    dialogError: q('derived-keys-error') ? q('derived-keys-error').textContent.trim() : null,
+    items: all('derived-keys-item').map(i => i.dataset.key),
     notes: all('layer-notes').map(n => n.textContent.trim()),
     figure: plot ? {
       title: ((plot.layout.title || {}).text) || null,
@@ -184,17 +174,10 @@ def _resolving(page, needle: str = ""):
     )
 
 
-def _typed(page, locator, text: str, needle: str):
-    """Type into one of the keys editor's cells and leave it (it writes on
-    leaving); the resolve that follows carries ``needle``."""
-    with _resolving(page, needle) as resolved:
-        locator.fill(text)
-        locator.press("Enter")
-    return _body(resolved.value)
-
-
 MUSCLE = {"LHAM": "HAM", "RHAM": "HAM"}
 MUSCLE_SIDE = {"LHAM": "L", "RHAM": "R"}
+
+LINES = "d.figure && JSON.stringify([(d.figure.lines.L || [])[0], (d.figure.lines.R || [])[0]])"
 
 
 def _says(page, text: str) -> None:
@@ -205,287 +188,205 @@ def _says(page, text: str) -> None:
         raise AssertionError(f"the page never said {text!r}: {page.inner_text('body')[-600:]}") from exc
 
 
-def _lines(page) -> str:
-    return "d.figure && JSON.stringify([(d.figure.lines.L || [])[0], (d.figure.lines.R || [])[0]])"
+def _only_muscle_side_is_a_line(page) -> None:
+    """MuscleSide alone in "Separate lines"; every other key of the layer averaged."""
+    for _ in range(8):
+        change = next(((key, is_line) for key, is_line in page.evaluate(DOM)["groupBy"] if is_line != (key == "MuscleSide")), None)
+        if change is None:
+            return
+        _body(board_move(page, change[0], "mark" if change[0] == "MuscleSide" else "average"))
+    raise AssertionError(f"the layer's rows never settled: {page.evaluate(DOM)['groupBy']}")
 
 
-def test_each_muscle_on_its_own_legs_cycles_is_one_filter_row(page, server):
-    page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text))
+def test_each_muscle_on_its_own_legs_cycles_is_a_where_key_and_one_select(page, server):
+    page.on("console", lambda m: ("[Plot Studio]" in m.text or "[derived keys]" in m.text) and log.info("[browser] %s", m.text))
+    # The muscle and its side, read off the column names: project keys.
+    make_key(server, kind="columns", name="Muscle", levels=MUSCLE)
+    make_key(server, kind="columns", name="MuscleSide", levels=MUSCLE_SIDE)
     open_canvas(page, server)
     node(page, "variable", "EmgNorm").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
-    wait(page, "d.figure")
-
-    # The muscle and its side, typed once against the column names.
-    page.get_by_test_id("layer-derived-keys").locator("summary").click()
-    for name, levels in (("Muscle", MUSCLE), ("MuscleSide", MUSCLE_SIDE)):
-        with _resolving(page, '"Key"') as resolved:
-            page.locator('[data-testid="layer-derived-keys-columns"] [data-testid="derived-key-add"]').click()
-        _body(resolved.value)
-        _typed(page, page.locator('[data-testid="derived-key-name"][data-key="Key"]'), name, f'"{name}"')
-        for column, level in levels.items():
-            cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
-            _typed(page, cell, level, f'"{column}":"{level}"')
-    wait(page, "d.derivedKeys === 'Muscle,MuscleSide'")
-    seen = dom(page, server, "1-keys-typed")
-    assert seen["oldRow"] == 0, 'the "only where =" row is gone from Derived keys'
-    assert seen["filterHint"], "Derived keys says where the filter is"
+    wait(page, "d.figure && d.notUsed.includes('Muscle') && d.notUsed.includes('MuscleSide')")
+    assert page.evaluate(DOM)["replaced"] == [], "the plot defines no key and no where= of its own"
 
     # One figure per muscle; a line per MuscleSide, coloured by it.
-    # On the key board: Muscle is the one key in Separate figures, MuscleSide
-    # the one in Separate lines, every other key is averaged.
+    _body(use_key(page, "Muscle"))
+    _body(use_key(page, "MuscleSide"))
     moved = figures_by(page, ["Muscle"])
     assert moved is not None, "Muscle was not a figure each before"
     _body(moved)
     sent = _sent(moved)
     assert sent["figure_level"] == "Muscle" and sent["figure_by"] == ["Muscle"], sent
-    wait(page, "d.groupBy.some(g => g[0] === 'MuscleSide')")
-    for key, is_line in page.evaluate(DOM)["groupBy"]:
-        if is_line != (key == "MuscleSide"):
-            _body(board_move(page, key, "mark" if key == "MuscleSide" else "average"))
+    _only_muscle_side_is_a_line(page)
     seen = board(page)
     assert seen["rows"]["figure"] == ["Muscle"] and seen["rows"]["mark"] == ["MuscleSide"] and seen["rows"]["panel"] == [], seen
     if page.evaluate(DOM)["colourBy"] != "key:MuscleSide":
         with _resolving(page, '"colour_by":"MuscleSide"') as resolved:
             page.get_by_test_id("layer-colour-by").select_option("key:MuscleSide")
         _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[6,7]'")
-    before = dom(page, server, "2-no-comparison")
+    wait(page, f"{LINES} === '[6,7]'")
+    before = dom(page, server, "1-no-where")
     assert "HAM" in before["figure"]["title"], before["figure"]
     assert before["figure"]["lines"] == {"L": [6], "R": [7]}, "each muscle averaged over both legs' cycles"
     assert before["figure"]["colours"]["L"] != before["figure"]["colours"]["R"], "coloured by MuscleSide"
 
-    # Filters is in the Figure tab of the rail: no group to open.
-    page.get_by_test_id("rail-tab-figure").click()
-    assert page.evaluate(DOM)["add"], "the comparison row is reachable without opening Not yet redesigned"
-    assert page.evaluate("() => document.querySelectorAll('[data-testid=\"key-comparisons\"]').length") == 1, "Filters is mounted once"
-    wait(page, "d.add")
-    page.get_by_test_id("key-comparison-add").click()
-    wait(page, "d.draft")
-    draft = page.get_by_test_id("key-comparison-draft")
-    draft.get_by_test_id("key-comparison-left").select_option("MuscleSide")
-    seen = dom(page, server, "3-draft")
-    assert seen["rows"] == [], "nothing is stored until the right side is chosen"
-    right = dict(seen["draft"]["right"])
-    log.info("[compare] right side offers %s", right)
-    assert "key:cycle" in right and "key:MuscleSide" not in right, "every other key of the plot, never the key itself"
-    # Segmented is a wide table: its columns are listed when it is opened.
-    column = "var:Segmented\x00side"
-    if column not in right:
-        assert "open:Segmented" in right, right
-        with page.expect_response(lambda r: "grouping" in r.url and "columns" in r.url, timeout=STEP_TIMEOUT_MS):
-            draft.get_by_test_id("key-comparison-right").select_option("open:Segmented")
-        wait(page, f"d.draft && d.draft.right.some(o => o[0] === {column!r})")
-    labels = dict(page.evaluate(DOM)["draft"]["right"])
-    assert labels[column].startswith("Segmented.side"), labels
-    assert not any(value.endswith("\x00startIdx") for value in labels), "a numeric column is not a label to compare with"
+    # --- the window, opened from the key board ----------------------------------
+    # Which leg a cycle is: Segmented's column side, picked on the graph.
+    dialog = open_keys_window(page, "board")
+    keys_tab(dialog, "variable")
+    dialog.get_by_test_id("derived-keys-new").click()
+    picker = page.get_by_test_id("dag-picker")
+    picker.locator(".react-flow__node-variableNode").filter(has_text="Segmented").first.click()
+    side = picker.locator("label").filter(has_text="side").locator('input[type="checkbox"]')
+    try:
+        side.first.wait_for(timeout=30_000)
+    except Exception as exc:
+        shot = screenshot(page, server, "compare-picker-stuck")
+        raise AssertionError(f"Segmented's columns were never listed: {picker.inner_text()[:1500]!r}; screenshot {shot}") from exc
+    assert picker.locator("label").filter(has_text="startIdx").locator('input[type="checkbox"]').count() == 0, "a numeric column is not a key"
+    side.first.check()
+    with key_saved(page) as saved:
+        picker.get_by_role("button", name="Apply (1)").click()
+    assert saved.value.status == 200, saved.value.text()[:1000]
+    wait(page, "d.items.join() === 'side'")
+    held = stored_keys(server)["side"]
+    assert held["kind"] == "variable" and (held["variable"]["variable"], held["variable"]["column"]) == ("Segmented", "side"), held
 
-    # MuscleSide = Segmented.side: ONE choice joins the column and filters.
-    with _resolving(page, '"key_matches":[["MuscleSide","side"]]') as resolved:
-        draft.get_by_test_id("key-comparison-right").select_option(column)
+    # The where=: a name and a formula over the two keys.
+    keys_tab(dialog, "where")
+    dialog.get_by_test_id("derived-keys-new").click()
+    dialog.get_by_test_id("derived-key-name").fill("OwnLeg")
+    type_and_save(page, dialog.get_by_test_id("derived-key-formula"), "MuscleSide == side")
+    wait(page, "d.items.join() === 'OwnLeg'")
+    own = stored_keys(server)["OwnLeg"]
+    assert own["where"] == {"left": "MuscleSide", "op": "==", "right": "side", "literal": False}, own
+    assert own["levels"] == {"true": "True", "false": "False"}, "the outcomes start as True and False"
+    page.get_by_test_id("derived-keys-close").click()
+
+    # A new key changes nothing in the open plot: it is in "Not used".
+    wait(page, f"d.notUsed.includes('OwnLeg') && d.notUsed.includes('side') && {LINES} === '[6,7]'")
+
+    # --- used: the key, and the key its formula reads ---------------------------
+    used = use_key(page, "OwnLeg")
+    _body(used)
+    sent = _sent(used)
+    # The key its formula reads is used with it, in its own right.
+    assert sent["uses"] == ["Muscle", "MuscleSide", "side", "OwnLeg"], sent["uses"]
+    assert not sent.get("derived_keys") and not sent.get("key_matches") and not sent.get("factor_variables"), "the plot stores names only"
+    wait(page, "!d.notUsed.includes('side') && 'OwnLeg' in d.keep")
+    _only_muscle_side_is_a_line(page)
+    wait(page, f"{LINES} === '[6,7]' && d.keep.OwnLeg === ''")
+    said = server_log_lines(server, r"compared with")
+    log.info("[compare] server said: %s", said)
+    assert "OwnLeg = (MuscleSide compared with side): 8 True, 8 False, 0 left out" in said
+
+    # "Only where": each muscle on its own leg's cycles, in one select.
+    keep = page.locator('[data-testid="where-key-keep"][data-key="OwnLeg"]')
+    with _resolving(page, '"include":["True"]') as resolved:
+        keep.select_option("true")
     _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")], sent["factor_variables"]
-    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 1 && !d.draft")
-    seen = dom(page, server, "4-own-leg")
+    assert _sent(resolved.value)["filters"] == [{"column": "OwnLeg", "include": ["True"]}]
+    wait(page, f"{LINES} === '[1,12]'")
+    seen = dom(page, server, "2-own-leg")
     assert seen["figure"]["lines"] == {"L": [1], "R": [12]}, "LHAM on left cycles, RHAM on right cycles"
     assert seen["figure"]["colours"] == before["figure"]["colours"], "still coloured by MuscleSide, the same colours"
-    # The layer's own controls are in the Layers tab; the key board is
-    # pinned above both tabs.
-    page.get_by_test_id("rail-tab-layers").click()
-    layer = page.evaluate(DOM)
-    page.get_by_test_id("rail-tab-figure").click()
-    assert layer["colourBy"] == "key:MuscleSide"
-    assert dict(layer["groupBy"]).get("side") is not True, "the joined column splits no mark"
+    assert not seen["notes"], seen["notes"]
     placed = board(page)["rows"]
     assert placed["figure"] == ["Muscle"] and placed["mark"] == ["MuscleSide"] and placed["panel"] == [], placed
-    (row,) = seen["rows"]
-    assert (row["left"], row["op"], row["right"], row["rightLabel"]) == ("MuscleSide", "eq", "key:side", "Segmented.side")
-    assert row["joined"] and row["joined"].startswith("Segmented.side is joined for this comparison"), row
-    assert seen["section"] == "MuscleSide = side"
-    assert "Only where: MuscleSide = Segmented.side" in page.inner_text("body"), "the caption names the filter, the joined column in full"
-    assert not seen["notes"] and not seen["error"], seen
-    said = server_log_lines(server, r"keys compared")
-    log.info("[compare] server said: %s", said)
-    assert "keys compared (MuscleSide = side): 16 -> 8 row(s)" in said
-
-    # ≠: each muscle on the OTHER leg's cycles.
-    with _resolving(page, '"key_matches":[["MuscleSide","side","ne"]]') as resolved:
-        page.get_by_test_id("key-comparison").get_by_test_id("key-comparison-op").select_option("ne")
-    _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[11,2]'")
-    seen = dom(page, server, "5-other-leg")
-    assert seen["figure"]["lines"] == {"L": [11], "R": [2]}
-    assert seen["section"] == "MuscleSide ≠ side"
-
-    # ✕: the comparison goes, and so does the column joined only for it.
-    with _resolving(page, '"key_matches":[]') as resolved:
-        page.get_by_test_id("key-comparison-remove").click()
-    _body(resolved.value)
-    assert _sent(resolved.value)["factor_variables"] == [], "joined only for the comparison: un-joined with it"
-    wait(page, f"{_lines(page)} === '[6,7]' && d.rows.length === 0")
-
-    # --- a NAMED where= (plan-named-where-filters, 2026-12-13) ---------------
-    # The same condition again, then "Name…": it becomes a comparison key
-    # (True / False) and a filter on its level, and leaves key_matches.
-    page.get_by_test_id("key-comparison-add").click()
-    wait(page, "d.draft")
-    draft = page.get_by_test_id("key-comparison-draft")
-    draft.get_by_test_id("key-comparison-left").select_option("MuscleSide")
-    wait(page, f"d.draft && d.draft.right.some(o => o[0] === {column!r})")
-    with _resolving(page, '"key_matches":[["MuscleSide","side"]]') as resolved:
-        draft.get_by_test_id("key-comparison-right").select_option(column)
-    _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 1 && !d.draft")
-
-    page.get_by_test_id("key-comparison-name-start").click()
-    box = page.get_by_test_id("key-comparison-name")
-    # A name a key already has is refused, in words.
-    box.fill("MuscleSide")
-    page.get_by_test_id("key-comparison-name-ok").click()
-    wait(page, "d.error && d.error.includes('MuscleSide') && d.rows.length === 1")
-    box.fill("OwnLeg")
-    with _resolving(page, '"OwnLeg"') as resolved:
-        box.press("Enter")
-    _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert sent["key_matches"] == [], "the pair is stored once: on the key"
-    assert sent["derived_keys"]["OwnLeg"] == {
-        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "True", "differ": "False"},
-    }, sent["derived_keys"]
-    assert sent["filters"] == [{"column": "OwnLeg", "include": ["True"]}], sent["filters"]
-    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")], "the key reads the joined column"
-    named = page.get_by_test_id("rail-group-Figure").get_by_test_id("comparison-keys")
-    named.locator('[data-testid="comparison-key"][data-key="OwnLeg"]').wait_for(timeout=STEP_TIMEOUT_MS)
-    assert page.get_by_test_id("comparison-keys").count() == 1, "one editor in the rail"
-    wait(page, f"{_lines(page)} === '[1,12]' && d.rows.length === 0")
-    assert page.get_by_test_id("comparison-key-keep").input_value() == "equal"
     _says(page, "Only where: OwnLeg = True")
-    dom(page, server, "6-named")
 
     # The other outcome: each muscle on the other leg's cycles.
     with _resolving(page, '"include":["False"]') as resolved:
-        page.get_by_test_id("comparison-key-keep").select_option("differ")
+        keep.select_option("false")
     _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[11,2]'")
+    wait(page, f"{LINES} === '[11,2]'")
     _says(page, "Only where: OwnLeg = False")
+    dom(page, server, "3-other-leg")
 
-    # Renaming an outcome: the filter follows, the same rows stay.
-    with _resolving(page, '"include":["Contra"]') as resolved:
-        page.get_by_test_id("comparison-key-differ").fill("Contra")
-        page.get_by_test_id("comparison-key-differ").press("Enter")
-    _body(resolved.value)
-    assert _sent(resolved.value)["filters"] == [{"column": "OwnLeg", "include": ["Contra"]}]
-    wait(page, f"{_lines(page)} === '[11,2]'")
-    _says(page, "Only where: OwnLeg = Contra")
-    assert page.get_by_test_id("comparison-key-keep").input_value() == "differ"
-
-    # Renaming the key: the filter follows that too.
-    with _resolving(page, '"IpsiContra"') as resolved:
-        page.get_by_test_id("comparison-key-name").fill("IpsiContra")
-        page.get_by_test_id("comparison-key-name").press("Enter")
-    _body(resolved.value)
-    assert _sent(resolved.value)["filters"] == [{"column": "IpsiContra", "include": ["Contra"]}]
-    wait(page, f"{_lines(page)} === '[11,2]'")
-    _says(page, "Only where: IpsiContra = Contra")
-
-    # All rows: the key stays (to colour or split by), nothing is filtered.
+    # --- the formula edited in the window: the open plot follows ---------------
+    # != swaps what True means; the plot still keeps "False", now the own leg.
+    dialog = open_keys_window(page, "board")
+    keys_tab(dialog, "where")
+    type_and_save(page, dialog.get_by_test_id("derived-key-formula"), "MuscleSide != side")
+    wait(page, f"{LINES} === '[1,12]'")
+    type_and_save(page, dialog.get_by_test_id("derived-key-formula"), "MuscleSide == side")
+    wait(page, f"{LINES} === '[11,2]'")
+    # A formula cannot read the key itself, or a key that is not there.
+    formula = dialog.get_by_test_id("derived-key-formula")
+    with page.expect_response(lambda r: r.url.endswith("/api/schema/derived-keys") and r.request.method == "POST", timeout=STEP_TIMEOUT_MS) as reply:
+        formula.fill("MuscleSide == nothing")
+        formula.press("Enter")
+    assert reply.value.status == 400, reply.value.text()[:500]
+    wait(page, "d.dialogError && d.dialogError.includes('nothing')")
+    assert stored_keys(server)["OwnLeg"]["formula"] == "MuscleSide == side", "a refused formula is not stored"
+    # An outcome renamed: the plot's filter named the old one, so it is dropped.
     with _resolving(page, '"filters":[]') as resolved:
-        page.get_by_test_id("comparison-key-keep").select_option("")
+        type_and_save(page, dialog.get_by_test_id("derived-key-false"), "Contra")
     _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[6,7]'")
-    # The caption ("Only where: …") is gone. The key board keeps its own
-    # "Only where" label on the select just used, so the colon matters.
-    assert "Only where:" not in page.inner_text("body")
-    assert page.get_by_test_id("comparison-key-keep").input_value() == ""
+    page.get_by_test_id("derived-keys-close").click()
+    wait(page, f"{LINES} === '[6,7]' && d.keep.OwnLeg === ''")
+    assert "Only where:" not in page.inner_text("body"), "no caption while every row is plotted"
+    with _resolving(page, '"include":["Contra"]') as resolved:
+        keep.select_option("false")
+    _body(resolved.value)
+    wait(page, f"{LINES} === '[11,2]'")
+    _says(page, "Only where: OwnLeg = Contra")
+    with _resolving(page, '"filters":[]') as resolved:
+        keep.select_option("")
+    _body(resolved.value)
+    wait(page, f"{LINES} === '[6,7]'")
 
-    # The layer's Derived keys names it and says where it is edited.
-    assert page.get_by_test_id("layer-derived-keys-filter-hint").get_attribute("data-keys") == "IpsiContra"
-
-    # --- stage 2: ONE layer's rows ("Rows", on the key board's layer half) ----
-    # The board is pinned above the tabs: no tab to switch to.
+    # --- ONE layer's rows ("Rows", on the key board's layer half) --------------
     assert board(page)["layer"] == "EmgNorm", board(page)
-    rows = page.locator('[data-testid="layer-rows-keep"][data-key="IpsiContra"]')
+    rows = page.locator('[data-testid="layer-rows-keep"][data-key="OwnLeg"]')
     with _resolving(page, '"where"') as resolved:
-        rows.select_option("equal")
+        rows.select_option("true")
     _body(resolved.value)
     sent = _sent(resolved.value)
-    assert sent["layers"][0]["where"] == [{"column": "IpsiContra", "include": ["True"]}], sent["layers"][0]
+    assert sent["layers"][0]["where"] == [{"column": "OwnLeg", "include": ["True"]}], sent["layers"][0]
     assert sent["filters"] == [], "the layer's own filter is not the figure's"
-    wait(page, f"{_lines(page)} === '[1,12]'")
-    _says(page, "Only where: EmgNorm: IpsiContra = True")
+    wait(page, f"{LINES} === '[1,12]'")
+    _says(page, "Only where: EmgNorm: OwnLeg = True")
     with _resolving(page) as resolved:
         rows.select_option("")
     _body(resolved.value)
     assert "where" not in _sent(resolved.value)["layers"][0]
-    wait(page, f"{_lines(page)} === '[6,7]'")
+    wait(page, f"{LINES} === '[6,7]'")
 
-    # --- stage 3: the project's library ---------------------------------------
-    # "Save to project" stores the definition and the column it joins.
-    with page.expect_response(lambda r: "/api/schema/derived-keys" in r.url and r.request.method == "POST") as saved:
-        page.get_by_test_id("comparison-key-save").click()
-    stored = saved.value.json()["comparisons"]
-    assert stored == [{
-        "name": "IpsiContra", "source": "MuscleSide", "compare_with": "side",
-        "levels": {"equal": "True", "differ": "Contra"}, "join": {"variable": "Segmented", "column": "side"},
-    }], stored
-    page.get_by_test_id("comparison-key-in-project").wait_for(timeout=STEP_TIMEOUT_MS)
-    assert page.get_by_test_id("comparison-keys-project").count() == 0, "held by this plot: not offered again"
-
-    # ✕: the key goes, and so does the column joined only for it.
-    with _resolving(page) as resolved:
-        page.get_by_test_id("comparison-key-remove").click()
-    _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert list(sent.get("derived_keys") or {}) == ["Muscle", "MuscleSide"] and sent["factor_variables"] == [], sent
-    wait(page, f"{_lines(page)} === '[6,7]'")
-
-    # The plot no longer holds it; the project does, and offers it. The
-    # project's copy changes nothing until it is used (still [6, 7] above).
-    offer = page.locator('[data-testid="comparison-key-project"][data-key="IpsiContra"]')
-    offer.wait_for(timeout=STEP_TIMEOUT_MS)
-    assert "MuscleSide = Segmented.side" in offer.inner_text() and "True / Contra" in offer.inner_text()
-    # "Use in this plot": a copy, and the column joined again, in one edit.
-    with _resolving(page, '"IpsiContra"') as resolved:
-        offer.get_by_test_id("comparison-key-use").click()
-    _body(resolved.value)
-    sent = _sent(resolved.value)
-    assert sent["derived_keys"]["IpsiContra"] == {
-        "source": "MuscleSide", "compare_with": "side", "levels": {"equal": "True", "differ": "Contra"},
-    }, sent["derived_keys"]
-    assert [(g["variable"], g["column"]) for g in sent["factor_variables"]] == [("Segmented", "side")]
-    page.get_by_test_id("comparison-key-in-project").wait_for(timeout=STEP_TIMEOUT_MS)
+    # --- back to "Not used": the plot lets go of it, the project keeps it ------
     with _resolving(page, '"include":["True"]') as resolved:
-        page.get_by_test_id("comparison-key-keep").select_option("equal")
+        keep.select_option("true")
     _body(resolved.value)
-    wait(page, f"{_lines(page)} === '[1,12]'")
-
+    gone = unuse_key(page, "OwnLeg")
+    _body(gone)
+    sent = _sent(gone)
+    assert sent["uses"] == ["Muscle", "MuscleSide", "side"] and sent["filters"] == [], "its filter went with it; side stays, used in its own right"
+    wait(page, f"{LINES} === '[6,7]' && d.notUsed.includes('OwnLeg') && !d.notUsed.includes('side')")
+    assert "OwnLeg" in stored_keys(server)
+    dom(page, server, "4-not-used")
     assert page.smoke_errors == [], page.smoke_errors
 
 
-def test_the_projects_dialog_lists_a_named_comparison_and_removes_it(page, server):
-    """Header, ⋯ > Derived keys: the project's named comparisons are listed
-    (made in a plot, "Save to project"), each with ✕."""
+def test_the_window_lists_a_where_key_and_deletes_it(page, server):
+    """Header, ⋯ > Derived keys, the where= tab: a key is listed with its
+    formula, and "Delete key" removes it from the project."""
+    make_key(server, kind="where", name="FirstCycle", formula='cycle == "1"', true="First", false="Later")
     open_canvas(page, server)
-    ipsi = {
-        "name": "IpsiContra", "source": "MuscleSide", "compare_with": "side",
-        "levels": {"equal": "Ipsi", "differ": "Contra"}, "join": {"variable": "Segmented", "column": "side"},
-    }
-    reply = page.request.post(page.url.rstrip("/") + "/api/schema/derived-keys", data=ipsi)
-    assert reply.ok, reply.text()
-    page.get_by_test_id("header-more").click()
-    with page.expect_response(lambda r: "/api/schema/derived-keys" in r.url and r.request.method == "GET"):
-        page.get_by_test_id("derived-keys-button").click()
-    listed = page.locator('[data-testid="derived-keys-dialog"] [data-testid="derived-keys-comparison"][data-key="IpsiContra"]')
+    dialog = open_keys_window(page)
+    keys_tab(dialog, "where")
+    listed = dialog.locator('[data-testid="derived-keys-item"][data-key="FirstCycle"]')
     listed.wait_for(timeout=STEP_TIMEOUT_MS)
-    assert "MuscleSide = Segmented.side" in listed.inner_text() and "Ipsi / Contra" in listed.inner_text()
-    assert "Save to project" in page.get_by_test_id("derived-keys-comparison-hint").inner_text(), "the dialog says where one is made"
-    screenshot(page, server, "dialog-named-comparison")
-    with page.expect_response(lambda r: "/api/schema/derived-keys/delete" in r.url) as deleted:
-        listed.get_by_test_id("derived-keys-comparison-remove").click()
-    assert deleted.value.json()["comparisons"] == []
+    assert "cycle ==" in listed.inner_text(), listed.inner_text()
+    listed.click()
+    assert dialog.get_by_test_id("derived-key-true").input_value() == "First"
+    assert dialog.get_by_test_id("derived-key-false").input_value() == "Later"
+    screenshot(page, server, "window-where-key")
+    with page.expect_response(lambda r: "/api/schema/derived-keys/delete" in r.url, timeout=STEP_TIMEOUT_MS) as deleted:
+        dialog.get_by_test_id("derived-key-delete").click()
+    assert deleted.value.status == 200, deleted.value.text()[:500]
+    assert "FirstCycle" not in [key["name"] for key in deleted.value.json()["keys"]]
     listed.wait_for(state="detached", timeout=STEP_TIMEOUT_MS)
     assert page.smoke_errors == [], page.smoke_errors

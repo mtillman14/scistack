@@ -569,6 +569,13 @@ export function useStudioCore({
   // for again and the figure is resolved again, the spec unchanged.
   const projectDerivedKeys = useProjectDerivedKeys(!csvPath)
   const projectKeysVersion = projectDerivedKeys.version
+  // A where key's outcome renamed in the window: a filter that still names
+  // the old outcome would keep no row (`projectKeys.followingProjectKeys`).
+  useEffect(() => {
+    if (projectKeysVersion === 0) return
+    dispatchSpec({ type: 'followProjectKeys', keys: projectDerivedKeys.keys })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectKeysVersion])
   const seenProjectKeys = useRef(0)
   useEffect(() => {
     if (!spec || !active) return

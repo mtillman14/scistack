@@ -1179,8 +1179,7 @@ def spec_summary(spec_payload: dict) -> dict:
             }
             for layer in layers if isinstance(layer, dict)
         ],
-        "derived_keys": sorted(spec_payload.get("derived_keys") or {}),
-        "key_matches": spec_payload.get("key_matches"),
+        "uses": spec_payload.get("uses") or [],
         "joined": [
             f"{g.get('variable')}.{g.get('column')}" if g.get("column") else g.get("variable")
             for g in spec_payload.get("factor_variables") or [] if isinstance(g, dict)
@@ -2441,6 +2440,11 @@ def _load(db, spec_payload: dict, *, csv_path: str | None, label: str):
         return None, spec, None
     with db_connection(label, needed=not csv_path):
         source = get_source(db, csv_path=csv_path)
+        # The project's derived keys this plot uses, written in as what the
+        # engine reads (the source owns which: ``BaseSource.spec_in_use``).
+        # Everything after the load compiles, captions and exports THIS spec;
+        # it is never sent back as what the plot stores.
+        spec = source.spec_in_use(spec)
         table = _table_for(source, spec)
     return source, spec, table
 

@@ -264,7 +264,9 @@ def _maximal_plot_spec() -> PlotSpec:
         derived_keys={
             # A comparison key, the form that writes every field of the
             # wire model (a mapping key has no ``compare_with`` to write).
-            "SameSession": DerivedKey("session", {"equal": "same", "differ": "other"}, compare_with="Side"),
+            # ``literal``: the right side is a text, not a key (a where= of the
+            # project, lowered: ``session == "pre"``).
+            "SameSession": DerivedKey("session", {"equal": "same", "differ": "other"}, compare_with="pre", literal=True),
         },
         figure_level="subject",
         mark_level="session",
@@ -273,6 +275,8 @@ def _maximal_plot_spec() -> PlotSpec:
         # what this set lowers to (``partition.figure_nesting``).
         figure_by=["session", "subject"],
         key_matches=[("Side", "session")],
+        # The project's derived keys this plot uses (the rest are "Not used").
+        uses=["Cohort"],
     )
 
 

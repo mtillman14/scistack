@@ -305,3 +305,26 @@ def test_a_layer_without_a_board_has_no_list_and_a_reason():
     spec = _wanted()
     members = sp.mark_members(spec, build_layer_table(spec, gait.table_for), "Nope")
     assert not members["available"] and "Nope" in members["reason"]
+
+
+# --- "Not used": a project's derived key taken out of use (board.unused) ------------
+
+
+def test_a_used_project_key_is_offered_a_way_out_that_removes_every_mention():
+    from dataclasses import replace
+
+    from scistackplot.model.spec import Filter
+
+    spec = replace(_wanted(), uses=["joint_side"], filters=[Filter("joint_side", include=["L"]), Filter("trial", exclude=["9"])])
+    report = _board(spec)
+    assert set(report["unuse"]) == {"joint_side"}, "only the keys named in uses"
+    after = board.apply_patch(spec, report["unuse"]["joint_side"])
+    assert after.uses == []
+    assert [flt.column for flt in after.filters] == ["trial"], "its filter goes, the others stay"
+    assert all("joint_side" not in (layer.group_by or []) for layer in after.layers)
+    assert "joint_side" not in after.key_order and "joint_side" not in after.roles
+    assert after.figure_by == gait.FIGURE_KEYS, "the figures are untouched"
+
+
+def test_a_plot_that_names_no_project_key_has_nothing_to_take_out():
+    assert _board(_wanted())["unuse"] == {}

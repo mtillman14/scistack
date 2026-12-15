@@ -1,3 +1,5 @@
+> **2026-12-14:** the Colours section was removed from Plot Studio's Figure settings (user decision), and `ColorsSection.tsx` with it. The engine still reads `PlotSpec.colors`, `style.mark_color` and the project's `[colors]`; the GUI has no editor for them now (a layer's own colour is still in its Layer settings). What follows about the section is history.
+
 # Plot colours: pinned mark colours per level
 
 *Written 2026-09-27, after the build. Plan: `.claude/plan-custom-mark-colors.md`.*

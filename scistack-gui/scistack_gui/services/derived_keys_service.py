@@ -1,5 +1,6 @@
-"""What the "Derived keys" dialog shows (the header's ⋯ menu): the project's
-derived keys and everything a user needs to type one.
+"""What the Derived keys window shows (the header's ⋯ menu, and Plot Studio's
+"Derived keys" button): the project's derived keys and everything a user
+needs to make one.
 
 Every rule about a derived key is scidb's (``scidb.store.derived_keys``);
 what a definition does to a table is scistackplot's
@@ -40,24 +41,29 @@ def column_sets(db) -> list[dict]:
 
 
 def describe(db) -> dict:
-    """``{keys, comparisons, schema_keys, levels, column_sets}``: the stored
-    MAPPING keys (in effect in every plot), the stored COMPARISON keys (named
-    ``where=``; a library a plot takes a copy from, each with the column to
-    join), the schema keys a key may be read from with each one's values in
-    the dataset, and the column sets (:func:`column_sets`).
+    """``{keys, schema_keys, levels, column_sets, formula_keys}``: what the
+    Derived keys window lays out.
 
-    The two kinds are told apart HERE, once, by the store's own field
-    (``compare_with``): a reader of ``keys`` never meets a comparison."""
-    from scidb import derived_keys
+    * ``keys``: every stored key as the store gives it, plus ``kind``
+      (``columns`` / ``typed`` / ``where`` / ``variable``; the store's own
+      test, ``scidb.derived_key_kind``), so no reader tells the kinds apart
+      a second way;
+    * ``schema_keys`` with each one's values in the dataset (``levels``): what
+      a typed key is read from;
+    * ``column_sets`` (:func:`column_sets`): what a column-name key is read from;
+    * ``formula_keys``: ``[{name, kind}]``, the keys a where formula may use
+      (``scidb.formula_keys``), ``kind`` ``schema`` for a schema key.
+    """
+    from scidb import derived_key_kind, derived_keys, formula_keys
 
     schema_keys = [str(key) for key in db.dataset_schema_keys]
-    stored = derived_keys(db)
-    comparisons = [entry for entry in stored if entry.get("compare_with")]
-    logger.debug("[derived_keys] describe: %d mapping key(s), comparisons %s", len(stored) - len(comparisons), [c["name"] for c in comparisons])
+    keys = [{**entry, "kind": derived_key_kind(entry)} for entry in derived_keys(db)]
+    kinds = {entry["name"]: entry["kind"] for entry in keys}
+    logger.debug("[derived_keys] describe: %s", [(k["name"], k["kind"]) for k in keys])
     return {
-        "keys": [entry for entry in stored if not entry.get("compare_with")],
-        "comparisons": comparisons,
+        "keys": keys,
         "schema_keys": schema_keys,
         "levels": {key: [str(v) for v in db.distinct_schema_values(key)] for key in schema_keys},
         "column_sets": column_sets(db),
+        "formula_keys": [{"name": name, "kind": kinds.get(name, "schema")} for name in formula_keys(db)],
     }

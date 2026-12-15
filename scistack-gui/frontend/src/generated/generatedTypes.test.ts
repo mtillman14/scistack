@@ -64,7 +64,6 @@ test('the spec types are not hand-written again', () => {
     [join(root, 'src', 'components', 'PlotStudio', 'compare.ts'), /\binterface Comparison\b|^export type CompareMode = '/m],
     [join(root, 'src', 'components', 'PlotStudio', 'differenceBars.ts'), /\binterface DifferenceBar\b/m],
     [join(root, 'src', 'components', 'PlotStudio', 'panelOverrides.ts'), /\binterface PanelOverride\b|^export type YTitles = '/m],
-    [join(root, 'src', 'components', 'PlotStudio', 'derivedKeys.ts'), /\binterface DerivedKey\b/m],
     [join(root, 'src', 'components', 'PlotStudio', 'aliasEdit.ts'), /\binterface AliasEntry\b/m],
     [join(root, 'src', 'components', 'PlotStudio', 'kindTiles.ts'), /^export type TileRole = '/m],
     [join(root, 'src', 'components', 'PlotStudio', 'locationSelection.ts'), /^export type Role = '/m],

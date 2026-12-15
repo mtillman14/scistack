@@ -26,7 +26,7 @@ from gui_e2e import require_playwright  # noqa: E402
 
 require_playwright()
 
-from gui_e2e import STEP_TIMEOUT_MS, board_move, figures_by, gui_server, node, open_canvas, page, screenshot, seed  # noqa: E402,F401 (page is a fixture)
+from gui_e2e import STEP_TIMEOUT_MS, board_move, figures_by, gui_server, make_key, node, open_canvas, page, screenshot, seed, use_key  # noqa: E402,F401 (page is a fixture)
 
 log = logging.getLogger(__name__)
 
@@ -157,8 +157,7 @@ DOM = """() => {
     // The key board: which keys are a figure each, and every key on it.
     figureKeys: chips.filter(c => c.dataset.row === 'figure').map(c => c.dataset.key),
     boardKeys: chips.map(c => c.dataset.key),
-    columnKeys: q('layer-derived-keys') ? q('layer-derived-keys').dataset.keys : null,
-    keyLevels: [...document.querySelectorAll('[data-testid="derived-key-level"]')].map(el => [el.dataset.key, el.dataset.level, el.value]),
+    notUsed: [...document.querySelectorAll('[data-testid="board-unused-chip"]')].map(el => el.dataset.key),
     // The selected layer's half of the board: [key, true in "Separate lines" / false in "Averaged together"].
     groupBy: chips.filter(c => c.dataset.row === 'mark' || c.dataset.row === 'average').map(c => [c.dataset.key, c.dataset.row === 'mark']),
     pager: (document.body.innerText.match(/[0-9]+ of [0-9]+/) || [null])[0],
@@ -366,56 +365,38 @@ def test_where_the_muscle_is_on_is_shaded_across_the_trace(page, server):
     assert page.smoke_errors == [], page.smoke_errors
 
 
-def _typed(page, locator, text: str, needle: str):
-    """Type into one of the keys editor's cells and leave it (it writes on
-    leaving); the resolve that follows carries ``needle``."""
-    with _resolving(page, needle) as resolved:
-        locator.fill(text)
-        locator.press("Enter")
-    return _body(resolved.value)
-
-
 def test_keys_read_from_column_names_make_a_figure_per_joint_coloured_by_side(page, server):
     """Plan-layer-group-by-and-colour-by, 4f. ``Angles`` is a table with the
-    columns LHIP, RHIP, LKNEE, RKNEE. The joint and the side are typed once
-    against the column names; from then on Joint and Side are chips of the key
+    columns LHIP, RHIP, LKNEE, RKNEE. The joint and the side are the project's
+    derived keys, read off the column names (made in the Derived keys window:
+    test_plot_keys_agree_journey.py drives it). Used from the board's "Not
+    used" row, Joint and Side are chips of the key
     board (Joint moved to "Separate figures", Side to "Separate lines") and
     Side a Colour by, like any schema key."""
     page.on("console", lambda m: "[Plot Studio]" in m.text and log.info("[browser] %s", m.text))
+    make_key(server, kind="columns", name="Joint", levels={"LHIP": "HIP", "RHIP": "HIP", "LKNEE": "KNEE", "RKNEE": "KNEE"})
+    make_key(server, kind="columns", name="Side", levels={"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"})
     open_canvas(page, server)
     node(page, "variable", "Angles").click()
     with page.expect_response(lambda r: "/api/plot/describe" in r.url):
         page.get_by_test_id("open-plot-studio").click()
     page.get_by_test_id("rail-tab-layers").click()
     page.get_by_test_id("key-board").wait_for(timeout=STEP_TIMEOUT_MS)
-    wait(page, "d.columnKeys === ''")
-    seen = dom(page, server, "keys-1-none")
-    assert "Joint" not in seen["boardKeys"]
+    wait(page, "d.notUsed.includes('Joint') && d.notUsed.includes('Side')")
+    seen = dom(page, server, "keys-1-not-used")
+    assert "Joint" not in seen["boardKeys"] and "Side" not in seen["boardKeys"], "a key not used is not on the board"
 
-    page.get_by_test_id("layer-derived-keys").locator("summary").click()
-    for name, levels in (
-        ("Joint", {"LHIP": "HIP", "RHIP": "HIP", "LKNEE": "KNEE", "RKNEE": "KNEE"}),
-        ("Side", {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"}),
-    ):
-        with _resolving(page, '"Key"') as resolved:
-            page.locator('[data-testid="layer-derived-keys-columns"] [data-testid="derived-key-add"]').click()
-        _body(resolved.value)
-        _typed(page, page.locator('[data-testid="derived-key-name"][data-key="Key"]'), name, f'"{name}"')
-        for column, level in levels.items():
-            cell = page.locator(f'[data-testid="derived-key-level"][data-key="{name}"][data-level="{column}"]')
-            assert cell.input_value() == column, "a new key starts with every column as its own level"
-            _typed(page, cell, level, f'"{column}":"{level}"')
-    wait(page, "d.columnKeys === 'Joint,Side' && d.boardKeys.includes('Joint') && d.boardKeys.includes('Side')")
-    seen = dom(page, server, "keys-2-typed")
+    _body(use_key(page, "Joint"))
+    _body(use_key(page, "Side"))
+    wait(page, "d.notUsed.length === 0 && d.boardKeys.includes('Joint') && d.boardKeys.includes('Side')")
+    seen = dom(page, server, "keys-2-used")
     assert not seen["notes"], seen["notes"]
 
     # Joint alone in "Separate figures" (the last move's request is the one read).
     resolved = figures_by(page, ["Joint"])
     assert resolved is not None, "Joint was not a figure key before"
     sent = _sent(resolved)
-    assert sent["derived_keys"]["Side"] == {
-        "source": None, "levels": {"LHIP": "L", "RHIP": "R", "LKNEE": "L", "RKNEE": "R"},
-    }
+    assert sent["uses"] == ["Joint", "Side"] and not sent.get("derived_keys"), "the plot names the keys; the project defines them"
     assert sent["figure_by"] == ["Joint"] and sent["figure_level"] == "Joint", sent
     assert sent["key_order"][0] == "Joint", "one figure per Joint, not per subject x trial x Joint"
     _body(resolved)

@@ -5,7 +5,7 @@ import type { PlotStudioState } from './usePlotStudio'
 import { Group, Section } from '../Studio/RailGroup'
 import { dataSummary, chartSummary, paintedBy, structureSummary, statisticsSummary, appearanceSummary, textSizeColumns } from './sidebarGroups'
 import { styles } from './plotStudioStyles'
-import { LayerRows, LevelPicker, RangeFilter, groupingPlacement, GroupingList, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
+import { LayerRows, groupingPlacement, GroupingList, GridSizeInput, RuleSlots, sampleNote, LimitInput, WeightInput, SizeInput, StepperInput } from './PlotStudioControls'
 import { HistogramSection, KdeSection, RegressionSection } from './ContinuousSections'
 import TimeZoneSection from './TimeZoneSection'
 import { KIND_LABELS, Role, fallbackRoles } from './plotStudioTypes'
@@ -25,15 +25,13 @@ import { Fragment } from 'react'
 import LabelsSection from './LabelsSection'
 import InstanceBar from './InstanceBar'
 import { type Labelable } from './aliasEdit'
-import ColorsSection from './ColorsSection'
 import FigureHooksSection from './FigureHooksSection'
 import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
 import { withOption, withSlot } from './plotTypes'
 import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import { leadKind, leadLayer, leadVariable } from './layers'
 import { ShelvesSection } from './FigureGroup'
-import { KeyComparisons } from './KeyComparisons'
-import { ComparisonKeysEditor } from './ComparisonKeysEditor'
+import { DerivedKeysInUse } from './DerivedKeysButton'
 
 /** A rail group, or just its sections (`bare`) when another group of the
  *  three-section rail holds them (LayerSettings, FigureSettings). */
@@ -46,7 +44,7 @@ function MaybeGroup({ bare, children, ...group }: { bare?: boolean } & Parameter
  *  holds that section (the full studio: the Layers list, and Figure ›
  *  Schema keys / Filters). What is left is the link to a wide variable's
  *  other half and Time zone. */
-export function DataGroup({ s, bare, layers = true, locations = true, filters = true }: { s: PlotStudioState; bare?: boolean; layers?: boolean; locations?: boolean; filters?: boolean }) {
+export function DataGroup({ s, bare, layers = true, locations = true }: { s: PlotStudioState; bare?: boolean; layers?: boolean; locations?: boolean }) {
   const {
     csvPath,
     variable,
@@ -166,8 +164,6 @@ export function DataGroup({ s, bare, layers = true, locations = true, filters = 
 
       {locations && <SchemaKeysSection s={s} />}
 
-      {filters && <FiltersSection s={s} />}
-
       {/* Only when a datetime is in play: where values holding several
           zones sit (`PlotSpec.time_zone`, scistackplot.temporal). */}
       {capabilities?.time_zone?.applies && (
@@ -212,44 +208,6 @@ export function SchemaKeysSection({ s }: { s: PlotStudioState }) {
       >
         {locationSummary}
       </button>
-    </Section>
-  )
-}
-
-/** The Filters section: which rows are drawn. Value filters (a level picker
- *  per filterable factor, a range on a scalar measure) and the key
- *  comparisons (`KeyComparisons`). One component with two homes, never both
- *  in one rail: the Figure section of the full studio (`FigureSettings`),
- *  and the Data group of the design-only rail (StatStudio's). */
-export function FiltersSection({ s }: { s: PlotStudioState }) {
-  const { spec, capabilities, otherFilterable, setLevelFilter, setRangeFilter } = s
-  const lead = leadVariable(spec)
-  return (
-    <Section title="Filters" hint="Narrow what is drawn without changing what anything means.">
-      {otherFilterable.map(factor => (
-        <LevelPicker
-          key={factor.name}
-          factor={factor}
-          onChange={levels => setLevelFilter(factor.name, levels)}
-        />
-      ))}
-      {/* A range on a datetime measure would be typed as numbers of
-          ms; not offered (plan-plot-datetimes). */}
-      {spec && lead && capabilities?.shape === 'scalar' && !capabilities?.time_zone?.measure && (
-        <RangeFilter
-          measure={lead}
-          filter={(spec.filters ?? []).find(f => f.column === lead)}
-          onChange={(minimum, maximum) =>
-            setRangeFilter(lead, minimum, maximum)
-          }
-        />
-      )}
-      {/* Rows where two keys compare (`key_matches`): MuscleSide =
-          SegmentedEMG.side keeps each muscle on its own leg's cycles. */}
-      <KeyComparisons s={s} />
-      {/* A NAMED where=: a comparison key and which of its two outcomes is
-          plotted (`ComparisonKeysEditor`, its one home). */}
-      <ComparisonKeysEditor s={s} />
     </Section>
   )
 }
@@ -520,8 +478,6 @@ export function StructureGroup({ s, legacy = true, layout = true }: { s: PlotStu
     setColor,
     setComparison,
     groupLayers,
-    groupableVariables,
-    setGroupPickerOpen,
     faceted,
     compareMeta,
   } = s
@@ -549,58 +505,15 @@ export function StructureGroup({ s, legacy = true, layout = true }: { s: PlotStu
         title="Grouping"
         hint="Grouping the data already records (Group by…) and the factors that group the marks."
       >
-        {/* Refusals count towards showing this: if every column of a sheet
-            was rejected, the reasons are the only thing that explains an
-            otherwise empty section. */}
-        {(groupableVariables.length > 0 ||
-          Object.keys(describe?.groupable_refused ?? {}).length > 0) && (
-          <>
-            {/* One button, and the groupings it produced. The flat list of
-                every column of every wide variable that used to live here
-                did not scale — a demographics sheet is 18 checkboxes and
-                ~100 queries on every panel open — and it could not express
-                WHICH version of the sheet supplies the labels. Both are the
-                picker's job now, on the canvas the user already knows. */}
-            <button
-              type="button"
-              style={styles.locationButton}
-              onClick={() => setGroupPickerOpen(true)}
-              disabled={groupableVariables.length === 0}
-              title={
-                groupableVariables.length === 0
-                  ? 'No variable is recorded at or above this data’s level.'
-                  : 'Choose what stratifies this figure'
-              }
-            >
-              {(spec?.factor_variables ?? []).length === 0
-                ? 'Group by…'
-                : `Group by: ${(spec?.factor_variables ?? [])
-                    .map(f => f.column ?? f.variable)
-                    .join(', ')}`}
-            </button>
-            {(spec?.factor_variables ?? []).map(group => {
-              const name = group.column ?? group.variable
-              return (
-                <div key={name} style={styles.kindRow}>
-                  <span style={styles.factorName}>{name}</span>
-                  <span style={styles.groupRole}>
-                    {groupingPlacement(spec, groupLayers, factors, name)}
-                  </span>
-                </div>
-              )
-            })}
-            {/* Variables refused in place, for the reason the variant
-                picker shows them: one a user expected to group by, absent
-                with no explanation, is indistinguishable from a bug. */}
-            {Object.entries(describe?.groupable_refused ?? {}).map(
-              ([label, reason]) => (
-                <div key={label} style={styles.refusedRow} title={reason}>
-                  {label} — {reason}
-                </div>
-              )
-            )}
-          </>
-        )}
+        {/* The project's derived keys this design uses (`spec.uses`): a
+            recorded variable as a key (Gender), a where=, a key read off
+            column names. They are made in the Derived keys window. */}
+        <DerivedKeysInUse s={s} />
+        {Object.entries(describe?.groupable_refused ?? {}).map(([label, reason]) => (
+          <div key={label} style={styles.refusedRow} title={reason}>
+            {label} — {reason}
+          </div>
+        ))}
 
         {/* The grouping list: one mark per level combination, innermost
             first, one layer optionally coloured. What a "mark" is — a
@@ -1211,29 +1124,6 @@ export function AppearanceGroup({ s, bare }: { s: PlotStudioState; bare?: boolea
             ? ` (${panelOverrideCount} panel${panelOverrideCount === 1 ? '' : 's'} set in Panels)`
             : ''}
         </div>
-      </Section>
-
-      {/* Mark colours per painted level, and the single mark colour.
-          A CSV plot has no project: the plot's own colours only. */}
-      <Section title="Colours">
-        {/* Which key paints the marks is chosen in Figure › Colour by (or
-            Structure › Grouping): shown here read-only, so the palette and the
-            key it paints read together. */}
-        {paintedBy(s.capabilities) && (
-          <div style={styles.hint} data-testid="coloured-by">Coloured by {paintedBy(s.capabilities)}</div>
-        )}
-        <ColorsSection
-          colorable={
-            (figures[0]?.figure?.layout?.meta as { colorable?: Colorable[] } | undefined)
-              ?.colorable ?? []
-          }
-          colors={spec?.colors}
-          markColor={plotMarkColor(spec)}
-          onColors={setColors}
-          onMarkColor={setMarkColor}
-          onProject={writeProjectColor}
-          projectEnabled={!csvPath}
-        />
       </Section>
 
       {/* One box per text element (StyleOptions.text). Font empty =

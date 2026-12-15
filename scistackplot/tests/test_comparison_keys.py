@@ -27,7 +27,7 @@ import pytest
 
 import scistackplot as sp
 from scistackplot import DerivedKey, Layer, LongTable, PlotKind, PlotSpec, Slot
-from scistackplot.model.derived import COMPARISON_LEVELS, DIFFER, EQUAL, merged
+from scistackplot.model.derived import COMPARISON_LEVELS, DIFFER, EQUAL, ProjectKey, in_use, where_key
 from scistackplot.model.levels import keyed_fields
 from scistackplot.model.spec import Role
 from scistackplot.reduce.derived_keys import apply_derived_keys
@@ -146,14 +146,55 @@ def test_a_comparison_key_survives_the_wire_inside_a_plot():
     assert again.derived_keys["IpsiContra"].compare_with == "side"
 
 
-def test_a_plots_comparison_key_meets_the_projects_keys():
-    """``merged``: the project's mapping keys, then the plot's own."""
-    project = {"Muscle": DerivedKey(None, MUSCLE), "MuscleSide": DerivedKey(None, MUSCLE_SIDE)}
-    assert list(merged(project, {"IpsiContra": IPSI})) == ["Muscle", "MuscleSide", "IpsiContra"]
-    # An empty definition of the same name switches it off, as for any key.
-    off = merged({"IpsiContra": IPSI}, {"IpsiContra": DerivedKey(None, {})})
-    keyed, _ = apply_derived_keys(_emg(), {**project, **off}, "EMG")
-    assert not keyed.has_factor("IpsiContra")
+def test_a_used_where_key_brings_the_keys_it_reads():
+    """``in_use``: naming ``IpsiContra`` is enough; ``MuscleSide`` (which its
+    formula reads) comes with it, before it. ``side`` is a key of the data."""
+    project = {
+        "Muscle": ProjectKey("Muscle", derived=DerivedKey(None, MUSCLE)),
+        "MuscleSide": ProjectKey("MuscleSide", derived=DerivedKey(None, MUSCLE_SIDE)),
+        "IpsiContra": ProjectKey("IpsiContra", derived=IPSI),
+    }
+    keys, joined, missing = in_use(project, ["IpsiContra"])
+    assert list(keys) == ["MuscleSide", "IpsiContra"] and joined == [] and missing == []
+    assert in_use(project, []) == ({}, [], []), "nothing named: nothing used"
+    assert in_use(project, ["Gone", "Muscle"]) == ({"Muscle": project["Muscle"].derived}, [], ["Gone"])
+
+
+def test_a_variable_key_is_joined_and_a_where_key_that_reads_it_joins_it_too():
+    side = sp.model.spec.FactorVariable("Cycles", "side")
+    project = {
+        "side": ProjectKey("side", grouping=side),
+        "MuscleSide": ProjectKey("MuscleSide", derived=DerivedKey(None, MUSCLE_SIDE)),
+        "IpsiContra": ProjectKey("IpsiContra", derived=IPSI),
+    }
+    assert in_use(project, ["side"]) == ({}, [side], [])
+    keys, joined, _ = in_use(project, ["IpsiContra"])
+    assert list(keys) == ["MuscleSide", "IpsiContra"] and joined == [side]
+
+
+def test_a_stored_where_key_is_the_comparison_it_states():
+    """``where_key``: the store's ``{left, op, right, literal}`` and outcome
+    names as a ``DerivedKey``. ``!=`` exchanges the two outcomes' names."""
+    equal = where_key({"left": "MuscleSide", "op": "==", "right": "side", "literal": False}, {"true": "Ipsi", "false": "Contra"})
+    assert equal == IPSI
+    differ = where_key({"left": "MuscleSide", "op": "!=", "right": "side", "literal": False}, {"true": "Contra", "false": "Ipsi"})
+    assert differ == IPSI
+    one = where_key({"left": "side", "op": "==", "right": "L", "literal": True}, {"true": "Left", "false": None})
+    assert one == DerivedKey("side", {EQUAL: "Left"}, compare_with="L", literal=True) and one.reads == ("side",)
+
+
+def test_a_key_compared_with_a_text(caplog):
+    """``side == "L"``: the second side is a text, not a column."""
+    left = DerivedKey("MuscleSide", {EQUAL: "Left", DIFFER: "Right"}, compare_with="L", literal=True)
+    with caplog.at_level(logging.INFO):
+        keyed, notes = apply_derived_keys(_emg(), {"MuscleSide": DerivedKey(None, MUSCLE_SIDE), "Leg": left}, "EMG")
+    assert notes == []
+    frame = keyed.frame
+    assert set(frame.loc[frame["MuscleSide"] == "L", "Leg"]) == {"Left"}
+    assert set(frame.loc[frame["MuscleSide"] != "L", "Leg"]) == {"Right"}
+    assert keyed.factor("Leg").levels == ["Left", "Right"]
+    assert "Leg = (MuscleSide compared with 'L')" in caplog.text
+    assert DerivedKey.from_dict(left.to_dict()) == left, "the text survives the wire"
 
 
 @pytest.mark.parametrize(
@@ -543,19 +584,6 @@ def test_the_caption_says_a_filter_on_a_comparison_key_only():
     )
     assert sp.reduce.reduction.only_where(both) == ["Muscle = Muscle", "IpsiContra = Ipsi"]
     assert sp.reduce.reduction.only_where(_spec()) == []
-
-
-def test_the_projects_comparison_keys_are_a_library_not_in_effect_everywhere():
-    """A project's MAPPING keys apply to every plot; its comparison keys only
-    where the plot holds a copy (stage 3): a comparison drops rows that lack
-    a side and may need a join, so it is never switched on unasked."""
-    from scistackplot.model.derived import merged
-
-    project = {"MuscleSide": DerivedKey(None, MUSCLE_SIDE), "IpsiContra": IPSI}
-    assert list(merged(project, None)) == ["MuscleSide"]
-    assert merged(project, {"IpsiContra": IPSI}) == project, "the plot's own copy is in effect"
-    other = DerivedKey("MuscleSide", {"equal": "Own leg"}, compare_with="side")
-    assert merged(project, {"IpsiContra": other})["IpsiContra"] == other
 
 
 # --- a layer's own filter (plan-named-where-filters, stage 2) ------------------------

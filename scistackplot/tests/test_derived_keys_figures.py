@@ -275,15 +275,16 @@ def test_a_subject_with_no_cohort_is_left_out_and_the_layer_says_so():
     assert set(table.frame["subject"]) == {"01", "02"}
 
 
-# --- the project's keys and a plot's own (sources.base.layer_table) ----------------
+# --- the project's keys a plot uses (sources.base.spec_in_use) ----------------------
 
 
 def _project_source(project):
+    from scistackplot.model.derived import ProjectKey
     from scistackplot.sources.frame import DataFrameSource
 
     class Project(DataFrameSource):
-        def project_derived_keys(self):
-            return dict(project)
+        def project_keys(self):
+            return {name: ProjectKey(name, derived=key) for name, key in project.items()}
 
     return Project(_mass())
 
@@ -292,29 +293,48 @@ def _plain(group_by, **fields) -> PlotSpec:
     return PlotSpec(layers=[Layer("Mass", PlotKind.BAR, {"value": Slot("Mass")}, group_by=group_by)], figure_level="*", **fields)
 
 
-def test_a_plot_uses_its_projects_derived_keys_without_declaring_any():
-    assert _heights(_plain(["Cohort"]), _project_source(COHORT)) == {"young": 11.0, "old": 200.0}
+def test_a_plot_has_a_project_key_it_names_in_uses():
+    assert _heights(_plain(["Cohort"], uses=["Cohort"]), _project_source(COHORT)) == {"young": 11.0, "old": 200.0}
 
 
-def test_a_plots_own_definition_overrides_the_projects():
-    """Same name, the plot's levels: 01 alone is young here."""
+def test_a_project_key_a_plot_does_not_name_does_nothing_to_it():
+    """The key board's "Not used" row: no column, no row dropped."""
+    source = _project_source({"Cohort": DerivedKey("subject", {"01": "young"})})
+    table = source.layer_table(_plain(["subject"]))
+    assert not table.has_factor("Cohort")
+    assert set(table.frame["subject"]) == {"01", "02", "03"}, "02 and 03 have no Cohort and are still there"
+    used = source.layer_table(_plain(["subject"], uses=["Cohort"]))
+    assert used.has_factor("Cohort") and set(used.frame["subject"]) == {"01"}
+
+
+def test_a_definition_written_into_the_spec_wins_over_the_projects():
+    """A script's own ``derived_keys``: 01 alone is young here."""
     own = {"Cohort": DerivedKey("subject", {"01": "young", "02": "old", "03": "old"})}
-    spec = _plain(["Cohort"], derived_keys=own)
+    spec = _plain(["Cohort"], uses=["Cohort"], derived_keys=own)
     assert _heights(spec, _project_source(COHORT)) == {"young": 2.0, "old": 110.0}
 
 
-def test_a_plot_switches_a_project_key_off_with_an_empty_definition():
+def test_a_used_key_the_project_no_longer_has_is_logged_and_the_plot_still_draws(caplog):
     source = _project_source(COHORT)
-    spec = _plain(["subject"], derived_keys={"Cohort": DerivedKey("subject", {})})
-    table = source.layer_table(spec)
-    assert not table.has_factor("Cohort")
-    assert source.layer_table(_plain(["subject"])).has_factor("Cohort")
+    with caplog.at_level(logging.WARNING):
+        table = source.layer_table(_plain(["subject"], uses=["Gone"]))
+    assert not table.has_factor("Gone")
+    assert "uses ['Gone'], which the project does not have" in caplog.text
+
+
+def test_spec_in_use_writes_the_definitions_in_and_is_idempotent():
+    source = _project_source(COHORT)
+    spec = _plain(["Cohort"], uses=["Cohort"])
+    lowered = source.spec_in_use(spec)
+    assert lowered.derived_keys == COHORT and lowered.uses == ["Cohort"]
+    assert source.spec_in_use(lowered) is lowered
+    assert source.spec_in_use(_plain(["subject"])).derived_keys == {}, "nothing named, nothing written"
 
 
 def test_an_edited_project_key_is_a_new_table_not_the_cached_one():
     project = dict(COHORT)
     source = _project_source(project)
-    spec = _plain(["Cohort"])
+    spec = _plain(["Cohort"], uses=["Cohort"])
     first = source.layer_table(spec)
     assert source.layer_table(spec) is first, "unchanged keys: the cached table"
     project["Cohort"] = DerivedKey("subject", {"01": "a", "02": "b", "03": "b"})

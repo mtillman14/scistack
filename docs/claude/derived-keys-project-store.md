@@ -7,6 +7,47 @@ keys". This note covers where a project's keys are stored, how they meet a
 plot's own, and how the GUI reads and writes them.
 Plan: `.claude/plan-derived-keys-and-group-by-structure.md` (stages A1, A2).
 
+> **Read this first (2026-12-14).** The project is now the ONLY owner of a
+> derived key, and one window edits all of them. The sections below this
+> box that describe a plot's own keys, the merge rule, comparison keys
+> defined in Plot Studio and the "project library" are HISTORY: that code is
+> gone. What is true today:
+>
+> - **Four kinds**, one owner (`scidb.store.derived_keys`, `kind_of`):
+>   `columns` (read off a table's column names), `typed` (a key's levels
+>   mapped by hand), `where` (a formula, two named outcomes), `variable` (a
+>   recorded categorical variable used as a key). `columns`/`typed` live in
+>   `_derived_key`; `where`/`variable` in `_derived_key_definition`
+>   (key_name, kind, definition JSON).
+> - **where=**: `set_where_key(name, formula, true=, false=)`. The formula
+>   is ONE comparison, `==` or `!=`, between a key and a key or a quoted
+>   text (`parse_where`). It may use schema keys and keys of the other
+>   three kinds (`formula_keys`), never another where=. Deleting or renaming
+>   a key a formula uses is refused (`used_by`).
+> - **A plot stores names**: `PlotSpec.uses`. A key not named is in the key
+>   board's "Not used" row and does nothing. `BaseSource.spec_in_use`
+>   lowers the names into the engine's fields (`derived_keys`,
+>   `factor_variables`) from `ScidbSource.project_keys()`; the GUI calls it
+>   inside `_load`, statistics in `load_tables`. A name the project lacks is
+>   logged (`[derived_keys] … uses […], which the project does not have`).
+> - **Which outcome of a where key a plot keeps** is an ordinary filter on
+>   the key (`spec.filters`, or `Layer.where` for one layer), set on the key
+>   board ("Only where") and edited by `projectKeys.ts`.
+> - **The window**: `DerivedKeysDialog.tsx`, four tabs, list left / detail
+>   right, every edit saved at once through `set_derived_key` (body
+>   `DerivedKeyUpdate` with `kind`, optional `rename_from`). Opened from the
+>   header's ⋯ menu and from the key board ("Derived keys…"). It fires
+>   `scistack:derived-keys-changed`; an open Plot Studio re-reads the keys,
+>   drops filters on a renamed outcome (`followingProjectKeys`) and resolves
+>   its figure again.
+> - **Variables are picked on the pipeline graph**: `GroupingDagPopup`
+>   (asked with an empty measure = project-wide) for a variable key,
+>   `VariablePickPopup` for "the column names of which variable".
+> - **Tests**: `scidb/tests/test_derived_keys.py`,
+>   `scistackplot/tests/test_comparison_keys.py`, `test_derived_keys_figures.py`,
+>   `test_board.py` (unuse), `scistack-gui/tests/test_derived_keys_api.py`,
+>   frontend `projectKeys.test.ts`. Plan: `.claude/plan-derived-keys-window.md`.
+
 ## What one is
 
 A key the data does not store, stated once. Its levels are read off another
