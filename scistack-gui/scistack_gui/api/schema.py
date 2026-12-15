@@ -348,8 +348,8 @@ class DerivedKeyUpdate(BaseModel):
     levels: dict[str, str] = {}
     #: where: ``MuscleSide == side``, and what each outcome's rows are called.
     formula: str | None = None
-    true: str | None = None
-    false: str | None = None
+    true: str | None = "True"
+    false: str | None = "False"
     #: variable: the variable, the column of a table-valued one, its variant.
     variable: str | None = None
     column: str | None = None

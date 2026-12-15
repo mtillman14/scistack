@@ -103,7 +103,7 @@ from .model.roles import (
     validate,
     with_requirements_for,
 )
-from .model.derived import DerivedKey, merged as merged_derived_keys
+from .model.derived import DerivedKey, ProjectKey, in_use as derived_keys_in_use, where_key
 from .model.restore import NoteKind, RestoreError, RestoreNote, Restored, reconcile, restore_spec
 from .model.presets import FieldClass, apply_preset, make_template, shape_warning
 from .model import CANVAS_TEXT_FIELDS
@@ -372,7 +372,9 @@ __all__ = [
     "Filter",
     "FactorVariable",
     "DerivedKey",
-    "merged_derived_keys",
+    "ProjectKey",
+    "derived_keys_in_use",
+    "where_key",
     "LocationFilter",
     "Layer",
     "Slot",

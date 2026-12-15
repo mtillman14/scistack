@@ -108,7 +108,7 @@ def test_deleting_a_key_removes_every_level_and_keeps_the_log(path, caplog):
     with caplog.at_level("INFO"):
         assert delete_derived_key("Muscle", db) == 4
     assert [k["name"] for k in derived_keys(db)] == ["MuscleSide"]
-    assert "[derived_keys] deleted Muscle: 4 level(s)" in caplog.text
+    assert "[derived_keys] deleted Muscle: 4 row(s)" in caplog.text
     assert sum(1 for row in _log(db) if row[0] == "Muscle" and row[3]) == 4, "tombstones, not deletions"
     assert delete_derived_key("Muscle", db) == 0, "deleting a key that is not stored is not an error"
     # A deleted key can be defined again.

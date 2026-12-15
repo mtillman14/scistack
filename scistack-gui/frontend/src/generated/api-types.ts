@@ -2032,9 +2032,7 @@ export interface DerivedKeyUpdate {
   source?: string | null
   true?: string | null
   variable?: string | null
-  variant?: {
-    [k: string]: unknown
-  } | null
+  variant?: object | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

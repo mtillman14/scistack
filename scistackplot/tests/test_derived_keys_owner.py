@@ -12,7 +12,7 @@ import pandas as pd
 
 import scistackplot as sp
 from scistackplot import LongTable
-from scistackplot.model.derived import DerivedKey, merged
+from scistackplot.model.derived import DerivedKey, ProjectKey, in_use
 from scistackplot.reduce.derived_keys import apply_derived_keys, derived_fields
 
 KEYS = ["subject", "session", "trial"]
@@ -182,15 +182,16 @@ def test_a_definition_round_trips_through_a_dict():
     assert DerivedKey.from_dict(None) == DerivedKey()
 
 
-def test_a_plots_own_definition_wins_over_the_projects_by_name():
-    project = {"Cohort": COHORT, "Muscle": MUSCLE}
-    own = {"Cohort": DerivedKey("subject", {"s01": "A"}), "Phase": PHASE}
-    effective = merged(project, own)
-    assert list(effective) == ["Cohort", "Muscle", "Phase"]
-    assert effective["Cohort"].levels == {"s01": "A"} and effective["Muscle"] is MUSCLE
-    assert merged(None, None) == {} and merged(project, None) == project
-    # An empty own definition switches the project's key off for this plot.
-    off = merged(project, {"Muscle": DerivedKey(None, {})})
+def test_a_plot_has_the_project_keys_it_names_and_no_other():
+    """The project owns every definition; a plot names the ones it uses
+    (``PlotSpec.uses``). The plot's own copy and the merge rule are gone
+    (.claude/plan-derived-keys-window.md)."""
+    project = {"Cohort": ProjectKey("Cohort", derived=COHORT), "Muscle": ProjectKey("Muscle", derived=MUSCLE)}
+    keys, groupings, missing = in_use(project, ["Cohort", "Gone"])
+    assert keys == {"Cohort": COHORT} and groupings == [] and missing == ["Gone"]
+    assert in_use(None, None) == ({}, [], []) and in_use(project, []) == ({}, [], [])
+    # A key that is not named adds no column.
     table = _emg()
-    assert apply_derived_keys(table, off, "EMG")[0].has_factor("Cohort")
-    assert not apply_derived_keys(table, off, "EMG")[0].has_factor("Muscle")
+    assert apply_derived_keys(table, keys, "EMG")[0].has_factor("Cohort")
+    assert not apply_derived_keys(table, keys, "EMG")[0].has_factor("Muscle")
+

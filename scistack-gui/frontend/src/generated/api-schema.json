@@ -1530,7 +1530,7 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": "False"
         },
         "formula": {
           "anyOf": [
@@ -1589,7 +1589,7 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": "True"
         },
         "variable": {
           "anyOf": [
@@ -1606,6 +1606,7 @@
           "anyOf": [
             {
               "additionalProperties": true,
+              "tsType": "object",
               "type": "object"
             },
             {
