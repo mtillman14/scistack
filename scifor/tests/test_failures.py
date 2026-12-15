@@ -482,7 +482,9 @@ def test_exception_notes_reach_the_record_and_its_grouping_key():
 
     try:
         {}["seconds"]
-    except KeyError as exc:
+    except KeyError as caught:
+        # Python unbinds the ``except ... as`` name when the block ends.
+        exc = caught
         exc.add_note("in glue 'g' on input 'x', given a dict with keys []")
         record = failure_from_exception(exc, fn_name="f", metadata={}, stage="prepare_inputs")
 

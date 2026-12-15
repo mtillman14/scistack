@@ -238,6 +238,9 @@ def full_spec() -> PlotSpec:
         figure_level="subject",
         mark_level="trial",
         key_order=["session", "subject", "trial"],
+        # The keys that are a figure each: the level and the order above are
+        # what this set lowers to (``partition.figure_nesting``).
+        figure_by=["session", "subject"],
         key_matches=[("Side", "session")],
     )
 
