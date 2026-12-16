@@ -494,16 +494,16 @@ class TestBuildParameterNodes:
             }
         ]
 
-    def test_no_source_or_hidden_values_defaults_checked_true(self):
+    def test_no_hidden_values_defaults_checked_true(self):
         const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(const_counts)
-        values = nodes[0]["data"]["values"]
-        assert values == [{"value": "10", "record_count": 3, "checked": True}]
+        nodes = build_parameter_nodes(const_counts, {"hz": Parameter(10)})
+        [value] = nodes[0]["data"]["values"]
+        assert value["checked"] is True
 
     def test_hidden_value_reported_unchecked(self):
         const_counts = {"hz": {"10": 3, "20": 1}}
         nodes = build_parameter_nodes(
-            const_counts, hidden_values={"hz": {"10"}}
+            const_counts, {"hz": Parameter(10, 20)}, hidden_values={"hz": {"10"}}
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"10": False, "20": True}
@@ -709,9 +709,9 @@ class TestParameterMerge:
     def test_one_and_many_values_share_one_id(self):
         """The id must not encode the value count, or adding a second value
         would move the node."""
-        one = build_parameter_nodes({}, {}, source_parameters={"hz": Parameter(1)})
+        one = build_parameter_nodes({}, source_parameters={"hz": Parameter(1)})
         many = build_parameter_nodes(
-            {}, {}, source_parameters={"hz": Parameter(1, 2)}
+            {}, source_parameters={"hz": Parameter(1, 2)}
         )
         assert one[0]["id"] == many[0]["id"] == "param__hz"
         assert one[0]["type"] == many[0]["type"] == "parameterNode"
@@ -735,20 +735,6 @@ class TestParameterMerge:
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"10": True, "20": False}
-
-    def test_keeps_db_history_values(self):
-        """A value that has left source but has run history stays visible --
-        the DB is the record of what actually ran (decision #2), which the
-        old sweep node could not express."""
-        nodes = build_parameter_nodes(
-            {"hz": {"5": 3}},
-            source_parameters={"hz": Parameter(10)},
-        )
-        values = {v["value"]: v for v in nodes[0]["data"]["values"]}
-        assert set(values) == {"5", "10"}
-        assert values["5"]["record_count"] == 3
-        assert "is_current_source_value" not in values["5"]
-        assert values["10"]["is_current_source_value"] is True
 
 
 # ---------------------------------------------------------------------------

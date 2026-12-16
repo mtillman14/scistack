@@ -97,7 +97,7 @@ class TestOneNodeAfterARun:
         declared = Parameter(5)
         declared.name = DECLARED
         nodes = build_parameter_nodes(
-            agg.const_counts, {}, source_parameters={DECLARED: declared}
+            agg.const_counts, source_parameters={DECLARED: declared}
         )
         assert [n["id"] for n in nodes] == [param_node_id(DECLARED)]
 

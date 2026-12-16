@@ -911,20 +911,19 @@ class TestSweepExecutionResolution:
         assert isinstance(inputs["window_seconds"], EachOf)
         assert inputs["window_seconds"].alternatives == [1, 2]
 
-    def test_binding_to_a_deleted_declaration_is_skipped_not_fatal(
+    def test_binding_to_a_deleted_declaration_stops_the_run_by_name(
         self, client_with_variable_file
     ):
         """The declaration can be removed from source after the edge was
-        drawn. That leaves the param unbound (with a WARNING), never an
-        exception mid-run."""
+        drawn. The run stops and names it (plan-parameter-current-values.md)."""
         self._register_fn("compute_rolling_sweep6")
 
+        from scistack_gui.domain.parameter_values import ParameterValueError
         from scistack_gui.services.execution_service import build_run_inputs
 
         target = self._binding(window_seconds="no_such_parameter")
-        inputs = build_run_inputs(target, "compute_rolling_sweep6")
-
-        assert "window_seconds" not in inputs
+        with pytest.raises(ParameterValueError, match="no_such_parameter"):
+            build_run_inputs(target, "compute_rolling_sweep6")
 
     def test_path_input_and_parameter_bindings_resolve_independently(
         self, client_with_variable_file

@@ -79,7 +79,10 @@ class TestCards:
         card = _card(svc.variable_variants(two_cards, "FilteredSignal"), 20)
         assert card["selection"] == {"bandpass_filter.low_hz": 20}
 
-    def test_parameter_offers_without_a_declared_parameter(self, two_cards):
+    def test_parameter_offers_without_a_declared_parameter(self, two_cards, monkeypatch):
+        from scistack_gui.project import registry
+
+        monkeypatch.delitem(registry._parameters, "low_hz")  # the fixture declares it
         card = _card(svc.variable_variants(two_cards, "FilteredSignal"), 20)
         (offer,) = card["parameter_offers"]
         assert offer["parameter"] == "low_hz" and offer["value"] == 20

@@ -1668,8 +1668,6 @@ class TestAdoption:
             adopted=set(),
             visible={"var__C": ["main"], "fn__b__t": ["sub"]},
             visible_edge_ids=set(),
-            recorded_values={},
-            stated_values={},
         )
         assert plan.edges == []
 

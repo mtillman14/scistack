@@ -162,6 +162,7 @@ from scidb.store.key_orders import (
 )
 from scidb.store.key_scope import KeyScopeRefused, key_scope, key_scopes, set_key_scope
 from scidb.store.key_scope import within as within_key_scope
+from scidb.store.canvas_facts import within as within_canvas_facts
 # Public names for the GUI and the MATLAB bridge (scidb.store.key_scope,
 # key_orders and key_names are not in SUPPORTED_MODULES): the values a key
 # holds, the ambient scope merged into `locations`, a scope's key chain, the
@@ -413,6 +414,8 @@ __all__ = [
     "key_scopes",
     "set_key_scope",
     "within_key_scope",
+    # What a canvas says about recorded Parameter values (scidb.store.canvas_facts)
+    "within_canvas_facts",
     "with_key_scope",
     "key_scope_known_values",
     "key_chain_for",

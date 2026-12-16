@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
-from scidb.store import canvas_facts
+from scidb import within_canvas_facts
 from scistacklog import Log
 from scistackplot import (
     MISSING_LEVEL,
@@ -501,7 +501,7 @@ class ScidbSource(BaseSource):
             from scidb.provenance.query import replaced_inputs, variable_content_fingerprint
 
             duck = self._db._duck
-            with canvas_facts.within(self.canvas_facts):
+            with within_canvas_facts(self.canvas_facts):
                 replaced = tuple(sorted(replaced_inputs(duck)))
             # Editing a Parameter moves no record, but it changes which levels
             # are current (`_variant_level_order`).
@@ -624,7 +624,7 @@ class ScidbSource(BaseSource):
             # frame we are about to store — which does not contain them —
             # would look current forever.
             fingerprint_before = self._content_fingerprint(variable)
-            with canvas_facts.within(self.canvas_facts):
+            with within_canvas_facts(self.canvas_facts):
                 frame = load_variable(self._db, variable)
             self._frames[variable] = frame
             self._fingerprints[variable] = fingerprint_before
@@ -1243,7 +1243,7 @@ class ScidbSource(BaseSource):
                 layer=LAYER,
             )
             fingerprint_before = self._content_fingerprint(variable)
-            with canvas_facts.within(self.canvas_facts):
+            with within_canvas_facts(self.canvas_facts):
                 self._variant_frames[variable] = load_variable(
                     self._db, variable, include_data=False
                 )

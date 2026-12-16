@@ -22,10 +22,14 @@ logger = logging.getLogger(__name__)
 
 
 class CanvasFacts:
-    """The facts of one database, read once for many nodes."""
+    """The facts of one database, read once for many nodes. *view*: an
+    ``EdgeView`` the caller already has (any canvas's: stored edges are judged
+    on their own canvases)."""
 
-    def __init__(self, db):
+    def __init__(self, db, view=None):
         self._db = db
+        if view is not None:
+            self._view = view  # in place of the cached read below
 
     @cached_property
     def _view(self):
@@ -79,7 +83,15 @@ class CanvasFacts:
             return {}
 
 
-def on_node(db, node_id: "str | None") -> dict:
-    from scistack_gui.stores import intent_store
+    def on_node(self, node_id: "str | None") -> dict:
+        """:meth:`on` the canvas *node_id* sits on."""
+        try:
+            canvas = self._view.visibility.canvas_of_node(node_id) if node_id else None
+        except Exception:
+            logger.warning("[canvas_facts] no canvas found for %s", node_id, exc_info=True)
+            canvas = None
+        return self.on(canvas)
 
-    return CanvasFacts(db).on(intent_store.scope_of_node(db, node_id) if node_id else None)
+
+def on_node(db, node_id: "str | None") -> dict:
+    return CanvasFacts(db).on_node(node_id)

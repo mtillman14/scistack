@@ -92,16 +92,10 @@ def node_scope(db, node_id: "str | None", stated: "dict | None" = None, facts=No
     """Run the body inside the scope of *node_id*'s canvas, and under what that
     canvas says about Parameter values (``canvas_facts_service``; *facts*: its
     ``CanvasFacts``, when the caller asks for many nodes)."""
-    from scidb.store import canvas_facts
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
 
-    from scistack_gui.services import canvas_facts_service
-    from scistack_gui.stores import intent_store
-
-    if facts is None:
-        said = canvas_facts_service.on_node(db, node_id)
-    else:
-        said = facts.on(intent_store.scope_of_node(db, node_id) if node_id else None)
-    with scidb.within_key_scope(node_values(db, node_id, stated)) as values, canvas_facts.within(said):
+    said = (facts or CanvasFacts(db)).on_node(node_id)
+    with scidb.within_key_scope(node_values(db, node_id, stated)) as values, scidb.within_canvas_facts(said):
         yield values
 
 
@@ -109,12 +103,10 @@ def node_scope(db, node_id: "str | None", stated: "dict | None" = None, facts=No
 def pipeline_scope(db, pipeline_id: "str | None"):
     """Run the body inside the scope stated on *pipeline_id*, and under what
     that canvas says about Parameter values."""
-    from scidb.store import canvas_facts
-
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 
     with (
         scidb.within_key_scope(pipeline_values(db, pipeline_id)) as values,
-        canvas_facts.within(CanvasFacts(db).on(pipeline_id)),
+        scidb.within_canvas_facts(CanvasFacts(db).on(pipeline_id)),
     ):
         yield values

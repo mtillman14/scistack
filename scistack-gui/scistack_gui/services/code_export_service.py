@@ -509,9 +509,9 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     if unused and len(lines) > header_len:
         body = [("    " + line if line else line) for line in lines[header_len:]]
         lines[header_len:] = [
-            "from scidb.store import canvas_facts",
+            "import scidb",
             "",
-            f"with canvas_facts.within({{'unused': {unused!r}}}):",
+            f"with scidb.within_canvas_facts({{'unused': {unused!r}}}):",
             *body,
         ]
 

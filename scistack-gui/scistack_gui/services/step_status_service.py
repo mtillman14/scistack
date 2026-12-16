@@ -36,13 +36,13 @@ def _compact(v) -> dict:
     return d
 
 
-def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = None) -> None:
+def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = None, facts=None) -> None:
     """``node.data.verdict`` for every function node that names its outputs,
     and ``node.data.outdated_variants`` for variable nodes. Never raises: a
     node whose verdict fails keeps its colour and gets no chip.
     *variant_cards*: ``{variable: VariantCards}`` already built by the caller
     (the canvas build's ``canvas_variants``); a variable missing from it is
-    built here."""
+    built here. *facts*: the build's ``CanvasFacts``, read here when absent."""
     from scidb import BaseVariable
     from scidb.provenance.status import step_status
 
@@ -59,7 +59,7 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
     stated_scopes = key_scope_service.all_stated(db)
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 
-    facts = CanvasFacts(db)
+    facts = facts or CanvasFacts(db)
     done = failed = 0
     slowest = (0.0, "")
     for node in fn_nodes:

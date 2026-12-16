@@ -921,18 +921,6 @@ def _current_value_texts(hidden: dict[str, set]) -> dict[str, set[str]]:
 def build_graph(
     db: DatabaseManager, pipeline_id: str = ROOT_SCOPE, *, run_states: bool = True
 ) -> dict:
-    """:func:`_build_graph`, under what this canvas says about Parameter values
-    (``canvas_facts_service``), so a colour and a variant card judge a record
-    as a run started here would."""
-    from scidb.store import canvas_facts
-
-    from scistack_gui.services.canvas_facts_service import CanvasFacts
-
-    with canvas_facts.within(CanvasFacts(db).on(pipeline_id)):
-        return _build_graph(db, pipeline_id, run_states=run_states)
-
-
-def _build_graph(db: DatabaseManager, pipeline_id: str, *, run_states: bool) -> dict:
     """
     Build nodes and edges from list_pipeline_variants() and list_variables(),
     restricted to one pipeline SCOPE.
@@ -1093,39 +1081,47 @@ def _build_graph(db: DatabaseManager, pipeline_id: str, *, run_states: bool) -> 
     # expected invocations are predicted from current data. A caller that
     # draws no state — the Plot Studio pickers — asks for the graph without
     # them, and gets nodes with NO run_state rather than a guessed one.
+    # What this canvas says about Parameter values, so a colour and a variant
+    # card judge a record as a run started here would.
+    from scidb import within_canvas_facts
+
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    facts = CanvasFacts(db, edge_view)
     with_run_states = run_states
     if with_run_states:
         logger.info("[pipeline] Computing run states (delegating to run_state)")
-        run_states = _compute_run_states(
-            db,
-            agg.fn_input_params,
-            agg.fn_outputs,
-            disconnected_fkeys,
-            propagation_input_params=state_input_params,
-            hidden_fkeys=gb.hidden_fn_fkeys(
+        with within_canvas_facts(facts.on(pipeline_id)):
+            run_states = _compute_run_states(
+                db,
                 agg.fn_input_params,
                 agg.fn_outputs,
-                agg.path_inputs,
-                hidden_ids,
-                token_for,
+                disconnected_fkeys,
+                propagation_input_params=state_input_params,
+                hidden_fkeys=gb.hidden_fn_fkeys(
+                    agg.fn_input_params,
+                    agg.fn_outputs,
+                    agg.path_inputs,
+                    hidden_ids,
+                    token_for,
+                )
+                # Nor does a wiring the node has moved on from colour anything.
+                | gb.superseded_fkeys(
+                    agg.fn_input_params,
+                    agg.fn_outputs,
+                    agg.path_inputs,
+                    token_for=token_for,
+                    is_current=identity.is_current,
+                ),
+                unproduced_outputs=gb.unproduced_output_fkeys(
+                    agg.fn_input_params,
+                    agg.fn_outputs,
+                    agg.path_inputs,
+                    manual_edges_for_fn_lookup,
+                    token_for,
+                    manual_nodes=manual_nodes,
+                ),
             )
-            # Nor does a wiring the node has moved on from colour anything.
-            | gb.superseded_fkeys(
-                agg.fn_input_params,
-                agg.fn_outputs,
-                agg.path_inputs,
-                token_for=token_for,
-                is_current=identity.is_current,
-            ),
-            unproduced_outputs=gb.unproduced_output_fkeys(
-                agg.fn_input_params,
-                agg.fn_outputs,
-                agg.path_inputs,
-                manual_edges_for_fn_lookup,
-                token_for,
-                manual_nodes=manual_nodes,
-            ),
-        )
         logger.info("[pipeline] computed run states for %d nodes", len(run_states))
     else:
         logger.info("[pipeline] run states not requested — skipping the state check")
@@ -1333,9 +1329,10 @@ def _build_graph(db: DatabaseManager, pipeline_id: str, *, run_states: bool) -> 
     from scistack_gui.services.variant_cards_service import canvas_variants
 
     t_variants = time.perf_counter()
-    node_variants, variant_cards = canvas_variants(
-        db, [v for v in agg.all_var_types if record_counts.get(v, 0) > 0], record_counts
-    )
+    with within_canvas_facts(facts.on(pipeline_id)):
+        node_variants, variant_cards = canvas_variants(
+            db, [v for v in agg.all_var_types if record_counts.get(v, 0) > 0], record_counts
+        )
     logger.info(
         "[pipeline] canvas_variants: %d variable(s) in %.1f ms",
         len(node_variants),
@@ -2062,7 +2059,7 @@ def _build_graph(db: DatabaseManager, pipeline_id: str, *, run_states: bool) -> 
         # the GUI only adds its own reasons (an unconnected input).
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
-        attach_step_verdicts(db, nodes, variant_cards=variant_cards)
+        attach_step_verdicts(db, nodes, variant_cards=variant_cards, facts=facts)
         from scistack_gui.services.step_status_service import members_wire
 
         pipeline_members_wire = members_wire(db, members, nodes, record_counts, variant_cards)

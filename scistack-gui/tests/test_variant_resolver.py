@@ -339,55 +339,38 @@ class TestFilterHiddenTargets:
 
     def test_no_hidden_ids_returns_unchanged(self):
         targets = [self._target({"hz": 10}, call_id="abc")]
-        assert filter_hidden_targets(targets, "fn", set(), {}) == targets
+        assert filter_hidden_targets(targets, "fn", set()) == targets
 
     def test_real_call_id_hidden_dropped(self):
         targets = [self._target({"hz": 10}, call_id="abc")]
-        assert filter_hidden_targets(targets, "fn", {"abc"}, {}) == []
+        assert filter_hidden_targets(targets, "fn", {"abc"}) == []
 
     def test_real_call_id_not_hidden_kept(self):
         targets = [self._target({"hz": 10}, call_id="abc")]
-        assert len(filter_hidden_targets(targets, "fn", {"other"}, {})) == 1
-
-    def test_overridden_target_never_trusts_stale_call_id(self):
-        # constants say hz=20 but the call_id field is left over from
-        # before an override touched it (still says the hz=10 combo) —
-        # hiding by the stale id must NOT match; only the freshly
-        # recomputed id (matching the CURRENT constants) should.
-        target = self._target({"hz": 20}, call_id="stale-id-for-hz-10")
-        fresh_id = compute_call_id("fn", target)
-
-        kept = filter_hidden_targets(
-            [target], "fn", {"stale-id-for-hz-10"}, {"hz": {"20"}}
-        )
-        assert kept == [target]
-
-        dropped = filter_hidden_targets([target], "fn", {fresh_id}, {"hz": {"20"}})
-        assert dropped == []
+        assert len(filter_hidden_targets(targets, "fn", {"other"})) == 1
 
     def test_untouched_target_reuses_real_call_id_not_recomputed(self):
-        # constants weren't touched by any pending override -> the real
+        # The recorded
         # call_id is trusted as-is, even if it wouldn't match a freshly
         # computed hash (simulating legacy/out-of-band call_ids).
         target = self._target({"hz": 10}, call_id="legacy-id")
-        assert filter_hidden_targets([target], "fn", {"legacy-id"}, {}) == []
+        assert filter_hidden_targets([target], "fn", {"legacy-id"}) == []
 
     def test_never_run_combo_hidden_via_computed_id(self):
         target = self._target({"hz": 10})  # no call_id at all yet
         cid = compute_call_id("fn", target)
-        assert filter_hidden_targets([target], "fn", {cid}, {}) == []
+        assert filter_hidden_targets([target], "fn", {cid}) == []
 
     def test_unresolvable_multitype_target_never_filtered(self):
         target = self._target({"hz": 10}, input_types={"signal": ["A", "B"]})
-        result = filter_hidden_targets([target], "fn", {"anything"}, {})
+        result = filter_hidden_targets([target], "fn", {"anything"})
         assert result == [target]
 
     def test_resolve_target_call_id_matches_filter_behavior(self):
         target = self._target({"hz": 10}, call_id="abc")
-        assert resolve_target_call_id("fn", target, set()) == "abc"
-        assert (
-            resolve_target_call_id("fn", target, {"hz"}) == compute_call_id("fn", target)
-        )
+        assert resolve_target_call_id("fn", target) == "abc"
+        never_run = self._target({"hz": 10})
+        assert resolve_target_call_id("fn", never_run) == compute_call_id("fn", never_run)
 
 
 class TestFilterHiddenConstantValueTargets:
