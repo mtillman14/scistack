@@ -35,12 +35,12 @@ __export(extension_exports, {
 });
 module.exports = __toCommonJS(extension_exports);
 var path9 = __toESM(require("path"));
-var vscode9 = __toESM(require("vscode"));
+var vscode10 = __toESM(require("vscode"));
 
 // src/bundleImport.ts
 var path7 = __toESM(require("path"));
 var import_child_process3 = require("child_process");
-var vscode7 = __toESM(require("vscode"));
+var vscode8 = __toESM(require("vscode"));
 
 // src/schemaKeysText.ts
 function parseSchemaText(text2) {
@@ -243,7 +243,7 @@ function describeInstall(r) {
 
 // src/session.ts
 var path6 = __toESM(require("path"));
-var vscode6 = __toESM(require("vscode"));
+var vscode7 = __toESM(require("vscode"));
 
 // src/sidePanel.ts
 var path = __toESM(require("path"));
@@ -413,7 +413,60 @@ function getNonce() {
 }
 
 // src/dagPanel.ts
-var vscode3 = __toESM(require("vscode"));
+var vscode4 = __toESM(require("vscode"));
+
+// src/revealInEditor.ts
+var vscode2 = __toESM(require("vscode"));
+async function revealInEditor(params, log) {
+  const { file, line } = params;
+  log.appendLine(`reveal_in_editor: file=${file} line=${line}`);
+  if (!file)
+    return { ok: false, error: "No file path provided." };
+  const uri = buildFileUri(file);
+  log.appendLine(`reveal_in_editor: resolved uri=${uri.toString()}`);
+  let doc;
+  try {
+    doc = await vscode2.workspace.openTextDocument(uri);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log.appendLine(
+      `reveal_in_editor: openTextDocument failed for ${uri.toString()}: ${msg}`
+    );
+    return { ok: false, error: `openTextDocument failed: ${msg}` };
+  }
+  const zeroBased = Math.max(0, (line ?? 1) - 1);
+  const selection = new vscode2.Range(zeroBased, 0, zeroBased, 0);
+  let editor;
+  try {
+    editor = await vscode2.window.showTextDocument(doc, {
+      viewColumn: vscode2.ViewColumn.Beside,
+      preserveFocus: false,
+      selection
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log.appendLine(
+      `reveal_in_editor: showTextDocument failed for ${uri.toString()}: ${msg}`
+    );
+    return { ok: false, error: `showTextDocument failed: ${msg}` };
+  }
+  editor.revealRange(selection, vscode2.TextEditorRevealType.InCenter);
+  return { ok: true };
+}
+function buildFileUri(file) {
+  if (file.startsWith("\\\\") || file.startsWith("//")) {
+    const rest = file.replace(/^[\\/]{2}/, "");
+    const slashIdx = rest.search(/[\\/]/);
+    if (slashIdx > 0) {
+      const authority = rest.substring(0, slashIdx);
+      const pathPart = "/" + rest.substring(slashIdx + 1).replace(/\\/g, "/");
+      return vscode2.Uri.from({ scheme: "file", authority, path: pathPart });
+    }
+  }
+  return vscode2.Uri.file(file);
+}
+
+// src/dagPanel.ts
 var path4 = __toESM(require("path"));
 
 // src/panelRegistry.ts
@@ -674,16 +727,16 @@ var SessionRegistry = class {
 var fs = __toESM(require("fs"));
 var os = __toESM(require("os"));
 var path3 = __toESM(require("path"));
-var vscode2 = __toESM(require("vscode"));
+var vscode3 = __toESM(require("vscode"));
 function formatStamp(d) {
   const p = (n, w = 2) => String(n).padStart(w, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 function isMatlabExtensionAvailable() {
-  return vscode2.extensions.getExtension("MathWorks.language-matlab") !== void 0;
+  return vscode3.extensions.getExtension("MathWorks.language-matlab") !== void 0;
 }
 function isMatlabTerminalOpen() {
-  return vscode2.window.terminals.some((t) => t.name === "MATLAB");
+  return vscode3.window.terminals.some((t) => t.name === "MATLAB");
 }
 async function runInMatlabTerminal(command, outputChannel2, sessionSlug2) {
   if (!isMatlabExtensionAvailable()) {
@@ -700,12 +753,12 @@ async function runInMatlabTerminal(command, outputChannel2, sessionSlug2) {
     outputChannel2?.appendLine(
       `runInMatlabTerminal: wrote ${command.length}-char script to ${scriptPath} [timing] write=${tWritten - t0}ms`
     );
-    await vscode2.commands.executeCommand("matlab.openCommandWindow");
+    await vscode3.commands.executeCommand("matlab.openCommandWindow");
     const tOpened = Date.now();
     outputChannel2?.appendLine(
       `runInMatlabTerminal: [timing] openCommandWindow=${tOpened - tWritten}ms`
     );
-    const terminal = vscode2.window.terminals.find((t) => t.name === "MATLAB");
+    const terminal = vscode3.window.terminals.find((t) => t.name === "MATLAB");
     if (!terminal) {
       outputChannel2?.appendLine(
         "MathWorks extension found but MATLAB terminal not available."
@@ -941,18 +994,18 @@ var DagPanel = class {
     this.matlabRuns = new MatlabRunTracker();
     /** Called when this panel gains or loses focus — see `onDidChangeActive`. */
     this.activeCallbacks = [];
-    this.panel = vscode3.window.createWebviewPanel(
+    this.panel = vscode4.window.createWebviewPanel(
       "scistack.dag",
       // The database is in the tab title because there can be several: with
       // two canvases both called "SciStack Pipeline" the tab bar says
       // nothing about which is which.
       `SciStack \u2014 ${session.label}`,
-      vscode3.ViewColumn.One,
+      vscode4.ViewColumn.One,
       {
         enableScripts: true,
         retainContextWhenHidden: true,
         localResourceRoots: [
-          vscode3.Uri.file(path4.join(context.extensionPath, "dist", "webview"))
+          vscode4.Uri.file(path4.join(context.extensionPath, "dist", "webview"))
         ]
       }
     );
@@ -974,7 +1027,7 @@ var DagPanel = class {
         }
         if (method === "restart_python") {
           try {
-            await vscode3.commands.executeCommand("scistack.restartPython");
+            await vscode4.commands.executeCommand("scistack.restartPython");
             this.panel.webview.postMessage({ id: msg.id, result: { ok: true } });
           } catch (err) {
             this.panel.webview.postMessage({
@@ -995,7 +1048,7 @@ var DagPanel = class {
         }
         if (method === "open_plot_panel") {
           try {
-            await vscode3.commands.executeCommand("scistack.openPlotPanel", {
+            await vscode4.commands.executeCommand("scistack.openPlotPanel", {
               ...msg.params ?? {},
               // Name the database outright. A plot opened from THIS canvas
               // must read THIS database, whatever tab was focused last.
@@ -1013,9 +1066,9 @@ var DagPanel = class {
         if (method === "pick_save_path") {
           try {
             const params = msg.params ?? {};
-            const folder = vscode3.workspace.workspaceFolders?.[0]?.uri;
-            const uri = await vscode3.window.showSaveDialog({
-              defaultUri: folder ? vscode3.Uri.joinPath(folder, params.defaultName ?? "figure.png") : void 0,
+            const folder = vscode4.workspace.workspaceFolders?.[0]?.uri;
+            const uri = await vscode4.window.showSaveDialog({
+              defaultUri: folder ? vscode4.Uri.joinPath(folder, params.defaultName ?? "figure.png") : void 0,
               filters: {
                 [params.filterName ?? "Images"]: params.formats ?? ["png", "svg", "pdf"]
               }
@@ -1035,13 +1088,13 @@ var DagPanel = class {
         if (method === "pick_open_path") {
           try {
             const params = msg.params ?? {};
-            const uris = await vscode3.window.showOpenDialog({
+            const uris = await vscode4.window.showOpenDialog({
               canSelectFiles: !params.folders,
               canSelectFolders: !!params.folders,
               canSelectMany: false,
               title: params.title,
               openLabel: params.openLabel,
-              defaultUri: params.defaultPath ? vscode3.Uri.file(params.defaultPath) : vscode3.workspace.workspaceFolders?.[0]?.uri,
+              defaultUri: params.defaultPath ? vscode4.Uri.file(params.defaultPath) : vscode4.workspace.workspaceFolders?.[0]?.uri,
               filters: params.folders || !params.formats ? void 0 : { [params.filterName ?? "Files"]: params.formats }
             });
             this.panel.webview.postMessage({
@@ -1100,7 +1153,7 @@ var DagPanel = class {
             return;
           }
           try {
-            const opened = await vscode3.env.openExternal(vscode3.Uri.parse(url, true));
+            const opened = await vscode4.env.openExternal(vscode4.Uri.parse(url, true));
             this.outputChannel.appendLine(
               `open_external: ${url.split("?")[0]} (${url.length} chars) opened=${opened}`
             );
@@ -1120,7 +1173,7 @@ var DagPanel = class {
             if (typeof filePath !== "string" || filePath === "") {
               throw new Error("reveal_in_os needs a file path");
             }
-            await vscode3.commands.executeCommand("revealFileInOS", vscode3.Uri.file(filePath));
+            await vscode4.commands.executeCommand("revealFileInOS", vscode4.Uri.file(filePath));
             this.outputChannel.appendLine(`reveal_in_os: ${filePath}`);
             this.panel.webview.postMessage({ id: msg.id, result: { ok: true } });
           } catch (err) {
@@ -1135,7 +1188,7 @@ var DagPanel = class {
         if (method === "reveal_in_editor") {
           try {
             const params = msg.params ?? {};
-            const result = await this.revealInEditor(params);
+            const result = await revealInEditor(params, this.outputChannel);
             this.panel.webview.postMessage({ id: msg.id, result });
           } catch (err) {
             this.panel.webview.postMessage({
@@ -1240,71 +1293,6 @@ var DagPanel = class {
     return this.panel.viewColumn;
   }
   /**
-   * Open a file in an editor column beside the DAG panel and reveal the given line.
-   * `line` is 1-based (matching inspect.getsourcelines).
-   *
-   * UNC paths (`\\server\share\...`) are handled via explicit
-   * `Uri.from({scheme:'file', authority, path})` construction because
-   * `Uri.file()` has historically had edge cases with UNC canonicalization
-   * on Windows. Errors are logged to the output channel before being
-   * returned, so failures are visible even when the webview silently
-   * swallows the error response.
-   */
-  async revealInEditor(params) {
-    const { file, line } = params;
-    this.outputChannel.appendLine(`reveal_in_editor: file=${file} line=${line}`);
-    if (!file)
-      return { ok: false, error: "No file path provided." };
-    const uri = this.buildFileUri(file);
-    this.outputChannel.appendLine(`reveal_in_editor: resolved uri=${uri.toString()}`);
-    let doc;
-    try {
-      doc = await vscode3.workspace.openTextDocument(uri);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.outputChannel.appendLine(
-        `reveal_in_editor: openTextDocument failed for ${uri.toString()}: ${msg}`
-      );
-      return { ok: false, error: `openTextDocument failed: ${msg}` };
-    }
-    const zeroBased = Math.max(0, (line ?? 1) - 1);
-    const selection = new vscode3.Range(zeroBased, 0, zeroBased, 0);
-    let editor;
-    try {
-      editor = await vscode3.window.showTextDocument(doc, {
-        viewColumn: vscode3.ViewColumn.Beside,
-        preserveFocus: false,
-        selection
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.outputChannel.appendLine(
-        `reveal_in_editor: showTextDocument failed for ${uri.toString()}: ${msg}`
-      );
-      return { ok: false, error: `showTextDocument failed: ${msg}` };
-    }
-    editor.revealRange(selection, vscode3.TextEditorRevealType.InCenter);
-    return { ok: true };
-  }
-  /**
-   * Build a file URI, handling Windows UNC paths (`\\server\share\path`)
-   * explicitly. `vscode.Uri.file` accepts UNC but its canonicalization has
-   * known edge cases; constructing via `Uri.from` with an explicit
-   * authority removes that ambiguity.
-   */
-  buildFileUri(file) {
-    if (file.startsWith("\\\\") || file.startsWith("//")) {
-      const rest = file.replace(/^[\\/]{2}/, "");
-      const slashIdx = rest.search(/[\\/]/);
-      if (slashIdx > 0) {
-        const authority = rest.substring(0, slashIdx);
-        const pathPart = "/" + rest.substring(slashIdx + 1).replace(/\\/g, "/");
-        return vscode3.Uri.from({ scheme: "file", authority, path: pathPart });
-      }
-    }
-    return vscode3.Uri.file(file);
-  }
-  /**
    * Gate a MATLAB Run click on MATLAB actually being connected — see
    * matlabConnectionGate.ts. Returns true if the caller must stop and
    * report the click as connect-only (cancelled) instead of generating and
@@ -1319,13 +1307,13 @@ var DagPanel = class {
     if (!needsMatlabConnectionPrompt(isMatlabExtensionAvailable(), isMatlabTerminalOpen())) {
       return false;
     }
-    const choice = await vscode3.window.showInformationMessage(
+    const choice = await vscode4.window.showInformationMessage(
       "MATLAB is not connected to VS Code yet. Connect now, then click Run again once MATLAB is ready.",
       "Connect",
       "Cancel"
     );
     if (choice === "Connect") {
-      await vscode3.commands.executeCommand("matlab.openCommandWindow");
+      await vscode4.commands.executeCommand("matlab.openCommandWindow");
       this.outputChannel.appendLine(
         "gateOnMatlabConnection: opened the MATLAB command window \u2014 connecting, not dispatching a run"
       );
@@ -1390,7 +1378,7 @@ var DagPanel = class {
     this.outputChannel.appendLine(
       `refuseIfMatlabBusyElsewhere: ${this.session.label} blocked \u2014 MATLAB is held by ${holder}`
     );
-    await vscode3.window.showWarningMessage(message);
+    await vscode4.window.showWarningMessage(message);
     return true;
   }
   /**
@@ -1451,7 +1439,7 @@ var DagPanel = class {
       if (runId)
         this.matlabRuns.noteSharedEngine(runId);
       this.outputChannel.appendLine("dispatchMatlabCommand: sent to MATLAB terminal");
-      vscode3.window.showInformationMessage("Running in MATLAB terminal...");
+      vscode4.window.showInformationMessage("Running in MATLAB terminal...");
       return "terminal";
     }
     if (runId) {
@@ -1464,7 +1452,7 @@ var DagPanel = class {
           this.outputChannel.appendLine(
             "dispatchMatlabCommand: dispatched via standalone MATLAB sidecar"
           );
-          vscode3.window.showInformationMessage(
+          vscode4.window.showInformationMessage(
             "Running via standalone MATLAB sidecar..."
           );
           return "sidecar";
@@ -1480,11 +1468,11 @@ var DagPanel = class {
     }
     if (runId)
       this.matlabRuns.noteSharedEngine(runId);
-    await vscode3.env.clipboard.writeText(command);
+    await vscode4.env.clipboard.writeText(command);
     this.outputChannel.appendLine(
       "dispatchMatlabCommand: no MATLAB terminal or sidecar available, copied to clipboard"
     );
-    vscode3.window.showInformationMessage(
+    vscode4.window.showInformationMessage(
       "MATLAB command copied to clipboard. Paste into MATLAB to run."
     );
     return "clipboard";
@@ -1650,7 +1638,7 @@ var DagPanel = class {
    * disabled or a session is already attached.
    */
   async ensureDebugAttached() {
-    const cfg = vscode3.workspace.getConfiguration("scistack");
+    const cfg = vscode4.workspace.getConfiguration("scistack");
     if (!cfg.get("debug", false))
       return;
     if (this.debugSession) {
@@ -1673,15 +1661,15 @@ var DagPanel = class {
         this.outputChannel.appendLine(decision.message);
         if (!this.debugUnavailableWarned) {
           this.debugUnavailableWarned = true;
-          vscode3.window.showWarningMessage(decision.message);
+          vscode4.window.showWarningMessage(decision.message);
         }
       }
       return;
     }
     const port = decision.port;
-    const folder = this.session.projectRoot ? vscode3.workspace.getWorkspaceFolder(vscode3.Uri.file(this.session.projectRoot)) : vscode3.workspace.workspaceFolders?.[0];
+    const folder = this.session.projectRoot ? vscode4.workspace.getWorkspaceFolder(vscode4.Uri.file(this.session.projectRoot)) : vscode4.workspace.workspaceFolders?.[0];
     this.watchForStops();
-    const started = await vscode3.debug.startDebugging(
+    const started = await vscode4.debug.startDebugging(
       folder,
       attachConfiguration(this.debugSessionName(), port)
     );
@@ -1691,7 +1679,7 @@ var DagPanel = class {
       );
       return;
     }
-    this.debugSession = vscode3.debug.activeDebugSession ?? this.findExistingDebugSession();
+    this.debugSession = vscode4.debug.activeDebugSession ?? this.findExistingDebugSession();
     await this.applyStopOnError();
   }
   /**
@@ -1702,7 +1690,7 @@ var DagPanel = class {
    * logged, not raised.
    */
   async applyStopOnError() {
-    const cfg = vscode3.workspace.getConfiguration("scistack");
+    const cfg = vscode4.workspace.getConfiguration("scistack");
     const session = this.debugSession;
     if (!session || !cfg.get("debugStopOnError", true))
       return;
@@ -1726,7 +1714,7 @@ var DagPanel = class {
       return;
     this.watchingStops = true;
     const name = this.debugSessionName();
-    const tracker = vscode3.debug.registerDebugAdapterTrackerFactory("debugpy", {
+    const tracker = vscode4.debug.registerDebugAdapterTrackerFactory("debugpy", {
       createDebugAdapterTracker: (session) => session.name !== name ? void 0 : {
         onDidSendMessage: (message) => {
           if (message.type !== "event" || message.event !== "stopped" || message.body?.reason !== "exception") {
@@ -1734,11 +1722,11 @@ var DagPanel = class {
           }
           const text2 = stoppedMessage(this.runningFunction, this.runningCombo);
           this.outputChannel.appendLine(`[debugger] ${text2}`);
-          vscode3.window.showInformationMessage(text2);
+          vscode4.window.showInformationMessage(text2);
         }
       }
     });
-    const breakpoints = vscode3.debug.onDidChangeBreakpoints(() => {
+    const breakpoints = vscode4.debug.onDidChangeBreakpoints(() => {
       void this.applyStopOnError();
     });
     this.disposables.push(tracker, breakpoints);
@@ -1756,11 +1744,11 @@ var DagPanel = class {
     const session = this.debugSession ?? this.findExistingDebugSession();
     this.debugSession = void 0;
     if (session) {
-      await vscode3.debug.stopDebugging(session);
+      await vscode4.debug.stopDebugging(session);
     }
   }
   findExistingDebugSession() {
-    const active = vscode3.debug.activeDebugSession;
+    const active = vscode4.debug.activeDebugSession;
     if (active && active.name === this.debugSessionName())
       return active;
     return void 0;
@@ -1777,7 +1765,7 @@ var DagPanel = class {
    * column one would move their tab for them.
    */
   reveal() {
-    this.panel.reveal(this.panel.viewColumn ?? vscode3.ViewColumn.One);
+    this.panel.reveal(this.panel.viewColumn ?? vscode4.ViewColumn.One);
   }
   /** Close this canvas. Its dispose callbacks close the session with it. */
   dispose() {
@@ -1803,10 +1791,10 @@ var DagPanel = class {
     const webviewDir = path4.join(this.context.extensionPath, "dist", "webview");
     const webview = this.panel.webview;
     const scriptUri = webview.asWebviewUri(
-      vscode3.Uri.file(path4.join(webviewDir, "index.js"))
+      vscode4.Uri.file(path4.join(webviewDir, "index.js"))
     );
     const styleUri = webview.asWebviewUri(
-      vscode3.Uri.file(path4.join(webviewDir, "index.css"))
+      vscode4.Uri.file(path4.join(webviewDir, "index.css"))
     );
     const nonce = getNonce2();
     const session = JSON.stringify({
@@ -1853,7 +1841,7 @@ function getNonce2() {
 
 // src/failureReporter.ts
 var path5 = __toESM(require("path"));
-var vscode4 = __toESM(require("vscode"));
+var vscode5 = __toESM(require("vscode"));
 
 // src/runFailures.ts
 var OTHER_KEY = "";
@@ -1936,7 +1924,7 @@ var FailureReporter = class {
     this.logPath = logPath;
     this.showFailures = showFailures;
     this.state = /* @__PURE__ */ new Map();
-    this.collection = vscode4.languages.createDiagnosticCollection(`scistack:${name}`);
+    this.collection = vscode5.languages.createDiagnosticCollection(`scistack:${name}`);
   }
   onRunDone(params) {
     const failures = readRunFailures(params.failures);
@@ -1945,13 +1933,13 @@ var FailureReporter = class {
     let total = 0;
     for (const [file, entries] of entriesByFile(this.state)) {
       this.collection.set(
-        vscode4.Uri.file(file),
+        vscode5.Uri.file(file),
         entries.map((e) => {
           const line = Math.max(0, e.line - 1);
-          const d = new vscode4.Diagnostic(
-            new vscode4.Range(line, 0, line, Number.MAX_SAFE_INTEGER),
+          const d = new vscode5.Diagnostic(
+            new vscode5.Range(line, 0, line, Number.MAX_SAFE_INTEGER),
             e.message,
-            vscode4.DiagnosticSeverity.Error
+            vscode5.DiagnosticSeverity.Error
           );
           d.source = "SciStack";
           return d;
@@ -1968,15 +1956,15 @@ var FailureReporter = class {
     });
     if (!notice)
       return;
-    void vscode4.window.showErrorMessage(notice.message, SHOW_FAILURES, OPEN_LOG).then(async (picked) => {
+    void vscode5.window.showErrorMessage(notice.message, SHOW_FAILURES, OPEN_LOG).then(async (picked) => {
       if (picked === SHOW_FAILURES) {
         this.showFailures(notice.nodeId);
       } else if (picked === OPEN_LOG) {
         try {
-          const doc = await vscode4.workspace.openTextDocument(this.logPath);
-          const editor = await vscode4.window.showTextDocument(doc, { preview: false });
+          const doc = await vscode5.workspace.openTextDocument(this.logPath);
+          const editor = await vscode5.window.showTextDocument(doc, { preview: false });
           const end = doc.lineCount - 1;
-          editor.revealRange(new vscode4.Range(end, 0, end, 0), vscode4.TextEditorRevealType.InCenter);
+          editor.revealRange(new vscode5.Range(end, 0, end, 0), vscode5.TextEditorRevealType.InCenter);
         } catch (err) {
           this.log.appendLine(`[failures] could not open ${this.logPath}: ${err}`);
         }
@@ -1995,7 +1983,7 @@ function logPathFor(dbPath) {
 // src/pythonProcess.ts
 var import_child_process = require("child_process");
 var readline = __toESM(require("readline"));
-var vscode5 = __toESM(require("vscode"));
+var vscode6 = __toESM(require("vscode"));
 
 // src/rpcPending.ts
 var EXPIRED_MEMORY = 100;
@@ -2261,7 +2249,7 @@ var PythonProcess = class {
       ));
     }
     const id = this.nextId++;
-    const timeoutMs = vscode5.workspace.getConfiguration("scistack").get("rpcTimeoutMs", 3e5);
+    const timeoutMs = vscode6.workspace.getConfiguration("scistack").get("rpcTimeoutMs", 3e5);
     const reply = this.pending.open(id, method, timeoutMs);
     const msg = JSON.stringify({ jsonrpc: "2.0", method, params, id });
     this.proc.stdin?.write(msg + "\n", (err) => {
@@ -2793,11 +2781,11 @@ var Session = class _Session {
     if (this.isPlotOnly)
       return;
     this.stopDbWatcher();
-    const pattern = new vscode6.RelativePattern(
+    const pattern = new vscode7.RelativePattern(
       path6.dirname(this.dbPath),
       path6.basename(this.dbPath) + "*"
     );
-    this.watcher = vscode6.workspace.createFileSystemWatcher(pattern);
+    this.watcher = vscode7.workspace.createFileSystemWatcher(pattern);
     const onChange = (uri) => this.onDbFileChanged(uri);
     this.watcher.onDidChange(onChange);
     this.watcher.onDidCreate(onChange);
@@ -3027,7 +3015,7 @@ var SessionManager = class {
     }
     const label = sessionLabel(dbPath);
     const log = prefixedLog(this.channel, label);
-    const folders = (vscode6.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+    const folders = (vscode7.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
     const projectRoot = projectRootForDb(dbPath, folders);
     this.warnIfNoProjectRoot(projectRoot, label);
     const debugPort = this.allocateDebugPort();
@@ -3166,7 +3154,7 @@ var SessionManager = class {
   reportDeadAfterRestart(session) {
     const message = `SciStack: ${session.label} has no server after the restart. Close its tab and open the database again.`;
     session.log.appendLine(message);
-    vscode6.window.showErrorMessage(message);
+    vscode7.window.showErrorMessage(message);
     return false;
   }
   /**
@@ -3178,7 +3166,7 @@ var SessionManager = class {
   async spawnReady(args, opts) {
     const interpreter = await resolvePythonPath();
     if (!interpreter) {
-      vscode6.window.showErrorMessage(
+      vscode7.window.showErrorMessage(
         "SciStack: Could not find a Python interpreter. Install the Python extension or set scistack.pythonPath in settings."
       );
       return void 0;
@@ -3196,7 +3184,7 @@ var SessionManager = class {
     const elapsed = () => `${((Date.now() - started) / 1e3).toFixed(1)}s`;
     let cancelled = false;
     try {
-      const timeout = vscode6.workspace.getConfiguration("scistack").get("startupTimeoutMs", 6e4);
+      const timeout = vscode7.workspace.getConfiguration("scistack").get("startupTimeoutMs", 6e4);
       const ready = await this.withStartupStatus(python, opts.label, () => {
         cancelled = true;
         opts.log.appendLine(`Startup cancelled by user after ${elapsed()}`);
@@ -3224,9 +3212,9 @@ var SessionManager = class {
    * calls `onCancel`, which stops the server.
    */
   withStartupStatus(python, label, onCancel, wait) {
-    return vscode6.window.withProgress(
+    return vscode7.window.withProgress(
       {
-        location: vscode6.ProgressLocation.Notification,
+        location: vscode7.ProgressLocation.Notification,
         title: `SciStack: starting ${label}`,
         cancellable: true
       },
@@ -3266,7 +3254,7 @@ var SessionManager = class {
     );
     if (verdict.kind === "mismatch" && !this.versionWarned) {
       this.versionWarned = true;
-      vscode6.window.showWarningMessage(verdict.message);
+      vscode7.window.showWarningMessage(verdict.message);
     }
   }
   /** The extension that is running — what loaded every panel's bundle. */
@@ -3274,7 +3262,7 @@ var SessionManager = class {
     return {
       version: this.context.extension.packageJSON.version,
       path: this.context.extensionPath,
-      mode: vscode6.ExtensionMode[this.context.extensionMode] ?? String(this.context.extensionMode)
+      mode: vscode7.ExtensionMode[this.context.extensionMode] ?? String(this.context.extensionMode)
     };
   }
   /**
@@ -3285,7 +3273,7 @@ var SessionManager = class {
     if (this.webviewWarned)
       return;
     this.webviewWarned = true;
-    vscode6.window.showWarningMessage(message);
+    vscode7.window.showWarningMessage(message);
   }
   /**
    * A debugpy port no other session is using.
@@ -3295,7 +3283,7 @@ var SessionManager = class {
    * session silently has no debugger at all.
    */
   allocateDebugPort() {
-    const cfg = vscode6.workspace.getConfiguration("scistack");
+    const cfg = vscode7.workspace.getConfiguration("scistack");
     if (!cfg.get("debug", false))
       return void 0;
     const base = cfg.get("debugPort", 5678);
@@ -3322,16 +3310,16 @@ var SessionManager = class {
     if (warnedNoWorkspaceFolder)
       return;
     warnedNoWorkspaceFolder = true;
-    vscode6.window.showWarningMessage(message);
+    vscode7.window.showWarningMessage(message);
   }
 };
 var warnedNoWorkspaceFolder = false;
 async function resolvePythonPath() {
-  const config = vscode6.workspace.getConfiguration("scistack");
+  const config = vscode7.workspace.getConfiguration("scistack");
   const configured = config.get("pythonPath");
   if (configured)
     return { path: configured, source: "scistack.pythonPath setting" };
-  const pythonExt = vscode6.extensions.getExtension("ms-python.python");
+  const pythonExt = vscode7.extensions.getExtension("ms-python.python");
   if (pythonExt) {
     if (!pythonExt.isActive)
       await pythonExt.activate();
@@ -3377,7 +3365,7 @@ var ACTION_LABELS = {
 };
 async function showDiagnosisMessage(diagnosis, channel) {
   const labels = diagnosis.actions.map((a) => ACTION_LABELS[a]);
-  const picked = await vscode6.window.showErrorMessage(diagnosis.message, ...labels);
+  const picked = await vscode7.window.showErrorMessage(diagnosis.message, ...labels);
   if (!picked)
     return;
   const action = diagnosis.actions.find((a) => ACTION_LABELS[a] === picked);
@@ -3386,18 +3374,18 @@ async function showDiagnosisMessage(diagnosis, channel) {
       channel.show(true);
       break;
     case "selectInterpreter":
-      await vscode6.commands.executeCommand("python.setInterpreter");
+      await vscode7.commands.executeCommand("python.setInterpreter");
       break;
     case "openSettings":
-      await vscode6.commands.executeCommand(
+      await vscode7.commands.executeCommand(
         "workbench.action.openSettings",
         "scistack.pythonPath"
       );
       break;
     case "copyInstallCommand":
       if (diagnosis.installCommand) {
-        await vscode6.env.clipboard.writeText(diagnosis.installCommand);
-        vscode6.window.showInformationMessage(
+        await vscode7.env.clipboard.writeText(diagnosis.installCommand);
+        vscode7.window.showInformationMessage(
           `SciStack: copied to clipboard \u2014 ${diagnosis.installCommand}`
         );
       }
@@ -3425,7 +3413,7 @@ var KEEP_ROOT = "Keep the exporter's folder";
 var CHOOSE_ROOT = "Choose my folder\u2026";
 var LATER_ROOT = "Decide later (edit the entities file)";
 async function importProjectBundle(log, openProject) {
-  const picked = await vscode7.window.showOpenDialog({
+  const picked = await vscode8.window.showOpenDialog({
     canSelectFiles: true,
     canSelectMany: false,
     filters: { "SciStack project": [PROJECT_BUNDLE_EXTENSION.slice(1)] },
@@ -3436,7 +3424,7 @@ async function importProjectBundle(log, openProject) {
   const bundle = picked[0].fsPath;
   const interpreter = await resolvePythonPath();
   if (!interpreter) {
-    vscode7.window.showErrorMessage("SciStack: no Python interpreter found (set scistack.pythonPath).");
+    vscode8.window.showErrorMessage("SciStack: no Python interpreter found (set scistack.pythonPath).");
     return;
   }
   const python = interpreter.path;
@@ -3445,21 +3433,21 @@ async function importProjectBundle(log, openProject) {
     await runCli(python, buildInfoArgs(bundle), void 0, log)
   );
   if (!infoAnswer.ok) {
-    vscode7.window.showErrorMessage(`SciStack: cannot read ${path7.basename(bundle)}: ${infoAnswer.error}`);
+    vscode8.window.showErrorMessage(`SciStack: cannot read ${path7.basename(bundle)}: ${infoAnswer.error}`);
     return;
   }
   const info = infoAnswer.info;
-  const parent = await vscode7.window.showOpenDialog({
+  const parent = await vscode8.window.showOpenDialog({
     canSelectFiles: false,
     canSelectFolders: true,
     canSelectMany: false,
     openLabel: "Create the project in here",
     title: `Where should the new project "${info.package ?? "project"}" go?`,
-    defaultUri: vscode7.workspace.workspaceFolders?.[0]?.uri
+    defaultUri: vscode8.workspace.workspaceFolders?.[0]?.uri
   });
   if (!parent || parent.length === 0)
     return;
-  const folderName = await vscode7.window.showInputBox({
+  const folderName = await vscode8.window.showInputBox({
     prompt: "New project folder name (must not hold a project yet)",
     value: info.package ?? path7.basename(bundle, PROJECT_BUNDLE_EXTENSION),
     validateInput: (v) => v.trim() && !/[\\/]/.test(v) ? null : "A folder name, without separators"
@@ -3468,14 +3456,14 @@ async function importProjectBundle(log, openProject) {
     return;
   const into = path7.join(parent[0].fsPath, folderName.trim());
   const exporterBranches = info.schema_branches ?? [info.schema_keys];
-  const schemaInput = await vscode7.window.showInputBox({
+  const schemaInput = await vscode8.window.showInputBox({
     prompt: "Your schema keys, top-down; a semicolon starts another branch (the exporter's are suggested)",
     value: formatSchemaText(exporterBranches),
     validateInput: (v) => {
       const parsed = parseSchemaText(v);
       if (parsed.error)
         return parsed.error;
-      return { message: describeSchema(parsed.branches), severity: vscode7.InputBoxValidationSeverity.Info };
+      return { message: describeSchema(parsed.branches), severity: vscode8.InputBoxValidationSeverity.Info };
     }
   });
   if (schemaInput === void 0)
@@ -3485,7 +3473,7 @@ async function importProjectBundle(log, openProject) {
   const keyMap = {};
   const free = schema.filter((k) => !info.schema_keys.includes(k));
   for (const key of keysNeedingAChoice(info.schema_keys, schema)) {
-    const choice = await vscode7.window.showQuickPick([...free, DROP], {
+    const choice = await vscode8.window.showQuickPick([...free, DROP], {
       title: `The exporter's key "${key}" is not in your schema`,
       placeHolder: `Which of your keys is "${key}"?`
     });
@@ -3501,7 +3489,7 @@ async function importProjectBundle(log, openProject) {
   const pathRoots = {};
   for (const p of info.path_inputs) {
     const was = p.root_folders.length ? p.root_folders.join(", ") : "(project root)";
-    const choice = await vscode7.window.showQuickPick([CHOOSE_ROOT, KEEP_ROOT, LATER_ROOT], {
+    const choice = await vscode8.window.showQuickPick([CHOOSE_ROOT, KEEP_ROOT, LATER_ROOT], {
       title: `PathInput "${p.name}": ${p.templates.join(" | ")}`,
       placeHolder: `Raw files are not in the bundle. The exporter's folder: ${was}`
     });
@@ -3509,7 +3497,7 @@ async function importProjectBundle(log, openProject) {
       return;
     if (choice !== CHOOSE_ROOT)
       continue;
-    const folder = await vscode7.window.showOpenDialog({
+    const folder = await vscode8.window.showOpenDialog({
       canSelectFiles: false,
       canSelectFolders: true,
       canSelectMany: false,
@@ -3520,7 +3508,7 @@ async function importProjectBundle(log, openProject) {
   }
   let importHistory = false;
   if (info.has_history) {
-    const choice = await vscode7.window.showQuickPick(
+    const choice = await vscode8.window.showQuickPick(
       [
         { label: "Import history", detail: "Loaded live when the bundle carries its data and the schema is kept; otherwise kept as files in .scistack/imported/run-history/", yes: true },
         { label: "Skip history", detail: "The new database holds only your own results", yes: false }
@@ -3533,7 +3521,7 @@ async function importProjectBundle(log, openProject) {
   }
   let valueRules;
   if (asksAboutValueRules(info, importHistory, schema)) {
-    const choice = await vscode7.window.showQuickPick(
+    const choice = await vscode8.window.showQuickPick(
       [
         { label: "Same data", detail: "Apply all its rules, including marks, exclusions and declared values at specific subjects or sessions", yes: true },
         { label: "Other data", detail: "Apply only the rules about keys (key types, shared / per parent); the rest stay in the imported run history, unapplied", yes: false }
@@ -3554,23 +3542,23 @@ async function importProjectBundle(log, openProject) {
     importHistory,
     valueRules
   });
-  const answer = await vscode7.window.withProgress(
-    { location: vscode7.ProgressLocation.Notification, title: `Importing ${path7.basename(bundle)}\u2026` },
+  const answer = await vscode8.window.withProgress(
+    { location: vscode8.ProgressLocation.Notification, title: `Importing ${path7.basename(bundle)}\u2026` },
     async () => parseCliJson(await runCli(python, args, void 0, log))
   );
   if (!answer.ok) {
-    vscode7.window.showErrorMessage(`SciStack import failed: ${answer.error}`);
+    vscode8.window.showErrorMessage(`SciStack import failed: ${answer.error}`);
     return;
   }
   const report = answer.report;
-  const doc = await vscode7.workspace.openTextDocument({
+  const doc = await vscode8.workspace.openTextDocument({
     language: "markdown",
     content: formatImportReport(report)
   });
-  await vscode7.window.showTextDocument(doc, { preview: false });
+  await vscode8.window.showTextDocument(doc, { preview: false });
   const INSTALL = "Trust, Install and Open";
   const OPEN = "Trust and Open";
-  const open = await vscode7.window.showWarningMessage(
+  const open = await vscode8.window.showWarningMessage(
     `Imported "${report.package}" into ${report.root}. Opening it loads the bundle's code, which runs its Python module-level code. Installing what it needs runs those packages' code too (only missing packages; on any conflict nothing is installed). Only continue if you trust it.`,
     { modal: true },
     INSTALL,
@@ -3579,26 +3567,26 @@ async function importProjectBundle(log, openProject) {
   if (open !== INSTALL && open !== OPEN)
     return;
   if (open === INSTALL) {
-    const answer2 = await vscode7.window.withProgress(
-      { location: vscode7.ProgressLocation.Notification, title: `Installing what ${report.package} needs\u2026` },
+    const answer2 = await vscode8.window.withProgress(
+      { location: vscode8.ProgressLocation.Notification, title: `Installing what ${report.package} needs\u2026` },
       async () => parseCliJson(
         await runCli(python, buildInstallArgs(report.root), void 0, log)
       )
     );
     if (!answer2.ok) {
-      vscode7.window.showWarningMessage(`SciStack: install did not run: ${answer2.error}`);
+      vscode8.window.showWarningMessage(`SciStack: install did not run: ${answer2.error}`);
     } else {
       const msg = describeInstall(answer2.install);
       if (answer2.install.status === "installed" || answer2.install.status === "nothing") {
-        vscode7.window.showInformationMessage(`SciStack: ${msg}`);
+        vscode8.window.showInformationMessage(`SciStack: ${msg}`);
       } else {
-        vscode7.window.showWarningMessage(`SciStack: ${msg}`);
+        vscode8.window.showWarningMessage(`SciStack: ${msg}`);
       }
     }
   }
-  const folders = vscode7.workspace.workspaceFolders ?? [];
+  const folders = vscode8.workspace.workspaceFolders ?? [];
   if (!folders.some((f) => path7.resolve(f.uri.fsPath) === path7.resolve(report.root))) {
-    vscode7.workspace.updateWorkspaceFolders(folders.length, 0, { uri: vscode7.Uri.file(report.root) });
+    vscode8.workspace.updateWorkspaceFolders(folders.length, 0, { uri: vscode8.Uri.file(report.root) });
     log.appendLine(`[bundle] added ${report.root} to the workspace`);
   }
   await openProject(report.db_path);
@@ -3606,7 +3594,7 @@ async function importProjectBundle(log, openProject) {
 
 // src/plotPanel.ts
 var path8 = __toESM(require("path"));
-var vscode8 = __toESM(require("vscode"));
+var vscode9 = __toESM(require("vscode"));
 var PlotPanel = class _PlotPanel {
   constructor(context, session, target, column) {
     this.context = context;
@@ -3617,7 +3605,7 @@ var PlotPanel = class _PlotPanel {
     };
     this.unregisterTheme = () => {
     };
-    this.panel = vscode8.window.createWebviewPanel(
+    this.panel = vscode9.window.createWebviewPanel(
       "scistack.plot",
       this.title(),
       // The pipeline's own group: a sibling tab at full width, not a split.
@@ -3629,7 +3617,7 @@ var PlotPanel = class _PlotPanel {
         // in the background.
         retainContextWhenHidden: true,
         localResourceRoots: [
-          vscode8.Uri.file(path8.join(context.extensionPath, "dist", "webview"))
+          vscode9.Uri.file(path8.join(context.extensionPath, "dist", "webview"))
         ]
       }
     );
@@ -3659,19 +3647,27 @@ var PlotPanel = class _PlotPanel {
           );
           return;
         }
+        if (method === "reveal_in_editor") {
+          const result = await revealInEditor(
+            msg.params ?? {},
+            this.session.log
+          );
+          this.panel.webview.postMessage({ id: msg.id, result });
+          return;
+        }
         if (method === "show_warning") {
           const message = String(msg.params?.message ?? "");
           this.session.log.appendLine(`[plot] show_warning: ${message}`);
-          void vscode8.window.showWarningMessage(`SciStack: ${message}`);
+          void vscode9.window.showWarningMessage(`SciStack: ${message}`);
           this.panel.webview.postMessage({ id: msg.id, result: { shown: true } });
           return;
         }
         if (method === "pick_save_path") {
           try {
             const params = msg.params ?? {};
-            const folder = vscode8.workspace.workspaceFolders?.[0]?.uri;
-            const uri = await vscode8.window.showSaveDialog({
-              defaultUri: folder ? vscode8.Uri.joinPath(folder, params.defaultName ?? "figure.png") : void 0,
+            const folder = vscode9.workspace.workspaceFolders?.[0]?.uri;
+            const uri = await vscode9.window.showSaveDialog({
+              defaultUri: folder ? vscode9.Uri.joinPath(folder, params.defaultName ?? "figure.png") : void 0,
               // The panel sends the ONE format its dropdown selected, so the
               // dialog cannot offer a second answer to a question already
               // asked — the backend honours the dropdown either way.
@@ -3691,7 +3687,7 @@ var PlotPanel = class _PlotPanel {
         }
         if (method === "open_stat_panel") {
           const params = msg.params ?? {};
-          await vscode8.commands.executeCommand("scistack.openPlotPanel", {
+          await vscode9.commands.executeCommand("scistack.openPlotPanel", {
             view: "stat",
             variable: params.variable ?? this.target.variable,
             seed: params.seed,
@@ -3705,7 +3701,7 @@ var PlotPanel = class _PlotPanel {
           return;
         }
         if (method === "open_plot_panel") {
-          await vscode8.commands.executeCommand("scistack.openPlotPanel", {
+          await vscode9.commands.executeCommand("scistack.openPlotPanel", {
             ...msg.params ?? {},
             sessionId: this.session.id
           });
@@ -3721,11 +3717,11 @@ var PlotPanel = class _PlotPanel {
         }
         if (method === "pick_save_folder") {
           try {
-            const uris = await vscode8.window.showOpenDialog({
+            const uris = await vscode9.window.showOpenDialog({
               canSelectFiles: false,
               canSelectFolders: true,
               canSelectMany: false,
-              defaultUri: vscode8.workspace.workspaceFolders?.[0]?.uri,
+              defaultUri: vscode9.workspace.workspaceFolders?.[0]?.uri,
               openLabel: "Save figures here"
             });
             this.panel.webview.postMessage({
@@ -3766,7 +3762,7 @@ var PlotPanel = class _PlotPanel {
       target,
       // This session's pipeline group, so the figure is a sibling tab of the
       // canvas it came from rather than a split the user did not ask for.
-      options.column ?? session.dagPanel?.viewColumn ?? vscode8.ViewColumn.One
+      options.column ?? session.dagPanel?.viewColumn ?? vscode9.ViewColumn.One
     );
   }
   /** Post a message into this panel's webview (the `MessageSink` contract). */
@@ -3805,10 +3801,10 @@ var PlotPanel = class _PlotPanel {
     const webviewDir = path8.join(this.context.extensionPath, "dist", "webview");
     const webview = this.panel.webview;
     const scriptUri = webview.asWebviewUri(
-      vscode8.Uri.file(path8.join(webviewDir, "index.js"))
+      vscode9.Uri.file(path8.join(webviewDir, "index.js"))
     );
     const styleUri = webview.asWebviewUri(
-      vscode8.Uri.file(path8.join(webviewDir, "index.css"))
+      vscode9.Uri.file(path8.join(webviewDir, "index.css"))
     );
     const nonce = getNonce3();
     const target = JSON.stringify({
@@ -3872,15 +3868,15 @@ var sessions;
 var outputChannel;
 var statusItem = null;
 function activate(context) {
-  outputChannel = vscode9.window.createOutputChannel("SciStack");
+  outputChannel = vscode10.window.createOutputChannel("SciStack");
   sessions = new SessionManager(context, outputChannel);
   sessions.onDidChange(updateStatusBar);
   const me = sessions.extensionIdentity();
   outputChannel.appendLine(`SciStack extension ${me.version} (${me.mode}) loaded from ${me.path}`);
-  const openPipeline = vscode9.commands.registerCommand(
+  const openPipeline = vscode10.commands.registerCommand(
     "scistack.openPipeline",
     async () => {
-      const dbChoice = await vscode9.window.showQuickPick(
+      const dbChoice = await vscode10.window.showQuickPick(
         ["Open existing database", "Create new database"],
         { placeHolder: "SciStack: Open or create a .duckdb file?" }
       );
@@ -3889,30 +3885,30 @@ function activate(context) {
       let dbPath;
       let schemaKeys;
       if (dbChoice === "Open existing database") {
-        const dbUris = await vscode9.window.showOpenDialog({
+        const dbUris = await vscode10.window.showOpenDialog({
           canSelectFiles: true,
           canSelectFolders: false,
           canSelectMany: false,
           filters: { "DuckDB Database": ["duckdb"] },
           title: "Select SciStack Database",
-          defaultUri: vscode9.workspace.workspaceFolders?.[0]?.uri
+          defaultUri: vscode10.workspace.workspaceFolders?.[0]?.uri
         });
         if (!dbUris || dbUris.length === 0)
           return;
         dbPath = dbUris[0].fsPath;
       } else {
-        const folderUris = await vscode9.window.showOpenDialog({
+        const folderUris = await vscode10.window.showOpenDialog({
           canSelectFiles: false,
           canSelectFolders: true,
           canSelectMany: false,
           title: "Select folder for new SciStack database",
           openLabel: "Select Folder",
-          defaultUri: vscode9.workspace.workspaceFolders?.[0]?.uri
+          defaultUri: vscode10.workspace.workspaceFolders?.[0]?.uri
         });
         if (!folderUris || folderUris.length === 0)
           return;
         const folderPath = folderUris[0].fsPath;
-        const nameInput = await vscode9.window.showInputBox({
+        const nameInput = await vscode10.window.showInputBox({
           prompt: "Database filename",
           placeHolder: "e.g. my_pipeline.duckdb",
           validateInput: (v) => {
@@ -3929,7 +3925,7 @@ function activate(context) {
           return;
         const fileName = nameInput.trim().endsWith(".duckdb") ? nameInput.trim() : `${nameInput.trim()}.duckdb`;
         dbPath = path9.join(folderPath, fileName);
-        const keysInput = await vscode9.window.showInputBox({
+        const keysInput = await vscode10.window.showInputBox({
           prompt: "Schema keys (comma-separated, top-down; a semicolon starts another branch)",
           placeHolder: "e.g. subject, session   or   brand, category, item; brand, location, person",
           // The rules are scifor's SchemaTree.from_paths; the live line shows
@@ -3938,7 +3934,7 @@ function activate(context) {
             const parsed = parseSchemaText(v);
             if (parsed.error)
               return parsed.error;
-            return { message: describeSchema(parsed.branches), severity: vscode9.InputBoxValidationSeverity.Info };
+            return { message: describeSchema(parsed.branches), severity: vscode10.InputBoxValidationSeverity.Info };
           }
         });
         if (!keysInput)
@@ -3949,12 +3945,12 @@ function activate(context) {
       updateStatusBar();
     }
   );
-  const restartPython = vscode9.commands.registerCommand(
+  const restartPython = vscode10.commands.registerCommand(
     "scistack.restartPython",
     async () => {
       const session = sessions.resolveForCommand("restartPython");
       if (!session) {
-        vscode9.window.showWarningMessage(
+        vscode10.window.showWarningMessage(
           'SciStack: No pipeline has been opened yet \u2014 run "SciStack: Open Pipeline" first.'
         );
         return;
@@ -3962,24 +3958,24 @@ function activate(context) {
       outputChannel.appendLine(`Restarting the Python process for ${session.label}...`);
       const ok = await sessions.restart(session);
       if (ok) {
-        vscode9.window.showInformationMessage(
+        vscode10.window.showInformationMessage(
           `SciStack: Python process restarted for ${session.label}.`
         );
       }
     }
   );
-  const switchSession = vscode9.commands.registerCommand(
+  const switchSession = vscode10.commands.registerCommand(
     "scistack.switchSession",
     async () => {
       const open = sessions.all();
       if (open.length === 0) {
-        vscode9.window.showInformationMessage(
+        vscode10.window.showInformationMessage(
           'SciStack: no database is open \u2014 run "SciStack: Open Pipeline".'
         );
         return;
       }
       const active = sessions.active;
-      const picked = await vscode9.window.showQuickPick(
+      const picked = await vscode10.window.showQuickPick(
         open.map((s) => ({
           label: s === active ? `$(check) ${s.label}` : s.label,
           description: s.dbPath,
@@ -3994,7 +3990,7 @@ function activate(context) {
       sessions.setActive(picked.session.id);
     }
   );
-  const showSessions = vscode9.commands.registerCommand(
+  const showSessions = vscode10.commands.registerCommand(
     "scistack.showSessions",
     () => {
       outputChannel.appendLine("");
@@ -4011,12 +4007,12 @@ function activate(context) {
       outputChannel.show(true);
     }
   );
-  const showMatlabRuns = vscode9.commands.registerCommand(
+  const showMatlabRuns = vscode10.commands.registerCommand(
     "scistack.showMatlabRuns",
     async () => {
       const session = sessions.resolveForCommand("showMatlabRuns");
       if (!session) {
-        vscode9.window.showInformationMessage(
+        vscode10.window.showInformationMessage(
           "SciStack: no database is open."
         );
         return;
@@ -4039,11 +4035,11 @@ function activate(context) {
         outputChannel.appendLine("=== end of MATLAB run state ===");
         outputChannel.show(true);
       } catch (err) {
-        vscode9.window.showErrorMessage(`SciStack: could not read MATLAB run state \u2014 ${err}`);
+        vscode10.window.showErrorMessage(`SciStack: could not read MATLAB run state \u2014 ${err}`);
       }
     }
   );
-  const openPlotPanel = vscode9.commands.registerCommand(
+  const openPlotPanel = vscode10.commands.registerCommand(
     "scistack.openPlotPanel",
     async (target = {}) => {
       const session = await sessionForPlot(target);
@@ -4055,38 +4051,38 @@ function activate(context) {
       PlotPanel.show(context, session, target);
     }
   );
-  const plotVariable = vscode9.commands.registerCommand(
+  const plotVariable = vscode10.commands.registerCommand(
     "scistack.plotVariable",
     async () => {
-      const variable = await vscode9.window.showInputBox({
+      const variable = await vscode10.window.showInputBox({
         prompt: "Variable type to plot",
         placeHolder: "e.g. StepLength"
       });
       if (!variable)
         return;
-      await vscode9.commands.executeCommand("scistack.openPlotPanel", {
+      await vscode10.commands.executeCommand("scistack.openPlotPanel", {
         variable: variable.trim(),
         from: "palette"
       });
     }
   );
-  const summarizeVariable = vscode9.commands.registerCommand(
+  const summarizeVariable = vscode10.commands.registerCommand(
     "scistack.summarizeVariable",
     async () => {
-      const variable = await vscode9.window.showInputBox({
+      const variable = await vscode10.window.showInputBox({
         prompt: "Variable type to summarize",
         placeHolder: "e.g. StepLength"
       });
       if (!variable)
         return;
-      await vscode9.commands.executeCommand("scistack.openPlotPanel", {
+      await vscode10.commands.executeCommand("scistack.openPlotPanel", {
         view: "stat",
         variable: variable.trim(),
         from: "palette"
       });
     }
   );
-  const importBundle = vscode9.commands.registerCommand(
+  const importBundle = vscode10.commands.registerCommand(
     "scistack.importProjectBundle",
     async () => {
       await importProjectBundle(outputChannel, async (dbPath) => {
@@ -4095,27 +4091,27 @@ function activate(context) {
       });
     }
   );
-  const plotCsv = vscode9.commands.registerCommand(
+  const plotCsv = vscode10.commands.registerCommand(
     "scistack.plotCsv",
     async (uri) => {
-      const target = uri?.fsPath ?? (await vscode9.window.showOpenDialog({
+      const target = uri?.fsPath ?? (await vscode10.window.showOpenDialog({
         canSelectMany: false,
         filters: { "CSV files": ["csv"] }
       }))?.[0]?.fsPath;
       if (!target)
         return;
-      await vscode9.commands.executeCommand("scistack.openPlotPanel", {
+      await vscode10.commands.executeCommand("scistack.openPlotPanel", {
         csvPath: target,
         from: "csv"
       });
     }
   );
-  const sideView = vscode9.window.registerWebviewViewProvider(
+  const sideView = vscode10.window.registerWebviewViewProvider(
     SIDE_VIEW_ID,
     new SidePanelProvider(context, sessions, outputChannel),
     { webviewOptions: { retainContextWhenHidden: true } }
   );
-  const revealStep = vscode9.commands.registerCommand(
+  const revealStep = vscode10.commands.registerCommand(
     "scistack.revealStep",
     (sessionId, nodeId, variables, states) => {
       const session = sessions.resolveForCommand("revealStep", sessionId);
@@ -4131,7 +4127,7 @@ function activate(context) {
       outputChannel.appendLine(`[side] revealStep ${nodeId} \u2192 data view (${(states ?? []).join(",") || "all"})`);
     }
   );
-  const cleanUpOutdated = vscode9.commands.registerCommand(
+  const cleanUpOutdated = vscode10.commands.registerCommand(
     "scistack.cleanUpOutdated",
     (item) => {
       const session = sessions.resolveForCommand("cleanUpOutdated", item?.sessionId);
@@ -4164,7 +4160,7 @@ async function sessionForPlot(target) {
   }
   const session = sessions.resolveForCommand("openPlotPanel", target.sessionId);
   if (!session) {
-    vscode9.window.showWarningMessage(
+    vscode10.window.showWarningMessage(
       "SciStack: Open a pipeline first \u2014 plotting a variable needs its database."
     );
     return void 0;
@@ -4179,7 +4175,7 @@ function updateStatusBar() {
     return;
   }
   if (!statusItem) {
-    statusItem = vscode9.window.createStatusBarItem(vscode9.StatusBarAlignment.Left, 100);
+    statusItem = vscode10.window.createStatusBarItem(vscode10.StatusBarAlignment.Left, 100);
     statusItem.command = "scistack.switchSession";
   }
   const others = sessions.size - 1;
