@@ -12,7 +12,6 @@ from __future__ import annotations
 import base64
 import logging
 import shutil
-import traceback
 from pathlib import Path
 from typing import Any, Callable
 
@@ -83,6 +82,7 @@ def save(db, node_id: str, path: str, *, figure_index: int = 0) -> dict:
 def _with_figure(db, node_id: str, index: int, show: Callable[[Any], dict], label: str) -> dict:
     from scidb import preview_figure
     from scidb.run.pipeline import Pipeline
+    from scifor.failures import run_failure, stopped_run_of
 
     from scistack_gui.domain.visibility import Visibility
     from scistack_gui.runtime.db import db_connection
@@ -106,15 +106,15 @@ def _with_figure(db, node_id: str, index: int, show: Callable[[Any], dict], labe
                 preview = preview_figure(pipe.steps, show=show, index=index)
         except Exception as exc:
             logger.info("[plot] node %s (%s) did not draw", node_id, function, exc_info=True)
-            frames = traceback.extract_tb(exc.__traceback__)
-            own = getattr(getattr(fn, "__code__", None), "co_filename", None)
-            start = next((i for i, f in enumerate(frames) if f.filename == own), None)
-            if start is None:
-                return _failed(f"{type(exc).__name__}: {exc}")
-            return _failed(
-                f"{function} raised {type(exc).__name__}: {exc}",
-                "".join(traceback.format_list(frames[start:])) + f"{type(exc).__name__}: {exc}",
+            # Which frames are the user's is scifor's to say (its frame_origin).
+            stopped = stopped_run_of(exc)
+            failure = stopped.failure if stopped else run_failure(exc, fn_name=function)
+            if failure.user_frame is None:
+                return _failed(failure.reason)
+            trace = "".join(
+                f'  File "{f.file}", line {f.line}, in {f.function}\n    {f.code}\n' for f in failure.frames
             )
+            return _failed(f"{function} raised {failure.reason}", trace + failure.reason)
 
     if not preview.figures:
         return _failed(f"{function} has no data to draw. Check its inputs and locations on the canvas.")

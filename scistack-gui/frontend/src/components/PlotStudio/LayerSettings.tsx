@@ -273,7 +273,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
               const refused = (!k.available || Boolean(k.on_top)) && k !== current
               return (
                 <option key={k.id ?? k.kind} value={k.id ?? k.kind} disabled={refused} title={(k.on_top || k.reason) ?? undefined} data-reason={(k.on_top || k.reason) ?? undefined}>
-                  {KIND_LABELS[k.kind] ?? k.kind}
+                  {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
                 </option>
               )
             })}

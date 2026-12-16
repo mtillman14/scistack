@@ -12,6 +12,8 @@ sham before stim), so a test can only pass if the order was stated.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pandas as pd
 import pytest
 
@@ -68,7 +70,11 @@ def _run(source: str, table: LongTable):
 
 def test_x_and_hue_orders_are_stated(table):
     source = generate_plot_function(_coloured_bar(), table)
-    assert f"_x_order = {NESTED!r}" in source, "the nested x order, composed, declared first"
+    # show_missing_levels is off by default: the frame's own leaves, in the
+    # composed order.
+    assert f"_x_order = [_k for _k in {NESTED!r} if _k in _x_present]" in source, "the nested x order, composed, declared first"
+    kept = generate_plot_function(replace(_coloured_bar(), show_missing_levels=True), table)
+    assert f"_x_order = {NESTED!r}" in kept, "on: the whole plot's leaves, baked in"
     assert "order=_x_order" in source
     assert "hue_order=_hue_order" in source
     assert "['stim', 'sham']" in source

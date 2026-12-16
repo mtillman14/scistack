@@ -689,7 +689,7 @@ export function LayerRows({
                       disabled={refused}
                       title={(refused ? k.on_top : k.reason) ?? undefined}
                     >
-                      {KIND_LABELS[k.kind] ?? k.kind}
+                      {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
                     </option>
                   )
                 })}

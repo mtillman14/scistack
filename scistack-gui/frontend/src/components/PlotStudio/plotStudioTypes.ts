@@ -161,6 +161,9 @@ export interface TableInfo {
 /** One kind of the plot-type grid: a tile (`kindTiles.KindTile`, the one owner
  *  of the tile fields) plus what the grid shows about it. */
 export interface KindInfo extends KindTile {
+  /** The backend's own words for this kind, shown instead of KIND_LABELS
+   *  ("Axis line (event marker)", `capability.py`). */
+  label?: string
   reason: string | null
   /** Whether picking this kind reduces a 1-D measure to one value per record
    *  first. The kind IS the request to collapse; there is no separate toggle. */

@@ -217,7 +217,7 @@ def test_unkeyed_columns_are_a_chip_that_cannot_make_figures():
     assert report["keys"]["ColName"]["kind"] == "columns"
     assert report["layers"][gait.VARIABLE]["rows"]["panel"] == ["ColName"]
     refused = {m["row"]: m["reason"] for m in report["moves"] if m["key"] == "ColName" and not m["available"]}
-    assert set(refused) == {"figure", "average"}
+    assert set(refused) == {"figure"}, "averaging them is allowed (test_unkeyed_columns_can_be_averaged...)"
     move, after = _move(spec, "ColName", "mark")
     assert move["counts"]["marks"] == 6
     assert _drawn(after) == {"figures": 44, "panels": 1, "marks": 6}
