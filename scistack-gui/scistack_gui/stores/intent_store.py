@@ -345,7 +345,6 @@ def delete_statements(
     scope: str | None = None,
     key: str | None = None,
     subject_kind: str | None = None,
-    ref_prefix: str | None = None,
 ) -> int:
     """Delete the statements matching every given filter. Returns the count.
 
@@ -366,9 +365,6 @@ def delete_statements(
     if subject_kind is not None:
         clauses.append("subject_kind = ?")
         params.append(subject_kind)
-    if ref_prefix:
-        clauses.append("subject_ref LIKE ?")
-        params.append(ref_prefix.replace("%", "\\%") + "%")
     where = " AND ".join(clauses)
     return _remove_where(db, where, params, f"removing {aspect}")
 
@@ -1074,12 +1070,6 @@ def hide_node(db, node_id: str, pipeline_id: str) -> None:
 def unhide_node(db, node_id: str, pipeline_id: str) -> int:
     return delete_statements(
         db, aspect=ASPECT_HIDDEN, subject_ref=node_id, scope=pipeline_id, key=HIDDEN_NODE_KEY
-    )
-
-
-def unhide_nodes_by_prefix(db, prefix: str, pipeline_id: str) -> int:
-    return delete_statements(
-        db, aspect=ASPECT_HIDDEN, ref_prefix=prefix, scope=pipeline_id, key=HIDDEN_NODE_KEY
     )
 
 

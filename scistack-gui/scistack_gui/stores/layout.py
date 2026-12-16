@@ -338,7 +338,6 @@ def write_manual_node(
     pipeline_store.unhide_node(db, node_id, pipeline_id)
     from scistack_gui.ids import (
         NODE_TYPE_PREFIXES,
-        fn_nodes_prefix,
         legacy_fn_node_id,
     )
 
@@ -350,13 +349,11 @@ def write_manual_node(
             label,
         )
         if node_type == "functionNode":
-            # DB-derived function nodes use composite ``fn__{label}__{call_id}``
-            # IDs — there can be multiple canonical nodes per label.  Unhide
-            # every call-site node sharing the label.
-            pipeline_store.unhide_nodes_by_prefix(db, fn_nodes_prefix(label), pipeline_id)
+            # The function's removed HISTORY nodes come back (there can be
+            # several per label). Its removed hand-placed nodes do not.
+            pipeline_store.unhide_history_fn_nodes(db, label, pipeline_id)
             # Also unhide the legacy fn__{label} form for older layouts.
             pipeline_store.unhide_node(db, legacy_fn_node_id(label), pipeline_id)
-            logger.debug("[layout] Unhid all function nodes with label=%r", label)
         else:
             canonical_id = f"{prefix}{label}"
             pipeline_store.unhide_node(db, canonical_id, pipeline_id)

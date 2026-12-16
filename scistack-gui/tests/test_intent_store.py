@@ -284,12 +284,14 @@ class TestHidden:
         pipeline_store.unhide_node(populated_db, "fn__x__1", "pipe_a")
         assert "fn__x__1" not in pipeline_store.get_hidden_node_ids(populated_db, "pipe_a")
 
-    def test_unhide_by_prefix(self, populated_db):
-        pipeline_store.hide_node(populated_db, "fn__x__1", "main")
-        pipeline_store.hide_node(populated_db, "fn__x__2", "main")
-        pipeline_store.hide_node(populated_db, "fn__y__1", "main")
-        pipeline_store.unhide_nodes_by_prefix(populated_db, "fn__x__", "main")
-        assert pipeline_store.get_hidden_node_ids(populated_db, "main") == {"fn__y__1"}
+    def test_unhide_history_fn_nodes(self, populated_db):
+        """Only the named function's history nodes; not its hand-placed ones."""
+        mine = ["fn__x__0123456789abcdef", "fn__x__fedcba9876543210"]
+        others = {"fn__x__abc123", "fn__y__0123456789abcdef"}
+        for nid in [*mine, *others]:
+            pipeline_store.hide_node(populated_db, nid, "main")
+        assert pipeline_store.unhide_history_fn_nodes(populated_db, "x", "main") == mine
+        assert pipeline_store.get_hidden_node_ids(populated_db, "main") == others
 
     def test_hidden_combos_are_global_and_listed_by_function(self, populated_db):
         pipeline_store.hide_combo(populated_db, "fn__f__abc", "f", {"k": "1"})

@@ -380,13 +380,13 @@ class TestScopedHiding:
         assert self.NODE_ID not in pipeline_store.get_hidden_node_ids(db, "pipe_a")
         assert self.NODE_ID in pipeline_store.get_hidden_node_ids(db, "pipe_b")
 
-    def test_unhide_nodes_by_prefix_scoped(self, populated_db):
+    def test_unhide_history_fn_nodes_scoped(self, populated_db):
         db = populated_db
-        pipeline_store.hide_node(db, "fn__bandpass_filter__abc123", "pipe_a")
-        pipeline_store.hide_node(db, "fn__bandpass_filter__def456", "pipe_b")
-        pipeline_store.unhide_nodes_by_prefix(db, "fn__bandpass_filter__", "pipe_a")
+        pipeline_store.hide_node(db, "fn__bandpass_filter__0123456789abcdef", "pipe_a")
+        pipeline_store.hide_node(db, "fn__bandpass_filter__fedcba9876543210", "pipe_b")
+        pipeline_store.unhide_history_fn_nodes(db, "bandpass_filter", "pipe_a")
         assert pipeline_store.get_hidden_node_ids(db, "pipe_a") == set()
-        assert "fn__bandpass_filter__def456" in pipeline_store.get_hidden_node_ids(
+        assert "fn__bandpass_filter__fedcba9876543210" in pipeline_store.get_hidden_node_ids(
             db, "pipe_b"
         )
 

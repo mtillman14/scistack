@@ -1783,20 +1783,41 @@ def unhide_node(db, node_id: str, pipeline_id: str = ROOT_SCOPE) -> None:
     intent_store.unhide_node(db, node_id, pipeline_id)
 
 
-def unhide_nodes_by_prefix(
-    db, prefix: str, pipeline_id: str = ROOT_SCOPE
-) -> None:
-    """Remove all of ``pipeline_id``'s hidden nodes whose IDs start with
-    ``prefix``.
+def unhide_history_fn_nodes(
+    db, fn_name: str, pipeline_id: str = ROOT_SCOPE
+) -> list[str]:
+    """Bring back *fn_name*'s removed history nodes on ``pipeline_id``: the
+    ones a run made (``fn__{fn}__{16-hex token}``). Returns their ids.
 
-    Used when a user re-adds a function node by label: composite DB-derived
-    IDs (``fn__{label}__{call_id}``) don't match a single canonical ID, so
-    we unhide every call-site node sharing the prefix.
+    Called when the user places the function again, the gesture that restores
+    nodes built from its recorded runs. A node the user placed by hand (a short
+    random suffix) and then removed stays removed: it is an occurrence of its
+    own, and placing a new one says nothing about it. Until 2026-12-16 this
+    matched every node of the function, and since a removed node keeps its
+    stored row, each re-placement brought all earlier removed ones back.
     """
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
+    from scistack_gui.ids import fn_nodes_prefix, parse_fn_node_id
 
-    intent_store.unhide_nodes_by_prefix(db, prefix, pipeline_id)
+    restored, left = [], []
+    for nid in sorted(get_hidden_node_ids(db, pipeline_id)):
+        if not str(nid).startswith(fn_nodes_prefix(fn_name)):
+            continue
+        parsed = parse_fn_node_id(nid)
+        if parsed is not None and parsed[0] == fn_name:
+            unhide_node(db, nid, pipeline_id)
+            restored.append(nid)
+        else:
+            left.append(nid)
+    if restored or left:
+        logger.info(
+            "[pipeline_store] '%s' placed on %s: history node(s) brought back %s; "
+            "removed hand-placed node(s) left removed %s",
+            fn_name,
+            pipeline_id,
+            restored,
+            left,
+        )
+    return restored
 
 
 def get_hidden_node_ids(db, pipeline_id: str = ROOT_SCOPE) -> set[str]:

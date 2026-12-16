@@ -38,6 +38,21 @@ decides, so one edge gets the same answer whichever canvas asks.
   removes it for every placement. The outer lines into it bind nothing and show
   as lines to a port that doesn't exist; nothing hides them silently (D3).
 
+## Placing a removed function again
+
+A removed node keeps its stored row, so an unhide brings it back whole (minus
+its position). Placing a function therefore unhides only what that gesture means:
+
+- the node being placed, if it was removed;
+- the function's removed **history** nodes on that canvas (16-hex token, made
+  by a run): `pipeline_store.unhide_history_fn_nodes`.
+
+Its removed **hand-placed** nodes (short random suffix) stay removed. Until
+2026-12-16 every node of the function came back, so placing it a third time
+left three on the canvas. The log names both groups (`history node(s) brought
+back ...; removed hand-placed node(s) left removed ...`).
+Tests: `scistack-gui/tests/test_removed_nodes_stay_removed.py`.
+
 ## Who asks what
 
 | Question | Ask |
