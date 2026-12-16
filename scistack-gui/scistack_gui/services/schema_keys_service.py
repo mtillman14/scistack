@@ -76,10 +76,13 @@ def schema_key_proposal(db, node_id: "str | None", data_columns: list[str]) -> d
             continue
         key_lists.append(_placeholder_keys(path_input))
     proposed = propose_schema_keys(key_lists, list(data_columns))
-    from scidb.store.emptiness import usage_by_branch
+    from scidb.store.emptiness import key_usage, usage_by_branch
 
     result = {
         "existing": list(db.dataset_schema_keys),
+        # The keys a record or run names: they keep their name and cannot be
+        # deleted (scidb's rule; the schema canvas shows a lock on them).
+        "used_keys": [key for key, usage in key_usage(db).items() if usage.used],
         # The tree as one list per branch, and which branches hold data: the
         # dialog edits the tree; scidb refuses renaming or deleting a used key.
         "existing_branches": db.schema_tree.paths(),
@@ -157,6 +160,71 @@ def change_schema_keys(db, keys: list, renames: "dict[str, str] | None" = None) 
         "references": {k: v for k, v in references.items() if k not in ("dropped", "flagged")},
         "leftovers": leftovers,
     }
+
+
+def save_schema_drawing(
+    db,
+    keys: "list | None",
+    renames: "dict[str, str] | None",
+    remove: list[str],
+    chains: list[dict],
+    planning: list[str],
+    ragged: list[str],
+) -> dict:
+    """The schema canvas's one save (``.claude/plan-schema-canvas-first.md``):
+    the keys, then the key chains, then the key roles. Each part has its own
+    owner in scidb; this only orders the three writes.
+
+    *keys* is None when the drawing declares the keys that are stored (no
+    key change, and the database is not reopened). A refused key change
+    writes nothing at all. The chains are one transaction. A refusal after
+    the keys changed says so in ``error`` and still returns ``change``,
+    so the caller knows the keys are new.
+
+    Returns ``{ok, change, orders, roles}`` or ``{ok: False, error, change}``.
+    """
+    from scidb import delete_key_order, key_orders, set_key_order
+    from scidb.store.key_roles import key_roles, set_key_roles
+
+    from scistack_gui.runtime import db as runtime_db
+
+    started = time.perf_counter()
+    change = None
+    if keys is not None:
+        change = change_schema_keys(db, keys, renames)
+        if not change["ok"]:
+            logger.info("[schema_drawing] keys refused, nothing written")
+            return {"ok": False, "error": change["error"], "change": None}
+        db = runtime_db.get_db()  # the key change reopened the database
+
+    def refused(step: str, exc: Exception) -> dict:
+        after = " The schema keys were changed." if change else ""
+        logger.warning("[schema_drawing] %s refused: %s (keys changed: %s)", step, exc, bool(change))
+        return {"ok": False, "error": f"{exc}{after}", "change": change}
+
+    try:
+        with db.transaction("save_schema_drawing"):
+            # A deleted key already took the orders scoped by it with it.
+            stored = {entry["name"] for entry in key_orders(db)}
+            for name in remove:
+                if name in stored:
+                    delete_key_order(name, db=db)
+                else:
+                    logger.info("[schema_drawing] order %r is already gone", name)
+            for order in chains:
+                set_key_order(order["name"], order["keys"], scope=order.get("scope"), db=db)
+    except ValueError as exc:
+        return refused("chains", exc)
+    try:
+        roles_changed = set_key_roles(db, planning=list(planning), ragged=list(ragged), source="gui")
+    except ValueError as exc:
+        return refused("roles", exc)
+    logger.info(
+        "[schema_drawing] saved: keys %s, %d order(s) removed, %d stored, roles changed for %s (%.1f ms)",
+        "changed" if change else "unchanged", len(remove), len(chains), roles_changed,
+        (time.perf_counter() - started) * 1000,
+    )
+    return {"ok": True, "change": change, "orders": key_orders(db), "roles": key_roles(db)}
 
 
 def _code_path_inputs_naming(old_keys: list[str]) -> list[str]:

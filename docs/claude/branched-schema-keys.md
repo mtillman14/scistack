@@ -109,8 +109,9 @@ Opening with the same key SET in another order, or with other parents, is
 accepted: the stored order and tree are the dataset's (INFO log;
 `schema_tree_store.reconcile`). A different key set is refused.
 
-GUI: the Schema Keys dialog edits the whole declaration as text when the
-dataset holds data; scidb's refusal is shown as the error.
+GUI: the Schema Keys dialog is the schema canvas (docs/claude/tab-scope.md):
+a fork with no condition is two branches; scidb's refusal is shown as the
+error.
 
 An empty dataset is the case where every key is unused and takes the full
 rebuild. Intent rows naming a deleted key (exclusions, expectation marks) block
@@ -178,4 +179,4 @@ branches: `trial` would need two parents.
 - Iterating the cross product of two branches when no input carries both.
 - Joining two branches THROUGH a linking variable without the measure itself
   carrying both.
-- A node-and-edge diagram editor for the schema.
+- ~~A node-and-edge diagram editor for the schema.~~ Built 2026-12-15: the schema canvas.

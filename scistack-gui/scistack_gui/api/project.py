@@ -14,6 +14,7 @@ Project config panel: the handler table for both transports
     POST   /api/project/clear-data     clear_data         — delete records, keep the canvas
     POST   /api/project/schema-keys/proposal schema_key_proposal — the keys to offer for an empty dataset
     POST   /api/project/schema-keys   change_schema_keys — change an EMPTY dataset's keys
+    POST   /api/project/schema-keys/drawing save_schema_drawing — the schema canvas's save: keys, chains, roles
     GET    /api/project/schema-keys/order-suggestion  suggest_key_orders — orders from PathInputs
     POST   /api/project/schema-keys/order-suggestion  apply_key_order_suggestion — store the ticked ones
     (RPC only)                     get_db_revision    — the commit log's latest revisions (extension watcher)
@@ -83,6 +84,37 @@ class ClearDataRequest(BaseModel):
     fingerprint: str
     reason: str = "cleared from the GUI"
     backup: bool = False
+
+
+class SchemaDrawingOrder(BaseModel):
+    name: str
+    keys: list[str]
+    scope: dict[str, str | list[str]] | None = None
+
+
+class SchemaDrawingSave(BaseModel):
+    """What the schema canvas saves (``schema_keys_service.save_schema_drawing``)."""
+
+    #: The declaration the drawing makes (a list, or one list per branch);
+    #: None when it is the stored one.
+    keys: list[str] | list[list[str]] | None = None
+    #: {old key: new key} for keys renamed on the canvas.
+    renames: dict[str, str] = {}
+    #: Scoped orders (key chains) to delete and to store.
+    remove: list[str] = []
+    chains: list[SchemaDrawingOrder] = []
+    #: Every other key is crossed.
+    planning: list[str] = []
+    ragged: list[str] = []
+
+
+def _save_schema_drawing(db, req: SchemaDrawingSave) -> dict:
+    from scistack_gui.services import schema_keys_service
+
+    return schema_keys_service.save_schema_drawing(
+        db, req.keys, req.renames, req.remove,
+        [order.model_dump() for order in req.chains], req.planning, req.ragged,
+    )
 
 
 def _clear_data_plan(db) -> dict:
@@ -188,6 +220,7 @@ PROJECT_HANDLERS: tuple[Handler, ...] = (
     # it rebuilds the schema-keyed tables and reopens the database.
     Handler("schema_key_proposal", "/project/schema-keys/proposal", SchemaKeyProposalRequest, _schema_key_proposal, undoable=False),
     Handler("change_schema_keys", "/project/schema-keys", ChangeSchemaKeysRequest, _change_schema_keys, notify_dag_updated=True, undoable=False),
+    Handler("save_schema_drawing", "/project/schema-keys/drawing", SchemaDrawingSave, _save_schema_drawing, notify_dag_updated=True, undoable=False),
     # Display only; not undoable (applying the previous order is the way back).
     Handler("suggest_key_orders", "/project/schema-keys/order-suggestion", None, _suggest_key_orders, http_method="GET"),
     Handler("apply_key_order_suggestion", "/project/schema-keys/order-suggestion", ApplyKeyOrderSuggestion, _apply_key_order_suggestion, notify_dag_updated=True, undoable=False),

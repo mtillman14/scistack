@@ -159,26 +159,27 @@ def test_a_derived_key_named_like_a_proposed_schema_key_is_offered_for_rename(cl
 
 
 def test_a_canvas_save_is_all_or_nothing(client):
+    url = "/api/project/schema-keys/drawing"
     keep = {"name": "pre", "keys": ["session", "subject"], "scope": {"session": "pre"}}
     assert client.post("/api/schema/key-orders", json=keep).status_code == 200
     before = client.get("/api/schema/key-orders").json()["orders"]
 
     # The second order names a key that does not exist: the delete and the
     # first order must not stay written.
-    bad = client.post("/api/schema/key-chains", json={
+    bad = client.post(url, json={
         "remove": ["pre"],
-        "set": [
+        "chains": [
             {"name": "post", "keys": ["session"], "scope": {"session": "post"}},
             {"name": "broken", "keys": ["nope"], "scope": {"session": "x"}},
         ],
     })
-    assert bad.status_code == 400, bad.text
+    assert bad.json()["ok"] is False, bad.text
     assert client.get("/api/schema/key-orders").json()["orders"] == before
 
-    ok = client.post("/api/schema/key-chains", json={
+    ok = client.post(url, json={
         "remove": ["pre"],
-        "set": [{"name": "post", "keys": ["session"], "scope": {"session": "post"}}],
+        "chains": [{"name": "post", "keys": ["session"], "scope": {"session": "post"}}],
     })
-    assert ok.status_code == 200, ok.text
+    assert ok.json()["ok"] is True, ok.text
     names = [o["name"] for o in ok.json()["orders"]]
     assert "post" in names and "pre" not in names

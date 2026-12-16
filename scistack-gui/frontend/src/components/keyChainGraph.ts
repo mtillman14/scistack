@@ -104,6 +104,97 @@ export function graphOfOrders(orders: StoredOrder[]): KeyGraph {
   return graphOfChains(chainsOfOrders(orders), defaultKeys)
 }
 
+const conditional = (e: KeyEdge) => Object.keys(e.when).length > 0
+
+/** Does the drawing hold a chain (an edge that is for some values only)? */
+export const drawsChains = (g: KeyGraph) => g.edges.some(conditional)
+
+/**
+ * The whole schema, drawn: EVERY key is a node. With scoped orders, their
+ * chains (a key no chain uses stands alone). With none, the declared
+ * branches (`brand → category`, `brand → location`): a fork with no
+ * condition is the tree.
+ */
+export function graphOfSchema(orders: StoredOrder[], branches: string[][]): KeyGraph {
+  const defaultKeys = orders.find(o => o.name === 'default')?.keys ?? []
+  const chains = chainsOfOrders(orders)
+  if (chains.length > 0) {
+    const g = graphOfChains(chains, defaultKeys)
+    return { nodes: [...g.nodes, ...defaultKeys.filter(k => !g.nodes.includes(k))], edges: g.edges }
+  }
+  const nodes = [...defaultKeys]
+  const edges = new Map<string, KeyEdge>()
+  for (const branch of branches.length > 0 ? branches : [defaultKeys]) {
+    for (const k of branch) if (!nodes.includes(k)) nodes.push(k)
+    branch.slice(1).forEach((target, i) => edges.set(edgeId(branch[i], target), { source: branch[i], target, when: {} }))
+  }
+  return { nodes, edges: [...edges.values()] }
+}
+
+/**
+ * The keys in the order the drawing reads: a key after every key that leads
+ * to it; where the drawing does not say, the order of `g.nodes` (the caller
+ * lists the stored order first, new keys last).
+ */
+export function orderOfGraph(g: KeyGraph): string[] {
+  const waiting = new Map(g.nodes.map(k => [k, g.edges.filter(e => e.target === k).length]))
+  const out: string[] = []
+  while (out.length < g.nodes.length) {
+    const next = g.nodes.find(k => !out.includes(k) && waiting.get(k) === 0)
+    if (next === undefined) break // a loop: refused when drawn
+    out.push(next)
+    for (const e of outOf(g, next)) waiting.set(e.target, (waiting.get(e.target) ?? 1) - 1)
+  }
+  return [...out, ...g.nodes.filter(k => !out.includes(k))]
+}
+
+/**
+ * What the drawing declares, in the form `change_schema_keys` takes: a
+ * plain list, or one list per branch when a key forks with no condition.
+ * A drawing with chains declares the list only (its forks are chains, not
+ * branches). Every rule (a key with two parents) is scifor's, on receipt.
+ */
+export function declarationOfGraph(g: KeyGraph): string[] | string[][] {
+  const order = orderOfGraph(g)
+  if (drawsChains(g) || g.edges.length === 0) return order
+  const paths: string[][] = []
+  const walk = (key: string, path: string[]) => {
+    const outs = outOf(g, key).filter(e => !path.includes(e.target))
+    if (outs.length === 0) { paths.push(path); return }
+    for (const e of outs) walk(e.target, [...path, e.target])
+  }
+  for (const root of order.filter(k => !g.edges.some(e => e.target === k))) walk(root, [root])
+  return paths.length === 1 ? paths[0] : paths
+}
+
+export interface KeyPath {
+  keys: string[]
+  /** The conditions met on the way ({} for none). */
+  scope: KeyScope
+}
+
+/** Every way from an origin key (one nothing leads to) down to `key`. */
+export function pathsTo(g: KeyGraph, key: string): KeyPath[] {
+  const out: KeyPath[] = []
+  const walk = (at: string, keys: string[], scope: KeyScope) => {
+    const ins = g.edges.filter(e => e.target === at && !keys.includes(e.source))
+    if (ins.length === 0) { out.push({ keys, scope }); return }
+    for (const e of ins) {
+      const next: KeyScope = { ...scope }
+      for (const [k, vals] of Object.entries(e.when)) next[k] = k in next ? next[k].filter(v => vals.includes(v)) : [...vals]
+      walk(e.source, [e.source, ...keys], next)
+    }
+  }
+  if (g.nodes.includes(key)) walk(key, [key], {})
+  return out
+}
+
+/** `subject → session → task → speed   (task = 10MWT)`. */
+export function pathLine(p: KeyPath): string {
+  const when = scopeText(p.scope)
+  return p.keys.join(' → ') + (when ? `   (${when})` : '')
+}
+
 const outOf = (g: KeyGraph, key: string) => g.edges.filter(e => e.source === key)
 
 /** Would `source -> target` close a loop? (target already leads to source.) */
@@ -144,6 +235,9 @@ export interface ChainsResult {
 export function chainsOfGraph(g: KeyGraph): ChainsResult {
   const problems: string[] = []
   const notes: string[] = []
+  // No edge is for some values only: the drawing is the key list (or its
+  // branches) and holds no chain.
+  if (!drawsChains(g)) return { chains: [], problems, notes }
   const linked = new Set(g.edges.flatMap(e => [e.source, e.target]))
   const loose = g.nodes.filter(k => !linked.has(k))
   if (loose.length > 0) notes.push(`Not connected, so in no chain: ${loose.join(', ')}.`)
@@ -194,9 +288,6 @@ export function chainsOfGraph(g: KeyGraph): ChainsResult {
       continue
     }
     chains.push({ name: '', scope: p.scope, keys: p.keys })
-  }
-  if (paths.length === 1 && chains.length === 0 && problems.length === 0) {
-    notes.push('One chain with no condition: every record uses the same keys, so there is nothing to store.')
   }
   return { chains, problems, notes }
 }

@@ -40,12 +40,30 @@ Consumers: `level_choices(..., chain=)` (level checkboxes in a scoped tab
 offer only the chain, plus anything already ticked); the scope editor's
 value suggestions (`stated_values`).
 
-The **schema canvas** (Schema Keys dialog → "Draw the chains") draws the
-scoped orders as one graph: a key is one node, a branch edge carries the
-values it is for. `keyChainGraph.ts` translates orders ↔ graph; saving writes
-scoped orders through `save_key_chains` (one transaction: a refused order
-leaves every stored order as it was). Nothing else is stored, and positions
-are not kept.
+The **schema canvas** is the header's Schema Keys dialog (since 2026-12-15,
+`.claude/plan-schema-canvas-first.md`). Every key is one node:
+
+| Drawn | Means | Owner |
+|---|---|---|
+| a node (added, renamed, removed) | a schema key | `schema_keys_change` |
+| the order the drawing reads in | the default key order | `key_orders` |
+| a fork with no condition | declared branches | `schema_tree_store` |
+| a fork whose edges name values (`task = ROM`) | key chains (scoped orders) | `key_orders` |
+| the selected key's role choice | its role | `key_roles` |
+
+`keyChainGraph.ts` translates stored ↔ graph (`graphOfSchema`,
+`declarationOfGraph`, `chainsOfGraph`, `pathsTo`). One save,
+`save_schema_drawing` (`schema_keys_service`): keys, then chains (one
+transaction), then roles. A refused key change writes nothing; a later
+refusal says the keys were changed. Positions are not kept.
+
+- A key records name shows a lock (`schema_key_proposal`'s `used_keys`):
+  it can be moved, not renamed or removed.
+- Giving an edge its first condition on a key sets that key's role to
+  planning in the drawing; the user can change it before saving.
+- A drawing with chains declares the keys as one list, so a stored branched
+  tree is replaced when the keys change (the canvas warns).
+- Below the canvas: the selected key's path(s) from its origin key.
 
 ## Limits
 

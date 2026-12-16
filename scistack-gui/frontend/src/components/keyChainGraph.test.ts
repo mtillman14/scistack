@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  chainLine, chainsOfGraph, chainsOfOrders, connectRefusal, drawsExactly, graphOfOrders, savePlan,
+  chainLine, chainsOfGraph, chainsOfOrders, connectRefusal, declarationOfGraph, drawsExactly, graphOfOrders,
+  graphOfSchema, orderOfGraph, pathLine, pathsTo, savePlan,
   type KeyGraph, type StoredOrder,
 } from './keyChainGraph.js'
 
@@ -49,10 +50,77 @@ test('presets and the default are not chains', () => {
 test('with no scoped order the key list is drawn as one chain, and saving stores nothing', () => {
   const g = graphOfOrders([DEFAULT])
   assert.equal(g.edges.length, KEYS.length - 1)
-  const { chains, problems, notes } = chainsOfGraph(g)
+  const { chains, problems } = chainsOfGraph(g)
   assert.deepEqual(chains, [])
   assert.deepEqual(problems, [])
-  assert.match(notes.join(' '), /nothing to store/)
+})
+
+// --- The whole schema on the canvas (plan-schema-canvas-first.md) ---------
+
+const BRANCHES = [['brand', 'category', 'item'], ['brand', 'location', 'person']]
+const BRANCHED: StoredOrder = { name: 'default', scope: null, keys: ['brand', 'category', 'item', 'location', 'person'] }
+
+test('with no chain the declared branches are drawn, and read back as declared', () => {
+  const g = graphOfSchema([BRANCHED], BRANCHES)
+  assert.deepEqual(g.nodes, BRANCHED.keys)
+  assert.equal(g.edges.length, 4, 'brand is one node with two ways out')
+  assert.deepEqual(chainsOfGraph(g), { chains: [], problems: [], notes: [] }, 'a fork with no condition is the tree, not a problem')
+  assert.deepEqual(declarationOfGraph(g), BRANCHES)
+})
+
+test('one branch is declared as a plain list', () => {
+  assert.deepEqual(declarationOfGraph(graphOfSchema([DEFAULT], [KEYS])), KEYS)
+})
+
+test('with chains every key is still a node, and the declaration is the key list', () => {
+  const extra: StoredOrder = { ...DEFAULT, keys: [...KEYS, 'unused'] }
+  const g = graphOfSchema([extra, ...ORDERS.slice(1)], [extra.keys])
+  assert.ok(g.nodes.includes('unused'))
+  assert.equal(g.edges.some(e => e.source === 'unused' || e.target === 'unused'), false)
+  const declared = declarationOfGraph(g) as string[]
+  assert.deepEqual([...declared].sort(), [...extra.keys].sort())
+  assert.ok(declared.indexOf('task') < declared.indexOf('trial') && declared.indexOf('task') < declared.indexOf('group'))
+})
+
+test('the order follows the drawing; where it says nothing, the listed order stays', () => {
+  const g: KeyGraph = {
+    nodes: ['subject', 'session', 'trial', 'visit'],
+    edges: [
+      { source: 'subject', target: 'visit', when: {} },
+      { source: 'visit', target: 'session', when: {} },
+      { source: 'session', target: 'trial', when: {} },
+    ],
+  }
+  assert.deepEqual(orderOfGraph(g), ['subject', 'visit', 'session', 'trial'], 'a new key drawn between two used ones')
+  assert.deepEqual(orderOfGraph({ nodes: ['b', 'a'], edges: [] }), ['b', 'a'])
+})
+
+test('a key with no connection is declared as its own branch', () => {
+  const g: KeyGraph = { nodes: ['a', 'b', 'c'], edges: [{ source: 'a', target: 'b', when: {} }] }
+  assert.deepEqual(declarationOfGraph(g), [['a', 'b'], ['c']])
+})
+
+test('the path to a selected key runs from the origin, with the conditions met', () => {
+  const g = graphOfOrders(ORDERS)
+  assert.deepEqual(pathsTo(g, 'joint').map(pathLine), ['subject → session → task → group → joint   (task = ROM)'])
+  assert.deepEqual(pathsTo(g, 'task').map(pathLine), ['subject → session → task'])
+  assert.deepEqual(pathsTo(g, 'subject').map(pathLine), ['subject'])
+  assert.deepEqual(pathsTo(g, 'nothing'), [])
+})
+
+test('a key two branches reach has one path per branch', () => {
+  const g: KeyGraph = {
+    nodes: ['task', 'speed', 'trial'],
+    edges: [
+      { source: 'task', target: 'speed', when: { task: ['10MWT'] } },
+      { source: 'task', target: 'trial', when: { task: ['6MWT'] } },
+      { source: 'speed', target: 'trial', when: {} },
+    ],
+  }
+  assert.deepEqual(pathsTo(g, 'trial').map(pathLine).sort(), [
+    'task → speed → trial   (task = 10MWT)',
+    'task → trial   (task = 6MWT)',
+  ])
 })
 
 test('a branch with no condition is a problem that names the edge', () => {

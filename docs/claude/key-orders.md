@@ -48,15 +48,18 @@ scidb.delete_key_order("10MWT")
   `buildRows` nests each location in its own order.
 - Everything else (Coverage/Inventory, Plot Studio, the run paths) still uses
   the default.
-- GUI: Schema Keys dialog → "Key orders (display)": list, save (name, keys,
-  optional planning key = value), edit, delete. Handlers `get_key_orders`,
-  `set_key_order`, `delete_key_order` (`scistack_gui/api/schema.py`).
+- GUI: the schema canvas (docs/claude/tab-scope.md) draws and saves the
+  default order and the scoped orders. Named presets (unscoped orders) have
+  no GUI since 2026-12-15: use `scidb.set_key_order`. Handlers
+  `get_key_orders`, `set_key_order`, `delete_key_order` remain
+  (`scistack_gui/api/schema.py`).
 
 ## Suggested orders (from PathInput templates)
 
 `scidb.suggest_key_orders()` proposes a default order and one per planning
-group from the PathInput templates; the Schema Keys dialog's **Suggest from
-PathInputs** shows them editable before applying. The rule, the groups, the
+group from the PathInput templates. The dialog's **Suggest from PathInputs**
+panel was removed with the canvas-first dialog (2026-12-15); the handlers and
+`keyOrderSuggestion.ts` remain, unused by the GUI. The rule, the groups, the
 apply and the GUI panel: docs/claude/key-order-suggestions.md.
 
 ## Not done

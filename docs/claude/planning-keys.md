@@ -121,7 +121,7 @@ every key but `trial`, so it covers any trial there, and the step reads ✅.
 
 | Concept | Owner | Consumers |
 |---|---|---|
-| a key's role | `scidb.store.key_roles` (table `_schema_key_role`) | planned locations, inventory default, Schema Keys dialog (`data_view` part `roles`, handler `set_key_roles`), bundle |
+| a key's role | `scidb.store.key_roles` (table `_schema_key_role`) | planned locations, inventory default, the schema canvas's selected-key strip (`data_view` part `roles`; saved by `save_schema_drawing`), bundle |
 | which keys are blank in some records | `scidb.store.unrecorded.partial_keys` | run value resolution, planned locations, status matching |
 | a not-recorded location's spelling | `unrecorded.location_text` (`""`), `UNRECORDED_TEXT` (`—`) | rid index, `RecordPool`, data view |
 | what a combo value selects | `scifor.keys` | `for_each` (both languages), CSV export |
