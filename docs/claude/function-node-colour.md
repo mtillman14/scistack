@@ -95,6 +95,13 @@ Every overlay above is a COPY passed to run state only. `wiring_id` hashes the
 recorded `input_params`/outputs; folding a drawn edge into them would rename
 the node (the placement-id lookup trap).
 
+## One call over the whole dataset
+
+Its record is at no location: `schema_id` 0 (`sciduck.WHOLE_DATASET_SCHEMA_ID`),
+with no `_schema` row. Until 2026-12-16 the expected side looked the location up
+in `_schema`, never found it, and the node was red after every run while the
+step verdict said "Succeeded".
+
 ## Known gaps (by decision)
 
 - **Input-file content changes do not colour anything.** Lineage records the

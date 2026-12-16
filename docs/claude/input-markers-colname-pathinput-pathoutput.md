@@ -117,8 +117,9 @@ its input-discovery baggage above.
 A **relative** resolved path goes under the project's `[outputs] folder` when
 scistack.toml states one (`scifor.project.outputs.under_output_folder`, called
 at the end of `PathOutput.resolve`). An absolute path is never moved. When no
-folder is stated, the result is exactly what it always was: relative, written
-under the working directory (the project root in any GUI/MATLAB run). Many
+folder is stated, the result is relative, written under the working directory
+(the project root in any GUI/MATLAB run), except that a `plot_` step's figure
+goes under `plots/` (`under_plot_folder`, 2026-12-16). Many
 outputs therefore share one root without repeating it in every template. See
 config-file-formats.md § `[outputs]`.
 
@@ -142,7 +143,11 @@ any row that already has one. This is the ColName machinery with a value:
 - its template is not part of call identity, but its NAME is: stated beside the
   template (`{"template", "name"}`, blob key `pathOutputNames`), carried on the
   binding, and defaulted to the function's bare name (`default_output_name`);
-- **MATLAB v1:** `variable_inputs_view` WARNs and leaves the argument unbound.
+- a MATLAB command gets `scifor.PathOutput("...", name="...")`
+  (`matlab_command_format._format_path_output`), left out when it is scidb's own
+  default;
+- a `plot_` node states its path in the **Output** section instead, and needs
+  none (`custom-plot-kinds.md`).
 
 ## How PathOutput resolves (scifor only)
 

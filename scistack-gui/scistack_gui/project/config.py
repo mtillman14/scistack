@@ -1815,22 +1815,26 @@ _UNCHANGED = object()
 
 
 def describe_output_folder(db_path: Path) -> dict:
-    """The Paths popup's output-folder row: ``{entry, resolved, problem}``.
+    """The Paths popup's output-folder row: ``{entry, default, resolved,
+    problem}``.
 
-    ``entry`` is ``[outputs] folder`` as written (``None`` = unset: relative
-    output paths stay relative to the project root). The meaning is
-    ``scifor.project.outputs``'; this only reports it."""
+    ``entry`` is ``[outputs] folder`` as written (``None`` = unset: figures go
+    under ``default``). The meaning is ``scifor.project.outputs``'; this only
+    reports it."""
     from scifor.project.machine import unresolvable_here
-    from scifor.project.outputs import declared_folder
+    from scifor.project.outputs import DEFAULT_PLOT_FOLDER, declared_folder
 
     project_root = resolve_project_root(None, db_path)
     toml_path = locate_config_at(project_root)
     entry = declared_folder(load_config_file(toml_path)) if toml_path is not None else None
     if entry is None:
-        return {"entry": None, "resolved": str(project_root), "problem": None}
+        return {
+            "entry": None, "default": DEFAULT_PLOT_FOLDER,
+            "resolved": str(Path(project_root) / DEFAULT_PLOT_FOLDER), "problem": None,
+        }
     problem = unresolvable_here(entry)
     resolved = None if problem else str(_config_path(project_root, entry))
-    return {"entry": entry, "resolved": resolved, "problem": problem}
+    return {"entry": entry, "default": DEFAULT_PLOT_FOLDER, "resolved": resolved, "problem": problem}
 
 
 def set_output_folder(db_path: Path, folder: "str | None") -> dict:

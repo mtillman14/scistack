@@ -159,11 +159,68 @@ class TestDerivation:
         ).call_site().path_outputs
         assert fwd == {"filename": "x"}
 
-    def test_matlab_runs_say_they_drop_it(self, caplog):
-        with caplog.at_level(logging.WARNING):
-            view = variable_inputs_view([_target(filename=pathoutput_binding("x.png"))], "plot_x")
-        assert "filename" not in view
-        assert "not passed to MATLAB runs yet" in caplog.text
+    def test_a_matlab_run_is_given_the_path(self):
+        view = variable_inputs_view([_target(filename=pathoutput_binding("x.png"))], "plot_x")
+        assert view["filename"] == {"path_output": {"template": "x.png", "name": "x"}}
+
+    def test_the_matlab_command_leaves_out_only_scidbs_own_default(self):
+        from scidb import DEFAULT_FIGURE_TEMPLATE, FIGURE_PATH_PARAM
+
+        default = pathoutput_binding(DEFAULT_FIGURE_TEMPLATE, "x")
+        view = variable_inputs_view([_target(**{FIGURE_PATH_PARAM: default})], "plot_x")
+        assert FIGURE_PATH_PARAM not in view
+        # An argument the function has must be filled, whatever the template.
+        assert "filename" in variable_inputs_view([_target(filename=default)], "plot_x")
+
+    def test_the_matlab_command_text(self):
+        from scistack_gui.services.matlab_command_format import _variable_input_items
+
+        items = dict(_variable_input_items({"filename": {"path_output": {"template": "a/{subject}.png", "name": "x"}}}))
+        assert items == {"filename": 'scifor.PathOutput("a/{subject}.png", name="x")'}
+
+
+class TestFigureOutput:
+    """``figure_output``: where a ``plot_`` node saves, for its run, its panel
+    and its MATLAB command."""
+
+    @staticmethod
+    def plain(df, color="red"): ...
+
+    @staticmethod
+    def takes_path(df, filename): ...
+
+    @staticmethod
+    def two_open(df, filename, scale): ...
+
+    def output(self, fn, filled=("df",), templates=None, names=None):
+        return po.figure_output(
+            "plot_x", fn, list(inspect.signature(fn).parameters), set(filled), templates, names
+        )
+
+    def test_nothing_stated_is_scidbs_default(self):
+        assert self.output(self.plain) == {
+            "param": "figure_path", "template": "{name}/{auto}.png", "name": "x", "stated": False
+        }
+
+    def test_an_unfilled_argument_is_not_given_a_path_by_itself(self):
+        """Nothing stated: it may be data the user forgot to connect."""
+        assert self.output(self.takes_path) is None
+        assert self.output(self.plain, filled=()) is None
+
+    def test_a_stated_path_goes_to_the_one_unfilled_argument(self):
+        out = self.output(self.takes_path, templates={"figure_path": "a.png"}, names={"figure_path": "fig"})
+        assert out == {"param": "filename", "template": "a.png", "name": "fig", "stated": True}
+
+    def test_a_stated_path_never_guesses_between_two(self):
+        assert self.output(self.two_open, templates={"figure_path": "a.png"})["param"] == "figure_path"
+
+    def test_a_path_stated_for_its_argument_stays_there(self):
+        assert self.output(self.takes_path, templates={"filename": "a.png"})["param"] == "filename"
+
+    def test_a_matlab_function_is_known_by_its_argument_names(self):
+        stated = po.figure_output("plot_x", None, ["df", "filename"], {"df"}, {"figure_path": "a.png"})
+        assert stated["param"] == "filename"
+        assert po.figure_output("plot_x", None, ["df"], {"df"})["param"] == "figure_path"
 
 
 def test_an_optional_argument_with_an_output_path_stays_drawn():

@@ -32,36 +32,70 @@ instead of silently becoming an iteration key.
 
 ## Plotting leaves (`plot_`)
 
-A `plot_` function must be given a `PathOutput` input naming where the figure
-goes and WHICH figure it is (`name=`, required — raises without it), and returns
-a matplotlib `Figure`. It declares **no output variable** (2026-12-03): scidb
+A `plot_` function returns its figure; scidb names the file and saves it
+(2026-12-16, plan `.claude/plan-figure-path-not-an-argument.md`). It declares **no output variable** (2026-12-03): scidb
 records the figure into an implicit type per name (`figure_type(name)`), loaded
 with `scidb.load_figure(name, **location)`; passing `outputs=` raises `TypeError`
 naming the fix (`display-only-parameters.md`). On the canvas the node needs no
 output line either (`custom-plot-kinds.md`):
 
 ```python
-def plot_timeseries(signal, filename, subject=None, signal_limits=None):
+def plot_timeseries(signal, subject=None, signal_limits=None):
     fig, ax = plt.subplots()
     ax.plot(signal)
     return fig            # framework saves + closes it
 
 for_each(
     plot_timeseries,
-    inputs={"signal": RawSignal,
-            "filename": PathOutput("plots/{subject}_{trial}.png", name="timeseries")},
+    inputs={"signal": RawSignal},
     share_limits={"signal": ["subject"]},
     subject=["1", "2"], trial=["1", "2", "3"],
 )
 
-load_figure("timeseries", subject="1", trial="2").data   # -> "plots/1_2.png"
+load_figure("timeseries", subject="1", trial="2").data
+# -> "plots/timeseries/RawSignal_1_2.png"
 ```
+
+### Where the file goes
+
+| Stated | What happens |
+|---|---|
+| nothing | `figure_identity.DEFAULT_FIGURE_TEMPLATE`, `{name}/{auto}.png`, named after the function (`default_output_name`) |
+| `PathOutput` for an argument the function has (`filename`) | the function receives the path, as before; its ids do not change |
+| `PathOutput` under any other key | used only to save. Its key becomes `FIGURE_PATH_PARAM` (`figure_path`), so the spelling is not part of call identity |
+
+- **One owner**: `figure_identity.with_figure_path(fn, inputs, filled)` decides
+  which row applies, for `for_each`, the viewer and the MATLAB bridge;
+  `foreach_prepare.settle_figure_template` finishes the template.
+- **`{auto}`** is everything that tells two figures of one function apart:
+  input variables, constants (`color-red`; display-only text is not one), the
+  iterated column, the iterated keys. The same call always gives the same name.
+  `{variant}` (a digest) is appended only when two upstream variants would
+  share a file; write `{low_hz}` in a template for a readable one.
+- **The root folder** is `[outputs] folder` in scistack.toml, and `plots/` when
+  that is unset (`scifor.project.outputs.under_plot_folder`). The default is for
+  figures only: another output file may be read back by a later `PathInput`.
+  An absolute template is never moved; `plots/x.png` is not nested twice.
+- **A changed file, folder or a deleted file is drawn again by the next run**
+  (`foreach_prepare._figure_file_missing`). The path is not part of which figure
+  it is, so `skip_computed` alone would call it up to date and write nothing.
+  The canvas stays green meanwhile: colour reads the database, not the disk. A
+  function that saves its own file somewhere else is redrawn by every run.
+- **No guessing**: with a required argument unfilled the run is refused
+  (`UnfilledPlotArgumentError`, blamed on the setup) and names it. It may be
+  data the user forgot to connect.
+- **Two input variables, one figure name** are two current figures: the
+  variant key of a `Figure_…` record counts its input variables
+  (`figure_inputs` in `scidb_record_variant()`, so any SQL client sees it).
+  `load_figure("timeseries", signal=RawSignal)` says which; an ambiguous call
+  returns a list.
 
 - **Figure wrapper** (`_make_plot_wrapper`): saves the returned Figure to the
   resolved `PathOutput` path (`fig.savefig`), **closes** it (bounds memory
   across combos), and returns the path **string** — which in record mode flows
   through the normal lineage + save path as a queryable `VARCHAR` record. A
-  `str`/`Path` return passes through (fn saved it itself).
+  `str`/`Path` return passes through (fn saved it itself). The path is dropped
+  from the call when the function does not take it.
 - **`context`**: a `plot_` function that declares a `context` parameter receives
   a `scidb.figure_hooks.FigureInfo` whose `inputs` is `{param: variable}` as scidb
   resolved the edges — how a generated function draws whatever its instance is
@@ -189,7 +223,9 @@ scidb.for_each(@plot_timeseries, ...
 - Endpoint detection needs a **NAMED** `plot_*`/`stat_*` function handle
   (`func2str(@(x)...)` starts with `@`).
 - A `plot_` fn returns a graphics handle → exported via `exportgraphics`
-  (`print -dsvg` for `.svg`) to the combo's pre-resolved path and closed;
+  (`print -dsvg` for `.svg`) to the combo's pre-resolved path and closed
+  (the path is left out of the call when `path_is_for_saving_only`, or when
+  the function declares fewer arguments);
   or returns a path char (saved it itself). Figure handles never cross the
   bridge — only path strings.
 - A `stat_` fn returns a struct (or JSON char) → `jsonencode` → bridge
@@ -225,6 +261,9 @@ appear (no records). See the report row in
 
 ## Tests
 
+`scidb/tests/test_figure_default_path.py` — every row of the table above.
+`scistack-gui/tests/e2e/test_custom_plot_saves_itself_journey.py` — the same in
+a browser: place, connect, Run, compare the files, open in Plot Studio.
 `scidb/tests/test_plotting.py` — files written + path records queryable,
 draft renders-without-recording, `share_limits`, skip_computed.
 `scidb/tests/test_stat_leaves.py` — JSON record + date-stripping + numpy

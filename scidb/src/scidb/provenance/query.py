@@ -3648,6 +3648,7 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
         INVOCATION_MACRO,
         LINEAGE_EDGE_MACRO,
     )
+    from scidb.model.figure_identity import FIGURE_TYPE_PREFIX
 
     save = _lit(SAVE_FUNCTION_NAME)
     non_variable = "(" + ", ".join(_lit(t) for t in NON_VARIABLE_INPUT_TYPES) + ")"
@@ -3744,7 +3745,12 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
                    list_sort(list(DISTINCT r.schema_id)
                              FILTER (WHERE p.param_name IS NULL)) AS locations,
                    list_sort(list(DISTINCT ii.param_name || ':' || r.type)
-                             FILTER (WHERE p.param_name IS NOT NULL)) AS pooled
+                             FILTER (WHERE p.param_name IS NOT NULL)) AS pooled,
+                   -- Which variable fed which argument: part of a FIGURE's
+                   -- variant (scidb.model.figure_identity), never a variable's.
+                   list_sort(list(DISTINCT ii.param_name || '=' || r.type)
+                             FILTER (WHERE starts_with(seed.type, {_lit(FIGURE_TYPE_PREFIX)})))
+                       AS figure_inputs
             FROM seed
             JOIN _invocation_output io ON io.output_record_id = seed.record_id
             JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id
@@ -3777,6 +3783,7 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
                                 []::VARCHAR[]),
                        COALESCE(c.pooled, []::VARCHAR[])) AS consumed,
                    po.names AS path_outputs,
+                   c.figure_inputs,
                    (prod.invocation_id IS NULL OR inv.function_name = {save}) AS hand_save,
                    COALESCE(cro.run_options_key <> {_RUN_OPTIONS_KEY_SQL}, false)
                        AS run_option_stale,
@@ -3796,7 +3803,8 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
                CASE WHEN invocation_id IS NULL THEN {_lit(RAW_VARIANT[0])}
                     ELSE concat_ws(' | ', function_name, '{{' || branch_signature || '}}',
                                    '[' || array_to_string(consumed, ', ') || ']',
-                                   array_to_string(path_outputs, ', '))
+                                   array_to_string(path_outputs, ', '),
+                                   array_to_string(figure_inputs, ', '))
                END AS variant_key
         FROM v
     """
@@ -3842,8 +3850,8 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
             FROM ruled
         )
         SELECT record_id, type, schema_id, timestamp, invocation_id, function_name,
-               variant_key, branch_signature, consumed, path_outputs, run_options_key,
-               hand_save, (rule IS NULL AND rn = 1) AS is_current,
+               variant_key, branch_signature, consumed, path_outputs, figure_inputs,
+               run_options_key, hand_save, (rule IS NULL AND rn = 1) AS is_current,
                CASE WHEN rule IS NOT NULL THEN rule
                     WHEN rn > 1 THEN {_lit(SUPERSEDED_NEWER)} END AS superseded_by
         FROM ranked
@@ -3859,7 +3867,8 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
 #: in this order (``_current_record_rows``).
 _VERDICT_COLUMNS = (
     "record_id", "type", "schema_id", "variant_key", "invocation_id", "function_name",
-    "branch_signature", "consumed", "path_outputs", "is_current", "superseded_by",
+    "branch_signature", "consumed", "path_outputs", "figure_inputs", "is_current",
+    "superseded_by",
 )
 
 #: The open :func:`current_record_snapshot`, if any, in this context.
@@ -3934,13 +3943,15 @@ def _current_record_rows(duck, types, *, include_excluded: bool = False) -> list
 def _variant_key_tuple(row) -> tuple:
     """A ``scidb_record_variant()`` row's variant key as the Python tuple
     :func:`variant_keys_batch` returns. ``row`` is ``(invocation_id,
-    function_name, branch_signature, consumed, path_outputs)``."""
-    inv_id, fn_name, signature, consumed, path_outputs = row
+    function_name, branch_signature, consumed, path_outputs, figure_inputs)``."""
+    inv_id, fn_name, signature, consumed, path_outputs, figure_inputs = row
     if inv_id is None:
         return RAW_VARIANT
     key = (fn_name, signature, tuple(consumed or ()))
     if path_outputs:
         key = key + (tuple(path_outputs),)
+    if figure_inputs:
+        key = key + (tuple(figure_inputs),)
     return key
 
 
@@ -3962,7 +3973,10 @@ def variant_keys_batch(duck, record_ids) -> dict:
       by name and type only: added data is the same variant, just newer, and a
       selection's narrowing is in the branch params;
     * a named PathOutput (``figure_identity``): two instances never supersede
-      each other. Appended only when present.
+      each other. Appended only when present;
+    * for a figure only (``figure_identity``), which variable fed which
+      argument: one figure name plotting two variables is two figures. A data
+      variable's records stay "newer version" when an input is swapped.
 
     Deliberately NOT in the key (decision 2026-11-01, "newer version"):
 
@@ -3990,10 +4004,24 @@ def variant_keys_batch(duck, record_ids) -> dict:
         return {}
     rows = duck.fetchall(
         "SELECT record_id, invocation_id, function_name, branch_signature, consumed, "
-        f"path_outputs FROM {RECORD_VARIANT_MACRO}(record_ids := ?::VARCHAR[])",
+        f"path_outputs, figure_inputs FROM {RECORD_VARIANT_MACRO}(record_ids := ?::VARCHAR[])",
         [ids],
     )
     return {row[0]: _variant_key_tuple(row[1:]) for row in rows}
+
+
+def current_figure_inputs(duck, type_name: str) -> dict:
+    """``{record_id: {argument: variable}}`` of the current figures recorded
+    into the implicit type *type_name*: what each was drawn from, as
+    ``scidb_current_record()`` states it (``figure_inputs``)."""
+    columns = {c: i for i, c in enumerate(_VERDICT_COLUMNS)}
+    return {
+        row[columns["record_id"]]: dict(
+            pair.split("=", 1) for pair in row[columns["figure_inputs"]] or ()
+        )
+        for row in _current_record_rows(duck, [type_name])
+        if row[columns["is_current"]]
+    }
 
 
 def path_outputs_batch(duck, invocation_ids) -> dict:
@@ -4148,7 +4176,8 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
     """
     started = time.perf_counter()
     rows = sorted(
-        (row[2], row[0]) for row in _current_record_rows(duck, [variable_name]) if row[9]
+        (row[2], row[0]) for row in _current_record_rows(duck, [variable_name])
+        if row[_VERDICT_COLUMNS.index("is_current")]
     )
     out: dict = {}
     for sid, rid in rows:
@@ -4508,9 +4537,15 @@ def _output_locations_below_level(duck, invocation_ids, iterated, schema_keys) -
 def _schema_ids_at_level(duck, iterated, schema_keys) -> dict:
     """``{(value, ...) over the iterated keys: schema_id}`` for every schema
     row populated at EXACTLY that level — one query over `_schema`, which
-    holds one row per location and is small."""
+    holds one row per location and is small. No iterated key is one call over
+    the whole dataset, which has an id but no row: looked up in the table it
+    was never found, so such a node read red after every run (2026-12-16)."""
+    from scidb.store.sciduck import WHOLE_DATASET_SCHEMA_ID
+
     keys = list(schema_keys or [])
     iterated_set = set(iterated or [])
+    if not iterated_set:
+        return {(): WHOLE_DATASET_SCHEMA_ID}
     if not keys:
         return {}
     cols = ", ".join(f'"{k}"' for k in keys)

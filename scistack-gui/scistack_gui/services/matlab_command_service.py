@@ -710,6 +710,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     from scistack_gui.matlab import registry as matlab_registry
     from scistack_gui.project import registry
     from scistack_gui.services.matlab_command_format import generate_matlab_command as _fmt
+    from scistack_gui.services.matlab_command_format import path_output_entries
     from scistack_gui.project.step_names import step_name_of as _step_name_of
     from scistack_gui.domain import schema_selection as _schema_selection
     from scistack_gui.runtime.db import get_db_path
@@ -839,12 +840,12 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     # the node config, so a selection recorded in history — a Python-authored
     # `Var["knee"]` step — reached a Python re-run and not a MATLAB one.
     variable_inputs = variable_inputs_view(_targets, function_name)
-    if not variable_inputs:
+    if not variable_inputs or set(variable_inputs) == set(path_output_entries(variable_inputs)):
         # No derivable target (never run, and no output wired yet): the
         # canvas edges are still the only source of what feeds what.
-        variable_inputs = _collect_variable_inputs(
+        variable_inputs = {**_collect_variable_inputs(
             function_name, manual_edges, manual_nodes, _node_id
-        )
+        ), **variable_inputs}
 
     # Collect glue chains. Without this the generated script ran with the glue
     # silently dropped — the MATLAB half of the feature was built, but nothing
@@ -1174,6 +1175,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     from scistack_gui.project import registry as _reg
     from scistack_gui.services.matlab_command_format import (
         generate_matlab_pipeline_command as _fmt,
+        path_output_entries,
     )
     from scistack_gui.runtime.db import get_db_path
     from scistack_gui.domain.graph_builder import path_input_display
@@ -1337,10 +1339,10 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         # the resolved bindings (history's selectors, the node's own
         # statements on top) — rendered here, not re-derived.
         step_variable_inputs = variable_inputs_view(unique_targets, fn_label)
-        if not step_variable_inputs:
-            step_variable_inputs = _collect_variable_inputs(
+        if set(step_variable_inputs) == set(path_output_entries(step_variable_inputs)):
+            step_variable_inputs = {**_collect_variable_inputs(
                 fn_label, manual_edges, manual_nodes, node_id
-            )
+            ), **step_variable_inputs}
 
         why_none = None
         if not unique_targets:

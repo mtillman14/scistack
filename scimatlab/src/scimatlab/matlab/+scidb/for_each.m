@@ -725,12 +725,16 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     if strcmp(endpoint_kind, 'plot') || strcmp(endpoint_kind, 'stat')
         endpoint_path_idx = [];
         if ~isempty(endpoint_path_param)
-            endpoint_path_idx = find(strcmp(input_names, endpoint_path_param), 1);
+            % scifor_inputs, not the caller's inputs: prepare adds the path
+            % of a plot_ step that states none.
+            endpoint_path_idx = find(strcmp(fieldnames(scifor_inputs), ...
+                endpoint_path_param), 1);
         end
         user_fn = fn;
         if strcmp(endpoint_kind, 'plot')
+            saving_only = logical(prep{'path_is_for_saving_only'});
             fn = @(varargin) plot_endpoint_call(user_fn, endpoint_path_idx, ...
-                fn_name, varargin{:});
+                saving_only, fn_name, varargin{:});
         else
             fn = @(varargin) stat_endpoint_call(user_fn, endpoint_path_idx, ...
                 logical(do_save), fn_name, varargin{:});
@@ -1492,14 +1496,25 @@ function tf = is_metadata_compatible(val) %#ok<DEFNU>
 end
 
 
-function out = plot_endpoint_call(user_fn, path_idx, fn_name, varargin)
+function out = plot_endpoint_call(user_fn, path_idx, saving_only, fn_name, varargin)
 %PLOT_ENDPOINT_CALL  MATLAB side of the plot_ endpoint wrapper.
 %   Mirrors Python's _make_plot_wrapper: a returned graphics handle is
 %   exported to the combo's resolved PathOutput path and closed; a returned
 %   char/string passes through (the fn saved it itself). The effective
 %   return is always the path char — records, lineage, skip_computed, and
 %   artifact stamping all happen Python-side from that string.
-    r = user_fn(varargin{:});
+%
+%   The path is left out of the call when the function does not take it:
+%   SAVING_ONLY (no path argument was stated, so scidb added its default),
+%   or the function declares fewer arguments than it would be passed.
+    args = varargin;
+    if ~isempty(path_idx) && path_idx <= numel(varargin)
+        n_declared = nargin(user_fn);   % negative: the function takes varargin
+        if saving_only || (n_declared >= 0 && numel(varargin) > n_declared)
+            args(path_idx) = [];
+        end
+    end
+    r = user_fn(args{:});
     if ischar(r) || isstring(r)
         out = char(string(r));
         return;

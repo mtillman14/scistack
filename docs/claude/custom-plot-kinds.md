@@ -45,6 +45,23 @@ second description of what the node would do, and
   own file on.
 - Cost: each draw loads the node's inputs again. No cache yet.
 
+## Where Run saves it: the Output section (2026-12-16)
+
+The node's panel has an **Output** section: the figure's name, its file
+(placeholder: the default template) and the folder it goes under (Paths >
+Output folder; `plots` when unset). The viewer shows the resulting path.
+Nothing has to be filled in. Plot Studio only displays; **Run** saves.
+
+- `pathoutput_inputs.figure_output` is THE reading of the setting, for the run,
+  the panel (`data.figure_output`) and the MATLAB command. The rules are
+  scidb's (`plotting-leaf-nodes.md`).
+- The setting is stored as before (`pathOutputs` / `pathOutputNames`), under
+  `figure_path` unless the function has an argument for it. With exactly one
+  unfilled argument (an older `filename`) it fills that one.
+- A placed node's first Run re-keys it (`node-identity.md`). The canvas holds
+  the old id until it refreshes, so Plot Studio follows
+  `pipeline_store.resolve_node_redirect`.
+
 ## A `plot_` node runs without an output line
 
 Its figure is recorded into an implicit type (`figure_identity.figure_type`),

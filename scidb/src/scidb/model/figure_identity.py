@@ -40,6 +40,20 @@ from scidb.model.variable import BaseVariable
 #: Prefix of the one config key / identity term that carries the names.
 PATH_OUTPUTS_KEY = "__path_outputs"
 
+#: The input name a figure's path has when no argument of the function takes
+#: it. One fixed name, because ``{param: name}`` is call identity. Also a
+#: MATLAB struct field, so no leading underscore.
+FIGURE_PATH_PARAM = "figure_path"
+
+#: ``{auto}`` in a figure's template: the variables, constants and iterated
+#: keys that tell this call's figures apart
+#: (``foreach_prepare.settle_figure_template`` spells it).
+AUTO_TOKEN = "{auto}"
+
+#: Where a figure goes when its step states no path, under the project's plot
+#: folder (``scifor.project.outputs``).
+DEFAULT_FIGURE_TEMPLATE = "{name}/" + AUTO_TOKEN + ".png"
+
 
 class FigureRecord(BaseVariable):
     """Base of the implicit records of ``plot_`` steps: the figure file's path.
@@ -123,6 +137,96 @@ def path_outputs_term(path_outputs: "Mapping[str, str] | None") -> "dict[str, st
     return {str(k): str(path_outputs[k]) for k in sorted(path_outputs)}
 
 
+def default_path_output(fn_name: str):
+    """The ``PathOutput`` of a ``plot_`` step that states none — THE default."""
+    from scifor import PathOutput
+
+    return PathOutput(DEFAULT_FIGURE_TEMPLATE, name=default_output_name(fn_name))
+
+
+def declared_arguments(fn: Any) -> "dict[str, Any] | None":
+    """``{name: inspect.Parameter}`` of *fn*, or None when Python cannot read
+    its signature (a MATLAB function, a C builtin)."""
+    import inspect
+
+    try:
+        return dict(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        return None
+
+
+def takes_argument(fn: Any, param: str) -> bool:
+    """Whether *fn* can be passed ``param=``. A function whose signature cannot
+    be read, or that takes ``**kwargs``, can, except for
+    :data:`FIGURE_PATH_PARAM`, which only a function naming it receives."""
+    declared = declared_arguments(fn)
+    if declared is not None and param in declared:
+        return True
+    if param == FIGURE_PATH_PARAM:
+        return False
+    return declared is None or any(p.kind is p.VAR_KEYWORD for p in declared.values())
+
+
+def unfilled_arguments(fn: Any, filled) -> list[str]:
+    """The required arguments of *fn* that nothing fills: not in *filled*, not
+    a schema key (a ``plot_`` function is passed the ones it declares), not
+    ``context``."""
+    import scifor
+
+    known = {*filled, *scifor.get_schema(), "context"}
+    return [
+        p.name for p in (declared_arguments(fn) or {}).values()
+        if p.name not in known and p.default is p.empty
+        and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+    ]
+
+
+def _holds_path_output(spec: Any) -> bool:
+    from scifor import EachOf, PathOutput
+
+    if isinstance(spec, EachOf):
+        return any(isinstance(a, PathOutput) for a in spec.alternatives)
+    return isinstance(spec, PathOutput)
+
+
+def with_figure_path(fn: Any, inputs: dict, filled=()) -> dict:
+    """*inputs* with the ``PathOutput`` a ``plot_`` step's figure is saved to.
+
+    A ``plot_`` function returns its figure and need not take a path:
+
+    * none stated: :func:`default_path_output`, under :data:`FIGURE_PATH_PARAM`;
+    * stated under a name the function does not take: moved to
+      :data:`FIGURE_PATH_PARAM`, so its spelling is not identity;
+    * stated for an argument the function takes: unchanged (so is its call id).
+
+    Nothing is guessed: while a required argument is unfilled (beyond *filled*,
+    the keys the call iterates), no default is added, and the run is refused
+    naming that argument (``foreach_load._endpoint_policy``). Other functions'
+    inputs, and a second application, are returned unchanged.
+    """
+    from scifor.project.names import function_name
+
+    from scidb.model.roles import endpoint_kind
+
+    name = fn if isinstance(fn, str) else function_name(fn)
+    if endpoint_kind(name) != "plot":
+        return inputs
+    stated = [p for p, spec in inputs.items() if _holds_path_output(spec)]
+    if not stated:
+        missing = unfilled_arguments(fn, {*inputs, *filled})
+        if missing:
+            Log.debug(f"[figure] {name}: no default path while {missing} is unfilled")
+            return inputs
+        return {**inputs, FIGURE_PATH_PARAM: default_path_output(name)}
+    if len(stated) == 1 and stated[0] != FIGURE_PATH_PARAM and not takes_argument(fn, stated[0]):
+        Log.info(
+            f"[figure] {name}: takes no '{stated[0]}' argument; the path is only "
+            f"used to save the figure it returns"
+        )
+        return {FIGURE_PATH_PARAM if p == stated[0] else p: v for p, v in inputs.items()}
+    return inputs
+
+
 def plot_step_outputs(fn_name: str, outputs, inputs: Mapping[str, Any]) -> list:
     """The outputs a ``plot_`` step records into: its name's implicit type
     (:func:`figure_type`).
@@ -148,24 +252,56 @@ def plot_step_outputs(fn_name: str, outputs, inputs: Mapping[str, Any]) -> list:
 
 
 def load_figure(name: str, db=None, **metadata):
-    """Load the figure(s) recorded under *name* (a ``PathOutput`` name).
+    """Load the current figure(s) recorded under *name* (a ``PathOutput`` name).
 
-    ``metadata`` narrows by schema location (``subject="1"``). Returns one
-    ``FigureRecord`` (its ``.data`` is the file path) when exactly one
-    matches, else a list. Raises ``NotFoundError`` when none does.
+    ``metadata`` is spelled like the ``for_each`` call that drew the figure::
+
+        load_figure("joint_mmt", subject="1")              # by location
+        load_figure("joint_mmt", y=VarB, subject="1")      # drawn from VarB
+        load_figure("joint_mmt", color="r", subject="1")   # by a constant
+
+    Returns one ``FigureRecord`` when exactly one matches, else a list. Its
+    ``.data`` is the file's path and ``.figure_inputs`` the variable each
+    argument was fed (``{"y": "VarB"}``). Raises ``NotFoundError`` when none
+    matches.
 
     A function, not ``load()`` kwargs: unknown ``load`` kwargs are schema
     keys, and "name" is a common column.
     """
     from scidb.model.exceptions import NotFoundError, NotRegisteredError
+    from scidb.provenance.query import current_figure_inputs
+    from scidb.store.database import get_database
+    from scidb.store.variant_pins import default_load_args
 
+    db = db or get_database()
     cls = figure_type(name)
+    drawn_from = {
+        k: v.__name__ for k, v in metadata.items()
+        if isinstance(v, type) and issubclass(v, BaseVariable)
+    }
+    location = {k: v for k, v in metadata.items() if k in db.dataset_schema_keys}
+    constants = {k: v for k, v in metadata.items() if k not in location and k not in drawn_from}
+    pinned, version = default_load_args(db, cls, constants or None, "latest")
     try:
-        found = cls.load(db=db, **metadata)
+        records = list(db.load(
+            cls, location, version_id=version, branch_params_filter=pinned,
+        ))
     except NotRegisteredError as exc:
         raise NotFoundError(f"No figure named {name!r} has been recorded") from exc
-    Log.debug(f"[figure] load_figure({name!r}, {metadata}) from {cls.__name__}")
-    return found
+    # The database says what each figure was drawn from.
+    inputs = current_figure_inputs(db._duck, cls.__name__)
+    found = []
+    for record in records:
+        record.figure_inputs = inputs.get(record.record_id, {})
+        if all(record.figure_inputs.get(p) == v for p, v in drawn_from.items()):
+            found.append(record)
+    Log.debug(
+        f"[figure] load_figure({name!r}): {len(found)} of {len(records)} figure(s) "
+        f"match inputs {drawn_from}, constants {constants}, location {location}"
+    )
+    if not found:
+        raise NotFoundError(f"No figure named {name!r} matches {metadata}")
+    return found[0] if len(found) == 1 else found
 
 
 def default_output_name(fn_name: str) -> str:

@@ -99,6 +99,7 @@ It is not folded into `__fn_hash` the way figure hooks are (`figure-hooks.md`
 |---|---|
 | A PathOutput name's rule and key | `scifor.pathoutput.validate_path_output_name` / `path_output_key` |
 | A call's names, the implicit figure type, default and next instance names | `scidb.model.figure_identity` (`path_output_names`, `figure_type`, `default_output_name`, `next_instance_name`) |
+| Where a figure goes when its function takes no path | `figure_identity.with_figure_path` (`FIGURE_PATH_PARAM`, `DEFAULT_FIGURE_TEMPLATE`) |
 | Which params are display-only | the function's plain attribute `display_params`, read only by `scidb.model.display` |
 | Which `StyleOptions` fields the canvas may set | `scistackplot.model.CANVAS_TEXT_FIELDS` |
 | Shared look vs per-instance settings | `scistackplot.model.presets.FIELD_CLASSES` (`make_template`) |

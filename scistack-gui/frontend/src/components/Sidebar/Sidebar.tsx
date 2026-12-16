@@ -34,6 +34,7 @@ import type { PathInputNodeData } from '../DAG/PathInputNode'
 import { useSelectedNode } from '../../context/SelectedNodeContext'
 import { opensSidebarPanel } from '../DAG/nodeSelection'
 import type { Node } from '@xyflow/react'
+import type { FigureOutput } from './outputName'
 import type { ParameterValue } from '../DAG/ParameterNode'
 
 interface FnNodeData {
@@ -51,6 +52,8 @@ interface FnNodeData {
   // Parameters that receive an output path (PathOutput): {param: template}.
   pathOutputs?: Record<string, string>
   pathOutputNames?: Record<string, string>
+  // A plot_ node's Output section, resolved by the backend.
+  figure_output?: FigureOutput
   unusedIntent?: UnusedIntentMap
   // Output types, in handle order (FunctionNode draws them from this).
   output_types?: string[]
@@ -230,6 +233,7 @@ export default function Sidebar() {
             outputOrderNote={(selectedNode.data as FnNodeData).outputOrderNote}
             colNameInputs={(selectedNode.data as FnNodeData).colNameInputs ?? []}
             pathOutputs={(selectedNode.data as FnNodeData).pathOutputs ?? {}}
+            figureOutput={(selectedNode.data as FnNodeData).figure_output}
             pathOutputNames={(selectedNode.data as FnNodeData).pathOutputNames ?? {}}
             unusedIntent={(selectedNode.data as FnNodeData).unusedIntent}
           />

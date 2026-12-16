@@ -4,8 +4,8 @@
  *
  * Every relative output path a node is given (a plot_ node's figure file,
  * e.g. `plots/step_length_{subject}.png`) is written under this folder, so
- * moving every figure is one edit here, not one per node. Unset, relative
- * output paths stay relative to the project root. The meaning is
+ * moving every figure is one edit here, not one per node. Unset, figures go
+ * under `plots`. The meaning is
  * scifor.project.outputs'; the backend reports `resolved` and any `problem`
  * (a machine root this machine doesn't map), and this only shows them.
  */
@@ -16,7 +16,9 @@ import { callBackend } from '../api'
 export interface OutputFolderInfo {
   /** `[outputs] folder` as written, or null when unset. */
   entry: string | null
-  /** The folder on this machine (the project root when unset), or null. */
+  /** Where figures go when unset. */
+  default: string
+  /** The folder on this machine, or null. */
   resolved: string | null
   /** Why `entry` names nothing on this machine, or null. */
   problem: string | null
@@ -70,7 +72,8 @@ export default function OutputFolderEditor({
       {!editing ? (
         <div style={styles.row}>
           <div style={styles.value}>
-            {entry ?? '(not set — the project root)'}
+            {entry ?? `${info?.default ?? ''} (the default)`}
+            {!entry && info?.resolved && <div style={styles.resolved}>{info.resolved}</div>}
             {entry && info?.resolved && info.resolved !== entry && (
               <div style={styles.resolved}>{info.resolved}</div>
             )}
@@ -94,7 +97,7 @@ export default function OutputFolderEditor({
           <input
             style={styles.input}
             type="text"
-            placeholder="outputs"
+            placeholder={info?.default}
             value={draft}
             onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {

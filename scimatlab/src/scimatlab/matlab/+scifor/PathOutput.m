@@ -26,6 +26,10 @@ classdef PathOutput < handle
 %       class's native resolve() covers only the pure-MATLAB scifor path
 %       (schema keys + {ColName}).
 %
+%   A plot_* function does not need one: scidb names and saves the figure it
+%   returns (under plots/, or [outputs] folder in scistack.toml). Give one
+%   to choose the file. It is passed only to a function that declares it.
+%
 %   Example:
 %       scidb.for_each(@plot_timeseries, ...
 %           struct('signal', RawSignal(), ...

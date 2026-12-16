@@ -461,7 +461,9 @@ itself" and kept an id that `ids.parse_fn_node_id` rejects. That broke its
 Run and its drawn edges. `resolve_identities` now re-keys any claimant
 outside the id grammar (`IdentityPlan.rekeys`), and `_resolve_node_identity`
 moves its state with `rebase_node` and `rebase_node_positions`. See
-`hidden-path-input-identity.md` §Follow-up.
+`hidden-path-input-identity.md` §Follow-up. `rebase_node` leaves a redirect
+for each moved node (2026-12-16), as graduation does, because the canvas names
+the old id until it refreshes.
 
 ### Tests
 

@@ -965,7 +965,8 @@ def _make_plot_wrapper(
 
     The wrapped function receives the same kwargs as ``fn`` — including the
     PathOutput-resolved destination under ``path_param`` (scifor resolves
-    PathOutput per combo before calling). It calls ``fn``; if the return value
+    PathOutput per combo before calling), unless ``fn`` takes no such argument
+    (``figure_identity.takes_argument``): then the path is only used here. It calls ``fn``; if the return value
     is a matplotlib Figure, it is saved to that path and closed (to bound memory
     across many combos), and the path string is returned. If ``fn`` already
     returns a str/Path (it saved the figure itself), that is passed through.
@@ -985,7 +986,10 @@ def _make_plot_wrapper(
     import functools
     import inspect
 
+    from scidb.model.figure_identity import takes_argument
+
     inputs_map = dict(inputs_map or {})
+    takes_path = takes_argument(fn, path_param)
     try:
         wants_context = "context" in inspect.signature(fn).parameters
     except (TypeError, ValueError):
@@ -999,6 +1003,8 @@ def _make_plot_wrapper(
         purpose = "pipeline" if preview is None else "preview"
         if preview is not None and path is not None:
             kwargs[path_param] = preview.scratch_path(path)
+        if not takes_path:
+            kwargs.pop(path_param, None)
         if wants_context and kwargs.get("context") is None:
             kwargs["context"] = _figure_info(fn, path, inputs_map, purpose)
             Log.debug(f"[figure] context for {getattr(fn, '__name__', 'plot_fn')}: inputs={inputs_map}")
@@ -1089,7 +1095,7 @@ def _finish_with_hooks(
     return _hooks.finish(fig, info, hooks=hooks)
 
 
-def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table):
+def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table, *, unfilled=()):
     """Endpoint (plot_/stat_) policy shared by scidb.for_each AND the MATLAB
     bridge's for_each_prepare — one source of truth for detection, the
     plot-requires-PathOutput contract, the stat_ as_table default, and the
@@ -1098,6 +1104,10 @@ def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table):
     Returns ``(endpoint_kind, path_param, as_table)`` where
     endpoint_kind is "plot" | "stat" | None and path_param names the (first)
     PathOutput input, if any.
+
+    A ``plot_`` step reaches here without a path only when
+    ``figure_identity.with_figure_path`` would not add the default one;
+    ``unfilled`` is why: the required arguments nothing fills.
     """
 
     endpoint_kind = _roles_endpoint_kind(fn_name)
@@ -1108,11 +1118,15 @@ def _endpoint_policy(fn_name: str, inputs: dict, save: bool, as_table):
         )
     if endpoint_kind == "plot":
         if path_param is None:
-            raise ValueError(
-                f"Plotting function '{fn_name}' (plot_ prefix) requires a "
-                f"PathOutput input naming where to save the figure, e.g. "
-                f"inputs={{..., 'filename': PathOutput('plots/{{name}}/{{subject}}.png', "
-                f"name='my_plot')}}."
+            from scidb.model.exceptions import UnfilledPlotArgumentError
+
+            missing = ", ".join(f"'{p}'" for p in unfilled) or "an argument"
+            raise UnfilledPlotArgumentError(
+                f"Nothing is connected to {missing} of plotting function "
+                f"'{fn_name}'. Give it an input. If it is the path to save to, "
+                f"either remove it from the function (return the figure, and it "
+                f"is saved for you) or pass a PathOutput, e.g. "
+                f"PathOutput('{{name}}/{{auto}}.png', name='my_plot')."
             )
         Log.info(
             f"'{fn_name}' detected as plotting function; "

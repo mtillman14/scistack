@@ -21,7 +21,6 @@ of figures comes from the loaded records. The timing is logged.
 
 from __future__ import annotations
 
-import inspect
 import shutil
 import tempfile
 import time
@@ -123,22 +122,18 @@ class FigurePreview:
 
 
 def _with_output_path(fn: Any, inputs: dict) -> dict:
-    """*inputs* with a path for the function's one unfilled parameter when the
-    step names none yet, so a node can be looked at before it is finished.
-    Running it still needs one (``_endpoint_policy`` says so)."""
+    """*inputs* with the default path for the function's one unfilled argument
+    when the step names none yet, so a node can be looked at before it is
+    finished. Running it still refuses (``_endpoint_policy`` says why)."""
     if any(isinstance(v, _scifor.PathOutput) for v in inputs.values()):
         return inputs
-    from scidb.model.figure_identity import default_output_name
+    from scidb.model.figure_identity import default_path_output, unfilled_arguments
 
-    known = {*inputs, *_scifor.get_schema(), "context"}
-    free = [
-        p.name for p in inspect.signature(fn).parameters.values()
-        if p.name not in known and p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
-    ]
+    free = unfilled_arguments(fn, inputs)
     if len(free) != 1:
         return inputs
-    Log.info("[figure-preview] %s has no output path yet; previewing without one", fn.__name__)
-    return {**inputs, free[0]: _scifor.PathOutput("preview_{variant}.png", name=default_output_name(fn.__name__))}
+    Log.info("[figure-preview] %s: nothing fills %r; previewing with the default path", fn.__name__, free[0])
+    return {**inputs, free[0]: default_path_output(fn.__name__)}
 
 
 def preview_figure(steps: Sequence[Any], *, show: Callable[[Any], Any], index: int = 0) -> FigurePreview:

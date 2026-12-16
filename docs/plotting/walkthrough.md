@@ -79,10 +79,9 @@ A figure made in a script is drawn once. A **`plot_` step** is part of your pipe
 /// tab | Python
 ```python
 import matplotlib.pyplot as plt
-from scidb import PathOutput
 
 
-def plot_player_points(games, filename):
+def plot_player_points(games):
     """Points in each of one player's games."""
     fig, ax = plt.subplots(figsize=(4, 3))
     ax.plot(games["points"].to_numpy(), "o-")
@@ -93,10 +92,7 @@ def plot_player_points(games, filename):
 
 scidb.for_each(
     plot_player_points,
-    inputs={
-        "games": GameStats,
-        "filename": PathOutput("figures/{player}.png", name="player_points"),
-    },
+    inputs={"games": GameStats},
     player=[],
     skip_computed=True,
 )
@@ -106,7 +102,7 @@ scidb.for_each(
 /// tab | MATLAB
 ```matlab
 % plot_player_points.m
-function fig = plot_player_points(games, filename)
+function fig = plot_player_points(games)
     fig = figure('Visible', 'off');
     plot(games.points, 'o-');
     xlabel('game');
@@ -116,14 +112,14 @@ end
 
 ```matlab
 scidb.for_each(@plot_player_points, ...
-    struct("games", GameStats(), ...
-           "filename", scifor.PathOutput("figures/{player}.png", name="player_points")), ...
+    struct("games", GameStats()), ...
     {PointsFigure()}, player=[], skip_computed=true);
 ```
 ///
 
-- **The name starts with `plot_`.** That tells `for_each` the function draws a figure. It returns the figure, and `for_each` saves it to the `filename` path.
-- **`PathOutput("figures/{player}.png", name="player_points")`** names each file after its location: `figures/Avery.png`, `figures/Blake.png`, and so on. The `name` is which figure this is: `scidb.load_figure("player_points", player="Avery")` loads it back. A `plot_` step declares no output variable (in MATLAB it still lists one).
+- **The name starts with `plot_`.** That tells `for_each` the function draws a figure. It returns the figure, and `for_each` saves it.
+- **The file names itself** after the function, the data and the location: `plots/player_points/GameStats_Avery.png`, `plots/player_points/GameStats_Blake.png`, and so on. `scidb.load_figure("player_points", player="Avery")` loads it back. A `plot_` step declares no output variable (in MATLAB it still lists one).
+- **To choose the file yourself**, add `"figure_path": PathOutput("{player}.svg", name="player_points")` to the inputs (`from scidb import PathOutput`). Figures go under `plots/`; to use another folder, set `folder` under `[outputs]` in `scistack.toml`.
 - **`player=[]`** draws one figure per player (all of a player's games arrive together as one table).
 - **`skip_computed=True`** re-draws only the figures whose data or code changed. Run the script again unchanged and all nine are skipped.
 - **Each file is stamped.** The PNG carries a record of the code and data that drew it, so `scidb report` can tell you, months later, where a figure in your paper came from.

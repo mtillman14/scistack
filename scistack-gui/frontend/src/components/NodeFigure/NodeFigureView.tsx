@@ -192,6 +192,7 @@ function NodeFigureView({ node, onClose }: { node: NodeFigureOpen; onClose?: () 
         {!drawn && <div style={styles.faint}>Drawing…</div>}
       </div>
       <div style={styles.note}>
+        {drawn?.figure?.path && <div data-testid="node-figure-path">Run saves this figure as {drawn.figure.path}</div>}
         {drawnFrom(drawn?.figure ?? null).map(line => <div key={line}>{line}</div>)}
         {node.hooks.length > 0 && <div>Figure hooks: {node.hooks.join(', ')}</div>}
         <div>The function's code and its node on the canvas set how this looks. Change them there, then press Redraw.</div>

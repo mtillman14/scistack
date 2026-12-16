@@ -95,6 +95,14 @@ class ForColumnsNoColumnsError(SciStackError, ValueError):
     pass
 
 
+class UnfilledPlotArgumentError(SciStackError, ValueError):
+    """A ``plot_`` step with a required argument that nothing fills. Before
+    2026-12-16 a plain ``ValueError``, which the run journal filed as
+    "SciStack internal error"."""
+
+    pass
+
+
 class SchemaKeyTypeChangeError(SciStackError, ValueError):
     """A schema-key type change would re-spell or merge stored values and was
     not confirmed. ``.impact`` is ``scidb.store.schema_types.impact``'s dict."""

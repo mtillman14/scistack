@@ -45,6 +45,33 @@ def fn_arguments(fn_name: str) -> list:
     return registry.function_arguments(fn_name) or []
 
 
+def _figure_output_setting(data: dict) -> dict:
+    """A ``plot_`` node's Output section, from its graph data: where its figure
+    is saved and what it is called (``pathoutput_inputs.figure_output``, as a
+    run reads it), the defaults, and the project's plot folder."""
+    from scidb import DEFAULT_FIGURE_TEMPLATE, FIGURE_PATH_PARAM, default_output_name
+    from scifor.project.outputs import plot_folder
+
+    from scistack_gui.domain.pathoutput_inputs import figure_output
+
+    name = data["label"]
+    fed = {p for p, t in (data.get("input_params") or {}).items() if t}
+    output = figure_output(
+        name, registry.python_function(name), fn_params_from_registry(name),
+        fed | set(data.get("constant_params") or []),
+        data.get("pathOutputs"), data.get("pathOutputNames"),
+    ) or {"param": None, "template": DEFAULT_FIGURE_TEMPLATE, "name": default_output_name(name), "stated": False}
+    stated = list(data.get("pathOutputs") or {})
+    return {
+        **output,
+        # The key the setting is stored under: the one it has, else the section's own.
+        "key": output["param"] if output["param"] in stated else (stated[0] if stated else FIGURE_PATH_PARAM),
+        "default_template": DEFAULT_FIGURE_TEMPLATE,
+        "default_name": default_output_name(name),
+        "folder": plot_folder(),
+    }
+
+
 def _build_matlab_fn_proxy(fn_name: str):
     """Build a MatlabFunctionIdentity proxy for use in check_node_state.
 
@@ -2008,6 +2035,8 @@ def build_graph(
             if kind is not None:
                 n["data"]["endpoint_kind"] = kind
                 endpoint_count += 1
+                if kind == "plot":
+                    n["data"]["figure_output"] = _figure_output_setting(n["data"])
     if endpoint_count:
         logger.info("[pipeline] tagged %d endpoint node(s)", endpoint_count)
 

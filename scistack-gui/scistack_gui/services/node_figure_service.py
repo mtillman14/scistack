@@ -90,8 +90,10 @@ def _with_figure(db, node_id: str, index: int, show: Callable[[Any], dict], labe
     from scistack_gui.services.custom_plot_service import drawable_function
     from scistack_gui.services.execution_service import compile_node, no_targets_message
     from scistack_gui.services.run_service import enter_project_root
+    from scistack_gui.stores.pipeline_store import resolve_node_redirect
 
     with db_connection(label, needed=True):
+        node_id = resolve_node_redirect(db, node_id)  # re-keyed while the viewer was open
         function, fn = drawable_function(db, node_id)
         enter_project_root()  # as a run does: user code may open relative paths
         try:

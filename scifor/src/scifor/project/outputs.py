@@ -17,8 +17,14 @@ and each ``PathOutput`` template stays relative (``figures/{subject}.png``).
 :func:`output_folder` is what ``PathOutput.resolve`` joins a relative result
 onto. An absolute template is never moved.
 
-**Unset means unchanged.** With no ``[outputs] folder`` this returns ``None``
-and a relative path stays relative — resolved by the working directory, which
+**Figures default to** ``./plots``. A ``plot_`` step's relative path goes under
+:data:`DEFAULT_PLOT_FOLDER` when the project states no folder
+(:func:`under_plot_folder`, which scidb applies to the figure's template).
+Only figures: any other output path may be read back by a later step's
+``PathInput``, so moving it by default would break that step.
+
+**Unset means unchanged** for every other output. With no ``[outputs] folder``
+:func:`output_folder` returns ``None`` and a relative path stays relative — resolved by the working directory, which
 every GUI and generated MATLAB run sets to the project root
 (:func:`scifor.project.root.enter_project_root`). So a project that never
 states a folder writes exactly where it always did.
@@ -45,6 +51,9 @@ from .config import read_scistack_section, resolve_config_path
 #: The TOML table and its one key.
 SECTION = "outputs"
 FOLDER_KEY = "folder"
+#: Where ``plot_`` figures go when ``[outputs] folder`` is unset, relative to
+#: the project root.
+DEFAULT_PLOT_FOLDER = "plots"
 
 #: ``{config path: (mtime, raw folder or None)}``.
 _cache: dict[str, tuple[float, "str | None"]] = {}
@@ -144,6 +153,29 @@ def under_output_folder(path: "str | Path") -> "str | Path":
         return path
     joined = folder / str(path)
     return joined if isinstance(path, Path) else str(joined)
+
+
+def under_plot_folder(template: "str | Path") -> "str | Path":
+    """A figure's *template* with the project's default plot folder in front,
+    when the project states no ``[outputs] folder``. With one stated the
+    template is returned as it is: :func:`under_output_folder` joins it.
+
+    An absolute template is never moved, and one already under ``plots/`` is
+    not put there twice. Keeps the input's type."""
+    path = Path(str(template))
+    if path.is_absolute() or output_folder() is not None:
+        return template
+    if path.parts[:1] == (DEFAULT_PLOT_FOLDER,):
+        return template
+    joined = f"{DEFAULT_PLOT_FOLDER}/{template}"
+    return Path(joined) if isinstance(template, Path) else joined
+
+
+def plot_folder() -> str:
+    """The folder figures go under, as a person would write it: the stated
+    ``[outputs] folder``, else :data:`DEFAULT_PLOT_FOLDER`."""
+    folder = output_folder()
+    return DEFAULT_PLOT_FOLDER if folder is None else str(folder)
 
 
 def clear_cache() -> None:

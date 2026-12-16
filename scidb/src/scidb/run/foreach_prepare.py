@@ -111,6 +111,9 @@ from scidb.store.database import get_database
 from scidb.store.exclusions import filter_excluded_combos
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
 _VARIANT_TOKEN = "variant"
+#: What ``{auto}`` leaves for the expansion to fill: ``_<variant digest>`` when
+#: two variants of one location would share a file, else nothing.
+_AUTO_VARIANT_TOKEN = "auto_variant"
 
 
 def _pathoutput_placeholders(inputs: dict, exclude_keys: set) -> "tuple[set, list]":
@@ -168,6 +171,95 @@ def _alternative_path_labels(alternatives: "Sequence[Any]") -> "list[str | None]
     ]
 
 
+#: Longest spelling of one constant, and of all the inputs, in ``{auto}``.
+_AUTO_PART_LENGTH = 40
+_AUTO_LENGTH = 120
+
+
+def _short_digest(value: Any) -> str:
+    from scicanonicalhash import canonical_hash
+
+    return str(canonical_hash(value))[:6]
+
+
+def _auto_text(text: str, length: int = _AUTO_PART_LENGTH) -> str:
+    """*text* as part of a file name on any system. A digest is added whenever
+    that loses something, so two different values never share a file."""
+    safe = re.sub(r'[<>:"/\\|?*{}\s\x00-\x1f]+', "-", text)
+    if safe == text and len(text) <= length:
+        return text
+    return f"{safe[:length].strip('-')}-{_short_digest(text)}".lstrip("-")
+
+
+def _auto_label(param: str, spec: Any) -> "str | None":
+    """How ``{auto}`` spells one input: a variable by its name (plus whatever
+    narrows it), a constant as ``param-value``. None for an input that is not
+    part of which figure this is."""
+    if isinstance(spec, (_scifor.PathOutput, _scifor.ColName)):
+        return None
+    if isinstance(spec, _scifor.PathInput):
+        return _auto_text(str(spec.name))
+    if isinstance(spec, type):
+        return spec.__name__
+    if isinstance(spec, _scifor.Merge):
+        parts = [_auto_label(param, t) or "" for t in spec.tables]
+        return _auto_text("-".join(parts))
+    name = type_name(spec)
+    if name:
+        columns = getattr(spec, "columns", None)
+        if isinstance(spec, _scifor.ColumnSelection) and columns and not (spec.groups or spec.excl_columns):
+            if spec.iterate:  # {ColName} says which column
+                return name
+            return _auto_text("-".join([name, *map(str, columns)]))
+        return f"{name}-{_short_digest(spec.to_key())}" if hasattr(spec, "to_key") else name
+    value = spec.item() if getattr(spec, "ndim", None) == 0 and hasattr(spec, "item") else spec
+    if value is None or isinstance(value, (bool, int, float, str)):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)  # MATLAB sends 20 as 20.0 (_sanitize_path_value)
+        return _auto_text(f"{param}-{value}")
+    return f"{param}-{_short_digest(value)}"
+
+
+def settle_figure_template(fn: Any, inputs: dict, path_param: str, iterated: "Sequence[str]") -> dict:
+    """*inputs* with the figure's template finished: ``{auto}`` spelled out and
+    the project's default plot folder in front
+    (``scifor.project.outputs.under_plot_folder``). THE one place both
+    languages' ``plot_`` steps get it.
+
+    ``{auto}`` is everything that tells two figures of one function apart: its
+    variables, its constants (display-only text is not one), the column it
+    iterates and the keys it iterates. The same call always gives the same
+    template, whatever ran before. ``{variant}`` joins it only when upstream
+    variants would share a file (:func:`_settle_auto_variant`).
+    """
+    from scifor.project.outputs import under_plot_folder
+
+    from scidb.model.display import display_params
+    from scidb.model.figure_identity import AUTO_TOKEN, DEFAULT_FIGURE_TEMPLATE, declared_arguments
+
+    po = inputs[path_param]
+    before = text = str(po.template)
+    if AUTO_TOKEN in text:
+        hidden = set(display_params(fn))
+        order = {p: i for i, p in enumerate(declared_arguments(fn) or {})}
+        shown = sorted((p for p in inputs if p not in hidden), key=lambda p: (order.get(p, len(order)), p))
+        labels = [label for p in shown if (label := _auto_label(p, inputs[p]))]
+        parts = [_auto_text("_".join(labels), _AUTO_LENGTH)] if labels else []
+        if any(_iterate_column_selection(spec) is not None for spec in inputs.values()):
+            parts.append("{ColName}")
+        schema = list(_scifor.get_schema())
+        keys = sorted(iterated, key=lambda k: (schema.index(k) if k in schema else len(schema), k))
+        parts += ["{" + k + "}" for k in keys]
+        auto = "_".join(parts) or "figure"
+        text = text.replace(AUTO_TOKEN, auto + "{" + _AUTO_VARIANT_TOKEN + "}")
+    template = under_plot_folder(type(po.template)(text))
+    Log.info(
+        f"[figure] {getattr(fn, '__name__', 'plot_fn')}: figure {po.name!r} is saved to "
+        f"{str(template)!r} ({'the default path' if before == DEFAULT_FIGURE_TEMPLATE else f'stated {before!r}'})"
+    )
+    return {**inputs, path_param: _scifor.PathOutput(template, name=po.name)}
+
+
 def _name_inputs_in_paths(
     inputs: dict, labels: "dict[str, str | None]", taken: set, *, append: bool = False
 ) -> dict:
@@ -184,7 +276,9 @@ def _name_inputs_in_paths(
     their meaning. Done on the template, not by adding keys to the combo: a
     combo key named like a parameter could reach the function as its argument.
     """
-    reserved = {*taken, "name", "ColName", _VARIANT_TOKEN}
+    from scidb.model.figure_identity import AUTO_TOKEN
+
+    reserved = {*taken, "name", "ColName", _VARIANT_TOKEN, AUTO_TOKEN.strip("{}")}
     named = dict(inputs)
     for path_param, po in inputs.items():
         if not isinstance(po, _scifor.PathOutput):
@@ -196,7 +290,7 @@ def _name_inputs_in_paths(
             token = "{" + param + "}"
             if token in text and param not in reserved:
                 text = text.replace(token, label)
-            elif append:
+            elif append and AUTO_TOKEN not in text:  # {auto} names every input
                 stem, ext = os.path.splitext(text)
                 if "}" in ext:  # a dotted placeholder ({step.low_hz}), not an extension
                     stem, ext = text, ""
@@ -219,6 +313,11 @@ def _resolve_bp_placeholder(
     for many-param sweeps. Returns None for a key absent from the group
     (caller warns; the literal ``{name}`` stays in the path).
     """
+    if name == _AUTO_VARIANT_TOKEN:
+        # Inputs may disagree on an upstream constant: keep every value, in
+        # input order, or two groups could share a digest.
+        text = variant_signature(merged_bp) + (repr(sorted(conflicted.items())) if conflicted else "")
+        return "_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
     if name == _VARIANT_TOKEN:
         # Digest the canonical signature of the group's own coordinate, so
         # one template resolves to one directory. Until 2026-09-20 full
@@ -260,6 +359,36 @@ def _inject_path_placeholders(
             missing_out.add(name)
         elif name not in fc:
             fc[name] = val
+
+
+def _settle_auto_variant(path_outputs: list, full_combos: list, placeholder_names: set) -> None:
+    """Take ``{auto}``'s variant part out of the template unless one location
+    of this call holds several variants, so a file is named after its variant
+    only when it must be. The template is this run's own
+    (:func:`settle_figure_template` made it), so it is edited in place: the
+    loaded inputs hold the same object."""
+    if _AUTO_VARIANT_TOKEN not in placeholder_names:
+        return
+    seen: dict = {}
+    for fc in full_combos:
+        location = tuple(sorted(
+            (k, str(v)) for k, v in fc.items() if k != COMBO_KEY and k not in placeholder_names
+        ))
+        seen.setdefault(location, set()).add(fc.get(_AUTO_VARIANT_TOKEN))
+    crowded = sum(len(v) > 1 for v in seen.values())
+    if crowded:
+        Log.info(
+            f"[figure] {crowded} location(s) hold several upstream variants; "
+            f"each file name ends with its variant"
+        )
+        return
+    token = "{" + _AUTO_VARIANT_TOKEN + "}"
+    for po in path_outputs:
+        if token in str(po.template):
+            po.template = type(po.template)(str(po.template).replace(token, ""))
+    for fc in full_combos:
+        fc.pop(_AUTO_VARIANT_TOKEN, None)
+    placeholder_names.discard(_AUTO_VARIANT_TOKEN)
 
 
 def _guard_pathoutput_collisions(
@@ -2150,6 +2279,47 @@ def _expand_full_iteration(
     return full_combos, run_bindings
 
 
+def _iterated_column_labels(inputs: dict) -> "list[str] | None":
+    """What ``{ColName}`` stands for across this call's column iteration, or
+    None when it iterates no column."""
+    for spec in inputs.values():
+        cs = _iterate_column_selection(spec)
+        if cs is not None and cs.groups is not None:
+            # {ColName} is the group's name (a dict key, or the paired
+            # output in split mode). The preview only needs one distinct
+            # label per group, so an unnamed group's position will do.
+            return [name or f"group{i + 1}" for i, (name, _cols) in enumerate(cs.groups)]
+        if cs is not None and cs.columns:
+            return list(cs.columns)
+    return None
+
+
+def _figure_file_missing(inputs: dict) -> "Callable[[dict], bool]":
+    """``combo -> True`` when a ``plot_`` step's figure is at none of the paths
+    it is saved to now: its file or folder setting changed, or the file was
+    deleted. The path is not part of a figure's identity, so the skip check
+    alone calls such a figure up to date and Run writes nothing (2026-12-16).
+
+    A column with no data draws no file, so one file of an iterated column is
+    enough. A relative path is looked for under the working directory and the
+    project root: MATLAB's loop writes from the second."""
+    path_outputs = [v for v in inputs.values() if isinstance(v, _scifor.PathOutput)]
+    columns = _iterated_column_labels(inputs)
+    root = _Path(_scifor.project_root())
+
+    def missing(combo: dict) -> bool:
+        for po in path_outputs:
+            if po.has_column_token and not columns:
+                continue  # the files it makes are not known here
+            paths = [_Path(str(po.resolve(combo, c))) for c in (columns if po.has_column_token else [None])]
+            if not any(p.exists() or (root / p).exists() for p in paths):
+                Log.debug(f"[recompute] no figure file at {paths[0]}")
+                return True
+        return False
+
+    return missing
+
+
 def _check_path_outputs(
     inputs: dict,
     _path_outputs,
@@ -2175,25 +2345,12 @@ def _check_path_outputs(
         )
         warnings.warn(_msg, UserWarning, stacklevel=2)
         Log.warn(_msg)
+    _settle_auto_variant(_path_outputs, full_combos, _path_placeholder_names)
     if _path_outputs and full_combos:
-        _colname_columns = None
-        for _spec in inputs.values():
-            _cs = _iterate_column_selection(_spec)
-            if _cs is not None and _cs.groups is not None:
-                # {ColName} is the group's name (a dict key, or the paired
-                # output in split mode). The preview only needs one distinct
-                # label per group, so an unnamed group's position will do.
-                _colname_columns = [
-                    name or f"group{i + 1}" for i, (name, _cols) in enumerate(_cs.groups)
-                ]
-                break
-            if _cs is not None and _cs.columns:
-                _colname_columns = list(_cs.columns)
-                break
         _guard_pathoutput_collisions(
             _path_outputs,
             full_combos,
-            _colname_columns,
+            _iterated_column_labels(inputs),
             run_bindings,
             _path_placeholder_names,
         )
@@ -2206,13 +2363,15 @@ def _apply_pre_combo_hook(
     _aggregation_mode: bool,
     *,
     shadow: "dict | None" = None,
+    artifact_missing: "Callable[[dict], bool] | None" = None,
 ) -> "tuple[list, int, list]":
     """Prepare stage: drop the combos the pre-combo hook (skip_computed)
     claims. Returns ``(full_combos, skipped_count, skipped_combos)``.
 
     A changed ``outputs=`` order (``provenance.done.output_order_change``)
     skips nothing: order is not identity, so only a recompute puts the values
-    in the types the new order names.
+    in the types the new order names. *artifact_missing*
+    (:func:`_figure_file_missing`) keeps a combo whose figure has no file.
 
     *shadow* (``{db, fn_name, config_keys, output_types}``) also runs the
     one-query check (``scidb.provenance.done``) beside the hook and logs every
@@ -2263,6 +2422,14 @@ def _apply_pre_combo_hook(
                 _skips,
                 _hook_seconds,
             )
+        if artifact_missing is not None:
+            _redraw = [skip and artifact_missing(c) for c, skip in zip(full_combos, _skips)]
+            if any(_redraw):
+                Log.info(
+                    f"[recompute] {sum(_redraw)}/{pre_hook_count} figure(s) have no file where "
+                    f"they are saved now (a new path or folder, or a deleted file); drawing them again"
+                )
+                _skips = [skip and not redraw for skip, redraw in zip(_skips, _redraw)]
         _skipped = [c for c, skip in zip(full_combos, _skips) if skip]
         full_combos = [c for c, skip in zip(full_combos, _skips) if not skip]
         skipped = pre_hook_count - len(full_combos)
@@ -2660,6 +2827,7 @@ def _for_each_prepare(
             "config_keys": config_keys,
             "output_types": [getattr(o, "__name__", str(o)) for o in outputs or ()],
         },
+        artifact_missing=_figure_file_missing(inputs) if endpoint_kind == "plot" else None,
     )
 
     return _ForEachState(

@@ -147,3 +147,27 @@ def test_for_each_hands_the_function_a_path_under_the_folder(_project):
         str(_project / "outputs" / "plots" / "subject_1.pdf"),
         str(_project / "outputs" / "plots" / "subject_2.pdf"),
     ]
+
+
+# --- figures have a default folder ----------------------------------------------
+
+
+def test_a_figure_goes_under_plots_when_no_folder_is_stated(_project):
+    assert outputs.plot_folder() == outputs.DEFAULT_PLOT_FOLDER == "plots"
+    assert outputs.under_plot_folder("a/{subject}.png") == "plots/a/{subject}.png"
+    assert outputs.under_plot_folder("plots/a.png") == "plots/a.png"  # not twice
+    assert outputs.under_plot_folder(Path("a.png")) == Path("plots/a.png")  # type kept
+    absolute = str(_project / "a.png")
+    assert outputs.under_plot_folder(absolute) == absolute
+
+
+def test_a_stated_folder_replaces_the_default(_project):
+    _config(_project, '[outputs]\nfolder = "results"\n')
+    assert outputs.plot_folder() == str(_project / "results")
+    # under_output_folder joins the stated folder; the default adds nothing.
+    assert outputs.under_plot_folder("a.png") == "a.png"
+
+
+def test_only_figures_have_the_default(_project):
+    """Another file a step writes may be read back by a later PathInput."""
+    assert outputs.under_output_folder("a.csv") == "a.csv"

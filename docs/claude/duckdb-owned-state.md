@@ -438,7 +438,7 @@ read-only connection):
 | Macro | One row per | What it says |
 |---|---|---|
 | `scidb_current_run_options()` | (function, output variable) | the run-option set it last ran under |
-| `scidb_record_variant(types, record_ids)` | record | its variant key (function, accumulated constants, consumed locations, PathOutput names), `hand_save`, `run_option_stale`, `renamed_stale` |
+| `scidb_record_variant(types, record_ids)` | record | its variant key (function, accumulated constants, consumed locations, PathOutput names, and for a figure its input variables: `figure_inputs`), `hand_save`, `run_option_stale`, `renamed_stale` |
 | `scidb_current_record(types, include_excluded)` | saved record | `is_current`, and when not, `superseded_by`: `run_options_family`, `run_options`, `renamed`, `hand_save` or `newer_version` |
 
 Any SQL client can ask `SELECT * FROM scidb_current_record() WHERE

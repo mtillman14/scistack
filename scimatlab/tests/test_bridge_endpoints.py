@@ -84,9 +84,8 @@ class TestEndpointPolicy:
         assert _endpoint_policy("plot_x", inputs, True, None) == ("plot", "filename", None)
         assert _endpoint_policy("process", inputs, False, None) == (None, None, None)
 
-    def test_plot_requires_pathoutput(self):
-        with pytest.raises(ValueError, match="requires a"):
-            _endpoint_policy("plot_x", {"signal": object()}, True, None)
+    def test_a_stat_function_gets_no_default_path(self):
+        assert _endpoint_policy("stat_x", {"df": object()}, False, None)[1] is None
 
     def test_stale_finalized_argument_is_refused(self, db):
         with pytest.raises(TypeError, match="no longer takes finalized="):
@@ -241,18 +240,41 @@ class TestPrepareEndpoints:
                 db=db,
             )
 
-    def test_plot_requires_pathoutput_through_prepare(self, db):
-        register_matlab_variable("RawSignal_EP")
+    def _prepare_plot(self, db, inputs, iterables):
         register_matlab_variable("PlotOut_EP")
-        with pytest.raises(ValueError, match="requires a"):
-            for_each_prepare(
-                "plot_sig",
-                "hash0",
-                {"signal": _var_spec("RawSignal_EP")},
-                ["PlotOut_EP"],
-                {"subject": ["S01"], "session": ["1"]},
-                db=db,
-            )
+        prep = for_each_prepare("plot_sig", "hash0", inputs, ["PlotOut_EP"], iterables, db=db)
+        for_each_save(prep["handle"], [], save=False)  # free the cache
+        return prep
+
+    def test_a_plot_with_no_path_gets_the_default_one(self, db):
+        self._seed_two_groups(db)
+        prep = self._prepare_plot(
+            db, {"signal": _var_spec("RawSignal_EP")}, {"subject": ["S01"], "session": ["1", "2"]}
+        )
+        assert prep["path_param"] == "figure_path"
+        assert prep["path_is_for_saving_only"] is True  # MATLAB leaves it out of the call
+        paths = [str(p).replace("\\", "/") for p in prep["resolved_path_outputs"]["figure_path"]]
+        assert [p.split("plots/", 1)[1] for p in paths] == [
+            "sig/RawSignal_EP_S01_1.png", "sig/RawSignal_EP_S01_2.png"
+        ]
+
+    def test_auto_names_each_variant_group(self, db):
+        self._seed_two_groups(db)
+        prep = self._prepare_plot(db, {"signal": _var_spec("Filtered_EP")}, {"subject": ["S01"]})
+        names = sorted(Path(str(p)).name for p in prep["resolved_path_outputs"]["figure_path"])
+        assert len(set(names)) == 2, names
+        assert all(n.startswith("Filtered_EP_S01_") for n in names), names
+
+    def test_a_path_the_function_takes_is_passed_to_it(self, db, tmp_path):
+        self._seed_two_groups(db)
+        prep = self._prepare_plot(
+            db,
+            {"signal": _var_spec("RawSignal_EP"), "filename": _po_spec(str(tmp_path / "{subject}_{session}.png"))},
+            {"subject": ["S01"], "session": ["1"]},
+        )
+        assert prep["path_param"] == "filename"
+        assert prep["path_is_for_saving_only"] is False
+        assert list(prep["resolved_path_outputs"]) == ["filename"]
 
 
 # ---------------------------------------------------------------------------

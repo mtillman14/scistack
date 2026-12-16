@@ -170,6 +170,7 @@ def for_each_prepare(
         fn_hash : str
         endpoint_kind : str          — "plot" | "stat" | "" (non-endpoint)
         path_param : str             — name of the PathOutput input, or ""
+        path_is_for_saving_only : bool — the function is not passed the path
         as_table_effective : ...     — as_table after endpoint policy (stat_
                                        defaults it True); MATLAB forwards
                                        this to its scifor loop
@@ -304,6 +305,8 @@ def for_each_prepare(
     # scidb's _endpoint_policy — detection, the plot-requires-PathOutput
     # contract, the stat_ as_table default, and the draft notice. MATLAB does
     # the language-specific fn wrapping itself from the returned kind.
+    # A plot_ step that states no path gets scidb's default, as in Python.
+    inputs = external_loop.with_figure_path(fn, inputs, meta)
     endpoint_kind, endpoint_path_param, as_table_arg = external_loop.endpoint_policy(
         str(fn_name), inputs, bool(save), as_table_arg
     )
@@ -373,6 +376,12 @@ def for_each_prepare(
                 else:
                     constraint = SchemaKeyInFilter(key, list(values))
                     where_arg = constraint if where_arg is None else (where_arg & constraint)
+
+    if endpoint_kind == "plot":
+        # After the schema_keys expansion: `{auto}` names the iterated keys.
+        inputs = external_loop.settle_figure_template(
+            fn, inputs, endpoint_path_param, list(meta)
+        )
 
     # On dry_run=True, Python's _for_each_prepare runs the dry-run
     # scifor.for_each call and returns None. The MATLAB caller likewise
@@ -719,6 +728,9 @@ def for_each_prepare(
         "fn_hash": fn_hash,
         "endpoint_kind": endpoint_kind or "",
         "path_param": endpoint_path_param or "",
+        # The path is no argument of the function: MATLAB saves to it and
+        # leaves it out of the call.
+        "path_is_for_saving_only": endpoint_path_param == external_loop.FIGURE_PATH_PARAM,
         "as_table_effective": as_table_arg,
         "resolved_path_outputs": resolved_path_outputs,
         # {param_name: [data column names]} for inputs whose records are

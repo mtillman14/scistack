@@ -188,6 +188,7 @@ from scidb.run.foreach_prepare import (  # noqa: F401 — re-exported
     _load_all_inputs,
     _log_input_multiplicity,
     _name_inputs_in_paths,
+    settle_figure_template,
     _normalize_glue,
     _normalize_variable_inputs,
     _pathoutput_placeholders,
@@ -433,6 +434,14 @@ def _run_for_each(call: ForEachCall) -> "pd.DataFrame | Step | None":
     schema_keys, declared Parameter names), then EachOf expansion or one
     concrete run (:func:`_run_concrete`)."""
     validate_on_error(call.on_error)
+
+    # --- A plot_ step's figure path: the default when none is stated. Before
+    #     registration (the one argument a spec does not hold as passed), so a
+    #     pipeline's graph and duplicate check know the figure's name. A replay
+    #     comes through here again and changes nothing. ---
+    from scidb.model.figure_identity import with_figure_path
+
+    call = replace(call, inputs=with_figure_path(call.fn, call.inputs, call.metadata_iterables))
 
     # --- Deferred pipeline registration. Must run before ANY other work —
     #     a registered call must have zero side effects, and the spec must
@@ -723,11 +732,17 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     # _endpoint_policy — one source of truth for both paths. Only the fn
     # WRAPPING is language-specific: Python wraps here; MATLAB wraps its own
     # fn in +scidb/for_each.m. See docs/claude/endpoints-viz-and-stats-design.md.
+    from scidb.model.figure_identity import unfilled_arguments, with_figure_path
+
+    iterated = list(call.metadata_iterables)
+    inputs = with_figure_path(fn, inputs, iterated)
     endpoint_kind, path_param, as_table = _endpoint_policy(
-        getattr(fn, "__name__", ""), inputs, save, call.run.as_table
+        getattr(fn, "__name__", ""), inputs, save, call.run.as_table,
+        unfilled=unfilled_arguments(fn, {*inputs, *iterated}),
     )
     outputs = call.outputs
     if endpoint_kind == "plot":
+        inputs = settle_figure_template(fn, inputs, path_param, iterated)
         # A plot_ step declares no output variable (D6/D11): its figure is
         # recorded into the implicit FigureRecord under its PathOutput's name.
         from scidb.model.figure_identity import plot_step_outputs

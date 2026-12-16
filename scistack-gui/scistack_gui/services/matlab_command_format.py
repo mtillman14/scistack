@@ -18,6 +18,8 @@ from scistack_gui.services.run_failures import (
     on_error_from_config,
 )
 
+from scidb import FIGURE_PATH_PARAM
+
 logger = logging.getLogger(__name__)
 
 
@@ -606,6 +608,8 @@ def _order_inputs_by_signature(
     extra = [k for k in inputs_dict if k not in ordered]
     for k in extra:
         ordered[k] = inputs_dict[k]
+    # scidb saves to this one and leaves it out of the call.
+    extra = [k for k in extra if k != FIGURE_PATH_PARAM]
 
     if extra:
         logger.warning(
@@ -792,6 +796,25 @@ def _is_merge_entry(ref) -> bool:
     return isinstance(ref, dict) and isinstance(ref.get("merge"), dict)
 
 
+def _is_path_output_entry(ref) -> bool:
+    """Is this ``variable_inputs`` entry ``{"path_output": {"template",
+    "name"}}`` -- where a step saves its file? Same map as the variables, for
+    the reason :func:`_is_colname_entry` gives."""
+    return isinstance(ref, dict) and isinstance(ref.get("path_output"), dict)
+
+
+def path_output_entries(variable_inputs: "dict | None") -> list[str]:
+    """The arguments of a ``variable_inputs`` map that are output paths."""
+    return [p for p, ref in (variable_inputs or {}).items() if _is_path_output_entry(ref)]
+
+
+def _format_path_output(po: dict) -> str:
+    return (
+        f'scifor.PathOutput("{_escape_matlab_dq(str(po["template"]))}", '
+        f'name="{_escape_matlab_dq(str(po["name"]))}")'
+    )
+
+
 def _parse_merge(value) -> "dict | None":
     """A recorded Merge key (``input_types`` value) parsed by THE parser
     (``scidb.provenance.graph.parse_merge_spec``), else None."""
@@ -900,6 +923,9 @@ def _variable_input_items(variable_inputs: "dict | None"):
                 param,
             )
             yield param, MATLAB_COLNAME_EXPR
+            continue
+        if _is_path_output_entry(ref):
+            yield param, _format_path_output(ref["path_output"])
             continue
         if _is_merge_entry(ref):
             logger.info(

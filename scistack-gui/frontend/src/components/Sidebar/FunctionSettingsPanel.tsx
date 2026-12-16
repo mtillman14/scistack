@@ -31,7 +31,8 @@ import ColumnChecklist from './ColumnChecklist'
 import { describeColumnSelection } from './columnSelectionText'
 import { colNamesAfterSelectionChange, hasIterateInput, withColName } from './colNameInputs'
 import { currentPorts, movePort, newPortName, renamePort } from './outputPorts'
-import { defaultOutputName, outputNameProblem } from './outputName'
+import FigureOutputSection from './FigureOutputSection'
+import { defaultOutputName, outputNameProblem, type FigureOutput } from './outputName'
 import {
   addColumnToGroup,
   describeOverlaps,
@@ -216,6 +217,8 @@ interface Props {
   pathOutputs?: Record<string, string>
   // Each output path's NAME (the figure's identity), blob key `pathOutputNames`.
   pathOutputNames?: Record<string, string>
+  /** A plot_ node's Output section, resolved by the backend. */
+  figureOutput?: FigureOutput
   unusedIntent?: UnusedIntentMap
 }
 
@@ -323,8 +326,8 @@ function WhereFilterRow({ nodeId, index, filter, variableNames, onUpdateCanvas, 
  * The output path one parameter receives — `PathOutput(template)` in code.
  * `{key}` placeholders fill per call; a relative path goes under the
  * project's output folder (Paths popup). Committed on Enter or blur; blank
- * clears it. Shown on a plot_ node's unwired rows and on any row that
- * already has one (backend: domain/pathoutput_inputs.py).
+ * clears it. Shown on any row that already has one (backend:
+ * domain/pathoutput_inputs.py); a plot_ node's is in its Output section.
  */
 function OutputPathField({ param, template, onCommit, name, onCommitName }: {
   param: string
@@ -810,7 +813,7 @@ const unusedIntentBadgeStyle: React.CSSProperties = {
   marginRight: 4,
 }
 
-export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, pathOutputNames = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
+export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, figureOutput, pathOutputNames = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
   const { setNodes } = useReactFlow()
   const { markNodeDirty, clearNodeDirty } = useScope()
   const [schema, setSchema] = useState<SchemaInfo | null>(null)
@@ -1234,7 +1237,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
                   onColNameChange={setColName}
                   outputNames={outputTypes}
                 />
-                {(pathOutputs[param] !== undefined || (endpointKind === 'plot' && !type)) && (
+                {!figureOutput && pathOutputs[param] !== undefined && (
                   <OutputPathField
                     param={param}
                     template={pathOutputs[param] ?? ''}
@@ -1251,6 +1254,17 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           </>
         )}
       </section>
+
+      {/* ---- Output (a plot_ node's figure) ---- */}
+      {figureOutput && (
+        <FigureOutputSection
+          output={figureOutput}
+          template={pathOutputs[figureOutput.key]}
+          name={pathOutputNames[figureOutput.key]}
+          onChange={updateNodeData}
+          styles={styles}
+        />
+      )}
 
       {/* ---- Outputs (Python only: MATLAB outputs come from the signature) ---- */}
       {!isMatlab && (

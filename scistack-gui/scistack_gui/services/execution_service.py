@@ -594,12 +594,23 @@ def _attach_pathoutput_inputs(
     from scistack_gui.stores import pipeline_store
     from scistack_gui.domain import pathoutput_inputs as _po
 
+    from scidb import function_role
+
     config = pipeline_store.get_node_config(db, node_id) or {}
     stated = _po.normalize(config.get("pathOutputs"))
-    if not stated:
-        return targets
     names = dict(config.get("pathOutputNames") or {})
     context = f"'{function_name or '?'}' (node {node_id})"
+    if function_role(function_name) == "plot":
+        output = _figure_output(function_name, targets[0], stated, names)
+        if output is None:
+            logger.info(
+                "[execution] %s: no path for its figure yet, a required argument is unfilled",
+                context,
+            )
+            return targets
+        stated, names = {output["param"]: output["template"]}, {output["param"]: output["name"]}
+    if not stated:
+        return targets
     out = [_po.apply_to_target(t, stated, context=context, names=names) for t in targets]
     # Its ABSENCE is the diagnostic when a plot_ node fails with "no path was
     # resolved" although the panel shows a template.
@@ -611,6 +622,23 @@ def _attach_pathoutput_inputs(
         len(out),
     )
     return out
+
+
+def _figure_output(function_name: str, target: dict, stated, names) -> "dict | None":
+    """``pathoutput_inputs.figure_output`` for one run target."""
+    from scistack_gui.domain.pathoutput_inputs import figure_output
+    from scistack_gui.project import registry
+    from scistack_gui.services.graph_service import fn_params_from_registry
+
+    return figure_output(
+        function_name,
+        registry.python_function(function_name),
+        fn_params_from_registry(function_name),
+        {*(target.get("bindings") or {}), *(target.get("constants") or {}),
+         *(target.get("input_types") or {})},
+        stated,
+        names,
+    )
 
 
 def _attach_stated_inputs(
@@ -2262,15 +2290,17 @@ def variable_inputs_view(targets: list[dict], function_name: str = "") -> dict:
     for t in targets or []:
         for param, binding in (t.get("bindings") or {}).items():
             if binding.get("kind") == BINDING_PATHOUTPUT:
-                # v1: output paths on the canvas are Python-only (Plot Studio
-                # generates Python). Say so rather than drop it silently.
-                logger.warning(
-                    "[execution] '%s': output path %r for '%s' is not passed to "
-                    "MATLAB runs yet — the argument is left unbound",
-                    function_name or "?",
-                    binding.get("ref"),
-                    param,
-                )
+                from scidb import DEFAULT_FIGURE_TEMPLATE, FIGURE_PATH_PARAM, default_output_name
+
+                default_name = default_output_name(function_name)
+                po = {"template": str(binding.get("ref")),
+                      "name": binding.get("name") or default_name}
+                default = {"template": DEFAULT_FIGURE_TEMPLATE, "name": default_name}
+                if param == FIGURE_PATH_PARAM and po == default:
+                    continue  # scidb's own default: the command need not say it
+                # Rendered as scifor.PathOutput(...)
+                # (matlab_command_format._is_path_output_entry).
+                out[param] = {"path_output": po}
                 continue
             if binding.get("kind") == BINDING_COLNAME:
                 out[param] = {"colname": True}

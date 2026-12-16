@@ -1,6 +1,18 @@
 # Plan: a plot_ function returns its figure; SciStack saves it
 
-Status: proposed 2026-12-16, awaiting approval.
+Status: built 2026-12-16, all four stages. MATLAB's `.m` side has not been run
+(no MATLAB on the machine it was written on); its bridge is tested.
+
+What differs from the plan below:
+- The default root folder is `plots/` (user), from `[outputs] folder`. It
+  applies to any relative figure template, for `plot_` steps only.
+- The default template is `{name}/{auto}.png`; `{auto}` is settled by
+  `foreach_prepare.settle_figure_template`. `{auto}` also works in a stated one.
+- "Which input variables" is a column of the database's own variant rule
+  (`figure_inputs` in `scidb_record_variant()`).
+- Found by the browser test and fixed: a step that makes one call over the
+  whole dataset stayed red after every run; Plot Studio refused a placed node
+  right after its first Run, because the node had just been given its permanent id.
 Background: `docs/claude/plotting-leaf-nodes.md`, `custom-plot-kinds.md`,
 `input-markers-colname-pathinput-pathoutput.md`.
 

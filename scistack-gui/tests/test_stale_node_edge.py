@@ -14,6 +14,8 @@ Plan: ``.claude/plan-stale-graduated-node-edge.md``.
 
 from __future__ import annotations
 
+import pytest
+
 from scistack_gui.domain.edge_view import effective_edges
 from scistack_gui.runtime.db import get_db
 from scistack_gui.stores import pipeline_store as ps
@@ -94,6 +96,27 @@ class TestRedirectsNeverMoveALiveNode:
         ps.record_node_redirect(get_db(), "mv_a", "mv_b")
         ps.record_node_redirect(get_db(), "mv_b", "mv_end")
         assert ps.resolve_node_redirect(get_db(), "mv_a") == "mv_end"
+
+
+class TestAReKeyedNodeLeavesARedirect:
+    """A placed function node's first Run re-keys it; the canvas names the old
+    id until it refreshes (2026-12-16, "not a function node this GUI
+    recognises" from Plot Studio)."""
+
+    def test_the_old_id_still_finds_it(self, client):
+        _place(client, "fn__plot_x__abc123", "functionNode", "plot_x")
+        ps.rebase_node(get_db(), "fn__plot_x__abc123", "fn__plot_x__0123456789abcdef")
+        assert ps.resolve_node_redirect(get_db(), "fn__plot_x__abc123") == "fn__plot_x__0123456789abcdef"
+
+    def test_plot_studio_follows_it(self, client):
+        from scistack_gui.services.custom_plot_service import describe_function
+
+        _place(client, "fn__plot_x__abc123", "functionNode", "plot_x")
+        ps.rebase_node(get_db(), "fn__plot_x__abc123", "fn__plot_x__0123456789abcdef")
+        # The node is found; only its (unregistered) code is missing.
+        with pytest.raises(Exception, match="not found in the Python") as refused:
+            describe_function(get_db(), "fn__plot_x__abc123")
+        assert "not a function node" not in str(refused.value)
 
 
 class TestExtractIgnoresAnEdgeOnARemovedNode:

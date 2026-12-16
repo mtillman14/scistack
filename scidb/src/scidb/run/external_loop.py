@@ -23,6 +23,8 @@ fails if the bridge imports anything private from scidb again.
 * :func:`resolve_skip_computed` — ``None`` (not given) -> scidb's default.
 * :func:`resolve_for_columns` — ``for_columns()`` -> concrete column lists.
 * :func:`endpoint_policy` — the plot_/stat_ endpoint rules.
+* :func:`with_figure_path`, :func:`settle_figure_template` — where a ``plot_``
+  step's figure is saved (the default path, ``{auto}``, the plot folder).
 * :func:`apply_introspect` — the ``introspect=`` columns on a result table.
 """
 
@@ -36,6 +38,8 @@ from scidb.run.foreach import _endpoint_policy as endpoint_policy
 from scidb.run.foreach import _for_each_prepare as prepare
 from scidb.run.foreach import _for_each_save_resolved as save_resolved
 from scidb.run.foreach import _resolve_for_columns as resolve_for_columns
+from scidb.run.foreach_prepare import settle_figure_template
+from scidb.model.figure_identity import FIGURE_PATH_PARAM, with_figure_path
 from scidb.project.entities import declared_spelling, declared_values_from_text
 from scidb.model.parameter import declared_input_names
 
@@ -44,6 +48,7 @@ from scidb.model.parameter import declared_input_names
 from scidb.provenance.run_summary import RunRecorder
 
 __all__ = [
+    "FIGURE_PATH_PARAM",
     "RunContext",
     "RunOptions",
     "RunRecorder",
@@ -58,4 +63,6 @@ __all__ = [
     "resolve_for_columns",
     "resolve_skip_computed",
     "save_resolved",
+    "settle_figure_template",
+    "with_figure_path",
 ]

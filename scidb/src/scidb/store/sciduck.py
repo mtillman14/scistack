@@ -79,6 +79,11 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
     return columns
 
 
+#: The ``schema_id`` of a record that belongs to no location: the output of one
+#: call over the whole dataset. It has no ``_schema`` row (ids there start at 1).
+WHOLE_DATASET_SCHEMA_ID = 0
+
+
 class SciDuck(DuckConnection):
     """A ``DuckConnection`` bound to one dataset schema.
 

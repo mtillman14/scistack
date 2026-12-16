@@ -55,11 +55,15 @@ from scidb.artifact_stamp import read_artifact_stamp, stamp_artifact
 # default_output_name / next_instance_name: the GUI names plot instances with
 # them (scidb.model.figure_identity is not in SUPPORTED_MODULES).
 from scidb.model.figure_identity import (
+    DEFAULT_FIGURE_TEMPLATE,
+    FIGURE_PATH_PARAM,
     FigureRecord,
     default_output_name,
     implicit_figure_type_name,
     load_figure,
     next_instance_name,
+    takes_argument,
+    unfilled_arguments,
 )
 from scidb.model.column_selection import ColumnSelection
 # A Merge constituent as data: the GUI stores Merge ports with it and
@@ -362,11 +366,15 @@ __all__ = [
     "AcrossVariants",
     "stamp_artifact",
     "read_artifact_stamp",
+    "DEFAULT_FIGURE_TEMPLATE",
+    "FIGURE_PATH_PARAM",
     "FigureRecord",
     "load_figure",
     "implicit_figure_type_name",
     "default_output_name",
     "next_instance_name",
+    "takes_argument",
+    "unfilled_arguments",
     "branch_param",
     "Merge",
     "ColumnSelection",

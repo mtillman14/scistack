@@ -1466,6 +1466,13 @@ def resolve_function(name: str) -> ResolvedFunction:
     return ResolvedFunction(None, None, reason)
 
 
+def python_function(name: str):
+    """The Python function *name* runs, or None (a MATLAB one, or not found):
+    :func:`resolve_function` for a caller that reads a signature."""
+    resolved = resolve_function(name)
+    return resolved.fn if resolved.language == "python" else None
+
+
 def _missing_function_reason(name: str) -> str:
     """Why *name* is in neither registry, as specific as the load errors allow:
     a file named after the function that failed to load is named; otherwise

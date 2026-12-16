@@ -522,7 +522,7 @@ def _ensure_tables(db) -> None:
     # canvas can still hold X for a few seconds after the fold (the build
     # that folded it has not reached the screen), and an edge drawn from X
     # then must land on Y (scistack-debug.log 2026-12-08 11:41:15). Written
-    # by graduate_manual_node only; followed by resolve_node_redirect.
+    # by graduate_manual_node and rebase_node; followed by resolve_node_redirect.
     tables.ensure(_duck(db), "_pipeline_node_redirects")
     # --- Nested-pipeline scoping (GUI stage) ---
     tables.ensure(_duck(db), "_pipelines")
@@ -1049,8 +1049,9 @@ def graduate_manual_node(db, old_id: str, new_id: str) -> None:
 
 
 def record_node_redirect(db, old_id: str, new_id: str) -> None:
-    """Remember that node *old_id* is now *new_id*. Called from exactly one
-    place, :func:`graduate_manual_node`."""
+    """Remember that node *old_id* is now *new_id*. Called from the two places
+    a stored node changes id: :func:`graduate_manual_node` (folded into
+    another) and :func:`rebase_node` (re-keyed)."""
     _ensure_tables(db)
     _duck(db).execute(
         "INSERT INTO _pipeline_node_redirects (old_id, new_id) VALUES (?, ?)",
@@ -1064,8 +1065,8 @@ _MAX_REDIRECT_HOPS = 10
 
 
 def resolve_node_redirect(db, node_id: str) -> str:
-    """*node_id*, or the node it was folded into when it is no longer a
-    stored node. Follows a chain (X folded into Y, Y into Z); the latest
+    """*node_id*, or the node it was folded into or re-keyed to when it is no
+    longer a stored node. Follows a chain (X folded into Y, Y into Z); the latest
     redirect of an id wins. An id that is a stored node now is never
     redirected, so a redirect can never take an edge off a live node."""
     _ensure_tables(db)
@@ -1090,7 +1091,7 @@ def resolve_node_redirect(db, node_id: str) -> str:
         seen.append(current)
     if current != node_id:
         logger.info(
-            "[pipeline_store] node %s was folded away; following redirect(s) %s",
+            "[pipeline_store] node %s has another id now; following redirect(s) %s",
             node_id,
             " -> ".join(seen),
         )
@@ -1127,6 +1128,11 @@ def rebase_node(db, old_bare: str, new_bare: str, new_label: "str | None" = None
     it moves (and of still-ungraduated manual rows — ``pathInput__OLD__abc``
     — whose label is the old name, so they graduate onto the new node).
     Layout positions are moved by ``layout.rebase_node_positions``. Returns per-store counts, for the log.
+
+    Each moved node leaves a redirect: a canvas drawn before the move still
+    names the old id until it refreshes. (A placed ``plot_`` node opened in
+    Plot Studio right after its first Run was "not a function node this GUI
+    recognises", 2026-12-16.)
     """
     from scistack_gui.stores import intent_store
     from scistack_gui.stores import node_wiring
@@ -1167,7 +1173,11 @@ def rebase_node(db, old_bare: str, new_bare: str, new_label: "str | None" = None
             )
         return moved
 
+    moved = [(r["node_id"], _rebased(r["node_id"])) for r in _current(db, NODES)]
     counts["nodes"] = _rekey(NODES, relabel=True)
+    for old_id, new_id in moved:
+        if new_id is not None:
+            record_node_redirect(db, old_id, new_id)
     counts["configs"] = _rekey(NODE_CONFIG, relabel=False)
 
     counts["statements"] = intent_store.rekey_subject(db, old_bare, new_bare)

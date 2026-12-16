@@ -169,6 +169,26 @@ class TestCheckNodeState:
         assert result["counts"]["missing"] == 0
         assert result["counts"]["stale"] == 0
 
+    def test_one_call_over_the_whole_dataset(self, db):
+        """Its record is at no location, so the lookup of its location never
+        found one: the node stayed red however often it ran (2026-12-16)."""
+
+        def count_records(raw):
+            return float(len(raw))
+
+        def run():
+            for_each(count_records, inputs={"raw": RawState}, outputs=[ProcessedState])
+
+        _seed_raw(db)
+        run()
+        result = check_node_state(count_records, [ProcessedState], db=db)
+        assert (result["state"], result["counts"]["up_to_date"]) == ("green", 1)
+        # Red again when an input changes, and green after the next run.
+        RawState.save(np.ones(5) * 99, subject=1, trial="A")
+        assert check_node_state(count_records, [ProcessedState], db=db)["state"] == "red"
+        run()
+        assert check_node_state(count_records, [ProcessedState], db=db)["state"] == "green"
+
     def test_red_when_partial_run(self, db):
         _seed_raw(db)
         # Only run for subject=1 → 2 of 4 combos executed → any missing → red

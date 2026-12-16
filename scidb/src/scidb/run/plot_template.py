@@ -9,12 +9,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def {name}(y, filename, marker_size: float = 30.0):
+def {name}(y, marker_size: float = 30.0):
     """One line saying what it draws."""
     # Drag this function onto the canvas and connect a variable to `y`. Add a
     # parameter for each further input. The step's level decides what one call
-    # receives; `filename` is where the returned figure will be saved, so do
-    # not save it here.
+    # receives. Return the figure: it is saved for you, so do not save it here.
     values = np.atleast_1d(np.asarray(y, dtype=float)).ravel()
 
     fig, ax = plt.subplots(figsize=(5, 3.5), layout="constrained")

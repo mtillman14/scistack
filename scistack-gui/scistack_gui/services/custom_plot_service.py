@@ -228,8 +228,11 @@ def describe_function(db, node_id: str, *, refresh: bool = False) -> dict:
     from scistack_gui.runtime.db import db_connection
     from scistack_gui.services import node_figure_service
     from scistack_gui.services.endpoint_node_service import owner_of_function
+    from scistack_gui.stores.pipeline_store import resolve_node_redirect
 
     with db_connection("plot_describe_function", needed=True):
+        # The canvas may still name a node by the id it had before its first Run.
+        node_id = resolve_node_redirect(db, node_id)
         function = node_function(db, node_id)
         if owner_of_function("plot", function) is not None:
             instance = _seed_instance(db, node_wiring(db, node_id), refresh=refresh)

@@ -15,6 +15,7 @@ from scidb.run.bindings import COMBO_KEY
 from scidb.run.bindings import RunBindings
 from scidb.run.selection_axis import SELECTION_PARAM
 from scidb.store.database import dataset_schema_keys_of
+from scidb.store.sciduck import WHOLE_DATASET_SCHEMA_ID
 from scifor.foreach import spread_output_frame
 from scifor.outputs import is_no_output as _is_no_output
 from scifor.project.names import function_name as _function_name
@@ -802,7 +803,11 @@ def _save_generated(
             gen_inv_id = invocation_identity(item.metadata, item.edges)
             generated_id = f"generated:{gen_inv_id}"
             schema_keys = {k: v for k, v in item.metadata.items() if k in plan.schema_keys}
-            schema_id = db._duck.get_or_create_schema_id(schema_keys) if schema_keys else 0
+            schema_id = (
+                db._duck.get_or_create_schema_id(schema_keys)
+                if schema_keys
+                else WHOLE_DATASET_SCHEMA_ID
+            )
             ts = datetime.now().isoformat()
             # The generated record's producing invocation (written by
             # record_run) carries the function identity, so the graph-based
