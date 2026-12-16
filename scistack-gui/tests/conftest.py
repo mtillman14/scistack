@@ -262,6 +262,27 @@ def _pin_project_root(tmp_path):
 
 
 @pytest.fixture
+def per_request_policy():
+    """Run the body under the JSON-RPC server's connection policy."""
+    from scistack_gui.runtime import db as db_mod
+
+    previous = db_mod.connection_policy()
+    was_open = db_mod._db_open
+    db_mod.set_connection_policy("per_request")
+    try:
+        yield db_mod
+    finally:
+        db_mod.set_connection_policy(previous)
+        db_mod._db_refcount = 0
+        # Restore the entry state, and only that. Reopening unconditionally
+        # would resurrect a manager pointing at a previous test's deleted
+        # tmp_path, creating an empty database file as a side effect.
+        if was_open and not db_mod._db_open and db_mod._db is not None:
+            db_mod._db.reopen()
+            db_mod._db_open = True
+
+
+@pytest.fixture
 def client(populated_db):
     """FastAPI TestClient backed by the populated database."""
     # Register the test function so /api/registry and /api/run can see it

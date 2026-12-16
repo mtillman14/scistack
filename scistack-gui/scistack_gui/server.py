@@ -193,10 +193,10 @@ _PLOT_ONLY = False
 #:
 #: A method declared so that then forgets to wrap its own database access
 #: will fail with a closed connection rather than silently working, because
-#: this server closes the connection whenever the refcount hits zero. The
-#: single-function run (``run_service.start_run``) is a different arrangement:
-#: it acquires *in addition to* the blanket hold and hands the hold off to
-#: its thread, so it is not in this set.
+#: this server closes the connection whenever the refcount hits zero. A
+#: run is a different arrangement: its thread takes its own hold *in addition
+#: to* the request's (``run_service._start_run_thread``, every kind of run), so
+#: the methods that start one are not in this set.
 SELF_MANAGED_DB_METHODS = self_managed(ALL_HANDLERS)
 
 

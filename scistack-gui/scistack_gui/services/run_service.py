@@ -34,7 +34,12 @@ from scidb.run.foreach_config import RunOptions
 from scidb import for_each, using_db
 from scifor import LoopHooks, enter_project_root
 from scistack_gui.project import registry
-from scistack_gui.runtime.db import external_db_access
+from scistack_gui.runtime.db import (
+    acquire_db_connection,
+    connection_policy,
+    external_db_access,
+    release_db_connection,
+)
 from scidb.provenance.intent import ORIGIN_GUI, run_origin, run_output_names
 from scistack_gui.domain.output_order import recorded_orders
 from scistack_gui.domain.run_options import run_option_defaults
@@ -121,10 +126,32 @@ def _start_run_thread(
     ``set_current_db()`` itself. ``None`` only for a run that never opens the
     database in this process (a MATLAB command run: MATLAB owns the file).
 
+    It also holds the DuckDB CONNECTION for the thread's whole life. Under the
+    JSON-RPC server's ``per_request`` policy the connection closes when the
+    last holder lets go, and the request that started the run is about to.
+    The hold is taken HERE, on the caller's thread, while the request still
+    has its own, so there is no window in which it closes. It lives here and
+    not in the callers because only ``start_run`` used to do it, and every
+    ``start_pipeline_run`` could die with "Connection already closed!"
+    (2026-12-16). A thread that hands the file to MATLAB still can:
+    ``external_db_access`` closes the connection whatever the count. Under
+    the standalone process's ``persistent`` policy there is nothing to hold.
+    See docs/claude/matlab-run-database-ownership.md, rule 5.
+
     The thread's exit is the last word: a run still registered when its
     target returns never popped itself (so never sent ``run_done``); it is
     popped here with a WARNING, so ``_active_runs`` cannot keep a dead run.
     """
+
+    hold = db is not None and connection_policy() == "per_request"
+
+    def _let_go():
+        if hold:
+            release_db_connection()
+            logger.info(
+                "[run_service] run thread released the DuckDB connection (run_id=%s)",
+                run_id,
+            )
 
     def _body():
         try:
@@ -158,18 +185,30 @@ def _start_run_thread(
                     "no path popped it, so no run_done was sent",
                     run_id,
                 )
+            _let_go()
 
     # Named, so a log line says which run a thread is, and so a test can wait
     # for the thread itself: a run leaves `_active_runs` BEFORE it pushes
     # run_done (the pop is its claim to report), so an empty registry does
     # not yet mean the verdict was sent (tests/run_wait.py).
     thread = threading.Thread(target=_body, daemon=True, name=f"{RUN_THREAD_PREFIX}{run_id}")
+    # Before registering: if the file is locked this raises into the request,
+    # and no run may be left behind in the registry.
+    if hold:
+        acquire_db_connection()
     _register_run(run_id, thread, **extra)
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        with _active_runs_lock:
+            _active_runs.pop(run_id, None)
+        _let_go()
+        raise
     logger.info(
-        "[run_service] run thread started (run_id=%s, db=%s)",
+        "[run_service] run thread started (run_id=%s, db=%s, connection %s)",
         run_id,
         "none" if db is None else "entered",
+        "held for the run" if hold else "not held",
     )
 
 
@@ -1597,19 +1636,13 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
     the clicked ``node_id`` through to the run thread (so the extension
     derived targets by NAME and could run a sibling wiring's history — the
     exact bug ``derive_target_for_node`` documents), and only RPC held the
-    DuckDB connection across the run (a ``per_request``-policy need, no-op
-    under the standalone process's ``persistent`` policy).
+    DuckDB connection across the run (now ``_start_run_thread``'s job, for
+    every kind of run).
 
     The one thing the transport legitimately decides: the extension's
     dagPanel.ts can dispatch a MATLAB script to the MathWorks terminal, the
     browser cannot (``host_can_dispatch_matlab``).
     """
-    from scistack_gui.runtime.db import (
-        acquire_db_connection,
-        connection_policy,
-        release_db_connection,
-    )
-
     logger.info("[run_service] start_run (%s) - Validating request", transport)
     logger.debug(
         "[run_service] Request: function_name=%s, node_id=%s, variants=%d, run_id=%s, "
@@ -1640,10 +1673,9 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
 
     # MATLAB functions can't run through _run_in_thread's Python registry at
     # all. Decide here, from matlab_registry — not from the caller's
-    # `language` hint. Must happen BEFORE the connection is held below:
-    # MATLAB needs the DuckDB file lock for its own run, and holding it here
-    # for a run this process will never execute would block the very thing
-    # we just dispatched.
+    # `language` hint — and before any thread starts: the thread holds the
+    # DuckDB connection, and holding it for a run the extension's MATLAB
+    # executes would block the very thing we just dispatched.
     #
     # A glue test never runs the consumer, so it stays in this process, where
     # the debugger is attached, whatever the consumer's language.
@@ -1665,16 +1697,6 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
     if routed is not None:
         return routed
 
-    # Under the JSON-RPC server's per-request policy the connection closes
-    # whenever its refcount hits zero, so the run thread must hold it for
-    # its whole life — acquired HERE, while the dispatch loop still holds
-    # it, so there is no window in which it closes and MATLAB takes the
-    # file. The standalone process keeps one connection open: no-op.
-    hold = connection_policy() == "per_request"
-    if hold:
-        logger.debug("[run_service] Acquiring DB connection for run thread")
-        acquire_db_connection()
-
     def _run_wrapper():
         try:
             _run_in_thread(
@@ -1690,10 +1712,6 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
             )
         except BaseException as exc:
             _report_crashed_run(run_id, req.function_name, exc)
-        finally:
-            if hold:
-                logger.debug("[run_service] Releasing DB connection (run_id=%s)", run_id)
-                release_db_connection()
 
     logger.info("[run_service] Spawning background thread for run_id=%s", run_id)
     _start_run_thread(run_id, _run_wrapper, db=db)

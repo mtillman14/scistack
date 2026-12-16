@@ -2032,27 +2032,6 @@ def test_an_invalid_spec_is_a_message_on_the_deferred_path_too(populated_db):
 # NOT made to close a connection it holds for life.
 
 
-@pytest.fixture
-def per_request_policy():
-    """Run the body under the JSON-RPC server's connection policy."""
-    from scistack_gui.runtime import db as db_mod
-
-    previous = db_mod.connection_policy()
-    was_open = db_mod._db_open
-    db_mod.set_connection_policy("per_request")
-    try:
-        yield db_mod
-    finally:
-        db_mod.set_connection_policy(previous)
-        db_mod._db_refcount = 0
-        # Restore the entry state, and only that. Reopening unconditionally
-        # would resurrect a manager pointing at a previous test's deleted
-        # tmp_path, creating an empty database file as a side effect.
-        if was_open and not db_mod._db_open and db_mod._db is not None:
-            db_mod._db.reopen()
-            db_mod._db_open = True
-
-
 def test_every_self_managed_method_exists(populated_db):
     """A typo here is silent: the name simply never matches, the method keeps
     the blanket hold, and the narrowing quietly does nothing."""
