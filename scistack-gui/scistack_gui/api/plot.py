@@ -10,6 +10,8 @@ frontend's route map (``frontend/src/api.ts``) names the same paths, and
 
     POST /api/plot/describe                 plot_describe
     POST /api/plot/describe-function        plot_describe_function
+    POST /api/plot/node-figure              plot_node_figure
+    POST /api/plot/node-save                plot_node_save
     POST /api/plot/capabilities             plot_capabilities
     POST /api/plot/mark-members             plot_mark_members
     POST /api/plot/variant-graph            plot_variant_graph
@@ -99,6 +101,19 @@ class DescribeFunctionRequest(BaseModel):
     #: The plot_ node Plot Studio opens on (placement-qualified id).
     node_id: str
     refresh: bool | None = False
+
+
+class NodeFigureRequest(BaseModel):
+    """One figure of a ``plot_`` node (``node_figure_service``)."""
+
+    node_id: str
+    #: Which of the node's figures; past the end means the last one.
+    figure_index: int = 0
+
+
+class NodeSaveRequest(NodeFigureRequest):
+    #: The file to write; its extension is the format.
+    path: str
 
 
 class SpecRequest(BaseModel):
@@ -307,7 +322,7 @@ class ProjectAliasRequest(BaseModel):
 class NewFileRequest(BaseModel):
     """"New plot type" / "New hook": write a starting template into a code folder."""
 
-    #: ``"plot_type"`` or ``"hook"`` (plot_code_service).
+    #: ``"plot_function"`` or ``"hook"`` (plot_code_service).
     kind: str
     #: The function's name (``plot_raincloud``, ``apply_branding``).
     name: str
@@ -471,6 +486,18 @@ def _describe(db, req: DescribeRequest) -> dict:
         csv_path=req.csv_path,
         empty=bool(req.empty),
     )
+
+
+def _node_figure(db, req: NodeFigureRequest) -> dict:
+    from scistack_gui.services import node_figure_service
+
+    return node_figure_service.draw(db, req.node_id, figure_index=req.figure_index)
+
+
+def _node_save(db, req: NodeSaveRequest) -> dict:
+    from scistack_gui.services import node_figure_service
+
+    return node_figure_service.save(db, req.node_id, req.path, figure_index=req.figure_index)
 
 
 def _describe_function(db, req: DescribeFunctionRequest) -> dict:
@@ -784,8 +811,16 @@ PLOT_HANDLERS: tuple[Handler, ...] = (
         "plot_describe", "/plot/describe", DescribeRequest, _describe,
         holds_db_lock=False, http_errors=_NOT_INSTALLED, db_optional=True, undoable=False,
     ),
-    # Plot Studio opened on a plot_ node: the user's own function draws the
-    # figure (custom_plot_service). Takes the connection itself, like describe.
+    # A canvas plot_ node, shown one figure at a time (node_figure_service).
+    # They take the connection themselves, like describe.
+    Handler(
+        "plot_node_figure", "/plot/node-figure", NodeFigureRequest, _node_figure,
+        holds_db_lock=False, http_errors={**_BAD_REQUEST, **_NOT_INSTALLED}, undoable=False,
+    ),
+    Handler(
+        "plot_node_save", "/plot/node-save", NodeSaveRequest, _node_save,
+        holds_db_lock=False, http_errors={**_BAD_REQUEST, **_NOT_INSTALLED}, undoable=False,
+    ),
     Handler(
         "plot_describe_function", "/plot/describe-function", DescribeFunctionRequest,
         _describe_function, holds_db_lock=False,

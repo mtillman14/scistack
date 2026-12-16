@@ -9,7 +9,7 @@ the `finish=` arguments of `write_figure` / `custom.preview_payload`.*
 
 A function whose first parameter is `fig`, listed in the project config, that
 runs on **every** finished figure before it is shown or saved: built-in kinds,
-user plot types, hand-written `plot_` endpoints, drafts. The use case is
+hand-written `plot_` endpoints, drafts. The use case is
 organisation branding (the user's model: `/workspace/apply_branding.py`).
 
 ```toml
@@ -34,16 +34,31 @@ empty there). The same `FigureInfo` is passed to a `plot_` function that
 declares a `context` parameter, which is how a generated function draws the
 variable its canvas instance is fed (`display-only-parameters.md`).
 
-## One phase: after drawing (decision 2026-12-02)
+## Two phases: `when = "before"` and `when = "after"` (2026-12-15)
 
-The user's model has two phases: rcParams set *before* drawing
-(`set_default_font_and_text_color`) and edits *after* (`brand_figure`). Only
-the after phase exists, because Plot Studio (`text/paper.py`'s
-`figure_rc_params`, `apply_paper_axes`) and exported code (a literal
-`rc_context`) pin text and axis colours. A before-drawing rc change would reach
-one path and not the other, breaking "the preview is the file". Everything is
-done on the finished figure instead (`findobj(Text)` for fonts and colours,
-`tick_params`). `scidb.figure_hooks.template_source` is that conversion.
+```toml
+[[figure_hooks]]
+function = "brand.set_default_font_and_text_color"
+when = "before"                          # sets plt.rcParams; "after" is the default
+```
+
+- **after**: takes `fig`, edits the finished figure (above).
+- **before**: takes no `fig`; whatever it writes to `plt.rcParams` is the style
+  figures are drawn with. `before_settings` runs it once per process, records
+  the keys it WROTE (a write of the default counts; `backend` is dropped), and
+  restores rcParams. A `Path`-annotated parameter gets a `Path`.
+
+**One owner of the style in force: `scistacklog.figures.figure_session`**
+(scistackplot and scidb may not import each other, and both depend on
+scistacklog). Runs, the canvas viewer and Plot Studio all draw inside it, and
+`scistackplot.text.paper` / `textsize` read it where they would pin a colour,
+font or size. From weakest to strongest: matplotlib's defaults, Plot Studio's
+defaults, before hooks, a text size PINNED in Plot Studio, after hooks (user
+decision 2026-12-15).
+
+A saved plot's generated function draws through `scistackplot.render`, so it
+follows a changed before hook without being regenerated. Literal "Export code"
+keeps the look it was exported with.
 
 ## Owners
 
@@ -64,13 +79,12 @@ showing its options is scistackplot's.
 
 - **Pipeline**: `_make_plot_wrapper` → `_finish_with_hooks` before `savefig`.
   `plot_x.figure_hooks = False` opts a function out (`opted_out`).
-- **Plot Studio**: `figure_finish.finisher(spec, purpose, path)` builds
-  `finish(fig, resolved)`, passed to `write_figure(finish=)` (Save) and
-  `custom.preview_payload(finish=)` (preview). A hooked figure previews as the
-  exact-file image (user decision 2026-12-02), including built-ins
-  (`plot_service._preview`). `PlotSpec.hooks = False` turns them off for one
-  figure (TEMPLATE in presets; written as `figure_hooks = False` by the
-  plot-type endpoint generator).
+- **Plot Studio, built-in plots**: `figure_finish.finisher(spec, purpose, path)`
+  returns a `Finish` (the after hooks to call, and `rc`, the before settings),
+  passed to `write_figure` (Save) and `preview_fields`. `PlotSpec.hooks = False`
+  turns both phases off for one figure.
+- **Plot Studio, a `plot_` node**: the pipeline path itself
+  (`custom-plot-kinds.md`), with `purpose="preview"`.
 - **Scripts**: `scidb.apply_figure_hooks(fig, drawn_by=...)`;
   `scistackplot` itself never reads a project (`finish=` is a callable).
 - Not during autosize measuring. Plotly figures are skipped with a log note
@@ -87,27 +101,12 @@ showing its options is scistackplot's.
   every hooked figure re-drew on every run
   (`test_skip_computed_skips_hooked_figures_until_a_hook_changes`).
 
-## The interactive preview of a hooked figure (2026-12-13)
+## The preview of a hooked figure is the file's image (2026-12-15)
 
-A hooked figure's preview is the finished matplotlib figure converted to
-plotly (`scistackplot/render/mpl_plotly.py`, lossless or the exact-file image).
-Two things learned from the user's `brand_figure` (30pt titles, 22pt ticks):
-
-- **Rotated text is placed by the centre of its box.** matplotlib aligns a
-  rotated text in the text's own frame (a y title is `ha="center",
-  va="bottom"`, so it lies wholly left of its anchor). plotly's
-  `xanchor`/`yanchor` are edges of the ROTATED box. Copying ha/va put every y
-  title half its thickness right (over the tick labels) and half its length
-  up. It was always wrong, and only visible at large sizes. `_annotation` now
-  uses `get_window_extent` centre + `center`/`middle` for any rotated text
-  (`test_a_rotated_y_title_stays_left_of_its_tick_labels`). The saved file was
-  never affected. Unrotated text keeps its ha/va anchors.
-- **What a hook does not set stays Plot Studio's.** `brand_figure` sets sizes
-  only. Its colours and the Gibson font live in
-  `set_default_font_and_text_color` (rcParams, before drawing), which is not a
-  hook (see "One phase"). So black text and the default font under that hook
-  are expected, not a GUI fault. The preview's font is the browser's for the
-  family name (`sans-serif`), the file's is matplotlib's (DejaVu Sans).
+`figure_finish.preview_fields` asks for an image, not a plotly conversion: the
+conversion uses the browser's fonts, and fonts are what hooks are for (an
+interactive version of 2026-12-13 looked different from the saved file).
+`render/mpl_plotly.py` stays for `preview_payload(interactive=True)`.
 
 ## Failure
 
@@ -129,4 +128,6 @@ marks figure endpoints stale and nothing else.
 `scidb/tests/test_figure_hooks.py` (pipeline order, opt-out, raising/unknown,
 hash fold + read/save agreement, stamp, script, config round trip),
 `scistack-gui/tests/test_plot_types_and_hooks.py` (preview + save, spec off,
-missing hook, list read/write, new hook file).
+missing hook, both phases, list read/write, new hook file), `test_plot_custom.py`
+(a canvas node), `scistackplot/tests/test_project_style.py` (the style reaches
+built-in figures).

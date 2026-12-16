@@ -60,6 +60,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Callable, Mapping
 
 from scistacklog import Log
+from scistacklog.figures import figure_style
 
 from ..model.spec import TEXT_TARGETS, TextSizes
 from .textsize import BANDS, DEFAULT_REFERENCE, ELEMENTS, drawn_sizes, reference_range
@@ -406,6 +407,12 @@ def cramped_grid(resolved: "ResolvedPlot", width_in: float, height_in: float) ->
 #: owner is ``ResolvedPlot.layout_key``); when no key can be taken it falls
 #: back to ``("id", id(resolved))``, where the weak reference guards against
 #: a recycled id.
+def style_key() -> tuple:
+    """The project style's part of a layout cache key: another font family
+    measures differently."""
+    return tuple(sorted((k, repr(v)) for k, v in figure_style().items()))
+
+
 _MEMO: "OrderedDict[tuple, tuple]" = OrderedDict()
 _MEMO_SIZE = 32
 
@@ -447,7 +454,7 @@ def settle(
     if not search:
         return with_sizes(resolved, default_size(text, width, height))
     content = resolved.layout_key()
-    key = (content if content is not None else ("id", id(resolved)), width, height, text)
+    key = (content if content is not None else ("id", id(resolved)), width, height, text, style_key())
     hit = _MEMO.get(key)
     if hit is not None and (content is not None or hit[0]() is resolved):
         _MEMO.move_to_end(key)
@@ -503,7 +510,7 @@ def settle(
     sized = at_size(resolved, width, height)
 
     def trial(reference: float) -> LayoutReport:
-        candidate = with_sizes(sized, AutoTextSize(target=text.target, reference=reference))
+        candidate = with_sizes(sized, AutoTextSize(target=text.target, reference=reference, searched=True))
         with Log.trial(f"auto-size trial reference {reference:g}pt"):
             return measure(candidate)
 

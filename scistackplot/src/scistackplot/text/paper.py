@@ -26,6 +26,9 @@ Every consumer reads :data:`PAPER`:
 
 The values ARE matplotlib's defaults, so turning this owner into existence
 changed nothing in an exported file. They are only written down now.
+
+A project's "before" figure hooks lie over them (:func:`effective_paper`):
+PAPER < the hooks < what the user pinned in Plot Studio.
 Pure, no matplotlib import. See docs/claude/preview-paper-parity.md.
 """
 
@@ -34,7 +37,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .textsize import ResolvedSizes, rc_params
+from scistacklog.figures import figure_session, figure_style
+
+from .textsize import SIZE_KEYS, ResolvedSizes, rc_params
 
 
 @dataclass(frozen=True)
@@ -91,32 +96,99 @@ def paper_rc_params() -> dict[str, Any]:
     return params
 
 
+#: rc keys matplotlib lets follow another one. PAPER states them outright, so a
+#: project style that sets only the leader must carry the follower along.
+_FOLLOWS = {
+    "axes.titlecolor": "text.color",
+    "xtick.labelcolor": "xtick.color",
+    "ytick.labelcolor": "ytick.color",
+    "savefig.facecolor": "figure.facecolor",
+}
+
+#: rc keys that would re-lay-out a figure scistackplot lays out itself.
+_OWN_LAYOUT = {
+    "figure.autolayout": False,
+    "figure.constrained_layout.use": False,
+    "savefig.bbox": None,
+}
+
+
+def project_rc_params() -> dict[str, Any]:
+    """What the project's "before" figure hooks set (``scistacklog.figures``),
+    as it applies to a figure scistackplot draws: without the text sizes
+    (``textsize`` owns those) and without the layout keys. Empty with no hooks."""
+    style = figure_style()
+    if not style:
+        return {}
+    params = {k: v for k, v in style.items() if k not in SIZE_KEYS}
+    params.update({k: v for k, v in _OWN_LAYOUT.items() if k in params})
+    paper = paper_rc_params()
+    for follower, leader in _FOLLOWS.items():
+        if leader in params and params.get(follower, "auto") in ("auto", "inherit"):
+            params[follower] = params[leader]
+        elif params.get(follower) in ("auto", "inherit"):
+            params[follower] = paper[leader]
+    return params
+
+
+def project_session(rc: "dict[str, Any] | None"):
+    """Draw and write one figure of scistackplot's own under the project's
+    "before" hooks (``scistacklog.figures.figure_session``). The size and the
+    layout stay the spec's."""
+    rc = dict(rc or {})
+    return figure_session({**rc, **{k: v for k, v in _OWN_LAYOUT.items() if k in rc}})
+
+
+def effective_paper() -> dict[str, Any]:
+    """:data:`PAPER`'s rc keys with the project's own over them. What a
+    matplotlib figure is drawn with; plotly previews are drawn only without
+    hooks, so they read :data:`PAPER`."""
+    return {**paper_rc_params(), **project_rc_params()}
+
+
+def text_color() -> str:
+    """The colour of text and text-like ink (difference bars)."""
+    return effective_paper()["text.color"]
+
+
 def figure_rc_params(sizes: ResolvedSizes) -> dict[str, Any]:
-    """Everything a figure's ``rc_context`` states: the paper, then the text sizes."""
-    return {**paper_rc_params(), **rc_params(sizes)}
+    """Everything a figure's ``rc_context`` states: the paper, the project's
+    "before" hooks over it, then the text sizes (which a hook may have set,
+    ``textsize.sizes_for``)."""
+    return {**effective_paper(), **rc_params(sizes)}
+
+
+def _tick_styles(rc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """``{"both": kwargs}`` for ``tick_params``, or one entry per axis when
+    the project styles them differently."""
+    per_axis = {
+        axis: {
+            "direction": rc[f"{axis}tick.direction"],
+            "length": rc[f"{axis}tick.major.size"],
+            "width": rc[f"{axis}tick.major.width"],
+            "color": rc[f"{axis}tick.color"],
+            "labelcolor": rc[f"{axis}tick.labelcolor"],
+        }
+        for axis in ("x", "y")
+    }
+    return {"both": per_axis["x"]} if per_axis["x"] == per_axis["y"] else per_axis
 
 
 def apply_paper_axes(ax) -> None:
-    """Draw :data:`PAPER` on one matplotlib Axes, whatever rc is in force.
+    """Draw the paper on one matplotlib Axes, whatever rc is in force.
 
     ``tick_params`` persists on the axis, so ticks made later (lazily, at save
     time) take it too.
     """
-    p = PAPER
-    ax.set_facecolor(p.background)
-    for spine in ax.spines.values():
-        spine.set_visible(True)
-        spine.set_color(p.axis_line)
-        spine.set_linewidth(p.axis_line_width)
-    ax.tick_params(
-        which="major",
-        direction=p.tick_direction,
-        length=p.tick_length,
-        width=p.tick_width,
-        color=p.axis_line,
-        labelcolor=p.text,
-    )
-    ax.grid(p.grid)
+    rc = effective_paper()
+    ax.set_facecolor(rc["axes.facecolor"])
+    for side, spine in ax.spines.items():
+        spine.set_visible(bool(rc.get(f"axes.spines.{side}", True)))
+        spine.set_color(rc["axes.edgecolor"])
+        spine.set_linewidth(rc["axes.linewidth"])
+    for axis, kwargs in _tick_styles(rc).items():
+        ax.tick_params(axis=axis, which="major", **kwargs)
+    ax.grid(rc["axes.grid"])
 
 
 def paper_axes_code(axes: str) -> list[str]:
@@ -127,20 +199,27 @@ def paper_axes_code(axes: str) -> list[str]:
     The generated function cannot import scistackplot, so the same values are
     emitted as literals.
     """
-    p = PAPER
-    return [
+    rc = effective_paper()
+    hidden = [s for s in ("left", "right", "top", "bottom") if not rc[f"axes.spines.{s}"]]
+    lines = [
         f"for _ax in {axes}:",
-        f"    _ax.set_facecolor({p.background!r})",
+        f"    _ax.set_facecolor({rc['axes.facecolor']!r})",
         "    for _spine in _ax.spines.values():",
         "        _spine.set_visible(True)",
-        f"        _spine.set_color({p.axis_line!r})",
-        f"        _spine.set_linewidth({p.axis_line_width!r})",
-        "    _ax.tick_params(",
-        f'        which="major", direction={p.tick_direction!r}, length={p.tick_length!r},',
-        f"        width={p.tick_width!r}, color={p.axis_line!r}, labelcolor={p.text!r},",
-        "    )",
-        f"    _ax.grid({p.grid!r})",
+        f"        _spine.set_color({rc['axes.edgecolor']!r})",
+        f"        _spine.set_linewidth({rc['axes.linewidth']!r})",
     ]
+    if hidden:
+        lines.append(f"    _ax.spines[{hidden!r}].set_visible(False)")
+    for axis, k in _tick_styles(rc).items():
+        lines += [
+            "    _ax.tick_params(" if axis == "both" else f"    _ax.tick_params(axis={axis!r},",
+            f'        which="major", direction={k["direction"]!r}, length={k["length"]!r},',
+            f"        width={k['width']!r}, color={k['color']!r}, labelcolor={k['labelcolor']!r},",
+            "    )",
+        ]
+    lines.append(f"    _ax.grid({rc['axes.grid']!r})")
+    return lines
 
 
 def plotly_axis_style() -> dict[str, Any]:

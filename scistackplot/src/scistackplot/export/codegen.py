@@ -88,8 +88,8 @@ from ..model.spec import (
 )
 from ..model.table import MISSING_LEVEL, LongTable
 from ..reduce.stacking import stacks
-from ..text.paper import PAPER, figure_rc_params, paper_axes_code, seaborn_err_kws
-from ..text.textsize import ResolvedSizes, resolve_sizes
+from ..text.paper import figure_rc_params, paper_axes_code, seaborn_err_kws, text_color
+from ..text.textsize import ResolvedSizes, project_sizes, resolve_sizes
 from ..reduce.temporal import (
     TemporalAxis,
     conversion_code,
@@ -263,7 +263,10 @@ def _export_auto(spec: PlotSpec, table: LongTable):
 def _export_sizes(style) -> ResolvedSizes:
     """The sizes the generated code draws at: the spec's, and the auto
     sizes :func:`generate_plot_function` settled. The one reader in codegen."""
-    return resolve_sizes(style, reference=_EXPORT_AUTO.get())
+    return project_sizes(
+        resolve_sizes(style, reference=_EXPORT_AUTO.get()),
+        style.text if hasattr(style, "text") else style,
+    )
 
 
 def _generate_plot_function(
@@ -3329,10 +3332,10 @@ def _difference_bar_lines(export: _DifferenceExport | None, style) -> list[str]:
         "    for _lt, _rt, _lx, _rx, _y, _lf, _rf, _ly, _text in _diff_bars.get(_panel, []):",
         "        _l, _r = _diff_x.get(_lt, _lx), _diff_x.get(_rt, _rx)",
         "        _ax.plot([_l, _l, _r, _r], [_lf, _y, _y, _rf], "
-        f"color={PAPER.text!r}, linewidth={LINE_PT}, solid_capstyle='butt', "
+        f"color={text_color()!r}, linewidth={LINE_PT}, solid_capstyle='butt', "
         "solid_joinstyle='miter', zorder=4, gid='difference-bar')",
         "        _ax.text((_l + _r) / 2, _ly, _text, ha='center', va='bottom', "
-        f"fontsize={font_pt}, color={PAPER.text!r}, zorder=4, gid='difference-label')",
+        f"fontsize={font_pt}, color={text_color()!r}, zorder=4, gid='difference-label')",
     ]
 
 

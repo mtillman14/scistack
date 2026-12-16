@@ -225,3 +225,14 @@ MATLAB pipelines need per-column output filenames.
 - `docs/claude/scifor-scidb-modifier-unification.md` — the full unification
   (`Fixed`/`Merge`/`ColumnSelection`/`ColName`/`EachOf`/`PathInput`
   orchestration) this note's PathInput section was updated for.
+
+## An input's name in a PathOutput (2026-12-15)
+
+`{param}` in a template is that input's variable name, or a scalar constant's
+value (`{y}_{subject}.png`). When one input has several alternatives (`EachOf`,
+which several variables on one canvas input become) and the template does not
+place `{param}`, `_<name>` is added before the extension. Each alternative is a
+separate `for_each` call, so the collision guard cannot see that they share a
+path: before this, the last figure silently replaced the others. Owner:
+`scidb.run.foreach_prepare._name_inputs_in_paths` (Python only; MATLAB expands
+`EachOf` in `+scidb/for_each.m`). Schema keys and iterables keep their meaning.

@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, NamedTuple
 
-from scidb import BaseVariable, EachOf, Parameter, PathInput
+from scidb import BaseVariable, EachOf, Parameter, PathInput, set_figure_hook_lookup
 from scidb.project.discover import is_parameter, is_path_input
 from scifor.project.entities_file import DEFAULT_ENTITIES_FILENAME
 from scifor.project.discovery import (
@@ -1390,6 +1390,11 @@ def lookup_function(name: str):
     return fn
 
 
+# Project files are loaded by location, not into ``sys.modules``, so scidb
+# cannot find a figure hook written in one by itself.
+set_figure_hook_lookup(lookup_function)
+
+
 def function_arguments(name: str):
     """The arguments of the function the canvas calls *name*
     (``list[scifor.signature.Argument]``), or ``None`` when unknown.
@@ -1494,7 +1499,7 @@ def get_function(name: str):
 
 
 def get_variable_class(name: str) -> type:
-    cls = BaseVariable._all_subclasses.get(name)
+    cls = BaseVariable.get_subclass_by_name(name)
     if cls is None:
         raise KeyError(
             f"Variable class '{name}' not found. "

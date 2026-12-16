@@ -303,9 +303,8 @@ export function useLayers(s: StudioCoreState & StepByStepState) {
   const setLayerRowKind = useCallback((index: number, entry: LayerKindInfo) => {
     const layer = drawn[index]
     if (!layer) return
-    const custom = entry.function ? { function: entry.function } : undefined
     console.info('[layers] kind', layer.name, layer.kind, '->', entry.kind, entry.slots)
-    setSpec(prev => (prev ? setLayerKind(prev, layer.name, entry.kind as NonNullable<Layer['kind']>, entry.slots ?? ['value'], custom) : prev))
+    setSpec(prev => (prev ? setLayerKind(prev, layer.name, entry.kind as NonNullable<Layer['kind']>, entry.slots ?? ['value']) : prev))
   }, [drawn])
 
   // Which variables each row's slots may take (`plot_slot_candidates`, the

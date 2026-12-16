@@ -57,6 +57,7 @@ from scidb.artifact_stamp import read_artifact_stamp, stamp_artifact
 from scidb.model.figure_identity import (
     FigureRecord,
     default_output_name,
+    implicit_figure_type_name,
     load_figure,
     next_instance_name,
 )
@@ -91,11 +92,18 @@ from scidb.figure_hooks import FigureHookError, FigureInfo, apply_figure_hooks, 
 # Public names for the GUI (scidb.figure_hooks is not in SUPPORTED_MODULES):
 # finishing a figure with given hooks, resolving the project's, and the
 # "New hook" starting file.
+from scidb.figure_hooks import before_settings as figure_hook_settings
 from scidb.figure_hooks import finish as finish_figure
+from scidb.figure_hooks import is_before_hook_candidate
 from scidb.figure_hooks import resolve_hooks as resolve_figure_hooks
 from scidb.figure_hooks import template_source as figure_hook_template
 # The MATLAB bridge notes that hooks do not run on a MATLAB figure.
 from scidb.figure_hooks import note_skipped_language
+from scidb.figure_hooks import set_figure_hook_lookup
+from scidb.run.figure_preview import preview_figure
+from scidb.run.foreach_load import save_figure
+from scidb.run.plot_template import plot_function_template
+from scidb.figure_hooks import opted_out as opted_out_of_figure_hooks
 from scidb.model.exceptions import (
     AmbiguousParamError,
     AmbiguousVersionError,
@@ -317,6 +325,13 @@ __all__ = [
     "apply_figure_hooks",
     "finish_figure",
     "resolve_figure_hooks",
+    "preview_figure",
+    "save_figure",
+    "plot_function_template",
+    "opted_out_of_figure_hooks",
+    "figure_hook_settings",
+    "set_figure_hook_lookup",
+    "is_before_hook_candidate",
     "figure_hook_template",
     "note_skipped_language",
     "is_figure_hook",
@@ -349,6 +364,7 @@ __all__ = [
     "read_artifact_stamp",
     "FigureRecord",
     "load_figure",
+    "implicit_figure_type_name",
     "default_output_name",
     "next_instance_name",
     "branch_param",

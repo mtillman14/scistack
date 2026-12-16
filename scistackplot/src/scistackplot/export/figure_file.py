@@ -23,7 +23,7 @@ from typing import IO, Any
 
 from scistacklog import Log
 
-from ..text.paper import PAPER
+from ..text.paper import effective_paper, project_session
 from ..reduce.resolved import ResolvedPlot
 
 LAYER = "scistackplot"
@@ -67,6 +67,7 @@ def write_figure(
     *,
     dpi: float = 200,
     finish=None,
+    rc: dict | None = None,
     **savefig_kwargs: Any,
 ) -> WrittenFigure:
     """Render ``resolved`` with matplotlib and write it to ``target``.
@@ -83,7 +84,16 @@ def write_figure(
     ``finish(fig, resolved) -> fig`` runs on a matplotlib figure before it is
     written: the project's figure hooks, passed in by the caller (this
     package never reads a project). A plotly figure is not finished.
+
+    ``rc`` is what the project's "before" hooks set
+    (``scidb.figure_hooks.before_settings``). It is in force until the file is
+    written: matplotlib looks fonts up while it draws.
     """
+    with project_session(rc):
+        return _write_figure(resolved, target, dpi=dpi, finish=finish, **savefig_kwargs)
+
+
+def _write_figure(resolved, target, *, dpi, finish, **savefig_kwargs) -> WrittenFigure:
     if "bbox_inches" in savefig_kwargs:
         raise ValueError(
             "write_figure: bbox_inches changes the saved size; the file is the "
@@ -120,7 +130,7 @@ def write_figure(
             )
         # The paper's background, stated: savefig reads its facecolor from the
         # rc in force NOW, outside render's rc_context (paper.py).
-        savefig_kwargs.setdefault("facecolor", PAPER.background)
+        savefig_kwargs.setdefault("facecolor", effective_paper()["savefig.facecolor"])
         fig.savefig(target, dpi=dpi, **savefig_kwargs)
         finished = time.perf_counter()
         width, height = (float(v) for v in fig.get_size_inches())

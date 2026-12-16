@@ -55,7 +55,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
   // is a line (the level says whether it is averaged).
   const shownKind = (!blank && info?.kind) || layer.kind || ''
   const kinds = info?.kinds ?? []
-  const current = kinds.find(k => k.kind === shownKind && (!k.function || k.selected))
+  const current = kinds.find(k => k.kind === shownKind)
   // The type's inputs, from the backend (`slots.slots_of`): this layer's
   // own report, else the "+ Add layer" list's entry for its type (a layer
   // just added, or the only one and still empty, has no report yet). A
@@ -273,7 +273,7 @@ export function LayerSettings({ s }: { s: PlotStudioState }) {
               const refused = (!k.available || Boolean(k.on_top)) && k !== current
               return (
                 <option key={k.id ?? k.kind} value={k.id ?? k.kind} disabled={refused} title={(k.on_top || k.reason) ?? undefined} data-reason={(k.on_top || k.reason) ?? undefined}>
-                  {k.label ?? KIND_LABELS[k.kind] ?? k.kind}
+                  {KIND_LABELS[k.kind] ?? k.kind}
                 </option>
               )
             })}

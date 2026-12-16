@@ -826,6 +826,35 @@ def document_disconnected_ports(
     return sorted(ports)
 
 
+def with_implicit_figure(db, node_id: str, function_name: str, resolved):
+    """*resolved* with the output a Python ``plot_`` step has without one being
+    drawn: the implicit type its figure is recorded into (docs/claude/
+    plotting-leaf-nodes.md). THE one place a canvas node gets it.
+
+    Until 2026-12-15 nothing did, so a ``plot_`` node dragged onto the canvas
+    was refused ("no output line is drawn from it"), and one with a line was
+    refused by scidb (a ``plot_`` step takes no ``outputs=``). A drawn line is
+    kept, and scidb says what is wrong with it. MATLAB steps still declare
+    their output."""
+    from dataclasses import replace
+
+    from scidb import function_role, implicit_figure_type_name
+
+    from scistack_gui.matlab import registry as matlab_registry
+    from scistack_gui.stores import pipeline_store
+
+    if (
+        resolved.output_types
+        or function_role(function_name) != "plot"
+        or matlab_registry.is_matlab_function(function_name)
+    ):
+        return resolved
+    names = (pipeline_store.get_node_config(db, node_id) or {}).get("pathOutputNames")
+    implicit = implicit_figure_type_name(function_name, names)
+    logger.debug("[execution] node %s: '%s' records its figure as %s", node_id, function_name, implicit)
+    return replace(resolved, output_types=[implicit])
+
+
 def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | None":
     """THE reason a stored function node's wiring runs nothing, or None.
     Logged at INFO; the text is user-facing (:func:`no_target_reason`).
@@ -897,7 +926,9 @@ def no_target_reason(db, node_id: str) -> "str | None":
         manual_nodes=view.manual_nodes,
         existing_node_labels={},
     )
-    return _wiring_blocker(node_id, meta.get("label") or node_id, view, resolved)
+    function_name = meta.get("label") or node_id
+    resolved = with_implicit_figure(db, node_id, function_name, resolved)
+    return _wiring_blocker(node_id, function_name, view, resolved)
 
 
 def no_targets_message(db, function_name: str, node_id: "str | None") -> str:
@@ -1003,6 +1034,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         manual_nodes=manual_nodes,
         existing_node_labels={},
     )
+    resolved = with_implicit_figure(db, node_id, function_name, resolved)
     if _wiring_blocker(node_id, function_name, view, resolved) is not None:
         return []
     # Arguments fed by a submodule port with nothing connected that has a
@@ -1227,6 +1259,7 @@ def record_dispatch_wirings(
         BINDING_PATHINPUT,
         bindings_of_kind,
         path_input_arm_bindings,
+        variable_arm_inputs,
         variable_types_view,
     )
     from scistack_gui.domain.graph_builder import wiring_id
@@ -1258,11 +1291,14 @@ def record_dispatch_wirings(
             entry[2].add(target.get("output_type"))
     wirings = {}
     for inputs, pis, outputs in outputs_by_shape.values():
-        # An EachOf of PathInputs records one wiring PER ARM (each arm
-        # records its own name), so claim each — a list-valued shape is a
-        # wiring no run ever records, and an unclaimed arm forks a node.
-        for arm in path_input_arm_bindings(pis):
-            wirings[wiring_id(function_name, inputs, outputs, arm)] = sorted(outputs)
+        # An EachOf, of variables or of PathInputs, records one wiring PER ARM
+        # (each arm records its own name), so claim each — a list-valued shape
+        # is a wiring no run ever records, and an unclaimed arm forks a node.
+        # Until 2026-12-15 variables were not split here: running a node with
+        # two variables on one input left one more node per variable.
+        for arm_inputs in variable_arm_inputs(inputs):
+            for arm in path_input_arm_bindings(pis):
+                wirings[wiring_id(function_name, arm_inputs, outputs, arm)] = sorted(outputs)
     written = 0
     for wiring in sorted(wirings):
         if _node_wiring_store.record(db, node_id, wiring, run_id=run_id, scope=scope):
@@ -2693,35 +2729,24 @@ def pipeline_has_matlab_steps(db, pipeline_id: str) -> bool:
     return run_route(scope_steps(db, pipeline_id)) == "matlab"
 
 
-def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
-    """Compile one GUI pipeline scope into an in-session scidb.Pipeline.
+def compile_node(
+    db, pipe, node_id: str, fn_label: str, fn, *, route: str, vis, claim: bool = True
+) -> None:
+    """Register one function node's calls on *pipe* as deferred steps: its
+    derived targets with its own options, level, filters and locations.
 
-    Function nodes register their derived targets as deferred steps
-    (``pipeline=pipe`` — never ambient, so nothing else in the process is
-    affected); use rows compose recursively with their bindings. Shared
-    children compile once per request (``_built`` memo), preserving the
-    backend's diamond dedup by object identity.
-    """
-    from scidb.run.pipeline import Pipeline
-
+    The one node compile: a pipeline run (:func:`build_backend_pipeline`) and
+    Plot Studio's view of a ``plot_`` node (``node_figure_service``) both use
+    it. ``claim=False`` when nothing will be recorded, so no wiring is claimed
+    for a run that never happens. *route* names the caller in the logs; *vis* is
+    ``Visibility.load(db)``."""
     from scidb import for_each
-    from scistack_gui.stores import pipeline_store
-    from scistack_gui.project import registry
-    from scistack_gui.project import step_names
     from scistack_gui.domain.variant_resolver import (
         filter_hidden_targets,
         hidden_call_ids_for_fn,
     )
-
-    if _built is None:
-        _built = {}
-
-    if pipeline_id in _built:
-        return _built[pipeline_id]
-
-    names = {p["pipeline_id"]: p["name"] for p in pipeline_store.list_pipelines(db)}
-    pipe = Pipeline(names.get(pipeline_id, pipeline_id), db=db)
-    _built[pipeline_id] = pipe
+    from scistack_gui.project import registry, step_names
+    from scistack_gui.stores import pipeline_store
 
     # Steps iterate the full schema grid, like a hand-written script's
     # ``for_each(..., subject=subjects)``. Passed as EXPLICIT metadata
@@ -2742,14 +2767,142 @@ def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
     # targets must all survive.
     pending_consts = pipeline_store.get_pending_constants(db)
 
-    # Hidden combos (see plan-combo-hiding.md) — this path never passes
-    # distribute/as_table to for_each (below), so filtering here must use
-    # the same False/None it actually runs with, not a node's persisted
-    # runOptions; a hidden pending combo hashed with a different
-    # distribute/as_table simply won't match and fails safe (reappears)
-    # rather than mis-hiding a different combo. THIS scope's hides: the
-    # compiled pipeline may reach into submodules (_scope_function_node_ids),
-    # so each node is judged by its OWN canvas's hides (domain.visibility).
+    # Scoped to THIS node's own wiring (derive_target_for_node), never
+    # every node/call site sharing fn_label — see
+    # _scope_function_node_ids for why (same fix as the single-node
+    # Run path's node_id-scoped derivation in services/run_service.py).
+    targets = apply_pending_overrides(
+        derive_target_for_node(db, node_id), pending_consts
+    )
+    # The step's OWN run options, not defaults: they are identity-bearing
+    # (folded into the call_id hidden-combo filtering matches on, and into
+    # the invocation_id the run writes), so hard-coding them here filtered
+    # against the id of a call this pipeline will never make AND ran every
+    # step non-distributed regardless of what the node said. The
+    # single-node Run path and the MATLAB path had both been fixed; this
+    # one had not.
+    step_on_error = on_error_from_config(
+        (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
+    )
+    step_options = RunOptions.from_config(
+        (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
+    )
+    targets = filter_hidden_targets(
+        targets,
+        fn_label,
+        hidden_call_ids_for_fn(
+            vis.hidden_node_ids(vis.canvas_of_node(node_id)), fn_label
+        ),
+        pending_consts,
+        step_options,
+    )
+    # Same dispatch record as the single-node Run path (D-2026-09-22-2):
+    # a pipeline run is still a GUI-started run and still holds the node
+    # id, so nothing about it needs inferring afterwards.
+    if claim:
+        record_dispatch_wirings(db, node_id, fn_label, targets, None)
+    # Which keys THIS node iterates, resolved ONCE from all its targets —
+    # the same inputs the single-node Run passes, so a node runs at the
+    # same level from its own Run button and from a pipeline run.
+    level, why = default_schema_level(
+        db,
+        fn_label,
+        targets,
+        stated=(pipeline_store.get_node_config(db, node_id) or {}).get(
+            "schemaLevel"
+        ),
+        node_id=node_id,
+        route=route,
+    )
+    schema_iterables = {
+        k: all_iterables[k] for k in level.iterate_keys() if k in all_iterables
+    }
+    # This node's own where= filters, as its Run button uses them. Until
+    # 2026-11-16 a pipeline run ignored them (issue #13).
+    from scistack_gui.services import where_service
+
+    step_where = where_service.where_for_node(
+        db, node_id, route=route
+    )
+    seen_target_keys: set = set()
+    for target in targets:
+        target_key = (
+            constants_identity_key(target["constants"]),
+            target["output_type"],
+        )
+        if target_key in seen_target_keys:
+            continue
+        seen_target_keys.add(target_key)
+        try:
+            inputs = build_run_inputs(target, fn_label, db, node_id=node_id)
+            output_cls = registry.get_variable_class(target["output_type"])
+        except KeyError as exc:
+            logger.warning(
+                "[execution] %s: '%s' target skipped (%s)",
+                route,
+                fn_label,
+                exc,
+            )
+            continue
+        # Glue rides on the step's INPUT BINDING (glue=), never as a step
+        # of its own — a glue node feeding nothing is simply never
+        # executed, and a glue node on the canvas adds no StepSpec here.
+        step_handle = for_each(
+            fn,
+            inputs,
+            [output_cls],
+            db=db,
+            pipeline=pipe,
+            glue=build_run_glue(target, fn_label) or None,
+            parameter_names=build_run_declared_names(target) or None,
+            declared_values=target.get("declared_values") or None,
+            # This node's own location selection, as its Run button uses
+            # (cleanup-audit F36: pipeline runs ignored it).
+            locations=(pipeline_store.get_node_config(db, node_id) or {}).get(
+                "schemaSelection"
+            )
+            or None,
+            where=step_where,
+            distribute=step_options.distribute,
+            as_table=step_options.as_table,
+            # The node's step name (Q6), so a compiled run and its code
+            # export are named like the node.
+            step=step_names.step_name_of(db, node_id),
+            # Not identity (scistack_gui.services.run_failures).
+            on_error=step_on_error,
+            **schema_iterables,
+        )
+        # The run report echoes the tag, so a step's failures land on
+        # THIS node (two nodes may share a function and a step name).
+        step_handle.spec.tag = node_id
+
+
+def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
+    """Compile one GUI pipeline scope into an in-session scidb.Pipeline.
+
+    Function nodes register their derived targets as deferred steps
+    (``pipeline=pipe`` — never ambient, so nothing else in the process is
+    affected); use rows compose recursively with their bindings. Shared
+    children compile once per request (``_built`` memo), preserving the
+    backend's diamond dedup by object identity.
+    """
+    from scidb.run.pipeline import Pipeline
+
+    from scistack_gui.project import registry
+    from scistack_gui.stores import pipeline_store
+
+    if _built is None:
+        _built = {}
+
+    if pipeline_id in _built:
+        return _built[pipeline_id]
+
+    names = {p["pipeline_id"]: p["name"] for p in pipeline_store.list_pipelines(db)}
+    pipe = Pipeline(names.get(pipeline_id, pipeline_id), db=db)
+    _built[pipeline_id] = pipe
+
+    # The compiled pipeline may reach into submodules, so each node is judged
+    # by its OWN canvas's hides (domain.visibility, in compile_node).
     from scistack_gui.domain.visibility import Visibility
 
     vis = Visibility.load(db)
@@ -2768,113 +2921,9 @@ def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
             )
             continue
         fn = resolved.fn
-        # Scoped to THIS node's own wiring (derive_target_for_node), never
-        # every node/call site sharing fn_label — see
-        # _scope_function_node_ids for why (same fix as the single-node
-        # Run path's node_id-scoped derivation in services/run_service.py).
-        targets = apply_pending_overrides(
-            derive_target_for_node(db, node_id), pending_consts
+        compile_node(
+            db, pipe, node_id, fn_label, fn, route=f"python pipeline {pipeline_id}", vis=vis
         )
-        # The step's OWN run options, not defaults: they are identity-bearing
-        # (folded into the call_id hidden-combo filtering matches on, and into
-        # the invocation_id the run writes), so hard-coding them here filtered
-        # against the id of a call this pipeline will never make AND ran every
-        # step non-distributed regardless of what the node said. The
-        # single-node Run path and the MATLAB path had both been fixed; this
-        # one had not.
-        step_on_error = on_error_from_config(
-            (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
-        )
-        step_options = RunOptions.from_config(
-            (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
-        )
-        targets = filter_hidden_targets(
-            targets,
-            fn_label,
-            hidden_call_ids_for_fn(
-                vis.hidden_node_ids(vis.canvas_of_node(node_id)), fn_label
-            ),
-            pending_consts,
-            step_options,
-        )
-        # Same dispatch record as the single-node Run path (D-2026-09-22-2):
-        # a pipeline run is still a GUI-started run and still holds the node
-        # id, so nothing about it needs inferring afterwards.
-        record_dispatch_wirings(db, node_id, fn_label, targets, None)
-        # Which keys THIS node iterates, resolved ONCE from all its targets —
-        # the same inputs the single-node Run passes, so a node runs at the
-        # same level from its own Run button and from a pipeline run.
-        level, why = default_schema_level(
-            db,
-            fn_label,
-            targets,
-            stated=(pipeline_store.get_node_config(db, node_id) or {}).get(
-                "schemaLevel"
-            ),
-            node_id=node_id,
-            route=f"python pipeline {pipeline_id}",
-        )
-        schema_iterables = {
-            k: all_iterables[k] for k in level.iterate_keys() if k in all_iterables
-        }
-        # This node's own where= filters, as its Run button uses them. Until
-        # 2026-11-16 a pipeline run ignored them (issue #13).
-        from scistack_gui.services import where_service
-
-        step_where = where_service.where_for_node(
-            db, node_id, route=f"python pipeline {pipeline_id}"
-        )
-        seen_target_keys: set = set()
-        for target in targets:
-            target_key = (
-                constants_identity_key(target["constants"]),
-                target["output_type"],
-            )
-            if target_key in seen_target_keys:
-                continue
-            seen_target_keys.add(target_key)
-            try:
-                inputs = build_run_inputs(target, fn_label, db, node_id=node_id)
-                output_cls = registry.get_variable_class(target["output_type"])
-            except KeyError as exc:
-                logger.warning(
-                    "[execution] scope %s: '%s' target skipped (%s)",
-                    pipeline_id,
-                    fn_label,
-                    exc,
-                )
-                continue
-            # Glue rides on the step's INPUT BINDING (glue=), never as a step
-            # of its own — a glue node feeding nothing is simply never
-            # executed, and a glue node on the canvas adds no StepSpec here.
-            step_handle = for_each(
-                fn,
-                inputs,
-                [output_cls],
-                db=db,
-                pipeline=pipe,
-                glue=build_run_glue(target, fn_label) or None,
-                parameter_names=build_run_declared_names(target) or None,
-                declared_values=target.get("declared_values") or None,
-                # This node's own location selection, as its Run button uses
-                # (cleanup-audit F36: pipeline runs ignored it).
-                locations=(pipeline_store.get_node_config(db, node_id) or {}).get(
-                    "schemaSelection"
-                )
-                or None,
-                where=step_where,
-                distribute=step_options.distribute,
-                as_table=step_options.as_table,
-                # The node's step name (Q6), so a compiled run and its code
-                # export are named like the node.
-                step=step_names.step_name_of(db, node_id),
-                # Not identity (scistack_gui.services.run_failures).
-                on_error=step_on_error,
-                **schema_iterables,
-            )
-            # The run report echoes the tag, so a step's failures land on
-            # THIS node (two nodes may share a function and a step name).
-            step_handle.spec.tag = node_id
 
     for use in pipeline_store.get_pipeline_uses(db, pipeline_id):
         child = build_backend_pipeline(db, use["child_pipeline_id"], _built)

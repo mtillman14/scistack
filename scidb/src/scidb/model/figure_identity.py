@@ -71,12 +71,31 @@ def figure_type(name: str) -> type:
     """The implicit ``FigureRecord`` subclass a figure named *name* is
     recorded into — THE owner; created once per process, then reused."""
     type_name = figure_type_name(name)
-    cls = _FIGURE_TYPES.get(type_name) or BaseVariable.get_subclass_by_name(type_name)
+    cls = BaseVariable._all_subclasses.get(type_name) or _FIGURE_TYPES.get(type_name)
     if cls is None:
         cls = type(type_name, (FigureRecord,), {"schema_version": 1, "__module__": __name__})
         Log.debug(f"[figure] implicit figure type {type_name} for name {name!r}")
     _FIGURE_TYPES[type_name] = cls
+    BaseVariable._all_subclasses[type_name] = cls  # a rescan may have dropped it
     return cls
+
+
+def figure_type_by_name(type_name: str) -> "type | None":
+    """The implicit type called *type_name*, or None when it is not a figure
+    type's name. A new process has not made the class yet: it is made here.
+    ``BaseVariable.get_subclass_by_name`` asks this, so a recorded figure's type
+    is found by name like any other."""
+    if not is_figure_type(type_name):
+        return None
+    return figure_type(str(type_name)[len(FIGURE_TYPE_PREFIX):])
+
+
+def implicit_figure_type_name(fn_name: str, names: "Mapping[str, str] | None" = None) -> str:
+    """The implicit output type a ``plot_`` function's step records into, from
+    the names stated for its path outputs (none stated: the function's own,
+    :func:`default_output_name`)."""
+    stated = [names[p] for p in sorted(names or {}) if names[p]]
+    return figure_type_name(stated[0] if stated else default_output_name(fn_name))
 
 
 def is_figure_type(type_name: str) -> bool:
@@ -109,9 +128,11 @@ def plot_step_outputs(fn_name: str, outputs, inputs: Mapping[str, Any]) -> list:
     (:func:`figure_type`).
 
     A ``plot_`` step takes no ``outputs=`` (D11): its figure is recorded under
-    its PathOutput's name. Passing outputs is an error naming the fix.
+    its PathOutput's name. Passing outputs is an error naming the fix, except
+    the implicit type itself, which is what a recorded step's outputs are when
+    a canvas runs it again.
     """
-    if outputs:
+    if outputs and not all(isinstance(o, type) and issubclass(o, FigureRecord) for o in outputs):
         names = [getattr(o, "__name__", type(o).__name__) for o in outputs]
         raise TypeError(
             f"Plotting function '{fn_name}' takes no outputs= (got {names}). "

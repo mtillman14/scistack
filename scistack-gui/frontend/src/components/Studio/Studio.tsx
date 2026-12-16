@@ -23,13 +23,23 @@ import type { PlotSpec } from '../../generated/api-types'
 import { testSettings } from '../PlotStudio/statMarks'
 import { sameDesign } from './sharedDesign'
 import { leadVariable } from '../PlotStudio/layers'
+import PlotNodeGate from '../NodeFigure/NodeFigureView'
 
 export type StudioView = 'figure' | 'statistics'
 type Dict = Record<string, unknown>
 
 interface Incoming { spec: Dict; fields: string[]; rev: number }
 
+/** A `plot_` node opens as a viewer (PlotNodeGate); everything else as the studio. */
 export default function Studio({ initial }: { initial: PlotViewConfig | StatViewConfig }) {
+  return (
+    <PlotNodeGate plotNode={initial.view === 'plot' ? initial.plotNode ?? null : null}>
+      <StudioTabs initial={initial} />
+    </PlotNodeGate>
+  )
+}
+
+function StudioTabs({ initial }: { initial: PlotViewConfig | StatViewConfig }) {
   const opensOnStats = initial.view === 'stat'
   const [view, setView] = useState<StudioView>(opensOnStats ? 'statistics' : 'figure')
   const [mounted, setMounted] = useState<Record<StudioView, boolean>>({
@@ -124,7 +134,7 @@ export default function Studio({ initial }: { initial: PlotViewConfig | StatView
                 style={view === 'figure' ? styles.tabOn : styles.tab} onClick={() => show('figure')}>Figure</button>
         <button type="button" role="tab" aria-selected={view === 'statistics'}
                 style={view === 'statistics' ? styles.tabOn : styles.tab} disabled={!!plotNode}
-                title={plotNode ? "This node's own function draws the figure, so there is no table to analyse." : undefined}
+                title={plotNode ? "This node draws a saved plot: open its variable to analyse it." : undefined}
                 onClick={() => show('statistics')}>Statistics</button>
       </div>
       <div style={styles.body}>

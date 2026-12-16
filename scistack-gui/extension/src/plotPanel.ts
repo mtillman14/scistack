@@ -32,6 +32,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { Session } from './session';
 import { answerSetPlotTheme, plotThemeHost } from './plotTheme';
+import { revealInEditor } from './revealInEditor';
 import { webviewCsp } from './webviewCsp';
 
 export interface PlotTarget {
@@ -167,6 +168,17 @@ export class PlotPanel {
           await answerSetPlotTheme(
             plotThemeHost(this.context.globalState), msg, this, this.session.log,
           );
+          return;
+        }
+
+        if (method === 'reveal_in_editor') {
+          // A plot_ node's code, or the file "New plot function" just wrote.
+          // Until 2026-12-15 only the canvas answered it, so a link in this
+          // tab went to Python and failed.
+          const result = await revealInEditor(
+            (msg.params ?? {}) as { file?: string; line?: number }, this.session.log,
+          );
+          this.panel.webview.postMessage({ id: msg.id, result });
           return;
         }
 

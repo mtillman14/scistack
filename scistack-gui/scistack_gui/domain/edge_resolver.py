@@ -224,6 +224,16 @@ def path_input_arm_bindings(path_inputs: dict) -> list[dict[str, str]]:
     return [dict(zip(params, combo)) for combo in itertools.product(*choices)]
 
 
+def variable_arm_inputs(inputs: dict) -> list[dict]:
+    """The same for a ``variable_types_view``: ``{param: type}`` per arm of an
+    EachOf of variables (several variables on one input)."""
+    import itertools
+
+    params = sorted(inputs or {})
+    choices = [ref if isinstance(ref, list) else [ref] for ref in (inputs[p] for p in params)]
+    return [dict(zip(params, combo)) for combo in itertools.product(*choices)]
+
+
 def parameter_binding(declared_name: str) -> dict:
     return {"kind": BINDING_PARAMETER, "ref": declared_name}
 

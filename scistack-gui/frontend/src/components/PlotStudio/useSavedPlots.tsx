@@ -66,7 +66,7 @@ export function useSavedPlots(s: StudioCoreState & StepByStepState & LayersState
   // "Add to pipeline" on save (issue #19): on by default — reproducibility is
   // the point of saving. Not offered for a plot_ node's own figure (custom
   // kinds: its function is already the pipeline's).
-  const canAddToPipeline = Boolean(savedScope) && !describe?.plot_node
+  const canAddToPipeline = Boolean(savedScope)
   const [addToPipeline, setAddToPipeline] = useState(true)
   const [pipelineNote, setPipelineNote] = useState('')
   useEffect(() => { setPipelineNote('') }, [savedScope])

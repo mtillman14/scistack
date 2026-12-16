@@ -10,7 +10,6 @@ expected to reproduce.
 from __future__ import annotations
 
 import copy
-import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -20,8 +19,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scistacklog import Log
+from scistacklog.figures import FIGURE_LOCK
 
 from ..text.autosize import clear_memo as clear_auto_size_memo
+from ..text.autosize import style_key
 from ..text.figsize import aspect_name
 from ..reduce.resolved import (
     GRID_COLUMN_FACTOR,
@@ -45,7 +46,7 @@ from ..reduce.legendplace import (
     legend_panel_index,
 )
 from ..model.table import natural_sort_key
-from ..text.paper import PAPER, apply_paper_axes, describe_paper, figure_rc_params
+from ..text.paper import PAPER, apply_paper_axes, describe_paper, figure_rc_params, text_color
 from ..text.textsize import ResolvedSizes, sizes_for
 from ..reduce.temporal import apply_mpl_date_axis
 from ..reduce.weights import SAMPLE_EDGE_WIDTH, describe_weights, line_weight, sample_weight, spaghetti_weight
@@ -126,7 +127,9 @@ LAYER = "scistackplot"
 #: scistack.log 2026-10-15 12:23:50, three at once) read each other's sizes and
 #: the last to exit can leave the wrong ones behind. Re-entrant: a layout
 #: decision settles the auto text size, whose trials render.
-_MPL_LOCK = threading.RLock()
+#: The lock is ``scistacklog.figures``'s: scidb holds the same one while a
+#: ``plot_`` step draws under the project's figure hooks.
+_MPL_LOCK = FIGURE_LOCK
 
 #: A wait for the lock longer than this is logged (INFO): a slow figure is
 #: then told apart from a figure queued behind another one.
@@ -2798,7 +2801,7 @@ def _apply_difference_bars(panel_axes, placement, resolved: ResolvedPlot, sizes)
             ax.plot(
                 [bar.left, bar.left, bar.right, bar.right],
                 [bar.left_foot, bar.y, bar.y, bar.right_foot],
-                color=PAPER.text,
+                color=text_color(),
                 linewidth=sizes.line_pt,
                 solid_capstyle="butt",
                 solid_joinstyle="miter",
@@ -2812,7 +2815,7 @@ def _apply_difference_bars(panel_axes, placement, resolved: ResolvedPlot, sizes)
                 ha="center",
                 va="bottom",
                 fontsize=sizes.label_font_pt,
-                color=PAPER.text,
+                color=text_color(),
                 gid=DIFF_LABEL_GID,
                 zorder=4,
             )
@@ -2883,7 +2886,7 @@ def layout_decisions(
         # cost must stay visible next to the layouts it saves.
         with timer.phase("layout_key"):
             content = resolved.layout_key() if resolved.kind is not PlotKind.CUSTOM else None
-        cache_key = (content, width, height) if content is not None else None
+        cache_key = (content, width, height, style_key()) if content is not None else None
         cached = _DECISIONS.get(cache_key) if cache_key is not None else None
         if content is not None and cache_key is not None and cached is not None:
             _DECISIONS.move_to_end(cache_key)

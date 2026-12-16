@@ -468,7 +468,6 @@ export default function PlotStudio(props: Props) {
     moveGroupLayer,
     setColor,
     setKind,
-    setInputAsTable,
     setCellStatistic,
     setAggregate,
     setShowSample,
@@ -1074,23 +1073,21 @@ export default function PlotStudio(props: Props) {
         >
           Save data (CSV)
         </button>
-        {!capabilities?.custom && (
-          <button
-            type="button"
-            style={styles.toolButton}
-            onClick={handleExport}
-            disabled={capabilities?.code_export?.available === false}
-            title={capabilities?.code_export?.available === false ? capabilities.code_export.reason ?? undefined : undefined}
-          >
-            Export code
-          </button>
-        )}
+        <button
+          type="button"
+          style={styles.toolButton}
+          onClick={handleExport}
+          disabled={capabilities?.code_export?.available === false}
+          title={capabilities?.code_export?.available === false ? capabilities.code_export.reason ?? undefined : undefined}
+        >
+          Export code
+        </button>
         {/* A CSV tab has no project to write an endpoint into — and on
             the database-less plot-only server the call is refused
             outright, so offering the button would only produce an
             error. "Export code" stays: plot_export is db_optional and
             works from a CSV. */}
-        {!csvPath && !capabilities?.custom && (
+        {!csvPath && (
           <button
             type="button"
             style={styles.toolPrimaryButton}

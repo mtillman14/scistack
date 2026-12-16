@@ -26,8 +26,7 @@ import LabelsSection from './LabelsSection'
 import InstanceBar from './InstanceBar'
 import { type Labelable } from './aliasEdit'
 import FigureHooksSection from './FigureHooksSection'
-import { NewFileForm, PlotTypePanel } from './PlotTypeControls'
-import { withOption, withSlot } from './plotTypes'
+import { NewFileForm } from './PlotTypeControls'
 import { type Colorable, drawnLayerColour, plotMarkColor } from './colorEdit'
 import ColorsSection from './ColorsSection'
 import { LEGEND_PLACES, LEGEND_PLACE_LABELS, isInsidePlace, legendPanelId, legendPanelMatch, offersLegendPanel, type LegendPlace } from './legendPlace'
@@ -223,7 +222,6 @@ export function ChartGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) 
     capabilities,
     openGroups,
     toggleGroup,
-    setInputAsTable,
     setCellStatistic,
     setCategorical,
     setBarStack,
@@ -235,12 +233,6 @@ export function ChartGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) 
     setSpec,
     capsSpecRef,
   } = s
-  const custom = capabilities?.custom
-  // A plot type made just now: select it, and re-ask for the grid so it is listed.
-  const selectNewType = (fn: string) => {
-    capsSpecRef.current = null
-    setSpec(prev => (prev ? { ...prev, kind: 'custom', custom: { function: fn } } : prev))
-  }
   return (
     <MaybeGroup
       bare={bare}
@@ -252,51 +244,11 @@ export function ChartGroup({ s, bare }: { s: PlotStudioState; bare?: boolean }) 
         perRecord: capabilities?.cell_collapse?.active ? leadLayer(spec)?.cell_statistic ?? 'mean' : null,
       })}
     >
-      <Section title="Plot type" hint="Each layer's type is chosen on its row in Data → Layers (a new layer: + Add layer). Here: a new plot type of your own, and the chosen type's options.">
+      <Section title="Plot type" hint="Each layer's type is chosen on its row in Data → Layers (a new layer: + Add layer). A figure Plot Studio cannot draw is a plot_ function of your own: it goes on the canvas, and its node opens it here.">
         {/* The tile grid that set the lead layer's type was removed in Stage 8
             of plan-plot-per-layer-reduction (NOTE 4: one control per concept,
             the row's type select). */}
-        {!csvPath && <NewFileForm kind="plot_type" onCreated={selectNewType} />}
-        {custom?.type && custom.level === 'panel' && (
-          <PlotTypePanel
-            type={custom.type}
-            optionValues={leadLayer(spec)?.custom?.options ?? undefined}
-            optionNotes={custom.option_notes}
-            slots={custom.slots}
-            reason={custom.reason}
-            onOption={(name, value) => setSpec(prev => (prev ? withOption(prev, name, value) : prev))}
-            onSlot={(param, variable) => setSpec(prev => (prev ? withSlot(prev, param, variable) : prev))}
-          />
-        )}
-        {custom && custom.level === 'figure' && (() => {
-          // A figure-level plot_ function draws this figure from its node's
-          // wiring (it is not a plot type). What it is called with, and why
-          // it cannot be drawn, come from scistackplot.custom.
-          const all = custom.inputs.map(i => i.param)
-          const notes = [...(describe?.plot_node?.notes ?? []), ...(custom.notes ?? [])]
-          return (
-            <div>
-              <div style={styles.hint}>
-                {`Returns a whole figure per call (no 'ax' parameter): separate panels are not available.`}
-              </div>
-              {custom.inputs.map(input => (
-                <label key={input.param} style={styles.factorRow} title={`${input.variable} — ${input.shape}, keys ${input.keys.join(', ') || 'none'}`}>
-                  <span style={styles.factorName}>{input.param} ← {input.variable}</span>
-                  <input
-                    type="checkbox"
-                    checked={input.as_table}
-                    onChange={e => setInputAsTable(input.param, e.target.checked, all)}
-                  />
-                  <span style={{ marginLeft: 4 }}>as table</span>
-                </label>
-              ))}
-              {custom.reason && <div style={styles.customWarn}>{custom.reason}</div>}
-              {[...new Set(notes)].map(note => (
-                <div key={note} style={styles.hint}>{note}</div>
-              ))}
-            </div>
-          )
-        })()}
+        {!csvPath && <NewFileForm kind="plot_function" />}
         {/* Shown only for a 1-D measure, because only there is there
             anything to reduce. No on/off switch beside it: the KIND says
             whether the vectors are drawn or summarized, so "collapse on,
@@ -879,7 +831,7 @@ export function FigurePanelsSection({ s }: { s: PlotStudioState }) {
   return (
     <Section
       title="Panels"
-      hint="Which keys get a panel each is chosen on the board above (Separate panels). Here, the grid: set rows or columns (the other follows from the number of panels) and name what belongs in each one, blank takes whatever is left, in order; then settings for one panel over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure."
+      hint="Which keys get a panel each is chosen on the board above (its panels row). Here, the grid: set rows or columns (the other follows from the number of panels) and name what belongs in each one, blank takes whatever is left, in order; then settings for one panel over the figure's. A panel is named by its facet values, so a setting applies to that panel in every separate figure."
     >
       {faceted && <PanelGridControls s={s} />}
       {perPanel && (

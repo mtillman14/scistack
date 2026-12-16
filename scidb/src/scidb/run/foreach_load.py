@@ -935,7 +935,32 @@ def _get_loadable_class_from_spec(spec: Any) -> Any:
     return variable_type(spec)
 
 
-def _make_plot_wrapper(fn: Any, path_param: str, inputs_map: "dict | None" = None) -> Any:
+def save_figure(figure: Any, path: Any) -> None:
+    """Write the figure a ``plot_`` function returned, as every run does.
+
+    The output folder is a project setting ([outputs] folder) and a template
+    may name sub-folders per key, so the folder may not exist yet. Creating it
+    is the endpoint's job, not the user's."""
+    parent = _Path(str(path)).parent
+    if not parent.exists():
+        parent.mkdir(parents=True, exist_ok=True)
+        Log.info("[plot] created output folder %s", parent)
+    if not hasattr(figure, "savefig"):  # plotly
+        html = str(path).lower().endswith((".html", ".htm"))
+        (figure.write_html if html else figure.write_image)(str(path))
+        return
+    figure.savefig(str(path))
+    try:
+        import matplotlib.pyplot as _plt
+
+        _plt.close(figure)
+    except Exception:
+        pass  # closing is best-effort memory hygiene
+
+
+def _make_plot_wrapper(
+    fn: Any, path_param: str, inputs_map: "dict | None" = None, *, preview: Any = None
+) -> Any:
     """Wrap a plotting (``plot_``) function so it saves its Figure and returns a path.
 
     The wrapped function receives the same kwargs as ``fn`` — including the
@@ -949,6 +974,9 @@ def _make_plot_wrapper(fn: Any, path_param: str, inputs_map: "dict | None" = Non
     ``plot_`` function that declares a ``context`` parameter receives a
     ``scidb.figure_hooks.FigureInfo`` carrying it (the hook convention), so a
     generated function can draw whichever variable its instance is fed.
+
+    ``preview`` (``scidb.run.figure_preview.FigureRequest``) takes the finished
+    figure instead of the file; everything before that is the same code.
 
     ``functools.wraps`` preserves the original name, signature, and
     ``__wrapped__`` so combo-metadata injection and function hashing
@@ -965,49 +993,64 @@ def _make_plot_wrapper(fn: Any, path_param: str, inputs_map: "dict | None" = Non
 
     @functools.wraps(fn)
     def wrapped(**kwargs):
-        if wants_context and kwargs.get("context") is None:
-            kwargs["context"] = _figure_info(fn, kwargs.get(path_param), inputs_map)
-            Log.debug(f"[figure] context for {getattr(fn, '__name__', 'plot_fn')}: inputs={inputs_map}")
-        result = fn(**kwargs)
+        # What the figure is told its file is; a preview only lends it a
+        # scratch path to write to.
         path = kwargs.get(path_param)
+        purpose = "pipeline" if preview is None else "preview"
+        if preview is not None and path is not None:
+            kwargs[path_param] = preview.scratch_path(path)
+        if wants_context and kwargs.get("context") is None:
+            kwargs["context"] = _figure_info(fn, path, inputs_map, purpose)
+            Log.debug(f"[figure] context for {getattr(fn, '__name__', 'plot_fn')}: inputs={inputs_map}")
+        from scistacklog.figures import figure_session
+
+        from scidb import figure_hooks as _hooks
+
+        # The "before" hooks' rcParams hold from the first artist until the
+        # file is written: matplotlib looks fonts up while it draws.
+        style = {} if _hooks.opted_out(fn) else _hooks.before_settings()
+        with figure_session(style):
+            return _draw_and_save(kwargs, path, purpose)
+
+    def _draw_and_save(kwargs, path, purpose):
+        result = fn(**kwargs)
         # Already a path-like return: the function saved it itself.
         if isinstance(result, (str, _Path)):
+            if preview is not None:
+                preview.take(_Path(result))
             return str(result)
         # Treat as a matplotlib Figure (duck-typed: has savefig).
         if hasattr(result, "savefig"):
             # The project's figure hooks finish it before it is saved
             # (scidb.figure_hooks); a plot_ function may opt out.
-            result = _finish_with_hooks(fn, result, path, inputs_map)
+            result = _finish_with_hooks(fn, result, path, inputs_map, purpose)
+            if preview is not None:
+                preview.take(result)
+                return str(path)
             if path is None:
                 raise ValueError(
                     f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' "
                     f"returned a Figure but no path was resolved for input "
                     f"'{path_param}'."
                 )
-            # The output folder is a project setting ([outputs] folder) and a
-            # template may name sub-folders per key, so the folder may not
-            # exist yet. Creating it is the endpoint's job, not the user's.
-            parent = _Path(str(path)).parent
-            if not parent.exists():
-                parent.mkdir(parents=True, exist_ok=True)
-                Log.info("[plot] created output folder %s", parent)
-            result.savefig(str(path))
-            try:
-                import matplotlib.pyplot as _plt
-
-                _plt.close(result)
-            except Exception:
-                pass  # closing is best-effort memory hygiene
+            save_figure(result, path)
+            return str(path)
+        # A plotly figure (duck-typed). The hooks are matplotlib only.
+        if hasattr(result, "to_plotly_json"):
+            if preview is not None:
+                preview.take(result)
+                return str(path)
+            save_figure(result, path)
             return str(path)
         raise TypeError(
             f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' must return "
-            f"a matplotlib Figure or a path; got {type(result).__name__}."
+            f"a matplotlib or plotly figure, or a path; got {type(result).__name__}."
         )
 
     return wrapped
 
 
-def _figure_info(fn: Any, path: Any, inputs_map: dict):
+def _figure_info(fn: Any, path: Any, inputs_map: dict, purpose: str = "pipeline"):
     """The ``FigureInfo`` a ``plot_`` step's figure is described by — what
     its ``context`` parameter and the project's hooks both receive. Fills
     ``variables`` and ``inputs`` from the resolved edges (plan F5)."""
@@ -1020,11 +1063,13 @@ def _figure_info(fn: Any, path: Any, inputs_map: dict):
         variables=list(dict.fromkeys(inputs_map.values())),
         inputs=dict(inputs_map),
         path=None if path is None else str(path),
-        purpose="pipeline",
+        purpose=purpose,
     )
 
 
-def _finish_with_hooks(fn: Any, fig: Any, path: Any, inputs_map: "dict | None" = None) -> Any:
+def _finish_with_hooks(
+    fn: Any, fig: Any, path: Any, inputs_map: "dict | None" = None, purpose: str = "pipeline"
+) -> Any:
     """``fig`` after the project's figure hooks, recording which ran (for the
     artifact's stamp). ``plot_x.figure_hooks = False`` skips them."""
     from scifor.project.names import function_name
@@ -1040,7 +1085,7 @@ def _finish_with_hooks(fn: Any, fig: Any, path: Any, inputs_map: "dict | None" =
     _hooks.record_applied(name, hooks)
     if not hooks:
         return fig
-    info = _figure_info(fn, path, dict(inputs_map or {}))
+    info = _figure_info(fn, path, dict(inputs_map or {}), purpose)
     return _hooks.finish(fig, info, hooks=hooks)
 
 

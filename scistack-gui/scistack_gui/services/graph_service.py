@@ -595,9 +595,9 @@ def _compute_run_states(
     for (fn_name, cid), fn_out_types in outputs_by_site.items():
         # Convert output type names to classes
         output_classes = [
-            BaseVariable._all_subclasses[t]
-            for t in sorted(fn_out_types)
-            if t in BaseVariable._all_subclasses
+            cls
+            for cls in map(BaseVariable.get_subclass_by_name, sorted(fn_out_types))
+            if cls is not None
         ]
 
         if output_classes:  # Only add if we have valid output classes
@@ -880,7 +880,11 @@ def build_graph(
     from scistack_gui.stores import pipeline_store as _ps
     from scistack_gui import ids
     from scistack_gui.domain import graph_builder as gb
-    from scistack_gui.domain.edge_resolver import resolve_function_edges
+    from scistack_gui.domain.edge_resolver import (
+        path_input_arm_bindings,
+        resolve_function_edges,
+        variable_arm_inputs,
+    )
 
     # The edges this canvas draws: the ONE loader every reader shares
     # (domain.edge_view, plan-unified-edge-model step 1). Its visibility is
@@ -1592,6 +1596,7 @@ def build_graph(
             # function if any run of it recorded one, else the order the
             # output edges were drawn (manual edges come back drawn-first).
             from scistack_gui.domain.output_order import node_output_order
+            from scistack_gui.services.execution_service import with_implicit_figure
 
             resolved_output_types = node_output_order(
                 resolved.output_types,
@@ -1601,7 +1606,10 @@ def build_graph(
             # For state computation, always use the edge-resolved output types
             # (the actual variable class names like 'XSENSLoaded'), NOT the
             # MATLAB declared output parameter names (like 'extracted_data').
-            state_output_types = resolved_output_types
+            # A plot_ node with no output drawn states its figure's implicit type.
+            state_output_types = resolved_output_types or with_implicit_figure(
+                db, node_id, fn_label, resolved
+            ).output_types
             # For manual MATLAB function nodes, always use the declared output
             # names from the function signature as handles. Connected edges carry
             # the actual var-label mapping via sourceHandle, so the handle set
@@ -1628,16 +1636,23 @@ def build_graph(
                 # graduation; both are gone with graduation (Stage 5). A
                 # wiring is the one thing that says which history is this
                 # node's.
-                stated_wiring = gb.wiring_id(
-                    fn_label,
-                    {p: t for p, t in resolved.input_types.items() if t},
-                    set(state_output_types),
-                    resolved.path_input_params,
-                )
-                owner = identity.node_by_wiring.get((fn_label, stated_wiring))
-                manual_fn_state = (
-                    run_states.get(str(owner)) or "red" if owner is not None else "red"
-                )
+                # One wiring per arm of an EachOf (several variables or path
+                # inputs on one input), as a Run records and claims them
+                # (execution_service.record_dispatch_wirings). Until
+                # 2026-12-15 the list itself was hashed, which matches no
+                # history, so such a node stayed red after its run.
+                stated_wiring = [
+                    gb.wiring_id(fn_label, arm_inputs, set(state_output_types), arm)
+                    for arm_inputs in variable_arm_inputs(
+                        {p: t for p, t in resolved.input_types.items() if t}
+                    )
+                    for arm in path_input_arm_bindings(resolved.path_input_params)
+                ]
+                owners = [identity.node_by_wiring.get((fn_label, w)) for w in stated_wiring]
+                # An arm never run: the node as a whole has not done its work.
+                owner = None if None in owners else owners[0]
+                states = {run_states.get(str(o)) or "red" for o in owners if o is not None}
+                manual_fn_state = states.pop() if owner is not None and len(states) == 1 else "red"
                 # INFO: a manual node's colour is decided here and nowhere
                 # the run-state pass logs, so without this line "why is this
                 # node red/green" has no answer in scistack.log.

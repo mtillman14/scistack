@@ -2743,7 +2743,8 @@ def test_the_shared_picker_shell_is_read_only():
     ).read_text()
     called = set(re.findall(r"callBackend\(\s*'([a-z_]+)'", source))
 
-    assert called == {"get_pipeline", "get_layout"}, called
+    # list_hypotheses: the pickers show every hypothesis tab (2a5f1c7d).
+    assert called == {"get_pipeline", "get_layout", "list_hypotheses"}, called
 
 
 # --- saving the plot's data (CSV) --------------------------------------------

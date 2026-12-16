@@ -191,7 +191,7 @@ for what each control writes, wherever the group is now mounted.
 | | Inside each figure (only with a level) | Colour by (keys inside the figure); the backend's `marks[].text` verbatim, one per layer of every reduction group (Draw, Shade and Panels moved onto the layer rows, Stage 8) | `color` |
 | | Axis lines | per line: Vertical / Horizontal, ✕, the problem (`capabilities.references`); added from Data → Layers → + Add layer → Event / axis lines | `axis_line` layers (`layers[].axis`) |
 | **Chart** | Plot type | no tile grid since Stage 8 (the type is on each layer row); + New plot type, a plot type's options, the per-record value of a 1-D measure | `layers[lead].custom`, `layers[lead].cell_statistic` |
-| | | (opened on a `plot_` node) the function as the only kind; its call level, one "as table" checkbox per input, reason, notes (`capabilities.custom`, docs/claude/custom-plot-kinds.md) | `layers[lead].custom.as_table` |
+| | | (removed 2026-12-15: a `plot_` node opens as a viewer without settings, docs/claude/custom-plot-kinds.md) | — |
 | | | Per-record value (1-D only) | `layers[lead].cell_statistic` |
 | **Structure** | Grouping | Group by… picker | `factor_variables` |
 | | | grouping list: include, order, colour | `roles[f]='group'`, `groups`, `color` |

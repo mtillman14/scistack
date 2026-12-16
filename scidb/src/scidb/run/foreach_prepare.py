@@ -10,7 +10,7 @@ import re
 import scifor as _scifor
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path as _Path
@@ -19,6 +19,7 @@ from scidb.model.exceptions import AmbiguousParamError
 from scidb.model.exceptions import DatabaseNotConfiguredError
 from scidb.model.input_spec import find_pathinput
 from scidb.model.input_spec import is_loadable
+from scidb.model.input_spec import type_name
 from scidb.model.log import Log
 from scidb.model.parameter import path_input_specs_of
 from scidb.model.variant import match_bare_name
@@ -144,6 +145,66 @@ def _sanitize_path_value(value: Any) -> str:
     for ch in (os.sep, "/", "\x00"):
         s = s.replace(ch, "-")
     return s
+
+
+def _input_path_label(spec: Any) -> "str | None":
+    """What an input is called in a file name: its variable's name, or the
+    value of a scalar constant. None for anything else (a PathInput, a table)."""
+    if isinstance(spec, (bool, int, float, str)):
+        return _sanitize_path_value(spec)
+    if isinstance(spec, (_scifor.PathOutput, _scifor.PathInput)):
+        return None
+    name = type_name(spec)
+    return _sanitize_path_value(name) if name else None
+
+
+def _alternative_path_labels(alternatives: "Sequence[Any]") -> "list[str | None]":
+    """One label per EachOf alternative, all different: alternatives that read
+    alike (two column selections of one variable) are numbered."""
+    labels = [_input_path_label(a) for a in alternatives]
+    return [
+        f"{label}-{i + 1}" if label is not None and labels.count(label) > 1 else label
+        for i, label in enumerate(labels)
+    ]
+
+
+def _name_inputs_in_paths(
+    inputs: dict, labels: "dict[str, str | None]", taken: set, *, append: bool = False
+) -> dict:
+    """``inputs`` with each PathOutput's ``{param}`` replaced by that input's
+    label (its variable name or constant value).
+
+    ``append`` is for inputs that are one of several EachOf alternatives. Each
+    alternative is its own for_each call, so the collision guard (one call)
+    cannot see that two of them resolve to one file, and the later figure
+    silently replaced the earlier one. A template that does not place
+    ``{param}`` gets ``_<label>`` before its extension instead.
+
+    ``taken``: names the combo supplies (schema keys, iterables), which keep
+    their meaning. Done on the template, not by adding keys to the combo: a
+    combo key named like a parameter could reach the function as its argument.
+    """
+    reserved = {*taken, "name", "ColName", _VARIANT_TOKEN}
+    named = dict(inputs)
+    for path_param, po in inputs.items():
+        if not isinstance(po, _scifor.PathOutput):
+            continue
+        before = text = str(po.template)
+        for param, label in labels.items():
+            if label is None:
+                continue
+            token = "{" + param + "}"
+            if token in text and param not in reserved:
+                text = text.replace(token, label)
+            elif append:
+                stem, ext = os.path.splitext(text)
+                if "}" in ext:  # a dotted placeholder ({step.low_hz}), not an extension
+                    stem, ext = text, ""
+                text = f"{stem}_{label}{ext}"
+        if text != before:
+            Log.info(f"[path-output] {path_param}: {before!r} -> {text!r} (named after its inputs)")
+            named[path_param] = _scifor.PathOutput(type(po.template)(text), name=po.name)
+    return named
 
 
 def _resolve_bp_placeholder(
@@ -2583,6 +2644,9 @@ def _for_each_prepare(
         colsel_params=colsel_params,
         selection_axes=selection_axes,
     )
+
+    if context.preview is not None:
+        full_combos = context.preview.choose(full_combos, inputs, run_bindings)
 
     # skip_computed: drop the combos whose outputs are already current.
     full_combos, _skip_computed_count, _skipped_combos = _apply_pre_combo_hook(

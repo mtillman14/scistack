@@ -1,8 +1,8 @@
-"""New plot types and figure hooks, written from Plot Studio; the project's hook list.
+"""New plot functions and figure hooks, written from Plot Studio; the project's hook list.
 
-* :func:`new_file` writes the starting template for a plot type
-  (``scistackplot.template_source``) or a figure hook
-  (``scidb.figure_hooks.template_source``) into one of the project's code
+* :func:`new_file` writes the starting template for a plot function
+  (``scidb.plot_function_template``) or a figure hook
+  (``scidb.figure_hook_template``) into one of the project's code
   folders or one of its libraries, then refreshes the registry so it is
   listed at once.
 * :func:`figure_hooks` reads, or replaces, ``[[figure_hooks]]``
@@ -21,7 +21,7 @@ from scistack_gui.stores import history
 
 logger = logging.getLogger(__name__)
 
-PLOT_TYPE = "plot_type"
+PLOT_FUNCTION = "plot_function"
 HOOK = "hook"
 
 
@@ -67,14 +67,14 @@ def new_file(db_path: Path, kind: str, name: str, folder: str) -> dict:
     folder is not one of :func:`code_folders` (a file outside them would never
     be discovered)."""
     from scidb import figure_hook_template as hook_template
-    from scistackplot import template_source as plot_type_template
+    from scidb import plot_function_template
 
-    if kind == PLOT_TYPE:
-        source = plot_type_template(name)
+    if kind == PLOT_FUNCTION:
+        source = plot_function_template(name)
     elif kind == HOOK:
         source = hook_template(name)
     else:
-        raise ValueError(f"Unknown kind {kind!r}: expected {PLOT_TYPE!r} or {HOOK!r}.")
+        raise ValueError(f"Unknown kind {kind!r}: expected {PLOT_FUNCTION!r} or {HOOK!r}.")
     folders = code_folders(db_path)
     target_folder = Path(folder)
     match = next(

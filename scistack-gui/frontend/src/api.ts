@@ -506,6 +506,8 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     plot_layer_label:       { path: '/api/plot/layer-label', method: 'POST', body: true },
     plot_describe_function: { path: '/api/plot/describe-function', method: 'POST', body: true },
     plot_capabilities:      { path: '/api/plot/capabilities', method: 'POST', body: true },
+    plot_node_figure:       { path: '/api/plot/node-figure', method: 'POST', body: true },
+    plot_node_save:         { path: '/api/plot/node-save', method: 'POST', body: true },
     plot_resolve:           { path: '/api/plot/resolve', method: 'POST', body: true },
     plot_mark_members:      { path: '/api/plot/mark-members', method: 'POST', body: true },
     plot_variant_graph:     { path: '/api/plot/variant-graph', method: 'POST', body: true },

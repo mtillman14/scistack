@@ -124,7 +124,6 @@ def save(
             # version the user is looking at (scistackplotdb.saved.freeze_code).
             source=plot_service.get_source(db),
             stats=_checked_stats(stats, spec),
-            plot_type_hash=_plot_type_hash(spec),
         )
     except SavedPlotExists as exists:
         return {"ok": False, "exists": exists.existing.to_dict(), "message": str(exists)}
@@ -160,14 +159,7 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
 
     with db_connection("plot_saved_open"):
         source = plot_service.get_source(db)
-        # Today's plot types and their code: a type that moved into a library
-        # is found, a changed one is named (scistackplotdb._check_plot_type).
-        from scistack_gui.project.plot_types import plot_type_hashes
-
-        saved = load_saved_plot(
-            db, plot_id, version=version, source=source,
-            plot_type_hashes=plot_type_hashes(),
-        )
+        saved = load_saved_plot(db, plot_id, version=version, source=source)
         spec = saved.spec
         table = None
         if spec.layers:
@@ -181,9 +173,9 @@ def open_plot(db, plot_id: str, version: int | None = None) -> dict:
 
     caps = None
     if _is_custom(spec):
-        # Drawn by a plot_ function: its report needs the node's wiring
-        # (custom_plot_service.capabilities_for), which the panel's first
-        # resolve asks for. The variable report would offer built-in kinds.
+        # Drawn by a function taking 'ax', which Plot Studio no longer draws:
+        # the panel's first resolve says so (custom_plot_service.RETIRED). The
+        # variable report would offer built-in kinds.
         table = None
     if table is not None:
         try:
@@ -255,23 +247,6 @@ def history(db, plot_id: str) -> dict:
 
 
 def _is_custom(spec) -> bool:
-    """Drawn by a plot type: its report needs the node's wiring
-    (``custom_plot_service.capabilities_for``), asked by the panel's first
-    resolve; the variable report would offer built-in kinds."""
+    """Drawn by a function taking ``ax`` (a plot saved before they were
+    retired, ``custom_plot_service.RETIRED``)."""
     return plot_service.custom_plot_service.is_custom(spec.to_dict())
-
-
-def _plot_type_hash(spec) -> "str | None":
-    """The code hash of the plot type drawing ``spec`` (a dict or a PlotSpec),
-    recorded with the saved plot so opening it later can say the code changed."""
-    from scistackplot import PlotSpec
-    from scistackplotdb.saved import _custom_of
-
-    custom = _custom_of(PlotSpec.from_dict(spec) if isinstance(spec, dict) else spec)
-    function = custom.function if custom is not None else None
-    if not function:
-        return None
-    from scistack_gui.project import plot_types
-
-    found, fn, _note = plot_types.find(function)
-    return plot_types.plot_type_hash(found, fn) if fn is not None else None

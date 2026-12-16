@@ -36,6 +36,8 @@
     "src/components/keyOrderSuggestion.test.ts",
     "src/components/PlotStudio/variantCombinations.ts",
     "src/components/PlotStudio/variantCombinations.test.ts",
+    "src/components/NodeFigure/figureChoices.ts",
+    "src/components/NodeFigure/figureChoices.test.ts",
     "src/components/PlotStudio/plotInstance.ts",
     "src/components/PlotStudio/plotInstance.test.ts",
     "src/components/Sidebar/outputName.ts",

@@ -24,6 +24,7 @@ import scifor as _scifor
 from scidb.model.figure_identity import figure_type
 from scidb import (
     BaseVariable,
+    EachOf,
     PathOutput,
     branch_param,
     configure_database,
@@ -536,3 +537,93 @@ class TestVariantTokenIsOneDigest:
             "the same variant group resolved {variant} to different digests "
             f"under aggregation {agg} and full iteration {full}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Several variables (or values) on one input: each writes its own file
+# ---------------------------------------------------------------------------
+
+
+class StepLengthPath(BaseVariable):
+    pass
+
+
+class StepTimePath(BaseVariable):
+    pass
+
+
+def _plot_files(tmp_path, template, *, record=False, **inputs):
+    """Run a plot_ function over S01 and return the files it left."""
+
+    def plot_value(y, filename, alpha=0):
+        fig, ax = plt.subplots()
+        ax.plot(np.atleast_1d(y))
+        return fig
+
+    for_each(
+        plot_value,
+        {**inputs, "filename": PathOutput(str(tmp_path / template), name="out")},
+        [],
+        save=record,
+        subject=["S01"],
+        session=["1"],
+    )
+    return sorted(p.name for p in tmp_path.glob("*.png"))
+
+
+class TestInputNamesInPaths:
+    """Each EachOf alternative is its own for_each call, so the collision
+    guard never saw that two of them shared a path: the second figure
+    silently replaced the first (found 2026-12-15)."""
+
+    @pytest.fixture(autouse=True)
+    def _records(self, db):
+        StepLengthPath.save(np.array([1.0, 2.0]), subject="S01", session="1")
+        StepTimePath.save(np.array([3.0, 4.0]), subject="S01", session="1")
+
+    @pytest.mark.parametrize("record", [False, True])
+    def test_two_variables_write_two_files(self, tmp_path, record):
+        files = _plot_files(
+            tmp_path, "{subject}.png", record=record, y=EachOf(StepLengthPath, StepTimePath)
+        )
+        assert files == ["S01_StepLengthPath.png", "S01_StepTimePath.png"]
+
+    def test_the_template_can_place_the_variable_name(self, tmp_path):
+        files = _plot_files(tmp_path, "{y}_{subject}.png", y=EachOf(StepLengthPath, StepTimePath))
+        assert files == ["StepLengthPath_S01.png", "StepTimePath_S01.png"]
+
+    def test_one_variable_keeps_its_file_name(self, tmp_path):
+        assert _plot_files(tmp_path, "{subject}.png", y=EachOf(StepLengthPath)) == ["S01.png"]
+
+    def test_one_variable_can_be_named_too(self, tmp_path):
+        assert _plot_files(tmp_path, "{subject}_{y}.png", y=StepLengthPath) == ["S01_StepLengthPath.png"]
+
+    def test_two_parameter_values_write_two_files(self, tmp_path):
+        files = _plot_files(tmp_path, "{subject}.png", y=StepLengthPath, alpha=EachOf(0.5, 2.0))
+        assert files == ["S01_0.5.png", "S01_2.png"]
+
+    def test_several_inputs_are_all_named(self, tmp_path):
+        files = _plot_files(
+            tmp_path, "{subject}_{alpha}.png",
+            y=EachOf(StepLengthPath, StepTimePath), alpha=EachOf(1, 2),
+        )
+        assert files == [
+            "S01_1_StepLengthPath.png", "S01_1_StepTimePath.png",
+            "S01_2_StepLengthPath.png", "S01_2_StepTimePath.png",
+        ]
+
+
+def test_alternatives_that_read_alike_are_numbered():
+    from scidb.run.foreach_prepare import _alternative_path_labels
+
+    assert _alternative_path_labels([StepLengthPath, StepTimePath]) == ["StepLengthPath", "StepTimePath"]
+    assert _alternative_path_labels([StepLengthPath, StepLengthPath]) == ["StepLengthPath-1", "StepLengthPath-2"]
+
+
+def test_a_dotted_placeholder_is_not_taken_for_an_extension():
+    from scidb.run.foreach_prepare import _name_inputs_in_paths
+
+    named = _name_inputs_in_paths(
+        {"f": PathOutput("a_{step.low_hz}", name="out")}, {"y": "StepTime"}, set(), append=True
+    )
+    assert named["f"].template == "a_{step.low_hz}_StepTime"

@@ -10,6 +10,8 @@ stale) and only then, the stamp names the hooks, and a script can apply them.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -266,3 +268,117 @@ def test_the_config_round_trips_through_the_writer(tmp_path):
     assert [h.function for h in read] == ["lab.brand", "lab.second", "lab.third"]
     assert read[0].options == {"footer": "ACME", "size": 6.5, "dark": True}
     assert read[2].options == {}
+
+
+# ---------------------------------------------------------------------------
+# Hooks that run BEFORE drawing: they set rcParams (2026-12-15)
+# ---------------------------------------------------------------------------
+
+DRAWN: list[dict] = []
+
+
+def house_fonts(font_dir: Path, size: float = 14.0):
+    """As a lab writes it: no fig, a Path, plt.rcParams."""
+    SEEN.append({"hook": "house", "font_dir": font_dir})
+    plt.rcParams["text.color"] = "#6e6259"
+    plt.rcParams["xtick.color"] = "#6e6259"
+    plt.rcParams["font.family"] = ["monospace"]
+    plt.rcParams["font.size"] = size
+
+
+def house_default(**_):
+    plt.rcParams["lines.linewidth"] = matplotlib.rcParamsDefault["lines.linewidth"]
+
+
+def house_broken():
+    plt.rcParams["text.color"] = "red"
+    raise ValueError("no fonts")
+
+
+def plot_styled(signal, filename):
+    fig, ax = plt.subplots()
+    ax.plot(np.asarray(signal).ravel())
+    title = ax.set_title("t")
+    DRAWN.append({"color": title.get_color(), "family": title.get_fontfamily(),
+                  "size": plt.rcParams["font.size"]})
+    return fig
+
+
+HOUSE = ('[[figure_hooks]]\nfunction = "house_fonts"\nwhen = "before"\nfont_dir = "/fonts"\n\n'
+         '[[figure_hooks]]\nfunction = "second_for_test"')
+
+
+def test_a_before_hook_styles_what_the_function_draws(project):
+    root, db = project
+    DRAWN.clear()
+    _write_config(root, HOUSE)
+    before = dict(matplotlib.rcParams)
+    _run(plot_styled, root, db)
+    assert [d["color"] for d in DRAWN] == ["#6e6259", "#6e6259"]
+    assert DRAWN[0]["family"] == ["monospace"] and DRAWN[0]["size"] == 14.0
+    assert dict(matplotlib.rcParams) == before, "nothing leaks into the next figure"
+    # Once per process, however many figures; the config's text became a Path.
+    assert [s["hook"] for s in SEEN].count("house") == 1
+    assert SEEN[0]["font_dir"] == Path("/fonts")
+    assert [s["hook"] for s in SEEN].count("second") == 2
+
+
+def test_a_before_hook_that_picks_the_current_value_still_chose_it():
+    hook = figure_hooks.ResolvedHook("house_default", house_default, {}, "before")
+    assert set(figure_hooks.before_settings([hook])) == {"lines.linewidth"}
+
+
+def test_a_raising_before_hook_is_named_and_leaves_rcparams_alone():
+    before = dict(matplotlib.rcParams)
+    hook = figure_hooks.ResolvedHook("house_broken", house_broken, {}, "before")
+    with pytest.raises(FigureHookError, match="house_broken.*no fonts"):
+        figure_hooks.before_settings([hook])
+    assert dict(matplotlib.rcParams) == before
+    assert type(matplotlib.rcParams) is matplotlib.RcParams
+
+
+def test_an_opted_out_function_gets_neither_phase(project):
+    root, db = project
+    _write_config(root, HOUSE)
+    _run(plot_unbranded, root, db)
+    assert SEEN == []
+
+
+@pytest.mark.parametrize("entry, message", [
+    ('function = "house_default"', 'when = "before"'),
+    ('function = "second_for_test"\nwhen = "before"', "takes 'fig'"),
+    ('function = "second_for_test"\nwhen = "during"', "during"),
+], ids=["no-fig", "fig-before", "unknown-when"])
+def test_a_hook_in_the_wrong_phase_is_refused_with_the_fix(project, entry, message):
+    root, _db = project
+    _write_config(root, f"[[figure_hooks]]\n{entry}")
+    with pytest.raises(FigureHookError, match=message):
+        figure_hooks.resolve_hooks()
+
+
+def test_before_hooks_join_the_identity_and_after_lists_keep_theirs(project):
+    import hashlib
+    import json
+
+    from scicanonicalhash import compute_function_hash
+
+    after = figure_hooks.ResolvedHook("second_for_test", second_for_test, {})
+    # The formula every database so far was written with: no figure goes stale.
+    recorded = hashlib.sha256(json.dumps(
+        [{"function": "second_for_test", "hash": compute_function_hash(second_for_test), "options": {}}],
+        sort_keys=True, default=str,
+    ).encode()).hexdigest()
+    assert figure_hooks.hooks_digest([after]) == recorded
+    small = figure_hooks.ResolvedHook("house_fonts", house_fonts, {"size": 8.0}, "before")
+    large = figure_hooks.ResolvedHook("house_fonts", house_fonts, {"size": 9.0}, "before")
+    assert len({figure_hooks.hooks_digest([h]) for h in (after, small, large)}) == 3
+
+
+def test_when_round_trips_through_the_writer(tmp_path):
+    from scifor.project import config_file
+    from scifor.project.figure_hooks import hooks_in, with_hooks
+
+    hooks = with_hooks([{"function": "a", "when": "before", "size": 9}, {"function": "b", "when": "after"}])
+    assert hooks == [{"function": "a", "when": "before", "size": 9}, {"function": "b"}]
+    read = hooks_in(config_file.write(tmp_path / "scistack.toml", {"modules": [], "figure_hooks": hooks}))
+    assert [(h.function, h.when, h.options) for h in read] == [("a", "before", {"size": 9}), ("b", "after", {})]

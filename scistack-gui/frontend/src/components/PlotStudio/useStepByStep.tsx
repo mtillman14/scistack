@@ -123,24 +123,6 @@ export function useStepByStep(s: StudioCoreState) {
     setSpec(prev => (prev ? applyTile(prev, tile, reportIsForThisSpec) : prev))
   }, [specKey])
 
-  /** Which of a plot_ function's inputs arrive as a table (`CustomPlot.as_table`):
-   *  one checkbox per input, stored as the list, or `true` when all are on. */
-  const setInputAsTable = useCallback((param: string, on: boolean, all: string[]) => {
-    setSpec(prev => {
-      const layer = leadLayer(prev)
-      if (!prev || !layer?.custom) return prev
-      // The backend always writes as_table; absent would mean its default (all).
-      const current = layer.custom.as_table ?? true
-      const tables = new Set(
-        current === true ? all : current === false ? [] : current.filter(p => all.includes(p))
-      )
-      if (on) tables.add(param)
-      else tables.delete(param)
-      const next = tables.size === all.length ? true : tables.size === 0 ? false : all.filter(p => tables.has(p))
-      return setLayerSetting(prev, layer.name, 'custom', { ...layer.custom, as_table: next })
-    })
-  }, [])
-
   const setCellStatistic = useCallback((statistic: Statistic) => {
     dispatchSpec({ type: 'setCellStatistic', statistic })
   }, [])
@@ -594,7 +576,6 @@ export function useStepByStep(s: StudioCoreState) {
     moveGroupLayer,
     setColor,
     setKind,
-    setInputAsTable,
     setCellStatistic,
     setAggregate,
     setShowSample,

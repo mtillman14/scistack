@@ -1,7 +1,6 @@
 // PlotStudio: the wire types and the small pure helpers over them.
 // Moved verbatim out of PlotStudio.tsx (grug stage plotstudio_split,
 // docs/claude/grugbrain-principles.md); PlotStudio.tsx is the consumer.
-import type { PlotTypeSummary, SlotChoice } from './plotTypes'
 import type { GroupByInfo } from './groupBy'
 import type { BoardReport } from './keyBoardCore.js'
 export type { GroupByInfo, GroupByOffer } from './groupBy'
@@ -163,12 +162,6 @@ export interface TableInfo {
  *  of the tile fields) plus what the grid shows about it. */
 export interface KindInfo extends KindTile {
   reason: string | null
-  /** A plot_ function's name, for its one entry (custom plot kinds). */
-  label?: string
-  /** A user plot type's function (`custom.plot_type_entries`); absent on a built-in. */
-  function?: string
-  /** A user plot type's summary: its section, description, options. */
-  type?: PlotTypeSummary
   /** Whether picking this kind reduces a 1-D measure to one value per record
    *  first. The kind IS the request to collapse; there is no separate toggle. */
   collapses?: boolean
@@ -371,40 +364,7 @@ export interface DataExport {
   field_factor: string | null
 }
 
-/** `capabilities.custom` (scistackplot.custom.custom_capabilities). */
-export interface CustomCapabilities {
-  function: string
-  level: 'panel' | 'figure'
-  layout_input: string
-  layout_kind: string
-  reason: string | null
-  accepts_context: boolean
-  inputs: { param: string; variable: string; shape: string; keys: string[]; as_table: boolean }[]
-  constants: string[]
-  notes?: string[]
-  /** The type's summary (`CustomSignature.summary`): options, slots, section. */
-  type?: PlotTypeSummary
-  /** The option values the call passes (the ones set, read against today's function). */
-  option_values?: Record<string, unknown>
-  /** A stored option the function no longer takes, or no longer of its type. */
-  option_notes?: string[]
-  /** The slots after the first, with the variables each may hold. */
-  slots?: SlotChoice[]
-}
-
-/** `describe_function`'s `plot_node`: the node Plot Studio opened on. */
-export interface PlotNodeInfo {
-  node_id: string
-  function: string
-  level: 'panel' | 'figure'
-  inputs: Record<string, string>
-  layout_input: string | null
-  notes: string[]
-}
-
 export interface Capabilities {
-  /** Set when a plot_ function draws the figure. */
-  custom?: CustomCapabilities
   /** What the FIGURE is: `scalar` while a 1-D measure is being collapsed. The
    *  scalar-only controls key off this, and they apply to the collapsed value. */
   shape: string
@@ -677,8 +637,6 @@ export interface DescribeResponse {
    *  owns the list (`figsize.ASPECT_PRESETS`); the panel only does the
    *  arithmetic (`figureSize.ts`). */
   figure_presets?: AspectPreset[]
-  /** Set when Plot Studio opened on a plot_ node. */
-  plot_node?: PlotNodeInfo
 }
 
 export interface FigurePayload {

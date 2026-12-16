@@ -1,10 +1,9 @@
-"""Figure hooks in the GUI: candidates, the registry lookup, and the config edit.
+"""Figure hooks in the GUI: candidates and the config edit.
 
 Calling hooks is ``scidb.figure_hooks``; which hooks run is
 ``scifor.project.figure_hooks`` (the ``[[figure_hooks]]`` config). This
-module adapts both to the GUI: it finds functions through the registry (so a
-hook in the project's own code or a library resolves exactly as on the
-canvas), lists what can be a hook, and writes the list back to scistack.toml.
+module adapts both to the GUI (which hands scidb its registry's lookup,
+``registry.lookup_function``, once, for every reader): it lists what can be a hook, and writes the list back to scistack.toml.
 ``.claude/plan-plot-types-first-class.md`` (stage 6).
 """
 
@@ -14,13 +13,6 @@ import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-
-
-def lookup(name: str):
-    """The function recorded as ``name``, from the registry."""
-    from scistack_gui.project import registry
-
-    return registry.lookup_function(name)
 
 
 def hook_candidates() -> dict:
@@ -35,11 +27,33 @@ def hook_candidates() -> dict:
     }
 
 
+def before_candidates() -> list[str]:
+    """Functions the panel offers as "before" hooks (``scidb.is_before_hook_candidate``)."""
+    from scidb import is_before_hook_candidate
+
+    from scistack_gui.project import registry
+
+    return sorted(
+        name for name, fn in dict(registry._functions).items() if is_before_hook_candidate(fn, name)
+    )
+
+
+def _controls(signature) -> list[dict]:
+    """The hook's option controls. A parameter without a default (``font_dir``)
+    is an option too, for a hook: shown as text, empty until it is set."""
+    required = [
+        {"name": p, "default": "", "control": "text", "choices": [], "nullable": False}
+        for p in signature.parameters
+        if p not in signature.optional and p not in ("fig", "context")
+    ]
+    return required + [o.to_dict() for o in signature.options]
+
+
 def resolved_hooks():
-    """The project's hooks, each with its function (registry lookup)."""
+    """The project's hooks, each with its function."""
     from scidb import resolve_figure_hooks as resolve_hooks
 
-    return resolve_hooks(lookup=lookup)
+    return resolve_hooks()
 
 
 def describe(db_path: Path | None = None) -> dict:
@@ -48,32 +62,42 @@ def describe(db_path: Path | None = None) -> dict:
     from scifor.project.figure_hooks import project_hooks
     from scistackplot import inspect_function, option_values
 
+    from scistack_gui.project import registry
+
     entries = []
     for hook in project_hooks():
-        fn = lookup(hook.function)
-        entry = {"function": hook.function, "options": dict(hook.options), "problem": None}
+        fn = registry.lookup_function(hook.function)
+        entry = {"function": hook.function, "options": dict(hook.options),
+                 "when": hook.when, "problem": None}
         if fn is None:
             entry["problem"] = f"{hook.function} was not found in this project or its libraries."
         else:
             signature = inspect_function(fn, name=hook.function)
-            values, notes = option_values(signature, hook.options)
+            stated = {o.name for o in signature.options} | set(signature.hidden_options)
+            given = {k: v for k, v in hook.options.items() if k in signature.parameters and k not in stated}
+            values, notes = option_values(
+                signature, {k: v for k, v in hook.options.items() if k not in given}
+            )
             entry.update(
                 {
                     "label": signature.label,
                     "description": signature.description,
-                    "controls": [o.to_dict() for o in signature.options],
-                    "option_values": values,
+                    "controls": _controls(signature),
+                    "option_values": {**given, **values},
                     "notes": notes,
                 }
             )
-            from scidb import is_figure_hook
+            from scidb import FigureHookError
+            from scidb import resolve_figure_hooks
 
-            if not is_figure_hook(fn, hook.function):
-                entry["problem"] = f"{hook.function}'s first parameter is not 'fig'."
+            try:  # the rule and its message are scidb's
+                resolve_figure_hooks([hook])
+            except FigureHookError as exc:
+                entry["problem"] = str(exc)
         entries.append(entry)
     candidates = sorted(hook_candidates())
     logger.info("[figure-hooks] describe: %d hook(s), %d candidate(s)", len(entries), len(candidates))
-    return {"hooks": entries, "candidates": candidates}
+    return {"hooks": entries, "candidates": candidates, "before_candidates": before_candidates()}
 
 
 def write(db_path: Path, hooks: list[dict]) -> dict:

@@ -3229,27 +3229,6 @@
       "title": "KdeOptions",
       "type": "object"
     },
-    "KeyChainsSave": {
-      "description": "What the schema canvas saves: the scoped orders to delete and to\nstore, as one change.",
-      "properties": {
-        "remove": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "set": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/KeyOrderUpdate"
-          },
-          "type": "array"
-        }
-      },
-      "title": "KeyChainsSave",
-      "type": "object"
-    },
     "KeyExpectationUpdate": {
       "properties": {
         "key": {
@@ -4057,6 +4036,23 @@
       "title": "NodeConfigUpdate",
       "type": "object"
     },
+    "NodeFigureRequest": {
+      "description": "One figure of a ``plot_`` node (``node_figure_service``).",
+      "properties": {
+        "figure_index": {
+          "default": 0,
+          "type": "integer"
+        },
+        "node_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "title": "NodeFigureRequest",
+      "type": "object"
+    },
     "NodeLocationTreeRequest": {
       "properties": {
         "node_id": {
@@ -4090,6 +4086,26 @@
         "node_id"
       ],
       "title": "NodeRef",
+      "type": "object"
+    },
+    "NodeSaveRequest": {
+      "properties": {
+        "figure_index": {
+          "default": 0,
+          "type": "integer"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "path"
+      ],
+      "title": "NodeSaveRequest",
       "type": "object"
     },
     "NoteUpdate": {
@@ -6052,6 +6068,114 @@
       "title": "SavedRenameRequest",
       "type": "object"
     },
+    "SchemaDrawingOrder": {
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "keys"
+      ],
+      "title": "SchemaDrawingOrder",
+      "type": "object"
+    },
+    "SchemaDrawingSave": {
+      "description": "What the schema canvas saves (``schema_keys_service.save_schema_drawing``).",
+      "properties": {
+        "chains": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SchemaDrawingOrder"
+          },
+          "type": "array"
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "planning": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ragged": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remove": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "renames": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "title": "SchemaDrawingSave",
+      "type": "object"
+    },
     "SchemaKeyProposalRequest": {
       "properties": {
         "data_columns": {
@@ -7916,6 +8040,12 @@
     "plot_new_file": {
       "$ref": "#/$defs/NewFileRequest"
     },
+    "plot_node_figure": {
+      "$ref": "#/$defs/NodeFigureRequest"
+    },
+    "plot_node_save": {
+      "$ref": "#/$defs/NodeSaveRequest"
+    },
     "plot_preset_apply": {
       "$ref": "#/$defs/PresetApplyRequest"
     },
@@ -8048,8 +8178,8 @@
     "save_glue": {
       "$ref": "#/$defs/SaveGlueRequest"
     },
-    "save_key_chains": {
-      "$ref": "#/$defs/KeyChainsSave"
+    "save_schema_drawing": {
+      "$ref": "#/$defs/SchemaDrawingSave"
     },
     "schema_inventory": {
       "$ref": "#/$defs/InventoryRequest"
@@ -8327,6 +8457,8 @@
     "plot_location_tree",
     "plot_mark_members",
     "plot_new_file",
+    "plot_node_figure",
+    "plot_node_save",
     "plot_preset_apply",
     "plot_preset_hide",
     "plot_preset_history",
@@ -8371,7 +8503,7 @@
     "run_report",
     "save_function_code",
     "save_glue",
-    "save_key_chains",
+    "save_schema_drawing",
     "schema_inventory",
     "schema_key_proposal",
     "schema_key_type_impact",

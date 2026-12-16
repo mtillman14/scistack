@@ -53,7 +53,7 @@ const EMPTY_ROW: Record<BoardRow, (mark: string) => string> = {
 }
 
 const HINT =
-  'Each key is in one row. Separate figures and Separate panels belong to the whole figure, so every layer shares them. '
+  'Each key is in one row. The top two rows (figures, panels) belong to the whole figure, so every layer shares them. '
   + 'Separate lines and Averaged together belong to the selected layer. Drag a key to another row, or click it and then '
   + 'a row: each row shows what it would become, and the line under the board says the whole result, before you drop. '
   + 'The number on a key is how many values it has in the rows plotted. '

@@ -14,19 +14,32 @@ While a figure is finished by hooks its preview is the exact file
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
 
-def finisher(spec, *, purpose: str, path: str | None = None) -> Callable | None:
-    """``finish(fig, resolved) -> fig`` for ``spec``, or None when nothing
-    finishes it (no project hooks, or the figure turned them off).
+@dataclass(frozen=True)
+class Finish:
+    """The project's hooks for one figure: call it on the drawn figure (the
+    "after" hooks); ``rc`` is what the "before" hooks set."""
+
+    run: Callable
+    rc: dict[str, Any]
+
+    def __call__(self, fig, resolved):
+        return self.run(fig, resolved)
+
+
+def finisher(spec, *, purpose: str, path: str | None = None) -> Finish | None:
+    """The project's hooks for ``spec``, or None when nothing finishes it (no
+    project hooks, or the figure turned them off).
 
     Raises ``scidb.FigureHookError`` when a configured hook cannot be found:
     the panel shows it, rather than a figure silently missing its branding.
     """
-    from scidb import FigureInfo
+    from scidb import FigureInfo, figure_hook_settings
     from scidb import finish_figure as finish
 
     from scistack_gui.project.figure_hooks import resolved_hooks
@@ -59,19 +72,35 @@ def finisher(spec, *, purpose: str, path: str | None = None) -> Callable | None:
         "[figure-hooks] %s (%s): finished by %s",
         drawn_by, purpose, [h.function for h in hooks],
     )
-    return run
+    return Finish(run, figure_hook_settings(hooks))
 
 
-def preview_fields(figure, preview: dict | None, finish: Callable) -> dict[str, Any]:
-    """The preview of a figure the hooks finish: ``{"figure": None,
-    "custom_preview": <image payload>}``, the same fields a plot type's
-    preview has, so the panel draws it the same way."""
+def preview_size(spec, preview: dict | None) -> tuple[float | None, float | None, str]:
+    """``(width_in, height_in, mode)`` to draw the preview at: the pane's size
+    in pane mode (1 pt = 1 px, ``plot_service.PREVIEW_PX_PER_IN``), else the
+    spec's own."""
+    from scistack_gui.services.plot_service import PREVIEW_PX_PER_IN
+
+    preview = preview or {}
+    if preview.get("mode") == "pane" and preview.get("width_px") and preview.get("height_px"):
+        return (
+            float(preview["width_px"]) / PREVIEW_PX_PER_IN,
+            float(preview["height_px"]) / PREVIEW_PX_PER_IN,
+            "pane",
+        )
+    return None, None, "export"
+
+
+def preview_fields(figure, preview: dict | None, finish: Finish) -> dict[str, Any]:
+    """The preview of a built-in figure the project's hooks finish: ``{"figure":
+    None, "custom_preview": <payload>}``, an image of the file Save writes. Not
+    converted to an interactive figure: the conversion can substitute fonts,
+    and the fonts are what the hooks are for."""
     from scistackplot import custom_preview
 
-    from scistack_gui.services.custom_plot_service import _preview_size
-
-    width_in, height_in, mode = _preview_size(figure.spec, preview)
-    payload = custom_preview(figure, width_in=width_in, height_in=height_in, finish=finish)
+    width_in, height_in, mode = preview_size(figure.spec, preview)
+    payload = custom_preview(figure, width_in=width_in, height_in=height_in, finish=finish,
+                             rc=finish.rc, interactive=False)
     style = figure.spec.style
     payload["meta"] = {
         "preview": {
@@ -79,6 +108,6 @@ def preview_fields(figure, preview: dict | None, finish: Callable) -> dict[str, 
             "width_in": round(width_in if width_in else style.width, 2),
             "height_in": round(height_in if height_in else style.height, 2),
         },
-        "finished_by_hooks": True,
     }
+    payload["meta"]["finished_by_hooks"] = True
     return {"figure": None, "custom_preview": payload}

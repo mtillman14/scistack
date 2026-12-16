@@ -1,6 +1,7 @@
 /**
- * Appearance → Figure hooks: the project's ``[[figure_hooks]]``, which finish
- * every figure (built-in, plot type, pipeline) before it is shown or saved,
+ * Appearance → Figure hooks: the project's ``[[figure_hooks]]``, which run on
+ * every figure (built-in, custom, pipeline): before it is drawn (they set
+ * ``plt.rcParams``) or on the finished figure,
  * and whether THIS figure uses them (``PlotSpec.hooks``).
  *
  * The list is the project's (scistack.toml), read and written through
@@ -24,7 +25,10 @@ import {
 
 interface HooksReply {
   hooks: HookInfo[]
+  /** Functions that take ``fig``. */
   candidates: string[]
+  /** Functions that set ``plt.rcParams``. */
+  before_candidates?: string[]
 }
 
 export default function FigureHooksSection({
@@ -62,7 +66,10 @@ export default function FigureHooksSection({
   if (!enabled) return <div style={styles.hint}>Figure hooks are a project setting; this plot has no project.</div>
   const hooks = reply?.hooks ?? []
   const entries = hookEntries(hooks)
-  const addable = (reply?.candidates ?? []).filter(c => !hooks.some(h => h.function === c))
+  const unused = (names: string[] | undefined) =>
+    (names ?? []).filter(c => !hooks.some(h => h.function === c))
+  const addable = unused(reply?.candidates)
+  const addableBefore = unused(reply?.before_candidates)
 
   return (
     <div>
@@ -80,6 +87,7 @@ export default function FigureHooksSection({
           <div style={styles.factorRow}>
             <span style={styles.factorName} title={hook.description ?? ''}>
               {index + 1}. {hook.label ?? hook.function}
+              {hook.when === 'before' && <span style={styles.hint}> (before drawing)</span>}
             </span>
             <button type="button" style={styles.inlineButton} title="Run earlier"
               disabled={index === 0} onClick={() => write(moveHook(entries, index, -1))}>↑</button>
@@ -99,14 +107,23 @@ export default function FigureHooksSection({
           {(hook.notes ?? []).map(note => <div key={note} style={styles.hint}>{note}</div>)}
         </div>
       ))}
-      {addable.length > 0 && (
+      {addable.length + addableBefore.length > 0 && (
         <div style={styles.factorRow}>
           <select value={adding} onChange={e => setAdding(e.target.value)}>
             <option value="">— add a hook —</option>
-            {addable.map(name => <option key={name} value={name}>{name}</option>)}
+            {addableBefore.length > 0 && (
+              <optgroup label="Before drawing (sets rcParams)">
+                {addableBefore.map(name => <option key={name} value={name}>{name}</option>)}
+              </optgroup>
+            )}
+            {addable.length > 0 && (
+              <optgroup label="On the finished figure">
+                {addable.map(name => <option key={name} value={name}>{name}</option>)}
+              </optgroup>
+            )}
           </select>
           <button type="button" style={styles.inlineButton} disabled={!adding}
-            onClick={() => { write(addHook(entries, adding)); setAdding('') }}>Add</button>
+            onClick={() => { write(addHook(entries, adding, addableBefore.includes(adding) ? 'before' : 'after')); setAdding('') }}>Add</button>
         </div>
       )}
       <NewFileForm kind="hook" onCreated={name => { load(); setAdding(name) }} />

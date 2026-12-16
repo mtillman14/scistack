@@ -289,7 +289,7 @@ export function useStudioCore({
   const captureBaseline = useRef(false)
 
   // A CSV has no variable type; name the file instead.
-  const title = describe?.plot_node?.function ?? describe?.variable ?? variable ?? (csvPath ? csvPath.split('/').pop() ?? 'CSV' : '')
+  const title = describe?.variable ?? variable ?? (csvPath ? csvPath.split('/').pop() ?? 'CSV' : '')
 
   // Which database this figure is drawn from. A CSV tab is already named by
   // its file, and the browser build has one database per process, so both

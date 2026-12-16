@@ -1,8 +1,6 @@
 /**
- * The selected plot type's controls (Chart group), the option inputs every
- * plot type and figure hook shares, and "New plot type…" / "New hook…".
- * .claude/plan-plot-types-first-class.md. The rules are the backend's; see
- * plotTypes.ts.
+ * The option inputs of a figure hook, and "New plot function…" / "New hook…".
+ * The rules are the backend's; see plotTypes.ts.
  */
 
 import { useState } from 'react'
@@ -13,8 +11,6 @@ import {
   optionValue,
   parseOption,
   type OptionControl,
-  type PlotTypeSummary,
-  type SlotChoice,
 } from './plotTypes'
 
 /** One control per option: a checkbox, a menu, or a text box parsed on blur. */
@@ -99,51 +95,6 @@ export function OptionInputs({
   )
 }
 
-/** The selected plot type: what it is, its options, its other slots. */
-export function PlotTypePanel({
-  type,
-  optionValues,
-  optionNotes,
-  slots,
-  reason,
-  onOption,
-  onSlot,
-}: {
-  type: PlotTypeSummary
-  optionValues: Record<string, unknown> | undefined
-  optionNotes: string[] | undefined
-  slots: SlotChoice[] | undefined
-  reason: string | null
-  onOption: (name: string, value: unknown) => void
-  onSlot: (param: string, variable: string | null) => void
-}) {
-  return (
-    <div>
-      {type.description && <div style={styles.hint}>{type.description}</div>}
-      {(slots ?? []).map(slot => (
-        <label key={slot.param} style={styles.factorRow} title="Another variable this plot type draws">
-          <span style={styles.factorName}>{slot.param}</span>
-          <select
-            value={slot.variable ?? ''}
-            onChange={e => onSlot(slot.param, e.target.value || null)}
-          >
-            <option value="">— choose a variable —</option>
-            {slot.choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
-          </select>
-        </label>
-      ))}
-      <OptionInputs controls={type.options} values={optionValues} onChange={onOption} />
-      {type.hidden_options.length > 0 && (
-        <div style={styles.hint}>
-          {`Kept at their defaults (no control for their type): ${type.hidden_options.join(', ')}.`}
-        </div>
-      )}
-      {reason && <div style={styles.customWarn}>{reason}</div>}
-      {(optionNotes ?? []).map(note => <div key={note} style={styles.hint}>{note}</div>)}
-    </div>
-  )
-}
-
 /** A code folder a new file may go in (``plot_code_service.code_folders``). */
 export interface CodeFolder {
   path: string
@@ -152,7 +103,7 @@ export interface CodeFolder {
 }
 
 /**
- * "New plot type…" / "New hook…": a name, a folder, and a button. The
+ * "New plot function…" / "New hook…": a name, a folder, and a button. The
  * backend writes the template (its owner's) and refreshes the code, then the
  * file opens in the editor.
  */
@@ -160,16 +111,16 @@ export function NewFileForm({
   kind,
   onCreated,
 }: {
-  kind: 'plot_type' | 'hook'
-  onCreated: (fn: string) => void
+  kind: 'plot_function' | 'hook'
+  onCreated?: (fn: string) => void
 }) {
   const [open, setOpen] = useState(false)
-  const [name, setName] = useState(kind === 'plot_type' ? 'plot_' : '')
+  const [name, setName] = useState(kind === 'plot_function' ? 'plot_' : '')
   const [folders, setFolders] = useState<CodeFolder[] | null>(null)
   const [folder, setFolder] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const what = kind === 'plot_type' ? 'plot type' : 'hook'
+  const what = kind === 'plot_function' ? 'plot function' : 'hook'
 
   const start = () => {
     setOpen(true)
@@ -193,9 +144,11 @@ export function NewFileForm({
     callBackend('plot_new_file', { kind, name, folder })
       .then(raw => {
         const reply = raw as { path: string; function: string }
-        setMessage(`Wrote ${reply.path}.`)
+        setMessage(kind === 'plot_function'
+          ? `Wrote ${reply.path}. Drag ${reply.function} from the sidebar onto the canvas, connect its inputs, then open it from its node.`
+          : `Wrote ${reply.path}.`)
         setOpen(false)
-        onCreated(reply.function)
+        onCreated?.(reply.function)
         if (isVSCodeMode) {
           callBackend('reveal_in_editor', { file: reply.path, line: 1 }).catch(() => undefined)
         }

@@ -1524,6 +1524,7 @@ def preview_payload(
     height_in: float | None = None,
     finish=None,
     interactive: bool = True,
+    rc: dict | None = None,
 ) -> dict:
     """What the panel shows for a figure drawn as the file is: a custom
     figure, or any figure the project's figure hooks finish.
@@ -1541,11 +1542,18 @@ def preview_payload(
     ``finish(fig, resolved) -> fig`` runs on the drawn matplotlib figure
     before the PNG is made, as ``write_figure(finish=)`` does before the file
     is written (the figure hooks; ``scidb.figure_hooks``), so the preview is
-    the file.
+    the file. ``rc`` is what the "before" hooks set, as for ``write_figure``.
     """
-    import base64
-    import io
-    import json
+    from ..text.paper import project_session
+
+    with project_session(rc):
+        return _preview_payload(
+            resolved, width_in=width_in, height_in=height_in, finish=finish, interactive=interactive
+        )
+
+
+def _preview_payload(resolved, *, width_in, height_in, finish, interactive) -> dict:
+    from ..text.paper import effective_paper
 
     started = time.perf_counter()
     if resolved.custom is not None:
@@ -1585,31 +1593,10 @@ def preview_payload(
                     "height_in": height,
                 }
             unconverted = converted.unconverted
-    if is_plotly_figure(figure):
-        payload = {"kind": "plotly", "figure": json.loads(figure.to_json())}
-        Log.info(
-            "[custom] preview: plotly figure from %s in %.3fs",
-            resolved.custom.function,
-            time.perf_counter() - started,
-            layer=LAYER,
-        )
-        return payload
-
-    import matplotlib.pyplot as plt
-
-    from ..text.paper import PAPER
-
-    try:
-        width, height = (float(v) for v in figure.get_size_inches())
-        buffer = io.BytesIO()
-        figure.savefig(buffer, format="png", dpi=PREVIEW_DPI, facecolor=PAPER.background)
-    finally:
-        plt.close(figure)
+    payload = figure_payload(figure, facecolor=effective_paper()["savefig.facecolor"])
     Log.info(
-        "[custom] preview: %.2f x %.2f in PNG (%d bytes) from %s in %.3fs%s%s",
-        width,
-        height,
-        buffer.tell(),
+        "[custom] preview: %s from %s in %.3fs%s%s",
+        payload["kind"],
         drawn_by,
         time.perf_counter() - started,
         (
@@ -1619,16 +1606,47 @@ def preview_payload(
         ", finished by the figure hooks" if finish is not None else "",
         layer=LAYER,
     )
+    if payload["kind"] == "image":
+        # Why this is not interactive: the artists the plotly conversion
+        # could not carry over (empty when conversion was not asked for).
+        payload["unconverted"] = unconverted
+    return payload
+
+
+def figure_payload(figure: Any, *, facecolor: Any = None) -> dict:
+    """A finished figure as the JSON a panel shows, closing it: a matplotlib
+    figure as a PNG at its own size, a plotly figure as it is.
+
+    Call it under the settings the figure was drawn with: fonts are looked up
+    here. ``facecolor`` None keeps the figure's own, as ``savefig`` does. The
+    size is read off the image, so a tight bounding box is reported as drawn."""
+    import base64
+    import io
+    import json
+
+    if is_plotly_figure(figure):
+        return {"kind": "plotly", "figure": json.loads(figure.to_json())}
+    import matplotlib.pyplot as plt
+
+    buffer = io.BytesIO()
+    try:
+        figure.savefig(
+            buffer, format="png", dpi=PREVIEW_DPI,
+            **({} if facecolor is None else {"facecolor": facecolor}),
+        )
+    finally:
+        plt.close(figure)
+    png = buffer.getvalue()
+    # The PNG header: width and height are two big-endian uint32 at byte 16.
+    width, height = (int.from_bytes(png[at:at + 4], "big") / PREVIEW_DPI for at in (16, 20))
+    Log.debug("[custom] image: %.2f x %.2f in, %d bytes", width, height, len(png), layer=LAYER)
     return {
         "kind": "image",
         "mime": "image/png",
-        "data": base64.b64encode(buffer.getvalue()).decode("ascii"),
+        "data": base64.b64encode(png).decode("ascii"),
         "width_in": width,
         "height_in": height,
         "dpi": PREVIEW_DPI,
-        # Why this is not interactive: the artists the plotly conversion
-        # could not carry over (empty when conversion was not asked for).
-        "unconverted": unconverted,
     }
 
 

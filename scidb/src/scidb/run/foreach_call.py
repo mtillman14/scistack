@@ -120,6 +120,9 @@ class RunContext:
     #: combination before anything loads (``skip_computed`` and the MATLAB
     #: bridge install one).
     pre_combo_hook: "Callable[[dict], bool] | None" = None
+    #: Set inside scidb, never by a caller: draw one figure and hand it back
+    #: instead of saving (``scidb.run.figure_preview.FigureRequest``).
+    preview: Any = None
 
     @property
     def progress_fn(self) -> "Callable[[dict], None] | None":

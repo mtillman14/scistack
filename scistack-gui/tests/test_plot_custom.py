@@ -1,16 +1,16 @@
 """
-Plot Studio opened on a plot_ node (services/custom_plot_service.py).
+A canvas plot_ node in Plot Studio: a viewer of what Run draws
+(services/node_figure_service.py, .claude/plan-custom-plot-fidelity.md).
 
-Custom plot kinds (.claude/plan-custom-plot-kinds.md): the user's own plot_
-function draws the figure, and the node's edges bind its inputs. These tests
-check the GUI half: the wiring is read through the run's owners, the panel
-gets a custom spec and a capability report listing the built-ins and the function,
-the preview is the function's drawing, Save writes it, and every refusal is a
-message rather than a 500.
+The node's code and settings decide everything. These tests check that the
+viewer lists every figure the node draws, gives the function what a run gives
+it, applies the project's hooks, records nothing, and that every refusal is a
+message with the fix.
 """
 
 import json
 
+import numpy as np
 import pytest
 
 pytest.importorskip("scistackplot")
@@ -19,184 +19,188 @@ matplotlib = pytest.importorskip("matplotlib")
 matplotlib.use("Agg")
 
 from scistack_gui.project import registry as _registry
-from scistack_gui.services import custom_plot_service, layout_service, plot_service
+from scistack_gui.services import custom_plot_service, layout_service, node_figure_service, plot_service
+from scistack_gui.stores import intent_store
 
-NODE = "fn__plot_signals__a1b2c3"
-
-
-@pytest.fixture(autouse=True)
-def _clear_source_cache():
-    plot_service.invalidate()
-    yield
-    plot_service.invalidate()
-
-
+NODE = "fn__plot_whole__a1b2c3"
 CALLS: list[dict] = []
 
 
-def plot_signals(signal, filtered, ax, context=None, filename=None):
-    """A panel-level plot_ function: both inputs onto one axes."""
-    CALLS.append({"signal": signal, "filtered": filtered, "filename": filename})
-    # A plot type's value column is named after its parameter.
-    for frame, column in ((signal, "signal"), (filtered, "filtered")):
-        for cell in frame[column]:
-            ax.plot(cell)
-
-
-def plot_whole(signal, filename):
-    """A figure-level plot_ function: returns its own figure."""
+def plot_whole(signal, filename, context=None):
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots()
-    for cell in signal["RawSignal"]:
-        ax.plot(cell)
+    CALLS.append({"signal": np.asarray(signal).tolist(), "filename": str(filename), "context": context})
+    fig, ax = plt.subplots(figsize=(4, 2))
+    ax.plot(np.asarray(signal).ravel())
     return fig
 
 
-def plot_broken(signal, ax):
+def plot_broken(signal, filename):
     raise ValueError("this plot_ function is broken")
 
 
-def _place(db, function, node=NODE, wires=(("RawSignal", "signal"), ("FilteredSignal", "filtered"))):
-    _registry._functions[function] = globals()[function]
-    layout_service.put_layout(node, 0.0, 0.0, node_type="functionNode", label=function)
-    for variable, param in wires:
-        layout_service.put_edge(
-            db,
-            f"e_{variable}_{param}_{node}",
-            f"var__{variable}",
-            node,
-            None,
-            f"in__{param}",
-        )
+def plot_panel(signal, ax):
+    ax.plot([0, 1])
+
+
+def brand(fig, context=None):
+    CALLS.append({"hook": context.purpose})
+
+
+def grey_text():
+    import matplotlib.pyplot as plt
+
+    plt.rcParams["text.color"] = "#6e6259"
 
 
 @pytest.fixture
-def plot_node(populated_db):
+def db(populated_db, tmp_path, monkeypatch):
+    from scifor.project import config_file
+    from scifor.project import figure_hooks as config_hooks
+    from scifor.project.root import set_project_root
+
+    from scistack_gui.project.config import set_project_root_hint
+
+    monkeypatch.chdir(tmp_path)  # drawing enters the project root, as a run does
+    (tmp_path / "scistack.toml").write_text("modules = []\n")
+    set_project_root_hint(tmp_path)
+    set_project_root(tmp_path)
+    config_file._forget_cached_reads()
+    config_hooks.clear_cache()
+    plot_service.invalidate()
     CALLS.clear()
-    _place(populated_db, "plot_signals")
-    return populated_db
+    functions = [plot_whole, plot_broken, plot_panel, brand, grey_text]
+    _registry._functions.update({f.__name__: f for f in functions})
+    yield populated_db
+    for f in functions:
+        _registry._functions.pop(f.__name__, None)
+    set_project_root_hint(None)
+    set_project_root(None)
+    config_file._forget_cached_reads()
+    config_hooks.clear_cache()
+    plot_service.invalidate()
 
 
-def test_the_node_wiring_comes_from_its_edges(plot_node):
-    wiring = custom_plot_service.node_wiring(plot_node, NODE)
-    assert wiring.function == "plot_signals"
-    assert wiring.variables == {"signal": "RawSignal", "filtered": "FilteredSignal"}
+def _place(db, function="plot_whole", node=NODE, variables=("RawSignal",), path="{subject}_{session}.png"):
+    layout_service.put_layout(node, 0.0, 0.0, node_type="functionNode", label=function)
+    for variable in variables:
+        layout_service.put_edge(db, f"e_{variable}_{node}", f"var__{variable}", node, None, "in__signal")
+    if path:
+        intent_store.set_pathoutput_inputs(db, node, {"filename": path})
+    return node
 
 
-def test_opening_a_plot_types_node_seeds_a_variable_figure(plot_node):
-    """A plot type is not bound to its node: opening the node opens its first
-    slot's variable with the type selected and the other slots filled
-    (.claude/plan-plot-types-first-class.md)."""
-    result = custom_plot_service.describe_function(plot_node, NODE)
-    json.dumps(result)
-    spec = result["spec"]
-    assert result["variable"] == "RawSignal"
-    # One CUSTOM layer whose slots are the function's data parameters.
-    [layer] = spec["layers"]
-    assert layer["kind"] == "custom"
-    assert layer["custom"]["function"] == "plot_signals"
-    assert {p: slot["variable"] for p, slot in layer["slots"].items()} == {
-        "signal": "RawSignal",
-        "filtered": "FilteredSignal",
-    }
-    assert not layer["custom"].get("node")
-    assert "plot_node" not in result
-    caps = result["capabilities"]
-    # A plot type keeps the whole grid: the built-ins and the function.
-    assert [k["function"] for k in caps["kinds"] if "function" in k] == ["plot_signals"]
-    assert any("function" not in k for k in caps["kinds"])
-    assert caps["custom"]["level"] == "panel"
-    assert caps["custom"]["reason"] is None
-    assert caps["custom"]["slots"][0]["param"] == "filtered"
+def _png_size(result):
+    assert (result["kind"], result["mime"]) == ("image", "image/png")
+    return result["width_in"], result["height_in"]
 
 
-def test_resolve_previews_the_functions_drawing(plot_node):
-    spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    result = plot_service.resolve_figures(plot_node, spec, figure_index=0)
-    assert result["ok"] is True, result.get("error")
-    figure = result["figures"][0]
-    assert figure["figure"] is None
-    assert figure["custom_preview"]["kind"] == "plotly"  # the finished file, converted (render.mpl_plotly)
-    assert figure["custom_preview"]["meta"]["preview"]["mode"] == "export"
-    assert CALLS and CALLS[-1]["filename"] is None  # an option left at its default
-    # The opening default iterates every key: one record per input per call.
-    assert len(CALLS[-1]["signal"]) == 1
-    json.dumps(result)
+def test_opening_a_node_names_its_function_and_code(db):
+    reply = custom_plot_service.describe_function(db, _place(db))
+    json.dumps(reply)
+    assert "spec" not in reply
+    figure = reply["node_figure"]
+    assert (figure["function"], figure["node_id"], figure["hooks"]) == ("plot_whole", NODE, [])
+    assert figure["file"].endswith("test_plot_custom.py") and figure["line"] > 1
 
 
-def test_a_pane_preview_is_drawn_at_the_pane_size(plot_node):
-    spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    result = plot_service.resolve_figures(
-        plot_node, spec, figure_index=0, preview={"mode": "pane", "width_px": 360, "height_px": 216}
+def test_the_figure_is_drawn_at_its_own_size_for_one_location(db):
+    node = _place(db)
+    reply = node_figure_service.draw(db, node, figure_index=1)
+    json.dumps(reply)
+    assert reply["ok"] is True, reply["error"]
+    assert _png_size(reply["result"]) == pytest.approx((4, 2))
+    assert reply["figure_index"] == 1 and len(reply["figure_labels"]) > 1
+    assert len(CALLS) == 1, "only the chosen figure is drawn"
+    # The function got the file's real name in context, and the location's data.
+    location = reply["figure"]["location"]
+    assert CALLS[0]["context"].path.endswith(f"{location['subject']}_{location['session']}.png")
+    assert reply["figure"]["variables"] == {"signal": "RawSignal"}
+
+
+def test_several_variables_on_one_input_are_figures_of_each(db):
+    node = _place(db, variables=("RawSignal", "FilteredSignal"))
+    reply = node_figure_service.draw(db, node)
+    assert reply["ok"] is True, reply["error"]
+    labels = reply["figure_labels"]
+    assert {"RawSignal", "FilteredSignal"} == {label.rsplit("signal=", 1)[1].split(",")[0] for label in labels}
+    last = node_figure_service.draw(db, node, figure_index=len(labels) - 1)
+    assert last["ok"] is True, last["error"]
+    assert CALLS[-1]["context"].inputs["signal"] == last["figure"]["variables"]["signal"]
+    assert last["figure"]["variables"] != reply["figure"]["variables"]
+
+
+def test_rewiring_shows_on_the_next_draw(db):
+    node = _place(db)
+    node_figure_service.draw(db, node)
+    layout_service.put_edge(db, f"e_RawSignal_{node}", "var__FilteredSignal", node, None, "in__signal")
+    reply = node_figure_service.draw(db, node)
+    assert reply["ok"] is True, reply["error"]
+    assert CALLS[-1]["context"].inputs == {"signal": "FilteredSignal"}
+
+
+def test_looking_records_nothing(db):
+    node = _place(db)
+
+    def counts():
+        names = [r[0] for r in db._duck.fetchall("SELECT table_name FROM information_schema.tables ORDER BY 1")]
+        return {n: db._duck.fetchall(f'SELECT count(*) FROM "{n}"')[0][0] for n in names}
+
+    custom_plot_service.describe_function(db, node)
+    before = counts()
+    assert node_figure_service.draw(db, node)["ok"] is True
+    assert counts() == before
+
+
+def test_hooks_run_before_and_after_and_are_named(db, tmp_path):
+    from scistack_gui.runtime import db as gui_db
+    from scistack_gui.services import plot_code_service
+
+    plot_code_service.figure_hooks(
+        gui_db.get_db_path(), [{"function": "grey_text", "when": "before"}, {"function": "brand"}]
     )
-    payload = result["figures"][0]["custom_preview"]
-    assert (payload["width_in"], payload["height_in"]) == pytest.approx((5.0, 3.0))
+    node = _place(db)
+    assert custom_plot_service.describe_function(db, node)["node_figure"]["hooks"] == ["grey_text", "brand"]
+    reply = node_figure_service.draw(db, node)
+    assert reply["ok"] is True, reply["error"]
+    assert CALLS[-1] == {"hook": "preview"}
 
 
-def test_capabilities_route_to_the_function(plot_node):
-    spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    caps = plot_service.capabilities_for(plot_node, spec)
-    assert "custom" in caps["available"]
-    assert caps["data_export"]["available"] is True  # what each slot received
+def test_save_writes_the_one_figure(db, tmp_path):
+    node = _place(db)
+    out = tmp_path / "chosen" / "mine.png"
+    reply = node_figure_service.save(db, node, str(out), figure_index=1)
+    assert reply["ok"] is True, reply["error"]
+    assert out.read_bytes()[:4] == b"\x89PNG"
+    assert [p.name for p in tmp_path.rglob("*.png")] == ["mine.png"], "the run's own file is untouched"
 
 
-def test_save_writes_the_functions_figure(plot_node, tmp_path):
-    spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    out = tmp_path / "custom.png"
-    result = plot_service.save_figure(plot_node, spec, str(out), figure_index=0, dpi=50)
-    assert result["ok"] is True, result.get("error")
-    assert result["files"] and result["files"][0].endswith(".png")
+def test_a_function_that_raises_shows_its_own_traceback(db):
+    reply = node_figure_service.draw(db, _place(db, "plot_broken", node="fn__plot_broken__a9b8c7"))
+    assert reply["ok"] is False
+    assert "plot_broken raised ValueError: this plot_ function is broken" in reply["error"]
+    assert reply["traceback"].lstrip().startswith("File") and "test_plot_custom.py" in reply["traceback"]
+    assert "scifor" not in reply["traceback"]
 
 
-def test_a_figure_level_function_opens_and_saves(populated_db, tmp_path):
-    node = "fn__plot_whole__d4e5f6"
-    _place(populated_db, "plot_whole", node=node, wires=(("RawSignal", "signal"),))
-    described = custom_plot_service.describe_function(populated_db, node)
-    assert described["capabilities"]["custom"]["level"] == "figure"
-    result = plot_service.resolve_figures(populated_db, described["spec"], figure_index=0)
-    assert result["ok"] is True, result.get("error")
-    assert result["figures"][0]["custom_preview"]["kind"] == "plotly"
+def test_a_node_without_inputs_says_so(db):
+    reply = node_figure_service.draw(db, _place(db, variables=()))
+    assert reply["ok"] is False and "plot_whole" in reply["error"]
 
 
-def test_a_function_that_raises_is_a_message(populated_db):
-    node = "fn__plot_broken__a9b8c7"
-    _place(populated_db, "plot_broken", node=node, wires=(("RawSignal", "signal"),))
-    spec = custom_plot_service.describe_function(populated_db, node)["spec"]
-    result = plot_service.resolve_figures(populated_db, spec, figure_index=0)
-    assert result["ok"] is False
-    assert "plot_broken raised ValueError" in result["error"]
+def test_a_node_with_no_output_path_yet_can_be_looked_at(db):
+    reply = node_figure_service.draw(db, _place(db, path=None))
+    assert reply["ok"] is True, reply["error"]
 
 
-def test_a_node_with_no_variable_wired_is_refused(populated_db):
-    node = "fn__plot_signals__ffffff"
-    _place(populated_db, "plot_signals", node=node, wires=())
-    with pytest.raises(custom_plot_service.CustomPlotError, match="no variable wired"):
-        custom_plot_service.describe_function(populated_db, node)
+def test_a_function_taking_ax_is_refused_with_the_fix(db):
+    node = _place(db, "plot_panel", node="fn__plot_panel__0a0b0c", path=None)
+    with pytest.raises(custom_plot_service.CustomPlotError, match="return fig"):
+        custom_plot_service.describe_function(db, node)
 
 
-def test_only_plot_functions_open(populated_db):
+def test_only_plot_functions_open(db):
     node = "fn__bandpass_filter__abcdef"
     layout_service.put_layout(node, 0.0, 0.0, node_type="functionNode", label="bandpass_filter")
     with pytest.raises(custom_plot_service.CustomPlotError, match="not a plot_ function"):
-        custom_plot_service.node_wiring(populated_db, node)
-
-
-def test_a_plot_types_figure_exports_and_saves_its_data(plot_node, tmp_path):
-    """A plot type's figure exports as an endpoint calling the type, and Save
-    data writes what each slot received (.claude/plan-plot-types-first-class.md)."""
-    spec = custom_plot_service.describe_function(plot_node, NODE)["spec"]
-    exported = plot_service.export_code(plot_node, spec)
-    assert "render(tables, spec, plot_types=[plot_signals])" in exported["function_source"]
-    assert set(exported["foreach_source"].split('"')) >= {"signal", "filtered", "filename"}
-    result = plot_service.save_plot_data(plot_node, spec, str(tmp_path / "data.csv"))
-    assert result["ok"] is True, result.get("error")
-    assert sorted(p.rsplit("_", 1)[-1] for p in result["files"]) == ["filtered.csv", "signal.csv"]
-
-
-def test_a_figure_level_function_is_not_exported(populated_db):
-    node = "fn__plot_whole__d4e5f6"
-    _place(populated_db, "plot_whole", node=node, wires=(("RawSignal", "signal"),))
-    spec = custom_plot_service.describe_function(populated_db, node)["spec"]
-    with pytest.raises(ValueError, match="already in the"):
-        plot_service.export_code(populated_db, spec)
+        custom_plot_service.describe_function(db, node)

@@ -94,18 +94,15 @@ def apply(db, preset_id: str, spec: dict, version: int | None = None) -> dict:
             loaded["table"] = plot_service._table_for(source, applied)
             return loaded["table"]
 
-        from scistack_gui.project.plot_types import plot_type_signatures
-
         result = apply_preset_to(
             db, preset_id, target, version=version, table_for=table_for,
-            plot_types=plot_type_signatures(),
         )
 
     caps = None
     table = loaded.get("table")
     if plot_service.custom_plot_service.is_custom(result.spec.to_dict()):
-        # A plot_ node's figure: its report needs the node's wiring, and the
-        # panel's first resolve asks for it (custom_plot_service).
+        # A preset of a function taking 'ax': the panel's first resolve says
+        # it is no longer drawn (custom_plot_service.RETIRED).
         table = None
     if table is not None:
         try:

@@ -12,9 +12,16 @@ or saved, such as organisation branding
     function = "sralab_brand.apply_branding" # the function's recorded name
     font_dir = "{root}/branding/fonts"       # any option it declares
 
+    [[figure_hooks]]
+    function = "sralab_brand.set_fonts"      # sets plt.rcParams
+    when = "before"                          # runs before the figure is drawn
+
 ``function`` names the hook as the project records function names
 (``scifor.project.names``: ``lib.fn`` for a library's, ``fn`` for the
-project's own). Every other key is an option, passed as a keyword argument.
+project's own). ``when`` is ``"after"`` (the default: the hook edits the
+finished figure) or ``"before"`` (it sets matplotlib's rcParams, and the
+figure is drawn with them). Every other key is an option, passed as a keyword
+argument.
 
 This module reads, checks the SHAPE of, and writes the list. Calling the
 hooks is ``scidb.figure_hooks``; showing their options as controls is
@@ -37,8 +44,14 @@ from .config import read_scistack_section
 #: The array of tables holding the hooks.
 SECTION = "figure_hooks"
 
-#: The key naming the function; every other key is an option.
+#: The key naming the function, and the one saying when it runs; every other
+#: key is an option.
 FUNCTION_KEY = "function"
+WHEN_KEY = "when"
+
+BEFORE, AFTER = "before", "after"
+#: When a hook may run: before the figure is drawn, or on the finished one.
+PHASES = (BEFORE, AFTER)
 
 #: Option values a hook may be given: what TOML and JSON both carry.
 _SCALARS = (bool, int, float, str)
@@ -50,9 +63,14 @@ class FigureHook:
 
     function: str
     options: dict[str, Any] = field(default_factory=dict)
+    #: One of :data:`PHASES`. Another value is kept as written, and refused by
+    #: name when the hooks are resolved (``scidb.figure_hooks``): dropping the
+    #: entry would leave figures silently unbranded.
+    when: str = AFTER
 
     def to_dict(self) -> dict:
-        return {FUNCTION_KEY: self.function, **self.options}
+        when = {} if self.when == AFTER else {WHEN_KEY: self.when}
+        return {FUNCTION_KEY: self.function, **when, **self.options}
 
 
 def normalize(raw: Any, *, where: str = SECTION) -> list[FigureHook]:
@@ -75,7 +93,7 @@ def normalize(raw: Any, *, where: str = SECTION) -> list[FigureHook]:
             continue
         options: dict[str, Any] = {}
         for key, value in entry.items():
-            if key == FUNCTION_KEY:
+            if key in (FUNCTION_KEY, WHEN_KEY):
                 continue
             if isinstance(value, _SCALARS):
                 options[str(key)] = value
@@ -84,7 +102,8 @@ def normalize(raw: Any, *, where: str = SECTION) -> list[FigureHook]:
                     f"[figure-hooks] {function}: option {key!r} is a {type(value).__name__}; "
                     f"only text, numbers and true/false are passed. Ignored."
                 )
-        hooks.append(FigureHook(function=function.strip(), options=options))
+        when = str(entry.get(WHEN_KEY, AFTER)).strip().lower()
+        hooks.append(FigureHook(function=function.strip(), options=options, when=when))
     return hooks
 
 
@@ -105,7 +124,7 @@ def hooks_in(config: Path) -> list[FigureHook]:
     hooks = normalize(section.get(SECTION))
     Log.info(
         f"[figure-hooks] {config}: "
-        + (", ".join(f"{h.function}({', '.join(h.options) or 'defaults'})" for h in hooks) or "none")
+        + (", ".join(f"{h.function}({', '.join(h.options) or 'defaults'}; {h.when})" for h in hooks) or "none")
     )
     _cache[key] = (mtime, hooks)
     return hooks
@@ -138,6 +157,8 @@ def render_figure_hooks_table(raw: Any) -> str:
     blocks = []
     for hook in normalize(raw):
         lines = [f"[[{SECTION}]]", f"{FUNCTION_KEY} = {_toml_str(hook.function)}"]
+        if hook.when != AFTER:
+            lines.append(f"{WHEN_KEY} = {_toml_str(hook.when)}")
         for key, value in hook.options.items():
             lines.append(f"{_toml_key(key)} = {_toml_value(value)}")
         blocks.append("\n".join(lines))

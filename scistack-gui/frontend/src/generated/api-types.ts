@@ -255,6 +255,8 @@ export interface ApiParams {
   plot_location_tree: LocationTreeRequest
   plot_mark_members: MarkMembersRequest
   plot_new_file: NewFileRequest
+  plot_node_figure: NodeFigureRequest
+  plot_node_save: NodeSaveRequest
   plot_preset_apply: PresetApplyRequest
   plot_preset_hide: PresetHideRequest
   plot_preset_history: PresetHistoryRequest
@@ -299,7 +301,7 @@ export interface ApiParams {
   run_report: RunReportQuery
   save_function_code: SaveFunctionCodeRequest
   save_glue: SaveGlueRequest
-  save_key_chains: KeyChainsSave
+  save_schema_drawing: SchemaDrawingSave
   schema_inventory: InventoryRequest
   schema_key_proposal: SchemaKeyProposalRequest
   schema_key_type_impact: SchemaKeyTypeQuery
@@ -1625,6 +1627,25 @@ export interface NewFileRequest {
   name: string
 }
 /**
+ * One figure of a ``plot_`` node (``node_figure_service``).
+ *
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "NodeFigureRequest".
+ */
+export interface NodeFigureRequest {
+  figure_index?: number
+  node_id: string
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "NodeSaveRequest".
+ */
+export interface NodeSaveRequest {
+  figure_index?: number
+  node_id: string
+  path: string
+}
+/**
  * This interface was referenced by `ApiParams`'s JSON-Schema
  * via the `definition` "PresetApplyRequest".
  */
@@ -2021,21 +2042,26 @@ export interface SaveGlueRequest {
   source: string
 }
 /**
- * What the schema canvas saves: the scoped orders to delete and to
- * store, as one change.
+ * What the schema canvas saves (``schema_keys_service.save_schema_drawing``).
  *
  * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "KeyChainsSave".
+ * via the `definition` "SchemaDrawingSave".
  */
-export interface KeyChainsSave {
+export interface SchemaDrawingSave {
+  chains?: SchemaDrawingOrder[]
+  keys?: string[] | string[][] | null
+  planning?: string[]
+  ragged?: string[]
   remove?: string[]
-  set?: KeyOrderUpdate[]
+  renames?: {
+    [k: string]: string
+  }
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "KeyOrderUpdate".
+ * via the `definition` "SchemaDrawingOrder".
  */
-export interface KeyOrderUpdate {
+export interface SchemaDrawingOrder {
   keys: string[]
   name: string
   scope?: {
@@ -2107,6 +2133,17 @@ export interface KeyExpectationUpdate {
   key: string
   sharing?: string | null
   values_text?: string | null
+}
+/**
+ * This interface was referenced by `ApiParams`'s JSON-Schema
+ * via the `definition` "KeyOrderUpdate".
+ */
+export interface KeyOrderUpdate {
+  keys: string[]
+  name: string
+  scope?: {
+    [k: string]: string | string[]
+  } | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

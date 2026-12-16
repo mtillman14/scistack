@@ -37,7 +37,8 @@ goes and WHICH figure it is (`name=`, required — raises without it), and retur
 a matplotlib `Figure`. It declares **no output variable** (2026-12-03): scidb
 records the figure into an implicit type per name (`figure_type(name)`), loaded
 with `scidb.load_figure(name, **location)`; passing `outputs=` raises `TypeError`
-naming the fix (`display-only-parameters.md`):
+naming the fix (`display-only-parameters.md`). On the canvas the node needs no
+output line either (`custom-plot-kinds.md`):
 
 ```python
 def plot_timeseries(signal, filename, subject=None, signal_limits=None):

@@ -45,6 +45,7 @@ import RunsDock from '../RunsDock'
 import GlueNode from './GlueNode'
 import { glueConsumers, type GlueConsumer } from './glueConsumers'
 import PlotStudio from '../PlotStudio/PlotStudio'
+import PlotNodeGate from '../NodeFigure/NodeFigureView'
 import SchemaLocationPicker, { type PathStep } from '../PlotStudio/SchemaLocationPicker'
 import VariantsPopup from '../Variants/VariantsPopup'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
@@ -1363,14 +1364,16 @@ export default function PipelineDAG() {
         )
       })()}
       {plotTarget && (
-        <PlotStudio
-          variable={plotTarget.variable}
-          csvPath={plotTarget.csvPath}
-          initialLocation={plotTarget.location}
-          initialFigure={plotTarget.figureAt}
-          plotNode={plotTarget.plotNode}
-          onClose={() => setPlotTarget(null)}
-        />
+        <PlotNodeGate plotNode={plotTarget.plotNode ?? null} onClose={() => setPlotTarget(null)}>
+          <PlotStudio
+            variable={plotTarget.variable}
+            csvPath={plotTarget.csvPath}
+            initialLocation={plotTarget.location}
+            initialFigure={plotTarget.figureAt}
+            plotNode={plotTarget.plotNode}
+            onClose={() => setPlotTarget(null)}
+          />
+        </PlotNodeGate>
       )}
 
       {/* Integrity first, plot second. The canvas has no spec open, so the

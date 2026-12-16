@@ -84,7 +84,7 @@ def _preview(figure, preview: dict | None, render_plotly, finish) -> dict:
     spec is drawn at ``textsize.DEFAULT_REFERENCE``, with no search."""
     auto_text = None
     if preview and preview.get("autosize_text"):
-        figure = _search_text_size(figure, preview)
+        figure = _search_text_size(figure, preview, finish)
         auto_text = figure.auto_text.to_dict() if figure.auto_text is not None else None
     if finish is not None:
         fields = figure_finish.preview_fields(figure, preview, finish)
@@ -95,16 +95,17 @@ def _preview(figure, preview: dict | None, render_plotly, finish) -> dict:
     return fields
 
 
-def _search_text_size(figure, preview: dict):
+def _search_text_size(figure, preview: dict, finish=None):
     """``figure`` with its auto text size searched at the preview's size
     (``autosize.settle(search=True)``). A fixed ``base`` comes back as is."""
     from scistackplot.text.autosize import settle
+    from scistackplot.text.paper import project_session
 
-    from scistack_gui.services.custom_plot_service import _preview_size
-
-    width_in, height_in, mode = _preview_size(figure.spec, preview)
+    width_in, height_in, mode = figure_finish.preview_size(figure.spec, preview)
     started = time.perf_counter()
-    searched = settle(figure, width_in=width_in, height_in=height_in, search=True)
+    # Under the project's "before" hooks: another font measures differently.
+    with project_session(finish.rc if finish is not None else None):
+        searched = settle(figure, width_in=width_in, height_in=height_in, search=True)
     auto = searched.auto_text
     logger.info(
         "[plot] auto-size text (%s) for %s: %s in %.1fs",
@@ -565,9 +566,7 @@ def _ineligible_reason(table, variable: str) -> str | None:
 def capabilities_for(db, spec_payload: dict, *, csv_path: str | None = None) -> dict:
     """Recompute available plot kinds after the user moves a factor's role."""
 
-    if custom_plot_service.is_custom(spec_payload):
-        return custom_plot_service.capabilities_for(db, spec_payload)
-
+    custom_plot_service.refuse_custom(spec_payload)
     _, spec, table = _load(
         db, spec_payload, csv_path=csv_path, label="plot_capabilities"
     )
@@ -583,8 +582,7 @@ def mark_members_for(
     figure is drawn from."""
     import scistackplot
 
-    if custom_plot_service.is_custom(spec_payload):
-        return {"available": False, "reason": "A plot_ function draws this figure its own way.", "layer": layer, "marks": []}
+    custom_plot_service.refuse_custom(spec_payload)
     started = time.perf_counter()
     _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_mark_members")
     members = scistackplot.mark_members(spec, table, layer, figure)
@@ -654,18 +652,15 @@ def dataset_keys(db, csv_path: str | None = None) -> list[str] | None:
 
 
 def capability_report(spec, table, *, db=None, csv_path: str | None = None) -> dict:
-    """``scistackplot.capabilities`` with the project's plot types in the kind
-    list: the ONE way the GUI builds a built-in figure's report (the panel's
-    request, describe, a saved plot opening, a preset applied), so the Chart
-    grid never shows the plot types on one path and not another. ``db`` /
+    """``scistackplot.capabilities``: the ONE way the GUI builds a figure's
+    report (the panel's request, describe, a saved plot opening, a preset
+    applied). ``db`` /
     ``csv_path`` name the dataset whose schema keys "One figure per" lists
     (:func:`dataset_keys`)."""
     from scistackplot import capabilities
 
-    from scistack_gui.project.plot_types import plot_type_signatures
-
     keys = dataset_keys(db, csv_path) if (db is not None or csv_path) else None
-    report = capabilities(spec, table, plot_types=plot_type_signatures(), schema_keys=keys)
+    report = capabilities(spec, table, schema_keys=keys)
     if db is not None and not csv_path:
         report["project_keys"] = project_key_relevance(db, spec, table)
     return with_slot_columns(report, db, csv_path) if (db is not None or csv_path) else report
@@ -1302,11 +1297,10 @@ def resolve_figures(
         resolve_one,
     )
 
-    if custom_plot_service.is_custom(spec_payload):
-        # The user's plot_ function draws it (custom_plot_service).
-        return custom_plot_service.resolve_figures(
-            db, spec_payload, max_points=max_points, figure_index=figure_index, preview=preview
-        )
+    try:
+        custom_plot_service.refuse_custom(spec_payload)
+    except custom_plot_service.CustomPlotError as exc:
+        return _invalid_spec(exc)
 
     budget = MAX_TRANSPORT_POINTS if max_points is None else max_points
 
@@ -1459,20 +1453,22 @@ def generate_code(
     saving onto the canvas)."""
     from scistackplotdb import generate_endpoint
 
-    if custom_plot_service.is_custom(spec_payload):
-        # A plot type's figure exports as an endpoint that calls the type
-        # (custom_plot_service.generate_code); a figure-level plot_ function
-        # is already a pipeline step.
-        return custom_plot_service.generate_code(
-            db,
-            spec_payload,
-            function_name=function_name,
-            path_template=path_template,
-        )
-
+    custom_plot_service.refuse_custom(spec_payload)
     _, spec, table = _load(db, spec_payload, csv_path=csv_path, label="plot_export")
 
-    return generate_endpoint(spec, table, function_name=function_name, path_template=path_template)
+    # Literal code holds the look it was exported with, the project's "before"
+    # figure hooks included: a script has no other way to get them.
+    from scidb import FigureHookError
+    from scistackplot.text.paper import project_session
+
+    try:
+        finish = figure_finish.finisher(spec, purpose="script")
+    except FigureHookError as exc:
+        raise ValueError(str(exc)) from exc
+    with project_session(finish.rc if finish is not None else None):
+        return generate_endpoint(
+            spec, table, function_name=function_name, path_template=path_template
+        )
 
 
 def generate_pipeline_code(
@@ -1489,25 +1485,18 @@ def generate_pipeline_code(
     :func:`generate_code`, bound to its variable; the reason is logged."""
     from scistackplotdb import AgnosticExportError, generate_figure_endpoint
 
-    if custom_plot_service.is_custom(spec_payload):
-        try:
-            return custom_plot_service.generate_pipeline_code(
-                db, spec_payload, function_name=function_name, path_template=path_template
-            )
-        except AgnosticExportError as exc:
-            reason = str(exc)
-    else:
-        _, spec, table = _load(db, spec_payload, csv_path=None, label="plot_pipeline_code")
-        try:
-            return generate_figure_endpoint(
-                spec,
-                table,
-                input_variable=_lead_variable(spec),
-                function_name=function_name,
-                path_template=path_template,
-            )
-        except AgnosticExportError as exc:
-            reason = str(exc)
+    custom_plot_service.refuse_custom(spec_payload)
+    _, spec, table = _load(db, spec_payload, csv_path=None, label="plot_pipeline_code")
+    try:
+        return generate_figure_endpoint(
+            spec,
+            table,
+            input_variable=_lead_variable(spec),
+            function_name=function_name,
+            path_template=path_template,
+        )
+    except AgnosticExportError as exc:
+        reason = str(exc)
     logger.info("[figure] %s: literal function instead (%s)", function_name, reason)
     return generate_code(
         db, spec_payload, function_name=function_name, path_template=path_template
@@ -1630,27 +1619,17 @@ def save_figure(
         # rendering — the minutes of a save — leave the file free for MATLAB.
         # Resolving is timed as its own phase because it is what can outlast a
         # client, and narrated figure by figure inside it.
-        custom = custom_plot_service.is_custom(spec_payload)
-        if not custom:
-            with timing.phase("load"):
-                _, spec, table = _load(
-                    db, spec_payload, csv_path=csv_path, label="plot_save_start"
-                )
+        try:
+            custom_plot_service.refuse_custom(spec_payload)
+        except custom_plot_service.CustomPlotError as exc:
+            return {"ok": False, "error": str(exc), "files": []}
+        with timing.phase("load"):
+            _, spec, table = _load(
+                db, spec_payload, csv_path=csv_path, label="plot_save_start"
+            )
         with timing.phase("resolve"):
             try:
-                if custom:
-                    # Loads too (inside its own hold); `write_figure` below
-                    # calls the user's plot_ function for each figure.
-                    spec, resolved = custom_plot_service.resolve_for_save(
-                        db,
-                        spec_payload,
-                        figure_index=figure_index,
-                        narrate=True,
-                        on_figure=lambda position, total, label: report(
-                            "resolving", position, total, label
-                        ),
-                    )
-                elif figure_index is None:
+                if figure_index is None:
                     resolved = list(
                         resolve(
                             spec,
@@ -1667,7 +1646,7 @@ def save_figure(
                         spec, table, figure_index, narrate=True
                     )
                     resolved = [figure]
-            except (RoleError, custom_plot_service.CustomPlotError) as exc:
+            except RoleError as exc:
                 # A role conflict is a user-correctable state, not a fault —
                 # same treatment as the resolve path (`_invalid_spec`).
                 logger.info("[plot] save refused an invalid spec: %s", exc)
@@ -1748,7 +1727,9 @@ def save_figure(
                     # The project's figure hooks finish the figure before it
                     # is written, by the same call the preview makes.
                     finish = figure_finish.finisher(spec, purpose="save", path=str(out))
-                    done = write_figure(item, out, dpi=dpi, finish=finish)
+                    done = write_figure(
+                        item, out, dpi=dpi, finish=finish, rc=finish.rc if finish is not None else None
+                    )
                 except (CustomFunctionError, FigureHookError) as exc:
                     # The user's plot_ function or a figure hook raised (its
                     # traceback is in scistack.log); the files already
@@ -1825,9 +1806,10 @@ def save_plot_data(
         if on_progress is not None:
             on_progress(stage, done, total, detail)
 
-    if custom_plot_service.is_custom(spec_payload):
-        # What each slot of the plot type received (custom_plot_service).
-        return custom_plot_service.save_data(db, spec_payload, path)
+    try:
+        custom_plot_service.refuse_custom(spec_payload)
+    except custom_plot_service.CustomPlotError as exc:
+        return {"ok": False, "error": str(exc), "files": []}
 
     # The destination FIRST, before the database is touched — the same order
     # as save_figure, for the same reason: an unwritable folder found after

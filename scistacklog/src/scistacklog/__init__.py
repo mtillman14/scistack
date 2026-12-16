@@ -738,14 +738,15 @@ class Log:
 
     @classmethod
     @contextmanager
-    def run(cls, name: str, *, language: str = "python"):
+    def run(cls, name: str, *, language: str = "python", write: bool = True):
         """One user-visible run: a journal block, and a ``run=<id>`` token on
         every debug-file line written inside it.
 
         Only the OUTERMOST ``run`` on a context creates a :class:`JournalRun`;
         nested ones yield the same object, so ``scidb.for_each`` delegating to
         ``scifor.for_each`` (or an EachOf fanning out) is one block. The block
-        is written on exit only if a summary or an error reached it.
+        is written on exit only if a summary or an error reached it, and never
+        with ``write=False`` (a figure redrawn in Plot Studio is not a run).
 
         An exception that escapes without the caller having classified it
         (``JournalRun.fail``) is recorded by type and message only; the layers
@@ -773,7 +774,7 @@ class Log:
             raise
         finally:
             try:
-                if run.summaries or run.error is not None:
+                if write and (run.summaries or run.error is not None):
                     cls.journal(run.to_event())
                 cls.debug(f"[run] {name}: ended (run={run.run_id})", layer="scistack")
             finally:

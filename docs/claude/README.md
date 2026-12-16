@@ -32,7 +32,7 @@ Rules:
 - [Auto text size: the layout rules](auto-text-layout-rules.md) — `auto-text-layout-rules.md`
 - [Categorical (text) measures in Plot Studio](categorical-measures.md) — `categorical-measures.md`
 - [Compare to reference](compare-to-reference.md) — `compare-to-reference.md`
-- [Plot types: your own `plot_` function as a first-class Plot Studio kind](custom-plot-kinds.md) — `custom-plot-kinds.md`
+- [Custom plots: your own `plot_` function, on the canvas and in Plot Studio](custom-plot-kinds.md) — `custom-plot-kinds.md`
 - [Figure hooks: functions that finish every figure](figure-hooks.md) — `figure-hooks.md`
 - [Datetimes in plots](plot-datetimes.md) — `plot-datetimes.md`
 - [Difference bars](difference-bars.md) — `difference-bars.md`

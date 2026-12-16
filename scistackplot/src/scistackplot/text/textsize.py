@@ -31,10 +31,11 @@ Pure, no matplotlib import.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Mapping
 
 from scistacklog import Log
+from scistacklog.figures import figure_style
 
 from ..model.spec import TEXT_ELEMENTS, StyleOptions, TextSizes
 
@@ -270,9 +271,58 @@ def sizes_for(resolved: "ResolvedPlot") -> ResolvedSizes:
     """The sizes ``resolved`` is drawn at: its spec, and its settled auto
     reference (``ResolvedPlot.auto_text``). What every renderer reads."""
     auto = resolved.auto_text
-    return resolve_sizes(
-        resolved.spec.style, reference=auto.reference if auto is not None else None
+    return project_sizes(
+        resolve_sizes(
+            resolved.spec.style, reference=auto.reference if auto is not None else None
+        ),
+        resolved.spec.style.text,
+        searched=auto is not None and auto.searched,
     )
+
+
+#: The rc keys that size text, and the elements each one sizes.
+_SIZE_ELEMENTS: dict[str, tuple[str, ...]] = {
+    "figure.titlesize": ("title",),
+    "axes.titlesize": ("title",),
+    "axes.labelsize": ("x_label", "y_label"),
+    "xtick.labelsize": ("x_ticks",),
+    "ytick.labelsize": ("y_ticks",),
+    "legend.fontsize": ("legend",),
+    "legend.title_fontsize": ("legend_title",),
+}
+SIZE_KEYS = frozenset({"font.size", *_SIZE_ELEMENTS})
+
+#: matplotlib's relative sizes (``font_manager.font_scalings``).
+_SCALINGS = {
+    "xx-small": 0.579, "x-small": 0.694, "small": 0.833, "medium": 1.0,
+    "large": 1.2, "x-large": 1.44, "xx-large": 1.728, "larger": 1.2, "smaller": 0.833,
+}
+
+
+def project_sizes(sizes: ResolvedSizes, text: TextSizes, *, searched: bool = False) -> ResolvedSizes:
+    """``sizes`` with the project's "before" figure hooks' own text sizes
+    (``scistacklog.figures.figure_style``) where Plot Studio chose one itself.
+
+    What the user pinned wins: an element's own size, and a fixed ``base``
+    (or one being ``searched`` for, "Auto-size text"), which sizes them all. A
+    hook's size is drawn as given: not clamped, and never shrunk to fit.
+    """
+    style = {k: v for k, v in figure_style().items() if k in SIZE_KEYS and v is not None}
+    if not style or text.base is not None or searched:
+        return sizes
+    if "font.size" in style:
+        base = float(style["font.size"])
+        drawn, _ = drawn_sizes(base, text, clamp=False)
+        sizes = replace(sizes, base=base, **drawn, clamped={}, bounds={})
+    chosen: dict[str, float] = {}
+    for key, elements in _SIZE_ELEMENTS.items():
+        if key not in style:
+            continue
+        value = style[key]
+        points = sizes.base * _SCALINGS[value] if value in _SCALINGS else float(value)
+        chosen.update({e: round(points, 3) for e in elements if getattr(text, e) is None})
+    Log.debug("text sizes from the project's figure hooks: %s", {**style, **chosen}, layer=LAYER)
+    return replace(sizes, **chosen, pinned=sizes.pinned | frozenset(chosen))
 
 
 def rc_params(sizes: ResolvedSizes) -> dict[str, float]:

@@ -169,6 +169,7 @@ from scidb.run.foreach_prepare import (  # noqa: F401 — re-exported
     _PLACEHOLDER_RE,
     _RidIndex,
     _VARIANT_TOKEN,
+    _alternative_path_labels,
     _apply_pre_combo_hook,
     _build_call_identity,
     _build_rid_index,
@@ -182,9 +183,11 @@ from scidb.run.foreach_prepare import (  # noqa: F401 — re-exported
     _for_each_save_resolved,
     _guard_pathoutput_collisions,
     _inject_path_placeholders,
+    _input_path_label,
     _iteration_level_of,
     _load_all_inputs,
     _log_input_multiplicity,
+    _name_inputs_in_paths,
     _normalize_glue,
     _normalize_variable_inputs,
     _pathoutput_placeholders,
@@ -631,6 +634,12 @@ def _each_of_axes(inputs: dict, where: Any) -> "list[tuple[str, str | None, list
     return axes
 
 
+def _combo_key_names(call: ForEachCall) -> set:
+    """Names the combos supply to a PathOutput template: the schema keys and
+    this call's iterables."""
+    return {*_scifor.get_schema(), *(call.selection.metadata_iterables or {})}
+
+
 def _run_alternatives(
     call: ForEachCall, each_of_axes: "list[tuple[str, str | None, list]]"
 ) -> "pd.DataFrame | None":
@@ -653,15 +662,33 @@ def _run_alternatives(
         else:
             Log.debug(f"  EachOf axis: where with {len(alts)} alternatives")
 
+    path_labels = {
+        param: _alternative_path_labels(alts)
+        for kind, param, alts in each_of_axes
+        if kind == "input" and len(alts) > 1
+    }
+    taken = _combo_key_names(call)
+
     results = []
-    for combo in product(*(axis[2] for axis in each_of_axes)):
+    for picks in product(*(range(len(axis[2])) for axis in each_of_axes)):
         concrete_inputs = dict(call.inputs)
         concrete_where = call.selection.where
-        for (kind, param, _alts), value in zip(each_of_axes, combo, strict=False):
+        for (kind, param, alts), pick in zip(each_of_axes, picks, strict=True):
             if kind == "input":
-                concrete_inputs[param] = value
+                concrete_inputs[param] = alts[pick]
             elif kind == "where":
-                concrete_where = value
+                concrete_where = alts[pick]
+        # Each alternative writes its own file.
+        concrete_inputs = _name_inputs_in_paths(
+            concrete_inputs,
+            {
+                param: path_labels[param][pick]
+                for (_kind, param, _alts), pick in zip(each_of_axes, picks, strict=True)
+                if param in path_labels
+            },
+            taken,
+            append=True,
+        )
         result = _run_for_each(
             replace(call, inputs=concrete_inputs).with_selection(where=concrete_where)
         )
@@ -681,7 +708,12 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     for_columns resolution and the skip hook, then prepare -> execute ->
     save."""
     fn = call.fn
-    inputs = call.inputs
+    # {param} in a PathOutput template is that input's variable name or value.
+    inputs = _name_inputs_in_paths(
+        call.inputs,
+        {p: _input_path_label(spec) for p, spec in call.inputs.items()},
+        _combo_key_names(call),
+    )
     context = call.context
     save = call.save
 
@@ -708,7 +740,7 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         from scidb.model.input_spec import type_name as _type_name
 
         inputs_map = {p: _type_name(s) for p, s in inputs.items() if _type_name(s)}
-        fn = _make_plot_wrapper(fn, path_param, inputs_map)
+        fn = _make_plot_wrapper(fn, path_param, inputs_map, preview=context.preview)
         context = replace(context, inject_combo_metadata=True)
     elif endpoint_kind == "stat":
         fn = _make_stat_wrapper(fn, path_param, save)
@@ -843,6 +875,14 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         )
     if state is None:
         return None
+    if context.preview is not None:
+        # Draw the chosen figure and stop: nothing is recorded or stamped.
+        if not state.full_combos:
+            return None
+        return _for_each_execute(
+            state, fn=fn, inputs=inputs, db=call.db, share_limits=call.share_limits,
+            locations=call.selection.locations, context=context, on_error=call.on_error,
+        )
     state.run_recorder = recorder
     # The run's "started" row (scidb.provenance.run_lifecycle): from here
     # until the `finally` below writes the ended row, the run reads as

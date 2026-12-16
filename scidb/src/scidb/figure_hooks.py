@@ -16,10 +16,12 @@ Studio, in a pipeline run and in a script
 * While it runs, ``fig`` is pyplot's current figure, so code written with
   ``plt.gcf()`` / ``plt.tight_layout()`` acts on it.
 
-**One phase, after drawing** (decision 2026-12-02). Exported code and Plot
-Studio pin their own rc settings, so an rc change made *before* drawing would
-reach one path and not the other. Everything (fonts, colours, sizes) can be
-set on the finished figure, the same way on every path.
+**Two phases** (since 2026-12-15). The default hook runs on the finished
+figure. One with ``when = "before"`` takes no ``fig``: it sets
+``plt.rcParams`` (fonts, colours, sizes), and :func:`before_settings` returns
+what it set. Every path draws inside ``scistacklog.figures.figure_session`` of
+those settings, so a preview, a Save and a pipeline run agree, and nothing
+leaks into the next figure.
 
 THIS module owns calling them. Which hooks run is the project config's
 (``scifor.project.figure_hooks``); showing their options as controls is
@@ -35,10 +37,14 @@ import inspect
 import json
 import sys
 import time
+import typing
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
+from scifor.project.figure_hooks import AFTER, BEFORE, PHASES
 from scistacklog import Log
+from scistacklog.figures import FIGURE_LOCK
 
 LAYER = "scidb"
 
@@ -94,14 +100,50 @@ def is_figure_hook(fn: Any, name: str | None = None) -> bool:
     return bool(params) and params[0].name == FIG_PARAM
 
 
+def is_before_hook_candidate(fn: Any, name: str | None = None) -> bool:
+    """Whether the GUI offers ``fn`` as a "before" hook: its source touches
+    matplotlib's settings, and it is neither a hook on ``fig`` nor an endpoint.
+    Only an offer: any function can be listed with ``when = "before"``."""
+    bare = (name or getattr(fn, "__name__", "") or "").rsplit(".", 1)[-1]
+    if not callable(fn) or bare.startswith(("plot_", "stat_", "_")) or is_figure_hook(fn, name):
+        return False
+    try:
+        source = inspect.getsource(fn)
+    except (OSError, TypeError):
+        return False
+    return any(text in source for text in ("rcParams", "plt.rc(", "style.use(", "set_theme("))
+
+
 # ---------------------------------------------------------------------------
 # Finding the functions
 # ---------------------------------------------------------------------------
 
 
+#: How the program hosting scidb finds a function by its recorded name.
+_HOST_LOOKUP: Callable[[str], Callable | None] | None = None
+
+
+def set_figure_hook_lookup(lookup: Callable[[str], Callable | None] | None) -> None:
+    """Have every reader of the project's hooks (a run, a figure's identity, a
+    preview) find their functions with ``lookup`` first.
+
+    For a program that loads the project's code itself, as the GUI does: its
+    modules are not in ``sys.modules``, so :func:`_import_function` alone
+    cannot see a hook written in the project's own files. Until 2026-12-15 the
+    GUI passed its lookup to some calls only, so a run from the canvas failed
+    on such a hook and its finished figures showed as out of date."""
+    global _HOST_LOOKUP
+    _HOST_LOOKUP = lookup
+
+
+def _find_function(name: str) -> Callable:
+    found = _HOST_LOOKUP(name) if _HOST_LOOKUP is not None else None
+    return found if found is not None else _import_function(name)
+
+
 def _import_function(name: str) -> Callable:
     """The function recorded as ``name`` (``scifor.project.names``), found
-    without the GUI's registry: by import (``lib.fn``, also when ``fn`` lives
+    without a host's lookup: by import (``lib.fn``, also when ``fn`` lives
     in a submodule of ``lib``), else among the modules already loaded (the
     project's own code, recorded by its bare name)."""
     from scifor.project.names import function_name
@@ -142,13 +184,15 @@ class ResolvedHook:
     function: str
     fn: Callable
     options: dict[str, Any]
+    #: ``scifor.project.figure_hooks.PHASES``.
+    when: str = AFTER
 
 
 def resolve_hooks(hooks=None, *, lookup: Callable[[str], Callable] | None = None) -> list[ResolvedHook]:
     """The project's hooks (or ``hooks``), each with its function.
 
-    ``lookup`` finds a function by its recorded name (the GUI passes its
-    registry's); without it the function is imported. String options naming a
+    ``lookup`` finds a function by its recorded name; without it the host's
+    (:func:`set_figure_hook_lookup`) and then an import do. String options naming a
     machine root (``{root}/...``) are expanded."""
     from scifor.project.figure_hooks import project_hooks
     from scifor.project.machine import expand_roots
@@ -157,7 +201,7 @@ def resolve_hooks(hooks=None, *, lookup: Callable[[str], Callable] | None = None
     resolved = []
     for entry in entries:
         try:
-            fn = lookup(entry.function) if lookup is not None else _import_function(entry.function)
+            fn = lookup(entry.function) if lookup is not None else _find_function(entry.function)
         except FigureHookError:
             raise
         except Exception as exc:
@@ -166,22 +210,124 @@ def resolve_hooks(hooks=None, *, lookup: Callable[[str], Callable] | None = None
             ) from exc
         if fn is None:
             raise FigureHookError(f"The figure hook {entry.function!r} was not found.")
-        if not is_figure_hook(fn, entry.function):
+        if entry.when not in PHASES:
+            raise FigureHookError(
+                f"{entry.function} in [[figure_hooks]] has when = {entry.when!r}. "
+                f"Use \"before\" (it sets plt.rcParams) or \"after\" (it edits fig)."
+            )
+        if entry.when == AFTER and not is_figure_hook(fn, entry.function):
             raise FigureHookError(
                 f"{entry.function} is listed in [[figure_hooks]], but its first parameter "
-                f"is not 'fig'. A hook is called as {entry.function}(fig, ...)."
+                f"is not 'fig'. A hook is called as {entry.function}(fig, ...). If it sets "
+                f"plt.rcParams instead, add when = \"before\" to its entry."
+            )
+        if entry.when == BEFORE and is_figure_hook(fn, entry.function) and _requires_fig(fn):
+            raise FigureHookError(
+                f"{entry.function} takes 'fig', so it cannot run before the figure is "
+                f"drawn. Remove when = \"before\" from its [[figure_hooks]] entry."
             )
         options = {
             key: expand_roots(value) if isinstance(value, str) and "{" in value else value
             for key, value in entry.options.items()
         }
-        resolved.append(ResolvedHook(entry.function, fn, options))
+        resolved.append(ResolvedHook(entry.function, fn, options, entry.when))
     return resolved
 
 
 # ---------------------------------------------------------------------------
 # Running them
 # ---------------------------------------------------------------------------
+
+
+def _requires_fig(fn: Any) -> bool:
+    return inspect.signature(fn).parameters[FIG_PARAM].default is inspect.Parameter.empty
+
+
+def _call_options(hook: ResolvedHook) -> dict[str, Any]:
+    """The hook's options as its function takes them: a parameter annotated
+    ``Path`` gets a ``Path`` (the config can only hold text)."""
+    try:
+        hints = typing.get_type_hints(hook.fn)
+    except Exception:  # an unresolvable annotation: pass the text
+        hints = {}
+    return {
+        key: Path(value) if isinstance(value, str) and hints.get(key) is Path else value
+        for key, value in hook.options.items()
+    }
+
+
+#: ``{hook identity: settings}``. A "before" hook runs once per process: it is
+#: told nothing about the figure, and registering fonts again for every figure
+#: grows matplotlib's font list.
+_BEFORE: dict[tuple, dict[str, Any]] = {}
+
+
+def _recording(written: set):
+    """``RcParams`` noting each key set on it. Comparing before and after
+    would miss a hook that chose the value already in force."""
+    import matplotlib
+
+    class Recording(matplotlib.RcParams):
+        def __setitem__(self, key, value):
+            super().__setitem__(key, value)
+            written.add(key)
+
+    return Recording
+
+
+def before_settings(hooks: list[ResolvedHook] | None = None) -> dict[str, Any]:
+    """The rcParams the "before" hooks set, in order; ``{}`` without any.
+
+    The hooks run inside an ``rc_context``, so matplotlib's own settings are
+    untouched afterwards. Draw inside ``scistacklog.figures.figure_session``
+    of the result."""
+    if hooks is None:
+        hooks = resolve_hooks()
+    before = [h for h in hooks if h.when == BEFORE]
+    if not before:
+        return {}
+    key = tuple((h.function, id(h.fn), json.dumps(h.options, sort_keys=True)) for h in before)
+    if key in _BEFORE:
+        return dict(_BEFORE[key])
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    rc = matplotlib.rcParams
+    written: set = set()
+    with FIGURE_LOCK, plt.rc_context():
+        plain = type(rc)
+        rc.__class__ = _recording(written)
+        try:
+            for hook in before:
+                seen = set(written)
+                started = time.perf_counter()
+                try:
+                    hook.fn(**_call_options(hook))
+                except Exception as exc:
+                    Log.error(
+                        "[figure-hooks] %s raised before drawing: %s: %s",
+                        hook.function, type(exc).__name__, exc, layer=LAYER, exc_info=True,
+                    )
+                    raise FigureHookError(
+                        f"The figure hook {hook.function} raised {type(exc).__name__}: {exc}"
+                    ) from exc
+                Log.info(
+                    "[figure-hooks] %s (before drawing): %.3fs, set %s",
+                    hook.function, time.perf_counter() - started,
+                    sorted(written - seen) or "nothing new", layer=LAYER,
+                )
+        finally:
+            rc.__class__ = plain
+        # The backend belongs to the process, not to a figure's look.
+        settings = {k: rc[k] for k in sorted(written) if k != "backend"}
+    if not settings:
+        Log.warn(
+            "[figure-hooks] %s set no rcParams, so it changes nothing. A hook that edits "
+            "the figure takes 'fig' and has no when = \"before\".",
+            ", ".join(h.function for h in before), layer=LAYER,
+        )
+    _BEFORE[key] = settings
+    return dict(settings)
 
 
 def _is_matplotlib_figure(value: Any) -> bool:
@@ -213,9 +359,11 @@ def finish(fig, info: FigureInfo | None = None, *, hooks: list[ResolvedHook] | N
 
     ``hooks`` defaults to the project's (:func:`resolve_hooks`). A plotly
     figure (or anything not matplotlib) is returned unchanged, with a note in
-    the log: hooks are matplotlib only for now."""
+    the log: hooks are matplotlib only for now. The "before" hooks among them
+    are not run here (:func:`before_settings`)."""
     if hooks is None:
         hooks = resolve_hooks(lookup=lookup)
+    hooks = [h for h in hooks if h.when == AFTER]
     if not hooks:
         return fig
     info = info or FigureInfo()
@@ -227,7 +375,7 @@ def finish(fig, info: FigureInfo | None = None, *, hooks: list[ResolvedHook] | N
         return fig
     for hook in hooks:
         _make_current(fig)
-        kwargs = dict(hook.options)
+        kwargs = _call_options(hook)
         try:
             params = inspect.signature(hook.fn).parameters
         except (TypeError, ValueError):
@@ -310,12 +458,10 @@ _DIGESTS: dict[tuple, str] = {}
 
 
 def hooks_digest(hooks: list[ResolvedHook] | None = None) -> str | None:
-    """A digest of the active hooks (name, code hash, options), or None when
+    """A digest of the active hooks (:func:`stamp_entries`), or None when
     there are none. Folded into a ``plot_`` function's code hash
     (``foreach_config._compute_fn_hash``), so changing a hook or its options
     marks figure endpoints stale and nothing else."""
-    from scicanonicalhash import compute_function_hash
-
     if hooks is None:
         try:
             hooks = resolve_hooks()
@@ -326,12 +472,9 @@ def hooks_digest(hooks: list[ResolvedHook] | None = None) -> str | None:
             return None
     if not hooks:
         return None
-    key = tuple((h.function, id(h.fn), json.dumps(h.options, sort_keys=True)) for h in hooks)
+    key = tuple((h.function, id(h.fn), json.dumps(h.options, sort_keys=True), h.when) for h in hooks)
     if key not in _DIGESTS:
-        parts = [
-            {"function": h.function, "hash": compute_function_hash(h.fn), "options": h.options}
-            for h in hooks
-        ]
+        parts = stamp_entries(hooks)
         _DIGESTS[key] = hashlib.sha256(
             json.dumps(parts, sort_keys=True, default=str).encode()
         ).hexdigest()
@@ -339,11 +482,18 @@ def hooks_digest(hooks: list[ResolvedHook] | None = None) -> str | None:
 
 
 def stamp_entries(hooks: list[ResolvedHook] | None) -> list[dict]:
-    """``[{function, hash, options}]`` for an artifact's provenance stamp."""
+    """``[{function, hash, options}]`` for an artifact's provenance stamp and
+    the figure's identity. ``when`` is stated only for a "before" hook, so a
+    list without one keeps the digest it always had (no figure goes stale)."""
     from scicanonicalhash import compute_function_hash
 
     return [
-        {"function": h.function, "hash": compute_function_hash(h.fn), "options": h.options}
+        {
+            "function": h.function,
+            "hash": compute_function_hash(h.fn),
+            "options": h.options,
+            **({} if h.when == AFTER else {"when": h.when}),
+        }
         for h in hooks or []
     ]
 
@@ -391,7 +541,8 @@ def {name}(fig, context=None, font_family: str = "", font_dir: str = "",
     """Fonts, sizes and colours for every figure (shown in Plot Studio)."""
     # Everything is set on the FINISHED figure, so it works the same in Plot
     # Studio, in a pipeline run and in a script. (Setting plt.rcParams here
-    # would be too late: the figure is already drawn.)
+    # would be too late: the figure is already drawn. A function that sets them
+    # takes no fig, and is listed with when = "before".)
     if font_dir:
         for font_file in Path(font_dir).glob("*.otf"):
             fm.fontManager.addfont(str(font_file))

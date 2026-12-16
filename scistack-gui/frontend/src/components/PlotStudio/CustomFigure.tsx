@@ -1,6 +1,7 @@
 /**
- * CustomFigure — the preview of a figure drawn by the user's own `plot_`
- * function (custom plot kinds, docs/claude/custom-plot-kinds.md).
+ * CustomFigure — a figure shown as the file is: a canvas `plot_` node's
+ * (NodeFigure/), or a built-in figure the project's hooks finish
+ * (docs/claude/custom-plot-kinds.md, figure-hooks.md).
  *
  * The backend decides what it is (`scistackplot.custom.preview_payload`):
  *
@@ -32,9 +33,10 @@ export type CustomPreviewPayload =
       kind: 'image'
       mime: string
       data: string
-      width_in: number
-      height_in: number
-      dpi: number
+      /** Absent for a file the function saved itself: shown at its own size. */
+      width_in?: number
+      height_in?: number
+      dpi?: number
       meta?: CustomPreviewMeta
       /** What the plotly conversion could not carry over: why this is an image. */
       unconverted?: string[]
@@ -51,6 +53,7 @@ export type CustomPreviewPayload =
 export function customPreviewSize(payload: CustomPreviewPayload): { width: number; height: number } | null {
   const preview = payload.meta?.preview
   if (payload.kind === 'image') {
+    if (!payload.width_in || !payload.height_in) return null
     return {
       width: Math.round(payload.width_in * CUSTOM_PREVIEW_PX_PER_IN),
       height: Math.round(payload.height_in * CUSTOM_PREVIEW_PX_PER_IN),

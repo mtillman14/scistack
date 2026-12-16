@@ -257,8 +257,13 @@ class BaseVariable(metaclass=VariableMeta):
 
     @classmethod
     def get_subclass_by_name(cls, name: str) -> type["BaseVariable"] | None:
-        """Look up a subclass by its name from the global registry."""
-        return cls._all_subclasses.get(name)
+        """Look up a subclass by its name from the global registry, or the
+        implicit type of a ``plot_`` step's figure (``figure_identity``), which
+        no code declares: until 2026-12-15 a new process did not know it, and a
+        canvas showed a finished plot_ node red until it ran again."""
+        from scidb.model.figure_identity import figure_type_by_name
+
+        return cls._all_subclasses.get(name) or figure_type_by_name(name)
 
     @classmethod
     def unregister(cls, name: str) -> bool:
