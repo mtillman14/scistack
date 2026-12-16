@@ -222,11 +222,11 @@ def _canvas(factor_source="param__scale_factor"):
 
 
 def _target(edges, manual_nodes):
-    from scistack_gui.services.execution_service import _inferred_targets
+    from scistack_gui.services.execution_service import _edge_targets
 
     resolved = resolve_function_edges({"fn__total"}, edges, manual_nodes, {})
     resolved.output_types[:] = ["GlueScaled"]
-    (target,) = _inferred_targets(resolved, {})
+    (target,) = _edge_targets(resolved, {})
     return target
 
 
@@ -257,33 +257,18 @@ class TestTheRunSeam:
         assert spec.pipe_param == "table"
         assert spec.extra_inputs == {"factor": 2.0}
 
-    def test_an_undeclared_parameter_feeds_its_stated_value(self, populated_db, caplog):
-        """A Parameter that exists on the canvas with a stated value, and in
-        no declaration, feeds a function argument. It must feed a glue extra
-        too: afl.duckdb 2026-12-12, `delsys_sampling_frequency` fed
-        filterDelsys.Fs and left the glue's sampling rate unbound, so the run
-        was refused with GlueUnboundParameterError."""
-        import logging
-
-        from scistack_gui.domain.glue_extras import extra_call_site_value
+    def test_an_undeclared_parameter_feeds_nothing(self, populated_db):
+        """The run is stopped for it (_parameter_blocker); there is no older
+        value to pass instead."""
         from scistack_gui.domain.edge_resolver import parameter_binding
+        from scistack_gui.domain.glue_extras import extra_input
         from scistack_gui.project import registry
         from scistack_gui.services.execution_service import build_run_glue
-        from scistack_gui.stores import pipeline_store
 
         _register()
         del registry._parameters["scale_factor"]
-        target = _target(*_canvas())
-        assert build_run_glue(target, "total")["signal"][0].extra_inputs == {}
-
-        pipeline_store.add_pending_constant(populated_db, "scale_factor", "4.0")
-        pipeline_store.promote_pending_constant(populated_db, "scale_factor", "4.0")
-        with caplog.at_level(logging.INFO):
-            (spec,) = build_run_glue(target, "total")["signal"]
-        assert spec.extra_inputs == {"factor": 4.0}
-        assert "it has no declaration" in caplog.text
-        # The call id and the MATLAB command read the same value.
-        assert extra_call_site_value(parameter_binding("scale_factor")) == 4.0
+        assert extra_input(parameter_binding("scale_factor")) is None
+        assert build_run_glue(_target(*_canvas()), "total")["signal"][0].extra_inputs == {}
 
     def test_a_declared_parameter_is_passed_as_declared(self, populated_db):
         from scistack_gui.domain.glue_extras import extra_input

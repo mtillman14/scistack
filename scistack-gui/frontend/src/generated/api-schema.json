@@ -4681,22 +4681,6 @@
       "title": "PathInputUpdate",
       "type": "object"
     },
-    "PendingValue": {
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "value": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "value"
-      ],
-      "title": "PendingValue",
-      "type": "object"
-    },
     "PinRequest": {
       "properties": {
         "reason": {
@@ -7809,9 +7793,6 @@
     "delete_path_input": {
       "$ref": "#/$defs/NamedInScope"
     },
-    "delete_pending_constant": {
-      "$ref": "#/$defs/PendingValue"
-    },
     "delete_pipeline": {
       "$ref": "#/$defs/PipelineRef"
     },
@@ -8115,9 +8096,6 @@
     "put_node_config": {
       "$ref": "#/$defs/NodeConfigUpdate"
     },
-    "put_pending_constant": {
-      "$ref": "#/$defs/PendingValue"
-    },
     "refresh_parameter_source": {
       "$ref": "#/$defs/ParameterName"
     },
@@ -8380,7 +8358,6 @@
     "delete_layout",
     "delete_parameter",
     "delete_path_input",
-    "delete_pending_constant",
     "delete_pipeline",
     "delete_variant",
     "delete_variant_plan",
@@ -8482,7 +8459,6 @@
     "put_edge",
     "put_layout",
     "put_node_config",
-    "put_pending_constant",
     "refresh_parameter_source",
     "release_pin",
     "remove_library",

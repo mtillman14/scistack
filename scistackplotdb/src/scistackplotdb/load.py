@@ -786,10 +786,11 @@ def attach_variants(
     See ``docs/claude/variant-selection.md`` and
     ``docs/claude/function-version-variants.md``.
     """
-    from scidb.provenance.query import variant_identity_batch
+    from scidb.provenance.query import replaced_value_records, variant_identity_batch
 
     record_ids = frame["record_id"].tolist()
     ident = variant_identity_batch(db._duck, record_ids)
+    replaced_rids = replaced_value_records(db._duck, record_ids)
 
     # --- code chain: one column per multi-version upstream function ---
     # Sorted by function name so the column order is a property of the data and
@@ -907,6 +908,15 @@ def attach_variants(
                 "kind": "param",
                 "function": function or None,
                 "param": param,
+                # Levels only records of a replaced Parameter value have.
+                "replaced": sorted(
+                    {str(v) for v in values if v is not None}
+                    - {
+                        str(v)
+                        for rid, v in zip(record_ids, values, strict=True)
+                        if rid not in replaced_rids
+                    }
+                ),
             }
         )
 

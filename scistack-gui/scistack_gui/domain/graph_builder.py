@@ -264,10 +264,58 @@ def path_input_bindings_by_fkey(path_inputs: dict) -> dict[FnKey, dict[str, str]
     return out
 
 
+def _one_row_per_variant(rows: list) -> list:
+    """A node's recorded rows with one kept per call id, constants and run
+    options: what one chip names.
+
+    scidb reports a variant per OUTPUT TYPE, so a call that saved two
+    variables is two rows and drew two identical chips. The kept row's
+    ``output_type`` / ``output_num`` / ``record_count`` are the first
+    output's. Run options are in the key because a call id does not tell
+    ``distribute="group"`` from ``distribute="trial"``.
+    """
+    from scidb.provenance.graph import constants_identity_key
+
+    kept: dict[tuple, dict] = {}
+    for row in rows:
+        key = (
+            row.get("call_id"),
+            constants_identity_key(row.get("constants") or {}),
+            row.get("run_options"),
+        )
+        kept.setdefault(key, row)
+    return list(kept.values())
+
+
+def _mark_distinguishing_options(fn_variants_map: "dict[FnKey, list]") -> None:
+    """Give each variant row ``distinguishing_options``: the run options that
+    set it apart from the node's other rows, IN PLACE.
+
+    Two call sites can share every constant and differ only in ``distribute``;
+    their chips both read "sheet_name=ROM" (scistack-debug.log 2026-12-16).
+    Which options those are is scidb's ``distinguishing_run_options``.
+    """
+    from scidb.provenance.query import distinguishing_run_options
+
+    for (fn, token), rows in fn_variants_map.items():
+        options = distinguishing_run_options([r.get("run_options") for r in rows])
+        for row, text in zip(rows, options, strict=True):
+            row["distinguishing_options"] = text
+        if any(options):
+            logger.debug(
+                "[graph_builder] %s: variant rows differ in run options: %s",
+                fn_node_id(fn, token),
+                [
+                    (r.get("call_id"), r.get("constants"), r.get("run_options"))
+                    for r in rows
+                ],
+            )
+
+
 def group_call_sites_by_wiring(
     agg: AggregatedData,
     run_states: dict[str, str],
-    pending_constants: dict[str, set] | None = None,
+    current_values: dict[str, set] | None = None,
     *,
     token_for,
     is_current,
@@ -288,17 +336,19 @@ def group_call_sites_by_wiring(
         agg: call-site-keyed aggregate (NOT mutated).
         run_states: propagate_run_states output — per-call-site
             ``fn__{fn}__{call_id}`` keys plus ``var__*`` keys.
-        pending_constants: staged values ({name: {value, ...}}); each gets a
-            SYNTHESIZED ``staged`` variant row on every group that uses the
-            constant, so the value is visible in the node it will land in.
+        current_values: each Parameter's current values ({name: {value
+            string, ...}}, unticked ones left out); one a group has not run
+            gets a SYNTHESIZED ``staged`` variant row on it, so a step whose
+            Parameter was edited shows what its next run computes and is not
+            drawn up to date.
 
     Returns:
         (grouped AggregatedData,
          node_states — run_states re-keyed to group node ids, group own
          state = worst member state (red < pending < green — including any
          synthesized pending row), re-propagated through the DAG (domain.
-         run_state.propagate_run_states) on the GROUPED wiring so a staged
-         pending value cascades to every downstream var__/fn__ node, not
+         run_state.propagate_run_states) on the GROUPED wiring so a value
+         not run yet cascades to every downstream var__/fn__ node, not
          just the group it was staged on,
          member_map — {group_node_id: [legacy member node ids]} for the
          one-time position/edge adoption).
@@ -316,7 +366,7 @@ def group_call_sites_by_wiring(
     appearing beside it; but only the CURRENT wiring's call sites contribute
     its inputs, outputs and constants (``docs/claude/node-identity.md``).
     """
-    pending_constants = pending_constants or {}
+    current_values = current_values or {}
     grouped = AggregatedData()
     grouped.all_var_types = agg.all_var_types
     grouped.const_counts = agg.const_counts
@@ -326,6 +376,7 @@ def group_call_sites_by_wiring(
     historical_fkeys: set[FnKey] = set()
     member_map: dict[str, list[str]] = {}
     group_member_states: dict[FnKey, list[str]] = defaultdict(list)
+    n_history_rows = 0
 
     pi_by_fkey = path_input_bindings_by_fkey(agg.path_inputs)
     for fkey in sorted(agg.fn_input_params.keys()):
@@ -342,8 +393,8 @@ def group_call_sites_by_wiring(
 
         # A node's SHAPE comes from its current wiring only — never the union
         # of every shape it has ever run as. A node that was rewired owns its
-        # older wirings (they are its history, and its variant rows below
-        # carry them), but drawing handles and edges for a shape the user
+        # older wirings (they are its history), but drawing handles, edges and
+        # variant rows for a shape the user
         # rewired away from would put a node on the canvas that is not the
         # node they see. `is_current` is the identity plan's answer; with the
         # default `token_for` every wiring is its own token and so always
@@ -368,7 +419,11 @@ def group_call_sites_by_wiring(
         member_state = run_states.get(fn_node_id(fn, cid))
         if member_state:
             group_member_states[gkey].append(member_state)
-        for row in agg.fn_variants_map.get(fkey, []):
+        rows = agg.fn_variants_map.get(fkey, [])
+        if fkey in historical_fkeys:
+            n_history_rows += len(rows)
+            rows = []
+        for row in rows:
             grouped.fn_variants_map[gkey].append(
                 {
                     **row,
@@ -380,6 +435,20 @@ def group_call_sites_by_wiring(
             )
 
         member_map.setdefault(fn_node_id(fn, token), []).append(fn_node_id(fn, cid))
+
+    n_rows = sum(len(rows) for rows in grouped.fn_variants_map.values())
+    for gkey, rows in grouped.fn_variants_map.items():
+        grouped.fn_variants_map[gkey] = _one_row_per_variant(rows)
+    n_kept = sum(len(rows) for rows in grouped.fn_variants_map.values())
+    if n_history_rows or n_kept != n_rows:
+        logger.debug(
+            "[graph_builder] variant rows: %d drawn; left out %d of a wiring "
+            "the node no longer has, %d repeating a call for another output",
+            n_kept,
+            n_history_rows,
+            n_rows - n_kept,
+        )
+    _mark_distinguishing_options(grouped.fn_variants_map)
 
     # const/path-input edge targets follow their call sites into the groups.
     #
@@ -441,34 +510,21 @@ def group_call_sites_by_wiring(
             sorted(set(dropped_history_pi_edges)),
         )
 
-    # Staged pending values: a synthesized row per (constant, value) on
-    # every group that uses the constant and hasn't already run it — a
-    # group whose own real call sites already cover this exact value
-    # (e.g. it just got run) must not be re-flagged pending merely because
-    # a SIBLING wiring sharing the same constant node hasn't caught up yet
-    # (see pending_value_group_coverage / auto_clean_pending_constants).
-    coverage = pending_value_group_coverage(pending_constants, agg)
-    # Pending values are keyed by the Parameter NODE (its UI writes them);
-    # the synthesized row is keyed by the ARGUMENT, like every real row.
-    for gkey in list(grouped.fn_constants.keys()):
-        for arg in sorted(grouped.fn_constants[gkey]):
-            const_name = grouped.constant_node(gkey, arg)
-            for pval in sorted(pending_constants.get(const_name, set())):
-                if gkey in coverage.get((const_name, pval), set()):
-                    continue
-                grouped.fn_variants_map[gkey].append(
-                    {
-                        "constants": {arg: pval},
-                        "state": "pending",
-                        "staged": True,
-                    }
-                )
-                if "pending" not in group_member_states[gkey]:
-                    group_member_states[gkey].append("pending")
+    # Current values a group has not run: a synthesized row per (argument,
+    # value). Judged by the group's OWN current call sites: a sibling wiring
+    # that shares the Parameter and ran the value says nothing about this one.
+    for gkey, arg, value in _values_not_run(
+        agg, grouped, fkey_to_gkey, historical_fkeys, current_values, manual_edges, manual_nodes
+    ):
+        grouped.fn_variants_map[gkey].append(
+            {"constants": {arg: value}, "state": "pending", "staged": True}
+        )
+        if "pending" not in group_member_states[gkey]:
+            group_member_states[gkey].append("pending")
 
     # Group own state = worst member state (including any synthesized
     # pending row) — then re-propagated through the DAG on the GROUPED
-    # wiring so a staged pending value cascades downstream to every
+    # wiring so a value not run yet cascades downstream to every
     # var__/fn__ node that depends on it, not just the group it was staged
     # on. A plain "worst member state" assignment (the old approach) only
     # ever set the group's OWN node — a pending row on bandpass_filter
@@ -1159,100 +1215,55 @@ def filter_hidden(agg: AggregatedData, hidden_ids: set[str]) -> AggregatedData:
     return agg
 
 
-def _wiring_group_key(agg: "AggregatedData", fkey: FnKey) -> tuple[str, str]:
-    """(fn_name, wiring_id) for the call site's canvas node — see wiring_id()."""
-    fn, _cid = fkey
-    return (
-        fn,
-        wiring_id(
-            fn,
-            agg.fn_input_params.get(fkey, {}),
-            agg.fn_outputs.get(fkey, set()),
-            path_input_bindings_by_fkey(agg.path_inputs).get(fkey, {}),
-        ),
-    )
+def _values_not_run(
+    agg: AggregatedData,
+    grouped: AggregatedData,
+    fkey_to_gkey: dict[FnKey, FnKey],
+    historical_fkeys: set[FnKey],
+    current_values: dict[str, set[str]],
+    manual_edges,
+    manual_nodes: "dict[str, dict] | None",
+) -> list[tuple[FnKey, str, str]]:
+    """``[(group, argument, value)]``: every current Parameter value a group's
+    current wiring has no recorded run with.
 
+    The Parameter is the one DRAWN into the argument; a step rewired to another
+    Parameter is judged by that one, not by the name its old runs recorded."""
+    from scistack_gui.domain.edge_resolver import resolve_function_edges
+    from scistack_gui.domain.variant_resolver import is_hidden_value
 
-def _fkey_has_constant_value(
-    agg: "AggregatedData", fkey: FnKey, const_name: str, pval: str
-) -> bool:
-    # const_name is the Parameter NODE; rows are keyed by the argument(s) it fills.
-    args = agg.constant_args(fkey, const_name)
-    return any(
-        str(row.get("constants", {}).get(arg)) == pval
-        for row in agg.fn_variants_map.get(fkey, [])
-        for arg in args
-        if arg in row.get("constants", {})
-    )
-
-
-def pending_value_group_coverage(
-    pending_constants: dict[str, set[str]],
-    agg: "AggregatedData",
-) -> dict[tuple[str, str], set[tuple[str, str]]]:
-    """For every staged (constant, pending_value) pair, the set of wiring
-    groups (see ``_wiring_group_key``) that already have a REAL call site
-    recording that exact value.
-
-    A constant can feed multiple function nodes that share a function name
-    but are wired to different inputs/outputs (e.g. compute_rolling_vo2 fed
-    by RawVO2 in one node, RawHeartRate in another — each its own canvas
-    node/wiring, see group_call_sites_by_wiring). Shared by
-    ``auto_clean_pending_constants`` (deciding when a value is no longer
-    pending ANYWHERE) and ``group_call_sites_by_wiring`` (deciding whether
-    to synthesize a staged row for one SPECIFIC wiring, even while the
-    value is still pending for a sibling one).
-
-    Returns:
-        {(const_name, pending_value): {wiring_group_key, ...}}
-    """
-    coverage: dict[tuple[str, str], set[tuple[str, str]]] = {}
-    for const_name, pvals in pending_constants.items():
-        consuming_fkeys = agg.const_fns.get(const_name, set())
-        for pval in pvals:
-            coverage[(const_name, pval)] = {
-                _wiring_group_key(agg, fkey)
-                for fkey in consuming_fkeys
-                if _fkey_has_constant_value(agg, fkey, const_name, pval)
-            }
-    return coverage
-
-
-def auto_clean_pending_constants(
-    pending_constants: dict[str, set[str]],
-    agg: "AggregatedData",
-) -> tuple[dict[str, set[str]], list[tuple[str, str]]]:
-    """Remove pending values once every wiring that consumes them has run.
-
-    A naive "is this value in the DB anywhere" check blurs across wirings
-    that share a constant node: as soon as ONE of them ran with the new
-    value, the check saw the value in the DB and cleared the pending flag
-    for ALL of them — silently un-marking the OTHER (never re-run) wiring
-    as no-longer-pending, even though it's still showing its old, stale
-    value. Removal must wait until every wiring group that references the
-    constant has its own real call site recording that exact value.
-
-    Returns:
-        Tuple of (cleaned pending_constants, list of (name, value) to remove from DB).
-    """
-    removals: list[tuple[str, str]] = []
-    coverage = pending_value_group_coverage(pending_constants, agg)
-    for const_name in list(pending_constants.keys()):
-        consuming_fkeys = agg.const_fns.get(const_name, set())
-        required_groups = {_wiring_group_key(agg, fkey) for fkey in consuming_fkeys}
-        still_pending: set[str] = set()
-        for pval in pending_constants[const_name]:
-            covered_groups = coverage[(const_name, pval)]
-            # required_groups being empty means no real call site references
-            # this constant yet — never auto-clean on that vacuous truth.
-            if required_groups and required_groups <= covered_groups:
-                removals.append((const_name, pval))
-            else:
-                still_pending.add(pval)
-        pending_constants[const_name] = still_pending
-    if removals:
-        logger.debug("auto_clean_pending_constants: removing %s", removals)
-    return pending_constants, removals
+    if not current_values:
+        return []
+    recorded: dict[tuple[FnKey, str], list] = defaultdict(list)
+    for fkey, gkey in fkey_to_gkey.items():
+        if fkey in historical_fkeys:
+            continue
+        for row in agg.fn_variants_map.get(fkey, []):
+            for arg, value in (row.get("constants") or {}).items():
+                recorded[(gkey, arg)].append(value)
+    out: list[tuple[FnKey, str, str]] = []
+    for gkey in list(grouped.fn_constants):
+        if not grouped.fn_constants[gkey]:
+            continue
+        drawn = resolve_function_edges(
+            fn_node_ids={fn_node_id(*gkey)},
+            manual_edges=manual_edges,
+            manual_nodes=manual_nodes or {},
+            existing_node_labels={},
+        ).parameter_params
+        for arg in sorted(grouped.fn_constants[gkey]):
+            name = drawn.get(arg) or grouped.constant_node(gkey, arg)
+            for value in sorted(current_values.get(name, set())):
+                # is_hidden_value: the text rule for "this value" (6.0 is "6").
+                if not any(is_hidden_value(seen, {value}) for seen in recorded[(gkey, arg)]):
+                    out.append((gkey, arg, value))
+    if out:
+        logger.info(
+            "[graph_builder] %d current Parameter value(s) not run yet: %s",
+            len(out),
+            [f"{fn_node_id(*g)}.{a}={v}" for g, a, v in out],
+        )
+    return out
 
 
 def build_variable_nodes(
@@ -1414,13 +1425,10 @@ def is_declared_in_entities_file(
 
 def build_parameter_nodes(
     const_counts: dict[str, dict],
-    pending_constants: dict[str, set[str]],
     source_parameters: "dict[str, object] | None" = None,
     hidden_values: "dict[str, set[str]] | None" = None,
     value_groups: "dict[str, dict] | None" = None,
     entities_file: "str | None" = None,
-    *,
-    stated_values: "dict[str, set[str]] | None" = None,
 ) -> list[dict]:
     """Build React Flow **Parameter** nodes.
 
@@ -1429,15 +1437,14 @@ def build_parameter_nodes(
     argument, so a node never changes type or id under the user (D6).
 
     source_parameters: ``{name: Parameter}`` from
-    ``registry.get_parameters_registry()``. Every declared value is merged
-    in, so a source edit surfaces in the GUI immediately. A Parameter with
-    no DB history and no pending value still gets a node (parallels
-    ``seed_undiscovered_path_inputs``). Rows whose value matches a currently
-    declared one are tagged ``is_current_source_value: True`` -- even if the
-    row already existed as DB history or a pending value -- so the frontend
-    can badge them apart from stale historical rows. Values that have LEFT
-    source but have run history stay visible and simply lose the badge: the
-    DB is the record of what actually ran.
+    ``registry.get_parameters_registry()``. Its values are the node's values,
+    all of them and nothing else (``domain.parameter_values``, user decision
+    2026-12-16): a value that was overwritten is in the database's history, not
+    on the node. *const_counts* only says how many records each one has.
+
+    A Parameter history knows and nothing declares still gets a node, with no
+    values and ``not_declared: True``: a step fed by it cannot run until it is
+    declared.
 
     hidden_values: {const_name: {hidden value strings}} from
     ``pipeline_store.list_hidden_parameter_values`` — every value row gets a
@@ -1458,23 +1465,19 @@ def build_parameter_nodes(
     used only to set each node's ``declared_in_entities_file`` flag via
     :func:`is_declared_in_entities_file` -- lets the GUI offer "refresh from
     file" only where a re-read of that file can actually change the value.
-
-    stated_values: ``{param_name: {value strings}}`` STATED on the canvas
-    document (``pipeline_store.get_stated_constants``): values a run used or
-    adoption stored. Shown like a pending value (record count 0 when history
-    has none), so a Parameter keeps its values after a clear-data. A
-    Parameter with stated values gets a node even with no history and no
-    declaration (plan-canvas-as-document §4).
     """
     source_parameters = source_parameters or {}
     hidden_values = hidden_values or {}
     value_groups = value_groups or {}
-    stated_values = stated_values or {}
+    from scistack_gui.domain.parameter_values import current_values
+    from scistack_gui.domain.variant_resolver import is_hidden_value
+
     # One shape for every Parameter: its declared values, stringified.
     source_values: dict[str, list] = {
-        name: [str(v) for v in p.values] for name, p in source_parameters.items()
+        name: [str(v) for v in current_values(name, source_parameters)]
+        for name in source_parameters
     }
-    all_names = sorted(set(const_counts) | set(source_values) | set(stated_values))
+    all_names = sorted(set(const_counts) | set(source_values))
     logger.info(
         "[graph_builder] build_parameter_nodes: building %d parameter node(s)",
         len(all_names),
@@ -1495,59 +1498,31 @@ def build_parameter_nodes(
     nodes = []
     for const_name in all_names:
         hidden_for_name = hidden_values.get(const_name, set())
-        values = [
-            {"value": val, "record_count": cnt, "checked": val not in hidden_for_name}
-            for val, cnt in sorted(const_counts.get(const_name, {}).items())
-        ]
-        existing_values = {v["value"] for v in values}
-        for pval in sorted(
-            set(pending_constants.get(const_name, set()))
-            | set(stated_values.get(const_name, set()))
+        counts = const_counts.get(const_name, {})
+        source_set = set(source_values.get(const_name, []))
+        values = []
+        for value, text in zip(
+            current_values(const_name, source_parameters),
+            source_values.get(const_name, []),
+            strict=True,
         ):
-            if pval not in existing_values:
-                values.append(
-                    {
-                        "value": pval,
-                        "record_count": 0,
-                        "checked": pval not in hidden_for_name,
-                    }
-                )
-                existing_values.add(pval)
-        # Values source currently declares. Ones that have LEFT source but
-        # have DB history stay visible — the DB is the record of what
-        # actually ran (decision #2 of plan-constant-source-of-truth); they
-        # simply lose the badge.
-        current_source = source_values.get(const_name, [])
-
-        # "New" here means "declared in source, no DB records yet" — which
-        # stays true on EVERY rebuild for any Parameter that hasn't been run,
-        # so this is steady-state bookkeeping, not an event. Logged once per
-        # parameter at debug; at INFO it was three lines per build forever
-        # (5% of a real session's log, examples/vo2max/scidb.model.log).
-        merged_source_values = []
-        for src_val in current_source:
-            if src_val not in existing_values:
-                merged_source_values.append(src_val)
-                values.append(
-                    {
-                        "value": src_val,
-                        "record_count": 0,
-                        "checked": src_val not in hidden_for_name,
-                    }
-                )
-                existing_values.add(src_val)
-        if merged_source_values:
-            logger.debug(
-                "[graph_builder] parameter %r: merged %d source-declared "
-                "value(s) with no DB records yet: %s",
-                const_name,
-                len(merged_source_values),
-                merged_source_values,
+            values.append(
+                {
+                    "value": text,
+                    "record_count": sum(n for seen, n in counts.items() if is_hidden_value(value, {seen})),
+                    "checked": text not in hidden_for_name,
+                    "is_current_source_value": True,
+                }
             )
-        source_set = set(current_source)
-        for v in values:
-            if v["value"] in source_set:
-                v["is_current_source_value"] = True
+        overwritten = sorted(set(counts) - source_set)
+        if overwritten and const_name in source_values:
+            logger.debug(
+                "[graph_builder] parameter %r: %d overwritten value(s) in history, "
+                "not shown: %s",
+                const_name,
+                len(overwritten),
+                overwritten,
+            )
 
         # Last, so the group sees final record counts, checked state and
         # source badges and can fold them into its single row.
@@ -1572,12 +1547,11 @@ def build_parameter_nodes(
                     "declared_in_entities_file": is_declared_in_entities_file(
                         source_file, entities_file
                     ),
-                    # No DB history and no GUI-added value: it exists only
-                    # because source declares it. Such a node is on a canvas
-                    # only where it has been placed (scope_filter).
-                    DECLARED_ONLY: const_name not in const_counts
-                    and not pending_constants.get(const_name)
-                    and not stated_values.get(const_name),
+                    "not_declared": const_name not in source_values,
+                    # No DB history: it exists only because source declares
+                    # it. Such a node is on a canvas only where it has been
+                    # placed (scope_filter).
+                    DECLARED_ONLY: const_name not in const_counts,
                 },
             }
         )
@@ -3617,6 +3591,49 @@ def hidden_wirings(
     return result
 
 
+def superseded_fkeys(
+    fn_input_params: dict[FnKey, dict],
+    fn_outputs: dict[FnKey, set],
+    path_inputs: dict[str, dict],
+    *,
+    token_for,
+    is_current,
+) -> set[FnKey]:
+    """The PRE-GROUPING call sites of a wiring their node no longer has, where
+    the node has run as its current one.
+
+    Left out of the state cascade like a hidden node's: a node is judged by
+    what it runs now. Before, inputs rewired away from could hold a node, its
+    output variables and every step after them red, with nothing on the canvas
+    to say why.
+
+    A node with ONLY older wirings keeps them: they are all that is known of
+    it, and it would otherwise have no state, which draws as up to date.
+    """
+    pi_by_fkey = path_input_bindings_by_fkey(path_inputs)
+    old: dict[tuple[str, str], set[FnKey]] = defaultdict(set)
+    ran_as_current: set[tuple[str, str]] = set()
+    for fkey, params in fn_input_params.items():
+        fn, _cid = fkey
+        wid = wiring_id(
+            fn, params, fn_outputs.get(fkey, set()), pi_by_fkey.get(fkey, {})
+        )
+        node = (fn, token_for(fn, wid))
+        if is_current(fn, wid):
+            ran_as_current.add(node)
+        else:
+            old[node].add(fkey)
+    result = {f for node in ran_as_current for f in old.get(node, ())}
+    if result:
+        logger.info(
+            "[graph_builder] superseded_fkeys: %d call site(s) of a wiring their "
+            "node no longer has are left out of the state cascade: %s",
+            len(result),
+            sorted(result),
+        )
+    return result
+
+
 def hidden_fn_fkeys(
     fn_input_params: dict[FnKey, dict],
     fn_outputs: dict[FnKey, set],
@@ -3943,7 +3960,6 @@ def apply_placement_configs(
 def build_manual_node(
     node_id: str,
     meta: dict,
-    pending_constants: dict[str, set[str]],
     manual_fn_state: str | None,
     resolved_input_params: dict[str, str] | None,
     resolved_output_types: list[str] | None,
@@ -3955,7 +3971,6 @@ def build_manual_node(
     Args:
         node_id: The manual node ID.
         meta: {"type": ..., "label": ..., "config": ...} from pipeline_store.
-        pending_constants: {const_name: {pending_values}}.
         manual_fn_state: Pre-computed run state for function nodes (or None).
         resolved_input_params: Pre-resolved {param: var_type} for function nodes.
         resolved_output_types: Pre-resolved output types for function nodes.
@@ -3969,11 +3984,9 @@ def build_manual_node(
     if meta["type"] == "variableNode":
         extra = {"total_records": 0, "run_state": "red"}
     elif meta["type"] == "parameterNode":
-        pending_vals = [
-            {"value": pval, "record_count": 0}
-            for pval in sorted(pending_constants.get(fn_label, set()))
-        ]
-        extra = {"values": pending_vals}
+        # Built here only when nothing declares it and no run used it
+        # (build_parameter_nodes draws every other one).
+        extra = {"values": [], "not_declared": True}
     elif meta["type"] == "pathInputNode":
         extra = {"template": "", "root_folder": None, "aliases": {}, "key_regex": {}, "alternate_templates": []}
     elif meta["type"] == "mergeNode":

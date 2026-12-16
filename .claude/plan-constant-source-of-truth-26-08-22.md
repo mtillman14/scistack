@@ -132,6 +132,8 @@ downstream, in `api/pipeline.py`'s `_build_graph`:
    existing DB-recorded or pending value) creates a new variant row, shown
    automatically in the GUI node — no manual "add value" step required, the
    way PathInput/Sweep already auto-update.
+   (Decision 2 was reversed 2026-12-16: an overwritten value is not shown on the
+   node. See `plan-parameter-current-values.md`.)
 2. A value that disappears from source but has DB run history **stays
    visible** in the node — the DB is the record of what was actually run,
    and source-code edits must never cause a historical row to vanish.

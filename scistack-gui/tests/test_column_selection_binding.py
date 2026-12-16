@@ -142,7 +142,7 @@ class TestApplyToBindings:
         assert out["table_in"]["iterate"] is False
 
     def test_does_not_mutate_the_input(self):
-        """``_inferred_targets`` builds every target from ONE shared ``base``
+        """``_edge_targets`` builds every target from ONE shared ``base``
         dict, so an in-place stamp would be applied through an alias."""
         bindings = {"table_in": variable_binding(["Trials"])}
         cs.apply_to_bindings(bindings, {"table_in": ["filename"]})

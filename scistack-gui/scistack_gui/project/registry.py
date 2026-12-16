@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 
 from scidb import BaseVariable, EachOf, Parameter, PathInput, set_figure_hook_lookup
 from scidb.project.discover import is_parameter, is_path_input
+from scidb.project.entities import use_declared_parameters
 from scifor.project.entities_file import DEFAULT_ENTITIES_FILENAME
 from scifor.project.discovery import (
     PathInsert,
@@ -1082,6 +1083,11 @@ def get_parameters_registry() -> dict[str, Parameter]:
     ``scidb.project.discover.scan_project`` already provides for packaged projects.
     """
     return dict(_parameters)
+
+
+# scidb judges "is this recorded value still current" by these: the entities
+# file alone misses Parameters declared in a Python module.
+use_declared_parameters(get_parameters_registry)
 
 
 def _scan_module_path_inputs(module, *, source: str) -> None:

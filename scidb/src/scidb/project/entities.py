@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from scifor import EachOf, PathInput
 from scifor.project.entities_file import (
@@ -250,6 +250,32 @@ def load_for_project(start: "Path | str | None" = None) -> EntitiesFile:
     return loaded
 
 
+_declared_source: "Callable[[], dict[str, Parameter]] | None" = None
+
+
+def use_declared_parameters(source: "Callable[[], dict[str, Parameter]] | None") -> None:
+    """State where this process reads its declared Parameters. The GUI gives its
+    registry, which also holds the ones declared in a Python module."""
+    global _declared_source
+    _declared_source = source
+
+
+def declared_parameters() -> "dict[str, Parameter]":
+    """``{name: Parameter}``: what is declared NOW. THE one read of it for a
+    rule about recorded values. Default: the project's entities file. Never
+    raises: recording and loading must not fail on an unreadable file."""
+    try:
+        if _declared_source is not None:
+            return _declared_source()
+        return load_for_project().parameters
+    except Exception as exc:  # noqa: BLE001 - see above
+        Log.warn(
+            f"[parameter] could not read the declared Parameters "
+            f"({type(exc).__name__}: {exc}); treated as none declared"
+        )
+        return {}
+
+
 def declared_spelling(
     inputs: "dict[str, Any]",
     parameter_names: "dict[str, str] | None",
@@ -273,7 +299,7 @@ def declared_spelling(
 
     * a declared **Parameter**: *parameter_names* maps the argument to its
       name, looked up in *declared* (``{declared name: Parameter}``, default
-      the project's entities file, :func:`load_for_project`);
+      :func:`declared_parameters`);
     * a value declared for one argument outside the entities file
       (*declared_values*, ``{argument: value}``): a GUI submodule port default
       (docs/claude/defaults-and-port-defaults.md). An argument is fed by one
@@ -291,14 +317,7 @@ def declared_spelling(
     by_parameter: set[str] = set()
     if parameter_names:
         if declared is None:
-            try:
-                declared = load_for_project().parameters
-            except Exception as exc:  # noqa: BLE001 - recording must not fail on this
-                Log.warn(
-                    f"[parameter] declared_spelling: could not read declared "
-                    f"Parameters ({type(exc).__name__}: {exc}); values recorded as passed"
-                )
-                declared = {}
+            declared = declared_parameters()
         for arg, name in parameter_names.items():
             param = declared.get(name)
             if arg not in out or param is None:
@@ -369,6 +388,15 @@ def _declared_equal(value: Any, declared_values: list) -> Any:
         except Exception:  # noqa: BLE001 - e.g. an array compared to a list
             continue
     return _NO_MATCH
+
+
+def is_declared_value(value: Any, declared_value: Any) -> bool:
+    """Whether *value* (a recorded or passed one) IS *declared_value*, by the
+    rule :func:`declared_spelling` records with: MATLAB's ``6.0`` is a declared
+    ``6``, and ``True`` is never ``1``."""
+    return repr(value) == repr(declared_value) or (
+        _declared_equal(value, [declared_value]) is not _NO_MATCH
+    )
 
 
 def clear_cache() -> None:

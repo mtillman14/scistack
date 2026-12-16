@@ -13,7 +13,7 @@ from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
-from scistack_gui.services import key_scope_service, where_service
+from scistack_gui.services import canvas_facts_service, key_scope_service, where_service
 
 logger = logging.getLogger(__name__)
 
@@ -1032,6 +1032,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         step=_step_name_of(db, _node_id) if _node_id else None,
         # The key scope of the tab the node sits on (`task = ROM`).
         key_scope=key_scope_service.node_values(db, _node_id) or None,
+        canvas_facts=canvas_facts_service.on_node(db, _node_id) or None,
     )
     logger.info(
         "generate_matlab_command: fn=%s, command_length=%d", function_name, len(cmd)
@@ -1177,6 +1178,10 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         generate_matlab_pipeline_command as _fmt,
         path_output_entries,
     )
+    from scistack_gui.services.execution_service import refuse_valueless_parameters
+
+    refuse_valueless_parameters(db, pipeline_id)
+
     from scistack_gui.runtime.db import get_db_path
     from scistack_gui.domain.graph_builder import path_input_display
     from scistack_gui.domain.variant_resolver import (
@@ -1185,7 +1190,6 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     )
     from scistack_gui.services.execution_service import (
         PYTHON_ON_MATLAB_ROUTE,
-        apply_pending_overrides,
         declared_values_of,
         default_schema_level,
         derive_target_for_node,
@@ -1217,7 +1221,6 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
     _root = _reg.get_project_root()
     project_root: str | None = str(_root) if _root is not None else None
 
-    pending_consts = pipeline_store.get_pending_constants(db)
     saved_pis = {
         name: path_input_display(obj)
         for name, obj in _reg.get_path_inputs_registry().items()
@@ -1286,9 +1289,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
             "runOptions"
         ) or {}
 
-        targets = apply_pending_overrides(
-            derive_target_for_node(db, node_id), pending_consts
-        )
+        targets = derive_target_for_node(db, node_id)
         # distribute/as_table are identity-bearing: they are folded into the
         # call_id that hidden-combo filtering matches on. Hardcoding them here
         # computed the call_id of a call this script will never make, so a
@@ -1298,7 +1299,6 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
             targets,
             fn_label,
             hidden_call_ids_for_fn(hidden_ids, fn_label),
-            pending_consts,
             RunOptions.from_config(step_run_options),
         )
         seen_target_keys: set = set()
@@ -1432,6 +1432,7 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         run_id=params.get("run_id"),
         # The tab's key scope (`task = ROM`).
         key_scope=key_scope_service.pipeline_values(db, pipeline_id) or None,
+        canvas_facts=canvas_facts_service.CanvasFacts(db).on(pipeline_id) or None,
     )
     logger.info(
         "generate_matlab_pipeline_command: pipeline=%s, command_length=%d",

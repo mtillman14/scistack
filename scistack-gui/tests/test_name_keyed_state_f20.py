@@ -17,11 +17,8 @@ from scistack_gui.domain.edge_resolver import (
 )
 from scistack_gui.domain.variant_resolver import (
     filter_hidden_constant_value_targets,
-    merge_pending_constants,
-    resolve_target_call_id,
 )
 from scistack_gui.services import execution_service
-from scistack_gui.services.execution_service import apply_pending_overrides
 
 FN = "loadGaitRiteOneFile"
 ARG = "gaitRiteConfig"
@@ -52,25 +49,9 @@ class TestTheTranslation:
         assert by_argument(named, _target()) == {ARG: {"7"}}
 
 
-def test_a_staged_value_overrides_the_argument_it_feeds():
-    [t] = apply_pending_overrides([_target(5)], {DECLARED: {"7"}})
-    assert t["constants"] == {ARG: 7}
-
-
-def test_a_staged_value_is_merged_into_history_targets():
-    out = merge_pending_constants([_target(5)], {DECLARED: {"7"}})
-    assert sorted(t["constants"][ARG] for t in out) == [5, 7]
-
-
 def test_an_unchecked_value_drops_the_target():
     assert filter_hidden_constant_value_targets([_target(5)], {DECLARED: {"5"}}) == []
     assert len(filter_hidden_constant_value_targets([_target(6)], {DECLARED: {"5"}})) == 1
-
-
-def test_a_staged_parameter_forces_a_fresh_call_id():
-    cid = resolve_target_call_id(FN, _target(), {DECLARED})
-    assert cid != "stale-call-id"
-    assert resolve_target_call_id(FN, _target(), {"unrelated"}) == "stale-call-id"
 
 
 def test_history_targets_bind_the_recorded_parameter(monkeypatch):
@@ -86,5 +67,3 @@ def test_history_targets_bind_the_recorded_parameter(monkeypatch):
     }
     [t] = execution_service._attach_db_path_inputs(None, FN, [history])
     assert declared_by_argument(t) == {ARG: DECLARED, "window": "window"}
-    [overridden] = apply_pending_overrides([t], {DECLARED: {"9"}})
-    assert overridden["constants"][ARG] == 9

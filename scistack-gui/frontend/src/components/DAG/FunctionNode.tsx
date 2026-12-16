@@ -32,13 +32,17 @@ import { OptionalArgumentPicker } from './OptionalArgumentPicker'
 import { describeOutputHandle } from '../Sidebar/columnGroups'
 import WhereChips, { type WhereChip } from './WhereChips'
 import { STATE_STYLES } from './runStateStyles'
+import { variantRowText } from './variantRowText'
 
 interface FnVariantRow {
   constants: Record<string, unknown>
+  // Run options that set this row apart from its siblings (scidb's
+  // distinguishing_run_options), e.g. "distribute=group".
+  distinguishing_options?: string
   // Per-call-site state — nodes group call sites by wiring, so each
   // constant-value variant keeps its own chip (state never blurs).
   state?: 'green' | 'pending' | 'red'
-  // True for synthesized rows: a staged pending value with no call site yet.
+  // True for synthesized rows: a current Parameter value this step has not run.
   staged?: boolean
 }
 
@@ -60,7 +64,7 @@ interface FunctionNodeData {
   // Endpoint classification from scidb's _endpoint_kind (plot_/stat_ name
   // prefixes). Endpoint nodes get a kind badge and a Show button.
   endpoint_kind?: 'plot' | 'stat'
-  // 'pending' is GUI-only: a staged (unrun) constant value — not in the DB.
+  // 'pending' is GUI-only: a current Parameter value not run yet.
   run_state?: 'green' | 'pending' | 'red'
   // True when a required input edge was deleted (hidden, not just stale) —
   // always red, and won't actually run until reconnected (backend refuses
@@ -702,19 +706,17 @@ function PipelineFunctionNode({ id, data }: Props) {
         return (
           <div style={styles.variantList}>
             {withConstants.map((v, i) => {
-              const text = Object.entries(v.constants)
-                .map(([k, val]) => `${k}=${val}`)
-                .join(' ')
+              const text = variantRowText(v)
               const dotColor = v.state ? VARIANT_DOT[v.state] : '#9ca3af'
               return (
                 <div key={i} style={styles.variantRow} title={
                   v.staged
-                    ? `${text} — staged in the GUI, not run yet`
+                    ? `${text} — not run yet`
                     : `${text} — ${v.state ?? 'unknown'}`
                 }>
                   <span style={{ ...styles.variantDot, background: dotColor }} />
                   <span style={v.staged ? styles.variantTextStaged : styles.variantText}>
-                    {text}{v.staged ? ' (staged)' : ''}
+                    {text}{v.staged ? ' (not run)' : ''}
                   </span>
                 </div>
               )

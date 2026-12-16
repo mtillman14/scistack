@@ -52,6 +52,8 @@ def propagate_run_states(
             on screen, so it neither colours its output variables nor takes a
             state of its own. Without this, a hidden disconnected phantom kept
             its output variable red by the worst-producer rule (2026-10-01).
+            Also carries ``graph_builder.superseded_fkeys``: call sites of a
+            wiring the node has moved on from.
 
     Returns:
         {node_id: "green"|"pending"|"red"} for fn__ and var__ nodes, where
@@ -68,7 +70,7 @@ def propagate_run_states(
     existing) combo; the real combo sitting next to it keeps its own true
     state, so "the old variant is green, the new unrun one is yellow"
     displays correctly instead of blurring into one color for the whole
-    node (see graph_builder.pending_value_group_coverage).
+    node (see graph_builder._values_not_run).
     """
     logger.info(
         "[run_state] propagate_run_states: processing %d function call site(s)",
@@ -89,7 +91,7 @@ def propagate_run_states(
             disconnected_fkeys = set(disconnected_fkeys) - set(hidden_fkeys)
         if dropped:
             logger.info(
-                "[run_state] left %d hidden call site(s) out of the cascade: %s",
+                "[run_state] left %d hidden or superseded call site(s) out of the cascade: %s",
                 len(dropped),
                 dropped,
             )

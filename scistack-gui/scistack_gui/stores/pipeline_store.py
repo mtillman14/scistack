@@ -1248,69 +1248,6 @@ def delete_manual_edge(db, edge_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pending constants
-# ---------------------------------------------------------------------------
-
-
-def add_pending_constant(db, const_name: str, value: str) -> None:
-    logger.info(
-        "[pipeline_store] add_pending_constant called (const_name=%r, value=%r)",
-        const_name,
-        value,
-    )
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
-
-    intent_store.add_pending_constant(db, const_name, value)
-    logger.info("[pipeline_store] Pending constant added as a constants statement")
-
-
-def remove_pending_constant(db, const_name: str, value: str) -> None:
-    logger.info(
-        "[pipeline_store] remove_pending_constant called (const_name=%r, value=%r)",
-        const_name,
-        value,
-    )
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
-
-    intent_store.remove_pending_constant(db, const_name, value)
-    logger.info("[pipeline_store] Pending constant statement removed")
-
-
-def get_pending_constants(db) -> dict[str, set[str]]:
-    """Return {constant_name: {value, ...}} for all pending constant values
-    (the `constants` aspect of the intent store)."""
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
-
-    return intent_store.pending_constants(db)
-
-
-def get_stated_constants(db) -> dict[str, set[str]]:
-    """``{Parameter: {value}}`` that are part of the canvas document but no
-    longer pending (``intent_store.CONSTANT_STATED``)."""
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
-
-    return intent_store.stated_constants(db)
-
-
-def promote_pending_constant(db, const_name: str, value: str) -> None:
-    """Pending → stated, once the value has run everywhere it is used."""
-    _ensure_tables(db)
-    from scistack_gui.stores import intent_store
-
-    intent_store.promote_pending_constant(db, const_name, value)
-    logger.info(
-        "[pipeline_store] pending value %s=%s has run everywhere it is used; "
-        "it is now a stated value of the Parameter",
-        const_name,
-        value,
-    )
-
-
-# ---------------------------------------------------------------------------
 # Pipelines (nested-pipeline scopes)
 # ---------------------------------------------------------------------------
 

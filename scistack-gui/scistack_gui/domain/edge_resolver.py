@@ -392,7 +392,7 @@ class ResolvedEdges:
         for a genuine multi-type (EachOf) input.
 
         This used to return the always-list candidate view, so a never-run
-        target (``execution_service._inferred_targets``) carried
+        target (``execution_service._edge_targets``) carried
         ``["GAITRiteLoaded"]`` where every history target carried
         ``"GAITRiteLoaded"``, and each consumer flattened it (or didn't) on
         its own. The single-node MATLAB route didn't, and crashed with

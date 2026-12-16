@@ -31,6 +31,10 @@ This note is about **`multi_column`** — e.g. a Delsys EMG record
 
 ## 2. The schema is inferred from the FIRST record
 
+*(Since 2026-12-16 a number column is then widened over the rest of the batch,
+3 then 2.7 -> DOUBLE: variable-column-set.md. Names and shapes still come from
+the first record.)*
+
 In `save_batch`, the column set and per-column types come from the **first
 record only** (`data_col_types, dtype_meta = infer_data_columns(first_data)`),
 and that `dtype_meta` is persisted in `_variables`. Consequences:

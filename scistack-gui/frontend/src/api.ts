@@ -368,8 +368,6 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     delete_edge:            { path: (p) => `/api/edges/${encodeURIComponent(p.edge_id as string)}`, method: 'DELETE', body: true },
     unhide_edge:            { path: (p) => `/api/edges/${encodeURIComponent(p.edge_id as string)}/unhide`, method: 'POST', body: true },
     get_hidden_edges:       { path: (p) => `/api/edges/hidden${p.pipeline_id ? `?pipeline_id=${encodeURIComponent(p.pipeline_id as string)}` : ''}` },
-    put_pending_constant:   { path: (p) => `/api/parameters/${encodeURIComponent(p.name as string)}/pending/${encodeURIComponent(p.value as string)}`, method: 'PUT' },
-    delete_pending_constant:{ path: (p) => `/api/parameters/${encodeURIComponent(p.name as string)}/pending/${encodeURIComponent(p.value as string)}`, method: 'DELETE' },
     hide_combo:             { path: (p) => `/api/functions/${encodeURIComponent(p.function_name as string)}/hidden_combos`, method: 'POST', body: true },
     unhide_combo:           { path: (p) => `/api/functions/hidden_combos/${encodeURIComponent(p.node_id as string)}`, method: 'DELETE' },
     list_hidden_combos:     { path: (p) => `/api/functions/${encodeURIComponent(p.function_name as string)}/hidden_combos` },

@@ -732,3 +732,25 @@ def test_same_named_pathinput_params_with_different_templates_stay_apart():
         "{subject}/a.csv": [(("load_a", "load_a-cid"), "filepath")],
         "{subject}/b.csv": [(("load_b", "load_b-cid"), "filepath")],
     }
+
+
+def test_distinguishing_run_options_keeps_only_what_differs():
+    """Two variants differing only in ``distribute`` drew two identical chips
+    on the canvas (scistack-debug.log 2026-12-16, pandas.read_excel)."""
+    from scidb.provenance.query import distinguishing_run_options
+
+    assert distinguishing_run_options(["distribute=false", "distribute=group"]) == [
+        "",
+        "distribute=group",
+    ]
+    # Shared by every row: nothing to tell apart.
+    assert distinguishing_run_options(["distribute=group"] * 2) == ["", ""]
+    assert distinguishing_run_options(["distribute=true"]) == [""]
+    assert distinguishing_run_options([]) == []
+    # Label order, and commas inside [...] stay in their part.
+    assert distinguishing_run_options(
+        ["distribute=false", "distribute=true, as_table=[a, b]"]
+    ) == ["", "distribute=true, as_table=[a, b]"]
+    assert distinguishing_run_options(
+        ["distribute=true", "distribute=true, as_table=[a, b]"]
+    ) == ["", "as_table=[a, b]"]

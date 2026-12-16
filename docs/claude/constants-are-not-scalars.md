@@ -108,16 +108,10 @@ These sites now route through `constants_identity_key`:
 | `services/code_export_service` (`seen_keys`) | dedup steps in exported code |
 | `services/matlab_command_service` (`seen_target_keys`) | dedup steps in MATLAB pipeline scripts |
 | `domain/variant_resolver.deduplicate_variants` | dedup before a node run |
-| `domain/variant_resolver.merge_pending_constants` (3 keys) | "does this pending combo already exist?" |
 | `scidb/inspect/graph.py` (`constant_keys`) | distinct variants per step for `scidb` CLI |
 
-`merge_pending_constants` and `inspect/graph.py` used `str(v)`, which is
-hashable but was a second recipe. One visible difference: `str` treated
-`1` and `"1"` as equal and `repr` does not. A pending value is coerced with
-`ast.literal_eval` before comparison, so the two only disagree when the
-recorded value is the *string* `"1"` and the user stages `1`. That is now a
-new combo (int 1) instead of being silently swallowed. This is correct: the
-function would receive a different type.
+`inspect/graph.py` used `str(v)`, which is hashable but was a second recipe:
+`str` treats `1` and `"1"` as equal and `repr` does not.
 
 **The guard.** `scistack-gui/tests/test_constants_identity_gui.py::test_no_hand_built_constants_key`
 AST-scans every tracked shipped `.py` (all `*/src/` plus
@@ -144,8 +138,7 @@ is specifically **hashing**.
   dict constant groups without raising, multi-output rows still collapse to one
   `for_each` call, and differing dict constants stay separate variants.
 - `scistack-gui/tests/test_constants_identity_gui.py` — dict constants through
-  `_apply_manual_output_types`, `deduplicate_variants` and
-  `merge_pending_constants`, plus the source-scan guard (§2a).
+  `_apply_manual_output_types` and `deduplicate_variants`, plus the source-scan guard (§2a).
 - `scistack-gui/tests/test_api.py::TestRunEndpoint::test_crash_before_the_target_loop_reports_a_failed_run`
   — a crash in target derivation ends as one failed `run_done`.
 

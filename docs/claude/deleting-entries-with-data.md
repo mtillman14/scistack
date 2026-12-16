@@ -96,6 +96,8 @@ This amends `undo-redo.md`'s "data is never undoable".
   the files in one transaction, then re-pins the released pins.
   - It is refused (`trash.TrashConflict`, nothing written) when:
     - a file is missing or a table is gone;
+    - the variable was saved again with other columns or types since
+      (`_shape_conflict`, 2026-12-16; variable-column-set.md);
     - a record has data again (a re-run saved it: it has a `_record_save` row);
     - a clear ran since the delete (records saved before a clear stay gone, D8).
 - **Redo** (`delete_again`) re-plans with a `record_ids` target and requires the

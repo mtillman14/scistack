@@ -33,6 +33,7 @@ from gui_e2e import (  # noqa: E402,F401 (page is a fixture)
     STEP_TIMEOUT_MS,
     click,
     gui_server,
+    new_palette_entry,
     node,
     open_canvas,
     page,
@@ -215,4 +216,55 @@ def test_an_edge_drawn_before_the_fold_reaches_the_page(page, server):
     assert interface["inputs"] == ["gain"], (
         f"one input port expected, got {interface['inputs']} (log: {server['log']})"
     )
+    assert page.smoke_errors == [], page.smoke_errors
+
+
+def test_text_typed_while_the_fold_is_on_its_way_is_kept(page, server):
+    """Type a path right after dropping a path input. The panel was keyed by
+    node id, so the permanent id arriving rebuilt it and threw the unsaved text
+    away; the run then read an empty path (2026-12-16)."""
+    open_canvas(page, server)
+    new_palette_entry(page, server, "pathInput", "New path input", "param name…", "late_csv")
+    page.wait_for_load_state("networkidle")
+
+    held: list = []
+    holding = True
+    page.route(
+        "**/api/pipeline?*",
+        lambda route: held.append(route) if holding else route.continue_(),
+    )
+    with page.expect_response(
+        lambda r: "/api/layout/pathInput__late_csv__" in r.url and r.request.method == "PUT",
+        timeout=STEP_TIMEOUT_MS,
+    ) as placed:
+        _drop(page, server, "pathInput", "late_csv", 350, 450)
+    assert placed.value.status == 200, placed.value.text()[:2000]
+    box = page.locator(".react-flow__node-pathInputNode").filter(has_text="late_csv").first
+    box.wait_for(timeout=STEP_TIMEOUT_MS)
+    stale_id = box.get_attribute("data-id")
+    assert stale_id and stale_id.startswith("pathInput__late_csv__"), stale_id
+
+    box.click(position={"x": 6, "y": 6})
+    template = page.get_by_placeholder("{subject}/{trial}.csv")
+    template.fill("data/late.csv")  # typed, not saved yet
+
+    _get(server, "/api/pipeline?pipeline_id=main&run_states=false")  # folds it
+    assert box.get_attribute("data-id") == stale_id, "the page saw the fold: nothing was held"
+    holding = False
+    for route in held:
+        route.continue_()
+    page.locator('.react-flow__node[data-id="pathInput__late_csv::main"]').wait_for(
+        timeout=STEP_TIMEOUT_MS
+    )
+
+    shot = screenshot(page, server, "typed-during-fold")
+    assert template.input_value() == "data/late.csv", (
+        f"the typed path was lost (screenshot: {shot}, log: {server['log']})"
+    )
+    with page.expect_response(
+        lambda r: "/api/path-inputs/late_csv" in r.url and r.request.method == "PUT",
+        timeout=STEP_TIMEOUT_MS,
+    ) as saved:
+        template.press("Enter")
+    assert saved.value.status == 200, saved.value.text()[:2000]
     assert page.smoke_errors == [], page.smoke_errors

@@ -26,7 +26,7 @@ from scistack_gui.matlab import registry as _matlab_registry
 from scistack_gui.project import registry as _registry
 from scistack_gui.app import create_app
 
-from scidb import BaseVariable, configure_database, for_each
+from scidb import BaseVariable, Parameter, configure_database, for_each
 
 # ---------------------------------------------------------------------------
 # Test variable classes — defined at module level so they are always present
@@ -224,6 +224,10 @@ def populated_db(tmp_path):
     from scistack_gui.stores import pipeline_store
 
     pipeline_store._ensure_tables(db)
+
+    # The Parameter the canvas draws for low_hz. A canvas run uses declared
+    # values only (domain/parameter_values.py), so the project declares it.
+    _registry._parameters["low_hz"] = Parameter(20)
 
     yield db
 

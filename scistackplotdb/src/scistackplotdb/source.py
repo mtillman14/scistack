@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
+from scidb.store import canvas_facts
 from scistacklog import Log
 from scistackplot import (
     MISSING_LEVEL,
@@ -104,6 +105,9 @@ class ScidbSource(BaseSource):
         self, db, *, name: str | None = None, fast: bool = True
     ) -> None:
         self._db = db
+        # What the canvases say about Parameter values (scidb.store.
+        # canvas_facts), when the caller has any: which level is current.
+        self.canvas_facts: dict = {}
         # `dataset_db_path`, not `db_path` — DatabaseManager has never had the
         # latter, so this silently fell through to "scidb" for every project.
         self.name = name or str(getattr(db, "dataset_db_path", None) or "scidb")
@@ -352,6 +356,13 @@ class ScidbSource(BaseSource):
             return unique
         return self._ordered(name, observed)
 
+    def _variant_level_order(self, name: str, values: list[str], axes: list[dict]) -> list[str]:
+        """:meth:`_ordered`, with the levels of a replaced Parameter value last
+        (``attach_variants``' ``replaced``): a layer naming no variant opens on
+        the first level, which must be a current one. They stay pickable."""
+        replaced = next((a.get("replaced", []) for a in axes if a["column"] == name), [])
+        return sorted(self._ordered(name, values), key=lambda level: level in replaced)
+
     def _ordered(self, key: str, values: list[str]) -> list[str]:
         """
         Order a factor's levels.
@@ -416,6 +427,7 @@ class ScidbSource(BaseSource):
         """
         variable = base_variable(variable)  # a text measure loads its variable
         key = ("__variants__", variable)
+        self._revalidate([variable])  # as `get_table` does, before the memo is read
         memo = self._current_table_cache()
         label = f"variant_table({variable})"
         cached = memo.get(key, _EVICTED)
@@ -444,8 +456,10 @@ class ScidbSource(BaseSource):
             factors = list(variant_columns)
             factors.extend(key for key in variable_frame.levels if key in frame.columns)
             level_order = {
-                name: self._ordered(
-                    name, [str(v) for v in frame[name].dropna().unique()]
+                name: self._variant_level_order(
+                    name,
+                    [str(v) for v in frame[name].dropna().unique()],
+                    variable_frame.variant_axes,
                 )
                 for name in factors
             }
@@ -484,9 +498,14 @@ class ScidbSource(BaseSource):
         than one drawn from a cache that is almost certainly still good.
         """
         try:
-            from scidb.provenance.query import variable_content_fingerprint
+            from scidb.provenance.query import replaced_inputs, variable_content_fingerprint
 
-            return variable_content_fingerprint(self._db._duck, variable)
+            duck = self._db._duck
+            with canvas_facts.within(self.canvas_facts):
+                replaced = tuple(sorted(replaced_inputs(duck)))
+            # Editing a Parameter moves no record, but it changes which levels
+            # are current (`_variant_level_order`).
+            return (*variable_content_fingerprint(duck, variable), replaced)
         except Exception as exc:
             # WARN, once per source, not DEBUG: failing here degrades silently
             # to "keep the cache forever", which IS the bug this exists to fix.
@@ -605,7 +624,8 @@ class ScidbSource(BaseSource):
             # frame we are about to store — which does not contain them —
             # would look current forever.
             fingerprint_before = self._content_fingerprint(variable)
-            frame = load_variable(self._db, variable)
+            with canvas_facts.within(self.canvas_facts):
+                frame = load_variable(self._db, variable)
             self._frames[variable] = frame
             self._fingerprints[variable] = fingerprint_before
             return frame
@@ -703,6 +723,11 @@ class ScidbSource(BaseSource):
             name: self._level_order(name, frame, is_field=name in field_columns)
             for name in factors
         }
+        for name in variant_columns:
+            if name in level_order:
+                level_order[name] = self._variant_level_order(
+                    name, level_order[name], variant_axes
+                )
 
         # Stored names that differ only by surrounding whitespace are two
         # levels here (two columns, NaN in one wherever the other is filled:
@@ -1218,9 +1243,10 @@ class ScidbSource(BaseSource):
                 layer=LAYER,
             )
             fingerprint_before = self._content_fingerprint(variable)
-            self._variant_frames[variable] = load_variable(
-                self._db, variable, include_data=False
-            )
+            with canvas_facts.within(self.canvas_facts):
+                self._variant_frames[variable] = load_variable(
+                    self._db, variable, include_data=False
+                )
             self._fingerprints[variable] = fingerprint_before
         return self._variant_frames[variable]
 

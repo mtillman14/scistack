@@ -13,7 +13,6 @@ from scifor.signature import Argument
 
 from scistack_gui.domain.graph_builder import (
     AggregatedData,
-    auto_clean_pending_constants,
     build_parameter_nodes,
     build_edges,
     assign_input_ports,
@@ -33,7 +32,6 @@ from scistack_gui.domain.graph_builder import (
     merge_manual_nodes,
     parse_path_input,
     path_input_display,
-    pending_value_group_coverage,
     resolve_path_input_name,
     seed_undiscovered_path_inputs,
     strip_path_input_params,
@@ -400,148 +398,6 @@ class TestFilterHidden:
 
 
 # ---------------------------------------------------------------------------
-# auto_clean_pending_constants
-# ---------------------------------------------------------------------------
-
-
-class TestAutoCleanPendingConstants:
-    def _one_wiring_agg(self, hz_value=20):
-        variants = [
-            _variant(
-                "bandpass",
-                "Filtered",
-                inputs={"signal": "Raw"},
-                constants={"hz": hz_value},
-            ),
-        ]
-        return aggregate_variants(variants, listed_var_names=set())
-
-    def test_removes_value_already_in_db(self):
-        pending = {"hz": {"20", "30"}}
-        agg = self._one_wiring_agg(hz_value=20)
-        cleaned, removals = auto_clean_pending_constants(pending, agg)
-        assert "20" not in cleaned["hz"]
-        assert "30" in cleaned["hz"]
-        assert ("hz", "20") in removals
-
-    def test_nothing_to_clean(self):
-        pending = {"hz": {"99"}}
-        agg = self._one_wiring_agg(hz_value=20)
-        cleaned, removals = auto_clean_pending_constants(pending, agg)
-        assert cleaned["hz"] == {"99"}
-        assert removals == []
-
-    def test_empty_pending(self):
-        agg = self._one_wiring_agg(hz_value=20)
-        cleaned, removals = auto_clean_pending_constants({}, agg)
-        assert cleaned == {}
-
-    def test_no_consuming_wiring_never_cleans(self):
-        """A constant with no real call site yet must never be auto-cleaned —
-        an empty required-groups set is a vacuous match, not a real one."""
-        pending = {"hz": {"20"}}
-        agg = aggregate_variants([], listed_var_names=set())
-        cleaned, removals = auto_clean_pending_constants(pending, agg)
-        assert cleaned["hz"] == {"20"}
-        assert removals == []
-
-    def test_does_not_clean_until_every_sibling_wiring_has_run(self):
-        """Regression: two function nodes share a name (compute_rolling_vo2)
-        but are wired to different inputs/outputs (RawVO2->RollingVO2 vs.
-        RawHeartRate->RollingHR) and both consume the same constant. Once
-        ONE wiring runs with the new value, the value must stay pending for
-        the OTHER wiring — it hasn't been re-run and would otherwise
-        silently drop its (correct) pending/yellow indicator."""
-        variants = [
-            _variant(
-                "compute_rolling_vo2",
-                "RollingVO2",
-                inputs={"signal": "RawVO2"},
-                constants={"window_seconds": 60},
-            ),
-            _variant(
-                "compute_rolling_vo2",
-                "RollingHR",
-                inputs={"signal": "RawHeartRate"},
-                constants={"window_seconds": 30},
-            ),
-        ]
-        agg = aggregate_variants(variants, listed_var_names=set())
-        pending = {"window_seconds": {"60"}}
-        cleaned, removals = auto_clean_pending_constants(pending, agg)
-        assert cleaned["window_seconds"] == {"60"}
-        assert removals == []
-
-    def test_cleans_once_every_sibling_wiring_has_run(self):
-        """Once BOTH wirings have a real record at the staged value, it's
-        safe to auto-clean."""
-        variants = [
-            _variant(
-                "compute_rolling_vo2",
-                "RollingVO2",
-                inputs={"signal": "RawVO2"},
-                constants={"window_seconds": 60},
-            ),
-            _variant(
-                "compute_rolling_vo2",
-                "RollingHR",
-                inputs={"signal": "RawHeartRate"},
-                constants={"window_seconds": 60},
-            ),
-        ]
-        agg = aggregate_variants(variants, listed_var_names=set())
-        pending = {"window_seconds": {"60"}}
-        cleaned, removals = auto_clean_pending_constants(pending, agg)
-        assert cleaned["window_seconds"] == set()
-        assert ("window_seconds", "60") in removals
-
-
-# ---------------------------------------------------------------------------
-# pending_value_group_coverage
-# ---------------------------------------------------------------------------
-
-
-class TestPendingValueGroupCoverage:
-    def _sibling_wiring_agg(self, *, vo2_hz=60, hr_hz=30):
-        """Same fn name, two different wirings (RawVO2->RollingVO2 vs.
-        RawHeartRate->RollingHR), sharing the constant `window_seconds` —
-        the exact shape from the reported bug: running one shouldn't leave
-        it waiting on the other."""
-        variants = [
-            _variant(
-                "compute_rolling_vo2",
-                "RollingVO2",
-                inputs={"signal": "RawVO2"},
-                constants={"window_seconds": vo2_hz},
-            ),
-            _variant(
-                "compute_rolling_vo2",
-                "RollingHR",
-                inputs={"signal": "RawHeartRate"},
-                constants={"window_seconds": hr_hz},
-            ),
-        ]
-        agg = aggregate_variants(variants, listed_var_names=set())
-        return agg
-
-    def test_group_coverage_scoped_per_wiring(self):
-        agg = self._sibling_wiring_agg(vo2_hz=25, hr_hz=30)
-        coverage = pending_value_group_coverage({"window_seconds": {"25"}}, agg)
-        covered_groups = coverage[("window_seconds", "25")]
-        assert covered_groups == {
-            (
-                "compute_rolling_vo2",
-                wiring_id("compute_rolling_vo2", {"signal": "RawVO2"}, {"RollingVO2"}, {}),
-            )
-        }
-
-    def test_no_coverage_when_no_wiring_has_run_it(self):
-        agg = self._sibling_wiring_agg(vo2_hz=60, hr_hz=30)
-        coverage = pending_value_group_coverage({"window_seconds": {"25"}}, agg)
-        assert coverage[("window_seconds", "25")] == set()
-
-
-# ---------------------------------------------------------------------------
 # build_variable_nodes
 # ---------------------------------------------------------------------------
 
@@ -584,7 +440,7 @@ class TestBuildVariableNodes:
 class TestBuildParameterNodes:
     def test_node_structure(self):
         const_counts = {"hz": {"10": 3, "20": 5}}
-        nodes = build_parameter_nodes(const_counts, pending_constants={})
+        nodes = build_parameter_nodes(const_counts, {"hz": Parameter(10, 20)})
         assert len(nodes) == 1
         n = nodes[0]
         assert n["id"] == "param__hz"
@@ -593,43 +449,26 @@ class TestBuildParameterNodes:
         values = {v["value"] for v in n["data"]["values"]}
         assert values == {"10", "20"}
 
-    def test_pending_value_appended(self):
-        const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(const_counts, pending_constants={"hz": {"99"}})
-        values = {v["value"] for v in nodes[0]["data"]["values"]}
-        assert "99" in values
+    def test_an_overwritten_value_is_not_shown(self):
+        nodes = build_parameter_nodes({"hz": {"10": 3}}, {"hz": Parameter(99)})
+        [value] = nodes[0]["data"]["values"]
+        assert (value["value"], value["record_count"]) == ("99", 0)
 
-    def test_pending_not_duplicated_if_already_in_counts(self):
-        const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(const_counts, pending_constants={"hz": {"10"}})
-        values = [v["value"] for v in nodes[0]["data"]["values"]]
-        assert values.count("10") == 1
+    def test_matlabs_float_is_the_declared_integer(self):
+        """MATLAB records 6.0 for a declared 6."""
+        nodes = build_parameter_nodes({"hz": {"6.0": 3}}, {"hz": Parameter(6)})
+        [value] = nodes[0]["data"]["values"]
+        assert (value["value"], value["record_count"]) == ("6", 3)
 
-    def test_pending_record_count_is_zero(self):
-        const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(const_counts, pending_constants={"hz": {"99"}})
-        pending_entry = next(
-            v for v in nodes[0]["data"]["values"] if v["value"] == "99"
-        )
-        assert pending_entry["record_count"] == 0
-
-    def test_new_source_value_appended_and_tagged(self):
-        const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(
-            const_counts, pending_constants={}, source_parameters={"hz": Parameter(20)}
-        )
-        values = nodes[0]["data"]["values"]
-        assert {v["value"] for v in values} == {"10", "20"}
-        new_entry = next(v for v in values if v["value"] == "20")
-        assert new_entry["record_count"] == 0
-        assert new_entry["is_current_source_value"] is True
-        old_entry = next(v for v in values if v["value"] == "10")
-        assert "is_current_source_value" not in old_entry
+    def test_undeclared_has_no_value_and_says_so(self):
+        [node] = build_parameter_nodes({"hz": {"10": 3}})
+        assert node["data"]["values"] == []
+        assert node["data"]["not_declared"] is True
 
     def test_source_value_matching_existing_db_history_is_tagged_in_place(self):
         const_counts = {"hz": {"10": 3}}
         nodes = build_parameter_nodes(
-            const_counts, pending_constants={}, source_parameters={"hz": Parameter(10)}
+            const_counts, source_parameters={"hz": Parameter(10)}
         )
         values = nodes[0]["data"]["values"]
         assert len(values) == 1
@@ -640,31 +479,9 @@ class TestBuildParameterNodes:
             "is_current_source_value": True,
         }
 
-    def test_source_value_matching_pending_is_tagged_in_place(self):
-        nodes = build_parameter_nodes(
-            {}, pending_constants={"hz": {"99"}}, source_parameters={"hz": Parameter(99)}
-        )
-        values = nodes[0]["data"]["values"]
-        assert len(values) == 1
-        assert values[0]["is_current_source_value"] is True
-
-    def test_source_edit_leaves_stale_db_history_row_intact(self):
-        # Simulates a further source edit: the registry value moved on to
-        # "30", but "10" still has DB run history and must stay visible
-        # (decision #2 -- DB history never vanishes because of a source edit).
-        const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(
-            const_counts, pending_constants={}, source_parameters={"hz": Parameter(30)}
-        )
-        values = nodes[0]["data"]["values"]
-        assert {v["value"] for v in values} == {"10", "30"}
-        old_entry = next(v for v in values if v["value"] == "10")
-        assert old_entry["record_count"] == 3
-        assert "is_current_source_value" not in old_entry
-
     def test_registry_only_constant_with_no_history_still_gets_a_node(self):
         nodes = build_parameter_nodes(
-            {}, pending_constants={}, source_parameters={"hz": Parameter(5)}
+            {}, source_parameters={"hz": Parameter(5)}
         )
         assert len(nodes) == 1
         assert nodes[0]["id"] == "param__hz"
@@ -679,28 +496,22 @@ class TestBuildParameterNodes:
 
     def test_no_source_or_hidden_values_defaults_checked_true(self):
         const_counts = {"hz": {"10": 3}}
-        nodes = build_parameter_nodes(const_counts, pending_constants={})
+        nodes = build_parameter_nodes(const_counts)
         values = nodes[0]["data"]["values"]
         assert values == [{"value": "10", "record_count": 3, "checked": True}]
 
     def test_hidden_value_reported_unchecked(self):
         const_counts = {"hz": {"10": 3, "20": 1}}
         nodes = build_parameter_nodes(
-            const_counts, pending_constants={}, hidden_values={"hz": {"10"}}
+            const_counts, hidden_values={"hz": {"10"}}
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
         assert values == {"10": False, "20": True}
 
     def test_hidden_pending_value_reported_unchecked(self):
-        # A pending value is only ever staged for a constant that already
-        # has DB history or a source declaration (build_parameter_nodes'
-        # all_names union doesn't itself cover a pending-only name -- that
-        # case is a genuinely-new never-run constant, which the GUI shows
-        # via a manual node instead, see pipeline_discovery._seed_step) --
-        # const_counts here keeps this scenario realistic.
         nodes = build_parameter_nodes(
             {"hz": {"5": 1}},
-            pending_constants={"hz": {"99"}},
+            source_parameters={"hz": Parameter(5, 99)},
             hidden_values={"hz": {"99"}},
         )
         values = {v["value"]: v["checked"] for v in nodes[0]["data"]["values"]}
@@ -709,7 +520,6 @@ class TestBuildParameterNodes:
     def test_hidden_new_source_value_reported_unchecked(self):
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(5)},
             hidden_values={"hz": {"5"}},
         )
@@ -730,7 +540,6 @@ class TestParameterNodeSourceLocation:
         p.source_line = 12
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": p},
             entities_file="/proj/src/scistack_entities.toml",
         )
@@ -748,7 +557,6 @@ class TestParameterNodeSourceLocation:
         p.source_line = 42
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": p},
             entities_file="/proj/src/scistack_entities.toml",
         )
@@ -762,7 +570,7 @@ class TestParameterNodeSourceLocation:
         p.source_file = "/proj/src/scistack_entities.toml"
         p.source_line = 12
         nodes = build_parameter_nodes(
-            {}, pending_constants={}, source_parameters={"hz": p}, entities_file=None
+            {}, source_parameters={"hz": p}, entities_file=None
         )
         assert nodes[0]["data"]["declared_in_entities_file"] is False
 
@@ -773,7 +581,6 @@ class TestParameterNodeSourceLocation:
         # ran" comment for why the node still exists.
         nodes = build_parameter_nodes(
             {"hz": {"10": 3}},
-            pending_constants={},
             source_parameters={},
             entities_file="/proj/src/scistack_entities.toml",
         )
@@ -797,7 +604,6 @@ class TestGeneratedValueGroups:
     def test_collapses_to_one_row_with_a_label(self):
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(0, 2, 4, 6)},
             value_groups={"hz": self.RANGE},
         )
@@ -811,7 +617,6 @@ class TestGeneratedValueGroups:
     def test_record_counts_are_summed_across_members(self):
         nodes = build_parameter_nodes(
             {"hz": {"0": 3, "2": 4, "4": 0, "6": 1}},
-            pending_constants={},
             source_parameters={"hz": Parameter(0, 2, 4, 6)},
             value_groups={"hz": self.RANGE},
         )
@@ -820,7 +625,6 @@ class TestGeneratedValueGroups:
     def test_one_hidden_member_unchecks_the_whole_set(self):
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(0, 2, 4, 6)},
             hidden_values={"hz": {"4"}},
             value_groups={"hz": self.RANGE},
@@ -832,7 +636,6 @@ class TestGeneratedValueGroups:
         row, plus the extra value rendered exactly as it always was."""
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(0, 2, 4, 6, 99)},
             value_groups={"hz": self.RANGE},
         )
@@ -853,7 +656,6 @@ class TestGeneratedValueGroups:
         declared — or keep claiming one that is not."""
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(0, 2, 6)},  # "4" is gone
             value_groups={"hz": self.RANGE},
         )
@@ -863,9 +665,9 @@ class TestGeneratedValueGroups:
 
     def test_no_group_leaves_values_exactly_as_before(self):
         with_group = build_parameter_nodes(
-            {"hz": {"10": 3}}, pending_constants={}, value_groups={}
+            {"hz": {"10": 3}}, value_groups={}
         )
-        without = build_parameter_nodes({"hz": {"10": 3}}, pending_constants={})
+        without = build_parameter_nodes({"hz": {"10": 3}})
         assert with_group == without
 
     def test_list_generation_label_shows_members(self):
@@ -898,7 +700,7 @@ class TestParameterMerge:
 
     def test_multi_value_parameter_renders_as_a_parameter_node(self):
         nodes = build_parameter_nodes(
-            {}, pending_constants={}, source_parameters={"hz": Parameter(1, 2)}
+            {}, source_parameters={"hz": Parameter(1, 2)}
         )
         assert len(nodes) == 1
         assert nodes[0]["type"] == "parameterNode"
@@ -916,7 +718,7 @@ class TestParameterMerge:
 
     def test_all_declared_values_badged_as_current_source(self):
         nodes = build_parameter_nodes(
-            {}, pending_constants={}, source_parameters={"hz": Parameter(10, 20)}
+            {}, source_parameters={"hz": Parameter(10, 20)}
         )
         values = nodes[0]["data"]["values"]
         assert [v["value"] for v in values] == ["10", "20"]
@@ -928,7 +730,6 @@ class TestParameterMerge:
         whatever the count."""
         nodes = build_parameter_nodes(
             {},
-            pending_constants={},
             source_parameters={"hz": Parameter(10, 20)},
             hidden_values={"hz": {"20"}},
         )
@@ -941,7 +742,6 @@ class TestParameterMerge:
         old sweep node could not express."""
         nodes = build_parameter_nodes(
             {"hz": {"5": 3}},
-            pending_constants={},
             source_parameters={"hz": Parameter(10)},
         )
         values = {v["value"]: v for v in nodes[0]["data"]["values"]}
@@ -2370,7 +2170,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-1",
             {"type": "variableNode", "label": "MyVar", "config": None},
-            pending_constants={},
             manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
@@ -2381,25 +2180,23 @@ class TestBuildManualNode:
         assert n["data"]["run_state"] == "red"
         assert n["data"]["total_records"] == 0
 
-    def test_constant_node_with_pending(self):
+    def test_an_undeclared_parameter_node_has_no_value(self):
         n = build_manual_node(
             "uuid-2",
             {"type": "parameterNode", "label": "hz", "config": None},
-            pending_constants={"hz": {"42"}},
             manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
             matlab_functions=set(),
         )
         assert n["type"] == "parameterNode"
-        vals = {v["value"] for v in n["data"]["values"]}
-        assert "42" in vals
+        assert n["data"]["values"] == []
+        assert n["data"]["not_declared"] is True
 
     def test_function_node(self):
         n = build_manual_node(
             "uuid-3",
             {"type": "functionNode", "label": "my_fn", "config": None},
-            pending_constants={},
             manual_fn_state="pending",
             resolved_input_params={"signal": "Raw"},
             resolved_output_types=["Filtered"],
@@ -2414,7 +2211,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-4",
             {"type": "functionNode", "label": "my_fn", "config": None},
-            pending_constants={},
             manual_fn_state="red",
             resolved_input_params={},
             resolved_output_types=[],
@@ -2426,7 +2222,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-5",
             {"type": "pathInputNode", "label": "mypath", "config": None},
-            pending_constants={},
             manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
@@ -2439,7 +2234,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-6",
             {"type": "functionNode", "label": "fn", "config": None},
-            pending_constants={},
             manual_fn_state=None,
             resolved_input_params={},
             resolved_output_types=[],
@@ -2819,6 +2613,115 @@ class TestGroupCallSitesByWiring:
             fn_node_id(*b),
         }
 
+    def test_one_row_per_call_not_per_output(self):
+        """scidb reports a variant per output type; one call is one chip."""
+        agg = AggregatedData()
+        fkey = ("two", "a" * 16)
+        agg.fn_input_params[fkey] = {"signal": "Raw"}
+        agg.fn_outputs[fkey] = {"Left", "Right"}
+        agg.fn_constants[fkey] = {"k"}
+        agg.fn_variants_map[fkey] = [
+            {"output_type": out, "constants": {"k": 1}, "run_options": options}
+            for options in ("distribute=group", "distribute=trial")
+            for out in ("Left", "Right")
+        ]
+
+        grouped, _, _ = group_call_sites_by_wiring(
+            agg, {}, token_for=identity_token, is_current=_all_current
+        )
+
+        [rows] = grouped.fn_variants_map.values()
+        # A call id does not tell two distribute targets apart; the rows must.
+        assert [r["distinguishing_options"] for r in rows] == [
+            "distribute=group",
+            "distribute=trial",
+        ]
+
+    def test_a_wiring_the_node_moved_on_from_gives_no_rows(self):
+        """Outputs changed from Left+Right to Left+Other: the old wiring's rows
+        stayed and the new ones were added, with states of their own."""
+        agg = AggregatedData()
+        old, new = ("two", "c#old"), ("two", "c#new")
+        for fkey, outs, values in (
+            (old, ("Left", "Right"), (20, 50)),
+            (new, ("Left", "Other"), (20,)),
+        ):
+            agg.fn_input_params[fkey] = {"signal": "Raw"}
+            agg.fn_outputs[fkey] = set(outs)
+            agg.fn_constants[fkey] = {"k"}
+            agg.fn_variants_map[fkey] = [
+                {"output_type": out, "constants": {"k": v}}
+                for v in values
+                for out in outs
+            ]
+        agg.const_fns["k"] = {old, new}
+        current = wiring_id("two", {"signal": "Raw"}, {"Left", "Other"}, {})
+
+        grouped, _, _ = group_call_sites_by_wiring(
+            agg,
+            {fn_node_id(*old): "red", fn_node_id(*new): "green"},
+            current_values={"k": {"20", "50"}},
+            token_for=lambda _fn, _wiring: "node",
+            is_current=lambda _fn, wiring: wiring == current,
+        )
+
+        rows = grouped.fn_variants_map[("two", "node")]
+        # 50 ran only with the old outputs: it is "not run", and only that.
+        assert [(r["constants"]["k"], r["state"], bool(r.get("staged"))) for r in rows] == [
+            (20, "green", False),
+            ("50", "pending", True),
+        ]
+
+    @staticmethod
+    def _rewired_states(*, ran_as_current):
+        """``two`` read Old, was rewired to read New; ``after`` reads its
+        output. The old wiring is red. Returns the final node states."""
+        from scistack_gui.domain.graph_builder import superseded_fkeys
+        from scistack_gui.domain.run_state import propagate_run_states
+
+        agg = AggregatedData()
+        old, new, after = ("two", "a" * 16), ("two", "b" * 16), ("after", "c" * 16)
+        sites = {old: ("Old", "Mid"), after: ("Mid", "End")}
+        if ran_as_current:
+            sites[new] = ("New", "Mid")
+        for fkey, (source, out) in sites.items():
+            agg.fn_input_params[fkey] = {"signal": source}
+            agg.fn_outputs[fkey] = {out}
+        current = wiring_id("two", {"signal": "New"}, {"Mid"}, {})
+
+        def token_for(fn, _wiring):
+            return f"{fn}-node"
+
+        def is_current(fn, wiring):
+            return fn != "two" or wiring == current
+
+        superseded = superseded_fkeys(
+            agg.fn_input_params,
+            agg.fn_outputs,
+            agg.path_inputs,
+            token_for=token_for,
+            is_current=is_current,
+        )
+        assert superseded == ({old} if ran_as_current else set())
+        own = {f: "red" if f == old else "green" for f in sites}
+        states = propagate_run_states(
+            own, agg.fn_input_params, agg.fn_outputs, hidden_fkeys=superseded
+        )
+        _, node_states, _ = group_call_sites_by_wiring(
+            agg, states, token_for=token_for, is_current=is_current
+        )
+        return node_states
+
+    def test_an_old_wiring_does_not_colour_the_node_or_what_follows(self):
+        states = self._rewired_states(ran_as_current=True)
+        assert states[fn_node_id("two", "two-node")] == "green"
+        assert states["var__Mid"] == "green"
+        assert states[fn_node_id("after", "after-node")] == "green"
+
+    def test_a_node_never_run_as_its_current_wiring_keeps_its_state(self):
+        states = self._rewired_states(ran_as_current=False)
+        assert states[fn_node_id("two", "two-node")] == "red"
+
     def test_different_wiring_stays_separate(self):
         agg = AggregatedData()
         k1 = ("bp", "a" * 16)
@@ -2834,14 +2737,14 @@ class TestGroupCallSitesByWiring:
 
         assert len(grouped.fn_input_params) == 2
 
-    def test_staged_pending_value_synthesizes_row_and_pending_state(self):
+    def test_a_value_not_run_synthesizes_a_row_and_pending_state(self):
         agg, a, b = _two_site_agg()
         states = {fn_node_id(*a): "green", fn_node_id(*b): "green"}
 
         grouped, node_states, _ = group_call_sites_by_wiring(
             agg,
             states,
-            pending_constants={"low_hz": {"99"}},
+            current_values={"low_hz": {"99"}},
             token_for=identity_token,
             is_current=_all_current,
         )
@@ -2855,7 +2758,7 @@ class TestGroupCallSitesByWiring:
         # A green group with a staged value downgrades to pending, not red.
         assert node_states[fn_node_id("bp", wid)] == "pending"
 
-    def test_group_already_covering_staged_value_stays_green(self):
+    def test_a_group_that_ran_the_value_stays_green(self):
         """Regression for the bug where running one of two compute_rolling_vo2
         nodes (sharing a constant, different signals) left it stuck on
         "pending" until the sibling node was also (re)run. Once a group's
@@ -2879,7 +2782,7 @@ class TestGroupCallSitesByWiring:
         grouped, node_states, _ = group_call_sites_by_wiring(
             agg,
             states,
-            pending_constants={"window_seconds": {"25"}},
+            current_values={"window_seconds": {"25"}},
             token_for=identity_token,
             is_current=_all_current,
         )
@@ -3860,7 +3763,7 @@ class TestDeclaredOnlyNodesStartOffCanvas:
 
     def _declared_graph(self):
         nodes = build_parameter_nodes(
-            {}, pending_constants={}, source_parameters={"hz": Parameter(20)}
+            {}, source_parameters={"hz": Parameter(20)}
         )
         nodes += build_path_input_nodes({"raw": {**self.PI_ENTRY, "functions": set()}})
         return nodes
@@ -3886,18 +3789,12 @@ class TestDeclaredOnlyNodesStartOffCanvas:
         from scistack_gui.domain.scope_filter import DECLARED_ONLY
 
         param = build_parameter_nodes(
-            {"hz": {"20": 3}}, pending_constants={}, source_parameters={"hz": Parameter(20)}
-        )
-        # A pending value never makes a node on its own (nodes come from
-        # history or source) — it un-flags a DECLARED Parameter.
-        pending = build_parameter_nodes(
-            {}, pending_constants={"hz": {"5"}}, source_parameters={"hz": Parameter(20)}
+            {"hz": {"20": 3}}, source_parameters={"hz": Parameter(20)}
         )
         pi = build_path_input_nodes(
             {"raw": {**self.PI_ENTRY, "functions": {(("load", "c1"), "path")}}}
         )
         assert not param[0]["data"][DECLARED_ONLY]
-        assert not pending[0]["data"][DECLARED_ONLY]
         assert not pi[0]["data"][DECLARED_ONLY]
 
     def test_new_database_root_canvas_is_blank(self):

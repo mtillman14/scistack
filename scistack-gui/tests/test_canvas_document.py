@@ -23,7 +23,6 @@ from scistack_gui.domain.adoption import (
     edge_subject,
     node_subject,
     plan_adoption,
-    value_subject,
 )
 
 
@@ -62,7 +61,7 @@ FN = "fn__f__0123456789abcdef"
 
 
 class TestPlanAdoption:
-    def _plan(self, *, manual=None, drawn=(), adopted=(), visible=None, values=None, stated=None):
+    def _plan(self, *, manual=None, drawn=(), adopted=(), visible=None):
         nodes = [_n("var__Raw"), _n(FN, "functionNode", "f"), _n("var__Out")]
         edges = [_e("var__Raw", FN, "x"), _e(FN, "var__Out")]
         from scistack_gui.domain.graph_builder import connection_id
@@ -78,8 +77,6 @@ class TestPlanAdoption:
             adopted=set(adopted),
             visible=vis,
             visible_edge_ids={e["id"] for e in edges},
-            recorded_values=values or {},
-            stated_values=stated or {},
         ), edges
 
     def test_everything_drawn_is_adopted_under_its_own_id(self):
@@ -112,12 +109,6 @@ class TestPlanAdoption:
         plan, _ = self._plan(visible={"var__Raw": ["main", "pipe_x"], FN: ["pipe_x"], "var__Out": ["main"]})
         scope_of = {n[0]: n[3] for n in plan.nodes}
         assert scope_of["var__Raw"] == "main" and scope_of[FN] == "pipe_x"
-
-    def test_recorded_values_become_stated_once(self):
-        plan, _ = self._plan(values={"low_hz": {"20": 4, "30": 2}}, stated={"low_hz": {"30"}})
-        assert plan.values == [("low_hz", "20")]
-        plan2, _ = self._plan(values={"low_hz": {"20": 4}}, adopted={value_subject("low_hz", "20")})
-        assert plan2.values == []
 
 
 def edges_of(edges):
@@ -258,11 +249,6 @@ class TestAdoption:
         notices = [w for w in graph.get("warnings", []) if w.get("kind") == "adopted"]
         assert len(notices) == 1 and "bandpass_filter" in notices[0]["message"]
 
-    def test_recorded_values_are_stated_not_pending(self, client, populated_db):
-        _graph(client)
-        assert "20" in ps.get_stated_constants(populated_db).get("low_hz", set())
-        assert not ps.get_pending_constants(populated_db).get("low_hz")
-
     def test_adoption_writes_an_audit_event(self, client, populated_db):
         _graph(client)
         rows = populated_db._duck.fetchall(
@@ -384,12 +370,12 @@ class TestClearDataKeepsTheCanvas:
         plan = clear_data_plan(populated_db)
         clear_data(populated_db, "test", plan["fingerprint"])
         targets = derive_target_for_node(populated_db, bp_node_id)
-        assert targets, "the stored edges and stated values are enough to run"
+        assert targets, "the stored edges and the declared value are enough to run"
         for t in targets:
             assert wiring_id(
                 "bandpass_filter", variable_types_view(t["bindings"]), {t["output_type"]}, {}
             ) == recorded
-        assert {t["constants"]["low_hz"] for t in targets} == {20}, "stated '20' runs as 20"
+        assert {t["constants"]["low_hz"] for t in targets} == {20}, "the declared value"
 
     def test_a_stale_fingerprint_is_refused(self, client, populated_db):
         from scistack_gui.services.clear_service import clear_data

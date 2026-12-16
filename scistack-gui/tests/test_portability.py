@@ -257,13 +257,8 @@ class TestExportImportCrossDatabase:
     def test_globals_created_fresh_when_absent_locally(
         self, client_with_variable_file, tmp_path
     ):
-        # "export_gain", NOT "low_hz" — "low_hz" is the exact constant
-        # name+value (20) conftest's seeded bandpass_filter already has in
-        # REAL DB history, so pending "low_hz"=20 would get silently
-        # stripped by auto_clean_pending_constants (an existing, correct
-        # feature: pending values that duplicate real history are
-        # redundant) the next time this scope's graph rebuilds — nothing
-        # to do with export/import, a name collision with the fixture.
+        # "export_gain" is a Parameter node nothing declares: its name travels,
+        # and it has no value to send.
         client = client_with_variable_file
         from scistack_gui.project import registry
 
@@ -284,15 +279,13 @@ class TestExportImportCrossDatabase:
         client.put("/api/layout/sw_a", json={
             "x": 0, "y": 0, "node_type": "parameterNode", "label": "window_seconds", "pipeline_id": pid,
         })
-        client.put("/api/parameters/export_gain/pending/20")
-        client.put("/api/parameters/export_gain/pending/40")
         client.put("/api/layout/const_a", json={
             "x": 0, "y": 0, "node_type": "parameterNode", "label": "export_gain", "pipeline_id": pid,
         })
 
         source_db = get_db()
         document = export_pipeline(source_db, pid)
-        assert document["constants"] == {"export_gain": ["20", "40"]}
+        assert document["constants"] == {"export_gain": []}
         assert [p["name"] for p in document["path_inputs"]] == ["gait_data"]
         assert [s["name"] for s in document["sweeps"]] == ["window_seconds"]
 
@@ -324,7 +317,7 @@ class TestExportImportCrossDatabase:
         assert display["template"] == "{subject}.csv"
         assert [a["template"] for a in display["alternate_templates"]] == ["alt.csv"]
         assert list(sweeps["window_seconds"].alternatives) == [10, 20, 30]
-        assert set(ps.get_pending_constants(target_db).get("export_gain", set())) == {"20", "40"}
+        assert "export_gain" not in sweeps
 
 
 class TestSubmoduleContentDedup:

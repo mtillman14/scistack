@@ -14,7 +14,7 @@ the same methods Pipeline.plan() itself calls internally). MATLAB
 generation cannot do that (registry.get_function, which
 build_backend_pipeline needs for a live callable, only ever resolves
 Python functions) — but the underlying target/input RESOLUTION
-(derive_target_for_node, apply_pending_overrides, filter_hidden_targets,
+(derive_target_for_node, filter_hidden_targets,
 build_run_inputs) turns out to already be language-agnostic (see plan
 doc), so the MATLAB path reuses all of that and only adds its own driving
 loop, its own type-level topological sort, and a MATLAB-syntax
@@ -421,8 +421,10 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     from scistack_gui.services.execution_service import (
         _discard_compiled,
         build_backend_pipeline,
+        refuse_valueless_parameters,
     )
 
+    refuse_valueless_parameters(db, pipeline_id)
     built: dict = {}
     try:
         pipe = build_backend_pipeline(db, pipeline_id, built)
@@ -445,6 +447,7 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     # The tab's key scope (`task = ROM`): the script's steps run inside it,
     # as the GUI's run does (scidb.within_key_scope).
     from scistack_gui.services import key_scope_service
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
 
     tab_scope = key_scope_service.pipeline_values(db, pipeline_id)
     header_len = len(lines)
@@ -499,6 +502,18 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
             *body,
         ]
         logger.info("[export] %s: steps written within key scope %s", pipeline_id, tab_scope)
+
+    # Values unticked on this canvas: the steps below leave their records out,
+    # as the GUI's run does. (A script reads the declared values itself.)
+    unused = CanvasFacts(db).on(pipeline_id).get("unused")
+    if unused and len(lines) > header_len:
+        body = [("    " + line if line else line) for line in lines[header_len:]]
+        lines[header_len:] = [
+            "from scidb.store import canvas_facts",
+            "",
+            f"with canvas_facts.within({{'unused': {unused!r}}}):",
+            *body,
+        ]
 
     skip_lines, warnings = _skip_comments(db, pipeline_id, "#")
     lines.extend(skip_lines)
@@ -661,7 +676,7 @@ def _matlab_header(db) -> str:
 def _matlab_steps(db, pipeline_ids: list) -> list:
     """[(fn_label, target), ...] across the whole closure — mirrors
     build_backend_pipeline's own per-node loop body (derive_target_for_node
-    + apply_pending_overrides + filter_hidden_targets + dedup), minus the
+    + filter_hidden_targets + dedup), minus the
     for_each(...) call, since there's no compiled Pipeline to walk for
     MATLAB (registry.get_function only resolves Python callables)."""
     from scistack_gui.stores import pipeline_store as ps
@@ -671,7 +686,6 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
     )
     from scistack_gui.services.execution_service import (
         _scope_function_node_ids,
-        apply_pending_overrides,
         derive_target_for_node,
     )
 
@@ -681,8 +695,6 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
     from scistack_gui.project.registry import resolve_function
     from scistack_gui.project.step_names import step_name_of
     from scistack_gui.services import where_service
-
-    pending_consts = ps.get_pending_constants(db)
 
     from scistack_gui.domain.visibility import Visibility
 
@@ -696,9 +708,7 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
                 continue
             # The node's own canvas's hides (domain.visibility, the one owner).
             hidden_ids = vis.hidden_node_ids(vis.canvas_of_node(node_id))
-            targets = apply_pending_overrides(
-                derive_target_for_node(db, node_id), pending_consts
-            )
+            targets = derive_target_for_node(db, node_id)
             # The step's OWN run options: identity-bearing, so defaults here
             # filtered against the call_id of a call this script will never
             # make, and the emitted `scidb.for_each` ran non-distributed
@@ -708,7 +718,7 @@ def _matlab_steps(db, pipeline_ids: list) -> list:
             )
             targets = filter_hidden_targets(
                 targets, fn_label, hidden_call_ids_for_fn(hidden_ids, fn_label),
-                pending_consts, options,
+                options,
             )
             seen_keys: set = set()
             for target in targets:
@@ -826,6 +836,12 @@ def _generate_matlab_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
         scope_text = json.dumps(tab_scope).replace("'", "''")
         lines += [f"py.scidb.store.key_scope.set_ambient('{scope_text}');", ""]
         logger.info("[export] %s: steps written within key scope %s", pipeline_id, tab_scope)
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    unused = CanvasFacts(db).on(pipeline_id).get("unused") if order else None
+    if unused:
+        text = json.dumps({"unused": unused}).replace("'", "''")
+        lines += [f"py.scidb.store.canvas_facts.set_ambient('{text}');", ""]
     for i in order:
         fn_label, target, options = steps[i]
         inputs = build_run_inputs(target, fn_label, db, node_id=target.get("node_id"))
@@ -855,6 +871,8 @@ def _generate_matlab_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
 
     if tab_scope:
         lines += ["py.scidb.store.key_scope.set_ambient(py.None);", ""]
+    if unused:
+        lines += ["py.scidb.store.canvas_facts.set_ambient(py.None);", ""]
 
     skip_lines, warnings = _skip_comments(db, pipeline_id, "%")
     from scistack_gui.services.matlab_command_service import unapplied_bindings

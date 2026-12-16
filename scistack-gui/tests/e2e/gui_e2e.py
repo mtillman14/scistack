@@ -448,6 +448,21 @@ def handle(node_loc, kind: str, handle_id: str | None = None):
     return node_loc.locator(sel).first
 
 
+#: What is under a point of the page, and whether a line is being drawn: the
+#: facts a failed ``connect`` needs (a covered or moved handle, a drag that a
+#: redraw cancelled).
+_AT_POINT_JS = """([x, y]) => {
+  const e = document.elementFromPoint(x, y);
+  const node = e && e.closest('.react-flow__node');
+  return {
+    handle: e?.getAttribute('data-handleid') ?? (e?.classList.contains('react-flow__handle') ? '(unnamed)' : null),
+    element: e ? `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).slice(0, 80)}` : null,
+    node: node?.getAttribute('data-id') ?? null,
+    drawing: document.querySelector('.react-flow__connection') !== null,
+  };
+}"""
+
+
 def connect(page, server, src, dst, what: str) -> None:
     """Draw a line from handle *src* to handle *dst* with the mouse, then
     wait until the server has stored it.
@@ -459,11 +474,24 @@ def connect(page, server, src, dst, what: str) -> None:
     before_drawn = page.locator(".react-flow__edge").count()
     before_stored = len(api_get(server, "pipeline")["edges"])
     a, b = src.bounding_box(), dst.bounding_box()
-    page.mouse.move(a["x"] + a["width"] / 2, a["y"] + a["height"] / 2)
+    start = [a["x"] + a["width"] / 2, a["y"] + a["height"] / 2]
+    end = [b["x"] + b["width"] / 2, b["y"] + b["height"] / 2]
+    page.mouse.move(*start)
+    seen = {"start": page.evaluate(_AT_POINT_JS, start)}
     page.mouse.down()
-    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=12)
+    page.mouse.move(*end, steps=12)
+    seen["end"] = page.evaluate(_AT_POINT_JS, end)
     page.mouse.up()
-    page.wait_for_function(f"document.querySelectorAll('.react-flow__edge').length > {before_drawn}")
+    try:
+        page.wait_for_function(f"document.querySelectorAll('.react-flow__edge').length > {before_drawn}")
+    except Exception as exc:
+        shot = screenshot(page, server, "connect-failed")
+        raise AssertionError(
+            f"{what}: no line was drawn ({type(exc).__name__})\n"
+            f"at the start, before the press: {seen['start']}\nat the end, before the release: {seen['end']}\n"
+            f"source handle {a} -> now {src.bounding_box()}\ntarget handle {b} -> now {dst.bounding_box()}\n"
+            f"screenshot: {shot}\nserver log: {server['log']}"
+        ) from exc
     t0 = time.monotonic()
     while len(api_get(server, "pipeline")["edges"]) <= before_stored:
         assert time.monotonic() - t0 < STEP_TIMEOUT_MS / 1000, (

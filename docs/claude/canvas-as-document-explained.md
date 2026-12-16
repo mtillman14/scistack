@@ -1,5 +1,11 @@
 # The canvas as a document, explained from the ground up
 
+> **Changed 2026-12-16.** Parameter values are no longer part of the document.
+> "Pending" and "stated" values, and recorded rows supplying constants (D1), are
+> gone: a Parameter's values are its declaration's. See
+> `scistack-gui-pending-constants.md`. What this page says about them below is how
+> it worked before.
+
 *Written 2026-10-21 as a plain-language companion to
 `.claude/plan-canvas-as-document.md`. Built 2026-10-22 (all stages; pytest
 unrun at the time of writing): see Part 8 for where each piece lives. Parts

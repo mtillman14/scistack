@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from scistack_gui.ids import ROOT_SCOPE, param_node_id, strip_placement
+from scistack_gui.ids import ROOT_SCOPE, strip_placement
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +43,6 @@ def edge_subject(connection: str) -> str:
     return f"edge:{connection}"
 
 
-def value_subject(param: str, value: str) -> str:
-    return f"value:{param}={value}"
-
-
 def combo_subject(fn_name: str, call_id: str) -> str:
     return f"combo:{fn_name}:{call_id}"
 
@@ -62,7 +58,6 @@ class AdoptionPlan:
     #: ``sourceHandle``, ``targetHandle``
     edges: list[dict] = field(default_factory=list)
     #: ``(Parameter, value)`` to state
-    values: list[tuple[str, str]] = field(default_factory=list)
     #: ``(node_id, config)`` a node is stored with -- a Merge node's recorded
     #: ``mergeHow``, so a canvas re-run joins as history did.
     configs: list[tuple[str, dict]] = field(default_factory=list)
@@ -71,7 +66,7 @@ class AdoptionPlan:
 
     @property
     def empty(self) -> bool:
-        return not (self.nodes or self.edges or self.values)
+        return not (self.nodes or self.edges)
 
     @property
     def node_ids(self) -> set[str]:
@@ -88,8 +83,7 @@ class AdoptionPlan:
     def summary(self) -> str:
         return (
             f"{len(self.nodes)} node(s) ({len(self.functions())} step(s): "
-            f"{', '.join(self.functions()) or '-'}), {len(self.edges)} edge(s), "
-            f"{len(self.values)} value(s)"
+            f"{', '.join(self.functions()) or '-'}), {len(self.edges)} edge(s)"
         )
 
 
@@ -127,8 +121,6 @@ def plan_adoption(
     adopted: "set[str] | frozenset[str]",
     visible: dict[str, list[str]],
     visible_edge_ids: "set[str] | frozenset[str]",
-    recorded_values: dict[str, dict],
-    stated_values: dict[str, set[str]],
 ) -> AdoptionPlan:
     """What to store so the document holds everything this build would draw.
 
@@ -139,9 +131,8 @@ def plan_adoption(
     * ``visible`` / ``visible_edge_ids``: :func:`visibility_by_node`. A node
       or edge no canvas draws (an unplaced declared-only Parameter, say) is
       not adopted: it is not on the canvas today either.
-    * ``recorded_values``: ``AggregatedData.const_counts``
-      (``{Parameter: {value: record count}}``); ``stated_values``: every
-      value that already has a statement (pending or stated).
+    A Parameter's VALUES are never stored: they are its declaration's
+    (``domain.parameter_values``).
 
     A node's scope is the first canvas it is drawn on, root first. Its other
     placements keep resolving through their ``{id}::{scope}`` positions
@@ -201,16 +192,6 @@ def plan_adoption(
         plan.edges.append(edge)
         plan.subjects.append((subject, tgt, (visible.get(tgt) or [ROOT_SCOPE])[0]))
 
-    for param, counts in sorted((recorded_values or {}).items()):
-        have = stated_values.get(param, set())
-        for value in sorted(counts or {}):
-            if value in have:
-                continue
-            subject = value_subject(param, value)
-            if subject in adopted:
-                continue
-            plan.values.append((param, value))
-            plan.subjects.append((subject, str(param_node_id(param)), ROOT_SCOPE))
     return plan
 
 

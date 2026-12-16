@@ -1,0 +1,293 @@
+"""A replaced Parameter value's records are not used by later runs
+(.claude/plan-replaced-values-do-not-flow.md, user decision 2026-12-16).
+
+``sheet = "a"`` ran, then the declaration became ``"b"`` and it ran again. An
+unnamed input gets b's records only. The old ones are kept, and a load that
+names them still gets them. The declaration is a real entities file: it is
+what a script reads.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+
+import pytest
+from scidb import AcrossVariants, BaseVariable, Variant, configure_database, for_each
+from scidb.inspect.variant_cards import build_variant_cards
+from scidb.model.exceptions import NotFoundError
+from scidb.project import entities
+from scidb.provenance.query import (
+    expected_invocations_for_function,
+    present_invocation_schema_pairs,
+)
+from scidb.run.foreach_config import _compute_fn_hash
+from scidb.store import canvas_facts
+from scidb.store.variant_pins import pin_variant
+
+
+class RvTable(BaseVariable):
+    pass
+
+
+class RvOther(BaseVariable):
+    pass
+
+
+class RvBmi(BaseVariable):
+    pass
+
+
+class RvGroup(BaseVariable):
+    pass
+
+
+def rv_read(sheet, n):
+    return f"{sheet}:{n}"
+
+
+def rv_bmi(table):
+    return f"bmi({table})"
+
+
+def rv_group(bmi):
+    return f"group({bmi})"
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    """``declare(sheet=["a"])`` writes the entities file this process reads."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scistack.toml").write_text('entities_file = "e.toml"\n')
+
+    def declare(**values):
+        lines = [f"{name} = {list(value)!r}" for name, value in values.items()]
+        (tmp_path / "e.toml").write_text("[parameters]\n" + "\n".join(lines) + "\n")
+        entities.clear_cache()
+        got = entities.load_for_project().parameters
+        assert {n: list(p.values) for n, p in got.items()} == {
+            n: list(v) for n, v in values.items()
+        }, "the fixture wrote a file scidb reads differently"
+
+    db = configure_database(tmp_path / "rv.duckdb", ["subject"])
+    yield declare
+    db.close()
+    entities.clear_cache()
+    os.chdir("/")
+
+
+def _read(sheet, *, output=RvTable, parameter="sheet", subjects=("1", "2")):
+    for_each(
+        rv_read,
+        inputs={"sheet": sheet, "n": 1},
+        outputs=[output],
+        parameter_names={"sheet": parameter} if parameter else None,
+        subject=list(subjects),
+    )
+
+
+def _bmi(table=RvTable, subjects=("1", "2")):
+    """What rv_bmi was called with, by running it."""
+    calls = []
+
+    def rv_bmi(table):
+        calls.append(table)
+        return f"bmi({table})"
+
+    for_each(
+        rv_bmi, inputs={"table": table}, outputs=[RvBmi], subject=list(subjects),
+        skip_computed=False,
+    )
+    return sorted(calls)
+
+
+class TestWhatTheStepBelowGets:
+    def test_a_replaced_value_is_not_used(self, project, caplog):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b")
+        with caplog.at_level(logging.INFO):
+            assert _bmi() == ["b:1", "b:1"]
+        assert any("sheet" in m and "'a'" in m and "replaced" in m for m in caplog.messages)
+
+    def test_an_added_value_flows_beside_the_first(self, project):
+        project(sheet=["a", "b"])
+        _read("a")
+        _read("b")
+        assert _bmi() == ["a:1", "a:1", "b:1", "b:1"]
+
+    def test_a_value_taken_out_of_a_list_stops(self, project):
+        project(sheet=["a", "b"])
+        _read("a")
+        _read("b")
+        project(sheet=["b"])
+        assert _bmi() == ["b:1", "b:1"]
+
+    def test_putting_the_value_back_brings_its_records_back(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b")
+        project(sheet=["a"])
+        assert _bmi() == ["a:1", "a:1"]
+
+    def test_where_the_new_value_has_not_run_there_is_nothing(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b", subjects=["1"])
+        assert _bmi() == ["b:1"], "subject 2 is skipped, not run on the old table"
+
+    def test_matlabs_float_is_the_declared_integer(self, project):
+        project(sheet=[6])
+        _read(6.0, parameter="sheet")
+        assert _bmi() == ["6:1", "6:1"]
+
+    def test_the_same_argument_fed_by_two_parameters(self, project):
+        """read_excel.sheet_name is one argument name for both steps, so the
+        argument cannot decide; the Parameter recorded on each step does."""
+        project(rom=["ROM"], demo=["D1"])
+        _read("ROM", parameter="rom", output=RvOther)
+        _read("D1", parameter="demo")
+        project(rom=["ROM"], demo=["D2"])
+        _read("D2", parameter="demo")
+        assert _bmi(RvOther) == ["ROM:1", "ROM:1"]
+        assert _bmi(RvTable) == ["D2:1", "D2:1"]
+
+    def test_a_wrong_value_recorded_under_the_parameter(self, project):
+        """The 52 ROM rows saved as Demographics."""
+        project(demo=["D1"])
+        _read("ROM", parameter="demo")
+        _read("D1", parameter="demo")
+        assert _bmi() == ["D1:1", "D1:1"]
+
+    def test_two_steps_down(self, project):
+        project(sheet=["a"])
+        _read("a")
+        _bmi()
+        project(sheet=["b"])
+        _read("b")
+        _bmi()
+        seen = []
+
+        def rv_group(bmi):
+            seen.append(bmi)
+            return bmi
+
+        for_each(rv_group, inputs={"bmi": RvBmi}, outputs=[RvGroup], subject=["1", "2"])
+        assert sorted(seen) == ["bmi(b:1)", "bmi(b:1)"]
+
+
+class TestWhatIsLeftAlone:
+    def test_an_undeclared_name_and_a_plain_constant(self, project):
+        project(other=[1])
+        _read("a")  # recorded under `sheet`, which nothing declares
+        _read("b", parameter=None)
+        assert _bmi() == ["a:1", "a:1", "b:1", "b:1"]
+
+
+class TestWhatTheCanvasSays:
+    """Decisions 1 and 2: unticking a value, and rewiring a step."""
+
+    def test_an_unticked_value_stops_only_under_that_canvas(self, project):
+        project(sheet=["a", "b"])
+        _read("a")
+        _read("b")
+        with canvas_facts.within({"unused": {"sheet": ["a"]}}):
+            assert _bmi() == ["b:1", "b:1"]
+        assert _bmi() == ["a:1", "a:1", "b:1", "b:1"], "a script has no ticks"
+
+    def test_a_rewired_step_uses_the_new_parameters_records(self, project):
+        project(rom=["ROM"], demo=["D1"])
+        _read("ROM", parameter="rom")
+        _read("D1", parameter="demo")
+        facts = {"fed_by": {"RvTable": {"rv_read.sheet": ["demo"]}}}
+        with canvas_facts.within(facts):
+            assert _bmi() == ["D1:1", "D1:1"]
+
+    def test_a_renamed_parameter_keeps_its_results(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet_name=["a"], sheet=["other"])
+        with canvas_facts.within({"fed_by": {"RvTable": {"rv_read.sheet": ["sheet_name"]}}}):
+            assert _bmi() == ["a:1", "a:1"]
+
+    def test_the_facts_survive_the_trip_through_matlab(self, project):
+        project(sheet=["a", "b"])
+        _read("a")
+        _read("b")
+        canvas_facts.set_ambient(json.dumps({"unused": {"sheet": ["a"]}}))
+        try:
+            assert _bmi() == ["b:1", "b:1"]
+        finally:
+            canvas_facts.set_ambient(None)
+
+
+class TestAskingForItStillWorks:
+    @pytest.fixture
+    def replaced(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b")
+
+    def test_load(self, replaced):
+        assert RvTable.load(subject="1").data == "b:1", "was: ambiguous, two variants"
+        assert RvTable.load(subject="1", sheet="a").data == "a:1"
+
+    def test_a_named_variant_and_across_variants(self, replaced):
+        assert _bmi(Variant(RvTable, sheet="a")) == ["a:1", "a:1"]
+        assert _bmi(AcrossVariants(RvTable), subjects=["1"]) == ["a:1", "b:1"]
+
+    def test_a_pin_on_the_old_value_wins(self, replaced):
+        pin_variant(_db(), RvTable, {"rv_read.sheet": "a", "rv_read.n": 1}, reason="compare")
+        assert _bmi() == ["a:1", "a:1"]
+
+    def test_nothing_current_is_not_found(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        with pytest.raises(NotFoundError):
+            RvTable.load(subject="1")
+
+
+def _db():
+    from scidb.store.database import get_database
+
+    return get_database()
+
+
+class TestEveryoneAgrees:
+    def test_node_state_expects_what_the_run_gets(self, project):
+        project(sheet=["a"])
+        _read("a")
+        for_each(rv_bmi, inputs={"table": RvTable}, outputs=[RvBmi], subject=["1", "2"])
+        fn_hash = _compute_fn_hash(rv_bmi)
+
+        def missing():
+            expected = expected_invocations_for_function(_db(), "rv_bmi", fn_hash)
+            ran = _db()._duck.fetchall(
+                "SELECT invocation_id FROM _invocation WHERE function_name = 'rv_bmi'"
+            )
+            present = present_invocation_schema_pairs(_db()._duck, [r[0] for r in ran])
+            return len(expected - present)
+
+        assert missing() == 0
+        project(sheet=["b"])
+        _read("b")
+        assert missing() == 2, "b's tables have not been through rv_bmi"
+        for_each(rv_bmi, inputs={"table": RvTable}, outputs=[RvBmi], subject=["1", "2"])
+        assert missing() == 0, "and the old value does not keep it waiting"
+
+    def test_the_replaced_cards_are_not_current(self, project):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b")
+        cards = build_variant_cards(_db(), "RvTable").cards
+        assert {c.selection["rv_read.sheet"]: c.is_default for c in cards} == {
+            "a": False,
+            "b": True,
+        }

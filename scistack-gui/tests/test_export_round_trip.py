@@ -27,7 +27,7 @@ import numpy as np
 import pytest
 
 import scistack_gui.runtime.db as _gui_db
-from scidb import configure_database
+from scidb import Parameter, configure_database
 from scistack_gui.stores import pipeline_store
 from scistack_gui.project import registry as _registry
 from tests.run_wait import wait_for_runs
@@ -100,7 +100,7 @@ def project(tmp_path, monkeypatch):
     layout_store.write_manual_node("var__RoundTripRaw", 0.0, 0.0, "variableNode", "RoundTripRaw")
     layout_store.write_manual_node("var__RoundTripOut", 200.0, 0.0, "variableNode", "RoundTripOut")
     layout_store.write_manual_node("param__k", 0.0, 80.0, "parameterNode", "k")
-    pipeline_store.add_pending_constant(db, "k", "3")
+    _registry._parameters["k"] = Parameter(3)
     for edge in (
         {"id": "e_sig", "source": str(var_node_id("RoundTripRaw")), "target": fn, "targetHandle": in_handle("signal")},
         {"id": "e_k", "source": str(param_node_id("k")), "target": fn, "targetHandle": in_handle("k")},

@@ -25,6 +25,7 @@ from scistack_gui.matlab import registry as matlab_registry
 from scistack_gui.project import registry
 from scistack_gui.runtime.db import get_db
 from test_matlab_pipeline_execution import (
+    _declare,
     _build_matlab_only_scope,
     _register_fake_matlab_fn,
 )
@@ -51,7 +52,7 @@ def _add_python_step(client, pid: str) -> None:
     client.put("/api/edges/pe_low_hz", json={
         "source": "pc_low_hz", "target": "pf_a", "target_handle": "in__low_hz",
     })
-    client.put("/api/parameters/low_hz/pending/20")
+    _declare("low_hz", 20)
 
 
 def _add_missing_step(client, pid: str, name: str = "no_such_fn") -> None:

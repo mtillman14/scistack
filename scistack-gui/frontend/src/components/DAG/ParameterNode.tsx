@@ -75,7 +75,10 @@ export interface ParameterValue {
 
 export interface ParameterNodeData {
   label: string
+  /** Its current values: the declaration's, nothing from history. */
   values: ParameterValue[]
+  /** Nothing declares it, so the steps it feeds cannot run. */
+  not_declared?: boolean
   /** Where this Parameter is declared, if known — powers the canvas
    *  context menu's "Refresh from file" / "Open source" actions
    *  (PipelineDAG.tsx). Absent for a DB-only value with no current
@@ -163,7 +166,7 @@ function PipelineParameterNode({ id, data }: Props) {
       <div style={styles.label}>{data.label}</div>
 
       {data.values.length === 0 && (
-        <div style={styles.noValue}>no value yet</div>
+        <div style={styles.noValue}>{data.not_declared ? 'not declared' : 'no value yet'}</div>
       )}
 
       {data.values.length > 0 && (

@@ -77,7 +77,6 @@ def node_wiring(db, node_id: str) -> NodeWiring:
         existing_node_labels={},
     )
     bindings = dict(resolved.bindings)
-    history_constants: dict[str, Any] = {}
     if not bindings:
         # A node that has run with record=True draws its inputs from history
         # rather than from drawn edges: take the one target THIS node runs.
@@ -93,7 +92,6 @@ def node_wiring(db, node_id: str) -> NodeWiring:
                     for p, t in (target.get("input_types") or {}).items()
                     if t
                 }
-            history_constants = dict(target.get("constants") or {})
             logger.info(
                 "[plot] custom %s: no drawn input edges; wiring from history %s",
                 node_id,
@@ -127,18 +125,11 @@ def node_wiring(db, node_id: str) -> NodeWiring:
             )
 
     if parameters:
-        from scistack_gui.services.execution_service import _infer_wired_constants
+        from scistack_gui.domain.parameter_values import current_values
 
-        values = _infer_wired_constants(
-            parameters,
-            pipeline_store.get_pending_constants(db),
-            registry.get_parameters_registry(),
-            log_context=f"plot_custom '{function}'",
-        )
-        for param in parameters:
-            options = values.get(param) or (
-                [history_constants[param]] if param in history_constants else []
-            )
+        declared = registry.get_parameters_registry()
+        for param, name in parameters.items():
+            options = current_values(name, declared)
             if not options:
                 wiring.constants[param] = None
                 wiring.notes.append(f"{param}: its Parameter has no value yet; passed None.")

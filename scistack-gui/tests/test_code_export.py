@@ -14,7 +14,9 @@ they're the genuinely new (not-reused-from-execution_service) code.
 from __future__ import annotations
 
 import pytest
+from scidb import Parameter
 from scidb.run.foreach_config import RunOptions
+from scistack_gui.project import registry
 from scistack_gui.runtime.db import get_db
 from scistack_gui.services.code_export_service import (
     _matlab_literal,
@@ -23,6 +25,11 @@ from scistack_gui.services.code_export_service import (
     _topo_sort_targets,
     export_pipeline_to_code,
 )
+
+
+def _declare(name, *values):
+    """What editing the declaration does: these are its values now."""
+    registry._parameters[name] = Parameter(*values)
 
 
 class TestPythonCodeExport:
@@ -180,7 +187,7 @@ class TestMatlabCodeExport:
             client.put("/api/edges/e_gain", json={
                 "source": "mc_gain", "target": "mf_a", "target_handle": "in__gain",
             })
-            client.put("/api/parameters/gain/pending/2.5")
+            _declare("gain", 2.5)
 
             result = export_pipeline_to_code(get_db(), pid)
             assert result["language"] == "matlab"

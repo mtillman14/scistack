@@ -84,7 +84,7 @@ def apply_to_bindings(
     """A COPY of *bindings* with each selection stamped onto its variable
     binding.
 
-    Copies rather than mutates on purpose: ``_inferred_targets`` builds every
+    Copies rather than mutates on purpose: ``_edge_targets`` builds every
     target from one shared ``base`` dict, so an in-place stamp would be
     applied through an alias and re-applied on the next derivation.
 

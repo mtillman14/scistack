@@ -21,10 +21,8 @@ route ``start_pipeline_run`` takes (``run_route``) — nothing executes.
 
 from __future__ import annotations
 
-import ast
 import json
 import logging
-from itertools import product
 from pathlib import Path
 
 from scidb.run.foreach_config import RunOptions
@@ -46,171 +44,41 @@ from scistack_gui.services.run_failures import (
 logger = logging.getLogger(__name__)
 
 
-def wired_parameter_values(db, decl_name: str, log_context: str) -> list:
-    """The values a Parameter feeds an input that has no run history of its
-    own, by the Parameter's declared name: pending, else stated, else
-    source-declared (:func:`_infer_wired_constants`, the owner of that order).
-    ``[]`` when it has none.
+def rejected_parameters() -> dict[str, str]:
+    """``{name: reason}`` for entries of the project's entities file that could
+    not be declared (a Parameter named like a schema key, say). Read only to
+    word a refusal (``domain.parameter_values.value_problem``)."""
+    from scidb.project.entities import load
 
-    For a glue node's extra input (``domain.glue_extras.extra_input``), so it
-    reads a Parameter by the rule a function argument does. Until 2026-12-12
-    it read the declaration only: a Parameter with a stated value and no
-    declaration fed its function arguments and left the glue unbound.
-    """
     from scistack_gui.project import registry
-    from scistack_gui.stores import pipeline_store
 
-    return _infer_wired_constants(
-        {decl_name: decl_name},
-        pipeline_store.get_pending_constants(db),
-        registry.get_parameters_registry(),
-        stated=pipeline_store.get_stated_constants(db),
-        log_context=log_context,
-    ).get(decl_name, [])
+    path = getattr(registry._config, "entities_file", None)
+    if path is None:
+        return {}
+    try:
+        return {err.name: err.message for err in load(path).errors}
+    except Exception as exc:  # noqa: BLE001 - it only adds the why to a refusal
+        logger.warning("[execution] could not read %s for rejected entries: %s", path, exc)
+        return {}
 
 
-def _infer_wired_constants(
-    parameter_params: dict[str, str],
-    pending: dict[str, set[str]],
-    constants_registry: dict,
-    *,
-    fn_variants: "list[dict] | None" = None,
-    stated: "dict[str, set[str]] | None" = None,
-    log_context: str,
-) -> dict[str, list]:
-    """Infer values for a never-run wiring's Parameter params, in priority
-    order: staged pending values; then, if *fn_variants* is given, any
-    known value from OTHER real DB history call sites of the same function;
-    then the Parameter's STATED values (*stated*, keyed by declared name:
-    ``pipeline_store.get_stated_constants``)
-    (a constant's known values are a function-level property, e.g. a
-    shared window_seconds constant already has a real value from a
-    different call site — see ``derive_target_for_node``'s docstring for
-    the full rationale); then the Parameter's source-declared value(s). A
-    parameter with none of the above is dropped from the returned dict
-    (logged at WARNING) — including one that IS declared but has no values
-    yet, which must be dropped rather than contributing an empty list, since
-    ``_inferred_targets`` products these together and one empty list yields
-    zero targets.
+def _parameter_blocker(resolved) -> "str | None":
+    """Why the wiring's Parameters give it nothing to run with, or None: every
+    Parameter feeding an argument, or an extra input of a glue on one, needs a
+    declared value (``domain.parameter_values``, the owner)."""
+    from scistack_gui.domain.edge_resolver import BINDING_PARAMETER, bindings_of_kind
+    from scistack_gui.domain.parameter_values import value_problem
+    from scistack_gui.project import registry
 
-    *parameter_params* is ``{param_name: declared_name}`` straight from the
-    wiring (``ResolvedEdges.parameter_params``, the Parameter view over its
-    ``bindings``). The distinction is
-    load-bearing and the two names are NOT interchangeable:
-
-    * ``pending`` and *constants_registry* are keyed by the **declared**
-      name — the pending table is written by the Parameter node's own UI,
-      and the registry by the source declaration;
-    * DB history (``fn_variants[i]["constants"]``) and the returned dict are
-      keyed by the **parameter** name, because that is what scidb records
-      and what ``for_each`` is ultimately called with.
-
-    Looking the registry up by parameter name is what made a Parameter
-    declared ``test`` and wired to ``sep`` report "wired but has no
-    source-declared default value" and get silently dropped.
-
-    Shared by ``derive_fn_targets`` (name-scoped, ``fn_variants=None`` so
-    the middle tier is skipped) and ``derive_target_for_node`` (node-scoped,
-    passes ``fn_variants`` to enable it) so this fallback logic can't drift
-    between the two — it used to be copy-pasted, and the source-declared-
-    default tier was added to only one copy before this consolidation.
-    """
-    no_values_phrase = (
-        "no pending or known values" if fn_variants is not None else "no pending values"
-    )
-    no_default_phrase = (
-        "no pending, known, or source-declared default value"
-        if fn_variants is not None
-        else "no pending values and no source-declared default"
-    )
-
-    inferred: dict[str, list] = {}
-    for param_name, decl_name in parameter_params.items():
-        typed_vals = []
-        for raw in pending.get(decl_name, set()):
-            try:
-                typed_vals.append(ast.literal_eval(raw))
-            except (ValueError, SyntaxError):
-                typed_vals.append(raw)
-        if not typed_vals and fn_variants is not None:
-            # Keyed by repr, not a set of values: a constant may be a dict
-            # (docs/claude/constants-are-not-scalars.md), which is unhashable.
-            known_vals = {
-                repr(v["constants"][param_name]): v["constants"][param_name]
-                for v in fn_variants
-                if param_name in v.get("constants", {})
-            }
-            if known_vals:
-                typed_vals = [known_vals[k] for k in sorted(known_vals)]
-                logger.debug(
-                    "[execution] %s: parameter '%s' has no pending value — "
-                    "reusing known value(s) %s from other call site(s) of "
-                    "this function",
-                    log_context,
-                    param_name,
-                    typed_vals,
-                )
-        if not typed_vals and stated and stated.get(decl_name):
-            # The Parameter's STATED values (canvas-as-document): what ran or
-            # was adopted, kept on the canvas after its history is gone. This
-            # is what a run after a clear-data uses, so it computes the same
-            # combinations it did before the clear.
-            for raw in sorted(stated[decl_name]):
-                try:
-                    typed_vals.append(ast.literal_eval(raw))
-                except (ValueError, SyntaxError):
-                    typed_vals.append(raw)
-            logger.info(
-                "[execution] %s: parameter '%s' (declared '%s') has no pending or "
-                "recorded value; using its stated value(s) %r",
-                log_context,
-                param_name,
-                decl_name,
-                typed_vals,
-            )
-        if typed_vals:
-            inferred[param_name] = typed_vals
-        # `.values` and not the Parameter itself: `bool(Parameter())` raises
-        # (there is no single value to be truthy about), so testing the
-        # object here would take the run down instead of falling through.
-        elif decl_name in constants_registry and constants_registry[decl_name].values:
-            # EVERY declared value, not just the first: a Parameter with
-            # several values is a fan-out, and silently taking one would
-            # turn a multi-combo run into a single one.
-            declared = list(constants_registry[decl_name].values)
-            inferred[param_name] = declared
-            logger.info(
-                "[execution] %s: parameter '%s' (declared '%s') has %s; using "
-                "source-declared value(s) %r",
-                log_context,
-                param_name,
-                decl_name,
-                no_values_phrase,
-                declared,
-            )
-        elif decl_name in constants_registry:
-            # Declared, but with no values yet. It must NOT enter `inferred`:
-            # `_inferred_targets` takes the Cartesian product of these lists,
-            # so a single empty one yields ZERO targets and the node reports
-            # "nothing derivable" — the wrong diagnosis, and a silent one.
-            # Left out, the target is still built and the run reaches
-            # `build_run_inputs`, which raises naming the parameter.
-            logger.warning(
-                "[execution] %s: parameter '%s' (declared '%s') is wired but "
-                "has no value yet — give it at least one value",
-                log_context,
-                param_name,
-                decl_name,
-            )
-        else:
-            logger.warning(
-                "[execution] %s: parameter '%s' (declared '%s') wired but has %s",
-                log_context,
-                param_name,
-                decl_name,
-                no_default_phrase,
-            )
-    return inferred
+    names = set(resolved.parameter_params.values())
+    for by_glue in (resolved.glue_extras or {}).values():
+        for extras in by_glue.values():
+            names |= set(bindings_of_kind(extras, BINDING_PARAMETER).values())
+    declared = registry.get_parameters_registry()
+    if not any(value_problem(name, declared) for name in names):
+        return None
+    rejected = rejected_parameters()
+    return "; ".join(p for name in sorted(names) if (p := value_problem(name, declared, rejected)))
 
 
 def _db_path_input_params(db, function_name: str) -> dict[str, dict[str, str]]:
@@ -671,14 +539,10 @@ def hidden_values_for_node(db, node_id: "str | None") -> dict[str, set[str]]:
     return view.visibility.hidden_values_for_node(node_id, view.wiring_list)
 
 
-def _inferred_targets(resolved, inferred_constants: dict[str, list]) -> list[dict]:
-    """Targets for a never-run wiring: the Cartesian product of its inferred
-    Parameter values × its output types, each carrying the wiring's
-    edge-derived bindings so ``build_run_inputs`` can resolve them.
-
-    Shared by both derivation paths, which had byte-identical copies of this
-    product (``feedback_avoid_scifor_scidb_duplication``).
-    """
+def _edge_targets(resolved, constants: dict) -> list[dict]:
+    """Targets built from the wiring alone, for one combination of argument
+    values no recorded run has: one per output, each carrying the edge-derived
+    bindings so ``build_run_inputs`` can resolve them."""
     # ``input_types`` rides along as the display/wire view of the variable
     # bindings (run metadata, node params); ``bindings`` is the source of
     # truth every identity and execution path reads.
@@ -694,17 +558,7 @@ def _inferred_targets(resolved, inferred_constants: dict[str, list]) -> list[dic
         # (domain/glue_extras.py), resolved to values by build_run_glue.
         "glue_extras": resolved.glue_extras,
     }
-    if not inferred_constants:
-        return [
-            {**base, "output_type": out, "constants": {}}
-            for out in resolved.output_types
-        ]
-    names = sorted(inferred_constants)
-    return [
-        {**base, "output_type": out, "constants": dict(zip(names, combo, strict=False))}
-        for combo in product(*(inferred_constants[n] for n in names))
-        for out in resolved.output_types
-    ]
+    return [{**base, "output_type": out, "constants": dict(constants)} for out in resolved.output_types]
 
 
 def _document_function_nodes(db, function_name: str) -> list[str]:
@@ -918,7 +772,9 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
                     "no variable on the canvas that places it)"
                 )
         else:
-            return None
+            reason = _parameter_blocker(resolved)
+            if reason is None:
+                return None
     logger.info(
         "[execution] node %s ('%s'): no targets — %s", node_id, function_name, reason
     )
@@ -939,24 +795,62 @@ def no_target_reason(db, node_id: str) -> "str | None":
     """Why :func:`derive_target_for_node` finds nothing to run for *node_id*,
     in words for the user, or None when the wiring itself is runnable (its
     targets may still all be filtered as hidden or never run)."""
-    from scistack_gui.domain.edge_resolver import resolve_function_edges
-    from scistack_gui.ids import strip_placement
-
-    view = effective_edges(db, run_scope(db, node_id), caller=f"no_target_reason({node_id})")
-    meta = view.manual_nodes.get(node_id) or view.manual_nodes.get(str(strip_placement(node_id)))
+    view, meta = _node_meta(db, node_id, caller=f"no_target_reason({node_id})")
     if meta is None:
         return "it is not a stored node on any canvas (refresh the canvas)"
     if meta.get("type") != "functionNode":
         return f"it is a {meta.get('type')}, not a function node"
+    function_name = meta.get("label") or node_id
+    return _wiring_blocker(
+        node_id, function_name, view, _stated_wiring(db, node_id, function_name, view)
+    )
+
+
+def _node_meta(db, node_id: str, caller: str):
+    """``(edge view of its canvas, its stored row or None)``."""
+    from scistack_gui.ids import strip_placement
+
+    view = effective_edges(db, run_scope(db, node_id), caller=caller)
+    nodes = view.manual_nodes
+    return view, nodes.get(node_id) or nodes.get(str(strip_placement(node_id)))
+
+
+def _stated_wiring(db, node_id: str, function_name: str, view):
+    """What the canvas draws into and out of *node_id*, resolved."""
+    from scistack_gui.domain.edge_resolver import resolve_function_edges
+
     resolved = resolve_function_edges(
         fn_node_ids={node_id},
         manual_edges=view.wiring_list,
         manual_nodes=view.manual_nodes,
         existing_node_labels={},
     )
-    function_name = meta.get("label") or node_id
-    resolved = with_implicit_figure(db, node_id, function_name, resolved)
-    return _wiring_blocker(node_id, function_name, view, resolved)
+    return with_implicit_figure(db, node_id, function_name, resolved)
+
+
+def refuse_valueless_parameters(db, pipeline_id: str) -> None:
+    """Stop a whole-pipeline run, script or export when a Parameter feeding one
+    of its steps has no value. Its step has no targets, so without this the run
+    would leave it out and report success. The plan lists it as skipped
+    instead (:func:`plan_pipeline`)."""
+    from scistack_gui.domain.parameter_values import ParameterValueError
+
+    problems: list[str] = []
+    for step in scope_steps(db, pipeline_id):
+        view, meta = _node_meta(
+            db, step["node_id"], caller=f"refuse_valueless_parameters({pipeline_id})"
+        )
+        if meta is None:
+            continue
+        resolved = _stated_wiring(db, step["node_id"], step["function"], view)
+        problem = _parameter_blocker(resolved)
+        # Only when it is THE reason: a step cut off from its inputs is
+        # skipped for that, whatever its Parameters hold.
+        if problem and _wiring_blocker(step["node_id"], step["function"], view, resolved) == problem:
+            problems.append(f"'{step['function']}': {problem}")
+    if problems:
+        logger.warning("[execution] pipeline %s refused: %s", pipeline_id, problems)
+        raise ParameterValueError(f"The pipeline can't run. {'; '.join(problems)}.")
 
 
 def no_targets_message(db, function_name: str, node_id: "str | None") -> str:
@@ -987,18 +881,16 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     2026-10-22). The node's STORED edges decide what runs:
 
     1. its stated wiring is computed from its stored edges, nothing else;
-    2. the recorded rows of exactly that wiring are run, so a re-run of an
-       unchanged step reuses the exact typed constants, column selectors and
-       AcrossVariants pooling history recorded (no superfluous re-runs: a
-       recorded ``6.0`` is never re-typed from text);
-    3. with no recorded row of that wiring (never run, rewired, or the data
-       was cleared), targets are built from the edges and the Parameters'
-       values (pending, then known values of the function, then declared,
-       then stated).
+    2. its Parameters' CURRENT values decide the combinations
+       (``domain.parameter_values``, the owner). History never chooses a value;
+    3. a combination the wiring already ran reuses its recorded rows, with
+       their exact typed constants, column selectors and AcrossVariants pooling
+       (no superfluous re-runs). Any other is built from the edges.
 
     A node with a hidden input and no visible edge on that port is
     disconnected and runs nothing (:func:`document_disconnected_ports`), and so
-    is one fed by a submodule port with nothing connected.
+    is one fed by a submodule port with nothing connected, or by a Parameter
+    with no declared value (:func:`_wiring_blocker` says which).
 
     What is gone: running a node's last RECORDED wiring (``_node_wiring``'s
     current shape) with the drawn edges spliced in. Under adoption every node
@@ -1097,11 +989,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     # site's outputs split by Run claims).
     pi_by_call = _db_path_input_params(db, function_name)
     candidate_wirings = history_variant_wirings(db, function_name, fn_variants, pi_by_call)
-    matching = _with_port_defaults(
-        [v for v, wid in candidate_wirings if wid == stated_wiring],
-        port_defaults,
-        f"node {node_id} ('{function_name}')",
-    )
+    matching = [v for v, wid in candidate_wirings if wid == stated_wiring]
     logger.info(
         "[execution] node %s ('%s'): stated wiring %s (inputs=%s, outputs=%s, "
         "path inputs=%s) — %d recorded row(s) of it among %d of this function%s",
@@ -1113,62 +1001,60 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         resolved.path_input_params,
         len(matching),
         len(candidate_wirings),
-        "" if matching else "; first run of this wiring: it runs from its edges and values",
+        "" if matching else "; first run of this wiring",
     )
-    if matching:
+    from scistack_gui.domain.edge_resolver import parameter_binding
+    from scistack_gui.domain.parameter_values import combinations, ran_with
+    from scistack_gui.project import registry
+
+    # What the node states now. A recorded row may name another Parameter (the
+    # node was rewired to one with the same value); hides are looked up by it.
+    stated_params = {a: parameter_binding(n) for a, n in resolved.parameter_params.items()}
+    pooled = RunOptions.from_config(
+        (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
+    ).across_variants
+    context = f"node {node_id} ('{function_name}')"
+    targets: list[dict] = []
+    for combination in combinations(
+        resolved.parameter_params,
+        registry.get_parameters_registry(),
+        port_defaults,
+        log_context=context,
+    ):
+        rows = [r for r in matching if ran_with(r.get("constants") or {}, combination)]
+        if not rows:
+            logger.info("[execution] %s: %r has not run; built from the edges", context, combination)
+            targets += _apply_node_pooling(_edge_targets(resolved, combination), pooled, context)
+            continue
         # A recorded row has the stated wiring's types by construction (equal
         # wiring ids); what it adds is the exact recorded detail. Glue chains
         # come from the stored edges when the row did not record one.
-        for t in matching:
+        for t in rows:
+            t["bindings"] = {**(t.get("bindings") or {}), **stated_params}
             if resolved.glue_chains and not t.get("glue_chains"):
                 t["glue_chains"] = dict(resolved.glue_chains)
             # Extras are bindings, which only the canvas has; history records
             # their values. The canvas's win, as for the chain itself.
             if resolved.glue_extras and not t.get("glue_extras"):
                 t["glue_extras"] = resolved.glue_extras
-        _attach_declared_values(matching, port_defaults)
-        return _attach_stated_inputs(
-            db,
-            node_id,
-            _attach_column_selections(
-                db,
-                {node_id},
-                filter_hidden_constant_value_targets(matching, hidden_values),
-                function_name,
-            ),
-            function_name,
+            targets.append(t)
+    stale = len(matching) - sum(1 for t in targets if any(t is m for m in matching))
+    if stale:
+        logger.info(
+            "[execution] %s: %d recorded row(s) ran with values that are no longer "
+            "current; not run again",
+            context,
+            stale,
         )
-
-    # No recorded row of this wiring: build from the edges and the values.
-    inferred_constants: dict[str, list] = {}
-    if resolved.parameter_params:
-        from scistack_gui.project import registry
-
-        inferred_constants = _infer_wired_constants(
-            resolved.parameter_params,
-            pipeline_store.get_pending_constants(db),
-            registry.get_parameters_registry(),
-            fn_variants=fn_variants,
-            stated=pipeline_store.get_stated_constants(db),
-            log_context=f"'{function_name}' (node {node_id})",
-        )
-    for arg, value in port_defaults.items():
-        inferred_constants[arg] = [value]
-
-    inferred = _apply_node_pooling(
-        _attach_declared_values(_inferred_targets(resolved, inferred_constants), port_defaults),
-        RunOptions.from_config(
-            (pipeline_store.get_node_config(db, node_id) or {}).get("runOptions")
-        ).across_variants,
-        f"node {node_id} ('{function_name}')",
-    )
     return _attach_stated_inputs(
         db,
         node_id,
         _attach_column_selections(
             db,
             {node_id},
-            filter_hidden_constant_value_targets(inferred, hidden_values),
+            filter_hidden_constant_value_targets(
+                _attach_declared_values(targets, port_defaults), hidden_values
+            ),
             function_name,
         ),
         function_name,
@@ -1193,33 +1079,6 @@ def declared_values_of(targets: list[dict]) -> "dict | None":
     for t in targets:
         merged.update(t.get("declared_values") or {})
     return merged or None
-
-
-def _with_port_defaults(rows: list[dict], port_defaults: dict, log_context: str) -> list[dict]:
-    """The recorded *rows* of a wiring that ran with every port default's
-    value. A wiring id leaves constants out, so a step that once ran with
-    other values (say through a connected Parameter) has rows for those too;
-    while its port feeds a default, only the default's rows are this node's.
-    None left means the default never ran: the caller builds it from edges."""
-    if not port_defaults or not rows:
-        return rows
-    from scidb.provenance.graph import constant_value_repr
-
-    wanted = {arg: constant_value_repr(v) for arg, v in port_defaults.items()}
-    kept = [
-        r for r in rows
-        if all(
-            arg in (r.get("constants") or {})
-            and constant_value_repr(r["constants"][arg]) == want
-            for arg, want in wanted.items()
-        )
-    ]
-    logger.info(
-        "[execution] %s: %d of %d recorded row(s) ran with the port default(s) %s%s",
-        log_context, len(kept), len(rows), port_defaults,
-        "" if kept else "; the default runs from the edges",
-    )
-    return kept
 
 
 def _apply_node_pooling(targets: list[dict], pooled, log_context: str) -> list[dict]:
@@ -1609,8 +1468,6 @@ def resolve_combo_call_ids(
         if node_id
         else derive_fn_targets(db, function_name)
     )
-    pending_consts = pipeline_store.get_pending_constants(db)
-    targets = apply_pending_overrides(targets, pending_consts)
     matches = [t for t in targets if constants_match(t["constants"], variant_key)]
 
     # get_node_config reads _node_config (and falls back to the legacy
@@ -1620,58 +1477,13 @@ def resolve_combo_call_ids(
     # below was the one for a call the user had not asked for.
     node_config = pipeline_store.get_node_config(db, node_id) if node_id else {}
     run_opts = node_config.get("runOptions") or {}
-    pending_names = set(pending_consts)
 
     cids: list[str] = []
     for t in matches:
-        cid = resolve_target_call_id(
-            function_name, t, pending_names, RunOptions.from_config(run_opts)
-        )
+        cid = resolve_target_call_id(function_name, t, RunOptions.from_config(run_opts))
         if cid is not None:
             cids.append(cid)
     return cids
-
-
-def apply_pending_overrides(targets: list[dict], pending_constants: dict) -> list[dict]:
-    """Staged pending values override DB history on every derived target
-    that uses the constant — the SHARED seam for eager per-node runs and
-    compiled pipeline runs, so both materialize staged values identically
-    (Strategy 2: first staged value wins, replacing the DB value; string
-    values are literal_eval'd so ``"10"`` runs as ``10``).
-
-    Overriding can collapse targets that differed only in the overridden
-    constant into duplicates — callers should re-deduplicate after.
-    Returns a new list; input targets are not mutated.
-    """
-    if not pending_constants:
-        return targets
-    from scistack_gui.domain.edge_resolver import by_argument
-
-    out = []
-    for target in targets:
-        constants = dict(target["constants"])
-        overridden = []
-        # Pending values are keyed by the DECLARED Parameter; constants by
-        # the argument (cleanup-audit F20) — translated, never compared.
-        for const_name, values in by_argument(pending_constants, target).items():
-            if values:
-                raw = next(iter(values))
-                try:
-                    typed = ast.literal_eval(raw)
-                except (ValueError, SyntaxError):
-                    typed = raw
-                constants[const_name] = typed
-                overridden.append(const_name)
-        if overridden:
-            logger.info(
-                "[execution] pending override on %s target: %s",
-                target.get("output_type"),
-                {k: constants[k] for k in overridden},
-            )
-            out.append({**target, "constants": constants})
-        else:
-            out.append(target)
-    return out
 
 
 def _hidden_values_for_run(db, node_id: "str | None" = None) -> dict:
@@ -1967,6 +1779,7 @@ def build_run_inputs(
     from scistack_gui.project import registry
     from scistack_gui.services.graph_service import fn_params_from_registry
     from scistack_gui.domain import column_selection as _column_selection
+    from scistack_gui.domain.parameter_values import ParameterValueError, value_problem
     from scistack_gui.domain.edge_resolver import (
         BINDING_COLNAME,
         BINDING_MERGE,
@@ -2106,26 +1919,13 @@ def build_run_inputs(
                 continue
             p = params_by_name.get(ref)
             if p is None:
-                logger.warning(
-                    "[execution] '%s': parameter '%s' is wired to Parameter '%s', "
-                    "which is no longer declared in source — leaving it unbound",
-                    function_name,
-                    param,
-                    ref,
-                )
-                continue
+                # Left unbound, the function would run on its own default
+                # (read_excel: the first sheet) and report success.
+                raise ParameterValueError(value_problem(ref, params_by_name, rejected_parameters()))
             if not p.values:
-                # Declared but never given a value. Raising is the whole
-                # point: bound as-is it is a zero-length EachOf axis, so
-                # for_each would iterate zero times, write no records and
-                # report success. (for_each refuses it too — this one gets
-                # in first so the message can name the DECLARED parameter
-                # the user sees on the canvas, not the signature param.)
-                raise ValueError(
-                    f"parameter '{ref}' has no value yet, so '{function_name}' "
-                    f"has nothing to run -- give it at least one value on its "
-                    f"node."
-                )
+                # Bound as-is it is a zero-length axis: for_each would iterate
+                # zero times, write nothing and report success.
+                raise ParameterValueError(value_problem(ref, params_by_name))
             # Hidden values are keyed by the PARAMETER NODE's declared name
             # (the checkbox writes that name), not the signature param it feeds.
             inputs[param] = _apply_hidden_values(
@@ -2464,8 +2264,8 @@ def node_schema_level(
     ``iterate_label``: what the studios call this idea (the ticked keys), from
     the one owner of role words (``scistackplot.model.role_labels``).
 
-    Built from EXACTLY what a Run passes (``derive_target_for_node`` + staged
-    pending overrides) through the same resolver, so the panel cannot show a level the run then ignores
+    Built from EXACTLY what a Run passes (``derive_target_for_node``) through
+    the same resolver, so the panel cannot show a level the run then ignores
     (cleanup-audit F23). *stated* is the panel's current, possibly unsaved,
     value.
     """
@@ -2476,7 +2276,6 @@ def node_schema_level(
         if node_id
         else derive_fn_targets(db, function_name)
     )
-    targets = apply_pending_overrides(targets, pipeline_store.get_pending_constants(db))
     levels: list = []
     level, rule = default_schema_level(
         db,
@@ -2789,21 +2588,11 @@ def compile_node(
         key: db.distinct_schema_values(key) for key in db.dataset_schema_keys
     }
 
-    # Staged pending constants override DB history at compile time, so the
-    # plan previews the staged variant and pull runs materialize it — same
-    # helper as the eager run thread (Stage 2 of wiring-grouped plan).
-    # Post-override dedup keys on (constants, output_type) — overriding can
-    # collapse constant-only differences, but a multi-output fn's per-output
-    # targets must all survive.
-    pending_consts = pipeline_store.get_pending_constants(db)
-
     # Scoped to THIS node's own wiring (derive_target_for_node), never
     # every node/call site sharing fn_label — see
     # _scope_function_node_ids for why (same fix as the single-node
     # Run path's node_id-scoped derivation in services/run_service.py).
-    targets = apply_pending_overrides(
-        derive_target_for_node(db, node_id), pending_consts
-    )
+    targets = derive_target_for_node(db, node_id)
     # The step's OWN run options, not defaults: they are identity-bearing
     # (folded into the call_id hidden-combo filtering matches on, and into
     # the invocation_id the run writes), so hard-coding them here filtered
@@ -2823,7 +2612,6 @@ def compile_node(
         hidden_call_ids_for_fn(
             vis.hidden_node_ids(vis.canvas_of_node(node_id)), fn_label
         ),
-        pending_consts,
         step_options,
     )
     # Same dispatch record as the single-node Run path (D-2026-09-22-2):
@@ -3238,6 +3026,7 @@ def run_pipeline(
             f"PathInput(s) {', '.join(roots)} have no root folder in this project: set "
             "where the files are (sidebar → PathInputs → root folder) before running"
         )
+    refuse_valueless_parameters(db, pipeline_id)
     built: dict = {}
     rendered: list = []
     pipe = None

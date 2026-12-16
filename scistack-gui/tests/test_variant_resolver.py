@@ -14,7 +14,6 @@ from scistack_gui.domain.variant_resolver import (
     filter_hidden_targets,
     filter_variants,
     hidden_call_ids_for_fn,
-    merge_pending_constants,
     resolve_target_call_id,
 )
 
@@ -175,70 +174,6 @@ class TestDeduplicateVariants:
         variants = self._make([{}, {}])
         result = deduplicate_variants(variants)
         assert len(result) == 1
-
-
-# ---------------------------------------------------------------------------
-# merge_pending_constants
-# ---------------------------------------------------------------------------
-
-
-class TestMergePendingConstants:
-    def _make(self, const_dicts, out="Out"):
-        return [
-            {"input_types": {"x": ["T"]}, "output_type": out, "constants": c}
-            for c in const_dicts
-        ]
-
-    def test_new_pending_value_added(self):
-        variants = self._make([{"hz": 10}])
-        result = merge_pending_constants(variants, {"hz": {"20"}})
-        const_values = {v["constants"]["hz"] for v in result}
-        assert 20 in const_values or "20" in const_values
-
-    def test_existing_value_not_duplicated(self):
-        variants = self._make([{"hz": 10}])
-        result = merge_pending_constants(variants, {"hz": {"10"}})
-        hz_values = [v["constants"]["hz"] for v in result]
-        assert hz_values.count(10) + hz_values.count("10") == 1
-
-    def test_pending_constant_not_in_fn_ignored(self):
-        variants = self._make([{"hz": 10}])
-        result = merge_pending_constants(variants, {"other_param": {"99"}})
-        assert len(result) == 1
-
-    def test_empty_pending_returns_unchanged(self):
-        variants = self._make([{"hz": 10}])
-        result = merge_pending_constants(variants, {})
-        assert result == variants
-
-    def test_empty_variants_returns_unchanged(self):
-        result = merge_pending_constants([], {"hz": {"20"}})
-        assert result == []
-
-    def test_cross_product_with_other_constants(self):
-        # hz: [10, 20] already exist; pending scale: ["2"]
-        # Should add 2 new variants (one per existing hz value).
-        variants = self._make([{"hz": 10, "scale": 1}, {"hz": 20, "scale": 1}])
-        result = merge_pending_constants(variants, {"scale": {"2"}})
-        scales = [v["constants"]["scale"] for v in result]
-        assert 2 in scales or "2" in scales
-        # The new scale value should pair with each hz value.
-        new_variants = [v for v in result if str(v["constants"]["scale"]) == "2"]
-        hz_vals = {v["constants"]["hz"] for v in new_variants}
-        assert hz_vals == {10, 20}
-
-    def test_coercion_numeric_string_to_int(self):
-        variants = self._make([{"hz": 10}])
-        result = merge_pending_constants(variants, {"hz": {"42"}})
-        new = [v for v in result if v["constants"]["hz"] != 10]
-        assert len(new) == 1
-        assert new[0]["constants"]["hz"] == 42
-
-    def test_coercion_non_numeric_stays_string(self):
-        variants = self._make([{"mode": "fast"}])
-        result = merge_pending_constants(variants, {"mode": {"slow"}})
-        new = [v for v in result if v["constants"]["mode"] != "fast"]
-        assert new[0]["constants"]["mode"] == "slow"
 
 
 # ---------------------------------------------------------------------------

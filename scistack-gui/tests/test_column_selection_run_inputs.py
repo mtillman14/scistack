@@ -274,16 +274,16 @@ class TestAttachToNeverRunTargets:
         }
 
     def test_inferred_targets_do_not_share_one_bindings_dict(self, client):
-        """``_inferred_targets`` builds every target from one shared ``base``
+        """``_edge_targets`` builds every target from one shared ``base``
         dict; stamping in place would write through the alias."""
-        from scistack_gui.services.execution_service import _inferred_targets
+        from scistack_gui.services.execution_service import _edge_targets
         from scistack_gui.domain.edge_resolver import ResolvedEdges
 
         resolved = ResolvedEdges(
             bindings={"signal": variable_binding(["OtherRaw"])},
             output_types=["OtherOut", "OtherRaw"],
         )
-        targets = _inferred_targets(resolved, {})
+        targets = _edge_targets(resolved, {})
         assert targets[0]["bindings"] is targets[1]["bindings"]  # the alias
 
         from scistack_gui.domain import column_selection as cs

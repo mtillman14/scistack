@@ -576,6 +576,132 @@ def branch_params_batch(duck, record_ids, max_depth: int = 20, closure=None) -> 
     return out
 
 
+def replaced_inputs(duck) -> dict[str, dict[str, str]]:
+    """``{invocation_id: {"fn.argument": why}}``: every step that ran with a
+    Parameter value no longer in use. THE rule
+    (``.claude/plan-replaced-values-do-not-flow.md``): the Parameter feeding
+    the argument, as declared now, does not hold the value, or it is unticked.
+
+    Which Parameter that is: the one(s) wired in now when the canvas says
+    (``store.canvas_facts``), else the one the step recorded by NAME (two steps
+    of one function may be fed by two Parameters: ``read_excel``'s
+    ``sheet_name``). So a rewired step drops its old Parameter's values, and a
+    renamed Parameter keeps its own. An undeclared Parameter, or a plain
+    constant (no name recorded), is never replaced: nothing says so.
+    One small query when nothing is."""
+    from scidb.project.entities import declared_parameters, is_declared_value
+    from scidb.store import canvas_facts
+
+    declared = declared_parameters()
+    if not declared:
+        return {}
+    facts = canvas_facts.current()
+    fed_by = facts.get("fed_by") or {}
+    unused = facts.get("unused") or {}
+    made = (
+        "FROM _invocation_input_current ii "
+        "JOIN _invocation inv ON inv.invocation_id = ii.invocation_id "
+        "JOIN _constant_current c ON c.record_id = ii.input_record_id "
+        "LEFT JOIN _invocation_output io ON io.invocation_id = ii.invocation_id "
+        "LEFT JOIN _record r ON r.record_id = io.output_record_id "
+        "WHERE ii.declared_name IS NOT NULL"
+    )
+    columns = "inv.function_name, ii.param_name, ii.declared_name, c.value_repr, r.type"
+
+    def why(fn, param, name, text, output) -> "str | None":
+        feeding = fed_by.get(output, {}).get(f"{fn}.{param}") or [name]
+        known = [n for n in feeding if n in declared]
+        if not known:
+            return None
+        recorded = _safe_literal(text)
+        held = [
+            (n, v) for n in known for v in declared[n].values
+            if text == repr(v) or is_declared_value(recorded, v)
+        ]
+        if any(str(v) not in unused.get(n, ()) for n, v in held):
+            return None
+        now = "unticked" if held else "replaced" if name in known else f"now fed by {', '.join(known)}"
+        return f"{name} = {text} ({now})"
+
+    stale = {
+        row: reason
+        for row in duck.fetchall(f"SELECT DISTINCT {columns} {made}")
+        if (reason := why(*row))
+    }
+    if not stale:
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    in_use: set[tuple[str, str]] = set()
+    for inv, *row in duck.fetchall(f"SELECT DISTINCT ii.invocation_id, {columns} {made}"):
+        key, reason = f"{row[0]}.{row[1]}", stale.get(tuple(row))
+        if reason is None:
+            in_use.add((inv, key))  # another of its outputs still uses it
+        else:
+            out.setdefault(inv, {})[key] = reason
+    for inv, key in in_use:
+        out.get(inv, {}).pop(key, None)
+    return {inv: keys for inv, keys in out.items() if keys}
+
+
+def _replaced_invocations(duck, named: "dict | None" = None) -> dict[str, str]:
+    """``{invocation_id: why}`` of :func:`replaced_inputs`, without the inputs
+    *named* asks for, and with glue seen through: a Parameter fed through glue
+    is recorded on the glue's own invocation, and the step that consumed its
+    output is the one in the pipeline."""
+    hits: dict[str, str] = {}
+    for inv, keys in replaced_inputs(duck).items():
+        why_not = [why for key, why in keys.items() if key not in (named or {})]
+        if why_not:
+            hits[inv] = why_not[0]
+    if hits:
+        for hop, consumer in duck.fetchall(
+            "SELECT io.invocation_id, ii.invocation_id FROM _invocation_output io "
+            "JOIN _record r ON r.record_id = io.output_record_id "
+            "JOIN _invocation_input_current ii ON ii.input_record_id = io.output_record_id "
+            "WHERE io.invocation_id IN (SELECT unnest(?::VARCHAR[])) "
+            "AND r.type IN (SELECT unnest(?::VARCHAR[]))",
+            [sorted(hits), list(GLUE_RECORD_TYPES)],
+        ):
+            hits.setdefault(consumer, hits[hop])
+    return hits
+
+
+def replaced_value_records(
+    duck, record_ids, *, named: "dict | None" = None, max_depth: int = 20
+) -> set[str]:
+    """Which of *record_ids* have, anywhere up their chain, a step that ran with
+    a value no longer in use (:func:`replaced_inputs`). *named* is
+    ``{fn.param: value}`` a pin asks for by name; those are kept."""
+    ids = list(dict.fromkeys(record_ids))
+    hits = _replaced_invocations(duck, named) if ids else {}
+    if not hits:
+        return set()
+
+    rec_to_inv, _constants, inv_inputs, *_ = _build_upstream_closure(duck, ids, max_depth)
+    verdict: dict[str, "str | None"] = {}
+
+    def why(rid: str) -> "str | None":
+        if rid not in verdict:
+            verdict[rid] = None
+            producer = rec_to_inv.get(rid)
+            if producer is not None:
+                inv = producer[0]
+                verdict[rid] = hits.get(inv) or next(
+                    (w for parent in inv_inputs.get(inv, ()) if (w := why(parent))), None
+                )
+        return verdict[rid]
+
+    out = {rid for rid in ids if why(rid)}
+    if out:
+        logger.info(
+            "replaced_value_records: %d of %d record(s) left out: %s",
+            len(out),
+            len(ids),
+            sorted({verdict[rid] for rid in out}),
+        )
+    return out
+
+
 def run_options_label(
     distribute, as_table, for_columns=None, across_variants=None, iteration_level=None
 ) -> str:
@@ -659,6 +785,24 @@ def run_options_label_parts(label) -> frozenset:
     if current:
         parts.append("".join(current).strip())
     return frozenset(p for p in parts if p)
+
+
+def distinguishing_run_options(labels) -> list[str]:
+    """For each :func:`run_options_label`, the parts that tell it apart from
+    the others, in label order: what a short list of variants prints.
+
+    A part every label has is dropped, and so is ``distribute=false``, the
+    plain case: ``["distribute=false", "distribute=group"]`` gives
+    ``["", "distribute=group"]``. Different labels always stay different,
+    because every label states ``distribute``.
+    """
+    labels = [str(label or "") for label in labels]
+    parts = [run_options_label_parts(label) for label in labels]
+    shared = frozenset.intersection(*parts) if parts else frozenset()
+    return [
+        ", ".join(sorted(own - shared - {"distribute=false"}, key=label.index))
+        for label, own in zip(labels, parts, strict=True)
+    ]
 
 
 #: Label parts that are OMITTED when empty, and the value that omission means.
@@ -5308,10 +5452,10 @@ def expected_invocations_for_function(
     # Pinned defaults of the input types, resolved once per type through the
     # one owner (scidb.store.variant_pins); an empty pins table costs one tiny query.
     _t = _time.perf_counter()
-    from scidb.store.variant_pins import active_pins, default_records_by_schema
+    from scidb.store.variant_pins import default_records_by_schema, has_defaults
 
     defaults: dict = {}
-    if active_pins(db):
+    if has_defaults(db):
         fallback_types = (
             config_from_inputs(inputs_fallback, glue=glue_fallback)["input_types"]
             if inputs_fallback
@@ -5325,7 +5469,21 @@ def expected_invocations_for_function(
 
     # (b) live prediction per known variant config × current input data
     _t = _time.perf_counter()
+    replaced = _replaced_invocations(duck) if configs else {}
     for cfg in configs:
+        if replaced and cfg["invocation_ids"] <= replaced.keys():
+            # Its Parameter value is no longer in use: nothing will run it
+            # again, so what it produced is all that is expected of it. New
+            # data or edited code must not hold the step red for it.
+            owed = present_invocation_schema_pairs(duck, cfg["invocation_ids"])
+            logger.info(
+                "expected_invocations(%s): %s; only its %d recorded result(s) are expected",
+                fn_name,
+                sorted({replaced[i] for i in cfg["invocation_ids"]}),
+                len(owed),
+            )
+            expected |= owed
+            continue
         _predict_config_invocations(duck, fn_hash, cfg, expected, defaults, fn_name=fn_name)
     _add("expected.predict", _t)
 

@@ -483,13 +483,36 @@ def effective_default(
     return merged, reaching
 
 
+def has_defaults(db: "DatabaseManager") -> bool:
+    """Whether any unnamed load could differ from "every current variant"."""
+    from scidb.provenance.query import replaced_inputs
+
+    return bool(active_pins(db) or replaced_inputs(db._duck))
+
+
+def _default_filter(db, variable) -> "tuple[dict, str] | None":
+    """``(filter, where it came from)`` for an unnamed load, or None: the pins
+    that reach *variable*, and no record made with a replaced Parameter value
+    (``provenance.query.replaced_inputs``). A value a pin names is kept."""
+    from scidb.model.variant import CURRENT_VALUES, VALUES_PIN
+    from scidb.provenance.query import replaced_inputs
+
+    found = effective_default(db, variable)
+    selection, why = ({}, []) if found is None else (dict(found[0]), [f"pin(s) on {found[1]}"])
+    replaced = replaced_inputs(db._duck)
+    if replaced:
+        selection[VALUES_PIN] = CURRENT_VALUES
+        why.append(f"not {sorted({w for keys in replaced.values() for w in keys.values()})}")
+    return (selection, "; ".join(why)) if selection else None
+
+
 def default_load_args(
     db, variable, branch_params_filter: dict | None, version_id: str
 ) -> tuple[dict | None, str]:
     """The ``(branch_params_filter, version_id)`` a load should use.
 
     Unchanged unless the load is UNNAMED (no filter) and ``latest``, and a pin
-    reaches the variable. Then the default selection becomes the filter, and
+    reaches the variable or a Parameter's value was replaced. Then the default selection becomes the filter, and
     the version rule follows ``variant.pin_loads_uncollapsed`` exactly as for
     an explicit pin.
     """
@@ -497,7 +520,7 @@ def default_load_args(
         return branch_params_filter, version_id
     if not hasattr(db, "_duck"):
         return branch_params_filter, version_id
-    found = effective_default(db, variable)
+    found = _default_filter(db, variable)
     if found is None:
         return branch_params_filter, version_id
     from scidb.model.variant import pin_loads_uncollapsed
@@ -506,7 +529,7 @@ def default_load_args(
     new_version = "all" if pin_loads_uncollapsed(selection) else "latest"
     Log.info(
         f"[default] {getattr(variable, '__name__', variable)}: no variant named; "
-        f"loading the pinned default {selection} (from pin(s) on {sources}, "
+        f"loading the default {selection} ({sources}, "
         f"version_id={new_version})"
     )
     return selection, new_version
@@ -516,7 +539,7 @@ def default_records_by_schema(db, variable) -> dict | None:
     """``{schema_id: [record_id, ...]}`` of the default records, or None when no
     pin reaches ``variable``. The node-state predictor's view of the default,
     resolved through the loader's own ``records_for_variant``."""
-    found = effective_default(db, variable)
+    found = _default_filter(db, variable)
     if found is None:
         return None
     from scidb.provenance.query import _chunked_in, records_for_variant
@@ -534,6 +557,6 @@ def default_records_by_schema(db, variable) -> dict | None:
             out.setdefault(sid, []).append(rid)
     Log.info(
         f"[default] node-state prediction for {name}: {len(rids)} default "
-        f"record(s) at {len(out)} location(s) (pin(s) on {sources})"
+        f"record(s) at {len(out)} location(s) ({sources})"
     )
     return out

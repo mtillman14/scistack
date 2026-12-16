@@ -175,12 +175,8 @@ def export_globals(db, snap, pipeline_ids: list[str], redaction=None) -> dict:
         for name in referenced_params
         if name in sweep_registry
     ]
-    all_pending = ps.get_pending_constants(db)
-    constants = {
-        name: sorted(all_pending.get(name, set()))
-        for name in referenced_params
-        if name not in sweep_registry
-    }
+    # A Parameter nothing declares has no value to send, only its name.
+    constants = {name: [] for name in referenced_params if name not in sweep_registry}
     return {
         "constants": constants,
         "path_inputs": path_inputs,
@@ -430,8 +426,14 @@ def apply_globals(
             reused_constants.append(name)
             continue
         layout_store.write_constant(name)
-        for v in values:
-            ps.add_pending_constant(db, name, v)
+        if values:
+            # Only a bundle written before 2026-12-16 has any.
+            logger.warning(
+                "[portability] '%s' came with value(s) %s but is not declared; "
+                "declare it to run the steps it feeds",
+                name,
+                values,
+            )
 
     # PathInput/Sweep are source-scanned: a name already defined locally is
     # reused UNTOUCHED; only on a local miss is the bundled value

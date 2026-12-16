@@ -613,6 +613,22 @@ def current_variants(db: "DatabaseManager", names) -> dict:
 
 
 def _mark_defaults(db, name: str, cards: list[VariantCard]):
+    """:func:`_mark_pinned_defaults`, minus the cards whose records were all
+    made with a replaced Parameter value: an unnamed load leaves those out
+    (``variant_pins.default_load_args``) unless a pin names them."""
+    from scidb.provenance.query import replaced_value_records
+
+    pin, selection, sources = _mark_pinned_defaults(db, name, cards)
+    replaced = replaced_value_records(
+        db._duck, [r for c in cards if c.is_default for r in c.record_ids], named=selection
+    )
+    for card in cards:
+        if card.is_default and set(card.record_ids) <= replaced:
+            card.is_default = False
+    return pin, selection, sources
+
+
+def _mark_pinned_defaults(db, name: str, cards: list[VariantCard]):
     """Set ``is_default`` / ``is_pinned`` / ``pin_conflict`` on every card.
 
     The default selection comes from ``variant_pins.effective_default``, the

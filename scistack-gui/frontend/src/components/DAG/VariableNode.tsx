@@ -24,7 +24,7 @@ export interface VariableNodeData {
   total_records: number
   /** The Variants popup's current card(s) — what the node shows (variableNodeText.ts). */
   variant?: NodeVariants
-  // 'pending' is GUI-only: a staged (unrun) constant value — not in the DB.
+  // 'pending' is GUI-only: a current Parameter value upstream not run yet.
   run_state?: 'green' | 'pending' | 'red'
   /** Variants made by code that is no longer the function's source (scidb
    *  `variant_cards.variant_outdated`, GitHub #28). */

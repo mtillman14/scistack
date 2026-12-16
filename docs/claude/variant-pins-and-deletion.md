@@ -175,6 +175,46 @@ collapse trap (`variant.pin_loads_uncollapsed`) is respected.
   labels and behave as before (beta: no migration). Tests:
   `scidb/tests/test_pin_code_version_stability.py`.
 
+### A replaced Parameter value is not part of the default
+
+*Built 2026-12-16 (`.claude/plan-replaced-values-do-not-flow.md`).* With or
+without pins, an input that names no variant never gets a record made with a
+Parameter value that is no longer in use. `sheet = "a"` ran, then the
+declaration became `"b"` and it ran again: the step below reads b's records. If
+`b` has not run for a subject, the step below gets nothing for that subject.
+
+**The rule has one owner**, `provenance.query.replaced_inputs`: the Parameter
+feeding the argument, as declared now, does not hold the recorded value, or the
+value is unticked. `replaced_value_records` follows it up a record's chain.
+
+| Fact | Who says it |
+|---|---|
+| What each Parameter holds now | `project.entities.declared_parameters` (the entities file; the GUI gives its registry) |
+| Which Parameter a step recorded | `_invocation_input.declared_name` |
+| Which Parameter is wired in now, and which values are unticked | `store.canvas_facts`, stated by `scistack_gui.services.canvas_facts_service` wherever it enters the tab's key scope. A script states neither |
+
+- It judges by Parameter, never by `fn.argument`: two `read_excel` steps fed by
+  two Parameters share `read_excel.sheet_name`.
+- The wiring wins over the recorded name, so rewiring a step drops the old
+  Parameter's values, and renaming a Parameter keeps its results.
+- Nothing is judged when the Parameter is not declared, or when a script passed
+  a plain constant.
+- It is a filter on record ids after the pin (`VALUES_PIN` in the filter dict),
+  because it excludes values and a pin selects one. A value a pin names is kept.
+- Nothing is deleted. `Variant(...)`, a pin, `AcrossVariants`,
+  `load(version="all")` and `load(sheet="a")` still reach the old records.
+- Node state: a replaced value's config is expected to have only what it already
+  produced, so new data does not keep its step red.
+- Plots and stats order a replaced value's level last, because a layer that
+  names no variant opens on the first level. It can still be picked. Ticks do not
+  apply there (a plot is on no canvas).
+
+Log line: `replaced_value_records: N of M record(s) left out: [...]`.
+
+**Known limit:** a Parameter that reaches a step through glue is judged by its
+recorded name, so rewiring the glue's input is not noticed; replacing or
+unticking the value is.
+
 ## 3. Delete: real deletion, the one sanctioned exception
 
 *Built 2026-09-30 (Stage 3), pytest not yet run. `scidb/store/variant_delete.py`

@@ -347,13 +347,6 @@ class TestWiringAndConstants:
         pipeline_store.delete_manual_edge(populated_db, "e9")
         assert pipeline_store.get_manual_edges(populated_db) == []
 
-    def test_pending_constants_round_trip(self, populated_db):
-        pipeline_store.add_pending_constant(populated_db, "low_hz", "40")
-        pipeline_store.add_pending_constant(populated_db, "low_hz", "50")
-        assert pipeline_store.get_pending_constants(populated_db) == {"low_hz": {"40", "50"}}
-        pipeline_store.remove_pending_constant(populated_db, "low_hz", "40")
-        assert pipeline_store.get_pending_constants(populated_db) == {"low_hz": {"50"}}
-
 
 class TestScopeAware:
     """Stage 6 of `.claude/plan-architecture-2026-09-20.md`: a statement is

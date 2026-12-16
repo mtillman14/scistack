@@ -21,8 +21,6 @@ router = APIRouter()
 #     GET    /api/function/{name}/params                     get_function_params
 #     GET    /api/function/{name}/source                     get_function_source
 #     GET    /api/function/{name}/doc                        get_function_doc
-#     PUT    /api/parameters/{name}/pending/{value}          put_pending_constant
-#     DELETE /api/parameters/{name}/pending/{value}          delete_pending_constant
 #     POST   /api/functions/{function_name}/hidden_combos    hide_combo
 #     DELETE /api/functions/hidden_combos/{node_id}          unhide_combo
 #     GET    /api/functions/{function_name}/hidden_combos    list_hidden_combos
@@ -44,11 +42,6 @@ class PipelineQuery(ScopeQuery):
 
 class FunctionName(BaseModel):
     name: str
-
-
-class PendingValue(BaseModel):
-    name: str
-    value: str
 
 
 class HideComboRequest(BaseModel):
@@ -104,20 +97,6 @@ def _get_function_doc(req: FunctionName) -> dict:
     return get_function_doc(req.name)
 
 
-def _put_pending_constant(db, req: PendingValue) -> dict:
-    from scistack_gui.services.layout_service import put_pending_constant
-
-    put_pending_constant(db, req.name, req.value)
-    return {"ok": True}
-
-
-def _delete_pending_constant(db, req: PendingValue) -> dict:
-    from scistack_gui.services.layout_service import delete_pending_constant
-
-    delete_pending_constant(db, req.name, req.value)
-    return {"ok": True}
-
-
 def _hide_combo(db, req: HideComboRequest) -> dict:
     from scistack_gui.services.layout_service import hide_variant_combo
 
@@ -169,8 +148,6 @@ PIPELINE_HANDLERS: tuple[Handler, ...] = (
     Handler("get_function_params", "/function/{name}/params", FunctionName, _get_function_params, needs_db=False, http_method="GET"),
     Handler("get_function_source", "/function/{name}/source", FunctionName, _get_function_source, needs_db=False, http_method="GET"),
     Handler("get_function_doc", "/function/{name}/doc", FunctionName, _get_function_doc, needs_db=False, http_method="GET"),
-    Handler("put_pending_constant", "/parameters/{name}/pending/{value}", PendingValue, _put_pending_constant, http_method="PUT", notify_dag_updated=True, undoable=True, undo_label="add value"),
-    Handler("delete_pending_constant", "/parameters/{name}/pending/{value}", PendingValue, _delete_pending_constant, http_method="DELETE", notify_dag_updated=True, undoable=True, undo_label="remove value"),
     Handler("hide_combo", "/functions/{function_name}/hidden_combos", HideComboRequest, _hide_combo, undoable=True, undo_label="hide combination"),
     Handler("unhide_combo", "/functions/hidden_combos/{node_id}", NodeRef, _unhide_combo, http_method="DELETE", undoable=True, undo_label="show combination"),
     Handler("list_hidden_combos", "/functions/{function_name}/hidden_combos", FunctionRef, _list_hidden_combos, http_method="GET"),

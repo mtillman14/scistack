@@ -765,7 +765,7 @@ def _resolve_iterables(
             if _discovered_combos is not None:
                 Log.info(
                     f"PathInput discovery drives iteration directly: "
-                    f"{len(_discovered_combos)} combo(s) found on disk "
+                    f"{len(_discovered_combos)} combo(s) to run, from the files found "
                     f"(no Cartesian product of iterables)"
                 )
             else:

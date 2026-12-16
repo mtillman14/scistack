@@ -57,6 +57,9 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
     from scistack_gui.services import key_scope_service
 
     stated_scopes = key_scope_service.all_stated(db)
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    facts = CanvasFacts(db)
     done = failed = 0
     slowest = (0.0, "")
     for node in fn_nodes:
@@ -77,7 +80,7 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
             if outputs != list(data["output_types"]):
                 logger.debug("[step_status] %s (%s): handles %s -> classes %s",
                              node["id"], fn_name, data["output_types"], outputs)
-            with key_scope_service.node_scope(db, node["id"], stated_scopes):
+            with key_scope_service.node_scope(db, node["id"], stated_scopes, facts):
                 v = step_status(
                     db,
                     registry.get(fn_name) or fn_name,

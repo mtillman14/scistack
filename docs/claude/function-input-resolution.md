@@ -202,7 +202,7 @@ routes**, and which one applies is easy to get wrong when reading the code:
 
 | | Fanned out at derivation | Handed over whole |
 |---|---|---|
-| When | The wiring materializes it — `_infer_wired_constants` expands every declared value into its own target | The param is bound in `build_run_inputs` from `parameter_params` and never entered `constants` |
+| When | The wiring materializes it — `parameter_values.combinations` expands every declared value into its own target | The param is bound in `build_run_inputs` from `parameter_params` and never entered `constants` |
 | Shape | N targets, each with a **scalar** under the param name | 1 target, one `Parameter` object fanned out **inside scidb** |
 | Filtered by | `filter_hidden_constant_value_targets` | `_apply_hidden_values` |
 

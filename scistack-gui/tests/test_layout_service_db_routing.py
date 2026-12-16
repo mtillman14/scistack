@@ -1,8 +1,7 @@
-"""Wiring and pending-value writes land in the database the caller passes
+"""Wiring writes land in the database the caller passes
 (cleanup-audit F10).
 
-``layout`` used to carry db-less forwarders (``read_manual_edges()``,
-``add_pending_constant(name, value)``, …) that looked the database up with
+``layout`` used to carry db-less forwarders (``read_manual_edges()``, …) that looked the database up with
 ``get_db()``. Functions that were HANDED a ``db`` — ``put_edge``,
 ``build_graph``, both MATLAB generators — mixed them with
 ``pipeline_store.*(db, …)`` calls, so one function read from two holders of
@@ -31,19 +30,6 @@ def other_db(tmp_path, populated_db):
 @pytest.fixture(autouse=True)
 def _no_ws(monkeypatch):
     monkeypatch.setattr(layout_service, "_notify_dag_updated", lambda *a, **k: None)
-
-
-def test_pending_values_go_to_the_passed_db(populated_db, other_db):
-    layout_service.put_pending_constant(other_db, "low_hz", "42")
-    assert "42" in pipeline_store.get_pending_constants(other_db).get("low_hz", set())
-    assert "42" not in pipeline_store.get_pending_constants(populated_db).get(
-        "low_hz", set()
-    )
-
-    layout_service.delete_pending_constant(other_db, "low_hz", "42")
-    assert "42" not in pipeline_store.get_pending_constants(other_db).get(
-        "low_hz", set()
-    )
 
 
 def test_manual_edges_go_to_the_passed_db(populated_db, other_db):

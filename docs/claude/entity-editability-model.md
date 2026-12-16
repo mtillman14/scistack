@@ -501,7 +501,7 @@ channel.
   (the read half; this doc is the write half).
 - `each-of-variant-expansion.md` — why `Sweep` history and `Constant`
   history are interchangeable.
-- `scistack-gui-pending-constants.md` — the staging table whose role
+- `scistack-gui-pending-constants.md` — a Parameter's current values; the old staging table whose role
   narrows to "inline, unnamed constants" once Parameters are editable.
 - `.claude/plan-constant-source-of-truth-26-08-22.md` — the per-value
   include/exclude mechanism the Parameter node inherits.

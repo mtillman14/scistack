@@ -150,6 +150,44 @@ def test_a_template_that_names_the_scoped_key_keeps_only_its_files(db, tmp_path)
     assert table["task"].tolist() == ["ROM"]
 
 
+def test_a_path_input_pinned_outside_the_scope_runs_nothing_and_says_why(db, tmp_path, caplog):
+    """The scope narrows, a PathInput never overrides it: files for another
+    task are found and left out, with a warning naming both tasks."""
+    for subject in ("s1", "s2"):
+        (tmp_path / "bytask" / subject / "MVC").mkdir(parents=True)
+        (tmp_path / "bytask" / subject / "MVC" / "f.txt").write_text("MVC")
+    files = _scifor.PathInput(
+        str(tmp_path / "bytask" / "{subject}" / "{task}" / "f.txt"), key_regex={"task": "MVC"}, name="mvc_files"
+    )
+    run = dict(save=False, schema_keys=["subject", "task"], db=db)
+    with caplog.at_level("INFO"), scidb.within_key_scope({"task": "MMT"}):
+        table = for_each(read_text, {"filepath": files}, [], **run)
+    assert table is None or len(table) == 0
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("found 2 file(s), all at task = MVC: none is inside this run's task = MMT" in m for m in warned), warned
+    assert "found on disk" not in caplog.text, "the files were found: the count is of what runs"
+
+    caplog.clear()
+    with caplog.at_level("INFO"), scidb.within_key_scope({"task": ["MMT", "MVC"]}):
+        table = for_each(read_text, {"filepath": files}, [], **run)
+    assert table["task"].tolist() == ["MVC", "MVC"], "a scope that includes the task runs its files"
+    assert "Nothing will run" not in caplog.text
+
+
+def test_a_fixed_input_reads_outside_the_scope(db):
+    """Normalizing 6MWT data by another task's record, from a 6MWT tab: the
+    run stays inside the scope, the Fixed input reads the location it names."""
+    WalkRaw.save(np.array([4.0]), subject="s1", session="E01", task="MMT", trial="1", db=db)
+    inputs = {"x": WalkRaw, "ref": scidb.Fixed(WalkRaw, task="MMT", trial="1")}
+    with scidb.within_key_scope({"task": "6MWT"}):
+        table = for_each(
+            lambda x, ref: float(np.ravel(x)[0] / np.ravel(ref)[0]), inputs, [], save=False, db=db,
+            schema_keys=["subject", "session", "task", "trial"],
+        )
+    got = table[table["subject"] == "s1"]
+    assert got["task"].tolist() == ["6MWT"] and got["result"].tolist() == [0.25]
+
+
 def test_the_scope_narrows_the_calls_own_values_and_says_when_nothing_is_left(db, caplog):
     own = dict(subject=[], session=[], trial=[])
     with caplog.at_level("INFO"), scidb.within_key_scope({"task": ["6MWT", "ROM"]}):

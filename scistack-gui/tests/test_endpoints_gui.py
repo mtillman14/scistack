@@ -17,7 +17,7 @@ from scidb.store.database import _local
 from scistack_gui.project import registry as _registry
 from scistack_gui.app import create_app
 
-from scidb import BaseVariable, configure_database, for_each
+from scidb import BaseVariable, configure_database, for_each, Parameter
 
 
 class StatSummary(BaseVariable):
@@ -64,6 +64,7 @@ def endpoint_client(tmp_path):
     _gui_db._db = db
     _gui_db._db_path = tmp_path / "endpoints.duckdb"
     _registry._functions["bandpass_filter"] = bandpass_filter
+    _registry._parameters["low_hz"] = Parameter(20)
     _registry._functions["stat_signal_mean"] = stat_signal_mean
 
     from scistack_gui.stores import pipeline_store

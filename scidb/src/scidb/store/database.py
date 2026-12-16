@@ -491,6 +491,9 @@ def aggregate_pipeline_variants(variants: list[dict]) -> dict:
                 "output_type": out,
                 "output_num": v.get("output_num"),
                 "record_count": count,
+                # The label of the run options (distribute, as_table, ...):
+                # part of the call id, so two rows can differ in this alone.
+                "run_options": v.get("run_options"),
             }
         )
         functions[fkey]["variant_count"] += 1

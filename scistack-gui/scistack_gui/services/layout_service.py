@@ -1247,28 +1247,6 @@ def _unique_path_input_name(base: str, existing: dict) -> str:
     return f"{base}_copy{i}"
 
 
-def put_pending_constant(db, name: str, value: str) -> dict:
-
-    logger.info(
-        "[layout_service] put_pending_constant called (name=%r, value=%r)", name, value
-    )
-    pipeline_store.add_pending_constant(db, name, value)
-    logger.info("[layout_service] Pending constant value added successfully")
-    return {"ok": True}
-
-
-def delete_pending_constant(db, name: str, value: str) -> dict:
-
-    logger.info(
-        "[layout_service] delete_pending_constant called (name=%r, value=%r)",
-        name,
-        value,
-    )
-    pipeline_store.remove_pending_constant(db, name, value)
-    logger.info("[layout_service] Pending constant value removed successfully")
-    return {"ok": True}
-
-
 def put_node_config(db, node_id: str, config: dict) -> dict:
     """Save the settings panel's config for a node.
 

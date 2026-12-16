@@ -54,7 +54,6 @@ from scistack_gui.project.step_names import step_name_of
 from scistack_gui.services.run_failures import RunFailures, on_error_from_config
 from scistack_gui.services import where_service
 from scistack_gui.services.run_report_service import matlab_reports_since, reports_wire
-from scistack_gui.stores import pipeline_store as _ps
 from scistack_gui.runtime.ws_hub import push_message
 
 # This logger is configured in server.py (FastAPI) / __main__.py (JSON-RPC)
@@ -347,7 +346,7 @@ class _PreparedRun:
     """The targets of a run and the options every target runs with."""
 
     targets: list[dict]  # unique, hidden filtered: what executes
-    overridden_targets: list[dict]  # before de-duplication: what the node claims
+    claimed_targets: list[dict]  # before de-duplication: what the node claims
     recorded_output_order: object
     dry_run: bool
     save: bool
@@ -424,7 +423,7 @@ def _run_in_thread(
     timed in the log (``phase <name> done in N ms``):
 
     - ``resolve_function``: the registry lookup (``_resolve_function``).
-    - ``prepare``: targets, pending overrides, hides, options and the level
+    - ``prepare``: targets, hides, options and the level
       (``_prepare_run``).
     - ``execute``: one for_each per target (``_execute_targets``), which ends
       with ``_report_run_done`` whatever happens.
@@ -539,9 +538,7 @@ def _prepare_run(
     if fn_variants is None:
         return None
     with _run_phase(run_id, "prepare.resolve_variants"):
-        overridden_targets, unique_targets, pending_consts = _resolve_variants(
-            run, fn_variants, variants
-        )
+        claimed_targets, unique_targets = _resolve_variants(run, fn_variants, variants)
     # Whether this function's runs wrote its outputs together (one call) or
     # separately (execution_service.run_output_types), from the run log.
     recorded_output_order = recorded_orders(run.db, [run.function_name]).get(
@@ -549,7 +546,7 @@ def _prepare_run(
     )
     opts = _resolve_run_options(run_id, run_options)
     with _run_phase(run_id, "prepare.drop_hidden"):
-        unique_targets = _drop_hidden_targets(run, unique_targets, pending_consts, opts)
+        unique_targets = _drop_hidden_targets(run, unique_targets, opts)
     with _run_phase(run_id, "prepare.level"):
         level = _resolve_level(run, unique_targets, schema_level)
 
@@ -580,7 +577,7 @@ def _prepare_run(
     )
     return _PreparedRun(
         targets=unique_targets,
-        overridden_targets=overridden_targets,
+        claimed_targets=claimed_targets,
         recorded_output_order=recorded_output_order,
         dry_run=opts.dry_run,
         save=opts.save,
@@ -647,9 +644,9 @@ def _derive_targets(run: _SingleRun) -> "list[dict] | None":
 
 def _resolve_variants(
     run: _SingleRun, fn_variants: list[dict], variants: list[dict]
-) -> "tuple[list[dict], list[dict], dict]":
-    """``(overridden_targets, unique_targets, pending_consts)``: the requested
-    variants, with staged pending constants applied, then de-duplicated.
+) -> "tuple[list[dict], list[dict]]":
+    """``(targets, unique_targets)``: the requested variants, as derived and
+    de-duplicated.
     Also claims this run's wiring for its node (D-2026-09-22-2)."""
     db, run_id = run.db, run.run_id
     logger.info("[run_thread] Resolving variants to execute (run_id=%s)", run_id)
@@ -669,23 +666,9 @@ def _resolve_variants(
         )
         targets = fn_variants
 
-    # Staged pending constants override DB values on the derived targets —
-    # shared helper with the pipeline compiler so eager and pull runs
-    # materialize staged values identically. Deduplicate AFTER overriding:
-    # targets differing only in the overridden constant collapse together.
-    from scistack_gui.services.execution_service import apply_pending_overrides
-
-    pending_consts = _ps.get_pending_constants(db)
-    if pending_consts:
-        logger.info(
-            "[run_thread] Pending constants will override DB values: %s (run_id=%s)",
-            list(pending_consts.keys()),
-            run_id,
-        )
-    overridden_targets = apply_pending_overrides(targets, pending_consts)
-    unique_targets = deduplicate_variants(overridden_targets)
+    unique_targets = deduplicate_variants(targets)
     logger.debug(
-        "[run_thread] After override + deduplication: %d unique targets (run_id=%s)",
+        "[run_thread] After deduplication: %d unique targets (run_id=%s)",
         len(unique_targets),
         run_id,
     )
@@ -706,8 +689,8 @@ def _resolve_variants(
         # The node itself does not run, so there is no wiring of its to claim.
         logger.debug("[glue-test] no dispatch wiring recorded (run_id=%s)", run_id)
     else:
-        record_dispatch_wirings(db, run.node_id, run.function_name, overridden_targets, run_id)
-    return overridden_targets, unique_targets, pending_consts
+        record_dispatch_wirings(db, run.node_id, run.function_name, targets, run_id)
+    return targets, unique_targets
 
 
 def is_glue_test(run_options: "dict | None") -> bool:
@@ -761,12 +744,12 @@ def _resolve_run_options(run_id: str, run_options: dict | None) -> _RunOpts:
 
 
 def _drop_hidden_targets(
-    run: _SingleRun, unique_targets: list[dict], pending_consts: dict, opts: _RunOpts
+    run: _SingleRun, unique_targets: list[dict], opts: _RunOpts
 ) -> "list[dict]":
     """Hidden combos (see plan-combo-hiding.md): never delete data, just
     exclude a specific already-hidden Cartesian-product row from actually
     running, using THIS chokepoint's own distribute/as_table so a hidden
-    pending combo's stored call_id stays consistent with what would actually
+    never-run combo's stored call_id stays consistent with what would actually
     execute here. The hides of the node's own canvas (domain.visibility); a
     run with no node id (the name-scoped fallback) has no canvas and sees
     every canvas's."""
@@ -784,7 +767,6 @@ def _drop_hidden_targets(
         unique_targets,
         run.function_name,
         hidden_call_ids_for_fn(hidden_ids, run.function_name),
-        pending_consts,
         RunOptions(distribute=opts.distribute, as_table=opts.as_table),
     )
     if len(kept) != before:
@@ -888,8 +870,7 @@ def _build_target_call(
         idx,
         run_id,
     )
-    # Variable-class inputs + scalar constants (pending overrides already
-    # applied in _prepare_run) + any PathInput-backed params — shared with
+    # Variable-class inputs + scalar constants + any PathInput-backed params — shared with
     # the pipeline-compiler path so this logic (including PathInput
     # construction) lives in one place. See execution_service.build_run_inputs.
     from scistack_gui.services.execution_service import (
@@ -957,7 +938,7 @@ def _build_target_call(
     # longer matches the claim, so the next build mints a second node. The
     # GUI sends its handles; say so when a request without them lands here.
     unwritten = sorted(
-        {t.get("output_type") for t in prep.overridden_targets}
+        {t.get("output_type") for t in prep.claimed_targets}
         - {c.__name__ for c in output_classes}
         - {None}
     )
@@ -1048,8 +1029,7 @@ def _record_try(run: _SingleRun, result_tbl, call: _TargetCall, summary: dict, p
 
 
 def _target_label(function_name: str, v: dict) -> str:
-    """``fn(k=v, ...)`` for a target's console lines (constants are final:
-    pending overrides already applied)."""
+    """``fn(k=v, ...)`` for a target's console lines."""
     if not v["constants"]:
         return function_name
     consts = ", ".join(f"{k}={val}" for k, val in v["constants"].items())
@@ -1405,7 +1385,7 @@ def _report_crashed_run(run_id: str, function_name: str, exc: BaseException) -> 
     """Turn an exception that escaped ``_run_in_thread`` into a failed run.
 
     ``_run_in_thread`` only guards the per-target loop; everything before it
-    (target derivation, variant resolution, pending-constant merging) used to
+    (target derivation, variant resolution) used to
     raise straight out of the thread. The traceback went to stderr, no
     ``run_done`` was pushed, and the run spun in the GUI until cancelled —
     the ``unhashable type: 'dict'`` crash in ``_apply_manual_output_types``

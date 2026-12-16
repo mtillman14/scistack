@@ -140,7 +140,7 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
   // the user originally asked for a step size or a number of steps.
   const [rangeKind, setRangeKind] = useState<RangeKind>('step')
 
-  // No re-seeding effect: Sidebar remounts this panel per node (key={id}),
+  // No re-seeding effect: Sidebar remounts this panel per parameter,
   // so the useState initializer above already runs on every selection
   // change — and NOT on the dag_updated refetch that follows a save, which
   // would otherwise clobber an in-flight edit.
@@ -231,7 +231,6 @@ export default function ParameterSettingsPanel({ label, values }: Props) {
               {v.record_count > 0 && (
                 <span style={styles.recCount}>{v.record_count} rec</span>
               )}
-              {!isDeclared && <span style={styles.historyTag}>history</span>}
               {isDeclared && !locked && (
                 <button
                   style={styles.removeBtn}
@@ -479,12 +478,6 @@ const styles: Record<string, React.CSSProperties> = {
   recCount: {
     color: '#555',
     fontSize: 10,
-    whiteSpace: 'nowrap',
-  },
-  historyTag: {
-    color: '#666',
-    fontSize: 9,
-    fontStyle: 'italic',
     whiteSpace: 'nowrap',
   },
   removeBtn: {

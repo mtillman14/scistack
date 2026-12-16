@@ -118,6 +118,12 @@ function cartesian(arrays: string[][]): string[][] {
   )
 }
 
+// The panels that edit a DECLARATION (a path input, a parameter, a function's
+// code) keep what is being typed in local state, and are keyed by its NAME:
+// selecting another one starts afresh, while a node the server re-keys
+// (DAG/followSelection.ts) keeps the half-typed text. Keyed by node id, a path
+// typed just after dropping a path input was thrown away when the first graph
+// build gave the node its permanent id (CI and a slowed browser, 2026-12-16).
 export default function Sidebar() {
   const { selectedNode } = useSelectedNode()
 
@@ -239,18 +245,18 @@ export default function Sidebar() {
           />
         )}
         {isFunctionNode(selectedNode) && (
-          // Remount per node: it seeds a draft buffer from the file.
+          // Remount per function: it seeds a draft buffer from the file.
           <FunctionCodeSection
-            key={selectedNode.id}
+            key={`function:${(selectedNode.data as FnNodeData).label}`}
             label={(selectedNode.data as FnNodeData).label}
           />
         )}
         {isGlueNode(selectedNode) && (
           <GlueSettingsPanel
-            // Remount per node: the panel seeds a draft buffer from the
-            // file, so reusing the instance would carry one node's
+            // Remount per glue step: the panel seeds a draft buffer from the
+            // file, so reusing the instance would carry one step's
             // half-typed body onto another.
-            key={selectedNode.id}
+            key={`glue:${(selectedNode.data as GlueNodeData).label}`}
             label={(selectedNode.data as GlueNodeData).label}
             wiredType={
               Object.values((selectedNode.data as GlueNodeData).input_params ?? {})
@@ -260,10 +266,10 @@ export default function Sidebar() {
         )}
         {isParameterNode(selectedNode) && (
           <ParameterSettingsPanel
-            // Remount per node: the panel seeds local draft state from props,
-            // so reusing the instance across a selection change would carry
-            // one node's half-typed edit onto another.
-            key={selectedNode.id}
+            // Remount per parameter: the panel seeds local draft state from
+            // props, so reusing the instance across a selection change would
+            // carry one parameter's half-typed edit onto another.
+            key={`parameter:${(selectedNode.data as ParameterNodeData).label}`}
             id={selectedNode.id}
             label={(selectedNode.data as ParameterNodeData).label}
             values={(selectedNode.data as ParameterNodeData).values}
@@ -276,7 +282,7 @@ export default function Sidebar() {
         )}
         {isPathInputNode(selectedNode) && (
           <PathInputSettingsPanel
-            key={selectedNode.id}
+            key={`pathInput:${(selectedNode.data as PathInputNodeData).label}`}
             id={selectedNode.id}
             label={(selectedNode.data as PathInputNodeData).label}
             template={(selectedNode.data as PathInputNodeData).template}

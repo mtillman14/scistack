@@ -57,13 +57,14 @@ def piped_param(glue_name: str) -> "str | None":
 def extra_input(binding: dict) -> Any:
     """The object ``GlueSpec.extra_inputs`` gets for one extra's binding.
 
-    A Parameter binding becomes a ``scidb.Parameter`` holding the values a
-    function argument fed by that Parameter would get (:func:`_parameter`):
+    A Parameter binding becomes the declared ``scidb.Parameter``, the one a
+    function argument reads its values from (``domain.parameter_values``):
     scidb unwraps a single value, and refuses a multi-valued one by name. Any
     other kind is resolved to the object it names (a variable class, a
     PathInput) so scidb's refusal can say what was wired. ``None`` when the
-    Parameter has no value anywhere, or the referenced declaration no longer
-    exists, which leaves the glue parameter unbound: scidb then refuses with
+    Parameter has no value, or the referenced declaration no longer exists
+    (a canvas run is refused before this, ``execution_service._parameter_blocker``),
+    which leaves the glue parameter unbound: scidb then refuses with
     ``GlueUnboundParameterError``, naming it.
     """
     from scistack_gui.domain.edge_resolver import (
@@ -76,7 +77,8 @@ def extra_input(binding: dict) -> Any:
 
     kind, ref = binding.get("kind"), binding.get("ref")
     if kind == BINDING_PARAMETER:
-        return _parameter(ref)
+        param = registry.get_parameters_registry().get(ref)
+        return param if param is not None and param.values else None
     if kind == BINDING_VARIABLE:
         names = ref if isinstance(ref, list) else [ref]
         return registry.get_variable_class(names[0]) if names else None
@@ -85,42 +87,6 @@ def extra_input(binding: dict) -> Any:
         return registry.get_path_inputs_registry().get(names[0]) if names else None
     logger.warning("[glue-extras] binding kind %r cannot feed a glue extra", kind)
     return None
-
-
-def _parameter(decl_name: str) -> Any:
-    """The Parameter *decl_name* as a glue extra gets it, or ``None``.
-
-    Its values are the ones a function argument gets
-    (``execution_service.wired_parameter_values``: pending, else stated, else
-    declared). When those are the declaration's own, the declared object is
-    returned as it is. With no database open only the declaration is known.
-    """
-    from scidb.model.parameter import Parameter
-
-    from scistack_gui.project import registry
-
-    declared = registry.get_parameters_registry().get(decl_name)
-    try:
-        from scistack_gui.runtime.db import get_db
-
-        db = get_db()
-    except RuntimeError:
-        return declared
-    from scistack_gui.services.execution_service import wired_parameter_values
-
-    values = wired_parameter_values(db, decl_name, f"glue extra '{decl_name}'")
-    if not values or (declared is not None and list(declared.values) == values):
-        return declared
-    logger.info(
-        "[glue-extras] Parameter '%s': value(s) %r from the canvas (pending or "
-        "stated), %s",
-        decl_name,
-        values,
-        "not its declaration's" if declared is not None else "it has no declaration",
-    )
-    param = Parameter(*values)
-    param.name = decl_name
-    return param
 
 
 def extra_call_site_value(binding: dict) -> Any:

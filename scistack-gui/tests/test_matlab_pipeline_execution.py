@@ -24,11 +24,17 @@ import threading
 from pathlib import Path
 
 import pytest
-from scidb import BaseVariable
+from scidb import BaseVariable, Parameter
 from scistack_gui.matlab import registry as matlab_registry
 from scistack_gui.runtime.db import get_db
+from scistack_gui.project import registry
 from scistack_gui.matlab.parser import MatlabFunctionInfo
 from tests.run_wait import wait_for_runs
+
+
+def _declare(name, *values):
+    """What editing the declaration does: these are its values now."""
+    registry._parameters[name] = Parameter(*values)
 
 
 class MatlabOutput(BaseVariable):
@@ -64,7 +70,7 @@ def _build_matlab_only_scope(client, pid: str, fn_name: str = "matlab_proc") -> 
     client.put("/api/edges/e_gain", json={
         "source": "mc_gain", "target": "mf_a", "target_handle": "in__gain",
     })
-    client.put("/api/parameters/gain/pending/2.5")
+    _declare("gain", 2.5)
 
 
 class TestPipelineHasMatlabSteps:
@@ -229,7 +235,7 @@ class TestGenerateMatlabPipelineCommandService:
             client.put("/api/edges/pe_low_hz", json={
                 "source": "pc_low_hz", "target": "pf_a", "target_handle": "in__low_hz",
             })
-            client.put("/api/parameters/low_hz/pending/20")
+            _declare("low_hz", 20)
 
             result = generate_matlab_pipeline_command(pid, get_db(), {"mode": "all"})
             assert len(result["warnings"]) == 1

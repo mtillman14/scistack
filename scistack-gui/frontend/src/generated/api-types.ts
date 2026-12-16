@@ -178,7 +178,6 @@ export interface ApiParams {
   delete_layout: NodeRef
   delete_parameter: NamedInScope
   delete_path_input: NamedInScope
-  delete_pending_constant: PendingValue
   delete_pipeline: PipelineRef
   delete_variant: DeleteRequest
   delete_variant_plan: DeletePlanRequest
@@ -280,7 +279,6 @@ export interface ApiParams {
   put_edge: EdgeCreate
   put_layout: PositionUpdate
   put_node_config: NodeConfigUpdate
-  put_pending_constant: PendingValue
   refresh_parameter_source: ParameterName
   release_pin: ReleaseRequest
   remove_library: LibraryName
@@ -586,14 +584,6 @@ export interface KeyOrderDelete {
 export interface NamedInScope {
   name: string
   pipeline_id?: string | null
-}
-/**
- * This interface was referenced by `ApiParams`'s JSON-Schema
- * via the `definition` "PendingValue".
- */
-export interface PendingValue {
-  name: string
-  value: string
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

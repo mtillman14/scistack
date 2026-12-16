@@ -154,6 +154,53 @@ def test_grouped_node_state_is_green_when_all_variants_current(two_call_sites_cl
     assert _bp_nodes(nodes)[0]["data"]["run_state"] == "green"
 
 
+def test_variants_differing_only_in_a_run_option_say_so(tmp_path):
+    """Two runs with equal constants and different run options are two call
+    sites, so two chips. Both read "sheet_name=ROM" (scistack-debug.log
+    2026-12-16): the row must carry the option that tells them apart."""
+    if hasattr(_local, "database"):
+        delattr(_local, "database")
+    _gui_db._db = None
+
+    def option_probe(signal, low_hz):
+        return np.asarray([float(low_hz)])
+
+    db = configure_database(tmp_path / "options.duckdb", ["subject", "session"])
+    for sess in ["pre", "post"]:
+        RawSignal.save(np.random.randn(10), subject=1, session=sess)
+    for options in ({}, {"as_table": ["signal"]}):
+        for_each(
+            option_probe,
+            inputs={"signal": RawSignal, "low_hz": 20},
+            outputs=[FilteredSignal],
+            subject=[1],
+            session=["pre", "post"],
+            **options,
+        )
+
+    _gui_db._db = db
+    _gui_db._db_path = tmp_path / "options.duckdb"
+    _registry._functions["option_probe"] = option_probe
+    from scistack_gui.stores import pipeline_store
+
+    pipeline_store._ensure_tables(db)
+    try:
+        with TestClient(create_app()) as c:
+            nodes = c.get("/api/pipeline").json()["nodes"]
+    finally:
+        _registry._functions.pop("option_probe", None)
+        db.close()
+
+    [node] = [n for n in nodes if n["data"].get("label") == "option_probe"]
+    rows = node["data"]["variants"]
+    assert [r["constants"] for r in rows] == [{"low_hz": 20}] * 2
+    assert len({r["call_id"] for r in rows}) == 2
+    assert sorted(r["distinguishing_options"] for r in rows) == [
+        "",
+        "as_table=[signal]",
+    ]
+
+
 def test_partial_run_reddens_only_its_own_variant_chip(tmp_path):
     """A partial run for one constant value degrades ONLY that variant's
     chip (the no-blur behavior the user asked for on 2026-07-16, now at
@@ -595,6 +642,58 @@ def test_concurrent_builds_mint_one_id_for_a_hand_placed_node(client, populated_
     assert not errors, errors
     claimants = _bandpass_claimants(db)
     assert len(claimants) == 1, f"two builds minted {sorted(claimants)}"
+
+
+def _bandpass_nodes(db) -> list[str]:
+    from scistack_gui.stores import pipeline_store
+
+    return sorted(
+        nid for nid, meta in pipeline_store.get_manual_nodes(db).items()
+        if meta.get("type") == "functionNode" and meta.get("label") == "bandpass_filter"
+    )
+
+
+def test_a_build_overtaken_by_another_does_not_store_the_step_twice(
+    client, populated_db, monkeypatch
+):
+    """Build B starts, build A re-keys the hand-placed node, B goes on. B kept
+    the old id from before and adoption stored it again: a second node of the
+    step (2026-12-16)."""
+    from scistack_gui.services import graph_service
+
+    _place_wired_short_id_node(client)
+    real, overtaken = graph_service.build_aggregate, []
+
+    def build_aggregate(db, agg):
+        out = real(db, agg)
+        if not overtaken:
+            overtaken.append(True)
+            graph_service.build_graph(db, "main")
+        return out
+
+    monkeypatch.setattr(graph_service, "build_aggregate", build_aggregate)
+    graph = graph_service.build_graph(populated_db, "main")
+
+    assert overtaken
+    nodes = _bandpass_nodes(populated_db)
+    assert len(nodes) == 1 and nodes != ["mf_short"], nodes
+    assert [n["id"] for n in graph["nodes"] if n["data"].get("label") == "bandpass_filter"] == nodes
+
+
+def test_adoption_never_stores_an_id_that_was_replaced(client, populated_db):
+    """The backstop: the node is re-keyed after the plan was made."""
+    from scistack_gui.domain.adoption import AdoptionPlan
+    from scistack_gui.services import adoption, graph_service
+
+    _place_wired_short_id_node(client)
+    graph_service.build_graph(populated_db, "main")
+    before = _bandpass_nodes(populated_db)
+    stale = AdoptionPlan(
+        nodes=[("mf_short", "functionNode", "bandpass_filter", "main")],
+        edges=[{"id": "e_stale", "source": "mf_short", "target": "var__FilteredSignal"}],
+    )
+    assert adoption.write(populated_db, stale, []) is None
+    assert _bandpass_nodes(populated_db) == before and "mf_short" not in before
 
 
 def test_a_re_key_that_moved_nothing_records_no_claim(

@@ -19,7 +19,6 @@ from pathlib import Path
 
 from scistack_gui.domain.variant_resolver import (
     deduplicate_variants,
-    merge_pending_constants,
 )
 from scistack_gui.services.execution_service import _target_key
 
@@ -57,11 +56,6 @@ class TestVariantResolver:
     def test_deduplicate_with_dict_constant(self):
         targets = [_target(dict(CONFIG_A)), _target(dict(CONFIG_A)), _target(CONFIG_B)]
         assert len(deduplicate_variants(targets)) == 2
-
-    def test_merge_pending_alongside_a_dict_constant(self):
-        result = merge_pending_constants([_target(CONFIG_A)], {"hz": {"20", "10"}})
-        assert sorted(t["constants"]["hz"] for t in result) == [10, 20]
-        assert all(t["constants"]["delsys_config"] == CONFIG_A for t in result)
 
 
 # ---------------------------------------------------------------------------

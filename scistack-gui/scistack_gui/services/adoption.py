@@ -17,8 +17,6 @@ history like any other, so they arrive the same way (Stage 6).
 
 * ``_pipeline_nodes`` rows with the id the build already gives each node;
 * drawn edges (``_intent``, aspect ``wiring``) whose id is the connection id;
-* STATED Parameter values (``intent_store.CONSTANT_STATED``, never pending:
-  pending overrides what a run computes);
 * hidden combos for the combinations a non-Cartesian step never ran (Q2a);
 * ``_adopted`` marker rows, so nothing is adopted twice;
 * one audit row in ``_canvas_change`` (``method="adopt"``).
@@ -236,10 +234,6 @@ def plan_for_build(
 
     t0 = time.perf_counter()
     adopted = node_wiring.adopted_subjects(db)
-    have: dict[str, set[str]] = {}
-    for source in (ps.get_pending_constants(db), ps.get_stated_constants(db)):
-        for name, values in source.items():
-            have.setdefault(name, set()).update(values)
     # The common build adopts nothing. Ask the rule first with everything
     # treated as visible: if even that adopts nothing, the per-scope
     # visibility pass (one resolve_scope_view per canvas) is skipped.
@@ -252,8 +246,6 @@ def plan_for_build(
         adopted=adopted,
         visible=everywhere,
         visible_edge_ids={e["id"] for e in edges},
-        recorded_values=agg.const_counts,
-        stated_values=have,
     )
     if probe.empty:
         logger.debug(
@@ -271,8 +263,6 @@ def plan_for_build(
         adopted=adopted,
         visible=visible,
         visible_edge_ids=visible_edges,
-        recorded_values=agg.const_counts,
-        stated_values=have,
     )
     combos: list[dict] = []
     if plan.nodes:
@@ -286,6 +276,31 @@ def plan_for_build(
         (time.perf_counter() - t0) * 1000.0,
     )
     return plan, combos
+
+
+def _without_replaced_nodes(db, plan: AdoptionPlan) -> AdoptionPlan:
+    """*plan* without nodes that got another id after it was made (a build
+    running beside this one re-keyed or folded them), their edges and settings.
+    The step is on the canvas under its new id; storing the old one drew it
+    twice."""
+    from dataclasses import replace
+
+    from scistack_gui.stores.pipeline_store import resolve_node_redirect
+
+    ends = {e[k] for e in plan.edges for k in ("source", "target")}
+    gone = {
+        nid for nid in {n[0] for n in plan.nodes} | ends if resolve_node_redirect(db, nid) != nid
+    }
+    if not gone:
+        return plan
+    logger.info("[adoption] not stored, they have another id now: %s", sorted(gone))
+    return replace(
+        plan,
+        nodes=type(plan.nodes)(n for n in plan.nodes if n[0] not in gone),
+        edges=type(plan.edges)(e for e in plan.edges if e["source"] not in gone and e["target"] not in gone),
+        configs=type(plan.configs)(c for c in plan.configs if c[0] not in gone),
+        subjects=type(plan.subjects)(s for s in plan.subjects if s[1] not in gone),
+    )
 
 
 def write(db, plan: AdoptionPlan, combos: list[dict]) -> "str | None":
@@ -302,6 +317,9 @@ def write(db, plan: AdoptionPlan, combos: list[dict]) -> "str | None":
     with library_lock.library_writes():
         from scistack_gui.stores import pipeline_store as ps
 
+        plan = _without_replaced_nodes(db, plan)
+        if plan.empty and not combos:
+            return None
         # _pipeline_nodes is append-only (plan-duckdb-owned-state A3): its one
         # writer is pipeline_store.
         ps.add_nodes_if_absent(db, list(plan.nodes))
@@ -326,7 +344,6 @@ def write(db, plan: AdoptionPlan, combos: list[dict]) -> "str | None":
             if new:
                 ps.update_node_config(db, node_id, {**existing, **new})
                 logger.info("[adoption] %s stored with its recorded %s", node_id, new)
-        written_values = intent_store.state_constants(db, plan.values)
         for c in combos:
             intent_store.hide_combo(db, c["node_id"], c["function_name"], c["variant_key"])
         node_wiring.mark_adopted(
@@ -356,12 +373,11 @@ def write(db, plan: AdoptionPlan, combos: list[dict]) -> "str | None":
         db,
         f"Added {len(plan.functions())} step(s) from recorded runs",
         "adopt",
-        f"{plan.summary()}; {written_values} value(s) stated; {len(combos)} combo(s) hidden",
+        f"{plan.summary()}; {len(combos)} combo(s) hidden",
     )
     logger.info(
-        "[adoption] wrote %s; %d value(s) stated, %d combo(s) hidden (%.1f ms)",
+        "[adoption] wrote %s; %d combo(s) hidden (%.1f ms)",
         plan.summary(),
-        written_values,
         len(combos),
         (time.perf_counter() - t0) * 1000.0,
     )

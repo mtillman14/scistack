@@ -68,13 +68,10 @@ class OtherFiltered(BaseVariable):
 
 
 class TestNeverRunComboHiddenConstantValue:
-    """A wiring that has never itself been run infers its constant's value
-    from OTHER real call sites of the same function (see
-    execution_service._infer_wired_constants) -- a hidden value must be
-    excluded from that inferred combo too, not just from real DB history.
-    """
+    """A value unticked on the Parameter node is left out of a wiring that has
+    never run too, not just out of recorded ones."""
 
-    def test_inferred_known_value_excluded_when_hidden(self, client):
+    def test_a_declared_value_is_excluded_when_hidden(self, client):
         OtherSignal.save(np.zeros(5), subject=1, session="pre")
         client.put(
             "/api/layout/mv_other_in",
@@ -118,34 +115,6 @@ class TestNeverRunComboHiddenConstantValue:
 class TestUnvaluedParameter:
     """A Parameter declared but not yet given a value. Both paths that could
     swallow it silently now refuse it instead."""
-
-    def test_inference_skips_it_rather_than_contributing_an_empty_axis(self):
-        """_inferred_targets takes the Cartesian PRODUCT of these lists, so
-        one empty list yields ZERO targets — the node would report "nothing
-        derivable", which is both the wrong diagnosis and a silent one.
-        Left out, the target is still built and the run reaches
-        build_run_inputs, which raises naming the parameter."""
-        from scistack_gui.services.execution_service import _infer_wired_constants
-
-        inferred = _infer_wired_constants(
-            {"low_hz": "low_hz"},
-            {},
-            {"low_hz": Parameter()},
-            log_context="'bandpass_filter'",
-        )
-        assert inferred == {}
-
-    def test_declared_values_are_still_used_when_present(self):
-        """The guard must not swallow the ordinary case it sits next to."""
-        from scistack_gui.services.execution_service import _infer_wired_constants
-
-        inferred = _infer_wired_constants(
-            {"low_hz": "low_hz"},
-            {},
-            {"low_hz": Parameter(20, 30)},
-            log_context="'bandpass_filter'",
-        )
-        assert inferred == {"low_hz": [20, 30]}
 
     def test_build_run_inputs_refuses_to_bind_it(self, populated_db, monkeypatch):
         """Bound as-is it is a zero-length EachOf axis: for_each would

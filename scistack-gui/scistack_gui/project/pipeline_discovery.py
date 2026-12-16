@@ -318,20 +318,21 @@ def _seed_step(db, pipeline_id: str, spec, node_cache: dict[str, str]) -> None:
                     db, pipeline_id, node_cache, "variableNode", first.__name__
                 )
         else:
-            # A plain scalar constant. write_constant registers the name
-            # in the parameter palette (idempotent), add_pending_constant
-            # stages this discovered value, and the manual parameterNode
-            # makes it a real node even with zero DB history -- the same
-            # three things a user adding a constant + pending value by
-            # hand would trigger. build_parameter_nodes now also renders a
-            # source_values row for any name in registry.get_parameters_registry(),
-            # but a plain scalar StepSpec constant isn't necessarily a
-            # registered scidb.constant() bound to a top-level name, so this
-            # manual-node path still covers the case source_values can't.
+            # A plain scalar constant: a Parameter node of its argument's name.
+            # Its value is not a declaration, so a canvas run of this step
+            # needs one first (domain/parameter_values.py).
             from scistack_gui.stores import layout as layout_store
 
             layout_store.write_constant(param)
-            ps.add_pending_constant(db, param, str(value))
+            if param not in registry.get_parameters_registry():
+                logger.warning(
+                    "[pipeline_discovery] '%s': input '%s' is the plain value %r, not "
+                    "a declared Parameter; declare '%s' to run this step from the canvas",
+                    spec.name,
+                    param,
+                    value,
+                    param,
+                )
             source_id = _get_or_create_node(
                 db, pipeline_id, node_cache, "parameterNode", param
             )

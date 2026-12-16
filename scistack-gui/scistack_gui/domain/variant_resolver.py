@@ -138,107 +138,6 @@ def deduplicate_variants(targets: list[dict]) -> list[dict]:
     return unique
 
 
-def merge_pending_constants(
-    fn_variants: list[dict],
-    pending_constants: dict[str, set[str]],
-) -> list[dict]:
-    """Add synthetic targets for pending constant values not yet in the DB.
-
-    For each pending value, cross-products with existing combinations of all
-    other constants. The pending value itself is stored as a string, so we
-    coerce it back to a Python literal where possible.
-
-    Args:
-        fn_variants: Current list of variant dicts (may be mutated list from
-            deduplicate_variants).
-        pending_constants: {constant_name: {pending_value_str, ...}}.
-
-    Returns:
-        Extended list of unique variant targets (appends to the input list).
-    """
-    logger.info(
-        "[variant_resolver] merge_pending_constants: merging pending constants into %d variant(s)",
-        len(fn_variants),
-    )
-
-    if not fn_variants or not pending_constants:
-        logger.debug(
-            "[variant_resolver] no variants or pending constants, skipping merge"
-        )
-        return fn_variants
-
-    # Pending values are keyed by the DECLARED Parameter; a variant's
-    # constants by the argument (cleanup-audit F20). Re-keyed per variant by
-    # the one translation, then merged: {argument: pending values}.
-    from scistack_gui.domain.edge_resolver import by_argument
-
-    pending_for_fn: dict[str, set[str]] = {}
-    for v in fn_variants:
-        for arg, vals in by_argument(pending_constants, v).items():
-            pending_for_fn.setdefault(arg, set()).update(vals)
-
-    if not pending_for_fn:
-        logger.debug(
-            "[variant_resolver] no pending constants match function's constant parameters"
-        )
-        return fn_variants
-
-    logger.info(
-        "[variant_resolver] adding pending values for %d constant(s): %s",
-        len(pending_for_fn),
-        sorted(pending_for_fn),
-    )
-
-    existing_keys = {constants_identity_key(t["constants"]) for t in fn_variants}
-    template = fn_variants[0]
-    initial_variant_count = len(fn_variants)
-
-    for const_name, pending_values in pending_for_fn.items():
-        logger.debug(
-            "[variant_resolver] processing %d pending value(s) for constant '%s'",
-            len(pending_values),
-            const_name,
-        )
-        # Collect unique combinations of other constants (typed).
-        other_seen: set[tuple] = set()
-        other_combos: list[dict] = []
-        for v in fn_variants:
-            other = {k: val for k, val in v["constants"].items() if k != const_name}
-            okey = constants_identity_key(other)
-            if okey not in other_seen:
-                other_seen.add(okey)
-                other_combos.append(other)
-
-        for pval_str in pending_values:
-            pval = _coerce(pval_str)
-            for other in other_combos:
-                new_constants = dict(other)
-                new_constants[const_name] = pval
-                key = constants_identity_key(new_constants)
-                if key not in existing_keys:
-                    existing_keys.add(key)
-                    fn_variants.append(
-                        {
-                            # Carry the template's whole binding set: a pending
-                            # combo of an existing call site is the SAME wiring
-                            # with a different constant value, so it must hash
-                            # to the same wiring/call identity.
-                            "bindings": template.get("bindings", {}),
-                            "input_types": template.get("input_types", {}),
-                            "constants": new_constants,
-                            "output_type": template["output_type"],
-                        }
-                    )
-
-    added_variant_count = len(fn_variants) - initial_variant_count
-    logger.info(
-        "[variant_resolver] merge_pending_constants complete: added %d variant(s), total %d",
-        added_variant_count,
-        len(fn_variants),
-    )
-    return fn_variants
-
-
 def constants_match(db_constants: dict, selected: dict) -> bool:
     """True if selected is a subset of db_constants (value equality as strings)."""
     return all(str(db_constants.get(k)) == str(v) for k, v in selected.items())
@@ -382,42 +281,26 @@ def hidden_call_ids_for_fn(hidden_node_ids: set[str], function_name: str) -> set
 def resolve_target_call_id(
     function_name: str,
     target: dict,
-    pending_constant_names: set[str],
     options: "RunOptions | None" = None,
 ) -> str | None:
-    """A target's EFFECTIVE call_id — reuses its real DB-history ``call_id``
-    directly, except when ``apply_pending_overrides`` may have changed its
-    identity (any of its constants share a name with a staged pending
-    value), in which case it's never safe to trust a possibly-stale
-    ``call_id`` field and it's recomputed fresh via ``compute_call_id``.
-    """
-    from scistack_gui.domain.edge_resolver import declared_by_argument
-
-    # Pending names are DECLARED Parameter names (cleanup-audit F20).
-    touched = bool(
-        pending_constant_names & set(declared_by_argument(target).values())
-    )
-    cid = target.get("call_id") if (not touched and target.get("call_id")) else None
-    if cid is None:
-        cid = compute_call_id(function_name, target, options)
-    return cid
+    """A target's call_id: the recorded one when it came from history, else
+    the one a fresh run of it would have (:func:`compute_call_id`)."""
+    return target.get("call_id") or compute_call_id(function_name, target, options)
 
 
 def filter_hidden_targets(
     targets: list[dict],
     function_name: str,
     hidden_call_ids: set[str],
-    pending_constants: dict,
     options: "RunOptions | None" = None,
 ) -> list[dict]:
     """Drop targets whose effective call_id (see ``resolve_target_call_id``)
     is hidden."""
     if not hidden_call_ids:
         return targets
-    pending_names = set(pending_constants or {})
     kept = []
     for t in targets:
-        cid = resolve_target_call_id(function_name, t, pending_names, options)
+        cid = resolve_target_call_id(function_name, t, options)
         if cid is not None and cid in hidden_call_ids:
             continue
         kept.append(t)
@@ -470,10 +353,8 @@ def filter_hidden_constant_value_targets(
     target's hidden-ness is fully determined by which constants it already
     carries, so it's a direct content match against ``hidden_values``. This
     also means it's automatically correct for combos that have never run:
-    ``derive_fn_targets``/``derive_target_for_node`` already materialize
-    never-run pending/inferred combos as real target dicts (via
-    ``execution_service._infer_wired_constants``) before this filter ever
-    runs, so there's no separate "hidden but not yet materialized" case to
+    ``derive_target_for_node`` already materializes never-run combinations as
+    real target dicts before this filter ever runs, so there's no separate "hidden but not yet materialized" case to
     special-case here.
 
     **The two names must be translated, not compared directly.**

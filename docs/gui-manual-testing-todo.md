@@ -7079,3 +7079,9 @@ Plan `.claude/plan-plot-types-first-class.md`. Setup: a project with a scalar va
 - [ ] After that run, PLT003 6MWT trials 2 to 11 have cycles of about 1600 samples, not 1 sample. Re-run `timeNormalizeData`; the EMG plot shows lines, not single points.
 - [ ] Right-click the glue node, **Test glue**, with the MATLAB consumer: one row per trial, each with its own converted events.
 - [ ] A MATLAB glue (`.m`) feeding a MATLAB function on a variable input: it is called once per iteration with that iteration's value.
+
+## Emptied variables: "no data", new types, undo — added 2026-12-16
+
+- [ ] Data view of a variable with one variant, **Delete V1…**: "Data type" reads `no data (last saved as: …)`. The same after **Clear data…**, for every variable, also in the column headers' tooltips of the full view.
+- [ ] Change the function to return another type (a number -> a vector) and re-run: it saves, and the Data type line shows the new type.
+- [ ] Now Ctrl Z until the delete is reached: refused, saying the variable "was saved again with different columns since this delete"; the new data is untouched.

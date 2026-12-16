@@ -220,6 +220,11 @@ def get_source(db, *, refresh: bool = False, csv_path: str | None = None):
     if refresh or key not in _sources:
         _sources[key] = ScidbSource(db)
         logger.info("[plot] built ScidbSource for %s (refresh=%s)", key[1], refresh)
+    # Read per request: a rewired step changes which values a plot opens on.
+    # A plot sits on no canvas, so no tab's ticks apply to it.
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    _sources[key].canvas_facts = CanvasFacts(db).on(None)
     return _sources[key]
 
 

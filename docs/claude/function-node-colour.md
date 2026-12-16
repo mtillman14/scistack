@@ -53,7 +53,10 @@ run BEFORE hidden nodes are filtered out:
    and its inputs'. Inputs come from
    `graph_builder.input_params_with_manual_edges`: recorded inputs with drawn
    edges folded in, so red travels along edges the user drew.
-   `hidden_fkeys` (hidden function nodes) take no part.
+   `hidden_fkeys` (hidden function nodes) take no part, and neither do call
+   sites of a wiring the node has moved on from
+   (`graph_builder.superseded_fkeys`, 2026-12-16), unless the node has never
+   run as its current one.
 
 Then `group_call_sites_by_wiring` merges call sites into canvas nodes: a
 node's own state is its WORST member (including synthesized pending rows),

@@ -29,6 +29,45 @@ a tab with none behaves exactly as before.
   counts walking locations.
 - A submodule canvas has its own scope id (`intent_store.scope_of_node`).
 
+## Using another task's data in a scoped tab
+
+The case: a tab scoped to `task = 6MWT` normalizes its EMG by a reference
+taken from `task = MMT`. **Nothing overrides a tab's scope** (decided
+2026-12-16); the reference is computed in a tab of its own:
+
+1. Tab scoped to `task = MMT`: load and filter the EMG, with `task` ticked.
+2. Same tab: a step that computes the reference (e.g. max per muscle) with
+   only `[subject, session]` ticked. `with_scope` narrows the rows it reads to
+   MMT, and its record names no task.
+3. Tab scoped to `task = 6MWT`: connect that variable to the normalize step.
+   `key_scope.matches` keeps a location that names no task, and the coarser
+   input broadcasts to every 6MWT trial (`coarse-level-inputs.md`).
+
+Give the reference its own variable: its records do not say they came from
+MMT, so the name should (`EMG_MMT_max`).
+
+**When the step needs the raw MMT signal:** in code,
+`Fixed(FilteredEMG, task="MMT")`. `narrow_inputs` leaves a `Fixed` input
+alone, so it reads outside the scope while the run stays inside it. The GUI
+has no control for this on an ordinary function input; if it is needed, it
+belongs on that input ("read from: task = MMT").
+
+**Rejected: an override on the PathInput.** It would fix loading only (the
+next step would still skip the MMT records), a PathInput is shared by every
+tab that uses it, and "Within: task = 6MWT" would stop being true.
+
+### What a PathInput does under a scope
+
+| Template | `task` iterated | Result under `task = MMT` |
+|---|---|---|
+| has `{task}`, matches several tasks | yes | only the MMT files run |
+| has `{task}`, pinned to MVC by `key_regex` | yes | nothing runs; WARN `PathInput found N file(s), all at task = MVC` (`scifor.fix_discovered_combos`) |
+| no `{task}` (including a literal `MVC` folder) | yes | every file found is saved at `task = MMT` |
+| no `{task}` | no | saved with no task |
+
+The third row mislabels files when a literal folder name is another task: use
+`{task}` with `key_regex` (`pathinput-filtering-one-key-value.md`).
+
 ## 2. Key chain: which keys a group uses
 
 **Owner:** `scidb.store.key_orders`. A scoped key order is the group's chain;

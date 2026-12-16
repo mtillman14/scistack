@@ -11,9 +11,16 @@ Layout positions are per-scope in the JSON file.
 import json
 
 import pytest
+from scidb import Parameter
+from scistack_gui.project import registry
 from scistack_gui.stores import layout as layout_store
 from scistack_gui.stores import pipeline_store as ps
 from scistack_gui.runtime.db import get_db
+
+
+def _declare(name, *values):
+    """What editing the declaration does: these are its values now."""
+    registry._parameters[name] = Parameter(*values)
 
 # ---------------------------------------------------------------------------
 # Pipeline scopes (CRUD + root guarantees)
@@ -1916,7 +1923,7 @@ class TestDeriveTargetForNode:
             "source": "mv_o_in", "target": "mf_bp_other", "target_handle": "in__signal",
         })
         client.put("/api/edges/e_o_out", json={"source": "mf_bp_other", "target": "mv_o_out"})
-        client.put("/api/parameters/low_hz/pending/99")
+        _declare("low_hz", 99)
         client.put("/api/edges/e_o_const", json={
             "source": "param__low_hz", "target": "mf_bp_other", "target_handle": "in__low_hz",
         })
@@ -2246,26 +2253,24 @@ class TestDeriveTargetForNode:
         finally:
             _discard_compiled(built)
 
-    def test_compile_applies_pending_constant_override(self, client):
-        """Staged pending values override DB history at COMPILE time (Stage
-        2 of the wiring-grouped plan) — the same Strategy-2 semantics as the
-        eager run thread, via the shared apply_pending_overrides helper."""
+    def test_compile_uses_the_declared_value_not_history(self, client):
+        """The recorded run used 20; the declaration now says 42."""
         from scistack_gui.runtime.db import get_db
         from scistack_gui.services.execution_service import (
             _discard_compiled,
             build_backend_pipeline,
         )
 
-        client.put("/api/parameters/low_hz/pending/42")
+        _declare("low_hz", 42)
 
         built: dict = {}
         pipe = build_backend_pipeline(get_db(), "main", built)
         try:
             spec = pipe.steps[0]
-            assert spec.inputs["low_hz"] == 42  # literal_eval'd, not "42"
+            assert spec.inputs["low_hz"] == 42
         finally:
             _discard_compiled(built)
-            client.delete("/api/parameters/low_hz/pending/42")
+            _declare("low_hz", 20)
 
     def test_compile_excludes_hidden_combo(self, client):
         """A hidden combo must never compile into a pipeline step -- Run
@@ -2296,35 +2301,32 @@ class TestDeriveTargetForNode:
         finally:
             _discard_compiled(built)
 
-    def test_plan_previews_staged_variant_as_red(self, client):
-        """The plan dialog shows what materializing the staged value will
-        run: the overridden variant has no records yet -> red, full grid."""
-        client.put("/api/parameters/low_hz/pending/42")
+    def test_plan_previews_a_value_not_run_as_red(self, client):
+        """The declared value has no records yet -> red, full grid."""
+        _declare("low_hz", 42)
         try:
             entries = client.get("/api/pipelines/main/plan").json()
             by_name = {e["step"]: e for e in entries}
             assert by_name["bandpass_filter"]["state"] == "red"
             assert by_name["bandpass_filter"]["n_combos"] == 4
         finally:
-            client.delete("/api/parameters/low_hz/pending/42")
+            _declare("low_hz", 20)
 
-    def test_pull_run_materializes_staged_value_and_pending_clears(self, client):
-        """The full Stage-2 loop: stage a value -> pull run writes the
-        staged variant's records -> next graph build auto-cleans the
-        pending value and the node returns to green."""
+    def test_pull_run_computes_the_new_value_and_goes_green(self, client):
+        """Declare a new value -> a pull run computes it -> the node is green."""
         from scistack_gui.stores import layout as layout_store
         from scistack_gui.runtime.db import get_db
         from scistack_gui.services.execution_service import run_pipeline
 
-        client.put("/api/parameters/low_hz/pending/42")
+        _declare("low_hz", 42)
 
         result = run_pipeline(get_db(), "main", mode="until", target="bandpass_filter")
 
         entry = result["report"][0]
         assert entry["failed"] == 0
-        assert entry["completed"] == 4  # staged variant: full grid computed
+        assert entry["completed"] == 4  # full grid computed
 
-        # The staged variant now exists in DB history.
+        # The new value now exists in DB history.
         constants_seen = {
             v["constants"].get("low_hz")
             for v in get_db().list_pipeline_variants()
@@ -2332,10 +2334,7 @@ class TestDeriveTargetForNode:
         }
         assert 42 in constants_seen
 
-        # Next graph build: pending auto-cleans, node green with both
-        # variant chips.
         nodes = client.get("/api/pipeline").json()["nodes"]
-        assert "42" not in ps.get_pending_constants(get_db()).get("low_hz", set())
         node = next(
             n
             for n in nodes
@@ -2705,7 +2704,7 @@ class TestNeverRunNodeMatlabCommand:
             "x": 20, "y": 0, "node_type": "variableNode", "label": out_label,
         })
         client.put(f"/api/edges/e_{out_id}", json={"source": fn_node, "target": out_id})
-        client.put("/api/parameters/low_hz/pending/42")
+        _declare("low_hz", 42)
         client.put(f"/api/edges/e_{fn_node}_const", json={
             "source": "param__low_hz", "target": fn_node, "target_handle": "in__low_hz",
         })

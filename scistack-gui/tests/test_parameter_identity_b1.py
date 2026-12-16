@@ -17,7 +17,6 @@ from scistack_gui.domain.graph_builder import (
     build_edges,
     build_parameter_nodes,
     edge_dedup_key,
-    pending_value_group_coverage,
 )
 
 from scistack_gui.ids import in_handle, param_node_id
@@ -153,15 +152,6 @@ class TestOneNodeAfterARun:
         assert edge["source"] == "param__hz"
         assert edge["targetHandle"] == in_handle("hz")
         assert edge["id"] == connection_id("param__hz", FN_NODE, in_handle("hz"))
-
-
-def test_pending_values_keyed_by_the_node_see_rows_keyed_by_the_argument():
-    """Pending values are written by the Parameter node's UI (declared name);
-    a real run's row is keyed by the argument. Coverage must translate, or a
-    value that already ran stays "pending" forever."""
-    agg = _agg(value=5)
-    coverage = pending_value_group_coverage({DECLARED: {"5"}}, agg)
-    assert coverage[(DECLARED, "5")], "the run that recorded 5 must cover it"
 
 
 def test_a_gui_run_states_the_names_from_its_wiring():

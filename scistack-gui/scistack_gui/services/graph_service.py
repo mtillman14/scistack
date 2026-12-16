@@ -14,6 +14,7 @@ saved positions, and the frontend assigns dagre positions for new nodes.
 import logging
 import threading
 import time
+from contextlib import contextmanager
 
 from scidb.store.database import DatabaseManager
 from scidb.model.roles import endpoint_kind
@@ -233,14 +234,12 @@ def ensure_node_identities(db):
 
     # Identity is global (node ids are shared across scopes), so every scope's
     # hides apply, as before edge_view.
-    view = effective_edges(db, None, caller="ensure_node_identities")
-    plan, _warnings = _resolve_node_identity(
-        db,
-        build_aggregate(db, db.get_aggregated_variants()),
-        view.wiring_list,
-        view.manual_nodes,
-        set(view.hidden_edge_ids),
-    )
+    agg = build_aggregate(db, db.get_aggregated_variants())
+    with _identity_turn():
+        view = effective_edges(db, None, caller="ensure_node_identities")
+        plan, _warnings = _resolve_node_identity(
+            db, agg, view.wiring_list, view.manual_nodes, set(view.hidden_edge_ids)
+        )
     return plan
 
 
@@ -284,19 +283,18 @@ def build_aggregate(db, scidb_agg: dict):
 #: hand-placed node, and each minted a DIFFERENT random id; the loser left a
 #: claim under its id on `main` — a phantom node (scistack-debug.log
 #: 2026-12-10 15:59:11, docs/claude/node-rekey-and-per-node-glue.md §1).
-#: Re-entrant: held only around `_resolve_node_identity`, never across a
-#: whole build, which takes seconds.
+#: The canvas is read INSIDE the lock too: a build that read its nodes first
+#: and then waited went on with ids the other build had just replaced, and
+#: adoption stored the old one again, a second node of the step (a slowed
+#: browser run of the Best Player journey, 2026-12-16).
+#: Re-entrant: held only around `_resolve_node_identity` and the reads it
+#: needs, never across a whole build, which takes seconds.
 _IDENTITY_LOCK = threading.RLock()
 
 
-def _resolve_node_identity(
-    db: DatabaseManager,
-    agg,
-    manual_edges,
-    manual_nodes: dict,
-    hidden_edge_ids,
-):
-    """One thread at a time through :func:`_resolve_node_identity_unlocked`."""
+@contextmanager
+def _identity_turn():
+    """One build at a time reads the canvas and gives out node ids."""
     t0 = time.perf_counter()
     with _IDENTITY_LOCK:
         waited = time.perf_counter() - t0
@@ -306,6 +304,20 @@ def _resolve_node_identity(
                 "resolution to finish",
                 waited,
             )
+        yield
+
+
+def _resolve_node_identity(
+    db: DatabaseManager,
+    agg,
+    manual_edges,
+    manual_nodes: dict,
+    hidden_edge_ids,
+):
+    """One thread at a time through :func:`_resolve_node_identity_unlocked`.
+    A caller reads *manual_edges* and *manual_nodes* in the same
+    :func:`_identity_turn`."""
+    with _identity_turn():
         return _resolve_node_identity_unlocked(
             db, agg, manual_edges, manual_nodes, hidden_edge_ids
         )
@@ -595,7 +607,7 @@ def _compute_run_states(
     is a display-only concept layered on top by
     domain.graph_builder.group_call_sites_by_wiring, which synthesizes a
     separate row for the not-yet-existing combo rather than downgrading
-    any real call site's own state (see pending_value_group_coverage).
+    any real call site's own state (see graph_builder._values_not_run).
     """
     from scidb import BaseVariable, check_multiple_nodes_state
     from scistack_gui.domain.run_state import propagate_run_states
@@ -682,7 +694,8 @@ def _compute_run_states(
         disconnected_fkeys,
         # Call sites of HIDDEN nodes (graph_builder.hidden_fn_fkeys): run
         # states are computed here, before filter_hidden, so the cascade has
-        # to be told which producers are not on screen.
+        # to be told which producers are not on screen. Superseded call sites
+        # (graph_builder.superseded_fkeys) are passed the same way.
         hidden_fkeys=hidden_fkeys,
     )
 
@@ -887,9 +900,39 @@ def _annotate_port_defaults(db, nodes: list[dict], manual_nodes: dict, port_wiri
             node["data"]["default_in_use"] = bare in in_use
 
 
+def _current_value_texts(hidden: dict[str, set]) -> dict[str, set[str]]:
+    """``{Parameter: {value string}}``: each declared Parameter's current
+    values (``domain.parameter_values``) without the ones unticked here
+    (*hidden*): what a run of this canvas would compute."""
+    from scistack_gui.domain.parameter_values import current_values
+    from scistack_gui.domain.variant_resolver import is_hidden_value
+
+    declared = registry.get_parameters_registry()
+    return {
+        name: {
+            str(v)
+            for v in current_values(name, declared)
+            if not is_hidden_value(v, hidden.get(name, set()))
+        }
+        for name in declared
+    }
+
+
 def build_graph(
     db: DatabaseManager, pipeline_id: str = ROOT_SCOPE, *, run_states: bool = True
 ) -> dict:
+    """:func:`_build_graph`, under what this canvas says about Parameter values
+    (``canvas_facts_service``), so a colour and a variant card judge a record
+    as a run started here would."""
+    from scidb.store import canvas_facts
+
+    from scistack_gui.services.canvas_facts_service import CanvasFacts
+
+    with canvas_facts.within(CanvasFacts(db).on(pipeline_id)):
+        return _build_graph(db, pipeline_id, run_states=run_states)
+
+
+def _build_graph(db: DatabaseManager, pipeline_id: str, *, run_states: bool) -> dict:
     """
     Build nodes and edges from list_pipeline_variants() and list_variables(),
     restricted to one pipeline SCOPE.
@@ -911,19 +954,6 @@ def build_graph(
         path_input_arm_bindings,
         resolve_function_edges,
         variable_arm_inputs,
-    )
-
-    # The edges this canvas draws: the ONE loader every reader shares
-    # (domain.edge_view, plan-unified-edge-model step 1). Its visibility is
-    # the one owner of hides (domain.visibility); this canvas's hidden ids are
-    # what it draws by.
-    from scistack_gui.domain.edge_view import effective_edges
-
-    edge_view = effective_edges(db, pipeline_id, caller=f"build_graph({pipeline_id})")
-    hidden_edge_ids = set(edge_view.hidden_edge_ids)
-    hidden_ids = edge_view.visibility.hidden_node_ids(pipeline_id)
-    logger.debug(
-        "[pipeline] loaded %d hidden node ID(s) for scope=%s", len(hidden_ids), pipeline_id
     )
 
     # --- Fetch aggregated data from scidb (replaces steps 2-5) ---
@@ -958,38 +988,14 @@ def build_graph(
         vtype: vdata["record_count"] for vtype, vdata in scidb_agg["variables"].items()
     }
 
-    pending_constants = _ps.get_pending_constants(db)
-    logger.debug("[pipeline] loaded %d pending constant(s)", len(pending_constants))
-    pending_constants, removals = gb.auto_clean_pending_constants(
-        pending_constants, agg
-    )
-    # A value that has run everywhere it is used stops being PENDING (it no
-    # longer overrides) but stays STATED: values are part of the canvas
-    # document and outlive their history (plan-canvas-as-document §4).
-    for const_name, pval in removals:
-        _ps.promote_pending_constant(db, const_name, pval)
-    stated_constants = _ps.get_stated_constants(db)
-    logger.debug(
-        "[pipeline] %d pending value(s) promoted to stated; %d Parameter(s) "
-        "carry stated values",
-        len(removals),
-        len(stated_constants),
-    )
-
     # --- Disconnected wirings (hidden required inbound edges) ---
     # Computed on the PRE-GROUPING agg — every call site sharing a wiring
     # recomputes the same wiring_id regardless of grouping (see
     # graph_builder.hidden_wirings). Drives both run-state forcing below
     # and the per-node "disconnected" flag attached to function nodes.
-    # manual_edges is fetched here (rather than further down, where it used
-    # to be the first read) so a manual reconnect onto a previously-hidden
-    # handle can clear the disconnected state in the same pass — see
-    # graph_builder.hidden_wirings' manual_edges param. manual_nodes moved up
-    # beside it 2026-09-22: run-state propagation now follows manual edges, and
-    # resolving one whose source is a hand-dragged node needs this map.
-    manual_edges_for_fn_lookup = edge_view.wiring_list
-    manual_nodes = edge_view.manual_nodes
-    logger.debug("[pipeline] loaded %d manual node(s)", len(manual_nodes))
+    # The drawn edges and nodes are read below, with the node ids, before any
+    # of this: a manual reconnect onto a previously-hidden handle clears the
+    # disconnected state in the same pass (hidden_wirings' manual_edges).
 
     # --- Node identity (D-2026-09-22-1) -----------------------------------
     # BEFORE anything derives a node id from a wiring. Every call below that
@@ -997,25 +1003,41 @@ def build_graph(
     # trailing segment, so a node that was rewired and run keeps its id (and
     # its position, config, scope membership and every `_intent` statement)
     # instead of a second node appearing beside it.
-    identity, identity_warnings = _resolve_node_identity(
-        db,
-        agg,
-        manual_edges_for_fn_lookup,
-        manual_nodes,
-        hidden_edge_ids,
-    )
-    token_for = identity.token
-    if identity.rekeys:
-        # The re-key rewrote node-keyed rows this build already read; re-read
-        # them so THIS build draws the node with its edges and hides, rather
-        # than one build late.
-        edge_view = effective_edges(
-            db, pipeline_id, caller=f"build_graph({pipeline_id}) after re-key"
-        )
+    # The edges this canvas draws: the ONE loader every reader shares
+    # (domain.edge_view, plan-unified-edge-model step 1). Its visibility is
+    # the one owner of hides (domain.visibility); this canvas's hidden ids are
+    # what it draws by.
+    from scistack_gui.domain.edge_view import effective_edges
+
+    with _identity_turn():
+        edge_view = effective_edges(db, pipeline_id, caller=f"build_graph({pipeline_id})")
         hidden_edge_ids = set(edge_view.hidden_edge_ids)
         hidden_ids = edge_view.visibility.hidden_node_ids(pipeline_id)
+        logger.debug(
+            "[pipeline] loaded %d hidden node ID(s) for scope=%s", len(hidden_ids), pipeline_id
+        )
         manual_edges_for_fn_lookup = edge_view.wiring_list
         manual_nodes = edge_view.manual_nodes
+        logger.debug("[pipeline] loaded %d manual node(s)", len(manual_nodes))
+        identity, identity_warnings = _resolve_node_identity(
+            db,
+            agg,
+            manual_edges_for_fn_lookup,
+            manual_nodes,
+            hidden_edge_ids,
+        )
+        token_for = identity.token
+        if identity.rekeys:
+            # The re-key rewrote node-keyed rows this build already read; re-read
+            # them so THIS build draws the node with its edges and hides, rather
+            # than one build late.
+            edge_view = effective_edges(
+                db, pipeline_id, caller=f"build_graph({pipeline_id}) after re-key"
+            )
+            hidden_edge_ids = set(edge_view.hidden_edge_ids)
+            hidden_ids = edge_view.visibility.hidden_node_ids(pipeline_id)
+            manual_edges_for_fn_lookup = edge_view.wiring_list
+            manual_nodes = edge_view.manual_nodes
 
     disconnected_wirings = gb.hidden_wirings(
         agg.fn_input_params,
@@ -1086,6 +1108,14 @@ def build_graph(
                 agg.path_inputs,
                 hidden_ids,
                 token_for,
+            )
+            # Nor does a wiring the node has moved on from colour anything.
+            | gb.superseded_fkeys(
+                agg.fn_input_params,
+                agg.fn_outputs,
+                agg.path_inputs,
+                token_for=token_for,
+                is_current=identity.is_current,
             ),
             unproduced_outputs=gb.unproduced_output_fkeys(
                 agg.fn_input_params,
@@ -1111,7 +1141,7 @@ def build_graph(
     agg, run_states, wiring_member_map = gb.group_call_sites_by_wiring(
         agg,
         run_states,
-        pending_constants,
+        _current_value_texts(edge_view.visibility.hidden_values_on(pipeline_id)),
         manual_edges=manual_edges_for_fn_lookup,
         manual_nodes=manual_nodes,
         hidden_edge_ids=hidden_edge_ids,
@@ -1325,18 +1355,10 @@ def build_graph(
     )
     nodes += gb.build_parameter_nodes(
         agg.const_counts,
-        pending_constants,
         source_parameters,
         hidden_const_values,
         _ps.get_parameter_value_groups(db),
         entities_file,
-        # A hidden Parameter stays off the canvas: its stated values must not
-        # bring its node back (the same rule source_parameters follows above).
-        stated_values={
-            name: values
-            for name, values in stated_constants.items()
-            if f"{ids.PARAM_ID_PREFIX}{name}" not in hidden_ids
-        },
     )
     const_node_count = len(nodes) - var_node_count
     nodes += gb.build_path_input_nodes(agg.path_inputs)
@@ -1718,13 +1740,6 @@ def build_graph(
         node = gb.build_manual_node(
             node_id,
             meta,
-            # A hand-placed Parameter shows its stated values too, not just
-            # the pending ones (values outlive history: plan §4).
-            {
-                name: set(pending_constants.get(name, set()))
-                | set(stated_constants.get(name, set()))
-                for name in set(pending_constants) | set(stated_constants)
-            },
             manual_fn_state,
             resolved_input_params,
             resolved_output_types,
@@ -1858,7 +1873,9 @@ def build_graph(
                 adoption_plan.summary(),
             )
         else:
-            adoption_event = _adoption.write(db, adoption_plan, combo_hides)
+            # No node may get another id between adoption's check and its write.
+            with _identity_turn():
+                adoption_event = _adoption.write(db, adoption_plan, combo_hides)
             manual_nodes = _ps.get_manual_nodes(db)
             edge_view = effective_edges(
                 db, pipeline_id, caller=f"build_graph({pipeline_id}) after adoption"

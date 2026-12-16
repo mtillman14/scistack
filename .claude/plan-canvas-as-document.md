@@ -302,6 +302,8 @@ clear-data layout-rollback problem. The only other file is the opt-in
 
 - **Design walkthrough (2026-10-22):** `docs/claude/canvas-as-document-explained.md`
   (glossary + running example + the deviations from this plan).
+- (D1's "recorded rows supply the constants" was replaced 2026-12-16: current
+  values choose, recorded rows only supply detail. `plan-parameter-current-values.md`.)
 - **D1 (2026-10-22): no superfluous re-runs.** A node's STORED edges decide its
   wiring. The recorded rows of that same wiring supply the exact typed constants,
   column selectors and AcrossVariants pooling. "Edges + values" applies only when

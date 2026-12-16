@@ -33,6 +33,13 @@ CODE_PIN_PREFIX = "__code__"
 #: Same non-collision argument as ``__code__``.
 RUN_PIN_PREFIX = "__run__"
 
+#: Reserved ``branch_params`` key: ``{"__values__": "current"}`` keeps only records
+#: made with values their Parameters still hold (``provenance.query.
+#: replaced_value_records``). Part of the DEFAULT an unnamed load gets
+#: (``variant_pins.default_load_args``); a user never writes it.
+VALUES_PIN = "__values__"
+CURRENT_VALUES = "current"
+
 #: ``code_version="latest"`` — keep each schema location's own newest code
 #: chain, rather than a named ordinal.
 #:
@@ -106,21 +113,26 @@ class VariantAxes:
     constants: dict = field(default_factory=dict)
     code: dict = field(default_factory=dict)
     run: dict = field(default_factory=dict)
+    #: ``VALUES_PIN``: leave out records made with a replaced Parameter value.
+    current_values: bool = False
 
     @classmethod
     def of(cls, branch_params: dict | None) -> "VariantAxes":
         constants: dict = {}
         code: dict = {}
         run: dict = {}
+        current_values = False
         for key, value in (branch_params or {}).items():
             axis, fn_name = _axis_of(str(key))
-            if axis == "code":
+            if key == VALUES_PIN:
+                current_values = value == CURRENT_VALUES
+            elif axis == "code":
                 code[fn_name] = value
             elif axis == "run":
                 run[fn_name] = value
             else:
                 constants[key] = value
-        return cls(constants, code, run)
+        return cls(constants, code, run, current_values)
 
     def to_dict(self) -> dict:
         """Back to the one-dict spelling every filter and pin takes."""
@@ -128,6 +140,8 @@ class VariantAxes:
         for axis, prefix in ((self.code, CODE_PIN_PREFIX), (self.run, RUN_PIN_PREFIX)):
             for fn_name, value in axis.items():
                 out[prefix if fn_name is None else f"{prefix}.{fn_name}"] = value
+        if self.current_values:
+            out[VALUES_PIN] = CURRENT_VALUES
         return out
 
     def axis_dict(self, axis: str) -> dict:
@@ -140,7 +154,7 @@ class VariantAxes:
         return bool(self.code or self.run)
 
     def __bool__(self) -> bool:
-        return bool(self.constants or self.code or self.run)
+        return bool(self.constants or self.code or self.run or self.current_values)
 
 
 def pin_loads_uncollapsed(branch_params: dict | None) -> bool:

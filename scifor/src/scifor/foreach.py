@@ -3179,6 +3179,19 @@ def fix_discovered_combos(
             f"{len(kept)} inside {sorted(named)} -> {len(out)} combo(s) "
             f"(added {sorted(added)}: a key the template does not name)"
         )
+    if combos and not kept:
+        # Files WERE found, so the discovery walk does not warn, and no combo is
+        # left for filter_combos to report: without this the run does nothing
+        # and only a DEBUG line says why.
+        stated = "; ".join(f"{k} = {', '.join(sorted(allowed))}" for k, allowed in named.items())
+        on_disk = "; ".join(
+            f"{k} = {', '.join(sorted({str(c.get(k)) for c in combos}))}" for k in named
+        )
+        Log.warn(
+            f"PathInput found {len(combos)} file(s), all at {on_disk}: none is inside this "
+            f"run's {stated}. Nothing will run.",
+            layer="scifor",
+        )
     return out
 
 

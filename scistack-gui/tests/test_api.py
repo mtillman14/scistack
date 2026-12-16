@@ -23,10 +23,9 @@ from conftest import (
 )
 from scidb.store.database import _local
 from scistack_gui.stores import layout as layout_store
-from scistack_gui.stores import pipeline_store as _pipeline_store
 from scistack_gui.project import registry as _registry
 
-from scidb import BaseVariable, configure_database, for_each
+from scidb import BaseVariable, Parameter, configure_database, for_each
 from tests.run_wait import wait_for_runs
 
 # ---------------------------------------------------------------------------
@@ -291,10 +290,10 @@ class TestConstantsEndpoints:
     target file, hence ``client_with_variable_file`` (not plain ``client``)
     everywhere here."""
 
-    def test_get_constants_initially_empty(self, client):
+    def test_get_constants_lists_the_declared_ones(self, client):
         r = client.get("/api/parameters")
         assert r.status_code == 200
-        assert r.json() == []
+        assert [(p["name"], p["values"]) for p in r.json()] == [("low_hz", [20])]
 
     def test_post_constant_adds_it(self, client_with_variable_file):
         client = client_with_variable_file
@@ -1647,225 +1646,51 @@ class TestNeverRunProducerColoursDownstream:
 
 
 # ---------------------------------------------------------------------------
-# Pending constant lifecycle: green → staged value → pending → run → green
+# A Parameter's value changes: green → pending → run → green
 # ---------------------------------------------------------------------------
 
 
-class TestPendingConstantLifecycle:
-    """End-to-end: user drags a new constant value in the GUI, the consumer
-    function node turns pending, the user runs for_each with that new value, and
-    on the next /api/pipeline request the pending value is auto-cleaned and
-    the function returns to green.
-
-    The `populated_db` fixture leaves bandpass_filter fully run with low_hz=20.
-    """
+class TestParameterValueLifecycle:
+    """`populated_db` leaves bandpass_filter fully run with low_hz=20."""
 
     def _fn_state(self, client):
-        # The pending-constant lifecycle creates additional bandpass_filter
-        # call sites mid-test (one per low_hz value).  "Is bandpass_filter
-        # green?" therefore means "are all its call sites green?", so we
-        # return the most pessimistic state across them.
+        # Each value is its own call site: the most pessimistic one counts.
         nodes = client.get("/api/pipeline").json()["nodes"]
         return fn_min_state_across_call_sites(nodes, "bandpass_filter")
 
-    def _const_values(self, client):
-        """Return the set of value strings under param__low_hz."""
-        nodes = client.get("/api/pipeline").json()["nodes"]
-        cnode = next(n for n in nodes if n["id"] == "param__low_hz")
-        return {v["value"] for v in cnode["data"]["values"]}
-
-    def test_starts_green(self, client):
-        assert self._fn_state(client) == "green"
-
-    def test_adding_pending_value_marks_consumer_pending(self, client):
-        assert self._fn_state(client) == "green"
-
-        r = client.put("/api/parameters/low_hz/pending/42")
-        assert r.status_code == 200
-
-        # Consumer downgraded green → pending.
-        assert self._fn_state(client) == "pending"
-
-        # Downstream variable inherits the pending state via DAG propagation.
-        nodes = client.get("/api/pipeline").json()["nodes"]
-        var_node = next(n for n in nodes if n["id"] == "var__FilteredSignal")
-        assert var_node["data"].get("run_state") == "pending"
-
-    def test_pending_value_appears_under_constant_node(self, client):
-        client.put("/api/parameters/low_hz/pending/42")
-        values = self._const_values(client)
-        assert "42" in values
-
-    def test_removing_pending_restores_green(self, client):
-        client.put("/api/parameters/low_hz/pending/42")
-        assert self._fn_state(client) == "pending"
-
-        r = client.delete("/api/parameters/low_hz/pending/42")
-        assert r.status_code == 200
-
-        assert self._fn_state(client) == "green"
-
-    def test_running_pipeline_with_new_value_auto_cleans_pending(
-        self, client, populated_db
-    ):
-        """Running for_each with the pending scale produces matching records;
-        on the next /api/pipeline call, auto_clean_pending_constants removes
-        the pending row and the node returns to green."""
-        client.put("/api/parameters/low_hz/pending/42")
-        assert self._fn_state(client) == "pending"
-
-        # Simulate the user running with the new constant value.
+    def _run(self, value):
         for_each(
             bandpass_filter,
-            inputs={"signal": RawSignal, "low_hz": 42},
+            inputs={"signal": RawSignal, "low_hz": value},
             outputs=[FilteredSignal],
             subject=[1, 2],
             session=["pre", "post"],
         )
 
-        # Next pipeline request: auto-clean removes "42" from pending, and
-        # both variants (20 and 42) are fully populated → green.
+    def test_a_new_value_is_pending_until_it_runs(self, client):
+        assert self._fn_state(client) == "green"
+        _registry._parameters["low_hz"] = Parameter(20, 42)
+        assert self._fn_state(client) == "pending"
+        # Everything below it waits too.
+        nodes = client.get("/api/pipeline").json()["nodes"]
+        below = next(n for n in nodes if n["id"] == "var__FilteredSignal")
+        assert below["data"]["run_state"] == "pending"
+
+        self._run(42)
         assert self._fn_state(client) == "green"
 
-        # The layout_store no longer reports "42" as pending.
-        pending = _pipeline_store.get_pending_constants(_gui_db.get_db())
-        assert "42" not in pending.get("low_hz", set())
+    def test_removing_the_value_again_restores_green(self, client):
+        _registry._parameters["low_hz"] = Parameter(20, 42)
+        assert self._fn_state(client) == "pending"
+        _registry._parameters["low_hz"] = Parameter(20)
+        assert self._fn_state(client) == "green"
 
-    def test_already_red_not_affected_by_pending(self, client, populated_db):
-        """If a function is already red (stale input), adding a pending value
-        does NOT reset it to pending — the more severe state wins."""
-        # Re-save an input record to put the function into red.
+    def test_red_stays_red(self, client):
+        """A stale input is worse than a value not run yet."""
         RawSignal.save(np.ones(10), subject=1, session="pre")
         assert self._fn_state(client) == "red"
-
-        client.put("/api/parameters/low_hz/pending/99")
+        _registry._parameters["low_hz"] = Parameter(99)
         assert self._fn_state(client) == "red"
-
-
-class TestPendingConstantRecovery:
-    """Recovery paths — a function that is red (partial) or never-run, has a
-    pending constant added, and then is fully run, should end up green.
-    """
-
-    def _fn_state(self, c):
-        nodes = c.get("/api/pipeline").json()["nodes"]
-        return fn_min_state_across_call_sites(nodes, "bandpass_filter")
-
-    @pytest.fixture
-    def client_partial(self, tmp_path):
-        """bandpass_filter ran for subject=1 only with low_hz=20 → red (partial)."""
-        if hasattr(_local, "database"):
-            delattr(_local, "database")
-        _gui_db._db = None
-
-        db = configure_database(
-            tmp_path / "partial_recover.duckdb", ["subject", "session"]
-        )
-        for subj in [1, 2]:
-            for sess in ["pre", "post"]:
-                RawSignal.save(np.random.randn(10), subject=subj, session=sess)
-
-        for_each(
-            bandpass_filter,
-            inputs={"signal": RawSignal, "low_hz": 20},
-            outputs=[FilteredSignal],
-            subject=[1],
-            session=["pre", "post"],
-        )
-
-        _gui_db._db = db
-        _gui_db._db_path = tmp_path / "partial_recover.duckdb"
-        _registry._functions["bandpass_filter"] = bandpass_filter
-
-        from fastapi.testclient import TestClient
-        from scistack_gui.app import create_app
-
-        with TestClient(create_app()) as c:
-            yield c
-
-        db.close()
-
-    @pytest.fixture
-    def client_never_run(self, tmp_path):
-        """No for_each run yet → function would be red (if visible)."""
-        if hasattr(_local, "database"):
-            delattr(_local, "database")
-        _gui_db._db = None
-
-        db = configure_database(tmp_path / "red_recover.duckdb", ["subject", "session"])
-        for subj in [1, 2]:
-            for sess in ["pre", "post"]:
-                RawSignal.save(np.random.randn(10), subject=subj, session=sess)
-
-        _gui_db._db = db
-        _gui_db._db_path = tmp_path / "red_recover.duckdb"
-        _registry._functions["bandpass_filter"] = bandpass_filter
-
-        from fastapi.testclient import TestClient
-        from scistack_gui.app import create_app
-
-        with TestClient(create_app()) as c:
-            yield c
-
-        db.close()
-
-    def test_red_plus_pending_resolves_to_green_after_full_run(self, client_partial):
-        """red (partial run) + pending low_hz=42 → run both variants fully → green."""
-        assert self._fn_state(client_partial) == "red"
-
-        # Add pending on top of red — still red (the pending downgrade only
-        # applies to green nodes; red already needs attention).
-        client_partial.put("/api/parameters/low_hz/pending/42")
-        assert self._fn_state(client_partial) == "red"
-
-        # Complete both variants.
-        for_each(
-            bandpass_filter,
-            inputs={"signal": RawSignal, "low_hz": 20},
-            outputs=[FilteredSignal],
-            subject=[2],
-            session=["pre", "post"],  # remaining subjects
-        )
-        for_each(
-            bandpass_filter,
-            inputs={"signal": RawSignal, "low_hz": 42},
-            outputs=[FilteredSignal],
-            subject=[1, 2],
-            session=["pre", "post"],
-        )
-
-        # Auto-clean removes pending; all variants fully populated → green.
-        assert self._fn_state(client_partial) == "green"
-        pending = _pipeline_store.get_pending_constants(_gui_db.get_db())
-        assert "42" not in pending.get("low_hz", set())
-
-    def test_red_never_run_plus_pending_resolves_to_green(self, client_never_run):
-        """red (never run, via DB variants path) + pending low_hz=42 → run → green.
-
-        Because no variants exist yet, the fn node may not appear in the
-        pipeline at all. Run the pipeline with the pending value first,
-        then assert the node exists and is green.
-        """
-        # Prior state: no fn node visible (no variants), so state == None.
-        assert self._fn_state(client_never_run) is None
-
-        client_never_run.put("/api/parameters/low_hz/pending/42")
-
-        # Still no variants → still no fn node.
-        assert self._fn_state(client_never_run) is None
-
-        # Run with the pending value for all combos.
-        for_each(
-            bandpass_filter,
-            inputs={"signal": RawSignal, "low_hz": 42},
-            outputs=[FilteredSignal],
-            subject=[1, 2],
-            session=["pre", "post"],
-        )
-
-        assert self._fn_state(client_never_run) == "green"
-        pending = _pipeline_store.get_pending_constants(_gui_db.get_db())
-        assert "42" not in pending.get("low_hz", set())
 
 
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")

@@ -382,3 +382,43 @@ def test_when_round_trips_through_the_writer(tmp_path):
     assert hooks == [{"function": "a", "when": "before", "size": 9}, {"function": "b"}]
     read = hooks_in(config_file.write(tmp_path / "scistack.toml", {"modules": [], "figure_hooks": hooks}))
     assert [(h.function, h.when, h.options) for h in read] == [("a", "before", {"size": 9}), ("b", "after", {})]
+
+
+# ---------------------------------------------------------------------------
+# A function that takes no path (2026-12-16): scidb names the file
+# ---------------------------------------------------------------------------
+
+
+def plot_no_path(signal):
+    fig, ax = plt.subplots()
+    ax.plot(np.asarray(signal).ravel())
+    ax.set_title("t")
+    return fig
+
+
+def test_both_phases_reach_the_file_and_the_viewer_without_a_path_argument(project, monkeypatch):
+    from scidb import preview_figure
+    from scidb.run.pipeline import Pipeline
+
+    root, db = project
+    monkeypatch.chdir(root)  # the default path is relative, as in a GUI run
+    _write_config(root, HOUSE + "\n\n" + BRAND.split("\n\n")[0])
+    for_each(plot_no_path, inputs={"signal": HookSignal}, subject=["1", "2"], db=db)
+    saved = root / "plots" / "no_path" / "HookSignal_1.png"
+    assert saved.exists()
+    # The "before" hook runs once per process, maybe in an earlier test: the
+    # title's colour below shows it reached this figure.
+    after = [s for s in SEEN if s["hook"] != "house"]
+    assert [s["hook"] for s in after] == ["second", "brand", "second", "brand"]
+    assert Path(after[1]["context"].path) == saved.relative_to(root)
+
+    def show(fig):
+        fig.savefig(root / "viewer.png")
+        return {"title": fig.axes[0].title.get_color(), "texts": [t.get_text() for t in fig.texts]}
+
+    pipe = Pipeline("viewer", db=db)
+    for_each(plot_no_path, inputs={"signal": HookSignal}, subject=["1", "2"], db=db, pipeline=pipe)
+    shown = preview_figure(pipe.steps, show=show)
+    assert shown.result == {"title": "#6e6259", "texts": ["ACME"]}
+    assert SEEN[-1]["context"].purpose == "preview"
+    assert np.array_equal(plt.imread(root / "viewer.png"), plt.imread(saved))

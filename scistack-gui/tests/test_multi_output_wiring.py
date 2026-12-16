@@ -206,6 +206,73 @@ class TestAMultiOutputFunctionIsOneNode:
         assert _known(db, "load_two") == {node["id"]}
 
 
+def two_scaled(signal, low_hz):
+    arr = np.asarray(signal, dtype=float)
+    return arr * float(low_hz), arr * 3.0
+
+
+class TestChipsFollowTheNodesCurrentOutputs:
+    """One chip per call, of the outputs the node saves now. Before 2026-12-16
+    a call drew one per output, and changing the outputs and rerunning added
+    the new ones to the old."""
+
+    def _rows(self, client):
+        (node,) = _fn_nodes(_graph(client), "two_scaled")
+        return node, [
+            (r["constants"], r["output_type"]) for r in node["data"]["variants"]
+        ]
+
+    def test_outputs_changed_and_rerun(self, client):
+        from scistack_gui.services.execution_service import (
+            derive_target_for_node,
+            record_dispatch_wirings,
+        )
+
+        from conftest import RawSignal
+
+        _registry._functions["two_scaled"] = two_scaled
+        db = _gui_db.get_db()
+
+        def run(outputs):
+            for_each(
+                two_scaled,
+                inputs={"signal": RawSignal, "low_hz": 20},
+                outputs=outputs,
+                subject=[1, 2],
+                session=["pre", "post"],
+            )
+
+        run([Left, Right])
+        node, rows = self._rows(client)
+        assert [c for c, _out in rows] == [{"low_hz": 20}]
+
+        # Right -> Table: remove one output edge, draw the other, run.
+        edge = next(
+            e
+            for e in _graph(client)["edges"]
+            if e["source"] == node["id"] and e["target"] == "var__Right"
+        )
+        assert client.request(
+            "DELETE",
+            f"/api/edges/{edge['id']}",
+            json={"source": edge["source"], "target": edge["target"]},
+        ).status_code == 200
+        r = client.put(
+            "/api/edges/manual__two_table",
+            json={"source": node["id"], "target": "var__Table", "source_handle": None, "target_handle": None},
+        )
+        assert r.status_code == 200, r.text
+        _graph(client)
+        targets = derive_target_for_node(db, node["id"])
+        assert {t["output_type"] for t in targets} == {"Left", "Table"}
+        record_dispatch_wirings(db, node["id"], "two_scaled", targets, run_id="rewired")
+        run([Left, Table])
+
+        again, rows = self._rows(client)
+        assert again["id"] == node["id"]
+        assert [c for c, _out in rows] == [{"low_hz": 20}]
+
+
 def two_from_signal(signal):
     arr = np.asarray(signal, dtype=float)
     return arr * 2.0, arr * 3.0

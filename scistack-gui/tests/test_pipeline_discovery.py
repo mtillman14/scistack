@@ -129,15 +129,12 @@ class TestDiscoverAndSeedPipelines:
         assert {k: result[k] for k in ("created", "skipped")} == {"created": [], "skipped": []}
         pipe.discard()
 
-    def test_scalar_constant_wired_with_pending_value(self, populated_db):
+    def test_scalar_constant_gets_a_wired_parameter_node(self, populated_db):
         db = populated_db
         pipe = Pipeline("const_pipe")
         _register_step(pipe, _bandpass, {"signal": RawA, "low_hz": 42}, [FilteredA])
 
         discover_and_seed_pipelines(db)
-
-        pending = ps.get_pending_constants(db)
-        assert "42" in pending.get("low_hz", set())
 
         pid = next(
             p["pipeline_id"] for p in ps.list_pipelines(db) if p["name"] == "const_pipe"

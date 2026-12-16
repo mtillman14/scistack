@@ -116,6 +116,16 @@ def _filter_records_by_branch_params(df, branch_params_filter: dict | None, duck
         if len(df) == 0:
             return df
 
+    if axes.current_values and duck is not None:
+        # A value the filter itself names (a pin on an old one) was asked for.
+        replaced = provenance_query.replaced_value_records(
+            duck, df["record_id"].tolist(), named=axes.constants
+        )
+        if replaced:
+            df = df[~df["record_id"].isin(replaced)]
+            if len(df) == 0:
+                return df
+
     param_filter = axes.constants
     if not param_filter:
         return df

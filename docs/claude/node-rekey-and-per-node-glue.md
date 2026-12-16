@@ -56,6 +56,27 @@ refreshed, which in this log was 16:02:07, after an unrelated run.
 **Invariant violated:** a re-key must happen at most once per old id. A
 re-key that moves nothing must not leave a claim behind.
 
+### What else a re-key can leave behind (seen 2026-12-16)
+
+Both came from running the Best Player browser journey on a slowed browser.
+
+- **A build holding the old id.** Build B read the canvas, waited for A's
+  re-key, then carried on with the id A had replaced. Adoption found the step
+  "missing" and stored the old id again: the step was drawn twice. Now the
+  canvas is read *inside* the identity lock (`graph_service._identity_turn`),
+  and `adoption.write` drops any node that has a redirect.
+  Tests: `tests/test_pipeline_call_sites.py`, `..._overtaken_by_another_...`
+  and `..._id_that_was_replaced`.
+- **A panel holding unsaved text.** The sidebar panels were keyed by node id,
+  so the permanent id arriving rebuilt the panel and dropped what was being
+  typed. Panels that edit a declaration (path input, parameter, glue, function
+  code) are now keyed by its **name**. Merge and port panels edit the node, so
+  they stay keyed by id.
+  Test: `tests/e2e/test_gui_stale_node_edge.py`, `..._typed_while_the_fold_...`.
+
+**Rule:** anything kept across a graph build (an id in memory, React state)
+must survive the id changing under it.
+
 ---
 
 ## 2. Per-node vs per-function edge resolution

@@ -331,7 +331,7 @@ ran as, plus any edge drawn since.
 | | current wiring | every wiring |
 |---|---|---|
 | lookup | `node_wiring.current_wiring` | `node_wiring.wirings_for_node` |
-| decides | handles, edges, constants, what a Run executes | attribution, the Variants view, provenance |
+| decides | handles, edges, constants, variant chips (one per call, not per output), what a Run executes | attribution, the Variants view, provenance |
 
 Conflating them is how a node ends up drawing a handle for a shape the user
 rewired away from, or re-running records it deliberately moved on from. The
