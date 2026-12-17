@@ -44,3 +44,22 @@ def test_the_node_run_leaves_the_pipeline_run_nothing_to_do(uneven, bp_node_id, 
 
     result = run_pipeline(uneven, "main", mode="all")
     assert _step(result) == {"total": 0, "completed": 0, "failed": 0, "no_data": 0}
+
+
+def test_cancel_stops_a_pipeline_run(uneven, monkeypatch):
+    """The Cancel button, not Force: pressed as soon as the run announces itself."""
+    emitted: list[dict] = []
+
+    def push(message):
+        emitted.append(message)
+        if message.get("type") == "run_output" and "Running pipeline" in message["text"]:
+            assert run_service.cancel_run("cancelled")["ok"]
+
+    monkeypatch.setattr(run_service, "push_message", push)
+    monkeypatch.setattr(run_service, "enter_project_root", lambda: None)
+
+    run_service._run_pipeline_in_thread("cancelled", "main", "all", "", True, uneven)
+
+    (done,) = [m for m in emitted if m.get("type") == "run_done"]
+    assert done["cancelled"] is True and done["force_cancelled"] is False
+    assert done["completed_combos"] == 0

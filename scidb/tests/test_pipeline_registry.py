@@ -12,8 +12,11 @@ topological order regardless of registration order, with
 the non-executing dry run. Design: docs/claude/endpoint-first-pipelines.md.
 """
 
+import logging
+
 import numpy as np
 import pytest
+from scifor import LoopHooks
 
 from scidb.model.figure_identity import figure_type
 from scidb import (
@@ -1534,3 +1537,69 @@ class TestAllValuesSteps:
         parent.run_composed()
 
         assert halve.calls == len(TRIALS)
+
+
+class TestCancel:
+    """A pipeline run takes the same ``hooks=LoopHooks(cancel_check=...)`` as
+    ``for_each``. Until 2026-12-17 it had none, so the GUI's Cancel did nothing
+    until it was forced."""
+
+    @staticmethod
+    def _two_steps(db):
+        _seed(db)
+        with db.pipeline("two") as pipe:
+            for_each(halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[])
+            for_each(mean_of, {"filtered": Filtered}, [Speed], subject=[], trial=[])
+        return pipe
+
+    def test_before_the_first_step_nothing_runs(self, db):
+        pipe = self._two_steps(db)
+        assert pipe.run_all(hooks=LoopHooks(cancel_check=lambda: True)) == [None, None]
+        assert (halve.calls, mean_of.calls, pipe.last_run_report) == (0, 0, [])
+
+    def test_inside_a_step_keeps_what_finished_and_starts_no_other(self, db):
+        pipe = self._two_steps(db)
+        pipe.run_all(hooks=LoopHooks(cancel_check=lambda: halve.calls >= 2))
+        assert (halve.calls, mean_of.calls) == (2, 0)
+        (entry,) = pipe.last_run_report
+        assert entry["cancelled"] and entry["completed"] == 2
+        assert len(Filtered.load()) == 2
+
+    def test_during_the_up_to_date_check(self, db, caplog):
+        pipe = self._two_steps(db)
+        asked = []
+
+        def cancel_check():
+            asked.append(1)
+            return len(asked) > 3  # between steps, then two combos' checks
+
+        with caplog.at_level(logging.INFO, logger="scidb"):
+            pipe.run_all(hooks=LoopHooks(cancel_check=cancel_check))
+        assert "cancelled after checking 2/4 combos" in caplog.text
+        assert "cancelled after 1/2 step(s)" in caplog.text
+        assert halve.calls == 0
+        assert pipe.last_run_report[0]["cancelled"] is True
+
+    def test_show_of_a_cancelled_run_renders_nothing(self, db, tmp_path):
+        pytest.importorskip("matplotlib").use("Agg")
+        _seed(db)
+        with db.pipeline("show") as pipe:
+            for_each(halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[])
+            for_each(plot_never, {"filtered": Filtered}, subject=[], trial=[])
+        assert pipe.show(plot_never, hooks=LoopHooks(cancel_check=lambda: halve.calls >= 1)) == []
+
+    def test_a_steps_own_hooks_still_count(self, db):
+        _seed(db)
+        own, run = [], []
+        with db.pipeline("both") as pipe:
+            for_each(
+                halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[],
+                hooks=LoopHooks(progress_fn=own.append, cancel_check=lambda: halve.calls >= 1),
+            )
+        pipe.run_all(hooks=LoopHooks(progress_fn=run.append))
+        assert halve.calls == 1
+        assert own and own == run
+
+
+def plot_never(filtered):
+    raise AssertionError("a cancelled run drew a figure")

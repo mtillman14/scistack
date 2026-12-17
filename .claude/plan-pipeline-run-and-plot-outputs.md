@@ -34,8 +34,11 @@ On approval I copy this to `.claude/plan-pipeline-run-and-plot-outputs.md`, then
 - Limits: EPS has no transparency. A function that saves its own file keeps only that file, with a log note. A plotly type that can't be exported fails with a clear message.
 - Tests: every combination, a deleted SVG is redrawn, stamps in all three types, Python and MATLAB.
 
-## Questions for you
-1. Is the Paths popup the right home for plot hooks, or would you prefer a separate "Plot settings" button in the header?
-2. Should file types be set only per plot, as planned, or also have a project-wide default?
+## Decisions (2026-12-17)
+1. Plot hooks go in the Paths popup. No separate header button.
+2. File types are set per plot only to start. No project-wide default.
+
+## Status
+- Stage 1: committed (`1ab4f8fe`), waiting for the suites.
 
 After the last stage I update `figure-hooks.md` and `plotting-leaf-nodes.md`, and rebuild the GUI bundles.

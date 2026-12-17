@@ -3003,12 +3003,15 @@ def run_pipeline(
     target: str = "",
     skip_computed: bool = True,
     report_sink: "list | None" = None,
+    hooks=None,
 ) -> dict:
     """Compile + execute through the backend verbs (synchronous — the run
     API wraps this in its background-thread/relay machinery).
 
     report_sink: filled with the per-step run report even when a step
     raises (on_error="stop"), when this function returns nothing.
+
+    hooks: the run's ``scifor.LoopHooks`` (its ``cancel_check``).
 
     mode: "all" -> run_all; "until" -> run_until(target);
     "endpoints" -> run_endpoints(); "show" -> show(target)
@@ -3043,18 +3046,19 @@ def run_pipeline(
             if mode == "all":
                 if pipe is built.get(f"{pipeline_id}::placed"):
                     # The as-placed runner has no own steps: run what it uses.
-                    pipe.run_composed(skip_computed=skip_computed)
+                    pipe.run_composed(skip_computed=skip_computed, hooks=hooks)
                 else:
-                    pipe.run_all(skip_computed=skip_computed)
+                    pipe.run_all(skip_computed=skip_computed, hooks=hooks)
             elif mode == "until":
-                pipe.run_until(target, skip_computed=skip_computed)
+                pipe.run_until(target, skip_computed=skip_computed, hooks=hooks)
             elif mode == "endpoints":
                 pipe.run_endpoints(
                     skip_computed=skip_computed,
                     include_used=True,
+                    hooks=hooks,
                 )
             elif mode == "show":
-                rendered = pipe.show(target, skip_computed=skip_computed)
+                rendered = pipe.show(target, skip_computed=skip_computed, hooks=hooks)
             else:
                 raise ValueError(f"unknown run mode {mode!r}")
     finally:

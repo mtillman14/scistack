@@ -232,7 +232,7 @@ def settle_figure_template(fn: Any, inputs: dict, path_param: str, iterated: "Se
     template, whatever ran before. ``{variant}`` joins it only when upstream
     variants would share a file (:func:`_settle_auto_variant`).
     """
-    from scifor.project.outputs import under_plot_folder
+    from scifor.project.outputs import under_output_folder, under_plot_folder
 
     from scidb.model.display import display_params
     from scidb.model.figure_identity import AUTO_TOKEN, DEFAULT_FIGURE_TEMPLATE, declared_arguments
@@ -253,9 +253,13 @@ def settle_figure_template(fn: Any, inputs: dict, path_param: str, iterated: "Se
         auto = "_".join(parts) or "figure"
         text = text.replace(AUTO_TOKEN, auto + "{" + _AUTO_VARIANT_TOKEN + "}")
     template = under_plot_folder(type(po.template)(text))
+    # Where on disk, for whoever is looking for the files: the stored path and
+    # every other line may be relative to the project root.
+    folder = _Path(_scifor.project_root()) / _Path(str(under_output_folder(str(template)))).parent
     Log.info(
         f"[figure] {getattr(fn, '__name__', 'plot_fn')}: figure {po.name!r} is saved to "
-        f"{str(template)!r} ({'the default path' if before == DEFAULT_FIGURE_TEMPLATE else f'stated {before!r}'})"
+        f"{str(template)!r} ({'the default path' if before == DEFAULT_FIGURE_TEMPLATE else f'stated {before!r}'}), "
+        f"in the folder {str(folder).replace('{name}', po.name)}"
     )
     return {**inputs, path_param: _scifor.PathOutput(template, name=po.name)}
 
@@ -2364,6 +2368,7 @@ def _apply_pre_combo_hook(
     *,
     shadow: "dict | None" = None,
     artifact_missing: "Callable[[dict], bool] | None" = None,
+    cancelled: "Callable[[], bool]" = lambda: False,
 ) -> "tuple[list, int, list]":
     """Prepare stage: drop the combos the pre-combo hook (skip_computed)
     claims. Returns ``(full_combos, skipped_count, skipped_combos)``.
@@ -2375,7 +2380,11 @@ def _apply_pre_combo_hook(
 
     *shadow* (``{db, fn_name, config_keys, output_types}``) also runs the
     one-query check (``scidb.provenance.done``) beside the hook and logs every
-    disagreement; the hook still decides."""
+    disagreement; the hook still decides.
+
+    *cancelled* is asked before each check. A cancel leaves the unchecked
+    combos in the list, so the loop's own cancel check, before its first
+    combo, ends and reports the run."""
     # Step 14: Apply the pre-combo hook (e.g. skip_computed): filter out any
     # combos where the hook returns True.
     _skip_computed_count = 0
@@ -2407,9 +2416,20 @@ def _apply_pre_combo_hook(
         Log.debug("applying pre-combo hook (skip_computed)")
         pre_hook_count = len(full_combos)
         _hook_started = time.perf_counter()
-        _skips = [bool(_pre_combo_hook(c)) for c in full_combos]
+        _skips: "list[bool]" = []
+        for c in full_combos:
+            if cancelled():
+                break
+            _skips.append(bool(_pre_combo_hook(c)))
         _hook_seconds = time.perf_counter() - _hook_started
-        if shadow is not None and shadow.get("db") is not None:
+        _stopped = len(_skips) < pre_hook_count
+        if _stopped:
+            Log.info(
+                f"skip_computed: cancelled after checking {len(_skips)}/{pre_hook_count} "
+                f"combos in {_hook_seconds:.1f}s; nothing will be computed"
+            )
+            _skips += [False] * (pre_hook_count - len(_skips))
+        if not _stopped and shadow is not None and shadow.get("db") is not None:
             from scidb.provenance.done import compare_with_hook
 
             compare_with_hook(
@@ -2828,6 +2848,7 @@ def _for_each_prepare(
             "output_types": [getattr(o, "__name__", str(o)) for o in outputs or ()],
         },
         artifact_missing=_figure_file_missing(inputs) if endpoint_kind == "plot" else None,
+        cancelled=context.cancelled,
     )
 
     return _ForEachState(

@@ -944,7 +944,7 @@ def save_figure(figure: Any, path: Any) -> None:
     parent = _Path(str(path)).parent
     if not parent.exists():
         parent.mkdir(parents=True, exist_ok=True)
-        Log.info("[plot] created output folder %s", parent)
+        Log.info("[plot] created output folder %s", parent.absolute())
     if not hasattr(figure, "savefig"):  # plotly
         html = str(path).lower().endswith((".html", ".htm"))
         (figure.write_html if html else figure.write_image)(str(path))

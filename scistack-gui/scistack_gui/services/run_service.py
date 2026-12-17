@@ -1707,10 +1707,9 @@ def _run_pipeline_in_thread(
     db: DatabaseManager,
 ):
     """Background execution of a document pipeline through the backend
-    verbs (G2). Reuses the per-node run's registry (force-cancel works —
-    KeyboardInterrupt between/inside steps; cooperative cancel is a no-op
-    for pipeline runs in v1: Pipeline._run has no between-step hook yet)
-    and its message contract (run_output / run_done / dag_updated).
+    verbs (G2). Reuses the per-node run's registry and cancels (cooperative:
+    between combos and between steps; force: KeyboardInterrupt) and its
+    message contract (run_output / run_done / dag_updated).
     """
     from scistack_gui.services.execution_service import run_pipeline
 
@@ -1748,7 +1747,10 @@ def _run_pipeline_in_thread(
                 target=target,
                 skip_computed=skip_computed,
                 report_sink=report_sink,
+                hooks=LoopHooks(cancel_check=cancel_event.is_set),
             )
+        if cancel_event.is_set():
+            emit("⛔ Cancelled\n")
         report = (result or {}).get("report") or []
         # Draft outputs of a show run exist ONLY in this return value (no
         # records are written) — push them to the preview panel before

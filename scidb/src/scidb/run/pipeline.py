@@ -1091,6 +1091,7 @@ class Pipeline:
         self,
         skip_computed: bool = True,
         include_used: bool = False,
+        hooks: LoopHooks | None = None,
     ) -> list:
         """Run every endpoint and its ancestry — "make all my figures and
         stats". One topo pass over the union of ancestries.
@@ -1117,9 +1118,12 @@ class Pipeline:
             pairs,
             order,
             skip_computed=skip_computed,
+            hooks=hooks,
         )
 
-    def show(self, target: Any, skip_computed: bool = True) -> list:
+    def show(
+        self, target: Any, skip_computed: bool = True, hooks: LoopHooks | None = None
+    ) -> list:
         """Draft-run one endpoint (+ ancestors) to LOOK at it — the everyday
         verb. The endpoint records nothing (save=False); returns the endpoint's
         rendered outputs: artifact paths for ``plot_``, result payloads for
@@ -1147,6 +1151,7 @@ class Pipeline:
             order,
             skip_computed=skip_computed,
             draft_for=targets,
+            hooks=hooks,
         )
         rendered: list = []
         target_positions = {pos for pos, i in enumerate(order) if i in targets}
@@ -1165,7 +1170,7 @@ class Pipeline:
 
     # -- execution ----------------------------------------------------------------
 
-    def run_all(self, skip_computed: bool = True) -> list:
+    def run_all(self, skip_computed: bool = True, hooks: LoopHooks | None = None) -> list:
         """Run this pipeline's OWN steps plus their ancestors (which may
         live in used pipelines) in dependency order.
 
@@ -1173,6 +1178,10 @@ class Pipeline:
         contain steps this pipeline never consumes, and running them here
         would be surprising. Target them with ``run_until`` or run the used
         pipeline directly.
+
+        ``hooks``, here and on every other run verb: the same
+        ``scifor.LoopHooks(progress_fn=..., cancel_check=...)`` ``for_each``
+        takes, for the whole run. A cancel also stops the steps not started.
         """
         pairs, order, _ = self._select("all")
         if not order:
@@ -1187,9 +1196,9 @@ class Pipeline:
                     f"run the used pipeline directly)"
                 )
             return []
-        return self._run(pairs, order, skip_computed=skip_computed)
+        return self._run(pairs, order, skip_computed=skip_computed, hooks=hooks)
 
-    def run_composed(self, skip_computed: bool = True) -> list:
+    def run_composed(self, skip_computed: bool = True, hooks: LoopHooks | None = None) -> list:
         """Run EVERY step of the composed graph -- this pipeline's own and
         those of the pipelines it uses, each as its use edge binds it -- in
         dependency order. What ``run_all`` deliberately is not: for a
@@ -1201,12 +1210,13 @@ class Pipeline:
             self._end_registration()
             return []
         order = self._topo_order(pairs, set(range(len(pairs))))
-        return self._run(pairs, order, skip_computed=skip_computed)
+        return self._run(pairs, order, skip_computed=skip_computed, hooks=hooks)
 
     def run_until(
         self,
         target: Any,
         skip_computed: bool = True,
+        hooks: LoopHooks | None = None,
     ) -> list:
         """Run ``target`` and its ancestors only — resolved over the
         composed graph, so both may live in used pipelines.
@@ -1216,6 +1226,7 @@ class Pipeline:
             pairs,
             order,
             skip_computed=skip_computed,
+            hooks=hooks,
         )
 
     def _db_for(self, owner: Pipeline, spec: StepSpec):
@@ -1321,7 +1332,10 @@ class Pipeline:
         order: list[int],
         skip_computed: bool = True,
         draft_for: set[int] | None = None,
+        hooks: LoopHooks | None = None,
     ) -> list:
+        """Run ``order``; one result per entry, None for a step a cancel kept
+        from starting (it has no ``last_run_report`` entry either)."""
 
         matlab_steps = sorted(
             {pairs[i][1].name for i in order if pairs[i][1].options.get("__matlab__")}
@@ -1345,10 +1359,17 @@ class Pipeline:
         # raises — on_error="stop" — still leaves the steps that ran, its own
         # entry included, readable by the caller.
         self.last_run_report = report
-        for i in order:
+        for pos, i in enumerate(order):
+            if hooks is not None and hooks.cancelled():
+                Log.info(
+                    f"[pipeline] '{self.name}' cancelled after {pos}/{len(order)} step(s); "
+                    f"not started: {names[pos:]}"
+                )
+                results.extend([None] * (len(order) - pos))
+                break
             draft = draft_for is not None and i in draft_for
             results.append(
-                self._execute_step(pairs, i, skip_computed, draft, report=report)
+                self._execute_step(pairs, i, skip_computed, draft, report=report, hooks=hooks)
             )
         failed_total = sum(e["failed"] for e in report)
         no_data_total = sum(e.get("no_data", 0) for e in report)
@@ -1365,6 +1386,7 @@ class Pipeline:
         skip_computed: bool = True,
         draft: bool = False,
         report: list[dict] | None = None,
+        hooks: LoopHooks | None = None,
     ):
         """Execute ONE composed step through eager for_each. Shared by the
         ``_run`` loop and the MATLAB bridge's mixed-pipeline driver (which
@@ -1381,6 +1403,8 @@ class Pipeline:
         opts.pop("__matlab__", None)
         opts.pop("__matlab_fn_hash__", None)
         opts["db"] = self._db_for(owner, spec)
+        if hooks is not None:
+            opts["hooks"] = _with_run_hooks(opts.get("hooks"), hooks)
         if report is not None:
             entry = {
                 "step": spec.name,
@@ -1400,8 +1424,8 @@ class Pipeline:
                 "run_ids": [],
             }
             report.append(entry)
-            # The caller's own hooks (scifor.LoopHooks) ride in the step's
-            # options; keep its cancel_check and chain its progress_fn.
+            # The step's hooks and the run's (scifor.LoopHooks) ride in the
+            # options; keep their cancel_check and chain their progress_fn.
             _caller_hooks = opts.get("hooks")
             _caller_progress_fn = (
                 _caller_hooks.progress_fn if _caller_hooks is not None else None
@@ -1452,6 +1476,23 @@ class Pipeline:
         # exists as a dependency should not warn at session end.
         owner._acknowledged = True
         return result
+
+
+def _with_run_hooks(step: LoopHooks | None, run: LoopHooks) -> LoopHooks:
+    """A step's own hooks and its pipeline run's as one: both hear the
+    progress, either cancels."""
+    if step is None:
+        return run
+
+    def progress_fn(info: dict) -> None:
+        step.emit(info)
+        run.emit(info)
+
+    return _replace_dataclass(
+        step,
+        progress_fn=progress_fn,
+        cancel_check=lambda: step.cancelled() or run.cancelled(),
+    )
 
 
 def _refuse_duplicate_named_step(pipe: "Pipeline", spec: "StepSpec") -> None:

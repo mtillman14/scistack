@@ -375,6 +375,15 @@ def test_auto_works_in_a_stated_template(db, tmp_path):
 # --- the root folder ---------------------------------------------------------------
 
 
+def test_the_log_says_which_folder_on_disk(db, tmp_path, caplog):
+    """The stored path is relative; the log names the folder to open."""
+    with caplog.at_level("INFO", logger="scidb"):
+        for_each(plot_thing, {"y": VarA}, subject=["S1"])
+    folder = str(tmp_path / "plots" / "thing")
+    assert f"in the folder {folder}" in caplog.text
+    assert f"created output folder {folder}" in caplog.text
+
+
 def test_the_project_folder_replaces_plots(db, tmp_path):
     (tmp_path / "scistack.toml").write_text('modules = []\n[outputs]\nfolder = "results/figs"\n')
     outputs.clear_cache()
