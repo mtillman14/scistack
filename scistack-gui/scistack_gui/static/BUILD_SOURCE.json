@@ -1,7 +1,7 @@
 {
  "hash": "a2d12aea854d656d994411bb504dbed397b45c9158f84b6b5a56ee0c3820c04a",
  "target": "standalone",
- "commit": "58cda26c",
+ "commit": "10d71a02",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
