@@ -42,6 +42,7 @@ import PipelineDAG from "./components/DAG/PipelineDAG";
 import Breadcrumb from "./components/DAG/Breadcrumb";
 import HypothesisTabs from "./components/HypothesisTabs";
 import PathsPopup from "./components/PathsPopup";
+import { OPEN_PATHS_EVENT, openPaths, type PathsSection } from "./components/openPaths";
 import InventoryPopup from "./components/InventoryPopup";
 import CoveragePopup from "./components/Expectation/CoveragePopup";
 import DataViewPopup from "./components/DataView/DataViewPopup";
@@ -254,6 +255,7 @@ export default function App() {
   const [reporting, setReporting] = useState(false);
   const [startupErrors, setStartupErrors] = useState<StartupError[]>([]);
   const [pathsOpen, setPathsOpen] = useState(false);
+  const [pathsSection, setPathsSection] = useState<PathsSection | undefined>();
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [coverageOpen, setCoverageOpen] = useState(false);
   // The data view (GitHub #28): opened from the header, a node chip, a
@@ -276,6 +278,14 @@ export default function App() {
     const onOpen = (e: Event) => setDataViewRequest((e as CustomEvent<DataViewRequest>).detail ?? {});
     window.addEventListener(OPEN_DATA_VIEW_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_DATA_VIEW_EVENT, onOpen);
+  }, []);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      setPathsSection((e as CustomEvent<PathsSection | undefined>).detail ?? undefined);
+      setPathsOpen(true);
+    };
+    window.addEventListener(OPEN_PATHS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PATHS_EVENT, onOpen);
   }, []);
   // Drag the sidebar's left edge to resize it; until then it keeps its
   // quarter of the window (styles.sidebar). The canvas keeps >= 320 px.
@@ -524,7 +534,7 @@ export default function App() {
                         buttonStyle={styles.pathsBtn}
                         restarting={restarting}
                         onRestart={handleRestart}
-                        onOpenPaths={() => setPathsOpen(true)}
+                        onOpenPaths={() => openPaths()}
                       />
                       {schema.keys.length > 0 && (
                         <span style={styles.schemaKeys}>
@@ -551,7 +561,7 @@ export default function App() {
               <FailuresPanel />
               <RemedyDialog />
               <RunReportPopup />
-              {pathsOpen && <PathsPopup onClose={() => setPathsOpen(false)} />}
+              {pathsOpen && <PathsPopup section={pathsSection} onClose={() => setPathsOpen(false)} />}
               {inventoryOpen && (
                 <InventoryPopup schemaKeys={schema.keys} onClose={() => setInventoryOpen(false)} />
               )}

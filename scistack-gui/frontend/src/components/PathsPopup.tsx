@@ -3,20 +3,26 @@
  *
  * Replaces the old permanent "Project" sidebar tab (renamed per the to-do:
  * a config surface you check occasionally shouldn't eat a slot in the tab
- * bar you look at constantly). Two sections:
+ * bar you look at constantly). Three sections:
  *
  *   - Paths: the project's scistack.toml (via GET /api/project/paths),
  *     editable for every project. scistack.toml is the only config file;
  *     a pyproject.toml is packaging and is never read or written here
  *     (2026-10-08).
+ *   - Plot hooks: the project's [[figure_hooks]] (FigureHooksList, the same
+ *     editor Plot Studio shows). A `plot_` node's sidebar links here
+ *     (openPaths).
  *   - Discovered Code: the existing ProjectConfigPanel browser, unchanged.
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { callBackend } from '../api'
 import ProjectConfigPanel from './Sidebar/ProjectConfigPanel'
+import type { PathsSection } from './openPaths'
 import ManagedPathsList, { type ManagedPathDetail } from './ManagedPathsList'
 import EntitiesFileEditor from './EntitiesFileEditor'
+import { FigureHooksList } from './PlotStudio/FigureHooksSection'
+import { plotThemeVars } from './PlotStudio/plotTheme'
 import OutputFolderEditor, { type OutputFolderInfo } from './OutputFolderEditor'
 
 interface PathsInfo {
@@ -42,7 +48,12 @@ interface PathsInfo {
   output_folder?: OutputFolderInfo
 }
 
-export default function PathsPopup({ onClose }: { onClose: () => void }) {
+export default function PathsPopup({ onClose, section }: {
+  onClose: () => void
+  /** Open scrolled to this section. */
+  section?: PathsSection
+}) {
+  const hooksRef = useRef<HTMLElement | null>(null)
   const [paths, setPaths] = useState<PathsInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,6 +64,11 @@ export default function PathsPopup({ onClose }: { onClose: () => void }) {
   }, [])
 
   useEffect(() => { fetchPaths() }, [fetchPaths])
+  // After the paths load: they are above, and would push the section away.
+  const loaded = paths !== null
+  useEffect(() => {
+    if (section === 'hooks' && loaded) hooksRef.current?.scrollIntoView({ block: 'start' })
+  }, [section, loaded])
 
   return (
     <div style={styles.overlay} onClick={onClose}>
@@ -102,6 +118,12 @@ export default function PathsPopup({ onClose }: { onClose: () => void }) {
               </>
             )}
           </section>
+          {/* The list is styled with Plot Studio's theme variables, which only
+              the studios define. This popup is always dark. */}
+          <section ref={hooksRef} style={styles.hooks} data-testid="paths-plot-hooks">
+            <div style={styles.sectionTitle}>Plot hooks (all plots)</div>
+            <FigureHooksList />
+          </section>
           <ProjectConfigPanel />
         </div>
       </div>
@@ -122,6 +144,7 @@ function PathRow({ label, values }: { label: string; values: string[] }) {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  hooks: { ...plotThemeVars('dark'), colorScheme: 'dark', marginBottom: 20 } as React.CSSProperties,
   overlay: {
     position: 'fixed',
     inset: 0,

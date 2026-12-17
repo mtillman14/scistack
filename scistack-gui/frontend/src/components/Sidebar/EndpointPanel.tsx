@@ -129,19 +129,12 @@ export default function EndpointPanel({ fnName, kind }: Props) {
               ))}
             </div>
           )}
-          <Section title={`Recorded (${artifacts.figures.length + artifacts.stats.length})`}>
-            {artifacts.figures.length === 0 && artifacts.stats.length === 0 && (
-              <div style={styles.empty}>
-                Nothing recorded yet. Run this step, or use 👁 Show for a draft preview.
-              </div>
-            )}
-            {artifacts.figures.map(fig => (
-              <FigureCard key={fig.record_id} fig={fig} />
-            ))}
-            {artifacts.stats.map(stat => (
-              <StatCard key={stat.record_id} stat={stat} />
-            ))}
-          </Section>
+          <RecordedSection
+            cards={[
+              ...artifacts.figures.map(fig => <FigureCard key={fig.record_id} fig={fig} />),
+              ...artifacts.stats.map(stat => <StatCard key={stat.record_id} stat={stat} />),
+            ]}
+          />
         </>
       )}
     </div>
@@ -220,6 +213,41 @@ function KeyValueTable({ data }: { data: Record<string, unknown> }) {
   )
 }
 
+/** Collapsed it shows the first card only, so the panel stays short whatever
+ *  the number of outputs. The panel is keyed by node, so it starts collapsed. */
+function RecordedSection({ cards }: { cards: React.ReactNode[] }) {
+  const [open, setOpen] = useState(false)
+  const title = `Recorded (${cards.length})`
+  if (cards.length === 0) {
+    return (
+      <Section title={title}>
+        <div style={styles.empty}>
+          Nothing recorded yet. Run this step, or use 👁 Show for a draft preview.
+        </div>
+      </Section>
+    )
+  }
+  if (cards.length === 1) return <Section title={title}>{cards}</Section>
+  return (
+    <div style={styles.section} data-testid="recorded-section">
+      <button
+        type="button"
+        style={{ ...styles.sectionTitle, ...styles.toggle }}
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        {open ? '▾' : '▸'} {title}
+      </button>
+      {open ? cards : cards[0]}
+      {!open && (
+        <button type="button" style={styles.showAll} onClick={() => setOpen(true)}>
+          Show all {cards.length}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div style={styles.section}>
@@ -251,6 +279,14 @@ const styles: Record<string, React.CSSProperties> = {
     textTransform: 'uppercase',
     letterSpacing: 0.8,
     marginBottom: 4,
+  },
+  toggle: {
+    display: 'block', width: '100%', textAlign: 'left', background: 'none',
+    border: 'none', padding: 0, cursor: 'pointer',
+  },
+  showAll: {
+    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+    fontSize: 11, color: '#7b68ee', textDecoration: 'underline',
   },
   card: {
     background: '#1a1a2e',

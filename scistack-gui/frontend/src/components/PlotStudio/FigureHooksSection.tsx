@@ -1,8 +1,10 @@
 /**
- * Appearance → Figure hooks: the project's ``[[figure_hooks]]``, which run on
- * every figure (built-in, custom, pipeline): before it is drawn (they set
- * ``plt.rcParams``) or on the finished figure,
- * and whether THIS figure uses them (``PlotSpec.hooks``).
+ * The project's ``[[figure_hooks]]``, which run on every figure (built-in,
+ * custom, pipeline): before it is drawn (they set ``plt.rcParams``) or on the
+ * finished figure. ``FigureHooksList`` is the one editor of that list, shown
+ * in the Paths popup (Plot hooks) and in Plot Studio (Appearance → Figure
+ * hooks), where ``FigureHooksSection`` adds whether THIS figure uses them
+ * (``PlotSpec.hooks``).
  *
  * The list is the project's (scistack.toml), read and written through
  * ``plot_figure_hooks``; the rules (what a hook is, its option controls) are
@@ -45,6 +47,24 @@ export default function FigureHooksSection({
   /** False for a CSV plot: there is no project. */
   enabled?: boolean
 }) {
+  if (!enabled) return <div style={styles.hint}>Figure hooks are a project setting; this plot has no project.</div>
+  return (
+    <div>
+      <label style={styles.factorRow} title="Turn the project's hooks off for this figure only">
+        <span style={styles.factorName}>Apply to this figure</span>
+        <input type="checkbox" checked={on} onChange={e => onToggle(e.target.checked)} />
+      </label>
+      <div style={styles.hint}>While a figure has hooks, its preview is the saved file.</div>
+      <FigureHooksList onProjectChanged={onProjectChanged} />
+    </div>
+  )
+}
+
+/** The project's hooks: add, order, options, remove. */
+export function FigureHooksList({ onProjectChanged }: {
+  /** The list was saved. */
+  onProjectChanged?: () => void
+}) {
   const [reply, setReply] = useState<HooksReply | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState('')
@@ -54,16 +74,15 @@ export default function FigureHooksSection({
       .then(raw => { setReply(raw as HooksReply); setError(null) })
       .catch(err => setError(`Could not read the figure hooks: ${(err as Error).message}`))
   }, [])
-  useEffect(() => { if (enabled) load() }, [enabled, load])
+  useEffect(() => { load() }, [load])
 
   const write = (entries: HookEntry[]) => {
-    console.info('[Plot Studio] figure hooks ->', entries.map(e => e.function))
+    console.info('[FigureHooks] project hooks ->', entries.map(e => e.function))
     callBackend('plot_figure_hooks', { hooks: entries })
-      .then(raw => { setReply(raw as HooksReply); setError(null); onProjectChanged() })
+      .then(raw => { setReply(raw as HooksReply); setError(null); onProjectChanged?.() })
       .catch(err => setError((err as Error).message))
   }
 
-  if (!enabled) return <div style={styles.hint}>Figure hooks are a project setting; this plot has no project.</div>
   const hooks = reply?.hooks ?? []
   const entries = hookEntries(hooks)
   const unused = (names: string[] | undefined) =>
@@ -73,13 +92,11 @@ export default function FigureHooksSection({
 
   return (
     <div>
-      <label style={styles.factorRow} title="Turn the project's hooks off for this figure only">
-        <span style={styles.factorName}>Apply to this figure</span>
-        <input type="checkbox" checked={on} onChange={e => onToggle(e.target.checked)} />
-      </label>
       <div style={styles.hint}>
-        Hooks apply to every figure in this project, in Plot Studio and in pipeline runs. While a
-        figure has hooks, its preview is the saved file.
+        Functions that run for every Python figure in this project, in Plot Studio and in pipeline
+        runs: before it is drawn (to set fonts and colors) or on the finished figure. Changing them
+        marks recorded figures out of date, so the next run redraws them. MATLAB figures do not use
+        them.
       </div>
       {hooks.length === 0 && <div style={styles.hint}>No figure hooks yet.</div>}
       {hooks.map((hook, index) => (
