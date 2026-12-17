@@ -2,8 +2,8 @@
  {
   "bins": null,
   "color_order": [
-   "post",
-   "pre"
+   "pre",
+   "post"
   ],
   "dash_styles": {},
   "data_warnings": [],
@@ -326,8 +326,8 @@
  {
   "bins": null,
   "color_order": [
-   "post",
-   "pre"
+   "pre",
+   "post"
   ],
   "dash_styles": {},
   "data_warnings": [],
@@ -650,8 +650,8 @@
  {
   "bins": null,
   "color_order": [
-   "post",
-   "pre"
+   "pre",
+   "post"
   ],
   "dash_styles": {},
   "data_warnings": [],

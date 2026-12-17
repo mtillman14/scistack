@@ -17,282 +17,6 @@
   },
   "fanout_notes": [],
   "figure_key": {
-   "session": "post",
-   "subject": "01",
-   "trial": "1"
-  },
-  "figure_label": "subject=01, session=post, trial=1",
-  "grid": {
-   "col_labels": [],
-   "cols": 1,
-   "layout_notes": [],
-   "row_labels": [],
-   "rows": 1
-  },
-  "kind": "line",
-  "labels": {
-   "color": null,
-   "dash": null,
-   "sample": null,
-   "title": "subject=01, session=post, trial=1",
-   "x": "index",
-   "y": "Signal"
-  },
-  "missing_x": [],
-  "omissions": {
-   "button": "",
-   "counts": {},
-   "drawn": 1,
-   "items": [],
-   "labels": {},
-   "lost": 0,
-   "offered": 1,
-   "sentence": "",
-   "truncated": 0
-  },
-  "panel_factors": [
-   "subject",
-   "session",
-   "trial"
-  ],
-  "panels": [
-   {
-    "display_title": "",
-    "fits": [],
-    "grid_col": 0,
-    "grid_row": 0,
-    "key": {},
-    "override": null,
-    "references": [],
-    "rows": [
-     {
-      "__series": "",
-      "__x": 0,
-      "__y": -0.758369751
-     },
-     {
-      "__series": "",
-      "__x": 1,
-      "__y": 1.42098202
-     },
-     {
-      "__series": "",
-      "__x": 2,
-      "__y": 0.726093789
-     },
-     {
-      "__series": "",
-      "__x": 3,
-      "__y": 0.843732662
-     },
-     {
-      "__series": "",
-      "__x": 4,
-      "__y": 1.16486398
-     },
-     {
-      "__series": "",
-      "__x": 5,
-      "__y": 0.787588222
-     },
-     {
-      "__series": "",
-      "__x": 6,
-      "__y": 0.844078681
-     },
-     {
-      "__series": "",
-      "__x": 7,
-      "__y": 0.0755936107
-     }
-    ],
-    "sample": null,
-    "title": "",
-    "y_limits": [
-     -2.14101666,
-     2.32165159
-    ],
-    "y_title": "Signal"
-   }
-  ],
-  "rug": null,
-  "sample": {
-   "color": null,
-   "color_order": [],
-   "join": false,
-   "join_reason": "",
-   "offsets": {},
-   "shown": []
-  },
-  "series_offsets": {},
-  "shade_styles": {},
-  "temporal_x": null,
-  "unmatched_overrides": [],
-  "x_groups": [],
-  "x_order": null,
-  "y_categories": null,
-  "y_limits": [
-   -2.14101666,
-   2.32165159
-  ],
-  "y_scope": []
- },
- {
-  "bins": null,
-  "color_order": null,
-  "dash_styles": {},
-  "data_warnings": [],
-  "downsampled_from": null,
-  "encoding": {
-   "color": null,
-   "dash": null,
-   "series": "__series",
-   "x": "__x",
-   "y": "__y",
-   "y_high": null,
-   "y_low": null,
-   "z": null
-  },
-  "fanout_notes": [],
-  "figure_key": {
-   "session": "post",
-   "subject": "01",
-   "trial": "2"
-  },
-  "figure_label": "subject=01, session=post, trial=2",
-  "grid": {
-   "col_labels": [],
-   "cols": 1,
-   "layout_notes": [],
-   "row_labels": [],
-   "rows": 1
-  },
-  "kind": "line",
-  "labels": {
-   "color": null,
-   "dash": null,
-   "sample": null,
-   "title": "subject=01, session=post, trial=2",
-   "x": "index",
-   "y": "Signal"
-  },
-  "missing_x": [],
-  "omissions": {
-   "button": "",
-   "counts": {},
-   "drawn": 1,
-   "items": [],
-   "labels": {},
-   "lost": 0,
-   "offered": 1,
-   "sentence": "",
-   "truncated": 0
-  },
-  "panel_factors": [
-   "subject",
-   "session",
-   "trial"
-  ],
-  "panels": [
-   {
-    "display_title": "",
-    "fits": [],
-    "grid_col": 0,
-    "grid_row": 0,
-    "key": {},
-    "override": null,
-    "references": [],
-    "rows": [
-     {
-      "__series": "",
-      "__x": 0,
-      "__y": 0.916654789
-     },
-     {
-      "__series": "",
-      "__x": 1,
-      "__y": 0.370946835
-     },
-     {
-      "__series": "",
-      "__x": 2,
-      "__y": 0.613189078
-     },
-     {
-      "__series": "",
-      "__x": 3,
-      "__y": -0.152192958
-     },
-     {
-      "__series": "",
-      "__x": 4,
-      "__y": -1.47388795
-     },
-     {
-      "__series": "",
-      "__x": 5,
-      "__y": 1.02885435
-     },
-     {
-      "__series": "",
-      "__x": 6,
-      "__y": -1.93495964
-     },
-     {
-      "__series": "",
-      "__x": 7,
-      "__y": -0.239936671
-     }
-    ],
-    "sample": null,
-    "title": "",
-    "y_limits": [
-     -2.14101666,
-     2.32165159
-    ],
-    "y_title": "Signal"
-   }
-  ],
-  "rug": null,
-  "sample": {
-   "color": null,
-   "color_order": [],
-   "join": false,
-   "join_reason": "",
-   "offsets": {},
-   "shown": []
-  },
-  "series_offsets": {},
-  "shade_styles": {},
-  "temporal_x": null,
-  "unmatched_overrides": [],
-  "x_groups": [],
-  "x_order": null,
-  "y_categories": null,
-  "y_limits": [
-   -2.14101666,
-   2.32165159
-  ],
-  "y_scope": []
- },
- {
-  "bins": null,
-  "color_order": null,
-  "dash_styles": {},
-  "data_warnings": [],
-  "downsampled_from": null,
-  "encoding": {
-   "color": null,
-   "dash": null,
-   "series": "__series",
-   "x": "__x",
-   "y": "__y",
-   "y_high": null,
-   "y_low": null,
-   "z": null
-  },
-  "fanout_notes": [],
-  "figure_key": {
    "session": "pre",
    "subject": "01",
    "trial": "1"
@@ -570,10 +294,10 @@
   "fanout_notes": [],
   "figure_key": {
    "session": "post",
-   "subject": "02",
+   "subject": "01",
    "trial": "1"
   },
-  "figure_label": "subject=02, session=post, trial=1",
+  "figure_label": "subject=01, session=post, trial=1",
   "grid": {
    "col_labels": [],
    "cols": 1,
@@ -586,7 +310,7 @@
    "color": null,
    "dash": null,
    "sample": null,
-   "title": "subject=02, session=post, trial=1",
+   "title": "subject=01, session=post, trial=1",
    "x": "index",
    "y": "Signal"
   },
@@ -620,42 +344,42 @@
      {
       "__series": "",
       "__x": 0,
-      "__y": 0.278126302
+      "__y": -0.758369751
      },
      {
       "__series": "",
       "__x": 1,
-      "__y": -0.247908455
+      "__y": 1.42098202
      },
      {
       "__series": "",
       "__x": 2,
-      "__y": -1.42509014
+      "__y": 0.726093789
      },
      {
       "__series": "",
       "__x": 3,
-      "__y": -0.191276664
+      "__y": 0.843732662
      },
      {
       "__series": "",
       "__x": 4,
-      "__y": -0.019877011
+      "__y": 1.16486398
      },
      {
       "__series": "",
       "__x": 5,
-      "__y": 1.69056865
+      "__y": 0.787588222
      },
      {
       "__series": "",
       "__x": 6,
-      "__y": 0.622125222
+      "__y": 0.844078681
      },
      {
       "__series": "",
       "__x": 7,
-      "__y": -1.52909287
+      "__y": 0.0755936107
      }
     ],
     "sample": null,
@@ -708,10 +432,10 @@
   "fanout_notes": [],
   "figure_key": {
    "session": "post",
-   "subject": "02",
+   "subject": "01",
    "trial": "2"
   },
-  "figure_label": "subject=02, session=post, trial=2",
+  "figure_label": "subject=01, session=post, trial=2",
   "grid": {
    "col_labels": [],
    "cols": 1,
@@ -724,7 +448,7 @@
    "color": null,
    "dash": null,
    "sample": null,
-   "title": "subject=02, session=post, trial=2",
+   "title": "subject=01, session=post, trial=2",
    "x": "index",
    "y": "Signal"
   },
@@ -758,42 +482,42 @@
      {
       "__series": "",
       "__x": 0,
-      "__y": -0.360440171
+      "__y": 0.916654789
      },
      {
       "__series": "",
       "__x": 1,
-      "__y": 0.583534127
+      "__y": 0.370946835
      },
      {
       "__series": "",
       "__x": 2,
-      "__y": -1.43852265
+      "__y": 0.613189078
      },
      {
       "__series": "",
       "__x": 3,
-      "__y": 2.11880303
+      "__y": -0.152192958
      },
      {
       "__series": "",
       "__x": 4,
-      "__y": -1.34204445
+      "__y": -1.47388795
      },
      {
       "__series": "",
       "__x": 5,
-      "__y": 0.919807261
+      "__y": 1.02885435
      },
      {
       "__series": "",
       "__x": 6,
-      "__y": -1.12112268
+      "__y": -1.93495964
      },
      {
       "__series": "",
       "__x": 7,
-      "__y": 1.15088303
+      "__y": -0.239936671
      }
     ],
     "sample": null,
@@ -1122,10 +846,10 @@
   "fanout_notes": [],
   "figure_key": {
    "session": "post",
-   "subject": "03",
+   "subject": "02",
    "trial": "1"
   },
-  "figure_label": "subject=03, session=post, trial=1",
+  "figure_label": "subject=02, session=post, trial=1",
   "grid": {
    "col_labels": [],
    "cols": 1,
@@ -1138,7 +862,7 @@
    "color": null,
    "dash": null,
    "sample": null,
-   "title": "subject=03, session=post, trial=1",
+   "title": "subject=02, session=post, trial=1",
    "x": "index",
    "y": "Signal"
   },
@@ -1172,42 +896,42 @@
      {
       "__series": "",
       "__x": 0,
-      "__y": -0.0579760001
+      "__y": 0.278126302
      },
      {
       "__series": "",
       "__x": 1,
-      "__y": 1.07441124
+      "__y": -0.247908455
      },
      {
       "__series": "",
       "__x": 2,
-      "__y": -1.00355957
+      "__y": -1.42509014
      },
      {
       "__series": "",
       "__x": 3,
-      "__y": -0.779557753
+      "__y": -0.191276664
      },
      {
       "__series": "",
       "__x": 4,
-      "__y": 1.26873157
+      "__y": -0.019877011
      },
      {
       "__series": "",
       "__x": 5,
-      "__y": -0.196083973
+      "__y": 1.69056865
      },
      {
       "__series": "",
       "__x": 6,
-      "__y": -0.358960647
+      "__y": 0.622125222
      },
      {
       "__series": "",
       "__x": 7,
-      "__y": 0.0775724194
+      "__y": -1.52909287
      }
     ],
     "sample": null,
@@ -1260,10 +984,10 @@
   "fanout_notes": [],
   "figure_key": {
    "session": "post",
-   "subject": "03",
+   "subject": "02",
    "trial": "2"
   },
-  "figure_label": "subject=03, session=post, trial=2",
+  "figure_label": "subject=02, session=post, trial=2",
   "grid": {
    "col_labels": [],
    "cols": 1,
@@ -1276,7 +1000,7 @@
    "color": null,
    "dash": null,
    "sample": null,
-   "title": "subject=03, session=post, trial=2",
+   "title": "subject=02, session=post, trial=2",
    "x": "index",
    "y": "Signal"
   },
@@ -1310,42 +1034,42 @@
      {
       "__series": "",
       "__x": 0,
-      "__y": -0.319929613
+      "__y": -0.360440171
      },
      {
       "__series": "",
       "__x": 1,
-      "__y": 0.608117087
+      "__y": 0.583534127
      },
      {
       "__series": "",
       "__x": 2,
-      "__y": -1.42006949
+      "__y": -1.43852265
      },
      {
       "__series": "",
       "__x": 3,
-      "__y": 0.0322953839
+      "__y": 2.11880303
      },
      {
       "__series": "",
       "__x": 4,
-      "__y": 1.24001812
+      "__y": -1.34204445
      },
      {
       "__series": "",
       "__x": 5,
-      "__y": 0.361512474
+      "__y": 0.919807261
      },
      {
       "__series": "",
       "__x": 6,
-      "__y": 0.522321701
+      "__y": -1.12112268
      },
      {
       "__series": "",
       "__x": 7,
-      "__y": 0.906740414
+      "__y": 1.15088303
      }
     ],
     "sample": null,
@@ -1622,6 +1346,282 @@
       "__series": "",
       "__x": 7,
       "__y": -0.760871088
+     }
+    ],
+    "sample": null,
+    "title": "",
+    "y_limits": [
+     -2.14101666,
+     2.32165159
+    ],
+    "y_title": "Signal"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.14101666,
+   2.32165159
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": "__series",
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "session": "post",
+   "subject": "03",
+   "trial": "1"
+  },
+  "figure_label": "subject=03, session=post, trial=1",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "line",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=03, session=post, trial=1",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 1,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 1,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session",
+   "trial"
+  ],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__series": "",
+      "__x": 0,
+      "__y": -0.0579760001
+     },
+     {
+      "__series": "",
+      "__x": 1,
+      "__y": 1.07441124
+     },
+     {
+      "__series": "",
+      "__x": 2,
+      "__y": -1.00355957
+     },
+     {
+      "__series": "",
+      "__x": 3,
+      "__y": -0.779557753
+     },
+     {
+      "__series": "",
+      "__x": 4,
+      "__y": 1.26873157
+     },
+     {
+      "__series": "",
+      "__x": 5,
+      "__y": -0.196083973
+     },
+     {
+      "__series": "",
+      "__x": 6,
+      "__y": -0.358960647
+     },
+     {
+      "__series": "",
+      "__x": 7,
+      "__y": 0.0775724194
+     }
+    ],
+    "sample": null,
+    "title": "",
+    "y_limits": [
+     -2.14101666,
+     2.32165159
+    ],
+    "y_title": "Signal"
+   }
+  ],
+  "rug": null,
+  "sample": {
+   "color": null,
+   "color_order": [],
+   "join": false,
+   "join_reason": "",
+   "offsets": {},
+   "shown": []
+  },
+  "series_offsets": {},
+  "shade_styles": {},
+  "temporal_x": null,
+  "unmatched_overrides": [],
+  "x_groups": [],
+  "x_order": null,
+  "y_categories": null,
+  "y_limits": [
+   -2.14101666,
+   2.32165159
+  ],
+  "y_scope": []
+ },
+ {
+  "bins": null,
+  "color_order": null,
+  "dash_styles": {},
+  "data_warnings": [],
+  "downsampled_from": null,
+  "encoding": {
+   "color": null,
+   "dash": null,
+   "series": "__series",
+   "x": "__x",
+   "y": "__y",
+   "y_high": null,
+   "y_low": null,
+   "z": null
+  },
+  "fanout_notes": [],
+  "figure_key": {
+   "session": "post",
+   "subject": "03",
+   "trial": "2"
+  },
+  "figure_label": "subject=03, session=post, trial=2",
+  "grid": {
+   "col_labels": [],
+   "cols": 1,
+   "layout_notes": [],
+   "row_labels": [],
+   "rows": 1
+  },
+  "kind": "line",
+  "labels": {
+   "color": null,
+   "dash": null,
+   "sample": null,
+   "title": "subject=03, session=post, trial=2",
+   "x": "index",
+   "y": "Signal"
+  },
+  "missing_x": [],
+  "omissions": {
+   "button": "",
+   "counts": {},
+   "drawn": 1,
+   "items": [],
+   "labels": {},
+   "lost": 0,
+   "offered": 1,
+   "sentence": "",
+   "truncated": 0
+  },
+  "panel_factors": [
+   "subject",
+   "session",
+   "trial"
+  ],
+  "panels": [
+   {
+    "display_title": "",
+    "fits": [],
+    "grid_col": 0,
+    "grid_row": 0,
+    "key": {},
+    "override": null,
+    "references": [],
+    "rows": [
+     {
+      "__series": "",
+      "__x": 0,
+      "__y": -0.319929613
+     },
+     {
+      "__series": "",
+      "__x": 1,
+      "__y": 0.608117087
+     },
+     {
+      "__series": "",
+      "__x": 2,
+      "__y": -1.42006949
+     },
+     {
+      "__series": "",
+      "__x": 3,
+      "__y": 0.0322953839
+     },
+     {
+      "__series": "",
+      "__x": 4,
+      "__y": 1.24001812
+     },
+     {
+      "__series": "",
+      "__x": 5,
+      "__y": 0.361512474
+     },
+     {
+      "__series": "",
+      "__x": 6,
+      "__y": 0.522321701
+     },
+     {
+      "__series": "",
+      "__x": 7,
+      "__y": 0.906740414
      }
     ],
     "sample": null,
