@@ -1492,3 +1492,45 @@ class TestWithBlockScope:
         with db.pipeline("gait"):
             pass
         assert _never_used_pipelines() == []
+
+
+def make_signal(scale):
+    return np.array([2.0, 4.0, 6.0]) * scale
+
+
+class TestAllValuesSteps:
+    """``subject=[]`` on a deferred step (how the GUI compiles a canvas) is
+    resolved when the step RUNS, to the combinations that exist then."""
+
+    def test_locations_an_earlier_step_created_are_run(self, db):
+        with db.pipeline("chain") as pipe:
+            for_each(make_signal, {"scale": 1}, [RawSignal], subject=["1"], trial=["1", "2"])
+            for_each(halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[])
+        assert db.distinct_schema_values("subject") == []
+
+        pipe.run_all()
+
+        assert halve.calls == 2
+
+    def test_only_existing_combinations_are_run(self, db):
+        RawSignal.save(np.array([2.0]), subject="1", trial="1")
+        RawSignal.save(np.array([4.0]), subject="2", trial="2")
+        with db.pipeline("uneven") as pipe:
+            for_each(halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[])
+
+        pipe.run_all()
+
+        assert halve.calls == 2
+        (entry,) = pipe.last_run_report
+        assert (entry["total"], entry["no_data"]) == (2, 0)
+
+    def test_a_bindings_iterate_replaces_one_key(self, db):
+        _seed(db)
+        with db.pipeline("child") as child:
+            for_each(halve, {"signal": RawSignal}, [Filtered], subject=[], trial=[])
+        with db.pipeline("parent", uses=[child.bind(iterate={"subject": ["1"]})]) as parent:
+            pass
+
+        parent.run_composed()
+
+        assert halve.calls == len(TRIALS)

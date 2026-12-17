@@ -2579,17 +2579,6 @@ def compile_node(
     from scistack_gui.project import registry, step_names
     from scistack_gui.stores import pipeline_store
 
-    # Steps iterate the full schema grid, like a hand-written script's
-    # ``for_each(..., subject=subjects)``. Passed as EXPLICIT metadata
-    # iterables (not schema_level) so a use-edge binding's ``iterate``
-    # overrides compose per key instead of conflicting with schema_level
-    # (for_each forbids mixing the two). Without iterables, for_each pools
-    # every schema row into ONE call — functions written per-combo then
-    # crash on multi-row tables (found via gui_test_data 2026-07-18).
-    all_iterables = {
-        key: db.distinct_schema_values(key) for key in db.dataset_schema_keys
-    }
-
     # Scoped to THIS node's own wiring (derive_target_for_node), never
     # every node/call site sharing fn_label — see
     # _scope_function_node_ids for why (same fix as the single-node
@@ -2634,9 +2623,20 @@ def compile_node(
         node_id=node_id,
         route=route,
     )
-    schema_iterables = {
-        k: all_iterables[k] for k in level.iterate_keys() if k in all_iterables
+    # ``[]`` means "every value the database has": scidb then runs only the
+    # combinations that exist, as it does for this node's own Run button. The
+    # full value lists were passed until 2026-12-17; scidb reads explicit
+    # values as the caller's intent, so a pipeline run checked the whole
+    # Cartesian product (7378 combinations for a 52-row input).
+    # Iterables rather than ``schema_keys=`` so a use-edge binding's
+    # ``iterate`` can replace one key's values (for_each refuses both).
+    schema_iterables: dict[str, list] = {
+        k: [] for k in level.iterate_keys() if k in db.dataset_schema_keys
     }
+    logger.info(
+        "[execution] %s: '%s' (node %s) iterates %s; scidb picks the existing combinations",
+        route, fn_label, node_id, list(schema_iterables) or "nothing (one call)",
+    )
     # This node's own where= filters, as its Run button uses them. Until
     # 2026-11-16 a pipeline run ignored them (issue #13).
     from scistack_gui.services import where_service

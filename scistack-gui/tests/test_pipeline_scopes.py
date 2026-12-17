@@ -2230,12 +2230,11 @@ class TestDeriveTargetForNode:
         plan_pipeline(get_db(), "main")
         assert len(_all_pipelines) == before  # transient compiles cleaned
 
-    def test_compiled_steps_iterate_schema_grid(self, client):
-        """Compiled steps must carry the FULL schema grid as explicit
-        iterables — without them for_each pools every schema row into ONE
-        call and per-combo functions crash on multi-row tables (regression
-        found via gui_test_data, 2026-07-18). Explicit iterables (not
-        schema_level) so binding `iterate` overrides compose per key."""
+    def test_compiled_steps_leave_the_combinations_to_scidb(self, client):
+        """Every iterated key is named (without them for_each pools every
+        schema row into ONE call, found 2026-07-18) with ``[]``, "every value
+        the database has". Explicit values would turn off scidb's
+        existing-combinations filter (tests/test_pipeline_run_combinations.py)."""
         from scistack_gui.runtime.db import get_db
         from scistack_gui.services.execution_service import (
             _discard_compiled,
@@ -2245,10 +2244,7 @@ class TestDeriveTargetForNode:
         built: dict = {}
         pipe = build_backend_pipeline(get_db(), "main", built)
         try:
-            spec = pipe.steps[0]
-            assert set(spec.metadata_iterables) == {"subject", "session"}
-            assert len(spec.metadata_iterables["subject"]) == 2
-            assert sorted(spec.metadata_iterables["session"]) == ["post", "pre"]
+            assert pipe.steps[0].metadata_iterables == {"subject": [], "session": []}
         finally:
             _discard_compiled(built)
 
