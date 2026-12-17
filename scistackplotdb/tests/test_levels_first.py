@@ -191,7 +191,7 @@ def test_session_above_subject_one_figure_per_session_holds_every_subject(seeded
     assert len(figures) == len(SESSIONS)
 
     values = _values(source)
-    sessions = sorted(SESSIONS)
+    sessions = list(SESSIONS)  # the order saved
     for figure, session in zip(figures, sessions):
         expected = sorted(
             round(sum(values[(subject, session, trial)] for trial in TRIALS) / len(TRIALS), 6)

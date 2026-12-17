@@ -349,8 +349,9 @@ def populate_arms():
     C02/FIT/minute 2, the one real gap.
     """
     arms = {
-        "Traditional": (["T01", "T02"], ["BL", "POST"]),
+        # Saved first, so its levels lead (text levels keep the saved order).
         "CBrace": (["C01", "C02"], ["BL", "FIT", "POST"]),
+        "Traditional": (["T01", "T02"], ["BL", "POST"]),
     }
     for group, (subjects, sessions) in arms.items():
         for subject in subjects:

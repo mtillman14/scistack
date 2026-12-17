@@ -139,7 +139,7 @@ def test_session_then_side_one_bar_per_side_averages_subjects_and_trials(with_si
     }
     (figure,) = resolve(spec, table)
     assert figure.x_layers == ["session", "Side"]
-    sessions = sorted(SESSIONS)
+    sessions = list(SESSIONS)  # the order saved
     assert _ticks(figure) == [[session, side] for session in sessions for side in ("Left", "Right")]
     values = _values(source)
     assert _by_tick(figure) == {
@@ -155,7 +155,7 @@ def test_side_then_session_is_the_same_bars_grouped_the_other_way(with_side):
     assert hierarchy_keys(table) == ["Side", "session", "subject", "trial"]
     (figure,) = resolve(spec, table)
     assert figure.x_layers == ["Side", "session"]
-    sessions = sorted(SESSIONS)
+    sessions = list(SESSIONS)  # the order saved
     assert _ticks(figure) == [[side, session] for side in ("Left", "Right") for session in sessions]
     values = _values(source)
     assert _by_tick(figure) == {

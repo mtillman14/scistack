@@ -116,6 +116,10 @@ class LoadMixin:
 
         Returns a DataFrame of matching rows including schema columns.
         """
+        # Every load starts here: the one revision check behind its key types
+        # and level order (the sort and the per-value restores make none).
+        self._check_schema_key_kinds()
+
         # Build schema column SELECT list
         schema_col_select = ", ".join(f's."{col}"' for col in self.dataset_schema_keys)
 
@@ -1271,7 +1275,6 @@ class LoadMixin:
         pd.DataFrame
             Empty DataFrame when no matching records exist.
         """
-        self._check_schema_key_kinds()  # once per load, not per value
         metadata = self.canonicalize_metadata(metadata or {})
         type_name = variable_class.__name__
         table_name = type_name + "_data"
@@ -1374,7 +1377,6 @@ class LoadMixin:
         Yields:
             BaseVariable instances matching the metadata
         """
-        self._check_schema_key_kinds()  # once per load, not per value
         metadata = self.canonicalize_metadata(metadata)
         type_name = variable_class.__name__
         user_summary = {k: v for k, v in metadata.items() if not k.startswith("__")}

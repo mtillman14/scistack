@@ -185,9 +185,10 @@ class TestLoadAllOrdering:
         ]
 
         expected_order = [
-            ("S01", "A", "T01"),
+            # Sessions are text: within S01, B was saved before A.
             ("S01", "B", "T01"),
             ("S01", "B", "T02"),
+            ("S01", "A", "T01"),
             ("S02", "A", "T01"),
             ("S02", "A", "T02"),
         ]

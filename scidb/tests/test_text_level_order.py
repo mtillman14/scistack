@@ -21,6 +21,10 @@ class TloOther(BaseVariable):
     pass
 
 
+class TloPlot(BaseVariable):
+    pass
+
+
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no scistack.toml: nothing is declared
@@ -143,7 +147,7 @@ def test_for_each_reads_and_iterates_in_the_sheets_order(db):
         frames.append(list(df["movement"]))
         return 1.0
 
-    for_each(plot, inputs={"df": TloOther}, outputs=[TloRom], as_table=["df"], subject=[], group=[])
+    for_each(plot, inputs={"df": TloOther}, outputs=[TloPlot], as_table=["df"], subject=[], group=[])
     assert frames == [SHEET]
 
 

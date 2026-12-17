@@ -215,7 +215,8 @@ class SchemaKeysMixin:
 
         Keys apply in schema order. A text key keeps its rows together and
         places each value by its first save WITHIN the keys before it, so one
-        group's order never leaks into another's. Ties go newest first."""
+        group's order never leaks into another's. Ties go newest first.
+        ``_find_record``, the one caller, has made the revision check."""
         if len(df) < 2:
             return df
         keys = [k for k in self.dataset_schema_keys if k in df.columns]
@@ -223,7 +224,7 @@ class SchemaKeysMixin:
         ranks = pd.DataFrame(index=df.index)
         saved = None
         for key in keys:
-            levels = [str(v) for v in self.distinct_schema_values(key)]
+            levels = [str(v) for v in self._ordered_schema_levels(key)]
             ranks[key] = _declared_rank_column(df[key], levels)
             if key in declared or self._schema_key_sorts(key):
                 continue
@@ -424,6 +425,12 @@ class SchemaKeysMixin:
         stored row.
         """
 
+        self._check_schema_key_kinds()
+        return self._ordered_schema_levels(key)
+
+    def _ordered_schema_levels(self: "DatabaseManager", key: str) -> list:
+        """:meth:`distinct_schema_values` for a caller that already made the
+        revision check (``_check_schema_key_kinds``: one query)."""
         return order_levels(
             key,
             self._default_schema_levels(key),
@@ -434,7 +441,10 @@ class SchemaKeysMixin:
     def schema_level_orders(self: "DatabaseManager") -> dict[str, list[str]]:
         """``{schema key: its levels in order}`` for every key:
         :meth:`distinct_schema_values`, as text."""
-        return {k: [str(v) for v in self.distinct_schema_values(k)] for k in self.dataset_schema_keys}
+        self._check_schema_key_kinds()
+        return {
+            k: [str(v) for v in self._ordered_schema_levels(k)] for k in self.dataset_schema_keys
+        }
 
     def _default_schema_levels(self: "DatabaseManager", key: str) -> list:
         """The one order of *key*'s values when nothing is declared, for a list
@@ -448,7 +458,6 @@ class SchemaKeysMixin:
         return self._schema_key_levels(key)[1]
 
     def _schema_key_levels(self: "DatabaseManager", key: str) -> "tuple[list, bool]":
-        self._check_schema_key_kinds()
         cache = self.__dict__.setdefault("_schema_key_levels_cache", {})
         if key in cache:
             return cache[key]
@@ -471,7 +480,6 @@ class SchemaKeysMixin:
     def _locations_by_first_save(self: "DatabaseManager") -> list[tuple]:
         """``SciDuck.locations_by_first_save`` of the live locations, cached
         with the key kinds."""
-        self._check_schema_key_kinds()
         if "_locations_by_first_save_cache" not in self.__dict__:
             self._stamp_schema_key_kinds()
             self.__dict__["_locations_by_first_save_cache"] = self._duck.locations_by_first_save(
