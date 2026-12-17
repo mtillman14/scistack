@@ -2561,16 +2561,13 @@ def _accepted_param_names(fn) -> "set[str] | None":
     which falls back to ``__scidb_params__`` when the signature can't be
     introspected.
     """
-    import inspect
-
-    from .signature import function_arguments
+    from .signature import accepted_names, function_arguments
 
     args = function_arguments(fn)
-    if args is None:
+    if not args:
         return set()
-    if any(a.kind == inspect.Parameter.VAR_KEYWORD for a in args):
-        return None  # **kwargs — accepts any keyword
-    return {a.name for a in args if a.named}
+    names = accepted_names(args)
+    return None if names is None else set(names)
 
 
 def _numeric_extent(df: "pd.DataFrame") -> "tuple[float, float] | tuple[None, None]":

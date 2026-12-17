@@ -1144,6 +1144,7 @@ def build_graph(
         hidden_node_ids=hidden_ids,
         token_for=token_for,
         is_current=identity.is_current,
+        removed_constants=gb.removed_constants_by_fkey(agg, fn_arguments),
     )
     # The ONE hidden-node filter, for display — identity is fixed by now.
     # Grouped keys are (fn, node token), which is what a hidden function

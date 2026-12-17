@@ -191,14 +191,14 @@ value is unticked. `replaced_value_records` follows it up a record's chain.
 |---|---|
 | What each Parameter holds now | `project.entities.declared_parameters` (the entities file; the GUI gives its registry) |
 | Which Parameter a step recorded | `_invocation_input.declared_name` |
-| Which Parameter is wired in now, and which values are unticked | `store.canvas_facts`, stated by `scistack_gui.services.canvas_facts_service` wherever it enters the tab's key scope. A script states neither |
+| Which Parameter is wired in now, which values are unticked, and which arguments each function takes now (a value passed to a removed argument is not in use, 2026-12-17) | `store.canvas_facts`, stated by `scistack_gui.services.canvas_facts_service` wherever it enters the tab's key scope. A script states none of them |
 
 - It judges by Parameter, never by `fn.argument`: two `read_excel` steps fed by
   two Parameters share `read_excel.sheet_name`.
 - The wiring wins over the recorded name, so rewiring a step drops the old
   Parameter's values, and renaming a Parameter keeps its results.
 - Nothing is judged when the Parameter is not declared, or when a script passed
-  a plain constant.
+  a plain constant (unless its argument was removed).
 - It is a filter on record ids after the pin (`VALUES_PIN` in the filter dict),
   because it excludes values and a pin selects one. A value a pin names is kept.
 - Nothing is deleted. `Variant(...)`, a pin, `AcrossVariants`,

@@ -84,10 +84,13 @@ def combinations(
 
 
 def ran_with(constants: dict, combination: dict) -> bool:
-    """Whether a recorded run's *constants* are *combination*'s values."""
+    """Whether a recorded run's *constants* are *combination*'s: the same
+    arguments, each with the same value. A run that took one argument more is
+    another call. Until 2026-12-17 extras were ignored, so a step whose
+    arguments had been removed matched its old run and was passed them again
+    ("unexpected keyword argument 'group_column_name'")."""
     from scidb.project.entities import is_declared_value
 
-    return all(
-        arg in constants and is_declared_value(constants[arg], value)
-        for arg, value in combination.items()
+    return constants.keys() == combination.keys() and all(
+        is_declared_value(constants[arg], value) for arg, value in combination.items()
     )

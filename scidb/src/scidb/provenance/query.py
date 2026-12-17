@@ -580,22 +580,25 @@ def replaced_inputs(duck) -> dict[str, dict[str, str]]:
     """``{invocation_id: {"fn.argument": why}}``: every step that ran with a
     Parameter value no longer in use. THE rule
     (``.claude/plan-replaced-values-do-not-flow.md``): the Parameter feeding
-    the argument, as declared now, does not hold the value, or it is unticked.
+    the argument, as declared now, does not hold the value, or it is unticked,
+    or the function no longer takes the argument (a canvas says what it takes).
 
     Which Parameter that is: the one(s) wired in now when the canvas says
     (``store.canvas_facts``), else the one the step recorded by NAME (two steps
     of one function may be fed by two Parameters: ``read_excel``'s
     ``sheet_name``). So a rewired step drops its old Parameter's values, and a
     renamed Parameter keeps its own. An undeclared Parameter, or a plain
-    constant (no name recorded), is never replaced: nothing says so.
+    constant (no name recorded), is never replaced while its argument exists:
+    nothing says so.
     One small query when nothing is."""
     from scidb.project.entities import declared_parameters, is_declared_value
     from scidb.store import canvas_facts
 
     declared = declared_parameters()
-    if not declared:
-        return {}
     facts = canvas_facts.current()
+    arguments = facts.get("arguments") or {}
+    if not declared and not arguments:
+        return {}
     fed_by = facts.get("fed_by") or {}
     unused = facts.get("unused") or {}
     made = (
@@ -604,11 +607,17 @@ def replaced_inputs(duck) -> dict[str, dict[str, str]]:
         "JOIN _constant_current c ON c.record_id = ii.input_record_id "
         "LEFT JOIN _invocation_output io ON io.invocation_id = ii.invocation_id "
         "LEFT JOIN _record r ON r.record_id = io.output_record_id "
-        "WHERE ii.declared_name IS NOT NULL"
+        "WHERE (ii.declared_name IS NOT NULL "
+        "OR inv.function_name IN (SELECT unnest(?::VARCHAR[])))"
     )
+    asked = [sorted(arguments)]
     columns = "inv.function_name, ii.param_name, ii.declared_name, c.value_repr, r.type"
 
     def why(fn, param, name, text, output) -> "str | None":
+        if fn in arguments and param not in arguments[fn]:
+            return f"{name or param} = {text} ('{param}' is no longer an argument)"
+        if name is None:
+            return None
         feeding = fed_by.get(output, {}).get(f"{fn}.{param}") or [name]
         known = [n for n in feeding if n in declared]
         if not known:
@@ -625,14 +634,14 @@ def replaced_inputs(duck) -> dict[str, dict[str, str]]:
 
     stale = {
         row: reason
-        for row in duck.fetchall(f"SELECT DISTINCT {columns} {made}")
+        for row in duck.fetchall(f"SELECT DISTINCT {columns} {made}", asked)
         if (reason := why(*row))
     }
     if not stale:
         return {}
     out: dict[str, dict[str, str]] = {}
     in_use: set[tuple[str, str]] = set()
-    for inv, *row in duck.fetchall(f"SELECT DISTINCT ii.invocation_id, {columns} {made}"):
+    for inv, *row in duck.fetchall(f"SELECT DISTINCT ii.invocation_id, {columns} {made}", asked):
         key, reason = f"{row[0]}.{row[1]}", stale.get(tuple(row))
         if reason is None:
             in_use.add((inv, key))  # another of its outputs still uses it

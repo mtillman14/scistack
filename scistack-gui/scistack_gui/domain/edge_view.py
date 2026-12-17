@@ -605,7 +605,7 @@ def removed_argument(
     scanned, an import error) or the function takes ``**kwargs``, which
     accepts any name.
     """
-    import inspect
+    from scifor.signature import accepted_names
 
     from scistack_gui.ids import strip_placement
 
@@ -618,9 +618,7 @@ def removed_argument(
 
         signatures[label] = fn_arguments(label)
     arguments = signatures[label]
-    if not arguments or any(
-        a.kind == inspect.Parameter.VAR_KEYWORD for a in arguments
-    ):
+    if accepted_names(arguments) is None:
         return None
     params = [a.name for a in arguments if not a.private]
     if port in params:

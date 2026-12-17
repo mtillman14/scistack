@@ -137,8 +137,8 @@ documented at `filter_hidden`'s docstring and repeated at both call sites.
 ## 4. Ordering
 
 **One owner: `graph_builder.input_port_order(signature, names)`.** The order is
-registry signature order, then any name outside the signature (stale DB data)
-alphabetically. **What feeds an argument never moves it.**
+registry signature order, then any name outside it (drawn only when the
+signature is unknown or takes `**kwargs`, §4c) alphabetically. **What feeds an argument never moves it.**
 
 `graph_builder.assign_input_ports(nodes, signatures)` runs once, as the last
 node pass in `api/pipeline._build_graph`, after the manual-edge overlay and
@@ -188,8 +188,8 @@ drew ~50 handles on one node edge, so `sep` could not be wired.*
 **One owner: `graph_builder.port_visibility(arguments, params, constants, fed)`.**
 A port is SHOWN when its argument has no default (and isn't `*args`/`**kwargs`),
 or is fed: a variable type in `input_params`, a Parameter in
-`constant_params`, or a name in `fed`. A name outside the signature is always
-shown (§4). If the signature is unknown, or its defaults are (MATLAB:
+`constant_params`, or a name in `fed`. A name the function no longer takes is
+never drawn (§4c). If the signature is unknown, or its defaults are (MATLAB:
 `registry.function_arguments` reports declared params as required), every
 argument is shown, as before. Every other non-private argument is OPTIONAL:
 `data.optional_ports = [{"name", "default"}]` (`Argument.default_repr`),
@@ -232,7 +232,28 @@ port (`set_shown_argument`). Dropping a connection on it (the control carries
 opens the same list and calls `put_edge` to `in__{arg}` without an optimistic
 edge (the port doesn't exist until the refetch).
 
-Tests: `scifor/tests/test_signature.py`,
+### 4c. Removed arguments (2026-12-17)
+
+`parse_df_rom(df, group_column_name, ...)` became `parse_df_rom(df)`. Its lines
+were disconnected, but the node kept drawing the old ports and the run kept
+passing the old values, because both read them from the recorded run.
+
+**One owner of "can this name be passed": `scifor.signature.accepted_names`**
+(`None` = nothing is ruled out: `**kwargs`, or no signature known). A wiring id
+leaves constants out, so a call that passed a removed CONSTANT still has the
+node's current wiring; every reader of recorded constants has to ask:
+
+| reader | what it does with a removed argument |
+|---|---|
+| `port_visibility` | no port |
+| `group_call_sites_by_wiring` (`removed_constants_by_fkey`) | the call is history: no line, no variant row, its state does not colour the node |
+| `parameter_values.ran_with` | a recorded run matches only with exactly the stated arguments, so it is not run again |
+| `edge_view.removed_argument` | the stored line binds nothing |
+| scidb `replaced_inputs`, via canvas fact `arguments` | its records are not in use: later steps leave them out, and they do not hold the step red |
+
+Tests: `scistack-gui/tests/test_removed_argument_history.py`.
+
+Tests of §4b: `scifor/tests/test_signature.py`,
 `scistack-gui/tests/test_graph_builder.py::TestOptionalPorts`,
 `scistack-gui/tests/test_optional_ports.py` (HTTP: drop, wire, reveal, undo).
 

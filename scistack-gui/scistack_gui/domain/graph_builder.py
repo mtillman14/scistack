@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from scidb.provenance.graph import compute_wiring_id as _compute_wiring_id
@@ -312,6 +313,29 @@ def _mark_distinguishing_options(fn_variants_map: "dict[FnKey, list]") -> None:
             )
 
 
+def removed_constants_by_fkey(
+    agg: AggregatedData, arguments_of: "Callable[[str], list | None]"
+) -> dict[FnKey, set[str]]:
+    """``{call site: constant arguments it passed that its function no longer
+    takes}``, only call sites with one. *arguments_of*: a function name's
+    signature. A wiring id leaves constants out, so such a call site still has
+    its node's current wiring; a removed variable or PathInput changes the
+    wiring, which ``is_current`` already judges."""
+    from scifor.signature import accepted_names
+
+    accepted: dict[str, "list[str] | None"] = {}
+    out: dict[FnKey, set[str]] = {}
+    for fkey, constants in agg.fn_constants.items():
+        fn = fkey[0]
+        if not constants:
+            continue
+        if fn not in accepted:
+            accepted[fn] = accepted_names(arguments_of(fn))
+        if accepted[fn] is not None and (gone := set(constants) - set(accepted[fn])):
+            out[fkey] = gone
+    return out
+
+
 def group_call_sites_by_wiring(
     agg: AggregatedData,
     run_states: dict[str, str],
@@ -323,6 +347,7 @@ def group_call_sites_by_wiring(
     manual_nodes: "dict[str, dict] | None" = None,
     hidden_edge_ids: "set[str] | frozenset[str]" = frozenset(),
     hidden_node_ids: "set[str] | frozenset[str]" = frozenset(),
+    removed_constants: "dict[FnKey, set[str]] | None" = None,
 ) -> tuple[AggregatedData, dict[str, str], dict[str, list[str]]]:
     """Re-key the aggregated call-site data to (fn_name, node token) groups.
 
@@ -341,6 +366,10 @@ def group_call_sites_by_wiring(
             gets a SYNTHESIZED ``staged`` variant row on it, so a step whose
             Parameter was edited shows what its next run computes and is not
             drawn up to date.
+        removed_constants: :func:`removed_constants_by_fkey`. Those call sites
+            are history: no port, line or variant row of the removed
+            arguments, and their state does not colour the node. A node with
+            nothing else is red, its function has not run as it reads now.
 
     Returns:
         (grouped AggregatedData,
@@ -367,6 +396,7 @@ def group_call_sites_by_wiring(
     its inputs, outputs and constants (``docs/claude/node-identity.md``).
     """
     current_values = current_values or {}
+    removed_constants = removed_constants or {}
     grouped = AggregatedData()
     grouped.all_var_types = agg.all_var_types
     grouped.const_counts = agg.const_counts
@@ -402,7 +432,9 @@ def group_call_sites_by_wiring(
         if is_current(fn, wid):
             grouped.fn_input_params[gkey].update(agg.fn_input_params[fkey])
             grouped.fn_outputs[gkey] |= set(agg.fn_outputs.get(fkey, set()))
-            grouped.fn_constants[gkey] |= set(agg.fn_constants.get(fkey, set()))
+            grouped.fn_constants[gkey] |= set(
+                agg.fn_constants.get(fkey, set())
+            ) - removed_constants.get(fkey, set())
             grouped.fn_parameter_names[gkey].update(
                 agg.fn_parameter_names.get(fkey, {})
             )
@@ -417,10 +449,10 @@ def group_call_sites_by_wiring(
             historical_fkeys.add(fkey)
 
         member_state = run_states.get(fn_node_id(fn, cid))
-        if member_state:
+        if member_state and fkey not in removed_constants:
             group_member_states[gkey].append(member_state)
         rows = agg.fn_variants_map.get(fkey, [])
-        if fkey in historical_fkeys:
+        if fkey in historical_fkeys or fkey in removed_constants:
             n_history_rows += len(rows)
             rows = []
         for row in rows:
@@ -435,6 +467,18 @@ def group_call_sites_by_wiring(
             )
 
         member_map.setdefault(fn_node_id(fn, token), []).append(fn_node_id(fn, cid))
+
+    if removed_constants:
+        logger.info(
+            "[graph_builder] %d call site(s) passed argument(s) their function no "
+            "longer takes; kept as history, not drawn: %s",
+            len(removed_constants),
+            {fn_node_id(*f): sorted(args) for f, args in sorted(removed_constants.items())},
+        )
+        if run_states:
+            for fkey in removed_constants:
+                if not group_member_states[fkey_to_gkey[fkey]]:
+                    group_member_states[fkey_to_gkey[fkey]].append("red")
 
     n_rows = sum(len(rows) for rows in grouped.fn_variants_map.values())
     for gkey, rows in grouped.fn_variants_map.items():
@@ -467,6 +511,9 @@ def group_call_sites_by_wiring(
                 dropped_history_const_edges.append(
                     f"{const_name}->{fn_node_id(*fkey_to_gkey[f])}"
                 )
+                continue
+            removed = removed_constants.get(f)
+            if removed and removed.issuperset(agg.constant_args(f, const_name)):
                 continue
             targets.add(fkey_to_gkey.get(f, f))
         # The key stays even with no targets: the Parameter node itself is
@@ -514,7 +561,13 @@ def group_call_sites_by_wiring(
     # value). Judged by the group's OWN current call sites: a sibling wiring
     # that shares the Parameter and ran the value says nothing about this one.
     for gkey, arg, value in _values_not_run(
-        agg, grouped, fkey_to_gkey, historical_fkeys, current_values, manual_edges, manual_nodes
+        agg,
+        grouped,
+        fkey_to_gkey,
+        historical_fkeys | removed_constants.keys(),
+        current_values,
+        manual_edges,
+        manual_nodes,
     ):
         grouped.fn_variants_map[gkey].append(
             {"constants": {arg: value}, "state": "pending", "staged": True}
@@ -1717,22 +1770,29 @@ def port_visibility(
     from ``registry.function_arguments``), ``None`` when unknown. A port is
     SHOWN when its argument has no default, or is fed (a variable type in
     *params*, a Parameter in *constants*, or a name in *fed*: drawn edges,
-    column selections, arguments the user revealed). A name outside the
-    signature is always shown. Unknown defaults (MATLAB, no signature) show
-    every argument. Every other signature argument is OPTIONAL: offered
-    behind "+ argument" (``[{"name", "default"}]``, signature order).
+    column selections, arguments the user revealed). A name the function no
+    longer takes is never drawn, whatever an earlier run recorded
+    (``scifor.signature.accepted_names``; nothing can be wired to it and a run
+    does not pass it). With no signature to read, or ``**kwargs``, every name
+    is shown, and so is every argument whose default is unknown (MATLAB).
+    Every other signature argument is OPTIONAL: offered behind "+ argument"
+    (``[{"name", "default"}]``, signature order).
 
     Returns ``(input_ports, optional_ports)``, ports in
     :func:`input_port_order`. Used by :func:`assign_input_ports` (the canvas)
     and ``pipeline_service.get_function_full_info`` (a freshly dropped node),
     so the two can never disagree.
     """
+    from scifor.signature import accepted_names
+
     signature = [a for a in (arguments or []) if not a.private]
     sig_names = [a.name for a in signature]
     fed_names = {p for p, t in params.items() if t} | set(constants) | set(fed)
     optional = [a for a in signature if a.optional and a.name not in fed_names]
     hidden = {a.name for a in optional}
     names = (set(sig_names) | set(params) | set(constants)) - hidden
+    if accepted_names(arguments) is not None:
+        names &= set(sig_names)
     return (
         input_port_order(sig_names, names),
         [{"name": a.name, "default": a.default_repr()} for a in optional],
@@ -1782,7 +1842,17 @@ def assign_input_ports(
             arguments.get(data.get("label")), params, constants, node_fed
         )
         hidden = {o["name"] for o in optional}
-        params = {p: t for p, t in params.items() if p not in hidden}
+        gone = (set(params) | set(constants)) - set(ports) - hidden
+        if gone:
+            logger.info(
+                "[graph_builder] %s (%s): no port for %s: no longer argument(s) of "
+                "its function; an earlier run recorded them",
+                node.get("id"),
+                data.get("label"),
+                sorted(gone),
+            )
+            constants = data["constant_params"] = [c for c in constants if c not in gone]
+        params = {p: t for p, t in params.items() if p not in hidden | gone}
         for p in ports:
             if p not in params and p not in constants:
                 params[p] = ""

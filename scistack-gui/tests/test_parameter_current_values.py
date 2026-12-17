@@ -66,10 +66,16 @@ class TestTheRule:
         assert combinations({}, {}) == [{}]
 
     def test_ran_with_takes_matlab_numbers_and_never_a_bool(self):
-        assert ran_with({"a": 6.0, "other": 1}, {"a": 6})
+        assert ran_with({"a": 6.0}, {"a": 6})
         assert not ran_with({"a": 8}, {"a": 6})
         assert not ran_with({"a": 1}, {"a": True})
         assert not ran_with({}, {"a": 6})
+
+    def test_ran_with_needs_the_same_arguments(self):
+        """A run that took one more argument is another call (2026-12-17)."""
+        assert ran_with({}, {})
+        assert not ran_with({"a": 6, "removed": 1}, {"a": 6})
+        assert not ran_with({"removed": 1}, {})
 
 
 def _declare(name, *values):

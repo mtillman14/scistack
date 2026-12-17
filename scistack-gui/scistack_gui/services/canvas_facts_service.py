@@ -1,9 +1,10 @@
 """What the canvases say about recorded Parameter values, for scidb.
 
 scidb decides which recorded results are no longer in use
-(``scidb.provenance.query.replaced_inputs``). This module only states the two
+(``scidb.provenance.query.replaced_inputs``). This module only states the
 facts it cannot know (``scidb.store.canvas_facts``): the values unticked on a
-canvas, and the Parameter wired into each step's arguments now.
+canvas, the Parameter wired into each step's arguments now, and the arguments
+each step's function takes now.
 
 Entered with the tab's key scope (``key_scope_service.node_scope`` /
 ``pipeline_scope``), which every run and status path of the GUI goes through.
@@ -58,6 +59,21 @@ class CanvasFacts:
         logger.debug("[canvas_facts] fed_by in %.1f ms: %s", (time.perf_counter() - t0) * 1000, out)
         return out
 
+    @cached_property
+    def arguments(self) -> "dict[str, list[str]]":
+        """``{function: the names it can be passed now}`` for every function on
+        a canvas; one that takes any name, or cannot be read, is left out."""
+        from scifor.signature import accepted_names
+
+        from scistack_gui.services.graph_service import fn_arguments
+
+        labels = {
+            m["label"] for m in self._view.manual_nodes.values()
+            if m.get("type") == "functionNode" and m.get("label")
+        }
+        found = {fn: accepted_names(fn_arguments(fn)) for fn in sorted(labels)}
+        return {fn: names for fn, names in found.items() if names is not None}
+
     def unused(self, canvas: "str | None") -> "dict[str, list[str]]":
         """``{Parameter: [str(value)]}``: declared values unticked on *canvas*."""
         from scistack_gui.domain.variant_resolver import is_hidden_value
@@ -77,7 +93,7 @@ class CanvasFacts:
         """What ``scidb.store.canvas_facts`` takes, for a run on *canvas*; {}
         when it cannot be read (the declaration alone then decides)."""
         try:
-            return {k: v for k, v in (("unused", self.unused(canvas)), ("fed_by", self.fed_by)) if v}
+            return {k: v for k, v in (("unused", self.unused(canvas)), ("fed_by", self.fed_by), ("arguments", self.arguments)) if v}
         except Exception:
             logger.warning("[canvas_facts] not read; only declared values decide", exc_info=True)
             return {}

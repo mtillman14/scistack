@@ -1162,10 +1162,14 @@ class TestInputPorts:
         assert node["data"]["input_ports"] == self.SIG
         assert node["data"]["input_params"]["sheet_name"] == ""
 
-    def test_param_outside_signature_goes_last(self):
-        node = self._node({"stale": "S", "xsens_file_path": ""}, ["col_names"])
+    def test_an_argument_the_function_no_longer_takes_has_no_port(self):
+        """parse_df_rom(df, group_column_name) became parse_df_rom(df) and kept
+        drawing group_column_name from its history (2026-12-17)."""
+        node = self._node({"gone_var": "S", "xsens_file_path": ""}, ["col_names", "gone_param"])
         assign_input_ports([node], {"load_xsens_one_file": self.ARGS})
-        assert node["data"]["input_ports"] == self.SIG + ["stale"]
+        assert node["data"]["input_ports"] == self.SIG
+        assert list(node["data"]["input_params"]) == ["xsens_file_path", "sheet_name"]
+        assert node["data"]["constant_params"] == ["col_names"]
 
     def test_glue_nodes_get_ports_other_nodes_do_not(self):
         glue = {
@@ -1269,7 +1273,7 @@ class TestOptionalPorts:
         assert node["data"]["input_ports"] == ["x", "y"]
         assert node["data"]["optional_ports"] == []
 
-    def test_stale_name_outside_signature_stays_shown(self):
+    def test_a_name_outside_the_signature_stays_shown_with_kwargs(self):
         data = self._assign(self._node({"stale": "S"}))
         assert data["input_ports"] == ["filepath_or_buffer", "stale"]
 

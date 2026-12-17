@@ -291,3 +291,36 @@ class TestEveryoneAgrees:
             "a": False,
             "b": True,
         }
+
+
+class TestAnArgumentTheFunctionNoLongerTakes:
+    """A canvas says what each function takes now (canvas_facts ``arguments``).
+    parse(df, group_col) became parse(df) on 2026-12-17: the old records must
+    not be read beside the new ones. No Parameter need be declared."""
+
+    def _old_and_new(self):
+        for_each(
+            rv_read, inputs={"sheet": "a", "n": 1}, outputs=[RvTable], subject=["1", "2"]
+        )
+
+        def rv_read_now(sheet):
+            return f"{sheet}:now"
+
+        rv_read_now.__name__ = "rv_read"
+        for_each(rv_read_now, inputs={"sheet": "a"}, outputs=[RvTable], subject=["1", "2"])
+
+    def test_its_records_are_not_used(self, project):
+        self._old_and_new()
+        with canvas_facts.within({"arguments": {"rv_read": ["sheet"]}}):
+            assert _bmi() == ["a:now", "a:now"]
+
+    def test_unstated_changes_nothing(self, project):
+        self._old_and_new()
+        assert sorted(set(_bmi())) == ["a:1", "a:now"]
+        with canvas_facts.within({"arguments": {"another": []}}):
+            assert sorted(set(_bmi())) == ["a:1", "a:now"]
+
+    def test_naming_the_value_still_reaches_them(self, project):
+        self._old_and_new()
+        with canvas_facts.within({"arguments": {"rv_read": ["sheet"]}}):
+            assert _bmi(Variant(RvTable, n=1)) == ["a:1", "a:1"]

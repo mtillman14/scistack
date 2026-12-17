@@ -6,11 +6,24 @@ import inspect
 import pandas as pd
 
 from scifor.foreach import _accepted_param_names
-from scifor.signature import Argument, function_arguments
+from scifor.signature import Argument, accepted_names, function_arguments
 
 
 def _f(a, b=1, *args, c, d="x", _private=None, **kwargs):
     return a
+
+
+class TestAcceptedNames:
+    def test_the_names_in_signature_order(self):
+        def g(b, /, a, *args, c=1, _p=2):
+            return a
+
+        assert accepted_names(function_arguments(g)) == ["a", "c", "_p"]
+
+    def test_nothing_is_ruled_out_by_kwargs_or_an_unknown_signature(self):
+        assert accepted_names(function_arguments(_f)) is None
+        assert accepted_names(None) is None
+        assert accepted_names([]) is None
 
 
 class TestFunctionArguments:

@@ -1041,10 +1041,12 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     stale = len(matching) - sum(1 for t in targets if any(t is m for m in matching))
     if stale:
         logger.info(
-            "[execution] %s: %d recorded row(s) ran with values that are no longer "
-            "current; not run again",
+            "[execution] %s: %d recorded row(s) ran with arguments or values that "
+            "are no longer current; not run again: %s (now %s)",
             context,
             stale,
+            [m.get("constants") or {} for m in matching if not any(t is m for t in targets)],
+            [t["constants"] for t in targets],
         )
     return _attach_stated_inputs(
         db,

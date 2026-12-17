@@ -2,13 +2,15 @@
 
 scidb decides whether a record was made with a replaced value
 (``provenance.query.replaced_inputs``). The declaration answers most of it;
-two things only a canvas knows, and it states them here for the runs it starts:
+three things only a canvas knows, and it states them here for the runs it starts:
 
 * ``unused``: ``{Parameter: [str(value)]}``, declared values unticked on its
   node;
 * ``fed_by``: ``{output variable: {"fn.argument": [Parameter]}}``, the
   Parameter(s) wired into that argument now, whose values are then the ones in
-  use, whichever Parameter an older record names.
+  use, whichever Parameter an older record names;
+* ``arguments``: ``{function: [argument]}``, what each function takes now. A
+  value an older record passed to any other argument is no longer in use.
 
 A script states nothing, so only the declaration applies to it
 (``.claude/plan-replaced-values-do-not-flow.md``, decisions 1 and 2)."""
@@ -26,7 +28,7 @@ _current: contextvars.ContextVar[dict] = contextvars.ContextVar("scidb_canvas_fa
 
 
 def current() -> dict:
-    """``{"unused": ..., "fed_by": ...}`` the calling code runs under; a key
+    """``{"unused": ..., "fed_by": ..., "arguments": ...}`` the calling code runs under; a key
     nothing states is absent."""
     return _current.get()
 
@@ -34,7 +36,7 @@ def current() -> dict:
 def _normalize(facts: "Mapping[str, Any] | str | None") -> dict:
     if isinstance(facts, (str, bytes)):
         facts = json.loads(facts) if facts else None
-    return {k: facts[k] for k in ("unused", "fed_by") if (facts or {}).get(k)}
+    return {k: facts[k] for k in ("unused", "fed_by", "arguments") if (facts or {}).get(k)}
 
 
 @contextmanager

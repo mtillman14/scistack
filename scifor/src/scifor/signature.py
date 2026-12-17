@@ -3,7 +3,7 @@ THE reader of a function's arguments.
 
 Every layer that asks "which arguments does this function take, and which
 have a default?" asks here: scifor's keyword injection
-(``foreach._accepted_param_names``), scidb's step values
+(``foreach._accepted_param_names``, over :func:`accepted_names`), scidb's step values
 (``pipeline._default_input_names``), and the GUI's input ports and tunables
 (``scistack_gui.project.registry.function_arguments``). Before 2026-10-24 each called
 ``inspect.signature`` itself, with its own fallback and its own idea of which
@@ -99,6 +99,16 @@ def function_arguments(fn) -> "list[Argument] | None":
         layer="scifor",
     )
     return args
+
+
+def accepted_names(arguments: "list[Argument] | None") -> "list[str] | None":
+    """THE rule for which names a function can be passed, from
+    :func:`function_arguments`: in signature order, or ``None`` when that says
+    nothing against any name (``**kwargs``, or no arguments known). A recorded
+    or wired name outside the list is an argument that was removed or renamed."""
+    if not arguments or any(a.kind == inspect.Parameter.VAR_KEYWORD for a in arguments):
+        return None
+    return [a.name for a in arguments if a.named]
 
 
 def _name(fn) -> str:
