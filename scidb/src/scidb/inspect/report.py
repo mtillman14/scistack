@@ -49,6 +49,8 @@ class FigureEntry:
     artifact_exists: bool
     stamp_ok: bool | None  # None = no stamp found; False = record mismatch (STALE)
     timestamp: str | None
+    #: The figure's other files: the same one as SVG, EPS... (names, same folder).
+    other_files: list = field(default_factory=list)
 
 
 @dataclass
@@ -194,10 +196,12 @@ def collect_report(
             apath = str(value) if value is not None else ""
             exists = bool(apath) and Path(apath).is_file()
             stamp_ok = None
+            others: list = []
             if exists:
                 blob = read_artifact_stamp(apath)
                 if blob is not None and "record_id" in blob:
                     stamp_ok = blob["record_id"] == rid
+                others = [f for f in (blob or {}).get("files", []) if f != Path(apath).name]
             if not exists:
                 data.warnings.append(
                     f"figure file not found: {apath or '<empty path>'} "
@@ -220,6 +224,7 @@ def collect_report(
                     artifact_exists=exists,
                     stamp_ok=stamp_ok,
                     timestamp=ts_str,
+                    other_files=others,
                 )
             )
         else:

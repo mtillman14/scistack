@@ -260,8 +260,9 @@ def settle_figure_template(fn: Any, inputs: dict, path_param: str, iterated: "Se
         f"[figure] {getattr(fn, '__name__', 'plot_fn')}: figure {po.name!r} is saved to "
         f"{str(template)!r} ({'the default path' if before == DEFAULT_FIGURE_TEMPLATE else f'stated {before!r}'}), "
         f"in the folder {str(folder).replace('{name}', po.name)}"
+        + (f", as {', '.join(po.formats)}" if po.formats else "")
     )
-    return {**inputs, path_param: _scifor.PathOutput(template, name=po.name)}
+    return {**inputs, path_param: po.with_template(template)}
 
 
 def _name_inputs_in_paths(
@@ -301,7 +302,7 @@ def _name_inputs_in_paths(
                 text = f"{stem}_{label}{ext}"
         if text != before:
             Log.info(f"[path-output] {path_param}: {before!r} -> {text!r} (named after its inputs)")
-            named[path_param] = _scifor.PathOutput(type(po.template)(text), name=po.name)
+            named[path_param] = po.with_template(type(po.template)(text))
     return named
 
 
@@ -2301,7 +2302,7 @@ def _iterated_column_labels(inputs: dict) -> "list[str] | None":
 def _figure_file_missing(inputs: dict) -> "Callable[[dict], bool]":
     """``combo -> True`` when a ``plot_`` step's figure is at none of the paths
     it is saved to now: its file or folder setting changed, or the file was
-    deleted. The path is not part of a figure's identity, so the skip check
+    deleted or is a type just added (``PathOutput.formats``). The path is not part of a figure's identity, so the skip check
     alone calls such a figure up to date and Run writes nothing (2026-12-16).
 
     A column with no data draws no file, so one file of an iterated column is
@@ -2315,9 +2316,16 @@ def _figure_file_missing(inputs: dict) -> "Callable[[dict], bool]":
         for po in path_outputs:
             if po.has_column_token and not columns:
                 continue  # the files it makes are not known here
-            paths = [_Path(str(po.resolve(combo, c))) for c in (columns if po.has_column_token else [None])]
-            if not any(p.exists() or (root / p).exists() for p in paths):
-                Log.debug(f"[recompute] no figure file at {paths[0]}")
+            drawn = False
+            for c in columns if po.has_column_token else [None]:
+                files = [_Path(f) for f in po.files(po.resolve(combo, c))]
+                there = [f.exists() or (root / f).exists() for f in files]
+                if any(there) and not all(there):
+                    Log.debug(f"[recompute] no figure file at {files[there.index(False)]}")
+                    return True
+                drawn = drawn or any(there)
+            if not drawn:
+                Log.debug(f"[recompute] no figure file at {files[0]}")
                 return True
         return False
 

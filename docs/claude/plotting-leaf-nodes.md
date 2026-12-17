@@ -81,6 +81,20 @@ load_figure("timeseries", subject="1", trial="2").data
   it is, so `skip_computed` alone would call it up to date and write nothing.
   The canvas stays green meanwhile: colour reads the database, not the disk. A
   function that saves its own file somewhere else is redrawn by every run.
+- **File types** (2026-12-17): `PathOutput(..., formats=["png", "svg", "eps"])`,
+  the checkboxes in a node's Output section (blob key `pathOutputFormats`, the
+  same statement as the path and name). The function draws once and
+  `save_figure` writes one file per type. Owners: `scifor.PathOutput.files` (which
+  files a path has; the types replace the template's extension, and PNG comes
+  first) and `figure_identity.artifact_files` (which files a recorded figure
+  has). The record keeps the first file's path; each file is stamped, and the
+  stamp's `files` names them all (`inspect.report` `other_files`). Types are not
+  identity. `_figure_file_missing` draws again when one is missing, so adding a
+  type redraws and removing one leaves the old files. None chosen: the
+  template's own extension, so `.pdf` still works. A function that saves its own
+  file fails when asked for two or more types: only the returned figure can be
+  written twice. MATLAB exports them in `plot_endpoint_call`
+  (`prep["more_figure_formats"]`).
 - **No guessing**: with a required argument unfilled the run is refused
   (`UnfilledPlotArgumentError`, blamed on the setup) and names it. It may be
   data the user forgot to connect.

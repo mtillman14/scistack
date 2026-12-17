@@ -8,7 +8,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { callBackend, isVSCodeMode } from '../../api'
-import type { RunEntry } from '../../context/RunLogContext'
+import { useRunLog, type RunEntry } from '../../context/RunLogContext'
 import { SourceLocationDialog } from '../SourceLocationDialog'
 import type { SourceLocation } from '../SourceLocationDialog'
 
@@ -64,17 +64,19 @@ function RunCard({ run }: { run: RunEntry }) {
   const [sourceLoc, setSourceLoc] = useState<SourceLocation | null>(null)
   const isPipeline = run.kind === 'pipeline'
 
-  // Pipeline runs have no cooperative cancel (v1: no between-step hook in
-  // Pipeline._run) — force-cancel is the only control, so no soft-cancel
-  // button is offered for them.
-  const handleForceCancel = useCallback(async () => {
+  // A pipeline run is cancelled from its card, as a node's is from the node:
+  // the first click stops it between combinations, a second one forces it.
+  const { markCancelling } = useRunLog()
+  const cancelling = run.status === 'cancelling'
+  const handleCancel = useCallback(async () => {
+    const method = cancelling ? 'force_cancel_run' : 'cancel_run'
+    if (!cancelling) markCancelling(run.run_id)
     try {
-      await callBackend('force_cancel_run', { run_id: run.run_id })
+      await callBackend(method, { run_id: run.run_id })
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn(`force_cancel_run failed for ${run.run_id}:`, err)
+      console.warn(`${method} failed for ${run.run_id}:`, err)
     }
-  }, [run.run_id])
+  }, [run.run_id, cancelling, markCancelling])
 
   const handleOpenSource = useCallback(async () => {
     try {
@@ -140,14 +142,16 @@ function RunCard({ run }: { run: RunEntry }) {
             {run.function_name}
           </span>
         )}
-        {isPipeline && (run.status === 'running' || run.status === 'cancelling') && (
+        {isPipeline && (run.status === 'running' || cancelling) && (
           <button
-            style={styles.forceCancelBtn}
-            onClick={handleForceCancel}
+            style={styles.cancelBtn}
+            onClick={handleCancel}
             type="button"
-            title="Force cancel — best effort (injects KeyboardInterrupt). Pipeline runs have no cooperative cancel."
+            title={cancelling
+              ? 'Cancelling: it stops when the current combination finishes. Click to force it now (best effort).'
+              : 'Cancel: stops after the current combination. What finished is kept.'}
           >
-            ✕
+            {cancelling ? '⚠ Force' : '✕ Cancel'}
           </button>
         )}
         <span style={styles.time}>{relativeTime(run.started_at)}</span>
@@ -273,7 +277,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#d8b4fe',
     fontWeight: 600,
   },
-  forceCancelBtn: {
+  cancelBtn: {
     flexShrink: 0,
     padding: '0 6px',
     background: '#991b1b',

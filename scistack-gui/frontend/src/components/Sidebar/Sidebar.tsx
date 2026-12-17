@@ -52,6 +52,7 @@ interface FnNodeData {
   // Parameters that receive an output path (PathOutput): {param: template}.
   pathOutputs?: Record<string, string>
   pathOutputNames?: Record<string, string>
+  pathOutputFormats?: Record<string, string[]>
   // A plot_ node's Output section, resolved by the backend.
   figure_output?: FigureOutput
   unusedIntent?: UnusedIntentMap
@@ -241,6 +242,7 @@ export default function Sidebar() {
             pathOutputs={(selectedNode.data as FnNodeData).pathOutputs ?? {}}
             figureOutput={(selectedNode.data as FnNodeData).figure_output}
             pathOutputNames={(selectedNode.data as FnNodeData).pathOutputNames ?? {}}
+            pathOutputFormats={(selectedNode.data as FnNodeData).pathOutputFormats ?? {}}
             unusedIntent={(selectedNode.data as FnNodeData).unusedIntent}
           />
         )}

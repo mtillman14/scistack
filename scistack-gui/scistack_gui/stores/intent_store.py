@@ -64,6 +64,7 @@ from scidb.provenance.intent import (
     Statement,
     normalize,
     normalize_colname_inputs,
+    normalize_pathoutput_formats,
     normalize_pathoutput_inputs,
     normalize_pathoutput_names,
     pathoutput_statement,
@@ -90,6 +91,9 @@ NODE_CONFIG_KEYS = {
 #: same statements, read by ``normalize_pathoutput_names``; never stored on
 #: its own).
 PATH_OUTPUT_NAMES_KEY = "pathOutputNames"
+
+#: Likewise each output's file types, ``{param: ["png", "svg"]}``.
+PATH_OUTPUT_FORMATS_KEY = "pathOutputFormats"
 
 
 def _duck(db):
@@ -789,19 +793,25 @@ def stated_pathoutput_names(db, node_id: str, scope: str) -> dict[str, str]:
     return normalize_pathoutput_names(_stated_pathoutput_raw(db, node_id, scope))
 
 
+def stated_pathoutput_formats(db, node_id: str, scope: str) -> dict[str, list[str]]:
+    """``{param: [file type]}`` stated on *node_id* in *scope*."""
+    return normalize_pathoutput_formats(_stated_pathoutput_raw(db, node_id, scope))
+
+
 def set_pathoutput_inputs(
-    db, node_id: str, templates, *, scope: str | None = None, names=None
+    db, node_id: str, templates, *, scope: str | None = None, names=None, formats=None
 ) -> None:
     """Replace a call site's output-path parameters — one statement per
-    parameter, value the template, or ``{"template", "name"}`` when the
-    output is named (``scidb.provenance.intent.pathoutput_statement``).
+    parameter, value the template, or ``{"template", "name", "formats"}`` when
+    the output states those (``scidb.provenance.intent.pathoutput_statement``).
 
     *templates* is anything
     :func:`scidb.provenance.intent.normalize_pathoutput_inputs` takes (the
     panel sends ``{param: template}``; a blank template clears that one).
     *names* (``{param: name}``) replaces the names; ``None`` keeps the ones
     already stated, so a panel that only edits a template never drops the
-    instance's name (its identity).
+    instance's name (its identity). *formats* (``{param: [file type]}``)
+    likewise.
     """
     from scistack_gui.ids import strip_placement
 
@@ -812,6 +822,11 @@ def set_pathoutput_inputs(
         named = {**stated_pathoutput_names(db, node_id, scope), **given}
     else:
         named = {**given, **{str(k): str(v).strip() for k, v in (names or {}).items()}}
+    kinds = normalize_pathoutput_formats(templates)
+    if formats is None:
+        kinds = {**stated_pathoutput_formats(db, node_id, scope), **kinds}
+    else:
+        kinds = {**kinds, **formats}
     stated = normalize_pathoutput_inputs(templates)
     _replace_aspect(
         db,
@@ -823,7 +838,7 @@ def set_pathoutput_inputs(
                 subject_kind=SUBJECT_CALL_SITE,
                 subject_ref=bare,
                 aspect=ASPECT_PATHOUTPUT,
-                value=pathoutput_statement(template, named.get(param)),
+                value=pathoutput_statement(template, named.get(param), kinds.get(param)),
                 key=param,
                 scope=scope,
             )
@@ -832,8 +847,9 @@ def set_pathoutput_inputs(
     )
     if stated:
         logger.info(
-            "[intent_store] %s@%s: output path(s) stated: %s, names %s",
+            "[intent_store] %s@%s: output path(s) stated: %s, names %s, file types %s",
             bare, scope, stated, {p: n for p, n in named.items() if p in stated},
+            {p: k for p, k in kinds.items() if p in stated and k} or "(the path's own)",
         )
 
 
@@ -929,12 +945,14 @@ def split_node_config(db, node_id: str, config: dict, *, scope: str | None = Non
         set_pathoutput_inputs(
             db, node_id, rest.pop(NODE_CONFIG_KEYS[ASPECT_PATHOUTPUT]), scope=scope,
             names=rest.pop(PATH_OUTPUT_NAMES_KEY, None),
+            formats=rest.pop(PATH_OUTPUT_FORMATS_KEY, None),
         )
-    elif PATH_OUTPUT_NAMES_KEY in rest:
-        # Only the names changed (renaming an instance): keep the templates.
+    elif PATH_OUTPUT_NAMES_KEY in rest or PATH_OUTPUT_FORMATS_KEY in rest:
+        # Only these changed (renaming an instance): keep the templates.
         set_pathoutput_inputs(
             db, node_id, stated_pathoutput_templates(db, node_id, scope), scope=scope,
-            names=rest.pop(PATH_OUTPUT_NAMES_KEY),
+            names=rest.pop(PATH_OUTPUT_NAMES_KEY, None),
+            formats=rest.pop(PATH_OUTPUT_FORMATS_KEY, None),
         )
     if any(k in rest for k in SCHEMA_LOCATION_KEYS):
         set_schema_location(
@@ -1000,6 +1018,9 @@ def node_config_overlay(db, scope: str = GLOBAL_SCOPE) -> dict[str, dict]:
             names = normalize_pathoutput_names(by_param)
             if names:
                 out[ref][PATH_OUTPUT_NAMES_KEY] = names
+            formats = normalize_pathoutput_formats(by_param)
+            if formats:
+                out[ref][PATH_OUTPUT_FORMATS_KEY] = formats
     for st in _in_scope_order(
         load_statements(
             db, aspect=ASPECT_SCHEMA_LOCATION, subject_kind=SUBJECT_CALL_SITE, scopes=wanted

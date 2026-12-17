@@ -3896,6 +3896,8 @@ _SAVED_CONFIG_KEYS = (
     "pathOutputs",
     # Each output path's NAME (the figure's identity) — {param: name}.
     "pathOutputNames",
+    # Each output path's file types — {param: ["png", "svg"]}.
+    "pathOutputFormats",
     # Optional arguments the user revealed with "+ argument" (a list of
     # names); port_visibility draws them even while nothing feeds them.
     "shownArguments",

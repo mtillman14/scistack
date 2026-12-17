@@ -96,6 +96,25 @@ classdef TestForEachPlotEndpoint < matlab.unittest.TestCase
             testCase.verifyTrue(logical(blob{'draft'}));
         end
 
+        function testOneFilePerFileType(testCase)
+            testCase.seed();
+            template = fullfile(testCase.plots_dir, '{subject}.png');
+            scidb.for_each(@plot_signal_line, ...
+                struct('signal', RawSignal(), ...
+                       'filename', scifor.PathOutput(template, name="fig", ...
+                           formats=["png" "svg" "eps"])), ...
+                {ProcessedSignal()}, ...
+                'subject', "S01", 'session', "1");
+            rec = ProcessedSignal().load('subject', "S01", 'session', "1");
+            testCase.verifyTrue(endsWith(string(rec.data), "S01.png"));
+            for ext = ["png" "svg" "eps"]
+                f = fullfile(testCase.plots_dir, 'S01.' + ext);
+                testCase.verifyTrue(isfile(f), char(f));
+                blob = py.scidb.read_artifact_stamp(char(f));
+                testCase.verifyEqual(char(blob{'record_id'}), char(rec.record_id));
+            end
+        end
+
         function testCharReturnPassesThrough(testCase)
             testCase.seed();
             template = fullfile(testCase.plots_dir, 'self_{subject}.png');

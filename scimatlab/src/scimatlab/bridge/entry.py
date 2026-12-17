@@ -171,6 +171,7 @@ def for_each_prepare(
         endpoint_kind : str          — "plot" | "stat" | "" (non-endpoint)
         path_param : str             — name of the PathOutput input, or ""
         path_is_for_saving_only : bool — the function is not passed the path
+        more_figure_formats : list[str] — file types to write beside the path's
         as_table_effective : ...     — as_table after endpoint policy (stat_
                                        defaults it True); MATLAB forwards
                                        this to its scifor loop
@@ -731,6 +732,11 @@ def for_each_prepare(
         # The path is no argument of the function: MATLAB saves to it and
         # leaves it out of the call.
         "path_is_for_saving_only": endpoint_path_param == external_loop.FIGURE_PATH_PARAM,
+        # A plot_ step's other file types (PathOutput.formats past the first,
+        # which is the path itself): MATLAB exports the figure as each.
+        "more_figure_formats": (
+            list(inputs[endpoint_path_param].formats[1:]) if endpoint_kind == "plot" else []
+        ),
         "as_table_effective": as_table_arg,
         "resolved_path_outputs": resolved_path_outputs,
         # {param_name: [data column names]} for inputs whose records are
@@ -948,7 +954,8 @@ def for_each_describe_loaded_input(val):
         # so injected branch_param placeholder keys never cross the bridge).
         # MATLAB rebuilds scifor.PathOutput(template) as the fallback for
         # pure-MATLAB resolution.
-        return {"kind": "path_output", "template": str(val.template), "name": val.name}
+        return {"kind": "path_output", "template": str(val.template), "name": val.name,
+                "formats": list(val.formats)}
     return {"kind": "raw", "value": val}
 
 

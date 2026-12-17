@@ -60,8 +60,9 @@ def _figure_output_setting(data: dict) -> dict:
     output = figure_output(
         name, registry.python_function(name), fn_params_from_registry(name),
         fed | set(data.get("constant_params") or []),
-        data.get("pathOutputs"), data.get("pathOutputNames"),
-    ) or {"param": None, "template": DEFAULT_FIGURE_TEMPLATE, "name": default_output_name(name), "stated": False}
+        data.get("pathOutputs"), data.get("pathOutputNames"), data.get("pathOutputFormats"),
+    ) or {"param": None, "template": DEFAULT_FIGURE_TEMPLATE, "name": default_output_name(name),
+          "formats": [], "stated": False}
     stated = list(data.get("pathOutputs") or {})
     return {
         **output,

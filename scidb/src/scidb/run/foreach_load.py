@@ -935,8 +935,9 @@ def _get_loadable_class_from_spec(spec: Any) -> Any:
     return variable_type(spec)
 
 
-def save_figure(figure: Any, path: Any) -> None:
-    """Write the figure a ``plot_`` function returned, as every run does.
+def save_figure(figure: Any, path: Any, *more: Any) -> None:
+    """Write the figure a ``plot_`` function returned, as every run does, to
+    *path* and to each of *more* (its other file types).
 
     The output folder is a project setting ([outputs] folder) and a template
     may name sub-folders per key, so the folder may not exist yet. Creating it
@@ -946,10 +947,17 @@ def save_figure(figure: Any, path: Any) -> None:
         parent.mkdir(parents=True, exist_ok=True)
         Log.info("[plot] created output folder %s", parent.absolute())
     if not hasattr(figure, "savefig"):  # plotly
-        html = str(path).lower().endswith((".html", ".htm"))
-        (figure.write_html if html else figure.write_image)(str(path))
+        for target in (path, *more):
+            html = str(target).lower().endswith((".html", ".htm"))
+            try:
+                (figure.write_html if html else figure.write_image)(str(target))
+            except ValueError as e:  # plotly names the types it can write
+                raise ValueError(f"Could not save the plotly figure as {target}: {e}") from e
         return
-    figure.savefig(str(path))
+    for target in (path, *more):
+        figure.savefig(str(target))
+    if more:
+        Log.debug(f"[plot] saved {path} and {', '.join(str(m) for m in more)}")
     try:
         import matplotlib.pyplot as _plt
 
@@ -959,7 +967,12 @@ def save_figure(figure: Any, path: Any) -> None:
 
 
 def _make_plot_wrapper(
-    fn: Any, path_param: str, inputs_map: "dict | None" = None, *, preview: Any = None
+    fn: Any,
+    path_param: str,
+    inputs_map: "dict | None" = None,
+    *,
+    preview: Any = None,
+    output: Any = None,
 ) -> Any:
     """Wrap a plotting (``plot_``) function so it saves its Figure and returns a path.
 
@@ -978,6 +991,9 @@ def _make_plot_wrapper(
 
     ``preview`` (``scidb.run.figure_preview.FigureRequest``) takes the finished
     figure instead of the file; everything before that is the same code.
+
+    ``output`` is the step's ``PathOutput``: its ``formats`` are the file types
+    each figure is written as.
 
     ``functools.wraps`` preserves the original name, signature, and
     ``__wrapped__`` so combo-metadata injection and function hashing
@@ -1018,12 +1034,22 @@ def _make_plot_wrapper(
         with figure_session(style):
             return _draw_and_save(kwargs, path, purpose)
 
+    def files(path) -> list:
+        return [path] if output is None or path is None else output.files(path)
+
     def _draw_and_save(kwargs, path, purpose):
         result = fn(**kwargs)
         # Already a path-like return: the function saved it itself.
         if isinstance(result, (str, _Path)):
             if preview is not None:
                 preview.take(_Path(result))
+            elif len(files(path)) > 1:
+                # Only the figure itself can be written as another type.
+                raise ValueError(
+                    f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' saves its own "
+                    f"file, so SciStack cannot save it as {', '.join(output.formats)}. Return "
+                    f"the figure instead of a path, or choose one file type."
+                )
             return str(result)
         # Treat as a matplotlib Figure (duck-typed: has savefig).
         if hasattr(result, "savefig"):
@@ -1039,14 +1065,14 @@ def _make_plot_wrapper(
                     f"returned a Figure but no path was resolved for input "
                     f"'{path_param}'."
                 )
-            save_figure(result, path)
+            save_figure(result, *files(path))
             return str(path)
         # A plotly figure (duck-typed). The hooks are matplotlib only.
         if hasattr(result, "to_plotly_json"):
             if preview is not None:
                 preview.take(result)
                 return str(path)
-            save_figure(result, path)
+            save_figure(result, *files(path))
             return str(path)
         raise TypeError(
             f"Plotting function '{getattr(fn, '__name__', 'plot_fn')}' must return "

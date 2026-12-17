@@ -18,6 +18,9 @@ Formats:
   ``IHDR``; CRC via ``zlib.crc32``.
 - **SVG** — a ``<metadata id="scidb-provenance">`` element inserted right
   after the opening ``<svg …>`` tag.
+- **EPS** — ``%scidb:provenance`` comment lines (the JSON, split to stay under
+  the 255 characters a line may have) just before ``%%EOF``. An EPS with a
+  binary preview header falls back to the sidecar.
 - **PDF** — an *incremental update*: a new object carrying
   ``/scidb_provenance <hex-encoded JSON>`` is appended together with a new
   xref subsection and a trailer chaining to the previous one via ``/Prev``.
@@ -44,6 +47,7 @@ _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _PNG_KEYWORD = b"scidb:provenance"
 _SVG_MARKER = '<metadata id="scidb-provenance">'
 _PDF_KEY = b"/scidb_provenance"
+_EPS_PREFIX = b"%scidb:provenance "
 _SIDECAR_SUFFIX = ".provenance.json"
 
 
@@ -208,11 +212,36 @@ def _read_pdf(data: bytes) -> "str | None":
 
 
 # ---------------------------------------------------------------------------
+# EPS (PostScript comments)
+# ---------------------------------------------------------------------------
+
+
+def _stamp_eps(data: bytes, payload: bytes) -> "bytes | None":
+    if not data.startswith(b"%!PS"):
+        return None
+    data = re.sub(rb"(?m)^" + _EPS_PREFIX + rb".*\n", b"", data)  # an older stamp
+    lines = b"".join(
+        _EPS_PREFIX + payload[i : i + 200] + b"\n" for i in range(0, len(payload), 200)
+    )
+    eof = data.rfind(b"%%EOF")
+    if eof == -1:
+        return data + (b"" if data.endswith(b"\n") else b"\n") + lines
+    return data[:eof] + lines + data[eof:]
+
+
+def _read_eps(data: bytes) -> "str | None":
+    if not data.startswith(b"%!PS"):
+        return None
+    parts = re.findall(rb"(?m)^" + _EPS_PREFIX + rb"(.*)$", data)
+    return b"".join(parts).decode("ascii") if parts else None
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
-_STAMPERS = {".png": _stamp_png, ".svg": _stamp_svg, ".pdf": _stamp_pdf}
-_READERS = {".png": _read_png, ".svg": _read_svg, ".pdf": _read_pdf}
+_STAMPERS = {".png": _stamp_png, ".svg": _stamp_svg, ".pdf": _stamp_pdf, ".eps": _stamp_eps}
+_READERS = {".png": _read_png, ".svg": _read_svg, ".pdf": _read_pdf, ".eps": _read_eps}
 
 
 def _sidecar_path(path: Path) -> Path:
@@ -279,7 +308,7 @@ def read_artifact_stamp(path: "str | Path") -> "dict | None":
                 raw = reader(data)
             else:
                 # Unknown extension: probe all formats by content.
-                for probe in (_read_png, _read_svg, _read_pdf):
+                for probe in (_read_png, _read_svg, _read_pdf, _read_eps):
                     raw = probe(data)
                     if raw is not None:
                         break

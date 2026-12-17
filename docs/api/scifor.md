@@ -327,10 +327,12 @@ emg_6  = PathInput("{subject}/{session}/{task}/{trial}.mat", name="emg_6MWT",
 ### PathOutput
 
 ```python
-PathOutput(template, *, name)
+PathOutput(template, *, name, formats=None)
 ```
 
 Resolves the path of a file for `fn` to write. `name` is required: it is the output's identity (which figure or report this is), the way a `PathInput`'s name is, so moving the output folder changes no id. `{name}` in the template takes the name. `{key}` takes the current combination's value. `{ColName}` takes the current column in a per-column run, so it needs an input with `iterate=True`. A `str` template gives a `str`, a `pathlib.Path` gives a `Path`.
+
+`formats` is for the figure of a `plot_` function run through `scidb.for_each`: the file types to save it as, for example `formats=["png", "svg", "eps"]`. Each type gets its own file, with the same path except for the extension. Leave it out to use the template's extension.
 
 /// tab | Python
 ```python

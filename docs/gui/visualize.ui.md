@@ -161,7 +161,7 @@ def apply_branding(fig, context=None, footer: str = "ACME Lab", font_family: str
     fig.text(0.99, 0.01, footer, ha="right", fontsize=6)
 ```
 
-Add it under **Appearance → Figure hooks**. It then runs on every figure: built-in plot types, your own, and the `plot_` steps of your pipeline, in Plot Studio and in pipeline runs alike. The hooks run in the order listed, with the options you set there. A figure can turn them off with **Apply to this figure**, and a pipeline function with `plot_x.figure_hooks = False`. While a figure has hooks, its preview is the saved file.
+Add it under **Appearance → Figure hooks**, or in the **Paths** window under **Plot hooks (all plots)**; both edit the same list. It then runs on every figure: built-in plot types, your own, and the `plot_` steps of your pipeline, in Plot Studio and in pipeline runs alike. The hooks run in the order listed, with the options you set there. A figure can turn them off with **Apply to this figure**, and a pipeline function with `plot_x.figure_hooks = False`. While a figure has hooks, its preview is the saved file.
 
 - **Set everything on the finished figure.** Fonts, colours and sizes are changed on the figure the hook is given. Setting `plt.rcParams` in a hook comes too late, because the figure is already drawn.
 - **Share it like any code.** Put the hook in a library and every project that uses the library can list it.

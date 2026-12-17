@@ -60,6 +60,18 @@ def _endpoint_artifact_path(
     return None
 
 
+def _stamp_files(state: "_ForEachState", apath: str, blob: dict) -> None:
+    """Stamp every file of the artifact at *apath*. Each stamp names them all,
+    so a reader of one (``inspect.report``) knows the others."""
+    from scidb.model.figure_identity import artifact_files
+
+    files = artifact_files(state.inputs, apath)
+    if len(files) > 1:
+        blob = {**blob, "files": [_Path(f).name for f in files]}
+    for f in files:
+        stamp_artifact(f, blob)
+
+
 def _stamp_db_name(db: Any) -> "str | None":
     """Basename of the active database file for the stamp blob."""
     if db is None:
@@ -149,7 +161,7 @@ def _stamp_draft_endpoint_artifacts(
             db=db,
             record_id=None,
         )
-        stamp_artifact(apath, blob)
+        _stamp_files(state, apath, blob)
         stamped += 1
     if stamped:
         Log.info(

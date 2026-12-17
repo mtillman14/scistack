@@ -39,6 +39,8 @@ On approval I copy this to `.claude/plan-pipeline-run-and-plot-outputs.md`, then
 2. File types are set per plot only to start. No project-wide default.
 
 ## Status
-- Stage 1: committed (`1ab4f8fe`), waiting for the suites.
+- All six stages are done (2026-12-17), released as v0.4.59.
+- Differences from the plan: a function that saves its own file now fails with a clear message when two or more types are chosen, instead of a log note (it would have been redrawn by every run). Pipeline runs also got a Cancel button on their card in the Runs tab; only Force existed.
+- Not run: anything inside MATLAB, and the browser tests.
 
 After the last stage I update `figure-hooks.md` and `plotting-leaf-nodes.md`, and rebuild the GUI bundles.

@@ -29,6 +29,8 @@ interface FigureEntry {
   artifact_path: string
   artifact_exists: boolean
   stamp_ok: boolean | null
+  /** The same figure as its other file types, in the same folder. */
+  other_files?: string[]
   timestamp: string | null
 }
 
@@ -172,6 +174,7 @@ function FigureCard({ fig }: { fig: FigureEntry }) {
       )}
       <div style={styles.caption}>
         {caption}
+        {(fig.other_files ?? []).map(f => ` · ${f.split('.').pop()?.toUpperCase()}`)}
         {fig.stamp_ok === false && (
           <span style={styles.stale}> · STALE stamp</span>
         )}

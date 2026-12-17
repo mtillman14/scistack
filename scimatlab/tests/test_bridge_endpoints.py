@@ -151,6 +151,11 @@ class TestSpecReconstruction:
         assert isinstance(po, PathOutput)
         assert str(po.template) == "plots/{subject}_{low_hz}.png"
 
+    def test_path_output_file_types(self):
+        spec = {**_po_spec("plots/{subject}.png"), "formats": ["eps", "png"]}
+        po = _reconstruct_input_for_keys(spec)
+        assert po.formats == ("png", "eps")
+
     def test_across_variants_kind(self, db):
         from scidb.model.across_variants import AcrossVariants
 
@@ -257,6 +262,15 @@ class TestPrepareEndpoints:
         assert [p.split("plots/", 1)[1] for p in paths] == [
             "sig/RawSignal_EP_S01_1.png", "sig/RawSignal_EP_S01_2.png"
         ]
+
+    def test_the_other_file_types_are_matlabs_to_export(self, db):
+        self._seed_two_groups(db)
+        stated = {**_po_spec("{subject}.pdf"), "formats": ["png", "svg", "eps"]}
+        prep = self._prepare_plot(
+            db, {"signal": _var_spec("RawSignal_EP"), "figure_path": stated}, {"subject": ["S01"]}
+        )
+        assert [Path(str(p)).name for p in prep["resolved_path_outputs"]["figure_path"]] == ["S01.png"]
+        assert prep["more_figure_formats"] == ["svg", "eps"]
 
     def test_auto_names_each_variant_group(self, db):
         self._seed_two_groups(db)

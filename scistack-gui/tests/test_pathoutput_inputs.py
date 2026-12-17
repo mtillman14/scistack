@@ -179,6 +179,48 @@ class TestDerivation:
         assert items == {"filename": 'scifor.PathOutput("a/{subject}.png", name="x")'}
 
 
+class TestFileTypes:
+    """``pathOutputFormats``: the file types one run saves a figure as."""
+
+    def _save(self, db, node_id, **config):
+        pipeline_store.update_node_config(db, node_id, config)
+        return pipeline_store.get_node_config(db, node_id)
+
+    def test_stored_beside_the_path_and_kept_by_other_edits(self, populated_db, bp_node_id):
+        cfg = self._save(populated_db, bp_node_id, pathOutputs={"a": "a.png"},
+                         pathOutputNames={"a": "n"}, pathOutputFormats={"a": ["svg", "png"]})
+        assert cfg["pathOutputFormats"] == {"a": ["png", "svg"]}
+        cfg = self._save(populated_db, bp_node_id, pathOutputNames={"a": "renamed"})
+        assert cfg["pathOutputFormats"] == {"a": ["png", "svg"]}
+        cfg = self._save(populated_db, bp_node_id, pathOutputs={"a": "b.png"}, pathOutputFormats={})
+        assert "pathOutputFormats" not in cfg
+        assert cfg["pathOutputNames"] == {"a": "renamed"}
+
+    def test_a_run_gets_them(self, populated_db, bp_node_id):
+        self._save(populated_db, bp_node_id, pathOutputs={"report": "r.png"},
+                   pathOutputFormats={"report": ["png", "eps"]})
+        targets = derive_target_for_node(populated_db, bp_node_id)
+        assert targets
+        binding = targets[0]["bindings"]["report"]
+        assert binding == pathoutput_binding("r.png", None, ["png", "eps"])
+        inputs = build_run_inputs(_target(report=binding), "f", populated_db)
+        assert inputs["report"].formats == ("png", "eps")
+
+    def test_the_default_path_with_types_is_in_the_matlab_command(self):
+        from scidb import DEFAULT_FIGURE_TEMPLATE, FIGURE_PATH_PARAM
+        from scistack_gui.services.matlab_command_format import _variable_input_items
+
+        stated = pathoutput_binding(DEFAULT_FIGURE_TEMPLATE, "x", ["png", "svg"])
+        view = variable_inputs_view([_target(**{FIGURE_PATH_PARAM: stated})], "plot_x")
+        items = dict(_variable_input_items({FIGURE_PATH_PARAM: view[FIGURE_PATH_PARAM]}))
+        assert items[FIGURE_PATH_PARAM].endswith('name="x", formats=["png" "svg"])')
+
+    def test_they_are_rehydrated_onto_the_canvas_node(self):
+        from scistack_gui.domain.graph_builder import _SAVED_CONFIG_KEYS
+
+        assert "pathOutputFormats" in _SAVED_CONFIG_KEYS
+
+
 class TestFigureOutput:
     """``figure_output``: where a ``plot_`` node saves, for its run, its panel
     and its MATLAB command."""
@@ -199,7 +241,7 @@ class TestFigureOutput:
 
     def test_nothing_stated_is_scidbs_default(self):
         assert self.output(self.plain) == {
-            "param": "figure_path", "template": "{name}/{auto}.png", "name": "x", "stated": False
+            "param": "figure_path", "template": "{name}/{auto}.png", "name": "x", "formats": [], "stated": False
         }
 
     def test_an_unfilled_argument_is_not_given_a_path_by_itself(self):
@@ -209,7 +251,7 @@ class TestFigureOutput:
 
     def test_a_stated_path_goes_to_the_one_unfilled_argument(self):
         out = self.output(self.takes_path, templates={"figure_path": "a.png"}, names={"figure_path": "fig"})
-        assert out == {"param": "filename", "template": "a.png", "name": "fig", "stated": True}
+        assert out == {"param": "filename", "template": "a.png", "name": "fig", "formats": [], "stated": True}
 
     def test_a_stated_path_never_guesses_between_two(self):
         assert self.output(self.two_open, templates={"figure_path": "a.png"})["param"] == "figure_path"

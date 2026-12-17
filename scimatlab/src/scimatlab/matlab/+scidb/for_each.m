@@ -733,8 +733,10 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
         user_fn = fn;
         if strcmp(endpoint_kind, 'plot')
             saving_only = logical(prep{'path_is_for_saving_only'});
+            more_formats = cellfun(@char, cell(prep{'more_figure_formats'}), ...
+                'UniformOutput', false);
             fn = @(varargin) plot_endpoint_call(user_fn, endpoint_path_idx, ...
-                saving_only, fn_name, varargin{:});
+                saving_only, more_formats, fn_name, varargin{:});
         else
             fn = @(varargin) stat_endpoint_call(user_fn, endpoint_path_idx, ...
                 logical(do_save), fn_name, varargin{:});
@@ -1424,7 +1426,8 @@ function val = build_scifor_input_from_desc(desc)
             % prepare's resolved_path_outputs (Python pre-resolves so
             % branch_param placeholder keys never cross the bridge); the
             % MATLAB scifor.PathOutput is the native-resolution fallback.
-            val = scifor.PathOutput(char(desc{'template'}), name=char(desc{'name'}));
+            val = scifor.PathOutput(char(desc{'template'}), name=char(desc{'name'}), ...
+                formats=string(cellfun(@char, cell(desc{'formats'}), 'UniformOutput', false)));
 
         case 'raw'
             val = scidb.internal.from_python(desc{'value'});
@@ -1496,7 +1499,7 @@ function tf = is_metadata_compatible(val) %#ok<DEFNU>
 end
 
 
-function out = plot_endpoint_call(user_fn, path_idx, saving_only, fn_name, varargin)
+function out = plot_endpoint_call(user_fn, path_idx, saving_only, more_formats, fn_name, varargin)
 %PLOT_ENDPOINT_CALL  MATLAB side of the plot_ endpoint wrapper.
 %   Mirrors Python's _make_plot_wrapper: a returned graphics handle is
 %   exported to the combo's resolved PathOutput path and closed; a returned
@@ -1507,6 +1510,9 @@ function out = plot_endpoint_call(user_fn, path_idx, saving_only, fn_name, varar
 %   The path is left out of the call when the function does not take it:
 %   SAVING_ONLY (no path argument was stated, so scidb added its default),
 %   or the function declares fewer arguments than it would be passed.
+%
+%   MORE_FORMATS: the other file types to export (PathOutput formats=), next
+%   to the path. A function that saved its own file cannot have them.
     args = varargin;
     if ~isempty(path_idx) && path_idx <= numel(varargin)
         n_declared = nargin(user_fn);   % negative: the function takes varargin
@@ -1516,6 +1522,12 @@ function out = plot_endpoint_call(user_fn, path_idx, saving_only, fn_name, varar
     end
     r = user_fn(args{:});
     if ischar(r) || isstring(r)
+        if ~isempty(more_formats)
+            error('scidb:for_each', ...
+                ['Plotting function ''%s'' saves its own file, so SciStack ' ...
+                 'cannot also save it as %s. Return the figure instead of a ' ...
+                 'path, or choose one file type.'], fn_name, strjoin(more_formats, ', '));
+        end
         out = char(string(r));
         return;
     end
@@ -1532,6 +1544,10 @@ function out = plot_endpoint_call(user_fn, path_idx, saving_only, fn_name, varar
     if ~isempty(r) && all(isgraphics(r))
         fig = ancestor(r(1), 'figure');
         export_endpoint_figure(fig, out_path);
+        [folder, stem] = fileparts(out_path);
+        for k = 1:numel(more_formats)
+            export_endpoint_figure(fig, fullfile(folder, [stem '.' more_formats{k}]));
+        end
         close(fig);
         out = out_path;
         return;
@@ -1634,7 +1650,8 @@ function spec = describe_input_for_python(val)
         % injection, and the collision guard all run; the finished per-combo
         % paths come back via resolved_path_outputs.
         spec = py.dict(pyargs('kind', 'path_output', ...
-            'template', char(val.template), 'name', char(val.name)));
+            'template', char(val.template), 'name', char(val.name), ...
+            'formats', py.list(cellstr(val.formats))));
 
     elseif isa(val, 'scidb.Variant')
         % Variant is an orthogonal, load-time branch_params filter. Ship the

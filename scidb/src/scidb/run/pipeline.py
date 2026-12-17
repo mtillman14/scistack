@@ -288,7 +288,7 @@ def _rewrite_input(val: Any, key_map: dict):
     from scifor import Fixed, PathOutput
 
     if isinstance(val, PathOutput):
-        return PathOutput(_rewrite_template(val.template, key_map), name=val.name)
+        return val.with_template(_rewrite_template(val.template, key_map))
     if isinstance(val, PathInput):
         return PathInput(
             _rewrite_template(val.path_template, key_map),
@@ -1314,6 +1314,11 @@ class Pipeline:
                     # Each PathOutput's NAME (its identity), beside its template.
                     "path_output_names": {
                         k: v.name
+                        for k, v in spec.inputs.items()
+                        if isinstance(v, PathOutput)
+                    },
+                    "path_output_formats": {
+                        k: list(v.formats)
                         for k, v in spec.inputs.items()
                         if isinstance(v, PathOutput)
                     },

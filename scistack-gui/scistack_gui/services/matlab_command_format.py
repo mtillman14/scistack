@@ -809,9 +809,11 @@ def path_output_entries(variable_inputs: "dict | None") -> list[str]:
 
 
 def _format_path_output(po: dict) -> str:
+    kinds = " ".join(f'"{_escape_matlab_dq(str(f))}"' for f in po.get("formats") or [])
     return (
         f'scifor.PathOutput("{_escape_matlab_dq(str(po["template"]))}", '
-        f'name="{_escape_matlab_dq(str(po["name"]))}")'
+        f'name="{_escape_matlab_dq(str(po["name"]))}"'
+        + (f", formats=[{kinds}])" if kinds else ")")
     )
 
 

@@ -75,6 +75,13 @@ scidb must not import scistackplot, and scistackplot must not import scifor
 (both pyprojects). So calling a hook (`fn(fig, **options)`) is scidb's, and
 showing its options is scistackplot's.
 
+## Where it is edited (2026-12-17)
+
+`FigureHooksList` (`PlotStudio/FigureHooksSection.tsx`) is the one editor of the
+list. It is shown in the Paths popup (**Plot hooks (all plots)**, linked from a
+Python `plot_` node's Output section through `openPaths('hooks')`) and in Plot
+Studio, where `FigureHooksSection` adds the per-figure on/off switch.
+
 ## Where it runs
 
 - **Pipeline**: `_make_plot_wrapper` → `_finish_with_hooks` before `savefig`.

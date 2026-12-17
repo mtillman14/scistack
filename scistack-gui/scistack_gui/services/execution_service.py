@@ -467,9 +467,10 @@ def _attach_pathoutput_inputs(
     config = pipeline_store.get_node_config(db, node_id) or {}
     stated = _po.normalize(config.get("pathOutputs"))
     names = dict(config.get("pathOutputNames") or {})
+    formats = dict(config.get("pathOutputFormats") or {})
     context = f"'{function_name or '?'}' (node {node_id})"
     if function_role(function_name) == "plot":
-        output = _figure_output(function_name, targets[0], stated, names)
+        output = _figure_output(function_name, targets[0], stated, names, formats)
         if output is None:
             logger.info(
                 "[execution] %s: no path for its figure yet, a required argument is unfilled",
@@ -477,22 +478,24 @@ def _attach_pathoutput_inputs(
             )
             return targets
         stated, names = {output["param"]: output["template"]}, {output["param"]: output["name"]}
+        formats = {output["param"]: output["formats"]}
     if not stated:
         return targets
-    out = [_po.apply_to_target(t, stated, context=context, names=names) for t in targets]
+    out = [_po.apply_to_target(t, stated, context=context, names=names, formats=formats) for t in targets]
     # Its ABSENCE is the diagnostic when a plot_ node fails with "no path was
     # resolved" although the panel shows a template.
     logger.info(
-        "[execution] %s: output path(s) stated %s, names %s on %d target(s)",
+        "[execution] %s: output path(s) stated %s, names %s, file types %s on %d target(s)",
         context,
         stated,
         names or "(the function's default)",
+        {p: f for p, f in formats.items() if f} or "(the path's own)",
         len(out),
     )
     return out
 
 
-def _figure_output(function_name: str, target: dict, stated, names) -> "dict | None":
+def _figure_output(function_name: str, target: dict, stated, names, formats) -> "dict | None":
     """``pathoutput_inputs.figure_output`` for one run target."""
     from scistack_gui.domain.pathoutput_inputs import figure_output
     from scistack_gui.project import registry
@@ -506,6 +509,7 @@ def _figure_output(function_name: str, target: dict, stated, names) -> "dict | N
          *(target.get("input_types") or {})},
         stated,
         names,
+        formats,
     )
 
 
@@ -1955,7 +1959,7 @@ def build_run_inputs(
             from scidb import default_output_name
 
             name = binding.get("name") or default_output_name(function_name)
-            inputs[param] = PathOutput(str(ref), name=name)
+            inputs[param] = PathOutput(str(ref), name=name, formats=binding.get("formats"))
             logger.info(
                 "[execution] '%s': input '%s' receives output path %r named %r%s",
                 function_name,
@@ -2097,6 +2101,8 @@ def variable_inputs_view(targets: list[dict], function_name: str = "") -> dict:
                 default_name = default_output_name(function_name)
                 po = {"template": str(binding.get("ref")),
                       "name": binding.get("name") or default_name}
+                if binding.get("formats"):
+                    po["formats"] = binding["formats"]
                 default = {"template": DEFAULT_FIGURE_TEMPLATE, "name": default_name}
                 if param == FIGURE_PATH_PARAM and po == default:
                     continue  # scidb's own default: the command need not say it

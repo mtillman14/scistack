@@ -230,7 +230,10 @@ def _reconstruct_input_for_keys(spec):
     if kind == "path_output":
         from scifor import PathOutput
 
-        return PathOutput(spec["template"], name=spec.get("name"))
+        return PathOutput(
+            spec["template"], name=spec.get("name"),
+            formats=[str(f) for f in spec.get("formats") or []],
+        )
     if kind == "across_variants":
         from scidb.model.across_variants import AcrossVariants
 

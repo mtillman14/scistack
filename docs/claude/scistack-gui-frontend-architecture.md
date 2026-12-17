@@ -160,8 +160,10 @@ own identical listener.
 
 `RunEntry.kind: 'function' | 'pipeline'` drives the Runs-tab
 differences: pipeline cards have no source-open double-click and no
-soft-cancel (cooperative cancel is a v1 no-op for pipeline runs —
-`Pipeline._run` has no between-step hook), only a force-cancel ✕.
+Cancel on a node; its card has the button. The first click is the cooperative
+cancel (2026-12-17: `run_pipeline(hooks=)` → `Pipeline.run_*`/`show(hooks=)`,
+asked between steps, between combinations and during the up-to-date check),
+a second click forces it. A MATLAB-sidecar pipeline run only stops by force.
 
 **Exception to the plan-dialog funnel:** the 👁 Show button on endpoint
 nodes (plot_/stat_, tagged `data.endpoint_kind` by scidb's

@@ -38,6 +38,7 @@ from scidb.run.foreach_common import (
 from scidb.run.foreach_stamping import (
     _build_stamp_blob,
     _endpoint_artifact_path,
+    _stamp_files,
     _stamp_inputs_from_edges,
 )
 
@@ -49,7 +50,6 @@ from scidb.run.foreach_stamping import (
 
 # Hoisted from function bodies (grug follow-up): no cycle, and already
 # loaded by `import scidb`, so this changes neither import order risk nor cost.
-from scidb.artifact_stamp import stamp_artifact
 from scidb.model.exceptions import OutputSaveError
 from scidb.provenance.graph import insert_record_entity
 from scidb.provenance.save import check_selector_round_trip
@@ -771,7 +771,7 @@ def _stamp_recorded_artifact(
         db=db,
         record_id=rid,
     )
-    stamp_artifact(apath, blob)
+    _stamp_files(state, apath, blob)
 
 
 def _save_generated(

@@ -217,6 +217,8 @@ interface Props {
   pathOutputs?: Record<string, string>
   // Each output path's NAME (the figure's identity), blob key `pathOutputNames`.
   pathOutputNames?: Record<string, string>
+  // Each output path's file types, blob key `pathOutputFormats`.
+  pathOutputFormats?: Record<string, string[]>
   /** A plot_ node's Output section, resolved by the backend. */
   figureOutput?: FigureOutput
   unusedIntent?: UnusedIntentMap
@@ -813,7 +815,7 @@ const unusedIntentBadgeStyle: React.CSSProperties = {
   marginRight: 4,
 }
 
-export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, figureOutput, pathOutputNames = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
+export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, figureOutput, pathOutputNames = {}, pathOutputFormats = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
   const { setNodes } = useReactFlow()
   const { markNodeDirty, clearNodeDirty } = useScope()
   const [schema, setSchema] = useState<SchemaInfo | null>(null)
@@ -963,6 +965,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
         if (d.colNameInputs) config.colNameInputs = d.colNameInputs
         if (d.pathOutputs) config.pathOutputs = d.pathOutputs
         if (d.pathOutputNames) config.pathOutputNames = d.pathOutputNames
+        if (d.pathOutputFormats) config.pathOutputFormats = d.pathOutputFormats
         callBackend('put_node_config', { node_id: id, config })
           .then(() => clearNodeDirty(id, version))
           .catch(err => {
@@ -1261,6 +1264,8 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           output={figureOutput}
           template={pathOutputs[figureOutput.key]}
           name={pathOutputNames[figureOutput.key]}
+          formats={pathOutputFormats[figureOutput.key]}
+          isMatlab={isMatlab}
           onChange={updateNodeData}
           styles={styles}
         />

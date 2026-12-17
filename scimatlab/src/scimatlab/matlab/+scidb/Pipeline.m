@@ -265,10 +265,12 @@ classdef Pipeline < handle
             end
             pt = d{'path_templates'};
             pn = d{'path_output_names'};
+            pf = d{'path_output_formats'};
             pt_keys = cell(py.list(pt.keys()));
             for k = 1:numel(pt_keys)
                 nm = char(pt_keys{k});
-                inputs.(nm) = scifor.PathOutput(char(pt{nm}), name=char(pn{nm}));
+                inputs.(nm) = scifor.PathOutput(char(pt{nm}), name=char(pn{nm}), ...
+                    formats=string(cellfun(@char, cell(pf{nm}), 'UniformOutput', false)));
             end
 
             % Post-binding metadata iterables.

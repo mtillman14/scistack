@@ -599,11 +599,36 @@ def normalize_pathoutput_names(raw: Any) -> dict[str, str]:
     return dict(sorted(out.items()))
 
 
-def pathoutput_statement(template: str, name: "str | None") -> Any:
+def normalize_pathoutput_formats(raw: Any) -> dict[str, list[str]]:
+    """``{param: [file type, ...]}`` of the stated output paths that choose
+    their file types (``"formats"`` beside the template, e.g. ``["png",
+    "svg"]``). The spelling is scifor's (``validate_file_formats``); none
+    stated: the template's own extension."""
+    from scifor.pathoutput import validate_file_formats
+
+    if not isinstance(raw, Mapping):
+        return {}
+    templates = normalize_pathoutput_inputs(raw)
+    out: dict[str, list[str]] = {}
+    for param, value in sorted(raw.items(), key=lambda kv: str(kv[0])):
+        if str(param) in templates and isinstance(value, Mapping):
+            formats = validate_file_formats(value.get("formats"))
+            if formats:
+                out[str(param)] = list(formats)
+    return out
+
+
+def pathoutput_statement(template: str, name: "str | None", formats=None) -> Any:
     """The stored value of one output-path statement: the template alone, or
-    ``{"template", "name"}`` when it is named."""
+    ``{"template", "name", "formats"}`` with those of the two that are stated."""
+    from scifor.pathoutput import validate_file_formats
+
     name = str(name or "").strip()
-    return {"template": template, "name": name} if name else template
+    extra: dict[str, Any] = {"name": name} if name else {}
+    kinds = validate_file_formats(formats)
+    if kinds:
+        extra["formats"] = list(kinds)
+    return {"template": template, **extra} if extra else template
 
 
 #: ``{aspect: normalizer}`` — a value entering resolution is normalized by

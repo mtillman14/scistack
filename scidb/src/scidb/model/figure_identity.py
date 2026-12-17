@@ -128,6 +128,18 @@ def path_output_names(inputs: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def artifact_files(inputs: "Mapping[str, Any] | None", path: str) -> list[str]:
+    """Every file of the output recorded at *path*: itself, then its other file
+    types (``PathOutput.formats``). THE one answer to "which files is this
+    figure" after a run."""
+    from scifor import PathOutput
+
+    for po in (inputs or {}).values():
+        if isinstance(po, PathOutput) and po.formats and str(path).endswith("." + po.formats[0]):
+            return po.files(path)
+    return [str(path)]
+
+
 def path_outputs_term(path_outputs: "Mapping[str, str] | None") -> "dict[str, str] | None":
     """The canonical identity term for *path_outputs* (sorted dict), or
     ``None`` when empty — so every id computed for a call without a

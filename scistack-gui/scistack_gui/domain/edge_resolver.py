@@ -242,11 +242,13 @@ def colname_binding() -> dict:
     return {"kind": BINDING_COLNAME, "ref": None}
 
 
-def pathoutput_binding(template: str, name: "str | None" = None) -> dict:
+def pathoutput_binding(template: str, name: "str | None" = None, formats=None) -> dict:
     """An output-path binding: ``ref`` is the template, ``name`` the
     PathOutput's name (its identity; ``None`` = the function's default,
-    ``scidb.model.figure_identity.default_output_name``)."""
-    return {"kind": BINDING_PATHOUTPUT, "ref": template, "name": name}
+    ``scidb.model.figure_identity.default_output_name``). ``formats``, its file
+    types, is there only when stated."""
+    binding = {"kind": BINDING_PATHOUTPUT, "ref": template, "name": name}
+    return {**binding, "formats": list(formats)} if formats else binding
 
 
 def bindings_of_kind(bindings: dict[str, dict], kind: str) -> dict:

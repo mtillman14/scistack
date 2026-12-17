@@ -10,6 +10,7 @@ reading, and no ``.load`` — the function decides what to write where.
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,37 @@ def validate_path_output_name(name: Any) -> str:
     return name
 
 
+#: A file extension at the end of a template. Letters first, so the ".5" of
+#: "cutoff_0.5" is not one.
+_EXTENSION = re.compile(r"\.([A-Za-z][A-Za-z0-9]*)$")
+
+
+def validate_file_formats(formats: Any) -> "tuple[str, ...]":
+    """*formats* as lower-case extensions without a dot, each once, PNG first
+    when it is one of them. The first is the PRIMARY file: the path the
+    function is handed and the one that is recorded."""
+    if formats is None:
+        return ()
+    if isinstance(formats, str):
+        formats = [formats]
+    out: list[str] = []
+    for fmt in formats:
+        text = str(fmt).strip().lower().lstrip(".")
+        if not re.fullmatch(r"[a-z][a-z0-9]*", text):
+            raise ValueError(
+                f"PathOutput formats must be file types such as 'png', 'svg' or 'eps', got {fmt!r}"
+            )
+        if text not in out:
+            out.append(text)
+    return tuple(sorted(out, key=lambda f: f != "png"))
+
+
+def template_format(template: "str | Path") -> "str | None":
+    """The file type *template* itself names (``"png"``), or None."""
+    found = _EXTENSION.search(str(template))
+    return found.group(1).lower() if found else None
+
+
 def path_output_key(name: str) -> str:
     """The identity key of the PathOutput named *name* — what
     :meth:`PathOutput.to_key` returns. Path-free, like ``path_input_key``."""
@@ -84,6 +116,13 @@ class PathOutput:
     moving the output folder or changing machines changes no id. A ``{name}``
     token in the template resolves to it.
 
+    ``formats`` (keyword-only) are the file types to write, e.g.
+    ``["png", "svg"]``: one file each, the same path but for the extension,
+    which replaces the template's. Empty: the template's own extension. Like
+    the template, they are not identity. scidb writes the files for a ``plot_``
+    function that returns its figure (:meth:`files` lists them); any other
+    function is only handed the first one's path.
+
     Example:
         for_each(
             anova2way,
@@ -98,7 +137,9 @@ class PathOutput:
         )
     """
 
-    def __init__(self, template: "str | Path", *, name: "str | None" = None):
+    def __init__(
+        self, template: "str | Path", *, name: "str | None" = None, formats: Any = None
+    ):
         """
         Args:
             template: The output path template, a ``str`` or ``pathlib.Path``
@@ -107,6 +148,7 @@ class PathOutput:
             name: Required. The output's identity (see the class docstring).
                 ``None`` is accepted by the signature only so the error can
                 carry an example instead of Python's bare "missing argument".
+            formats: File types to write (see the class docstring).
         """
         if not isinstance(template, (str, Path)):
             raise TypeError(
@@ -115,7 +157,22 @@ class PathOutput:
             )
         self.name: str = validate_path_output_name(name)
         self.template = template
-        self.__name__ = f"PathOutput({template!r}, name={self.name!r})"
+        self.formats: tuple[str, ...] = validate_file_formats(formats)
+        self.__name__ = repr(self)
+
+    def with_template(self, template: "str | Path") -> "PathOutput":
+        """The same output at another location. THE way to rewrite a template:
+        everything else the output carries stays."""
+        return PathOutput(template, name=self.name, formats=self.formats)
+
+    def files(self, path: "str | Path") -> list[str]:
+        """Every file written for *path*, a path :meth:`resolve` returned,
+        which comes first."""
+        text = str(path)
+        if not self.formats:
+            return [text]
+        stem = text[: -len(self.formats[0])]  # resolve() put it there
+        return [stem + fmt for fmt in self.formats]
 
     def to_key(self) -> str:
         """The IDENTITY of this PathOutput: its name, as a JSON string.
@@ -142,7 +199,11 @@ class PathOutput:
             The resolved path — a ``Path`` if the template was a ``Path``, else
             a ``str``.
         """
-        resolved = str(self.template).replace(NAME_TOKEN, self.name)
+        resolved = str(self.template)
+        if self.formats:
+            # On the template, before any value with a dot in it is filled in.
+            resolved = f"{_EXTENSION.sub('', resolved)}.{self.formats[0]}"
+        resolved = resolved.replace(NAME_TOKEN, self.name)
         if metadata:
             for key, value in metadata.items():
                 resolved = resolved.replace("{" + str(key) + "}", str(value))
@@ -157,4 +218,5 @@ class PathOutput:
         )
 
     def __repr__(self) -> str:
-        return f"PathOutput({self.template!r}, name={self.name!r})"
+        formats = f", formats={list(self.formats)!r}" if self.formats else ""
+        return f"PathOutput({self.template!r}, name={self.name!r}{formats})"

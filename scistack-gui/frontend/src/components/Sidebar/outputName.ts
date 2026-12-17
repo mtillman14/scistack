@@ -33,16 +33,49 @@ export interface FigureOutput {
   folder: string
 }
 
-/** What to store for this path and name: nothing when both are the defaults,
- *  so the node follows the defaults. A blank path is the default one. */
-export function figureOutputPatch(output: FigureOutput, template: string, name: string): {
+/** The file types offered as checkboxes. */
+export const FIGURE_FORMATS = ['png', 'svg', 'eps'] as const
+
+/** The file type a path names itself (`png`), or null. The rule is scifor's
+ *  (`pathoutput.template_format`). */
+export function pathFormat(template: string): string | null {
+  return /\.([A-Za-z][A-Za-z0-9]*)$/.exec(template.trim())?.[1].toLowerCase() ?? null
+}
+
+/** The file types a run writes: the chosen ones, else the path's own. */
+export function shownFormats(formats: string[], template: string): string[] {
+  if (formats.length > 0) return formats
+  const own = pathFormat(template)
+  return own ? [own] : []
+}
+
+/** What to store once *format* is ticked or unticked: nothing when that leaves
+ *  the path's own type. The path's own type joins only if it has a checkbox
+ *  (ticking PNG on a `.pdf` path means PNG). */
+export function toggleFormat(formats: string[], template: string, format: string, on: boolean): string[] {
+  const known = FIGURE_FORMATS as readonly string[]
+  const current = new Set(formats.length > 0 ? formats : shownFormats([], template).filter(f => known.includes(f)))
+  if (on) current.add(format)
+  else current.delete(format)
+  const next = [...known.filter(f => current.has(f)), ...[...current].filter(f => !known.includes(f))]
+  return next.length === 1 && next[0] === pathFormat(template) ? [] : next
+}
+
+/** What to store for this path, name and file types: nothing when all are the
+ *  defaults, so the node follows the defaults. A blank path is the default one. */
+export function figureOutputPatch(output: FigureOutput, template: string, name: string, formats: string[] = []): {
   pathOutputs: Record<string, string>
   pathOutputNames: Record<string, string>
+  pathOutputFormats: Record<string, string[]>
 } {
   const path = template.trim() || output.default_template
   const called = name.trim() || output.default_name
-  if (path === output.default_template && called === output.default_name) {
-    return { pathOutputs: {}, pathOutputNames: {} }
+  if (path === output.default_template && called === output.default_name && formats.length === 0) {
+    return { pathOutputs: {}, pathOutputNames: {}, pathOutputFormats: {} }
   }
-  return { pathOutputs: { [output.key]: path }, pathOutputNames: { [output.key]: called } }
+  return {
+    pathOutputs: { [output.key]: path },
+    pathOutputNames: { [output.key]: called },
+    pathOutputFormats: formats.length > 0 ? { [output.key]: formats } : {},
+  }
 }

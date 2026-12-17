@@ -755,7 +755,9 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
         from scidb.model.input_spec import type_name as _type_name
 
         inputs_map = {p: _type_name(s) for p, s in inputs.items() if _type_name(s)}
-        fn = _make_plot_wrapper(fn, path_param, inputs_map, preview=context.preview)
+        fn = _make_plot_wrapper(
+            fn, path_param, inputs_map, preview=context.preview, output=inputs.get(path_param)
+        )
         context = replace(context, inject_combo_metadata=True)
     elif endpoint_kind == "stat":
         fn = _make_stat_wrapper(fn, path_param, save)

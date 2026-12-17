@@ -15,6 +15,10 @@ classdef PathOutput < handle
 %   token in the template resolves to it. Identity is computed
 %   Python-side; MATLAB only carries the name across the bridge.
 %
+%   FORMATS (optional), e.g. formats=["png" "svg" "eps"], are the file types
+%   scidb.for_each saves a plot_ function's figure as: one file each, the
+%   same path but for the extension.
+%
 %   Substitution is a literal string replacement of each {key}:
 %     - Combo metadata: {subject}, {session}, ... (schema keys).
 %     - {ColName}: the current for_columns column (inside a for_columns
@@ -40,6 +44,7 @@ classdef PathOutput < handle
     properties (SetAccess = private)
         template  string   % Path template with {key} placeholders
         name      string   % Identity of this output (required)
+        formats   string   % File types a plot_ figure is saved as; empty: the template's
     end
 
     methods
@@ -48,6 +53,7 @@ classdef PathOutput < handle
             arguments
                 template  string
                 opts.name string = ""
+                opts.formats string = strings(1, 0)
             end
             if strlength(template) == 0
                 error('scifor:PathOutput', 'PathOutput template must be non-empty.');
@@ -59,6 +65,7 @@ classdef PathOutput < handle
             end
             obj.template = template;
             obj.name = opts.name;
+            obj.formats = reshape(opts.formats, 1, []);
         end
 
         function resolved = resolve(obj, metadata, column)
