@@ -245,7 +245,7 @@ class TestLiveReading:
         (tmp_path / "scistack.toml").write_text("modules = []\n", encoding="utf-8")
         _bump_mtime(tmp_path / "scistack.toml")
         frame = db.load_all_as_df(Ordered, stringify_schema=True)
-        assert frame["session"].tolist() == ["BL", "FU", "POST"]
+        assert frame["session"].tolist() == ["FU", "BL", "POST"], "the order first saved"
 
     def test_a_typo_added_mid_session_is_reported(self, db, tmp_path, caplog):
         import logging

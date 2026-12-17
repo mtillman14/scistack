@@ -140,7 +140,35 @@ person who ran the study and alphabetical to everything else, so without this
 every axis and every table reads `BL, FU, POST`. Declared levels come first, in
 the declared order; anything not named is appended in whatever order sorted it
 before, so a level collected after the file was written shows up at the end
-rather than disappearing. An undeclared KEY is untouched entirely.
+rather than disappearing.
+
+**Undeclared levels** (since 2026-12-17). `DatabaseManager.distinct_schema_values`
+is the one owner of level order; every consumer below reads it. Per key, over
+all its stored values (`_default_schema_levels`, `db_helpers._sorted_levels`):
+
+1. all numbers: as numbers;
+2. all dates: by date;
+3. one shared text prefix + a number (`PLT003`, `S01`): by the number;
+4. any other text: **the order first saved**, so a spreadsheet's order
+   survives. Before this it was alphabetical (`bfd348b0`, 2026-05-21).
+
+**Loaded rows** (`_sort_by_schema_keys`) place a text value by its first save
+WITHIN the keys before it, so Hip's `movement` order never depends on
+Shoulder's. **A list or an axis** (`distinct_schema_values`) has one slot per
+value, so it uses one order for the whole key: first saved anywhere.
+
+"First saved" is per LOCATION, by any variable: the earliest `_record_save`
+event still present, by timestamp then `rowid`
+(`SciDuck.locations_by_first_save`). So a variable computed from a sheet loads
+in the sheet's order, and re-running one location does not move it. It is not
+`schema_id`: **Clear data** deletes the save events and keeps `_schema`, so
+clearing and re-running sets a new order; without a clear, re-importing a
+reordered sheet keeps the old one. `RecordStore.write_batch_rows` must insert
+save events in row order (`ON CONFLICT DO NOTHING` shuffled them in DuckDB 2.0.1).
+
+It depends on save history, so two databases with the same data can differ;
+declare the order to fix it. CSV sources have no save history and still use
+natural sort. Tests: `scidb/tests/test_text_level_order.py`.
 
 Values are matched as text, so `"01"` stays `"01"` — which spelling is identity
 is `schema_key_types`' decision (`docs/claude/schema-key-types.md`), never this
@@ -171,11 +199,12 @@ workspace folder), then the database file's folder.
 | `ScidbSource._cache_generation` | drops built plot tables when the declaration changes |
 | `scistackplot.export.codegen._level_order_lines` | exported seaborn code: `order=`, `hue_order=`, `col_order=`, `row_order=` (filtered to the levels each figure's `df` holds) |
 
-**Diagnosing "my levels are alphabetical".** `grep schema_order scistack.log`:
+**Diagnosing "my levels are in the wrong order".** `grep level_order scistack.log`
+(DEBUG) says which rule ordered each key. For a declaration, `grep schema_order scistack.log`:
 `[schema_order] using <config> (found from the …)` names the config in use;
 `no project config found from …` lists where it looked; `<config> has no
 [schema_keys] table` and `declares level order for …` say what was read; and
-`table cache: declared [schema_keys] level order changed` shows a plot panel
+`table cache: schema key level order changed` shows a plot panel
 picking up an edit. A key named here that is not a schema key of the dataset
 is WARNED about when the database opens and whenever the declaration changes —
 otherwise a typo is completely silent.

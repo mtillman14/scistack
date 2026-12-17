@@ -420,6 +420,29 @@ class SciDuck(DuckConnection):
         )
         return [r[0] for r in rows]
 
+    def locations_by_first_save(self, row_filter: str | None = None) -> list[tuple]:
+        """``(schema_id, *key values)`` of every location, in the order data
+        was first saved there, by any variable.
+
+        Read from the save events (``_record_save``), not from ``schema_id``:
+        a clear deletes the save events and keeps the ``_schema`` rows, so data
+        saved after a clear sets a new order. One batch shares one timestamp;
+        ``rowid`` keeps its row order (``RecordStore.write_batch_rows``).
+        Locations with no save event come last. ``row_filter``: as for
+        :meth:`distinct_schema_values`.
+        """
+        cols = ", ".join(f'_schema."{k}"' for k in self.dataset_schema)
+        where = f"WHERE {row_filter} " if row_filter else ""
+        return self.fetchall(
+            "WITH saves AS (SELECT r.schema_id, "
+            "ROW_NUMBER() OVER (ORDER BY sv.timestamp, sv.rowid) AS pos "
+            "FROM _record_save sv JOIN _record r ON r.record_id = sv.record_id), "
+            "first_save AS (SELECT schema_id, MIN(pos) AS pos FROM saves GROUP BY schema_id) "
+            f"SELECT _schema.schema_id, {cols} FROM _schema "
+            f"LEFT JOIN first_save ON first_save.schema_id = _schema.schema_id {where}"
+            "ORDER BY first_save.pos NULLS LAST, _schema.schema_id"
+        )
+
     def distinct_schema_combinations(
         self, keys: list[str], row_filter: str | None = None
     ) -> list[tuple]:

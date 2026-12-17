@@ -348,13 +348,17 @@ class RecordStore:
             # metadata_rows is (record_id, timestamp, variable_name, schema_id,
             # content_hash, schema_version); _record_save keeps only the
             # (record_id, timestamp) save-event columns.
+            # Inserted in row order, which is the order records load in
+            # (``SciDuck.locations_by_first_save``). ON CONFLICT
+            # would shuffle the rows (DuckDB 2.0.1), so repeats are dropped here.
             t6c = time.perf_counter()
-            self._duck.bulk_insert(
-                "_record_save",
-                ["record_id", "timestamp"],
-                [(r[0], r[1]) for r in rows.metadata_rows],
-                conflict_cols=["record_id", "timestamp"],
-            )
+            events = dict.fromkeys((r[0], r[1]) for r in rows.metadata_rows)
+            for stamp in {ts for _rid, ts in events}:
+                for (rid,) in self._duck.fetchall(
+                    "SELECT record_id FROM _record_save WHERE timestamp = ?", [stamp]
+                ):
+                    events.pop((rid, stamp), None)
+            self._duck.bulk_insert("_record_save", ["record_id", "timestamp"], events)
             timings["record_save_insert"] = time.perf_counter() - t6c
             # The type/schema/content metadata lives on the bipartite entities
             # table (_record); map metadata_rows to the _record column order.

@@ -5,11 +5,14 @@ Moved verbatim out of database.py (grug follow-up, docs/claude/grugbrain-princip
 
 import importlib.util
 import json
+import math
 import numpy as np
 import pandas as pd
+import re
 from scicanonicalhash import canonical_hash
 from scidb.model.log import Log
 from scidb.provenance import query as provenance_query
+from scidb.store.schema_values import from_datetime_key_text
 from scidb.store.schema_values import schema_str
 from typing import Any
 
@@ -666,32 +669,54 @@ def _unflatten_struct_columns(df, struct_info):
     return result
 
 
+_PREFIXED_NUMBER = re.compile(r"(\D*)(\d+)")
+
+
+def _sorted_levels(values: list[str]) -> "tuple[list[str], str] | None":
+    """``(levels in order, why)`` when *values* have an order of their own,
+    else None (the caller keeps the order they were first saved in).
+
+    Numbers sort as numbers, dates by date (their spelling is ISO), and one
+    shared text prefix before a number (``PLT003``, ``S01``) by the number.
+    """
+    try:
+        if all(math.isfinite(float(v)) for v in values):
+            return sorted(values, key=lambda v: (float(v), v)), "numbers"
+    except ValueError:
+        pass
+    if all(not isinstance(from_datetime_key_text(v), str) for v in values):
+        return sorted(values), "dates"
+    parts = [_PREFIXED_NUMBER.fullmatch(v) for v in values]
+    if all(parts) and len({m[1] for m in parts}) == 1:
+        number = {m[0]: int(m[2]) for m in parts}
+        return sorted(values, key=lambda v: (number[v], v)), f"{parts[0][1]!r} + a number"
+    return None
+
+
 def _declared_rank_column(col, declared: list[str]) -> list[int]:
-    """Sort positions for *col* under a declared level order.
+    """Sort positions for *col* under a level order.
 
     One integer per row, because a DataFrame sort needs a comparable column and
     a ``(group, position)`` tuple would make every undeclared level tie — they
     would then come out in whatever order the query happened to return.
 
     Declared levels take ``0…n-1``; everything else is appended, ordered among
-    itself by the same numeric-or-string rule the undeclared path below uses,
-    so the promise "the rest keeps the default order" holds literally.
+    itself with numbers first, as numbers, then text.
     """
     position = {level: index for index, level in enumerate(declared)}
     extra = sorted(
-        {str(v) for v in col if v is not None and str(v) not in position},
+        {str(v) for v in col if not pd.isna(v) and str(v) not in position},
         key=_natural_text_key,
     )
     for offset, value in enumerate(extra):
         position[value] = len(declared) + offset
     # A null has no level, so it sorts after every real one rather than
     # colliding with the first declared position.
-    return [position.get(str(v), len(position)) for v in col]
+    return [len(position) if pd.isna(v) else position[str(v)] for v in col]
 
 
 def _natural_text_key(value: str) -> tuple:
-    """Numeric when the whole value is a number, text otherwise — the same
-    distinction ``_sort_by_schema_keys`` makes per column, applied per value so
+    """Numeric when the whole value is a number, text otherwise, per value, so
     a mixed set ("1", "S01") still has a total order."""
     try:
         return (0, float(value), "")

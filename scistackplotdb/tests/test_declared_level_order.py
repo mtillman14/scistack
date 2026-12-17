@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from conftest import Mass
 from scifor.project import schema_order
 from scifor.project.root import clear_project_root
 from scistackplot import PlotKind, PlotSpec, Role, render_plotly, resolve
@@ -60,10 +61,17 @@ def _bar_by_session():
     return PlotSpec.of("StepLength", PlotKind.BAR, roles={"session": Role.GROUP})
 
 
-def test_undeclared_sessions_are_alphabetical(project, source):
-    """The baseline the declaration exists to override."""
+def test_undeclared_sessions_keep_the_order_first_saved(project, source):
+    """The baseline the declaration exists to override (the fixture saves pre first)."""
     table = source.get_table(["StepLength"])
-    assert table.factor("session").levels == ["post", "pre"]
+    assert table.factor("session").levels == ["pre", "post"]
+
+
+def test_a_new_level_saved_by_another_variable_rebuilds_the_table(project, source):
+    """The order is the key's, not the variable's: the memo must notice."""
+    first = source.get_table(["StepLength"])
+    Mass.save(1.0, subject="01", session="another")
+    assert source.get_table(["StepLength"]) is not first
 
 
 def test_table_levels_follow_the_declaration(project, source):

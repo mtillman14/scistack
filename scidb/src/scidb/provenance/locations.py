@@ -256,7 +256,7 @@ def location_states(
         present,
         versions,
         _schema_ids_by_combo(db),
-        getattr(db, "dataset_schema_key_order", None),
+        db.schema_level_orders(),
     )
     timings["tree"] = time.perf_counter() - t0
 
@@ -415,7 +415,7 @@ def intersect_location_states(
     )
     t0 = time.perf_counter()
     combined.roots, combined.counts = _build_tree(
-        merged, {}, {}, schema_ids, getattr(db, "dataset_schema_key_order", None)
+        merged, {}, {}, schema_ids, db.schema_level_orders()
     )
     timings["intersect"] = time.perf_counter() - t0
 
@@ -973,20 +973,17 @@ def _build_tree(
         for k, v in roll(root).items():
             grand[k] += v
 
-    # Sibling order is what the picker DRAWS, so a declared level order
-    # (`[schema_keys]` in the project config) applies here too — otherwise the
-    # tree reads BL, FU, POST beside a figure whose axis reads BL, POST, FU.
-    # Undeclared levels keep the alphabetical order, after the declared ones.
-    ranks = level_order or {}
+    # Sibling order is what the picker DRAWS, so it is THE level order
+    # (``DatabaseManager.distinct_schema_values``); a value it does not list
+    # comes after, alphabetically.
+    ranks = {
+        key: {level: i for i, level in enumerate(levels)}
+        for key, levels in (level_order or {}).items()
+    }
 
     def rank(node: LocationNode) -> tuple:
-        declared = ranks.get(node.key)
-        if not declared:
-            return (node.key, 0, node.value)
-        try:
-            return (node.key, declared.index(node.value), "")
-        except ValueError:
-            return (node.key, len(declared), node.value)
+        position = ranks.get(node.key, {})
+        return (node.key, position.get(node.value, len(position)), node.value)
 
     def sort_rec(children: list[LocationNode]):
         children.sort(key=rank)

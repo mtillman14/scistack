@@ -83,7 +83,7 @@ def test_a_level_order_edit_still_rebuilds_and_keeps_the_reader(project, source)
     before = source.get_table(["StepLength"])
     _declare(
         project,
-        '[schema_keys]\nsession = ["pre", "post"]\n\n[aliases.session]\nname = "Session"\n',
+        '[schema_keys]\nsession = ["post", "pre"]\n\n[aliases.session]\nname = "Session"\n',
     )
     after = source.get_table(["StepLength"])
     assert after is not before

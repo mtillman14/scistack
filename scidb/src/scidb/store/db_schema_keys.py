@@ -15,6 +15,7 @@ from sciduckdb import commit_log
 from scidb.model.log import Log
 from scidb.store import schema_types
 from scidb.store.db_helpers import _declared_rank_column
+from scidb.store.db_helpers import _sorted_levels
 from scidb.store.schema_values import canonical_numeric_value
 from scidb.store.schema_values import from_datetime_key_text
 from scidb.store.schema_values import from_schema_str
@@ -208,83 +209,36 @@ class SchemaKeysMixin:
         return table
 
     def _sort_by_schema_keys(self: "DatabaseManager", df: pd.DataFrame) -> pd.DataFrame:
-        """Sort DataFrame by schema keys with numeric sorting for numeric-only columns.
+        """Order loaded records: the order their locations were first saved in,
+        except that a key with an order of its own (declared, numbers, dates,
+        ``PLT003``-style IDs) sorts by it.
 
-        For each schema key:
-        - If all values are purely numeric (convertible to float), sort numerically
-        - Otherwise, sort alphabetically (lexicographically)
-
-        This ensures "1", "2", "10" sorts as 1, 2, 10 (not "1", "10", "2").
-        But "S01", "S02", "S10" or mixed "1", "S01", "10" sorts alphabetically.
-        """
-        if len(df) == 0:
+        Keys apply in schema order. A text key keeps its rows together and
+        places each value by its first save WITHIN the keys before it, so one
+        group's order never leaks into another's. Ties go newest first."""
+        if len(df) < 2:
             return df
-
-        # Create temporary sort columns for each schema key
-        sort_cols = []
-        sort_ascending = []
-        temp_col_names = []
-        # Asked once per sort: the property re-reads the project config.
-        key_order = self.dataset_schema_key_order or {}
-
-        for key in self.dataset_schema_keys:
-            if key not in df.columns:
+        keys = [k for k in self.dataset_schema_keys if k in df.columns]
+        declared = self.dataset_schema_key_order or {}
+        ranks = pd.DataFrame(index=df.index)
+        saved = None
+        for key in keys:
+            levels = [str(v) for v in self.distinct_schema_values(key)]
+            ranks[key] = _declared_rank_column(df[key], levels)
+            if key in declared or self._schema_key_sorts(key):
                 continue
-
-            temp_col_name = f"__sort_{key}"
-            temp_col_names.append(temp_col_name)
-            col = df[key]
-
-            # A DECLARED order wins outright: `[schema_keys] session = ["BL",
-            # "POST", "FU"]` is the user saying these levels are chronological,
-            # not alphabetical, and no amount of value inspection can work that
-            # out. Undeclared levels rank after every declared one and then
-            # sort among themselves by the rules below — which is also what
-            # every other consumer of the declaration does (scifor.project.schema_order).
-            declared = key_order.get(key)
-            if declared:
-                df[temp_col_name] = _declared_rank_column(col, declared)
-                sort_cols.append(temp_col_name)
-                sort_ascending.append(True)
-                continue
-
-            # Get non-null values to check if column is numeric-only
-            non_null_mask = col.notna()
-            non_null_values = col[non_null_mask]
-
-            # Check if all non-null values are numeric (can be converted to float)
-            is_numeric = True
-            if len(non_null_values) > 0:
-                for val in non_null_values:
-                    try:
-                        float(str(val))
-                    except (ValueError, TypeError):
-                        is_numeric = False
-                        break
-
-            if is_numeric and len(non_null_values) > 0:
-                # Numeric-only: convert to float for numeric sorting
-                df[temp_col_name] = pd.to_numeric(col, errors="coerce")
-            else:
-                # Contains non-numeric: use string sorting
-                df[temp_col_name] = col.astype(str)
-
-            sort_cols.append(temp_col_name)
-            sort_ascending.append(True)
-
-        # Add timestamp as final tiebreaker (descending)
+            if saved is None:
+                position = {row[0]: i for i, row in enumerate(self._locations_by_first_save())}
+                saved = df["schema_id"].map(position).fillna(len(position))
+            ranks[key] = saved.groupby([ranks[k] for k in ranks.columns]).transform("min")
+        by, ascending = list(ranks.columns), [True] * len(ranks.columns)
         if "timestamp" in df.columns:
-            sort_cols.append("timestamp")
-            sort_ascending.append(False)
-
-        # Sort by all columns
-        if sort_cols:
-            df = df.sort_values(sort_cols, ascending=sort_ascending)
-
-        # Drop temporary sort columns
-        df = df.drop(columns=temp_col_names, errors="ignore")
-
-        return df
+            ranks["__timestamp"] = df["timestamp"]
+            by, ascending = [*by, "__timestamp"], [*ascending, False]
+        if not by:
+            return df
+        ranks.index = range(len(df))
+        return df.iloc[ranks.sort_values(by, ascending=ascending).index]
 
     def schema_key_is_numeric(self: "DatabaseManager", key: str) -> bool:
         """Whether loaded values of ``key`` are restored to numbers.
@@ -432,6 +386,7 @@ class SchemaKeysMixin:
         return sorted(
             set(self.__dict__.get("_schema_key_numeric_cache", {}))
             | set(self.__dict__.get("_schema_key_datetime_cache", {}))
+            | set(self.__dict__.get("_schema_key_levels_cache", {}))
         )
 
     def _forget_schema_key_kinds(self: "DatabaseManager") -> None:
@@ -439,6 +394,8 @@ class SchemaKeysMixin:
         :meth:`_check_schema_key_kinds` when the revision moved."""
         self.__dict__.pop("_schema_key_numeric_cache", None)
         self.__dict__.pop("_schema_key_datetime_cache", None)
+        self.__dict__.pop("_schema_key_levels_cache", None)
+        self.__dict__.pop("_locations_by_first_save_cache", None)
         self.__dict__.pop("_schema_key_kinds_stamp", None)
 
     def distinct_schema_values(self: "DatabaseManager", key: str) -> list:
@@ -448,9 +405,10 @@ class SchemaKeysMixin:
             key: A schema key name (e.g. "subject", "session")
 
         Returns:
-            Distinct non-null values for that key: the levels declared in the
-            project's ``[schema_keys]`` first, in that order, then the rest in
-            the database's own (sorted) order.
+            Distinct non-null values for that key, in THE level order (every
+            reader takes it from here): the levels declared in the project's
+            ``[schema_keys]`` first, in that order, then the rest by
+            :meth:`_default_schema_levels`.
 
         The declared order applies here, and not only to loaded frames,
         because this is where ``for_each(subject=[], session=[])`` gets its
@@ -468,10 +426,59 @@ class SchemaKeysMixin:
 
         return order_levels(
             key,
-            self._duck.distinct_schema_values(key, row_filter=self._live_locations_sql(key)),
+            self._default_schema_levels(key),
             declared=self.dataset_schema_key_order or {},
             fallback=lambda values: values,
         )
+
+    def schema_level_orders(self: "DatabaseManager") -> dict[str, list[str]]:
+        """``{schema key: its levels in order}`` for every key:
+        :meth:`distinct_schema_values`, as text."""
+        return {k: [str(v) for v in self.distinct_schema_values(k)] for k in self.dataset_schema_keys}
+
+    def _default_schema_levels(self: "DatabaseManager", key: str) -> list:
+        """The one order of *key*'s values when nothing is declared, for a list
+        or an axis: numbers, dates and ``PLT003``-style IDs sort
+        (``_sorted_levels``); any other text goes by first save. Cached with
+        the key kinds (same revision check)."""
+        return self._schema_key_levels(key)[0]
+
+    def _schema_key_sorts(self: "DatabaseManager", key: str) -> bool:
+        """Whether *key*'s values have an order of their own."""
+        return self._schema_key_levels(key)[1]
+
+    def _schema_key_levels(self: "DatabaseManager", key: str) -> "tuple[list, bool]":
+        self._check_schema_key_kinds()
+        cache = self.__dict__.setdefault("_schema_key_levels_cache", {})
+        if key in cache:
+            return cache[key]
+        self._stamp_schema_key_kinds()
+        values = self._duck.distinct_schema_values(key, row_filter=self._live_locations_sql(key))
+        found = _sorted_levels(values)
+        if found is not None:
+            levels, why = found
+        else:
+            column = 1 + list(self._duck.dataset_schema).index(key)
+            levels = list(dict.fromkeys(
+                row[column] for row in self._locations_by_first_save() if row[column] is not None
+            ))
+            why = "text: order first saved"
+        Log.debug(f"[level_order] {key!r}: {len(levels)} level(s) by {why}: {levels[:8]}")
+        cache[key] = (levels, found is not None)
+        self._note_kind_filled()
+        return cache[key]
+
+    def _locations_by_first_save(self: "DatabaseManager") -> list[tuple]:
+        """``SciDuck.locations_by_first_save`` of the live locations, cached
+        with the key kinds."""
+        self._check_schema_key_kinds()
+        if "_locations_by_first_save_cache" not in self.__dict__:
+            self._stamp_schema_key_kinds()
+            self.__dict__["_locations_by_first_save_cache"] = self._duck.locations_by_first_save(
+                self._live_locations_sql("first saves")
+            )
+            self._note_kind_filled()
+        return self.__dict__["_locations_by_first_save_cache"]
 
     def _live_locations_sql(self: "DatabaseManager", what) -> "str | None":
         """The D16 location rule (``deleted_records.live_locations_sql``),

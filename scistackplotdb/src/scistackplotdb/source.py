@@ -317,18 +317,19 @@ class ScidbSource(BaseSource):
         return read
 
     def _cache_generation(self):
-        """The declared ``[schema_keys]`` level order, as a hashable value.
+        """Every schema key's level order (declared, else the database's), as a
+        hashable value.
 
         Every table this source builds bakes it in (``_ordered`` ->
         ``LongTable.level_order``), and the table cache is keyed on content
-        fingerprints that an edit to scistack.toml does not move. Read live from
-        the DatabaseManager, which re-reads the config itself.
+        fingerprints that neither an edit to scistack.toml nor a new level
+        saved by another variable moves. Read live from the DatabaseManager.
         """
-        order = getattr(self._db, "dataset_schema_key_order", None) or {}
+        order = self._db.schema_level_orders()
         return tuple((key, tuple(levels)) for key, levels in sorted(order.items()))
 
     def _generation_label(self) -> str:
-        return "declared [schema_keys] level order"
+        return "schema key level order"
 
     def _level_order(self, name: str, frame, *, is_field: bool) -> list[str]:
         """A factor's declared level order for :class:`LongTable`.
@@ -367,12 +368,11 @@ class ScidbSource(BaseSource):
         """
         Order a factor's levels.
 
-        Declared key types decide, not pandas' default: a key declared
-        ``"numeric"`` sorts numerically, and everything else goes through the
-        natural-sort key so zero-padded string IDs ("01", "02", … "10") land in
-        the order a reader expects instead of the lexicographic 1, 10, 2.
+        A schema key's order is the database's
+        (``DatabaseManager.distinct_schema_values``, the one owner). Any other
+        factor takes a ``[schema_keys]`` declaration of its name, then natural
+        sort ("1", "2", "10").
         """
-        declared = getattr(self._db, "dataset_schema_key_types", None) or {}
         unique = list(dict.fromkeys(values))
         # "no value here" is not a level the sort has an opinion about — it goes
         # last wherever it appears, so a legend reads as the groups first and
@@ -381,28 +381,16 @@ class ScidbSource(BaseSource):
         if has_missing:
             unique = [v for v in unique if v != MISSING_LEVEL]
 
-        def default(vals: list[str]) -> list[str]:
-            if declared.get(key) == "numeric":
-                def numeric_key(value: str):
-                    try:
-                        return (0, float(value))
-                    except (TypeError, ValueError):
-                        return (1, 0.0)
-
-                return sorted(vals, key=numeric_key)
-            return sorted(vals, key=natural_sort_key)
-
-        # A DECLARED order (`[schema_keys]` in the project config) wins, and
-        # everything it does not name is appended by the rule above — so a
-        # session added after the file was written appears at the end instead
-        # of vanishing. scidb owns the declaration; this only applies it.
-        order = getattr(self._db, "dataset_schema_key_order", None) or {}
-        if order.get(key):
-            from scifor.project.schema_order import order_levels
-
-            ordered = order_levels(key, unique, declared=order, fallback=default)
+        if key in self._db.dataset_schema_keys:
+            order = {key: [str(v) for v in self._db.distinct_schema_values(key)]}
         else:
-            ordered = default(unique)
+            order = self._db.dataset_schema_key_order or {}
+        from scifor.project.schema_order import order_levels
+
+        ordered = order_levels(
+            key, unique, declared=order,
+            fallback=lambda rest: sorted(rest, key=natural_sort_key),
+        )
         return [*ordered, MISSING_LEVEL] if has_missing else ordered
 
     # ---- metadata --------------------------------------------------------

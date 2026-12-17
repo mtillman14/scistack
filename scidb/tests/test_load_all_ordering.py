@@ -108,8 +108,8 @@ class TestLoadAllOrdering:
             f"Got:      {loaded_subjects}"
         )
 
-    def test_load_all_mixed_alphanumeric_sorted_alphabetically(self, db):
-        """Schema keys with any non-numeric values should be sorted alphabetically."""
+    def test_load_all_mixed_alphanumeric_keeps_the_saved_order(self, db):
+        """Text levels with no order of their own keep the order first saved."""
         # Save with mixed numeric and alphanumeric values
         TestData.save(np.array([1.0]), subject="10", trial="1")
         TestData.save(np.array([2.0]), subject="2", trial="1")
@@ -121,10 +121,9 @@ class TestLoadAllOrdering:
         # Convert to strings for comparison (schema keys may be returned as native types)
         loaded_subjects = [str(v.metadata["subject"]) for v in results]
 
-        # Mixed values → alphabetical sort: "10", "100", "2", "20", "S01"
-        expected_subjects = ["10", "100", "2", "20", "S01"]
+        expected_subjects = ["10", "2", "S01", "20", "100"]
         assert loaded_subjects == expected_subjects, (
-            f"Mixed alphanumeric schema keys not sorted alphabetically.\n"
+            f"Mixed alphanumeric schema keys not in the order saved.\n"
             f"Expected: {expected_subjects}\n"
             f"Got:      {loaded_subjects}"
         )
