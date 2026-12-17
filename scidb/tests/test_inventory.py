@@ -607,11 +607,7 @@ def populate_gaps():
     half missing; C03 exists only at subject level, so every session and
     minute is missing.
     """
-    for subject in ("T01", "T02"):
-        for session in ("BL", "POST"):
-            for minute in ("1", "2"):
-                ArmMinute.save(1.0, group="Traditional", subject=subject,
-                               session=session, minute=minute)
+    # CBrace is saved first, so its levels lead (text levels keep the saved order).
     for session in ("BL", "FIT", "POST"):
         for minute in ("1", "2"):
             ArmMinute.save(1.0, group="CBrace", subject="C01",
@@ -620,6 +616,11 @@ def populate_gaps():
         ArmMinute.save(1.0, group="CBrace", subject="C02",
                        session=session, minute=minute)
     ArmSubject.save(1.0, group="CBrace", subject="C03")
+    for subject in ("T01", "T02"):
+        for session in ("BL", "POST"):
+            for minute in ("1", "2"):
+                ArmMinute.save(1.0, group="Traditional", subject=subject,
+                               session=session, minute=minute)
 
 
 @pytest.fixture
