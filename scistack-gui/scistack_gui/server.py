@@ -769,7 +769,9 @@ def main():
                     f"Loading MATLAB registry ({len(config.matlab_functions)} "
                     f"functions, {len(config.matlab_variables)} variables)..."
                 )
-                matlab_result = matlab_registry.load_from_config(config)
+                matlab_result = matlab_registry.load_from_config(
+                    config, on_progress=_send_progress
+                )
                 logger.info(
                     "MATLAB: %d functions, %d variables",
                     len(matlab_result["matlab_functions"]),
@@ -856,7 +858,9 @@ def main():
             if config.has_matlab:
                 from scistack_gui.matlab import registry as matlab_registry
 
-                matlab_result = matlab_registry.load_from_config(config)
+                matlab_result = matlab_registry.load_from_config(
+                    config, on_progress=_send_progress
+                )
                 logger.info(
                     "MATLAB: %d functions, %d variables",
                     len(matlab_result["matlab_functions"]),

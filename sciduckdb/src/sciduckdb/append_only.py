@@ -286,6 +286,20 @@ def allow_data_delete(duck, reason: str, tables):
 # Wiring: a checking wrapper around the raw duckdb connection
 # ----------------------------------------------------------------------
 
+#: Statements that cannot add or remove a table. Anything else (CREATE,
+#: DROP, ALTER, ROLLBACK undoing one of those, ATTACH, a script of several
+#: statements, something not text) is taken to: a wrong "may" only costs
+#: one repeated lookup, a wrong "cannot" would leave a stale answer.
+_KEEPS_TABLES = re.compile(r"\s*(SELECT|WITH|INSERT|UPDATE|DELETE|BEGIN|COMMIT)\b", re.IGNORECASE)
+
+
+def may_change_tables(sql) -> bool:
+    """Whether running *sql* could change which tables and views exist."""
+    if not isinstance(sql, str) or not _KEEPS_TABLES.match(sql):
+        return True
+    return ";" in sql.rstrip().rstrip(";")
+
+
 
 def guard_statement(duck, raw_con, sql) -> None:
     """Check one statement about to run on ``duck``; log ERROR and re-raise
@@ -320,15 +334,27 @@ class GuardedConnection:
 
     def execute(self, sql, *args, **kwargs):
         guard_statement(self._duck, self._raw, sql)
+        self._note_catalog(sql)
         return self._raw.execute(sql, *args, **kwargs)
 
     def executemany(self, sql, *args, **kwargs):
         guard_statement(self._duck, self._raw, sql)
+        self._note_catalog(sql)
         return self._raw.executemany(sql, *args, **kwargs)
 
     def sql(self, sql, *args, **kwargs):
         guard_statement(self._duck, self._raw, sql)
+        self._note_catalog(sql)
         return self._raw.sql(sql, *args, **kwargs)
+
+    def _note_catalog(self, sql) -> None:
+        """Tell the connection when a statement may add or remove a table,
+        so ``DuckConnection.table_exists`` asks again. Every statement
+        passes here, which is why this is the place."""
+        if may_change_tables(sql):
+            forget = getattr(self._duck, "_forget_known_tables", None)
+            if forget is not None:
+                forget(sql)
 
     query = sql
 

@@ -451,6 +451,8 @@ class CanvasRefreshRequest(BaseModel):
     get_layout_ms: float | None = None
     total_ms: float | None = None
     superseded_by: int | None = None
+    # Earlier refresh requests this one stood in for (frontend latestOnly.ts).
+    coalesced: int | None = None
     settled: int | None = None
     folded: int | None = None
     dropped: list[dict] | None = None

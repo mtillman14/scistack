@@ -1898,6 +1898,7 @@ export interface PortRename {
  * via the `definition` "CanvasRefreshRequest".
  */
 export interface CanvasRefreshRequest {
+  coalesced?: number | null
   discarded?: string | null
   dropped?: object[] | null
   edges?: number | null

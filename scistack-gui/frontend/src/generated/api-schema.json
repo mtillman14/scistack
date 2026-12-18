@@ -295,6 +295,17 @@
     "CanvasRefreshRequest": {
       "description": "One applied canvas refresh (frontend components/DAG/canvasRefreshLog.ts).",
       "properties": {
+        "coalesced": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "discarded": {
           "anyOf": [
             {

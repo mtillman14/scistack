@@ -66,6 +66,8 @@ export interface RefreshStart {
   seq: number
   trigger: string
   startedAt: number
+  /** Earlier asks this refresh stands in for (latestOnly.ts). */
+  coalesced: number
 }
 
 /** An on-screen item the overlay keeps or leaves out. */
@@ -88,6 +90,8 @@ export interface RefreshReport {
   total_ms: number
   /** A newer refresh had already started when this one came back. */
   superseded_by: number | null
+  /** Earlier asks this refresh stood in for: they were never sent. */
+  coalesced: number
   /** Why this refresh was not drawn; null when it was. */
   discarded: DiscardReason | null
   /** Pending adds missing from a snapshot that started after their confirm
@@ -131,9 +135,9 @@ export class CanvasRefreshLog {
   private lastAppliedSeq = 0
 
   /** A refresh is starting; returns its handle. */
-  start(trigger: string, now: number): RefreshStart {
+  start(trigger: string, now: number, coalesced = 0): RefreshStart {
     this.seq += 1
-    return { seq: this.seq, trigger, startedAt: now }
+    return { seq: this.seq, trigger, startedAt: now, coalesced }
   }
 
   /** The newest refresh number handed out. */
@@ -178,6 +182,7 @@ export class CanvasRefreshLog {
       get_layout_ms: Math.round(timings.get_layout_ms),
       total_ms: Math.round(now - start.startedAt),
       superseded_by: this.seq > start.seq ? this.seq : null,
+      coalesced: start.coalesced,
       discarded: reason,
       dropped: [],
       settled: 0,
@@ -314,6 +319,7 @@ export class CanvasRefreshLog {
       get_layout_ms: Math.round(timings.get_layout_ms),
       total_ms: Math.round(now - start.startedAt),
       superseded_by: this.seq > start.seq ? this.seq : null,
+      coalesced: start.coalesced,
       discarded: null,
       dropped,
       settled,

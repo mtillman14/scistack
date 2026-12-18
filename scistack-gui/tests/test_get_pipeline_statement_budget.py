@@ -16,10 +16,12 @@ from scistack_gui.services.pipeline_service import get_pipeline_graph
 #: already exist: 47% of the build). 166 once tables.ensure ran each table's
 #: DDL once per open; 147 once the root-row check did too; 126 once the
 #: outdated check reused canvas_variants' cards; 122 once the build read
-#: scidb_current_record() once (current_record_snapshot; all 2026-12-08).
+#: scidb_current_record() once (current_record_snapshot; all 2026-12-08);
+#: 101 once DuckConnection.table_exists remembered its answers (2026-12-18,
+#: .claude/plan-get-pipeline-pileup.md).
 #: Plus ~10% headroom. Lower it as repeats are removed; never raise it
 #: without saying why here.
-BUDGET = 134
+BUDGET = 111
 
 
 def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys):

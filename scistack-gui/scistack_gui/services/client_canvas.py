@@ -17,7 +17,9 @@ and reports every applied refresh here:
   the extension's ``.duckdb`` watcher, ``dag_updated:server`` = a server
   push, ``effect:graph_version=N`` = mount / scope switch / bumpGraph),
   counts, timings, and ``a newer refresh #N had started`` when one was in
-  flight.
+  flight; ``stood in for N earlier request(s)`` when the canvas asked again
+  while a refresh was out and sent only the last ask (frontend latestOnly.ts,
+  2026-12-18).
 - INFO, a refresh that was NOT drawn: ``DISCARDED`` with the reason.
   ``scope_changed`` = the user had left that canvas by the time it came back;
   ``newer_applied`` = a newer refresh was already on screen. Drawing either
@@ -104,7 +106,7 @@ def report_canvas_refresh(params: dict[str, Any]) -> dict[str, Any]:
 
     ``params``: ``seq``, ``trigger``, ``scope``, ``nodes``, ``edges``,
     ``get_pipeline_ms``, ``get_layout_ms``, ``total_ms``, ``superseded_by``,
-    ``settled``, ``folded``, ``dropped`` (a list of ``{kind, id, age_ms,
+    ``coalesced`` (earlier requests this one stood in for), ``settled``, ``folded``, ``dropped`` (a list of ``{kind, id, age_ms,
     confirm_after_start_ms, verdict}``), ``kept`` (same shape: stale items the
     overlay drew from the screen), ``suppressed`` and ``returned`` (``{kind,
     id}``: deletes left out / deletes the server still draws) and
@@ -117,6 +119,7 @@ def report_canvas_refresh(params: dict[str, Any]) -> dict[str, Any]:
     superseded_by = params.get("superseded_by")
     settled = _int(params.get("settled"), 0)
     folded = _int(params.get("folded"), 0)
+    coalesced = _int(params.get("coalesced"), 0)
     dropped = _items(params, "dropped")
     kept = _items(params, "kept")
     suppressed = _items(params, "suppressed")
@@ -139,7 +142,7 @@ def report_canvas_refresh(params: dict[str, Any]) -> dict[str, Any]:
     logger.info(
         "[client] canvas refresh #%d (%s, scope=%s): applied %d node(s), %d "
         "edge(s); get_pipeline %d ms + get_layout %d ms = %d ms; pending "
-        "settled %d, folded %d, wiped %d%s%s",
+        "settled %d, folded %d, wiped %d%s%s%s",
         seq,
         trigger,
         scope,
@@ -156,6 +159,9 @@ def report_canvas_refresh(params: dict[str, Any]) -> dict[str, Any]:
         else "",
         f"; a newer refresh #{_int(superseded_by)} had started"
         if superseded_by is not None
+        else "",
+        f"; stood in for {coalesced} earlier request(s) that were never sent"
+        if coalesced
         else "",
     )
     _log_position_sources(seq, scope, params)

@@ -7,8 +7,10 @@ Called by both JSON-RPC handlers (server.py) and FastAPI routes (api/pipeline.py
 
 from __future__ import annotations
 
+import copy
 import inspect
 import logging
+import threading
 import time
 
 from scidb.model.roles import endpoint_kind
@@ -17,6 +19,26 @@ from scistack_gui.domain.display_order import display_sorted
 from scistack_gui.ids import ROOT_SCOPE
 
 logger = logging.getLogger(__name__)
+
+
+class _Build:
+    """One graph build and the requests waiting for its result."""
+
+    __slots__ = ("done", "result", "error", "waiters")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.result: dict | None = None
+        self.error: BaseException | None = None
+        self.waiters = 1
+
+
+#: The build RUNNING for each key, and the one build QUEUED behind it. This is
+#: the one owner of "is a graph build for this canvas already under way"
+#: (.claude/plan-get-pipeline-pileup.md).
+_builds_lock = threading.Lock()
+_running: dict[tuple, _Build] = {}
+_queued: dict[tuple, _Build] = {}
 
 
 def get_pipeline_graph(
@@ -28,9 +50,85 @@ def get_pipeline_graph(
 ) -> dict:
     """Build the pipeline graph (nodes + edges) for one SCOPE.
 
+    At most one build runs per (database, scope, options), with at most one
+    more queued behind it. 2026-12-18: every tab switch and ``dag_updated``
+    started its own build on its own thread, 22 ran at once on the one DuckDB
+    connection, and each took 4-8 minutes, about 90% of it lock wait.
+
+    A request never receives a build that started before it arrived: such a
+    build may predate the write the request is reacting to (the same rule as
+    the frontend's requestCoalescer, which a stale shared read taught on
+    2026-12-08). A request that arrives while a build runs therefore waits
+    for the queued build, which starts when the running one ends, and every
+    request that arrives in that time shares it.
+    """
+    key = (id(db), pipeline_id, bool(run_states), bool(include_history))
+    arrived = time.perf_counter()
+    with _builds_lock:
+        ahead = _running.get(key)
+        if ahead is None:
+            mine = _running[key] = _Build()
+            shared = False
+        else:
+            mine = _queued.get(key)
+            shared = mine is not None
+            if mine is None:
+                mine = _queued[key] = _Build()
+            else:
+                mine.waiters += 1
+    if shared:
+        mine.done.wait()
+        logger.info(
+            "[pipeline] get_pipeline scope=%s: shared a queued build with %d other "
+            "request(s), %.0f ms",
+            pipeline_id,
+            mine.waiters - 1,
+            (time.perf_counter() - arrived) * 1000,
+        )
+        if mine.error is not None:
+            raise mine.error
+        # Each request serialises its own reply; no two threads hold one dict.
+        return copy.deepcopy(mine.result)
+
+    if ahead is not None:
+        ahead.done.wait()
+    waited_ms = (time.perf_counter() - arrived) * 1000
+    started = time.perf_counter()
+    try:
+        mine.result = _build_pipeline_graph(
+            db, pipeline_id, run_states=run_states, include_history=include_history
+        )
+        return mine.result
+    except BaseException as exc:
+        mine.error = exc
+        raise
+    finally:
+        with _builds_lock:
+            # The queued build becomes the running one in the same step, so a
+            # request arriving now queues behind it and cannot start a third.
+            following = _queued.pop(key, None)
+            if following is None:
+                _running.pop(key, None)
+            else:
+                _running[key] = following
+        mine.done.set()
+        logger.info(
+            "[pipeline] get_pipeline scope=%s: built in %.0f ms for %d request(s)%s%s",
+            pipeline_id,
+            (time.perf_counter() - started) * 1000,
+            mine.waiters,
+            f"; waited {waited_ms:.0f} ms behind a running build" if ahead is not None else "",
+            "; FAILED" if mine.error is not None else "",
+        )
+
+
+def _build_pipeline_graph(
+    db, pipeline_id: str, *, run_states: bool, include_history: bool
+) -> dict:
+    """One graph build, unshared.
+
     Delegates to graph_service.build_graph which already orchestrates
-    domain modules. This service function provides a stable entry point
-    for both protocol adapters.
+    domain modules.
 
     Failures are logged here before propagating. FastAPI runs the sync
     handler on a threadpool thread, so an uncaught exception surfaces only

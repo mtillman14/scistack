@@ -31,6 +31,7 @@ from scistack_gui.matlab.parser import (
 
 if TYPE_CHECKING:
     from scistack_gui.project.config import SciStackConfig
+    from scistack_gui.project.registry import ProgressCallback
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +128,49 @@ def _deregister_stale_matlab_variables() -> None:
             registry._variable_sources.pop(name, None)
 
 
-def load_from_config(config: SciStackConfig) -> dict:
+# Seconds between two progress messages of one MATLAB scan. Far under the
+# extension's 60 s startup inactivity window, and coarse enough that a
+# 700-file scan reports a few dozen lines instead of 700.
+_PROGRESS_INTERVAL_S = 2.0
+
+
+def _progress_reporter(on_progress: "ProgressCallback | None"):
+    """Return ``report(done, total, what)`` for one scan's file loops.
+
+    The first call always reports; later ones at most every
+    ``_PROGRESS_INTERVAL_S``. Time-throttled, not every-N-files, because the
+    thing being guarded is a wall-clock silence: on a network drive N files
+    can take arbitrarily long.
+    """
+    import time
+
+    last = [float("-inf")]
+
+    def report(done: int, total: int, what: str) -> None:
+        if on_progress is None:
+            return
+        now = time.monotonic()
+        if now - last[0] < _PROGRESS_INTERVAL_S:
+            return
+        last[0] = now
+        on_progress(f"Scanning MATLAB {what} {done}/{total}")
+
+    return report
+
+
+def load_from_config(
+    config: SciStackConfig, on_progress: "ProgressCallback | None" = None
+) -> dict:
     """Scan configured MATLAB paths, parse .m files, populate registries.
 
     Also creates Python surrogate classes for each MATLAB variable so the
     DAG graph builder can reference them.
+
+    *on_progress*, if given, hears about the scan as it advances (the
+    server's startup passes ``_send_progress``). The extension kills a
+    server that is silent for 60 s, and a folder scan of several hundred
+    ``.m`` files on a network drive takes longer than that — it died at
+    646/690 (afl.duckdb, 2026-12-18) while working normally.
 
     Returns a summary dict.
     """
@@ -159,6 +198,7 @@ def load_from_config(config: SciStackConfig) -> dict:
     _matlab_path_inputs.clear()
     _matlab_parameters.clear()
     _load_errors.clear()
+    report = _progress_reporter(on_progress)
 
     # --- Function files (explicit matlab.functions config) ---
     logger.info(
@@ -172,6 +212,7 @@ def load_from_config(config: SciStackConfig) -> dict:
             len(config.matlab_functions),
             path,
         )
+        report(idx + 1, len(config.matlab_functions), "function files")
         info = parse_matlab_function(path)
         if info is not None:
             _register_matlab_function(info)
@@ -200,6 +241,7 @@ def load_from_config(config: SciStackConfig) -> dict:
             len(config.matlab_variables),
             path,
         )
+        report(idx + 1, len(config.matlab_variables), "variable files")
         var_name = parse_matlab_variable(path)
         if var_name is not None:
             _register_matlab_variable(var_name, path)
@@ -217,7 +259,7 @@ def load_from_config(config: SciStackConfig) -> dict:
     # --- Unified sources (folder-scan fallback: no functions/variables
     # split available, each file classified individually by content) ---
     if config.matlab_sources:
-        load_from_sources(config.matlab_sources)
+        load_from_sources(config.matlab_sources, on_progress)
 
     # --- TOML-declared variables need real classdef files ---
     # Deliberately LAST: every source of hand-written classdefs has been
@@ -459,11 +501,14 @@ def _warn_non_literal(name: str, path: Path, kind: str) -> None:
     )
 
 
-def load_from_sources(paths: list[Path]) -> None:
+def load_from_sources(
+    paths: list[Path], on_progress: "ProgressCallback | None" = None
+) -> None:
     """Classify and register each .m file in *paths* individually.
 
     Used for folder-scan discovery, where files haven't been pre-sorted
     into ``matlab.functions``/``matlab.variables`` by an explicit config.
+    *on_progress*: see :func:`load_from_config`.
     """
     import time
 
@@ -472,7 +517,9 @@ def load_from_sources(paths: list[Path]) -> None:
     logger.info("[matlab_registry] Classifying %d unified MATLAB source file(s)", len(paths))
     _t0 = time.perf_counter()
     _stats0 = classify_cache_stats()
+    report = _progress_reporter(on_progress)
     for idx, path in enumerate(paths):
+        report(idx + 1, len(paths), "source files")
         logger.debug(
             "[matlab_registry] Classifying source file %d/%d: %s",
             idx + 1,

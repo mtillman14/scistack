@@ -64,6 +64,7 @@ import { formatLocation } from '../Sidebar/sourceLocation'
 import { applyDagreLayout } from '../../layout'
 import { positionSources } from '../../positionSources'
 import { CanvasRefreshLog, edgeMatchKey, nodeMatchKey, overlayEdges, overlayNodes } from './canvasRefreshLog'
+import { LatestOnly } from './latestOnly'
 import { callBackend, isVSCodeMode, pageUndo, seedUndo } from '../../api'
 import { newChange, type Change } from '../../undo'
 import { useUndoShortcuts } from '../../hooks/useUndo'
@@ -238,8 +239,8 @@ export default function PipelineDAG() {
   const [showHistory, setShowHistory] = useState(false)
   const showHistoryRef = useRef(false)
 
-  const fetchPipeline = useCallback(async (trigger: string = 'unknown') => {
-    const refresh = refreshLog.current.start(trigger, performance.now())
+  const fetchPipelineNow = useCallback(async (trigger: string, coalesced: number) => {
+    const refresh = refreshLog.current.start(trigger, performance.now(), coalesced)
     const requestedScope = currentScope
     // Checked after each await and before anything takes effect, because the
     // canvas may have moved on while this was out. Report it, so a dropped
@@ -378,6 +379,21 @@ export default function PipelineDAG() {
     }
 
   }, [setNodes, setEdges, fitView, currentScope, getDirtyPatch])
+
+  // One refresh out at a time, one more waiting (latestOnly.ts): quick tab
+  // switches and dag_updated bursts used to send a get_pipeline each. The
+  // waiting one runs the fetch current THEN, so it draws the open scope.
+  // fetchPipeline is still rebuilt with fetchPipelineNow, because the effect
+  // below refetches on a scope switch by watching it.
+  const fetchNowRef = useRef(fetchPipelineNow)
+  fetchNowRef.current = fetchPipelineNow
+  const refreshGate = useRef<LatestOnly | null>(null)
+  if (refreshGate.current === null) {
+    refreshGate.current = new LatestOnly((trigger, coalesced) => fetchNowRef.current(trigger, coalesced))
+  }
+  const fetchPipeline = useCallback((trigger: string = 'unknown') => {
+    refreshGate.current!.request(trigger)
+  }, [fetchPipelineNow])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Leaving a canvas takes its nodes off the screen straight away. Until the new
   // canvas loads (about a second in the 2026-11-04 log) they would otherwise stay

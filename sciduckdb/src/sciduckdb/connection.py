@@ -346,6 +346,11 @@ class DuckConnection:
         # Statements through this connection that changed rows (see
         # ``write_count``).
         self._write_count: int = 0
+        # ``table_exists`` answers, kept until a statement that may add or
+        # remove a table runs (``_forget_known_tables``); the generation
+        # stops an answer read before such a statement being stored after it.
+        self._known_tables: dict[str, bool] = {}
+        self._tables_generation: int = 0
         # Every statement that reaches DuckDB through this connection is
         # checked against the append-only rule (plan D1, D10, D11; owner:
         # sciduckdb.append_only). There is no switch to turn it off (D3).
@@ -1158,12 +1163,40 @@ class DuckConnection:
                 self._note_statement("fetchdf_if_open", sql, 0.0, started)
 
     def table_exists(self, name: str) -> bool:
-        """Whether a table or view called ``name`` exists."""
+        """Whether a table or view called ``name`` exists.
+
+        Asked of the database once per name, then remembered until a
+        statement that may add or remove a table runs on this connection
+        (``sciduckdb.append_only.may_change_tables``; every statement passes
+        that check) or the file is reopened. While this process has the file
+        open no other process can change it. 2026-12-18: one canvas build
+        asked about 80 times, from some 20 callers, for tables that had not
+        changed; with 22 builds queued on the connection each ask waited its
+        turn.
+        """
+        known = self._known_tables.get(name)
+        if known is not None:
+            return known
+        generation = self._tables_generation
         rows = self.fetchall(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
             [name],
         )
-        return rows[0][0] > 0
+        exists = rows[0][0] > 0
+        if generation == self._tables_generation:
+            self._known_tables[name] = exists
+        return exists
+
+    def _forget_known_tables(self, why) -> None:
+        """A statement that may add or remove a table is about to run (or the
+        file was reopened): ``table_exists`` asks the database again."""
+        self._tables_generation += 1
+        if self._known_tables:
+            logger.debug(
+                "table_exists: forgot %d remembered answer(s) before: %s",
+                len(self._known_tables), _truncate_sql(why) if isinstance(why, str) else why,
+            )
+            self._known_tables = {}
 
     # ------------------------------------------------------------------
     # Direct query access
@@ -1217,6 +1250,7 @@ class DuckConnection:
             self._commit_log_ready = None
             self._n_since_open = 0
             self._open_memo = {}
+            self._forget_known_tables("reopen")
 
     def __enter__(self):
         """Enter context manager."""

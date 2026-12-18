@@ -61,22 +61,54 @@ def test_startup_discovery_reports_progress_per_module():
     main_fn = next(
         n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "main"
     )
-    calls = [
-        n
-        for n in ast.walk(main_fn)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "load_from_config"
-        and isinstance(n.func.value, ast.Name)
-        and n.func.value.id == "registry"
+    # Both registries: the MATLAB folder scan had no progress at all, and a
+    # 690-file scan on a network drive was killed at file 646 while working
+    # normally (afl.duckdb, 2026-12-18).
+    for owner in ("registry", "matlab_registry"):
+        calls = [
+            n
+            for n in ast.walk(main_fn)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "load_from_config"
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == owner
+        ]
+        assert calls, f"server.main no longer calls {owner}.load_from_config"
+        for call in calls:
+            kw = {k.arg: k.value for k in call.keywords}
+            assert (
+                isinstance(kw.get("on_progress"), ast.Name)
+                and kw["on_progress"].id == "_send_progress"
+            ), f"{owner}.load_from_config at line {call.lineno} lacks on_progress=_send_progress"
+
+
+def test_matlab_source_scan_reports_progress_throughout(tmp_path, monkeypatch):
+    """A long ``.m`` folder scan must never be silent for a whole inactivity
+    window: it reports at the first file and again whenever
+    ``_PROGRESS_INTERVAL_S`` has passed, however many files that took.
+    """
+    from scistack_gui.matlab import registry as matlab_registry
+
+    paths = []
+    for i in range(6):
+        p = tmp_path / f"script{i}.m"
+        p.write_text("x = 1;\n", encoding="utf-8")
+        paths.append(p)
+
+    # Each file "takes" 1.5 s against a 2 s interval.
+    clock = iter(1.5 * i for i in range(100))
+    monkeypatch.setattr("time.monotonic", lambda: next(clock))
+    monkeypatch.setattr(matlab_registry, "_PROGRESS_INTERVAL_S", 2.0)
+
+    seen: list[str] = []
+    matlab_registry.load_from_sources(paths, on_progress=seen.append)
+
+    assert seen == [
+        "Scanning MATLAB source files 1/6",
+        "Scanning MATLAB source files 3/6",
+        "Scanning MATLAB source files 5/6",
     ]
-    assert calls, "server.main no longer calls registry.load_from_config"
-    for call in calls:
-        kw = {k.arg: k.value for k in call.keywords}
-        assert (
-            isinstance(kw.get("on_progress"), ast.Name)
-            and kw["on_progress"].id == "_send_progress"
-        ), f"registry.load_from_config at line {call.lineno} lacks on_progress=_send_progress"
 
 
 def test_load_from_config_forwards_progress_to_module_imports(tmp_path, monkeypatch):

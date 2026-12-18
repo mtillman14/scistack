@@ -152,6 +152,8 @@
     "src/components/DAG/placementBadges.test.ts",
     "src/components/DAG/canvasRefreshLog.ts",
     "src/components/DAG/canvasRefreshLog.test.ts",
+    "src/components/DAG/latestOnly.ts",
+    "src/components/DAG/latestOnly.test.ts",
     "src/components/DAG/runFailures.ts",
     "src/components/DAG/runFailures.test.ts",
     "src/components/DAG/nodeSelection.ts",

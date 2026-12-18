@@ -204,3 +204,20 @@ def test_the_overlay_says_what_it_kept_left_out_and_what_came_back(logged):
     assert "left out 1 just-deleted item(s)" in infos[2] and "var__FilteredEMG" in infos[2]
     (warn,) = warns
     assert "the deleted edge e__a__b came back" in warn
+
+
+def test_a_refresh_that_stood_in_for_others_says_so(caplog):
+    """2026-12-18: 22 get_pipeline builds at once after quick tab switches.
+    The canvas now sends the last ask only; the log says how many it folded."""
+    import logging
+
+    from scistack_gui.services.client_canvas import report_canvas_refresh
+
+    with caplog.at_level(logging.INFO):
+        report_canvas_refresh(
+            {"seq": 3, "trigger": "effect:graph_version=0", "scope": "main", "coalesced": 4}
+        )
+        report_canvas_refresh({"seq": 4, "trigger": "dag_updated:server", "scope": "main"})
+    lines = [r.getMessage() for r in caplog.records if "canvas refresh #" in r.getMessage()]
+    assert "stood in for 4 earlier request(s) that were never sent" in lines[0]
+    assert "stood in for" not in lines[1]

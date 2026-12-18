@@ -184,11 +184,7 @@ class VersionedStore:
         )
 
     def table_exists(self, db) -> bool:
-        row = db._duck.fetchone(
-            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
-            [self.table],
-        )
-        return bool(row and row[0])
+        return db._duck.table_exists(self.table)
 
     # ---- names ----------------------------------------------------------
 
