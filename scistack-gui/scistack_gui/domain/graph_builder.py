@@ -265,6 +265,16 @@ def path_input_bindings_by_fkey(path_inputs: dict) -> dict[FnKey, dict[str, str]
     return out
 
 
+def is_live_row(row: dict) -> bool:
+    """Whether a recorded variant row is in the LIVE database: scidb's
+    ``live_record_count`` (``provenance.query.pipeline_variants``), the one
+    owner. A row whose every record was deleted, cleared or superseded is
+    history: kept in the database, not drawn. A row without the field (a
+    synthesized or hand-built one) is live."""
+    count = row.get("live_record_count")
+    return count is None or count > 0
+
+
 def _one_row_per_variant(rows: list) -> list:
     """A node's recorded rows with one kept per call id, constants and run
     options: what one chip names.
@@ -407,6 +417,9 @@ def group_call_sites_by_wiring(
     member_map: dict[str, list[str]] = {}
     group_member_states: dict[FnKey, list[str]] = defaultdict(list)
     n_history_rows = 0
+    n_gone_rows = 0
+    gone_calls: set[str] = set()
+    gone_gkeys: set[FnKey] = set()
 
     pi_by_fkey = path_input_bindings_by_fkey(agg.path_inputs)
     for fkey in sorted(agg.fn_input_params.keys()):
@@ -455,6 +468,16 @@ def group_call_sites_by_wiring(
         if fkey in historical_fkeys or fkey in removed_constants:
             n_history_rows += len(rows)
             rows = []
+        # The canvas shows the live database (2026-12-17): a call whose data
+        # was cleared, deleted or superseded draws no row. Per ROW, before the
+        # one-per-call fold below, so a call that still holds one of its
+        # outputs keeps its chip.
+        gone = [row for row in rows if not is_live_row(row)]
+        if gone:
+            n_gone_rows += len(gone)
+            gone_calls.add(fn_node_id(fn, cid))
+            gone_gkeys.add(gkey)
+            rows = [row for row in rows if is_live_row(row)]
         for row in rows:
             grouped.fn_variants_map[gkey].append(
                 {
@@ -484,13 +507,17 @@ def group_call_sites_by_wiring(
     for gkey, rows in grouped.fn_variants_map.items():
         grouped.fn_variants_map[gkey] = _one_row_per_variant(rows)
     n_kept = sum(len(rows) for rows in grouped.fn_variants_map.values())
-    if n_history_rows or n_kept != n_rows:
+    if n_history_rows or n_gone_rows or n_kept != n_rows:
         logger.debug(
             "[graph_builder] variant rows: %d drawn; left out %d of a wiring "
-            "the node no longer has, %d repeating a call for another output",
+            "the node no longer has, %d repeating a call for another output, "
+            "%d with no live data (deleted, cleared or superseded; history "
+            "kept) from call site(s) %s",
             n_kept,
             n_history_rows,
             n_rows - n_kept,
+            n_gone_rows,
+            sorted(gone_calls),
         )
     _mark_distinguishing_options(grouped.fn_variants_map)
 
@@ -574,6 +601,20 @@ def group_call_sites_by_wiring(
         )
         if "pending" not in group_member_states[gkey]:
             group_member_states[gkey].append("pending")
+
+    # A node that ran and holds nothing now (cleared, deleted, superseded) says
+    # so: one bare "not run" row when no value row above already does (user
+    # decision 2026-12-17). The row names no input or variant; the node's
+    # colour stays its call sites' own.
+    for gkey in sorted(gone_gkeys):
+        if not grouped.fn_variants_map[gkey]:
+            grouped.fn_variants_map[gkey].append(
+                {"constants": {}, "state": "pending", "staged": True}
+            )
+            logger.debug(
+                "[graph_builder] %s: every recorded run is history; drawn as not run",
+                fn_node_id(*gkey),
+            )
 
     # Group own state = worst member state (including any synthesized
     # pending row) — then re-propagated through the DAG on the GROUPED
@@ -1292,6 +1333,10 @@ def _values_not_run(
         if fkey in historical_fkeys:
             continue
         for row in agg.fn_variants_map.get(fkey, []):
+            # A value whose only runs are history (is_live_row) has not been
+            # run as far as the live database goes: it gets its staged row.
+            if not is_live_row(row):
+                continue
             for arg, value in (row.get("constants") or {}).items():
                 recorded[(gkey, arg)].append(value)
     out: list[tuple[FnKey, str, str]] = []
@@ -4281,6 +4326,77 @@ def mark_output_groups(nodes: list[dict]) -> int:
             data["outputGroups"] = groups
             marked += 1
             break
+    return marked
+
+
+def mark_unreflected_run_options(nodes: list[dict]) -> int:
+    """Stamp ``unreflectedRunOptions`` on function nodes whose stored
+    ``distribute`` / ``as_table`` differ from what their most recently saved
+    LIVE run used.
+
+    The node's options are intent (``_node_config``); a recorded row is fact.
+    They may differ on purpose (the option was changed and not run yet, or a
+    script ran with its own). Status then reads the node as not run, with
+    nothing saying why: the same silence :func:`mark_unused_intent` removes
+    for column selections (2026-12-17, docs/claude/live-vs-history.md).
+
+    Per NODE, from its own variant rows, never per function name: two nodes
+    of one function may state different options (pandas.read_excel per sheet).
+    Only live rows are on a node, so a cleared node is never marked.
+
+    ``unreflectedRunOptions`` is ``{option: {"stated", "recorded"}}``.
+    ``True`` (every input / the default target) agrees with any recorded
+    non-empty value: it names no specific one to disagree with.
+    Pure: no I/O. Returns the number of nodes marked.
+    """
+    from scidb.run.foreach_config import RunOptions
+    from scifor.distribute import distribute_option
+
+    marked = 0
+    for n in nodes:
+        if n.get("type") != "functionNode":
+            continue
+        data = n.get("data") or {}
+        recorded_rows = [
+            r for r in data.get("variants") or [] if not r.get("staged") and r.get("last_saved")
+        ]
+        if not recorded_rows:
+            continue
+        last = max(recorded_rows, key=lambda r: str(r["last_saved"]))
+        stated = RunOptions.from_config(data.get("runOptions"))
+        differs: dict = {}
+
+        stated_dist = distribute_option(stated.distribute)
+        recorded_dist = distribute_option(last.get("distribute"))
+        if stated_dist != recorded_dist and not (stated_dist is True and recorded_dist):
+            differs["distribute"] = {"stated": stated_dist, "recorded": recorded_dist}
+
+        recorded_table = sorted(last.get("as_table") or [])
+        stated_table = stated.as_table
+        if stated_table is True:
+            table_differs = not recorded_table
+        else:
+            table_differs = sorted(stated_table or []) != recorded_table
+        if table_differs:
+            differs["as_table"] = {
+                "stated": stated_table if stated_table is True else sorted(stated_table or []),
+                "recorded": recorded_table,
+            }
+
+        if differs:
+            data["unreflectedRunOptions"] = differs
+            marked += 1
+            logger.info(
+                "[graph_builder] %s: stored run options not reflected by its last "
+                "saved run (call %s, saved %s): %s",
+                n["id"],
+                last.get("call_id"),
+                last.get("last_saved"),
+                "; ".join(
+                    f"{k}: stated {d['stated']!r}, recorded {d['recorded']!r}"
+                    for k, d in differs.items()
+                ),
+            )
     return marked
 
 

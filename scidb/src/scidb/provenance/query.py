@@ -1577,7 +1577,9 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     latest" must keep each location's own newest version, or a subject never
     re-run under the newest code silently disappears from the figure.
 
-    Both are computed over **every** non-excluded record of the relevant type,
+    Both are computed over **every** non-excluded record of the relevant type
+    that still has data (a save event; a deleted or cleared version is not
+    numbered),
     not just over ``record_ids``, so a caller asking about a subset gets the same
     labels as one asking about everything.
     """
@@ -1635,10 +1637,25 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     # resulting figure wrong. Computed over every non-excluded record of the
     # type — not just the requested ones — so a subset request labels the same
     # way a full one does.
+    #
+    # Over the records that still HAVE DATA (a save event), like every other
+    # version label (`function_versions` joins `_record_save`; a stored pin
+    # names code by hash, variant_pins). A version whose records were all
+    # deleted or cleared is history: it took "v1" and made the type read as
+    # holding two versions after a clear and one re-run (2026-12-17,
+    # docs/claude/live-vs-history.md).
+    saved = saved_at_batch(duck, all_rids)
     fn_version_of: dict = {}  # record_id -> "vN"
     ambiguous: list = []  # types holding more than one function version
+    history_versions: dict = {}  # type -> [fn_hash, ...] with no data left
     for vtype, bucket in by_type.items():
-        by_hash, ordered, _latest = _order_versions(bucket, versions)
+        with_data = [rid for rid in bucket if rid in saved]
+        by_hash, ordered, _latest = _order_versions(with_data, versions)
+        if len(with_data) != len(bucket):
+            all_hashes = _order_versions(bucket, versions)[1]
+            gone = [h for h in all_hashes if h not in by_hash]
+            if gone:
+                history_versions[vtype] = gone
         if len(ordered) < 2:
             continue
         ambiguous.append((vtype, ordered))
@@ -1662,7 +1679,6 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     chain_fn_names = {name for chain in chains.values() for name in chain}
     ordinals = code_version_ordinals(duck, chain_fn_names)
     run_axes = run_option_axes(duck, chain_fn_names)
-    saved = saved_at_batch(duck, all_rids)
 
     # --- is_latest: resolved per LOCATION, over the WHOLE chain ---
     # Deliberately NOT type-wide, unlike the ordinals above. Pinning "the
@@ -1753,6 +1769,14 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
             len(ambiguous),
             sample,
             f" (+{len(ambiguous) - 3} more)" if len(ambiguous) > 3 else "",
+        )
+
+    if history_versions:
+        logger.debug(
+            "variant_identity: %d type(s) have function version(s) with no data "
+            "left (deleted or cleared), not numbered: %s",
+            len(history_versions),
+            {t: [h[:12] for h in hs] for t, hs in sorted(history_versions.items())},
         )
 
     # --- assemble, for the requested records only ---
@@ -3337,8 +3361,16 @@ def config_call_id(fn_name: str, cfg: dict) -> str:
     ).call_id
 
 
-def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
+def pipeline_variants(
+    duck, output_type: str | None = None, *, include_history: bool = False
+) -> list[dict]:
     """Distinct pipeline step variants, derived from the graph.
+
+    **Scope: live by default** (docs/claude/live-vs-history.md). A variant none
+    of whose records is current (``live_record_count == 0``: deleted, cleared
+    or superseded) is history and is returned only with ``include_history``.
+    A reader that needs every call a project ever made (identity, adoption,
+    re-running a recorded call) passes ``include_history=True`` and says why.
 
     A variant is one ``(output_type, function_name, input_types, constants,
     glue, run options)`` combination — config-level (fn-hash- and
@@ -3357,7 +3389,9 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
     ``run_options`` (:func:`run_options_label`), ``output_num`` (int|None),
     ``record_count`` (distinct output records), ``function_hash``, and — added
     2026-09-22, see :func:`_annotate_variants` — ``first_saved``,
-    ``last_saved``, ``schema_ids``, ``current`` and ``current_record_count``.
+    ``last_saved``, ``schema_ids``, ``current``, ``current_record_count`` and
+    ``live_record_count`` (its records that are current by THE rule,
+    ``scidb_current_record()``; 0 = the variant is history only).
 
     ``output_num`` names which output OF THE INVOCATION a record is, which is
     the signature slot only sometimes; see ``get_aggregated_variants`` for the
@@ -3582,7 +3616,15 @@ def pipeline_variants(duck, output_type: str | None = None) -> list[dict]:
         timings,
         extra=f"{len(inv_rows)} invocation(s) -> {len(annotated)} variant(s)",
     )
-    return annotated
+    if include_history:
+        return annotated
+    live = [v for v in annotated if v["live_record_count"] > 0]
+    if len(live) != len(annotated):
+        Log.debug(
+            f"pipeline_variants: {len(annotated) - len(live)} history-only variant(s) "
+            f"left out of {len(annotated)} (include_history=False)"
+        )
+    return live
 
 
 def run_steps_by_invocation(duck) -> dict[str, list[str]]:
@@ -3705,12 +3747,31 @@ def _annotate_variants(duck, groups: dict, group_records: dict) -> list[dict]:
         ):
             schema_of[rid] = sid
     superseded = run_option_superseded_records(duck, all_rids) if all_rids else set()
+    # Which records are LIVE: THE rule, `scidb_current_record() WHERE
+    # is_current` (current_record_ids). It starts from save events, so a
+    # record whose data a delete or a clear removed is absent, and it applies
+    # every supersession rule, not the run-option one alone.
+    from scidb.model.log import Log
+
+    types = sorted({info["output_type"] for info in groups.values()})
+    is_current_at = _VERDICT_COLUMNS.index("is_current")
+    live_ids = (
+        {row[0] for row in _current_record_rows(duck, types) if row[is_current_at]}
+        if types
+        else set()
+    )
+    history_only = []
 
     out = []
     for gkey, info in groups.items():
         rids = group_records[gkey]
         times = sorted(t for t in (stamps.get(r) for r in rids) if t is not None)
         live = rids - superseded
+        # `current` below stays the run-option verdict alone (`scidb
+        # variants` words it "SUPERSEDED (an older run-option set)").
+        live_now = rids & live_ids
+        if not live_now:
+            history_only.append(f"{info['function_name']}/{info['call_id']}->{info['output_type']}")
         out.append(
             {
                 **info,
@@ -3727,7 +3788,18 @@ def _annotate_variants(duck, groups: dict, group_records: dict) -> list[dict]:
                 # keep others.
                 "current": len(live) == len(rids),
                 "current_record_count": len(live),
+                # How many of its records a reader of the LIVE database sees.
+                # 0 = history only: kept and auditable, not drawn as a canvas
+                # variant row (graph_builder.is_live_row, 2026-12-17).
+                "live_record_count": len(live_now),
             }
+        )
+    if history_only:
+        Log.debug(
+            f"pipeline_variants: {len(history_only)} of {len(out)} variant(s) are "
+            f"history only (no record of theirs is current: deleted, cleared or "
+            f"superseded; docs/claude/live-vs-history.md), e.g. "
+            f"{sorted(history_only)[:5]}"
         )
     return out
 

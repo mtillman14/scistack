@@ -913,7 +913,7 @@ def _record_new_wirings(db, renamed: dict, mapping: dict[str, str]) -> int:
     if not renamed:
         return 0
     reverse = {new: old for old, new in mapping.items()}
-    agg = build_aggregate(db, db.get_aggregated_variants())
+    agg = build_aggregate(db, db.get_aggregated_variants(include_history=True))  # carried history
     pi = gb.path_input_bindings_by_fkey(agg.path_inputs)
     node_of_old = {}
     for bare, (new_id, _label) in renamed.items():

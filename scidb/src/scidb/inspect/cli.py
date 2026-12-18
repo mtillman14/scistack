@@ -313,7 +313,8 @@ def _cmd_variants(insp: Inspector, args) -> None:
                 )
             )
         return
-    variants = insp.variants(args.name)
+    history = bool(getattr(args, "history", False))
+    variants = insp.variants(args.name, include_history=history)
     if args.json:
         _emit_json(variants)
     elif getattr(args, "flat", False):
@@ -325,7 +326,7 @@ def _cmd_variants(insp: Inspector, args) -> None:
         print(
             render.render_topologies(
                 args.name,
-                insp.topologies(args.name),
+                insp.topologies(args.name, include_history=history),
                 db=insp._db,
                 max_locations=99999 if getattr(args, "locations", False) else 4,
             )
@@ -1298,6 +1299,14 @@ def _add_commands(
         "--locations",
         action="store_true",
         help="List every schema location rather than a sample.",
+    )
+    p.add_argument(
+        "--history",
+        action="store_true",
+        help=(
+            "Also list variants whose records were all deleted, cleared or "
+            "superseded. Without it only the live database is shown."
+        ),
     )
     p.add_argument(
         "--cards",

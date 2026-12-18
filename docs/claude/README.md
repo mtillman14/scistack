@@ -21,6 +21,7 @@ Rules:
 - [Design review (pointer)](design-review.md) — `design-review.md`
 - [Grugbrain principles, applied to SciStack](grugbrain-principles.md) — `grugbrain-principles.md`
 - [Intent and fact](intent-and-fact.md) — `intent-and-fact.md`
+- [Live and history: what a reader shows by default](live-vs-history.md) — `live-vs-history.md`
 - [Preview/export paper parity (and the Plot Studio's light mode)](preview-paper-parity.md) — `preview-paper-parity.md`
 
 ## Plotting (scistackplot, Plot Studio)

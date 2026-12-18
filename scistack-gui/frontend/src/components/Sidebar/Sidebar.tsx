@@ -56,6 +56,7 @@ interface FnNodeData {
   // A plot_ node's Output section, resolved by the backend.
   figure_output?: FigureOutput
   unusedIntent?: UnusedIntentMap
+  unreflectedRunOptions?: Record<string, { stated: unknown; recorded: unknown }>
   // Output types, in handle order (FunctionNode draws them from this).
   output_types?: string[]
   // Python output ports declared on the node; MATLAB marker; 3a note.
@@ -244,6 +245,7 @@ export default function Sidebar() {
             pathOutputNames={(selectedNode.data as FnNodeData).pathOutputNames ?? {}}
             pathOutputFormats={(selectedNode.data as FnNodeData).pathOutputFormats ?? {}}
             unusedIntent={(selectedNode.data as FnNodeData).unusedIntent}
+            unreflectedRunOptions={(selectedNode.data as FnNodeData).unreflectedRunOptions}
           />
         )}
         {isFunctionNode(selectedNode) && (

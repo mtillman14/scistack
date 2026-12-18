@@ -42,7 +42,6 @@ from scidb.provenance import query as provenance_query
 from scidb.store import schema_types
 from scidb.store import key_names
 from scidb.store import schema_tree_store
-from scidb.store.record_exclusion import not_excluded_sql
 from scidb.run.bindings import variant_signature
 from scidb.model.exceptions import (
     AmbiguousVersionError,
@@ -491,9 +490,18 @@ def aggregate_pipeline_variants(variants: list[dict]) -> dict:
                 "output_type": out,
                 "output_num": v.get("output_num"),
                 "record_count": count,
+                # Records the live database still holds (pipeline_variants).
+                # A hand-built variant without the field counts as live.
+                "live_record_count": v.get("live_record_count", count),
                 # The label of the run options (distribute, as_table, ...):
                 # part of the call id, so two rows can differ in this alone.
                 "run_options": v.get("run_options"),
+                # The same options as values, and when the variant was last
+                # saved: what a reader compares a node's STATED options with
+                # (graph_builder.mark_unreflected_run_options).
+                "distribute": v.get("distribute", False),
+                "as_table": list(v.get("as_table") or []),
+                "last_saved": v.get("last_saved"),
             }
         )
         functions[fkey]["variant_count"] += 1
@@ -737,9 +745,14 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
         self,
         fn_name: str | None = None,
         call_id: str | None = None,
+        *,
+        include_history: bool = False,
     ) -> dict:
         """
         Get aggregated variant data for pipeline visualization.
+
+        Live by default, like :meth:`list_pipeline_variants`: a call whose
+        records are all history appears only with ``include_history=True``.
 
         Aggregates variants by (fn_name, call_id) and collects metadata about
         functions, variables, constants, and path inputs. This provides all the
@@ -813,7 +826,7 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
             The conversion itself is :func:`aggregate_pipeline_variants`
             (pure); this method adds the database-only record counts.
         """
-        variants = self.list_pipeline_variants()
+        variants = self.list_pipeline_variants(include_history=include_history)
         if fn_name is not None:
             variants = [v for v in variants if v["function_name"] == fn_name]
         if call_id is not None:
@@ -821,20 +834,18 @@ class DatabaseManager(SchemaKeysMixin, SaveMixin, BatchSaveMixin, LoadMixin, Ver
 
         result = aggregate_pipeline_variants(variants)
 
-        # Every variable type's record count in ONE query (it was one per type).
+        # Every variable type's LIVE record count: the records a `latest` load
+        # returns (THE rule, scidb_current_record(); shares the caller's
+        # current_record_snapshot). It counted `_record` rows until
+        # 2026-12-17, so a cleared or deleted variable kept its old number
+        # (docs/claude/live-vs-history.md).
         types = list(result["variables"])
         counts: dict = {}
         if types:
-            ph = ", ".join("?" for _ in types)
-            counts = {
-                t: n
-                for t, n in self._duck.fetchall(
-                    "SELECT type, COUNT(DISTINCT record_id) FROM _record "  # noqa: S608
-                    f"WHERE type IN ({ph}) AND {not_excluded_sql('_record')} "
-                    "GROUP BY type",
-                    types,
-                )
-            }
+            is_current = provenance_query._VERDICT_COLUMNS.index("is_current")
+            for row in provenance_query._current_record_rows(self._duck, types):
+                if row[is_current]:
+                    counts[row[1]] = counts.get(row[1], 0) + 1
         for t in types:
             result["variables"][t] = {"record_count": counts.get(t, 0)}
         return result

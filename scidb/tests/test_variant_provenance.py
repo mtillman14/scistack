@@ -628,7 +628,7 @@ class TestVariantsRunOptions:
             assert v.run_options == "distribute=false"
 
     def test_two_option_sets_are_two_variants(self, two_run_option_sets):
-        labels = {v.run_options for v in two_run_option_sets.inspect.variants("VpLoaded")}
+        labels = {v.run_options for v in two_run_option_sets.inspect.variants("VpLoaded", include_history=True)}
 
         assert len(labels) == 2, f"expected two run-option sets, got {labels}"
         assert "distribute=false" in labels
@@ -760,7 +760,9 @@ class TestCli:
         assert "KEY=VALUE" in capsys.readouterr().err
 
     def test_variants_command_reports_run_options(self, run_options_path, capsys):
-        rc = cli_main(["--db", str(run_options_path), "variants", "VpLoaded", "--json"])
+        rc = cli_main(
+            ["--db", str(run_options_path), "variants", "VpLoaded", "--history", "--json"]
+        )
         out = capsys.readouterr().out
         assert rc == 0, out
 
@@ -772,7 +774,9 @@ class TestCli:
         """``--flat`` is the one-row-per-variant table. The default view is
         grouped by topology since 2026-09-22 and spells the options inline."""
         assert (
-            cli_main(["--db", str(run_options_path), "variants", "VpLoaded", "--flat"])
+            cli_main(
+                ["--db", str(run_options_path), "variants", "VpLoaded", "--flat", "--history"]
+            )
             == 0
         )
 

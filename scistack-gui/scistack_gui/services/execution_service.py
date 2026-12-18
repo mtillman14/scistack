@@ -105,7 +105,7 @@ def _db_path_input_params(db, function_name: str) -> dict[str, dict[str, str]]:
     from scistack_gui.domain.graph_builder import convert_scidb_path_inputs
 
     path_inputs = convert_scidb_path_inputs(
-        db.get_aggregated_variants()["path_inputs"],
+        db.get_aggregated_variants(include_history=True)["path_inputs"],
         registry.get_path_inputs_registry(),
         pipeline_store.path_input_history_index(db),
         registry.get_project_root(),
@@ -981,7 +981,11 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         resolved.path_input_params,
     )
 
-    all_variants = db.list_pipeline_variants()
+    # Live rows only (plan-live-view Stage 3): a recorded row adds its exact
+    # detail to a target, and only a row the database still holds describes
+    # a call worth repeating. A cleared, deleted or superseded call is built
+    # from the stored edges and the node's settings, like a first run.
+    all_variants = db.list_pipeline_variants(include_history=False)
     # Bind first, so every filter below sees the target's real wiring rather
     # than an empty one.
     fn_variants = _attach_db_path_inputs(
@@ -1026,6 +1030,19 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         log_context=context,
     ):
         rows = [r for r in matching if ran_with(r.get("constants") or {}, combination)]
+        # Diagnostics for plan-live-view Stage 3: a combination matched by a
+        # history-only row, or by more than one row, is the case to look at.
+        history_rows = [r for r in rows if not r.get("live_record_count", 1)]
+        if history_rows or len(rows) > 1:
+            logger.info(
+                "[execution] %s: %r matched %d recorded row(s), %d history only "
+                "(no live data): %s. Run options come from the node, not the row.",
+                context,
+                combination,
+                len(rows),
+                len(history_rows),
+                [(r.get("call_id"), r.get("run_options"), r.get("live_record_count")) for r in rows],
+            )
         if not rows:
             logger.info("[execution] %s: %r has not run; built from the edges", context, combination)
             targets += _apply_node_pooling(_edge_targets(resolved, combination), pooled, context)
@@ -1292,7 +1309,7 @@ def disconnected_reason(db, function_name: str, node_id: "str | None" = None) ->
             node_token = parsed[1]
             node_wiring_now = _node_wiring_store.current_wiring(db, node_id)
 
-    all_variants = db.list_pipeline_variants()
+    all_variants = db.list_pipeline_variants(include_history=False)  # live, as derive_target_for_node
     pi_by_call = _db_path_input_params(db, function_name)
     # The same owner derive_target_for_node matches with (the call site's
     # outputs split by Run claims), so "why can't this run" is asked about
@@ -1357,7 +1374,7 @@ def disconnected_report_entries(db, pipeline_id: str) -> list[dict]:
     # resolution was already duplicated line for line — but two copies of a
     # conversion is two chances to drift, and the hidden-edge lookups below
     # only match if this side keys PathInputs exactly as `build_edges` does.
-    agg = build_aggregate(db, db.get_aggregated_variants())
+    agg = build_aggregate(db, db.get_aggregated_variants(include_history=True))
     fn_input_params = agg.fn_input_params
     fn_outputs = agg.fn_outputs
     fn_constants = agg.fn_constants

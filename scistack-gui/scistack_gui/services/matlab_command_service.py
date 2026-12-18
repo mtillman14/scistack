@@ -775,7 +775,8 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
 
     # Resolve variants from DB history, scoped to the node that was clicked —
     # see scope_variants_to_node for why the name-only filter was wrong.
-    all_variants = db.list_pipeline_variants()
+    # Live rows only, as execution_service.derive_target_for_node.
+    all_variants = db.list_pipeline_variants(include_history=False)
     _by_name = [v for v in all_variants if v["function_name"] == function_name]
     if _node_id and _derived and not _targets:
         _refuse_a_node_with_nothing_to_run(db, _node_id, function_name, len(_by_name))

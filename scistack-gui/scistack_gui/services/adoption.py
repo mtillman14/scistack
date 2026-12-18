@@ -152,7 +152,8 @@ def recorded_node_settings(db, labels: "dict[str, str]") -> dict[str, dict]:
     if not wanted:
         return {}
     by_fn: dict[str, list[dict]] = {}
-    for v in db.list_pipeline_variants():
+    # Adoption is the one write that brings history into the document.
+    for v in db.list_pipeline_variants(include_history=True):
         by_fn.setdefault(v["function_name"], []).append(v)
 
     out: dict[str, dict] = {}

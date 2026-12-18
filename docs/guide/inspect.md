@@ -44,7 +44,7 @@ database file on every invocation.
 | `scidb vars [Type]` | Which variable types exist / detail for one |
 | `scidb schema [--tree]` | How is the experiment structured? |
 | `scidb pipeline [--variants] [--values] [--type X] [--format tree\|mermaid\|dot\|json] [-o FILE]` | The whole pipeline DAG |
-| `scidb variants <Type\|fn>` | Which variants coexist, and how do they differ? |
+| `scidb variants <Type\|fn> [--history]` | Which variants coexist, and how do they differ? Shows the live database; `--history` adds variants whose records were all deleted, cleared or superseded |
 | `scidb trace <Type> [key=val …] [--record-id RID] [--audit]` | What produced this exact record, all the way down? |
 | `scidb runs [--fn NAME] [-n 50]` | Who ran what, when, with what `where=`? |
 | `scidb run-report <fn> [--run ID] [--list] [--locations] [--status S] [--csv PATH]` | What did this run do? Counts, settings, exclusions, each input and output, NaNs |

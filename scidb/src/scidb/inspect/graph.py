@@ -264,7 +264,9 @@ def build_pipeline_graph(
     from scidb.store.database import aggregate_pipeline_variants, call_site_wiring_ids
 
     duck = db._duck
-    raw_variants = provenance_query.pipeline_variants(duck)
+    # History included: with no stored canvas, the recorded calls ARE the
+    # pipeline; a cleared step is still a step (its state says not run).
+    raw_variants = provenance_query.pipeline_variants(duck, include_history=True)
     # Which call sites form one step: the shared rule (cleanup-audit F38).
     wiring_of = call_site_wiring_ids(aggregate_pipeline_variants(raw_variants))
 

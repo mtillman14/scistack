@@ -2627,6 +2627,58 @@ class TestGroupCallSitesByWiring:
             "distribute=trial",
         ]
 
+    def test_a_call_with_no_live_data_gives_no_row(self):
+        """2026-12-17: after a clear, pandas.read_excel still drew a chip per
+        old run. The canvas shows the live database: a call whose records are
+        all gone (scidb's live_record_count) draws no row, and its value reads
+        as not run. A call that still holds one of its outputs keeps its row."""
+        agg = AggregatedData()
+        cleared, half, live = ("f", "a" * 16), ("f", "b" * 16), ("f", "c" * 16)
+        for fkey, value, counts in (
+            (cleared, "ROM", (0, 0)),
+            (half, "MMT", (0, 3)),
+            (live, "Grip", (3, 3)),
+        ):
+            agg.fn_input_params[fkey] = {"signal": "Raw"}
+            agg.fn_outputs[fkey] = {"Left", "Right"}
+            agg.fn_constants[fkey] = {"sheet"}
+            agg.fn_variants_map[fkey] = [
+                {"output_type": out, "constants": {"sheet": value}, "live_record_count": n}
+                for out, n in zip(("Left", "Right"), counts, strict=True)
+            ]
+        agg.const_fns["sheet"] = {cleared, half, live}
+
+        grouped, _, _ = group_call_sites_by_wiring(
+            agg,
+            {},
+            current_values={"sheet": {"ROM", "MMT", "Grip"}},
+            token_for=identity_token,
+            is_current=_all_current,
+        )
+
+        [rows] = grouped.fn_variants_map.values()
+        assert sorted(
+            (r["constants"]["sheet"], bool(r.get("staged"))) for r in rows
+        ) == [("Grip", False), ("MMT", False), ("ROM", True)]
+
+    def test_a_cleared_node_with_no_parameters_says_not_run(self):
+        """Every node whose data is gone shows "not run", also one with no
+        value to hang it on: a bare staged row (user decision 2026-12-17)."""
+        agg = AggregatedData()
+        fkey = ("f", "a" * 16)
+        agg.fn_input_params[fkey] = {"signal": "Raw"}
+        agg.fn_outputs[fkey] = {"Out"}
+        agg.fn_variants_map[fkey] = [
+            {"output_type": "Out", "constants": {}, "live_record_count": 0}
+        ]
+
+        grouped, _, _ = group_call_sites_by_wiring(
+            agg, {}, token_for=identity_token, is_current=_all_current
+        )
+
+        [rows] = grouped.fn_variants_map.values()
+        assert rows == [{"constants": {}, "state": "pending", "staged": True}]
+
     def test_a_wiring_the_node_moved_on_from_gives_no_rows(self):
         """Outputs changed from Left+Right to Left+Other: the old wiring's rows
         stayed and the new ones were added, with states of their own."""
@@ -3957,3 +4009,55 @@ class TestOneMatlabFunctionAtTwoCallSites:
 
         mapping = {self.FN: {"tableOut": "SegmentedEMG"}, self.EMG: {}}
         assert param_to_class_of(mapping, *self.EMG) == {"tableOut": "SegmentedEMG"}
+
+
+class TestUnreflectedRunOptions:
+    """A node's stored distribute / as_table are intent; its rows are fact.
+    When the last saved live run used other options the node says so
+    (2026-12-17, docs/claude/live-vs-history.md)."""
+
+    @staticmethod
+    def _node(run_options, rows):
+        return {
+            "id": "fn__f__n",
+            "type": "functionNode",
+            "data": {"label": "f", "runOptions": run_options, "variants": rows},
+        }
+
+    @staticmethod
+    def _row(saved, distribute=False, as_table=(), **extra):
+        return {
+            "constants": {},
+            "last_saved": saved,
+            "distribute": distribute,
+            "as_table": list(as_table),
+            **extra,
+        }
+
+    def _mark(self, node):
+        from scistack_gui.domain.graph_builder import mark_unreflected_run_options
+
+        mark_unreflected_run_options([node])
+        return node["data"].get("unreflectedRunOptions")
+
+    def test_agreeing_options_are_not_marked(self):
+        node = self._node({"distribute": "group"}, [self._row("2026-01-02", "group")])
+        assert self._mark(node) is None
+
+    def test_a_changed_option_is_marked_against_the_newest_run(self):
+        node = self._node(
+            {"distribute": "group"},
+            [self._row("2026-01-02", "group"), self._row("2026-01-03", False)],
+        )
+        assert self._mark(node) == {"distribute": {"stated": "group", "recorded": False}}
+
+    def test_as_table_true_agrees_with_any_recorded_inputs(self):
+        node = self._node({"as_table": True}, [self._row("2026-01-02", as_table=["signal"])])
+        assert self._mark(node) is None
+        node = self._node({"as_table": True}, [self._row("2026-01-02")])
+        assert self._mark(node) == {"as_table": {"stated": True, "recorded": []}}
+
+    def test_a_node_with_no_live_run_is_not_marked(self):
+        staged = {"constants": {}, "state": "pending", "staged": True}
+        assert self._mark(self._node({"distribute": "group"}, [staged])) is None
+        assert self._mark(self._node({"distribute": "group"}, [])) is None

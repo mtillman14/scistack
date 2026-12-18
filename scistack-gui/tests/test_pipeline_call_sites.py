@@ -156,8 +156,11 @@ def test_grouped_node_state_is_green_when_all_variants_current(two_call_sites_cl
 
 def test_variants_differing_only_in_a_run_option_say_so(tmp_path):
     """Two runs with equal constants and different run options are two call
-    sites, so two chips. Both read "sheet_name=ROM" (scistack-debug.log
-    2026-12-16): the row must carry the option that tells them apart."""
+    sites. The second run supersedes the first (one current option set per
+    function and output), so the canvas, a live view, draws ONE chip: the
+    as_table run. The first is history (docs/claude/live-vs-history.md,
+    2026-12-17). Two LIVE rows differing in an option still say so:
+    test_graph_builder.py::test_one_row_per_call_not_per_output."""
     if hasattr(_local, "database"):
         delattr(_local, "database")
     _gui_db._db = None
@@ -178,6 +181,11 @@ def test_variants_differing_only_in_a_run_option_say_so(tmp_path):
             **options,
         )
 
+    recorded = db.list_pipeline_variants(include_history=True)
+    assert len({v["call_id"] for v in recorded}) == 2, "both calls are kept"
+    [live] = db.list_pipeline_variants()
+    assert live["run_options"] == "distribute=false, as_table=[signal]"
+
     _gui_db._db = db
     _gui_db._db_path = tmp_path / "options.duckdb"
     _registry._functions["option_probe"] = option_probe
@@ -193,12 +201,14 @@ def test_variants_differing_only_in_a_run_option_say_so(tmp_path):
 
     [node] = [n for n in nodes if n["data"].get("label") == "option_probe"]
     rows = node["data"]["variants"]
-    assert [r["constants"] for r in rows] == [{"low_hz": 20}] * 2
-    assert len({r["call_id"] for r in rows}) == 2
-    assert sorted(r["distinguishing_options"] for r in rows) == [
-        "",
-        "as_table=[signal]",
-    ]
+    assert [r["constants"] for r in rows] == [{"low_hz": 20}]
+    assert [r["call_id"] for r in rows] == [live["call_id"]]
+    assert [r["distinguishing_options"] for r in rows] == [""]
+    # The two recorded option sets disagree, so adoption stored neither: the
+    # node states the default, the live run used as_table. Said, not silent.
+    assert node["data"]["unreflectedRunOptions"] == {
+        "as_table": {"stated": [], "recorded": ["signal"]}
+    }
 
 
 def test_partial_run_reddens_only_its_own_variant_chip(tmp_path):

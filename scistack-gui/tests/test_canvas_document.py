@@ -377,6 +377,29 @@ class TestClearDataKeepsTheCanvas:
             ) == recorded
         assert {t["constants"]["low_hz"] for t in targets} == {20}, "the declared value"
 
+    def test_the_cleared_runs_draw_no_variant_rows(self, client, populated_db, bp_node_id):
+        """2026-12-17 (pandas.read_excel, two chips after a clear): the canvas
+        shows the live database. The node stays; its only rows are "not run"
+        ones (the stated value, or a bare row). History is still in the
+        database."""
+        from scistack_gui.services.clear_service import clear_data, clear_data_plan
+
+        def rows():
+            nodes = client.get("/api/pipeline").json()["nodes"]
+            [node] = [n for n in nodes if n["id"] == bp_node_id]
+            return node["data"].get("variants") or [], node["data"]["run_state"]
+
+        before, _state = rows()
+        assert any(not r.get("staged") for r in before), "a recorded row before the clear"
+        plan = clear_data_plan(populated_db)
+        clear_data(populated_db, "test", plan["fingerprint"])
+
+        after, _state = rows()
+        assert after, "a node that ran and was cleared says not run"
+        assert all(r.get("staged") for r in after), after
+        assert populated_db.list_pipeline_variants() == []
+        assert populated_db.list_pipeline_variants(include_history=True)
+
     def test_a_stale_fingerprint_is_refused(self, client, populated_db):
         from scistack_gui.services.clear_service import clear_data
 

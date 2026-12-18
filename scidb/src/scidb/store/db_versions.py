@@ -279,9 +279,16 @@ class VersionsMixin:
     def list_pipeline_variants(
         self: "DatabaseManager",
         output_type: str | None = None,
+        *,
+        include_history: bool = False,
     ) -> list[dict]:
         """
-        List all distinct pipeline step variants recorded in the database.
+        List the distinct pipeline step variants in the database.
+
+        Live by default: a variant whose every record was deleted, cleared or
+        superseded is history, returned only with ``include_history=True``
+        (docs/claude/live-vs-history.md). Each entry's ``live_record_count``
+        says how many of its records are current.
 
         Each entry represents a unique (function, constants, output_type)
         combination — a "branch" of the pipeline. Two for_each runs on the
@@ -292,6 +299,7 @@ class VersionsMixin:
         Args:
             output_type: Optional variable type name to filter results
                          (e.g. "Filtered"). If None, all types are returned.
+            include_history: Also return history-only variants.
 
         Returns:
             List of dicts with keys:
@@ -319,7 +327,9 @@ class VersionsMixin:
                 record_count  (int: distinct records for this variant)
         """
 
-        return provenance_query.pipeline_variants(self._duck, output_type)
+        return provenance_query.pipeline_variants(
+            self._duck, output_type, include_history=include_history
+        )
 
     def filter_variants_for_execution(
         self: "DatabaseManager",
@@ -371,8 +381,10 @@ class VersionsMixin:
             )
         """
 
-        # Get all variants for this function and call_id
-        all_variants = self.list_pipeline_variants()
+        # Get all variants for this function and call_id. History included: a
+        # recorded call is re-run by its call id, data or not (run targets are
+        # plan-live-view Stage 3).
+        all_variants = self.list_pipeline_variants(include_history=True)
         fn_variants = [
             v
             for v in all_variants

@@ -222,6 +222,8 @@ interface Props {
   /** A plot_ node's Output section, resolved by the backend. */
   figureOutput?: FigureOutput
   unusedIntent?: UnusedIntentMap
+  /** Stored run options the last saved run did not use; absent = none. */
+  unreflectedRunOptions?: Record<string, { stated: unknown; recorded: unknown }>
 }
 
 interface SchemaInfo {
@@ -797,6 +799,13 @@ function UnusedIntentNote({ param, note }: { param: string; note: UnusedIntent }
   )
 }
 
+/** A run option's value in words: false / [] is "off", true is "on". */
+function describeRunOption(value: unknown): string {
+  if (value === false || value == null || (Array.isArray(value) && value.length === 0)) return 'off'
+  if (value === true) return 'on'
+  return Array.isArray(value) ? value.join(', ') : String(value)
+}
+
 const unusedIntentStyle: React.CSSProperties = {
   fontSize: 10,
   color: '#92400e',
@@ -815,7 +824,7 @@ const unusedIntentBadgeStyle: React.CSSProperties = {
   marginRight: 4,
 }
 
-export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, figureOutput, pathOutputNames = {}, pathOutputFormats = {}, unusedIntent, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
+export default function FunctionSettingsPanel({ id, label, variants, constantNames, inputTypeNames, schemaSelection, schemaLevel, whereFilters, runOptions: storedRunOptions, endpointKind, belowHeader, inputParams, columnSelections, colNameInputs, pathOutputs = {}, figureOutput, pathOutputNames = {}, pathOutputFormats = {}, unusedIntent, unreflectedRunOptions, outputTypes = [], outputPorts, isMatlab = false, outputOrderNote }: Props) {
   const { setNodes } = useReactFlow()
   const { markNodeDirty, clearNodeDirty } = useScope()
   const [schema, setSchema] = useState<SchemaInfo | null>(null)
@@ -1400,6 +1409,16 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
       <section style={styles.section} {...{ [SECTION_ATTR]: "run_options" }}>
         <div style={styles.sectionTitle}>Run Options<SectionBadges badges={badgesFor(badges, "run_options")} /></div>
 
+        {Object.entries(unreflectedRunOptions ?? {}).map(([option, d]) => (
+          <div
+            key={option}
+            style={unusedIntentStyle}
+            title={`stated: ${JSON.stringify(d.stated)} · last saved run recorded: ${JSON.stringify(d.recorded)}`}
+          >
+            <span style={unusedIntentBadgeStyle}>not reflected</span>{' '}
+            {`${option}: the last saved run used ${describeRunOption(d.recorded)}, not ${describeRunOption(d.stated)}. Run again to apply it.`}
+          </div>
+        ))}
         {!defaults && <div style={styles.empty}>Loading run options…</div>}
         {defaults && (<>
 

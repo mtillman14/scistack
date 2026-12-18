@@ -100,6 +100,9 @@ interface FunctionNodeData {
   // Per-parameter "stated here, not used by the last run" — see
   // FunctionSettingsPanel.UnusedIntent and docs/claude/intent-and-fact.md §7.
   unusedIntent?: Record<string, { reason: string; origin: string | null }>
+  // Stored distribute / as_table that the last saved run did not use
+  // (graph_builder.mark_unreflected_run_options).
+  unreflectedRunOptions?: Record<string, { stated: unknown; recorded: unknown }>
   // Set to 'matlab' for functions backed by a .m file. The extension uses this
   // to intercept start_run and route to handleMatlabRun instead of calling
   // into the Python registry (which doesn't know about MATLAB functions).
@@ -697,8 +700,10 @@ function PipelineFunctionNode({ id, data }: Props) {
         // each with its own state chip. Shown when there is more than one
         // variant or a staged (pending) value to surface.
         const variants = data.variants ?? []
+        // A staged row with no constants is the bare "not run" of a node
+        // whose every recorded run was cleared, deleted or superseded.
         const withConstants = variants.filter(
-          v => Object.keys(v.constants ?? {}).length > 0
+          v => Object.keys(v.constants ?? {}).length > 0 || v.staged
         )
         if (withConstants.length <= 1 && !withConstants.some(v => v.staged)) {
           return null
@@ -711,12 +716,12 @@ function PipelineFunctionNode({ id, data }: Props) {
               return (
                 <div key={i} style={styles.variantRow} title={
                   v.staged
-                    ? `${text} — not run yet`
+                    ? (text ? `${text} — not run yet` : 'not run yet')
                     : `${text} — ${v.state ?? 'unknown'}`
                 }>
                   <span style={{ ...styles.variantDot, background: dotColor }} />
                   <span style={v.staged ? styles.variantTextStaged : styles.variantText}>
-                    {text}{v.staged ? ' (not run)' : ''}
+                    {v.staged ? (text ? `${text} (not run)` : 'not run') : text}
                   </span>
                 </div>
               )

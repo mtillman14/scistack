@@ -117,3 +117,62 @@ def test_a_deleted_output_whose_file_exists_is_missing(db, padded_tree):
     assert [
         c["schema_combo"]["trial"] for c in result["combos"] if c["state"] == "missing"
     ] == ["1"]
+
+
+def test_a_cleared_variant_is_history_only_until_it_runs_again(db, padded_tree):
+    """2026-12-17: after a clear the canvas still drew a chip per old run
+    (pandas.read_excel, "sheet_name=ROM" twice). A variant's lineage survives a
+    clear; ``live_record_count`` says none of it is in the live database."""
+    db.set_schema_key_type("trial", "numeric", confirm_respelling=True)
+    _run(padded_tree)
+    [variant] = db.list_pipeline_variants()
+    assert variant["live_record_count"] == variant["record_count"] == 2
+
+    clear_data(db, "start over")
+    assert db.list_pipeline_variants() == [], "the live database has no variants"
+    assert db.get_aggregated_variants()["functions"] == {}
+    [variant] = db.list_pipeline_variants(include_history=True)
+    assert variant["record_count"] == 2, "history is kept"
+    assert variant["live_record_count"] == 0
+    [row] = db.get_aggregated_variants(include_history=True)["functions"][
+        ("load_trial", variant["call_id"])
+    ]["variants"]
+    assert row["live_record_count"] == 0
+
+    _run(padded_tree)
+    [variant] = db.list_pipeline_variants()
+    assert variant["live_record_count"] == 2
+
+
+def test_a_variant_with_one_output_deleted_is_still_live(db, padded_tree):
+    """A variant delete at one location leaves the variant live at the other."""
+    from scidb.store.variant_delete import delete_variant
+
+    db.set_schema_key_type("trial", "numeric", confirm_respelling=True)
+    _run(padded_tree)
+    delete_variant(db, [{"location": {"subject": "1", "trial": "1"}}], "bad file")
+    [variant] = db.list_pipeline_variants()
+    assert (variant["record_count"], variant["live_record_count"]) == (2, 1)
+
+    delete_variant(db, [{"location": {"subject": "1", "trial": "2"}}], "bad file")
+    assert db.list_pipeline_variants() == []
+    [variant] = db.list_pipeline_variants(include_history=True)
+    assert (variant["record_count"], variant["live_record_count"]) == (2, 0)
+
+
+def test_counts_after_a_clear_are_live(db, padded_tree):
+    """`scidb status` and the canvas aggregate count what the database holds
+    now; everything ever recorded stays beside it (live-vs-history.md)."""
+    from scidb.inspect import render
+
+    db.set_schema_key_type("trial", "numeric", confirm_respelling=True)
+    _run(padded_tree)
+    assert db.get_aggregated_variants()["variables"]["LoadedTrial"]["record_count"] == 2
+    assert db.inspect.overview().n_current_records == 2
+
+    clear_data(db, "start over")
+    overview = db.inspect.overview()
+    assert (overview.n_current_records, overview.n_records) == (0, 2)
+    assert "records           0 current, 2 recorded" in render.render_overview(overview)
+    variables = db.get_aggregated_variants(include_history=True)["variables"]
+    assert variables["LoadedTrial"]["record_count"] == 0

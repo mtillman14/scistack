@@ -73,7 +73,7 @@ def non_cartesian(db) -> list[dict]:
     from scistack_gui.services.graph_service import build_aggregate
     from scistack_gui.services.adoption import gui_recorded_wirings
 
-    scidb_agg = db.get_aggregated_variants()
+    scidb_agg = db.get_aggregated_variants(include_history=True)  # every recorded wiring
     agg = build_aggregate(db, scidb_agg)
     return non_cartesian_report(gui_recorded_wirings(db, scidb_agg, agg))
 

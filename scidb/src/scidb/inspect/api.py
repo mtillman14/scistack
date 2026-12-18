@@ -51,6 +51,10 @@ class DbOverview:
     n_schema_locations: int
     n_variables: int
     n_records: int  # variable records only (constants/pathinputs excluded)
+    #: Of those, the LIVE ones: what `latest` loads return
+    #: (provenance.query.current_record_counts). ``n_records`` counts every
+    #: record ever made, deleted and cleared ones included (history).
+    n_current_records: int
     n_excluded_records: int
     n_invocations: int  # real function calls (synthetic __save__ anchors excluded)
     n_runs: int
@@ -402,7 +406,7 @@ class Inspector:
         if not self._duck.table_exists("_invocation"):
             return {}
         counts: dict[str, int] = {}
-        for entry in self._db.list_pipeline_variants():
+        for entry in self._db.list_pipeline_variants(include_history=False):
             out = entry.get("output_type")
             if out:
                 counts[out] = counts.get(out, 0) + 1
@@ -427,6 +431,7 @@ class Inspector:
             n_records=int(
                 self._scalar(f"SELECT COUNT(*) FROM _record WHERE {not_internal}")
             ),
+            n_current_records=self._n_current_records(),
             n_excluded_records=int(
                 self._scalar(
                     f"SELECT COUNT(*) FROM _record WHERE {not_internal} "
@@ -446,6 +451,13 @@ class Inspector:
                 self._scalar("SELECT MAX(timestamp) FROM _run", default=None)
             ),
         )
+
+    def _n_current_records(self) -> int:
+        from scidb.provenance.query import current_record_counts
+
+        if not self._duck.table_exists("_record"):
+            return 0
+        return sum(current_record_counts(self._duck).values())
 
     def _key_set_sql(self, alias: str) -> str:
         """SQL naming a location's key SET (the keys it names, in dataset order,
@@ -689,8 +701,12 @@ class Inspector:
         )
 
     @_timed
-    def variants(self, name):
+    def variants(self, name, *, include_history: bool = False):
         """Coexisting variants of a variable type or of a function.
+
+        Live by default; ``include_history=True`` (``scidb variants
+        --history``) adds the variants whose records are all deleted,
+        cleared or superseded.
 
         ``name`` is matched as an output type first, then as a function name.
         A registered variable with no producing pipeline steps returns [].
@@ -698,7 +714,7 @@ class Inspector:
         from scidb.inspect.graph import VariantSummary, _value_str
 
         name = getattr(name, "__name__", name)
-        raw = self._db.list_pipeline_variants()
+        raw = self._db.list_pipeline_variants(include_history=include_history)
 
         def to_summary(v) -> VariantSummary:
             return VariantSummary(
@@ -760,7 +776,7 @@ class Inspector:
             )
         return out
 
-    def topologies(self, name):
+    def topologies(self, name, *, include_history: bool = False):
         """The same variants, grouped by the DAG shape that produced them.
 
         ``[(topology, [VariantSummary, ...]), ...]``, oldest topology first.
@@ -786,7 +802,7 @@ class Inspector:
         (``docs/claude/node-identity.md``).
         """
         by_topology: dict = {}
-        for summary in self.variants(name):
+        for summary in self.variants(name, include_history=include_history):
             key = (
                 summary.function_name,
                 tuple(sorted(summary.input_types.items())),

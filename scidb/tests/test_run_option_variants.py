@@ -597,7 +597,7 @@ class TestTheVariantsViewShowsTheSupersession:
     """
 
     def test_the_superseded_run_is_marked(self, both_runs):
-        summaries = both_runs.inspect.variants("Loaded")
+        summaries = both_runs.inspect.variants("Loaded", include_history=True)
         by_label = {v.run_options: v for v in summaries}
         assert set(by_label) == {"distribute=false", "distribute=trial"}
         assert by_label["distribute=trial"].current is True
@@ -616,7 +616,7 @@ class TestTheVariantsViewShowsTheSupersession:
         Problem 11, and it was found by this view, which exists to answer "why
         does this variable have more variants than I expected".
         """
-        groups = both_runs.inspect.topologies("Loaded")
+        groups = both_runs.inspect.topologies("Loaded", include_history=True)
         assert len(groups) == 1, "the shape never changed, so there is one topology"
         _key, variants = groups[0]
         assert len(variants) == 2, (
@@ -630,7 +630,7 @@ class TestTheVariantsViewShowsTheSupersession:
 
     def test_the_distributed_variant_holds_all_of_its_slices(self, both_runs):
         """The records did not go anywhere — they are grouped, not dropped."""
-        variants = both_runs.inspect.variants("Loaded")
+        variants = both_runs.inspect.variants("Loaded", include_history=True)
         distributed = next(v for v in variants if v.run_options == "distribute=trial")
         assert distributed.record_count == len(TRIALS)
         assert len(distributed.schema_ids) == len(TRIALS), (
@@ -664,16 +664,36 @@ class TestTheVariantsViewShowsTheSupersession:
         from scidb.inspect import render
 
         text = render.render_topologies(
-            "Loaded", both_runs.inspect.topologies("Loaded"), db=both_runs
+            "Loaded", both_runs.inspect.topologies("Loaded", include_history=True), db=both_runs
         )
         assert "load: CURRENT" in text
         assert "SUPERSEDED" in text
+
+    def test_the_superseded_run_has_no_live_records(self, both_runs):
+        """The live view (docs/claude/live-vs-history.md): history only, so the
+        canvas draws no row for it. Read from scidb_current_record()."""
+        by_label = {v["run_options"]: v for v in both_runs.list_pipeline_variants(include_history=True)}
+        assert by_label["distribute=false"]["live_record_count"] == 0
+        assert by_label["distribute=false"]["record_count"] > 0, "history is kept"
+        trial = by_label["distribute=trial"]
+        assert trial["live_record_count"] == trial["record_count"] > 0
+
+    def test_history_is_opt_in(self, both_runs):
+        """Readers show the live database unless asked (live-vs-history.md)."""
+        live = both_runs.list_pipeline_variants()
+        assert [v["run_options"] for v in live] == ["distribute=trial"]
+        assert [v.run_options for v in both_runs.inspect.variants("Loaded")] == [
+            "distribute=trial"
+        ]
+        functions = both_runs.get_aggregated_variants()["functions"]
+        assert len(functions) == 1
+        assert len(both_runs.get_aggregated_variants(include_history=True)["functions"]) == 2
 
     def test_a_partially_superseded_variant_says_how_much(self, stale_trial):
         """Run options are judged per function, globally, so a variant can
         lose some locations and keep others. Rounding that to a boolean would
         hide the trial-4 orphan that started all this."""
-        summaries = stale_trial.inspect.variants("Loaded")
+        summaries = stale_trial.inspect.variants("Loaded", include_history=True)
         old = [v for v in summaries if v.run_options == "distribute=false"]
         new = [v for v in summaries if v.run_options == "distribute=trial"]
         assert old and new

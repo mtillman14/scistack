@@ -217,10 +217,11 @@ def render_overview(o: DbOverview) -> str:
         f"schema keys       {', '.join(o.schema_keys)}",
         f"schema locations  {o.n_schema_locations}",
         f"variables         {o.n_variables}",
-        f"records           {o.n_records}"
+        # Live first; everything ever recorded beside it (live-vs-history.md).
+        f"records           {o.n_current_records} current, {o.n_records} recorded"
         + (f"  ({o.n_excluded_records} excluded)" if o.n_excluded_records else ""),
-        f"invocations       {o.n_invocations}",
-        f"runs              {o.n_runs}",
+        f"invocations       {o.n_invocations} recorded",
+        f"runs              {o.n_runs} recorded",
         f"last save         {o.last_save or '-'}",
         f"last run          {o.last_run or '-'}",
     ]

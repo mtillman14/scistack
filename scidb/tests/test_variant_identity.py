@@ -226,6 +226,51 @@ class TestFunctionBodyEdit:
         assert after[[r for r in rids_after if r not in before][0]]["fn_version"] == "v3"
 
 
+class TestAClearedVersionIsHistory:
+    """2026-12-17: after a clear and one re-run, the Variable sidebar said
+    "records produced by more than one version of its function's source" and
+    showed "v2 (latest)". The cleared records kept "v1". A version with no
+    data left is history (docs/claude/live-vs-history.md)."""
+
+    def _with_data(self, db):
+        return [
+            row[0]
+            for row in db._duck.fetchall(
+                "SELECT r.record_id FROM _record r JOIN _record_save s "
+                "ON s.record_id = r.record_id WHERE r.type = 'Loaded'"
+            )
+        ]
+
+    def test_one_version_after_a_clear_and_a_rerun(self, db):
+        from scidb.store.clear_data import clear_data
+
+        _seed_raw(db)
+        _run(_load_body_v1, db)
+        clear_data(db, "start over")
+        _seed_raw(db)
+        _run(_load_body_v2, db)
+
+        assert len(_loaded_record_ids(db)) == 2, "the cleared record's lineage is kept"
+        [rid] = self._with_data(db)
+        ident = variant_identity_batch(db._duck, [rid])[rid]
+        assert ident["fn_version"] is None, "one version with data is not an axis"
+        assert ident["is_latest"] is True
+
+    def test_two_versions_with_data_are_still_numbered(self, db):
+        from scidb.store.clear_data import clear_data
+
+        _seed_raw(db)
+        _run(_load_body_v1, db)
+        clear_data(db, "start over")
+        _seed_raw(db)
+        _run(_load_body_v2, db)
+        _run(_load_body_v3, db)
+
+        rids = self._with_data(db)
+        ident = variant_identity_batch(db._duck, rids)
+        assert sorted(ident[r]["fn_version"] for r in rids) == ["v1", "v2"]
+
+
 class TestSingleVersionUnchanged:
     def test_one_version_emits_no_discriminator(self, db):
         """The ordinary case must keep today's clean labels — no v1 suffix

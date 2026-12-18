@@ -235,7 +235,8 @@ def ensure_node_identities(db):
 
     # Identity is global (node ids are shared across scopes), so every scope's
     # hides apply, as before edge_view.
-    agg = build_aggregate(db, db.get_aggregated_variants())
+    # Identity reads live and history together (live-vs-history.md, scopes).
+    agg = build_aggregate(db, db.get_aggregated_variants(include_history=True))
     with _identity_turn():
         view = effective_edges(db, None, caller="ensure_node_identities")
         plan, _warnings = _resolve_node_identity(
@@ -947,7 +948,11 @@ def build_graph(
 
     # --- Fetch aggregated data from scidb (replaces steps 2-5) ---
     logger.info("[pipeline] Fetching aggregated variants from scidb")
-    scidb_agg = db.get_aggregated_variants()
+    # History included for STRUCTURE only (which call sites a node had, so a
+    # node whose data was cleared is known to have run and says "not run").
+    # What is DRAWN as a variant row is live: graph_builder.is_live_row
+    # (docs/claude/live-vs-history.md).
+    scidb_agg = db.get_aggregated_variants(include_history=True)
     logger.info(
         "[pipeline] fetched data for %d functions, %d variables, %d constants, %d path inputs",
         len(scidb_agg["functions"]),
@@ -2008,6 +2013,12 @@ def build_graph(
                 "did not use",
                 marked,
             )
+    n_options = gb.mark_unreflected_run_options(nodes)
+    if n_options:
+        logger.info(
+            "[pipeline] %d node(s) state run options their last saved run did not use",
+            n_options,
+        )
     nodes += build_pipeline_nodes(
         db,
         pipeline_id,
