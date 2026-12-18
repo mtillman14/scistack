@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import textwrap
 import urllib.parse
 import urllib.request
@@ -229,7 +230,12 @@ def test_the_picker_opens_a_submodule(page, server):
     assert {"smooth", "rms", "Filtered", "Raw", "Rms", "cutoff"} <= set(dom["nodes"]), dom["nodes"]
     assert all(n["onScreen"] for n in dom["nodes"].values()), dom["nodes"]
     assert (dom["nodes"]["smooth"]["type"], dom["nodes"]["rms"]["type"]) == ("functionNode", "functionNode")
-    assert "v1" in dom["nodes"]["smooth"]["text"], "a function inside lists the versions it has run"
+    # A version is named by the start of its code hash (it was "v1" until
+    # 2026-12-17), with the date it first ran beside it.
+    assert re.search(r"\b[0-9a-f]{7}\b — \d{4}-\d{2}-\d{2}", dom["nodes"]["smooth"]["text"]), (
+        "a function inside lists the versions it has run",
+        dom["nodes"]["smooth"]["text"],
+    )
     assert dom["nodes"]["cutoff"]["type"] == "inputPortNode"
     assert dom["nodes"]["cutoff"]["levels"] == {"5": True, "10": False}
     assert dom["nodes"]["Raw"]["levels"] == {} and "input" in dom["nodes"]["Raw"]["text"]
