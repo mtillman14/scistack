@@ -985,8 +985,8 @@ def render_trace(
             emit_producer(child, inner + cont)
 
     if tree.selection:
-        # The CANONICAL pin, not what the user typed: `Code:grSides=v2` and
-        # `__code__.grSides=v2` are the same selection, and seeing which one it
+        # The CANONICAL pin, not what the user typed: `Code:grSides=a81d04e` and
+        # `__code__.grSides=a81d04e` are the same selection, and seeing which one it
         # resolved to is how a typo that silently selected nothing becomes
         # visible.
         lines.append(

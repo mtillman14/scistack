@@ -953,9 +953,9 @@ def _parse_variant(pairs: list[str]) -> dict:
     spelling a user reads off the Plot Studio picker can be pasted here.
 
     Repeating a key accumulates a list, which scidb already reads as
-    membership — ``--variant Code:f=v1 --variant Code:f=v2`` means "either".
+    membership — ``--variant Code:f=3f9c2ab --variant Code:f=a81d04e`` means "either".
 
-    Values: code/run pins are strings by nature (``v2``, ``distribute=true``,
+    Values: code/run pins are strings by nature (``a81d04e``, ``distribute=true``,
     ``latest``) and stay verbatim; a branch-param value is literal-eval'd so
     ``low_hz=20`` matches the stored int, the same rule ``_coerce_non_schema``
     applies to a non-schema filter.
@@ -979,7 +979,7 @@ def _parse_variant(pairs: list[str]) -> dict:
         if "=" not in pair:
             raise CLIError(
                 f"Expected KEY=VALUE for --variant, got {pair!r} "
-                f"(e.g. --variant Code:grSides=v2)"
+                f"(e.g. --variant Code:grSides=a81d04e)"
             )
         key, value = pair.split("=", 1)
         if key == LATEST_COLUMN_NAME:

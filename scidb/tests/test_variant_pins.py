@@ -354,8 +354,11 @@ class TestLifecycle:
             _pin(db, "VpnFiltered", 20, reason="  ")
 
     def test_display_spelling_is_canonicalized(self, two_code_db):
-        pin = pin_variant(two_code_db, "VpnSteps", {"Code:vpn_scale": "v1"}, "old body")
-        assert pin.selection == {"__code__.vpn_scale": "v1"}
+        from conftest import code_labels
+
+        first = code_labels(two_code_db, "vpn_scale")[0]
+        pin = pin_variant(two_code_db, "VpnSteps", {"Code:vpn_scale": first}, "old body")
+        assert pin.selection == {"__code__.vpn_scale": first}
 
 
 @pytest.fixture
@@ -381,8 +384,12 @@ def two_code_db(tmp_path):
 class TestCodePin:
     def test_pinning_the_older_code_version_loads_it(self, two_code_db):
         """A code pin loads uncollapsed (``pin_loads_uncollapsed``); without
-        that, the latest-collapse would have dropped v1 before the filter."""
-        pin_variant(two_code_db, "VpnSteps", {"__code__.vpn_scale": "v1"}, "old body")
+        that, the latest-collapse would have dropped the older version before
+        the filter."""
+        from conftest import code_labels
+
+        first = code_labels(two_code_db, "vpn_scale")[0]
+        pin_variant(two_code_db, "VpnSteps", {"__code__.vpn_scale": first}, "old body")
         (loaded,) = _as_list(VpnSteps.load(subject="01"))
         assert float(loaded.data) == 3.0
 

@@ -25,7 +25,7 @@ from scistackplot import PlotKind, PlotSpec, Role
 
 from scistackplotdb import ScidbSource, load_variable
 
-from conftest import Scaled, Signal, Summarized
+from conftest import Scaled, Signal, Summarized, ver
 
 
 @pytest.fixture
@@ -93,7 +93,7 @@ def test_the_upstream_variable_itself_does_distinguish_them(upstream_code_versio
     loaded = load_variable(upstream_code_versions, "Scaled")
 
     assert "Code:scale_signal" in loaded.variant_columns
-    assert set(loaded.frame["Code:scale_signal"]) == {"v1", "v2"}
+    assert set(loaded.frame["Code:scale_signal"]) == {ver(upstream_code_versions, "scale_signal", 1), ver(upstream_code_versions, "scale_signal", 2)}
 
 
 def test_downstream_records_share_one_producing_hash(upstream_code_versions):
@@ -124,7 +124,7 @@ def test_upstream_code_version_reaches_the_downstream_table(upstream_code_versio
         "two records per location differ only by the code that produced their "
         "input; with no variant column they are replicates to every consumer"
     )
-    assert set(loaded.frame["Code:scale_signal"]) == {"v1", "v2"}
+    assert set(loaded.frame["Code:scale_signal"]) == {ver(upstream_code_versions, "scale_signal", 1), ver(upstream_code_versions, "scale_signal", 2)}
 
 
 def test_the_unedited_producer_contributes_no_column(upstream_code_versions):
@@ -144,7 +144,7 @@ def test_latest_is_chain_wide_not_one_hop(upstream_code_versions):
 
     current = loaded.frame[loaded.frame[loaded.latest_column]]
     assert len(current) == 3 * 2 * 2
-    assert set(current["Code:scale_signal"]) == {"v2"}
+    assert set(current["Code:scale_signal"]) == {ver(upstream_code_versions, "scale_signal", 2)}
 
 
 def test_downstream_versions_are_never_pooled(upstream_code_versions):
@@ -159,7 +159,7 @@ def test_downstream_versions_are_never_pooled(upstream_code_versions):
         })
     table = ScidbSource(upstream_code_versions).layer_table(spec)
 
-    assert table.layer_selections["Summarized"]["value"]["Code:scale_signal"] == "v2"
+    assert table.layer_selections["Summarized"]["value"]["Code:scale_signal"] == ver(upstream_code_versions, "scale_signal", 2)
     assert "Code:scale_signal" not in table.factor_names
     assert len(table.frame) == 3 * 2 * 2
 
@@ -226,8 +226,8 @@ def test_variant_graph_lists_levels_and_versions(upstream_code_versions):
     graph = source.variant_graph("Summarized")
 
     axis = next(a for a in graph["axes"] if a["column"] == "Code:scale_signal")
-    assert axis["levels"] == ["v1", "v2"]
-    assert [v["version"] for v in graph["versions"]["scale_signal"]] == ["v1", "v2"]
+    assert axis["levels"] == [ver(upstream_code_versions, "scale_signal", 1), ver(upstream_code_versions, "scale_signal", 2)]
+    assert [v["version"] for v in graph["versions"]["scale_signal"]] == [ver(upstream_code_versions, "scale_signal", 1), ver(upstream_code_versions, "scale_signal", 2)]
 
 
 def test_variant_graph_covers_single_version_functions_in_the_chain(
@@ -239,7 +239,7 @@ def test_variant_graph_covers_single_version_functions_in_the_chain(
     graph = ScidbSource(upstream_code_versions).variant_graph("Summarized")
 
     assert "summarize" in graph["chain_functions"]
-    assert [v["version"] for v in graph["versions"]["summarize"]] == ["v1"]
+    assert [v["version"] for v in graph["versions"]["summarize"]] == [ver(upstream_code_versions, "summarize", 1)]
     assert not any(a["function"] == "summarize" for a in graph["axes"])
 
 
@@ -252,7 +252,7 @@ def test_variant_graph_answers_for_functions_outside_the_chain(
         "Scaled", ["summarize", "never_ran"]
     )
 
-    assert [v["version"] for v in graph["versions"]["summarize"]] == ["v1"]
+    assert [v["version"] for v in graph["versions"]["summarize"]] == [ver(upstream_code_versions, "summarize", 1)]
     assert "never_ran" not in graph["versions"]
 
 
@@ -268,10 +268,10 @@ def test_variant_slot_translates_a_scidb_variant(upstream_code_versions):
 
     table = ScidbSource(upstream_code_versions).get_table(["Summarized"])
 
-    built = variant_slot(Variant(Summarized, code_version="v1"), table)
+    built = variant_slot(Variant(Summarized, code_version=ver(upstream_code_versions, "scale_signal", 1)), table)
 
     assert built.variable == "Summarized"
-    assert built.variant == {"Code:scale_signal": "v1"}
+    assert built.variant == {"Code:scale_signal": ver(upstream_code_versions, "scale_signal", 1)}
 
 
 def test_a_bare_code_version_is_refused_when_it_is_ambiguous(
@@ -299,7 +299,7 @@ def test_a_named_variant_selects_the_same_rows_the_figure_will_show(
     from scistackplotdb import variant_slot
 
     source = ScidbSource(upstream_code_versions)
-    slot = variant_slot(Variant(Summarized, code_version="v1"), source.get_table(["Summarized"]))
+    slot = variant_slot(Variant(Summarized, code_version=ver(upstream_code_versions, "scale_signal", 1)), source.get_table(["Summarized"]))
     spec = PlotSpec(
         layers=[Layer("old code", PlotKind.BOX, {"value": slot})],
         roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
@@ -308,7 +308,7 @@ def test_a_named_variant_selects_the_same_rows_the_figure_will_show(
     table = source.layer_table(spec)
 
     assert len(table.frame) == 3 * 2 * 2
-    assert table.layer_selections["old code"]["value"] == {"Code:scale_signal": "v1"}
+    assert table.layer_selections["old code"]["value"] == {"Code:scale_signal": ver(upstream_code_versions, "scale_signal", 1)}
 
 
 # --- the inverse: asking scidb about a selection the plotting layer holds ----
@@ -326,7 +326,7 @@ class TestBranchParamsFor:
     def test_code_columns_become_the_code_namespace(self):
         from scistackplotdb import branch_params_for
 
-        assert branch_params_for({"Code:bandpass": "v1"}) == {"__code__.bandpass": "v1"}
+        assert branch_params_for({"Code:bandpass": "3f9c2ab"}) == {"__code__.bandpass": "3f9c2ab"}
 
     def test_branch_params_pass_through_untouched(self):
         """They are already scidb's own namespacing."""
@@ -366,7 +366,7 @@ class TestBranchParamsFor:
     ):
         """A bare ``code_version=`` comes back **qualified**, and that is right.
 
-        scidb lets you write ``Variant(X, code_version="v1")`` and resolves
+        scidb lets you write ``Variant(X, code_version="3f9c2ab")`` and resolves
         "which function?" against the data at load time. ``selection_for``
         resolves it once, against the table; coming back the other way there is
         nothing left to abbreviate, so the filter names the function outright.
@@ -378,12 +378,12 @@ class TestBranchParamsFor:
         from scistackplotdb import branch_params_for, variant_slot
 
         table = ScidbSource(upstream_code_versions).get_table(["Summarized"])
-        variant = Variant(Summarized, code_version="v1")
+        variant = Variant(Summarized, code_version=ver(upstream_code_versions, "scale_signal", 1))
         selection = variant_slot(variant, table).variant
 
-        assert variant.branch_params == {"__code__": "v1"}  # the bare form in
-        assert selection == {"Code:scale_signal": "v1"}  # resolved once
-        assert branch_params_for(selection) == {"__code__.scale_signal": "v1"}
+        assert variant.branch_params == {"__code__": ver(upstream_code_versions, "scale_signal", 1)}  # the bare form in
+        assert selection == {"Code:scale_signal": ver(upstream_code_versions, "scale_signal", 1)}  # resolved once
+        assert branch_params_for(selection) == {"__code__.scale_signal": ver(upstream_code_versions, "scale_signal", 1)}
 
     def test_an_empty_selection_is_an_empty_filter(self):
         from scistackplotdb import branch_params_for

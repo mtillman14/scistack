@@ -7,7 +7,7 @@ Two jobs, both translations rather than policy:
   already writes in ``for_each`` — into the column-keyed
   ``scistackplot.Slot`` a layer can serialize. Writing the selector once
   and having it mean the same thing in a run and in a figure is the whole point;
-  a second, plotting-only dialect for "the v1 records" would be one more thing
+  a second, plotting-only dialect for "the 3f9c2ab records" would be one more thing
   to keep in sync and one more thing to get wrong.
 * :func:`variant_graph` answers what a variant picker needs to draw itself:
   which axes exist for a variable, and every version each function in its chain
@@ -82,7 +82,7 @@ def variant_slot(variant: Any, table: LongTable | None = None) -> Slot:
 
         table = source.variant_table("StepLength")
         spec = PlotSpec(layers=[
-            Layer("baseline",   PlotKind.BAR, {"value": variant_slot(Variant(StepLength, code_version="v1"), table)}),
+            Layer("baseline",   PlotKind.BAR, {"value": variant_slot(Variant(StepLength, code_version="3f9c2ab"), table)}),
             Layer("new filter", PlotKind.BAR, {"value": variant_slot(Variant(StepLength, fn="bandpass", low_hz=20), table)}),
         ])
 
@@ -220,7 +220,7 @@ def _bare_code_column(code_axes: list[dict]) -> str:
         raise ValueError(
             "code_version= needs a table to resolve against (pass one), and "
             "that table must hold at least one versioned function. If you know "
-            'the function, name it: Variant(X, fn="bandpass", code_version="v1").'
+            'the function, name it: Variant(X, fn="bandpass", code_version="3f9c2ab").'
         )
     names = sorted(a["function"] for a in code_axes)
     raise ValueError(
@@ -271,6 +271,26 @@ def _param_column(key: str, axes: list[dict]) -> str:
     )
 
 
+def code_levels_oldest_first(axis: dict, values) -> list[str] | None:
+    """A code axis's levels **oldest version first**, or None when ``axis``
+    is not a code axis that knows its order.
+
+    THE order of a code column's levels, for the panel, the variant graph and
+    every "first/last level" default. The labels are code hashes (scidb
+    ``code_version_labels``), so sorting them says nothing; the order is the
+    axis's own ``"order"``, which ``attach_variants`` takes from scidb. Levels
+    that are no version (``(n/a)``) lead, so the last level is the newest
+    version.
+    """
+    order = axis.get("order")
+    if not order:
+        return None
+    from scistackplot.reduce.variants import version_rank
+
+    unique = list(dict.fromkeys(str(v) for v in values))
+    return sorted(unique, key=lambda level: version_rank(level, order))
+
+
 def variant_graph(db, variable_frame, functions: list[str] | None = None) -> dict:
     """
     Everything a variant picker needs for one variable.
@@ -305,14 +325,14 @@ def variant_graph(db, variable_frame, functions: list[str] | None = None) -> dic
     axes = []
     for axis in variable_frame.variant_axes:
         column = axis["column"]
-        levels = (
-            sorted(
-                {str(v) for v in frame[column].dropna().unique()},
-                key=natural_sort_key,
-            )
+        present = (
+            [str(v) for v in frame[column].dropna().unique()]
             if column in frame.columns
             else []
         )
+        levels = code_levels_oldest_first(axis, present)
+        if levels is None:
+            levels = sorted(set(present), key=natural_sort_key)
         axes.append({**axis, "levels": levels})
 
     Log.info(

@@ -35,11 +35,11 @@ things or forces a rename later.
 | **All together** (live + history) | identity and naming | is a variable / function / Parameter name taken, rename bookkeeping (`_function_rename`), id allocation, code-version labels |
 | **History** | audit | `scidb trace`, lineage, the undo log, `--history` views |
 
-The worked case is code-version labels. "v1" / "v2" are names, and variant
-pins store them. Numbered over live records only, "v2" would become "v1"
-after a clear and a stored pin would mean different code. So: **numbering
-reads all together and never changes; whether the version axis is shown
-reads live** (more than one live version).
+The worked case was code-version labels. "v1" / "v2" were names numbered
+over the versions with data, so "v2" became "v1" after a clear. Since Stage 7
+a version is named by its code hash, which no scope can change; **whether
+the version axis is shown reads live** (more than one version with data).
+A stored pin names the full hash.
 
 A reader must state its scope. "Unfiltered because nobody thought about it"
 and "unfiltered because it allocates names" look the same in code today.
@@ -146,6 +146,48 @@ Stage 5: `scidb/tests/test_live_view_guard.py`. (1) Raw SQL against
 with its scope; a new module fails. (2) Every caller of
 `list_pipeline_variants` / `get_aggregated_variants` / `pipeline_variants`
 passes `include_history=`.
+
+Stage 6: the canvas's "Show history" checkbox (top centre). It sends
+`include_history=true` on `get_pipeline`; `graph_builder` keeps the rows
+`is_live_row` leaves out in `AggregatedData.fn_history_rows` (never among the
+live rows, so no reader of `data.variants` can pick one up), and
+`attach_history_rows` puts them on function nodes as `data.historyVariants`
+only for such a request. The node draws them struck through, marked
+"(history)", with the run's options in full. Nothing else in the build
+changes (states, edges, live rows): `test_canvas_document.py::
+test_show_history_lists_the_cleared_runs_and_changes_nothing_else`. Chips
+only; variable nodes and the sidebar have no history view. Off on every load.
+
+Stage 7: a code version is named by its **code hash**, not `v1`/`v2`
+(user, 2026-12-17: "why do I only see v2 and v3, where is v1" was a question
+about the label).
+
+- One owner: `provenance.query.code_version_labels` (the first 7 characters,
+  longer only where two versions of the function share them).
+  `function_versions`, `code_version_ordinals` (name kept, values are labels)
+  and `variant_identity_batch`'s `fn_version` all read it.
+- **A label carries no order.** Oldest-first is the list order of
+  `function_versions`. scistackplot cannot import scidb, so the order travels
+  with the data: each code axis from `attach_variants` has `"order"`, the
+  source lists a code factor's levels oldest first
+  (`scistackplotdb.variants.code_levels_oldest_first`), and
+  `scistackplot.reduce.variants.version_rank(level, order)` replaces the old
+  `ordinal_rank`, which parsed the number out of `vN`. "latest" in a plot and
+  saved-plot thawing use it.
+- `Variant(X, code_version=...)` takes the label, a longer start of the hash,
+  the full hash, or `"latest"` (`match_code_version`). **No backwards
+  compatibility** (user): `"v2"` raises, on every path, with a message that
+  says numbered versions are gone.
+- A stored pin already named code by full hash (`sha:<hash>`,
+  `variant_pins`), and a saved plot froze hashes, so both read unchanged. A
+  saved PlotSpec whose slot names `Code:fn = "v2"` by hand now matches no
+  level and says "Not plotted".
+- Shown with its date: the function-node picker ("3f9c2ab — 2026-12-01") and
+  the Variable sidebar ("3f9c2ab · 2026-12-01 · latest", from
+  `variable_service`'s new `first_saved`), because a hash alone does not say
+  which version is older.
+- Tests ask for the label (`scidb/tests/conftest.code_labels`,
+  `scistackplotdb/tests/conftest.ver`); none spells one.
 
 ## Stated run options versus the run that is live
 

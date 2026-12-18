@@ -71,7 +71,7 @@ class LocationNode:
     path: tuple = ()
     schema_id: int | None = None
     record_id: str | None = None
-    #: ``"v2"`` etc. — only when the producing function has more than one
+    #: ``"a81d04e"`` etc. — only when the producing function has more than one
     #: recorded version, matching ``code_version_ordinals``' "is this an axis"
     #: rule. This is how a body edit surfaces here instead of as a colour.
     code_version: str | None = None
@@ -672,7 +672,7 @@ def _excluded_locations(db, universe: set, schema_keys: list[str]) -> set:
 
 
 def _code_versions(duck, present: dict) -> dict:
-    """``{combo: "v2"}`` for locations whose producing function has more than one
+    """``{combo: "a81d04e"}`` for locations whose producing function has more than one
     recorded version.
 
     This is what carries a body edit, in place of a colour (see the module

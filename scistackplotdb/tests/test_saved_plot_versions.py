@@ -57,6 +57,15 @@ def _run(body):
     )
 
 
+def _v(n: int) -> str:
+    """``scale_signal``'s n-th version label (1 = oldest), in the database
+    the test is using. A version is named by its code hash since 2026-12-17."""
+    from conftest import ver
+    from scidb import get_database
+
+    return ver(get_database(), "scale_signal", n)
+
+
 def _source(db):
     # A fresh source each time: the test changes the data between reads.
     return ScidbSource(db)
@@ -121,12 +130,12 @@ def test_after_an_edit_it_reopens_on_v1_and_reports_v2(saved_on_v1):
     saved = load_saved_plot(db, info.plot_id, source=_source(db))
 
     layer, slot_name, slot = _slot(saved.spec)
-    assert slot.frozen == {CODE: "v1"}
+    assert slot.frozen == {CODE: _v(1)}
     assert [(n["layer"], n["slot"], n["function"], n["frozen"], n["newest"]) for n in saved.newer] == [
-        (layer, slot_name, "scale_signal", ["v1"], "v2")
+        (layer, slot_name, "scale_signal", [_v(1)], _v(2))
     ]
     version, rows = _drawn(db, saved.spec)
-    assert version == "v1"
+    assert version == _v(1)
     assert len(rows) == 12
     assert saved.to_dict()["newer"] == saved.newer
 
@@ -158,7 +167,7 @@ def test_switching_to_latest_appends_a_version_that_follows_latest(saved_on_v1):
     slot = _slot(saved.spec)[2]
     assert slot.follow_latest is True
     assert slot.frozen == {}
-    assert _drawn(db, saved.spec)[0] == "v2"
+    assert _drawn(db, saved.spec)[0] == _v(2)
     assert _stored_envelope(db, info.plot_id, info.version)[FROZEN_KEY], (
         "the old version keeps its freeze — history is never rewritten"
     )
@@ -178,14 +187,14 @@ def test_a_follow_latest_slot_is_not_frozen_on_later_saves(saved_on_v1):
 def test_an_explicit_old_version_pin_is_also_dropped_by_switching(saved_on_v1):
     db, info = saved_on_v1
     _run(_scale_v2)
-    pinned = PlotSpec.of("Scaled", variant={CODE: "v1"})
+    pinned = PlotSpec.of("Scaled", variant={CODE: _v(1)})
     save_plot(db, "my plot", pinned, {}, source=_source(db))
 
     follow_latest_saved_plot(db, info.plot_id)
     saved = load_saved_plot(db, info.plot_id, source=_source(db))
 
     assert _slot(saved.spec)[2].variant == {}
-    assert _drawn(db, saved.spec)[0] == "v2"
+    assert _drawn(db, saved.spec)[0] == _v(2)
 
 
 def test_a_plot_saved_without_a_freeze_opens_on_latest_with_no_prompt(seeded):
@@ -198,4 +207,4 @@ def test_a_plot_saved_without_a_freeze_opens_on_latest_with_no_prompt(seeded):
 
     assert saved.newer == []
     assert _slot(saved.spec)[2].frozen == {}
-    assert _drawn(seeded, saved.spec)[0] == "v2"
+    assert _drawn(seeded, saved.spec)[0] == _v(2)

@@ -74,7 +74,7 @@ def build_two_code_versions(path):
     """``vp_scale`` at two bodies producing DIFFERENT values.
 
     Two records per location, distinguishable only by which code made them —
-    the shape ``--variant Code:vp_scale=v1`` exists to select.
+    the shape ``--variant Code:vp_scale=<label>`` exists to select.
     """
     db = _configure(path)
     for subject in SUBJECTS:
@@ -165,6 +165,25 @@ def build_two_run_option_sets(path):
     return db
 
 
+#: ``vp_scale``'s two version labels, oldest first. A version is named by its
+#: code hash (2026-12-17; they were "v1"/"v2"), so the names are read from
+#: the database once, by :func:`_version_labels`, never spelled here.
+V1 = V2 = ""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _version_labels(tmp_path_factory):
+    global V1, V2
+    from conftest import code_labels
+
+    db = build_two_code_versions(tmp_path_factory.mktemp("vp_labels") / "labels.duckdb")
+    V1, V2 = code_labels(db, "vp_scale")
+    db.close()
+    _scifor.set_schema([])
+    assert V1 != V2
+    yield
+
+
 @pytest.fixture
 def two_code_versions(tmp_path):
     db = build_two_code_versions(tmp_path / "vp_code.duckdb")
@@ -236,7 +255,7 @@ class TestRecordsForVariant:
         from scidb.model.variant import pin_loads_uncollapsed
 
         db = two_code_versions
-        pin = Variant(VpScaled, fn="vp_scale", code_version="v1").branch_params
+        pin = Variant(VpScaled, fn="vp_scale", code_version=V1).branch_params
 
         rids = records_for_variant(db, VpScaled, pin)
         loaded = db.load_all_as_df(
@@ -255,7 +274,7 @@ class TestRecordsForVariant:
         uncollapsed — the same rule the for_each loader applies."""
         from scidb.model.variant import pin_loads_uncollapsed
 
-        pin = {f"{CODE_PIN_PREFIX}.vp_scale": "v1"}
+        pin = {f"{CODE_PIN_PREFIX}.vp_scale": V1}
         assert pin_loads_uncollapsed(pin)
         assert not pin_loads_uncollapsed({"vp_scale.low_hz": 20})
 
@@ -267,14 +286,14 @@ class TestRecordsForVariant:
         v1 records must not leak back in."""
         db = two_code_versions
         rids = records_for_variant(db, VpScaled)
-        v2 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": "v2"})
+        v2 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": V2})
 
         assert sorted(rids) == sorted(v2)
 
     def test_the_two_code_pins_select_disjoint_records(self, two_code_versions):
         db = two_code_versions
-        v1 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": "v1"})
-        v2 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": "v2"})
+        v1 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": V1})
+        v2 = records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": V2})
 
         assert len(v1) == len(SUBJECTS)
         assert len(v2) == len(SUBJECTS)
@@ -283,7 +302,7 @@ class TestRecordsForVariant:
     def test_schema_keys_narrow_the_pin(self, two_code_versions):
         db = two_code_versions
         rids = records_for_variant(
-            db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": "v1"}, subject="01"
+            db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": V1}, subject="01"
         )
 
         assert len(rids) == 1
@@ -293,15 +312,15 @@ class TestRecordsForVariant:
         must not mean something else."""
         db = two_code_versions
 
-        assert records_for_variant(db, VpScaled, {"Code:vp_scale": "v1"}) == (
-            records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": "v1"})
+        assert records_for_variant(db, VpScaled, {"Code:vp_scale": V1}) == (
+            records_for_variant(db, VpScaled, {f"{CODE_PIN_PREFIX}.vp_scale": V1})
         )
 
     def test_a_list_value_means_membership(self, two_code_versions):
-        """The picker sends `{"Code:f": ["v1"]}`; a list has always meant
+        """The picker sends `{"Code:f": [V1]}`; a list has always meant
         "any of these" and must keep doing so through this path."""
         db = two_code_versions
-        both = records_for_variant(db, VpScaled, {"Code:vp_scale": ["v1", "v2"]})
+        both = records_for_variant(db, VpScaled, {"Code:vp_scale": [V1, V2]})
 
         assert len(both) == 2 * len(SUBJECTS)
 
@@ -309,23 +328,23 @@ class TestRecordsForVariant:
         self, two_code_versions
     ):
         with pytest.raises(ValueError, match="matches nothing"):
-            records_for_variant(two_code_versions, VpScaled, {"Code:vp_scale": "v9"})
+            records_for_variant(two_code_versions, VpScaled, {"Code:vp_scale": "0000000"})
 
 
 class TestNormalizeSelection:
     def test_display_keys_canonicalize(self):
-        assert normalize_selection({"Code:f": "v1", "Run:g": "distribute=true"}) == {
-            f"{CODE_PIN_PREFIX}.f": "v1",
+        assert normalize_selection({"Code:f": V1, "Run:g": "distribute=true"}) == {
+            f"{CODE_PIN_PREFIX}.f": V1,
             f"{RUN_PIN_PREFIX}.g": "distribute=true",
         }
 
     def test_already_canonical_is_unchanged(self):
-        pin = {f"{CODE_PIN_PREFIX}.f": "v1", "bandpass.low_hz": 20}
+        pin = {f"{CODE_PIN_PREFIX}.f": V1, "bandpass.low_hz": 20}
 
         assert normalize_selection(pin) == pin
 
     def test_idempotent(self):
-        once = normalize_selection({"Code:f": "v1"})
+        once = normalize_selection({"Code:f": V1})
 
         assert normalize_selection(once) == once
 
@@ -343,7 +362,7 @@ class TestNormalizeSelection:
         pytest.importorskip("scistackplotdb")
         from scistackplotdb.variants import branch_params_for
 
-        selection = {"Code:f": "v1", "CodeIsLatest": True, "bandpass.low_hz": 20}
+        selection = {"Code:f": V1, "CodeIsLatest": True, "bandpass.low_hz": 20}
 
         assert branch_params_for(selection) == normalize_selection(selection)
 
@@ -455,7 +474,7 @@ class TestNodeIdentityFields:
         db = two_code_versions
         node = _scaled(
             db.inspect.provenance(
-                VpScaled, {"Code:vp_scale": "v1"}, subject="01", trial=1
+                VpScaled, {"Code:vp_scale": V1}, subject="01", trial=1
             )
         )
         known = {v.call_id for v in db.inspect.variants("VpScaled")}
@@ -465,19 +484,19 @@ class TestNodeIdentityFields:
     def test_code_version_ordinal_is_reported(self, two_code_versions):
         db = two_code_versions
         v1 = db.inspect.provenance(
-            VpScaled, {"Code:vp_scale": "v1"}, subject="01", trial=1
+            VpScaled, {"Code:vp_scale": V1}, subject="01", trial=1
         )
         v2 = db.inspect.provenance(
-            VpScaled, {"Code:vp_scale": "v2"}, subject="01", trial=1
+            VpScaled, {"Code:vp_scale": V2}, subject="01", trial=1
         )
 
-        assert _scaled(v1).code_version == "v1"
-        assert _scaled(v2).code_version == "v2"
+        assert _scaled(v1).code_version == V1
+        assert _scaled(v2).code_version == V2
 
     def test_run_options_label_is_reported(self, two_code_versions):
         node = _scaled(
             two_code_versions.inspect.provenance(
-                VpScaled, {"Code:vp_scale": "v1"}, subject="01", trial=1
+                VpScaled, {"Code:vp_scale": V1}, subject="01", trial=1
             )
         )
 
@@ -486,7 +505,7 @@ class TestNodeIdentityFields:
 
     def test_a_raw_record_has_no_invocation(self, two_code_versions):
         tree = two_code_versions.inspect.provenance(
-            VpScaled, {"Code:vp_scale": "v1"}, subject="01", trial=1
+            VpScaled, {"Code:vp_scale": V1}, subject="01", trial=1
         )
         raw = next(n for n in tree.nodes if n.variable == "VpRaw")
 
@@ -576,21 +595,21 @@ def _count_fetchall(db, body) -> int:
 class TestInspectorProvenance:
     def test_a_pin_roots_at_a_matching_record(self, two_code_versions):
         db = two_code_versions
-        tree = db.inspect.provenance(VpScaled, {"Code:vp_scale": "v2"})
+        tree = db.inspect.provenance(VpScaled, {"Code:vp_scale": V2})
 
         assert tree.root_record_id in records_for_variant(
-            db, VpScaled, {"Code:vp_scale": "v2"}
+            db, VpScaled, {"Code:vp_scale": V2}
         )
 
     def test_the_canonical_pin_is_echoed_back(self, two_code_versions):
-        tree = two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": "v2"})
+        tree = two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": V2})
 
-        assert tree.selection == {f"{CODE_PIN_PREFIX}.vp_scale": "v2"}
+        assert tree.selection == {f"{CODE_PIN_PREFIX}.vp_scale": V2}
 
     def test_every_matched_record_is_reported(self, two_code_versions):
         """A pin spans schema locations by design; the ones not traced must not
         vanish silently."""
-        tree = two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": "v2"})
+        tree = two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": V2})
 
         assert len(tree.matched_record_ids) == len(SUBJECTS)
         assert tree.root_record_id in tree.matched_record_ids
@@ -603,14 +622,14 @@ class TestInspectorProvenance:
 
     def test_a_pin_with_record_id_is_refused(self, two_code_versions):
         db = two_code_versions
-        rid = records_for_variant(db, VpScaled, {"Code:vp_scale": "v1"})[0]
+        rid = records_for_variant(db, VpScaled, {"Code:vp_scale": V1})[0]
 
         with pytest.raises(ValueError, match="one or the other"):
-            db.inspect.provenance(VpScaled, {"Code:vp_scale": "v1"}, record_id=rid)
+            db.inspect.provenance(VpScaled, {"Code:vp_scale": V1}, record_id=rid)
 
     def test_an_unmatched_pin_says_so(self, two_code_versions):
         with pytest.raises((NotFoundError, ValueError)):
-            two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": "v7"})
+            two_code_versions.inspect.provenance(VpScaled, {"Code:vp_scale": "0000000"})
 
     def test_trace_is_unchanged_for_its_old_callers(self, two_code_versions):
         """`trace(variable, **metadata)` keeps resolving and returning exactly
@@ -646,7 +665,7 @@ class TestCli:
                 "subject=01",
                 "trial=1",
                 "--variant",
-                "Code:vp_scale=v2",
+                f"Code:vp_scale={V2}",
                 "--runs",
                 "--json",
             ]
@@ -655,9 +674,9 @@ class TestCli:
         assert rc == 0, out
         payload = json.loads(out)
 
-        assert payload["selection"] == {f"{CODE_PIN_PREFIX}.vp_scale": "v2"}
+        assert payload["selection"] == {f"{CODE_PIN_PREFIX}.vp_scale": V2}
         scaled = next(n for n in payload["nodes"] if n["variable"] == "VpScaled")
-        assert scaled["code_version"] == "v2"
+        assert scaled["code_version"] == V2
         assert scaled["call_id"]
         assert scaled["invocation_id"] in scaled["invocation_ids"]
         assert scaled["runs"] and scaled["runs"][0]["run_id"]
@@ -673,16 +692,16 @@ class TestCli:
                 "subject=01",
                 "trial=1",
                 "--variant",
-                "Code:vp_scale=v1",
+                f"Code:vp_scale={V1}",
                 "--runs",
             ]
         )
         out = capsys.readouterr().out
         assert rc == 0, out
-        assert "variant: __code__.vp_scale=v1" in out
+        assert f"variant: __code__.vp_scale={V1}" in out
         assert "invocation " in out
         assert "run options: distribute=false" in out
-        assert "code v1" in out
+        assert f"code {V1}" in out
 
     def test_default_render_is_unchanged_without_runs(self, code_versions_path, capsys):
         rc = cli_main(
@@ -694,7 +713,7 @@ class TestCli:
                 "subject=01",
                 "trial=1",
                 "--variant",
-                "Code:vp_scale=v1",
+                f"Code:vp_scale={V1}",
             ]
         )
         out = capsys.readouterr().out
@@ -705,7 +724,7 @@ class TestCli:
     def test_record_id_with_variant_is_a_usage_error(self, code_versions_path, capsys):
         with Inspector.open(code_versions_path) as insp:
             rid = records_for_variant(
-                insp._db, VpScaled, {"Code:vp_scale": "v1"}
+                insp._db, VpScaled, {"Code:vp_scale": V1}
             )[0]
 
         rc = cli_main(
@@ -716,7 +735,7 @@ class TestCli:
                 "--record-id",
                 rid,
                 "--variant",
-                "Code:vp_scale=v1",
+                f"Code:vp_scale={V1}",
             ]
         )
 
@@ -733,9 +752,9 @@ class TestCli:
                 "subject=01",
                 "trial=1",
                 "--variant",
-                "Code:vp_scale=v1",
+                f"Code:vp_scale={V1}",
                 "--variant",
-                "Code:vp_scale=v2",
+                f"Code:vp_scale={V2}",
                 "--json",
             ]
         )
@@ -811,7 +830,7 @@ class TestSharedApi:
     def test_open_inspector_answers_the_same_as_db_inspect(self, tmp_path):
         path = tmp_path / "vp_shared.duckdb"
         db = build_two_code_versions(path)
-        pin = {"Code:vp_scale": "v1"}
+        pin = {"Code:vp_scale": V1}
         from_db = db.inspect.provenance(VpScaled, pin, subject="01", trial=1)
         db.close()
         _scifor.set_schema([])

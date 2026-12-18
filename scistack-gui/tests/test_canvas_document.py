@@ -400,6 +400,37 @@ class TestClearDataKeepsTheCanvas:
         assert populated_db.list_pipeline_variants() == []
         assert populated_db.list_pipeline_variants(include_history=True)
 
+    def test_show_history_lists_the_cleared_runs_and_changes_nothing_else(
+        self, client, populated_db, bp_node_id
+    ):
+        """Stage 6 (2026-12-17): ``include_history`` on the pipeline request
+        is the canvas's "Show history" toggle. It adds ``historyVariants`` to
+        the nodes that have any; the live rows, the states and the edges are
+        the same build."""
+        from scistack_gui.services.clear_service import clear_data, clear_data_plan
+
+        def node(query=""):
+            graph = client.get(f"/api/pipeline{query}").json()
+            [found] = [n for n in graph["nodes"] if n["id"] == bp_node_id]
+            return found["data"], graph
+
+        with_data, _graph = node("?include_history=true")
+        assert not with_data.get("historyVariants"), "nothing is history before a clear"
+
+        plan = clear_data_plan(populated_db)
+        clear_data(populated_db, "test", plan["fingerprint"])
+
+        live, live_graph = node()
+        assert "historyVariants" not in live, "history is opt-in"
+
+        shown, history_graph = node("?include_history=true")
+        assert shown["historyVariants"], "the cleared runs are listed"
+        assert all(row["history"] for row in shown["historyVariants"])
+        assert shown.get("variants") == live.get("variants")
+        assert shown["run_state"] == live["run_state"]
+        assert history_graph["edges"] == live_graph["edges"]
+        assert [n["id"] for n in history_graph["nodes"]] == [n["id"] for n in live_graph["nodes"]]
+
     def test_a_stale_fingerprint_is_refused(self, client, populated_db):
         from scistack_gui.services.clear_service import clear_data
 

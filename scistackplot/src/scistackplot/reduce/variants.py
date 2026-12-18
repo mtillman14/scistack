@@ -27,7 +27,7 @@ See ``.claude/plan-plot-studio-data-pane-cleanup.md`` and
 
 from __future__ import annotations
 
-import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,8 +43,6 @@ LAYER = "scistackplot"
 #: The value a code axis takes to mean "the newest version of this function
 #: that produced the variable anywhere in the project".
 LATEST = "latest"
-
-_ORDINAL = re.compile(r"^v(\d+)$")
 
 
 def is_code_axis(column: str) -> bool:
@@ -63,7 +61,7 @@ def is_function_axis(column: str) -> bool:
     Variants section owns" tests this rather than :func:`is_code_axis`, so the
     run-options kind inherits the same treatment (answered by the flag, never
     offered again as a factor, reported when spanned) without a second copy of
-    each rule. Rules that genuinely concern *ordinals* (``vN``) stay code-only.
+    each rule. Rules that genuinely concern version *order* stay code-only.
     """
     return is_code_axis(column) or is_run_axis(column)
 
@@ -76,23 +74,43 @@ def function_of_axis(column: str) -> str:
     return column
 
 
-def ordinal_rank(level: Any) -> int:
-    """THE order of code versions: ``vN`` ranks N (numerically, so ``v10``
-    beats ``v9``); anything else (scidb's ``(n/a)``) ranks 0, below every
-    version. Saved-plot thawing compares versions by this too."""
-    match = _ORDINAL.match(str(level))
-    return int(match.group(1)) if match else 0
+def version_rank(level: Any, order: Sequence[Any]) -> int:
+    """THE order of code versions: ``level``'s place in ``order``, the
+    versions **oldest first** as the source lists them (1 is the oldest);
+    anything not in it (scidb's ``(n/a)``) ranks 0, below every version.
+    Saved-plot thawing compares versions by this too.
 
-
-def _highest_ordinal(column: pd.Series) -> Any:
-    """The largest ``vN`` in a code column, or None when it holds none.
-
-    Non-ordinal levels are ignored rather than compared against.
+    The order is GIVEN, never read off the label: a version is named by its
+    code hash (scidb ``code_version_labels``), and a hash has no order. The
+    labels were ``v1``/``v2`` until 2026-12-17 and this parsed the number.
     """
-    ordinals = [value for value in column.dropna().astype(str).unique() if _ORDINAL.match(value)]
-    if not ordinals:
+    text = str(level)
+    for place, known in enumerate(order, start=1):
+        if str(known) == text:
+            return place
+    return 0
+
+
+def code_order(table: LongTable) -> dict[str, list[str]]:
+    """``{code column: its versions, oldest first}`` for ``table``: a code
+    axis's ``FactorInfo.levels`` are in that order (the source's contract)."""
+    return {
+        factor.name: [str(level) for level in factor.levels]
+        for factor in table.variant_factors
+        if is_code_axis(factor.name)
+    }
+
+
+def _newest_version(column: pd.Series, order: Sequence[Any]) -> Any:
+    """The newest version a code column holds, by ``order`` (oldest first),
+    or None when it holds none of them.
+
+    Levels outside ``order`` are ignored rather than compared against.
+    """
+    present = [value for value in column.dropna().astype(str).unique() if version_rank(value, order)]
+    if not present:
         return None
-    return max(ordinals, key=ordinal_rank)
+    return max(present, key=lambda value: version_rank(value, order))
 
 
 def selection_mask(frame: pd.DataFrame, selection: dict[str, Any]) -> pd.Series:
@@ -117,19 +135,32 @@ def selection_mask(frame: pd.DataFrame, selection: dict[str, Any]) -> pd.Series:
     return mask
 
 
-def pin_latest(frame: pd.DataFrame, selection: dict[str, Any]) -> dict[str, Any]:
+def pin_latest(
+    frame: pd.DataFrame,
+    selection: dict[str, Any],
+    order: Mapping[str, Sequence[Any]],
+) -> dict[str, Any]:
     """``selection`` with every ``"latest"`` on a code axis replaced by that
-    axis's highest ordinal in ``frame`` (one version project-wide). The ONE
+    axis's newest version in ``frame`` (one version project-wide). The ONE
     resolution of "latest", used for a slot (:func:`slot_selection`) and for a
     grouping or axis-line variable's pin (``ScidbSource._pinned_variant``).
-    A ``"latest"`` the frame has no ordinal for is left as given, so it
-    matches nothing and says so."""
+
+    ``order`` is ``{code column: versions oldest first}`` (:func:`code_order`
+    for a table; the source's code axes otherwise): which version is newest
+    is the source's to say, never read off the label. A ``"latest"`` the frame
+    holds no listed version for is left as given, so it matches nothing and
+    says so."""
     out = dict(selection)
     for column, value in selection.items():
         if value == LATEST and is_code_axis(column) and column in frame.columns:
-            highest = _highest_ordinal(frame[column])
-            if highest is not None:
-                out[column] = highest
+            newest = _newest_version(frame[column], order.get(column, ()))
+            if newest is not None:
+                out[column] = newest
+            else:
+                Log.debug(
+                    "[layers] %s: 'latest' names none of %s in this frame; left as given",
+                    column, list(order.get(column, ())), layer=LAYER,
+                )
     return out
 
 
@@ -141,7 +172,7 @@ def slot_selection(table: LongTable, slot: Slot) -> dict[str, str]:
 
     1. ``slot.frozen`` (a reopened saved plot's version), unless
        ``slot.follow_latest``;
-    2. ``slot.variant``; ``"latest"`` on a code axis is the highest ordinal in
+    2. ``slot.variant``; ``"latest"`` on a code axis is the newest version in
        the table (one version project-wide); on a run-options axis, the
        options its function was most recently run under
        (:func:`current_run_level`);
@@ -164,7 +195,7 @@ def slot_selection(table: LongTable, slot: Slot) -> dict[str, str]:
         value: Any = frozen.get(column, slot.variant.get(column))
         if value is None or value == LATEST:
             if is_code_axis(column):
-                value = pin_latest(frame, {column: LATEST})[column]
+                value = pin_latest(frame, {column: LATEST}, {column: factor.levels})[column]
                 if value == LATEST and factor.levels:
                     value = factor.levels[-1]
             elif is_run_axis(column):

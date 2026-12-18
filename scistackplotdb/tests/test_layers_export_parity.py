@@ -129,7 +129,7 @@ def test_a_two_layer_xy_endpoint_draws_what_the_preview_drew(scaled):
 def test_a_multi_layer_spec_survives_the_codegen_round_trip(scaled):
     spec = PlotSpec(
         name="Pinned",
-        layers=[_xy("Raw", "StepLength"), _xy("Scaled v1", "Scaled", **{"Code:double_it": "v1"})],
+        layers=[_xy("Raw", "StepLength"), _xy("Scaled v1", "Scaled", **{"Code:double_it": "3f9c2ab"})],
         roles=ROLES,
         groups=["trial", "session", "subject"],
     )

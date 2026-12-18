@@ -26,6 +26,8 @@ from scistackplot.model.compiled import LAYER_FACTOR, Y_MEASURE
 
 from scistackplotdb import ScidbSource, generate_endpoint
 
+from conftest import ver
+
 pytest.importorskip("seaborn")
 
 ROLES = {"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE}
@@ -207,15 +209,17 @@ CODE = "Code:double_it"
 def test_a_slot_naming_no_code_draws_current_records(scaled_two_versions):
     table = ScidbSource(scaled_two_versions).layer_table(_two_variable_spec())
 
-    assert table.layer_selections["Scaled"]["value"] == {CODE: "v2"}, "never v1 and v2 pooled"
+    second = ver(scaled_two_versions, "double_it", 2)
+    assert table.layer_selections["Scaled"]["value"] == {CODE: second}, "never both versions pooled"
     assert table.frame[LAYER_FACTOR].value_counts().to_dict() == {"Raw": 12, "Scaled": 12}
 
 
 def test_one_slot_can_pin_its_own_variable_to_an_old_version(scaled_two_versions):
-    spec = PlotSpec(layers=[_layer("Raw", "StepLength"), _layer("Scaled v1", "Scaled", **{CODE: "v1"})], roles=ROLES)
+    first = ver(scaled_two_versions, "double_it", 1)
+    spec = PlotSpec(layers=[_layer("Raw", "StepLength"), _layer("Scaled v1", "Scaled", **{CODE: first})], roles=ROLES)
     table = ScidbSource(scaled_two_versions).layer_table(spec)
 
-    assert table.layer_selections["Scaled v1"]["value"] == {CODE: "v1"}
+    assert table.layer_selections["Scaled v1"]["value"] == {CODE: first}
     frame = table.frame
     raw = frame[frame[LAYER_FACTOR] == "Raw"][Y_MEASURE].sort_values().to_numpy()
     old = frame[frame[LAYER_FACTOR] == "Scaled v1"][Y_MEASURE].sort_values().to_numpy()
@@ -228,7 +232,8 @@ def test_the_export_loads_current_code_like_the_preview(scaled_two_versions):
     spec = _two_variable_spec()
     code = generate_endpoint(spec, ScidbSource(scaled_two_versions).layer_table(spec))
 
-    assert '"scaled": Variant(Scaled, fn=\'double_it\', code_version=\'v2\'),' in code.foreach_source
+    second = ver(scaled_two_versions, "double_it", 2)
+    assert f'"scaled": Variant(Scaled, fn=\'double_it\', code_version=\'{second}\'),' in code.foreach_source
     assert '"steplength": StepLength,' in code.foreach_source, "one version: loads bare"
 
 

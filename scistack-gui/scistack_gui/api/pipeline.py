@@ -38,6 +38,11 @@ class PipelineQuery(ScopeQuery):
     #: False = the graph without per-node run states (the Plot Studio
     #: pickers draw none; the state check is most of a build's cost).
     run_states: bool = True
+    #: True = also each function node's recorded calls that hold no live data
+    #: (deleted, cleared or superseded), as ``historyVariants``. The canvas
+    #: shows the live database unless the user turns "Show history" on
+    #: (docs/claude/live-vs-history.md).
+    include_history: bool = False
 
 
 class FunctionName(BaseModel):
@@ -75,7 +80,10 @@ def _get_pipeline(db, req: PipelineQuery) -> dict:
     from scistack_gui.services.pipeline_service import get_pipeline_graph
 
     return get_pipeline_graph(
-        db, req.pipeline_id or ROOT_SCOPE, run_states=req.run_states
+        db,
+        req.pipeline_id or ROOT_SCOPE,
+        run_states=req.run_states,
+        include_history=req.include_history,
     )
 
 

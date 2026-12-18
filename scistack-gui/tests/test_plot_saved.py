@@ -258,12 +258,20 @@ def test_a_saved_plot_reopens_on_its_version_and_reports_newer(populated_db):
     _rerun_bandpass_with_an_edited_body()
     opened = saved_plot_service.open_plot(populated_db, plot_id)
 
+    # A version is named by its code hash (2026-12-17); the order, oldest
+    # first, is scidb's.
+    from scidb.provenance.query import function_versions
+
+    old, new = [
+        v["version"]
+        for v in function_versions(populated_db._duck, ["bandpass_filter"])["bandpass_filter"]
+    ]
     newer = opened["plot"]["newer"]
     assert [(n["function"], n["frozen"], n["newest"]) for n in newer] == [
-        ("bandpass_filter", ["v1"], "v2")
+        ("bandpass_filter", [old], new)
     ]
     assert [(n["layer"], n["slot"]) for n in newer] == [("FilteredSignal", "value")]
-    assert _slot(opened["plot"]["spec"])["frozen"] == {"Code:bandpass_filter": "v1"}
+    assert _slot(opened["plot"]["spec"])["frozen"] == {"Code:bandpass_filter": old}
     json.dumps(opened)
 
 

@@ -22,6 +22,9 @@ interface VariantSummary {
   fn_hash: string | null
   fn_version: string | null
   is_latest: boolean | null
+  /* When this version's records first appeared. A version is named by its
+     code hash, which has no order; the date says which is older. */
+  first_saved?: string | null
 }
 
 interface VariableRecordsResponse {
@@ -150,6 +153,7 @@ export default function VariableSettingsPanel({ label }: Props) {
                                 }}
                               >
                                 {v.fn_version}
+                                {v.first_saved ? ` · ${v.first_saved.slice(0, 10)}` : ''}
                                 {v.is_latest ? ' · latest' : ''}
                               </span>
                             ) : (

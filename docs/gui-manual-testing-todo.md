@@ -7085,3 +7085,19 @@ Plan `.claude/plan-plot-types-first-class.md`. Setup: a project with a scalar va
 - [ ] Data view of a variable with one variant, **Delete V1…**: "Data type" reads `no data (last saved as: …)`. The same after **Clear data…**, for every variable, also in the column headers' tooltips of the full view.
 - [ ] Change the function to return another type (a number -> a vector) and re-run: it saves, and the Data type line shows the new type.
 - [ ] Now Ctrl Z until the delete is reached: refused, saying the variable "was saved again with different columns since this delete"; the new data is untouched.
+
+## The canvas shows the live database; history is opt-in; code versions named by hash — added 2026-12-17
+
+None of this was checked in a running GUI when it was written (tests only).
+
+- [ ] Run a loader node with `distribute` off, then again with `distribute=group`: the node shows ONE chip (the current run), not two.
+- [ ] **Clear data…** on the whole dataset: every function node that had run shows a "not run" chip (its Parameter values as "… (not run)", or a bare "not run"); no chip names a past run.
+- [ ] After that clear, select a Variable node: the Variants section does not say "more than one version of its function's source" and shows no Code column. Re-run once: still one version.
+- [ ] Tick **Show history** (top centre of the canvas): the cleared runs appear on their function nodes, struck through and marked "(history)", with their run options. Untick: they go. Node colours and edges do not change either way.
+- [ ] Reload the window: Show history is off again.
+- [ ] Function node settings, Run Options: set `distribute` to something the last saved run did not use, without running. An amber "not reflected" note names the stated and the recorded value; it goes after a run.
+- [ ] Edit a function's body and re-run so a variable holds two versions. The Variable sidebar's Code column reads like `3f9c2ab · 2026-12-17 · latest` (no `v1`/`v2`), full hash on hover; the function node's version picker (Plot Studio variant popup) lists `3f9c2ab — 2026-12-17`, oldest first, with "latest" on top.
+- [ ] In Plot Studio, a slot naming no version draws the NEWEST version (by first run, not by the text of the hash); pick the older one from the picker and the figure changes.
+- [ ] Open a plot saved before this release whose slot was frozen on an old version: it reopens on that version and offers the newer one. A saved plot whose slot was pinned by hand to `Code:fn = v2` shows "Not plotted" for that layer (numbered versions are gone; re-pick the version).
+- [ ] Terminal: `scidb variants <Variable>` lists live variants; `--history` adds the cleared and superseded ones. `scidb status` reads `records  N current, M recorded`.
+- [ ] Python: `Variant(X, code_version="v1")` raises and says numbered versions are gone; `Variant(X, code_version="<label>")` and the full hash both load that version.

@@ -49,7 +49,7 @@ VERSION_FACTOR_PREFIX = CODE_FACTOR_PREFIX
 #:
 #: Note this replaced a single ``CodeVersion`` column carrying ``"(raw)"``. One
 #: column per function is what makes a multi-layer chain expressible, and it is
-#: also what lets the level mean the same thing everywhere: ``v2`` in
+#: also what lets the level mean the same thing everywhere: ``a81d04e`` in
 #: ``Code:bandpass_filter`` is the same code at every schema location, which a
 #: single merged column could not promise once two functions were in play.
 MISSING_VERSION_LEVEL = "(n/a)"
@@ -57,9 +57,9 @@ MISSING_VERSION_LEVEL = "(n/a)"
 #: Per-row flag for "this record's code version is the newest at ITS OWN schema
 #: location". Not a variant factor — a helper the default pin filters on.
 #:
-#: Pinning has to happen on this rather than on ``Code:fn == "v2"``, and the
-#: difference is not cosmetic. Version ordinals are numbered per function so
-#: their levels mean the same thing everywhere, which means pinning a level
+#: Pinning has to happen on this rather than on ``Code:fn == "a81d04e"``, and the
+#: difference is not cosmetic. A version label names one code everywhere, so
+#: pinning a level
 #: drops every schema location that was never re-run under the newest code —
 #: silently losing subjects from the figure. This flag is resolved per location,
 #: so pinning it keeps each location's own newest record and loses nothing.
@@ -798,6 +798,16 @@ def attach_variants(
     fn_names = sorted(
         {name for info in ident.values() for name in info.get("code_chain", {})}
     )
+    # Oldest first, from scidb's one owner of version order. The labels are
+    # code hashes (`code_version_labels`) and carry no order themselves, so
+    # each code axis takes its order along (`"order"`): level order in the
+    # panel, and which level "latest" means (`scistackplot` `version_rank`).
+    from scidb.provenance.query import code_version_ordinals
+
+    version_order = {
+        name: list(labels.values())
+        for name, labels in code_version_ordinals(db._duck, fn_names).items()
+    }
     code_keys: list[str] = []
     axes: list[dict] = []
     for fn_name in fn_names:
@@ -812,7 +822,13 @@ def attach_variants(
         ]
         code_keys.append(column)
         axes.append(
-            {"column": column, "kind": "code", "function": fn_name, "param": None}
+            {
+                "column": column,
+                "kind": "code",
+                "function": fn_name,
+                "param": None,
+                "order": version_order.get(fn_name, []),
+            }
         )
 
     # --- run options: one column per upstream function that ran >1 way ---

@@ -266,8 +266,8 @@ def _format_variant_label(
     function's source (see ``provenance_query.variant_identity_batch``). When it
     is set the label MUST say so: those records are otherwise indistinguishable,
     and showing "(raw)" twice is what sent a user plotting the wrong data. The
-    function name is spelled out alongside it because "v2" on its own does not
-    tell you *what* changed.
+    function name is spelled out alongside it because a code hash on its own
+    does not tell you *what* changed.
     """
     parts = []
     for k, v in sorted(branch_params.items()):
@@ -391,8 +391,16 @@ def get_variable_records(variable_name: str, db: DatabaseManager) -> dict:
                 "fn_version": rec["fn_version"],
                 "is_latest": rec["is_latest"],
                 "record_count": 0,
+                # When this version's records first appeared. Shown beside the
+                # label: a version is named by its code hash, which says
+                # nothing about which one is older (live-vs-history.md).
+                "first_saved": None,
             }
         variant_map[key]["record_count"] += 1
+        saved_at = rec.get("saved_at")
+        first = variant_map[key]["first_saved"]
+        if saved_at is not None and (first is None or str(saved_at) < first):
+            variant_map[key]["first_saved"] = str(saved_at)
         # is_latest is resolved per schema location, so one version can be the
         # latest at some locations and not others. For the summary row, "latest
         # somewhere" is the useful reading — it means re-running would not

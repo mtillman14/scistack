@@ -32,7 +32,7 @@ import { OptionalArgumentPicker } from './OptionalArgumentPicker'
 import { describeOutputHandle } from '../Sidebar/columnGroups'
 import WhereChips, { type WhereChip } from './WhereChips'
 import { STATE_STYLES } from './runStateStyles'
-import { variantRowText } from './variantRowText'
+import { historyRowText, variantRowText } from './variantRowText'
 
 interface FnVariantRow {
   constants: Record<string, unknown>
@@ -44,6 +44,16 @@ interface FnVariantRow {
   state?: 'green' | 'pending' | 'red'
   // True for synthesized rows: a current Parameter value this step has not run.
   staged?: boolean
+}
+
+// A recorded call that holds no data now (deleted, cleared or superseded):
+// sent only while "Show history" is on (graph_builder.attach_history_rows).
+// Display only: it has no state and is never run from here.
+interface FnHistoryRow {
+  constants: Record<string, unknown>
+  run_options?: string | null
+  last_saved?: string | null
+  record_count?: number | null
 }
 
 interface FunctionNodeData {
@@ -61,6 +71,8 @@ interface FunctionNodeData {
   outputGroups?: Record<string, { name: string; columns: string[] }[]>
   constant_params?: string[]
   variants?: FnVariantRow[]
+  // Present only while the canvas's "Show history" is on.
+  historyVariants?: FnHistoryRow[]
   // Endpoint classification from scidb's _endpoint_kind (plot_/stat_ name
   // prefixes). Endpoint nodes get a kind badge and a Show button.
   endpoint_kind?: 'plot' | 'stat'
@@ -705,11 +717,28 @@ function PipelineFunctionNode({ id, data }: Props) {
         const withConstants = variants.filter(
           v => Object.keys(v.constants ?? {}).length > 0 || v.staged
         )
-        if (withConstants.length <= 1 && !withConstants.some(v => v.staged)) {
+        const history = data.historyVariants ?? []
+        const showLive = !(withConstants.length <= 1 && !withConstants.some(v => v.staged))
+        if (!showLive && history.length === 0) {
           return null
         }
         return (
           <div style={styles.variantList}>
+            {history.map((h, i) => {
+              const when = h.last_saved ? ` (last saved ${String(h.last_saved).slice(0, 10)})` : ''
+              return (
+                <div key={`history-${i}`} style={styles.variantRow} title={
+                  `History${when}: this run's data was deleted, cleared or replaced ` +
+                  'by a later run. It is kept in the database and is not part of the live view.'
+                }>
+                  <span style={{ ...styles.variantDot, background: 'transparent', border: '1px solid #6b7280' }} />
+                  <span style={styles.variantTextHistory}>
+                    {historyRowText(h)}
+                  </span>
+                </div>
+              )
+            })}
+            {showLive && (<>
             {withConstants.map((v, i) => {
               const text = variantRowText(v)
               const dotColor = v.state ? VARIANT_DOT[v.state] : '#9ca3af'
@@ -726,6 +755,7 @@ function PipelineFunctionNode({ id, data }: Props) {
                 </div>
               )
             })}
+            </>)}
           </div>
         )
       })()}
@@ -1116,6 +1146,16 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: 'monospace',
     color: '#a16207',
     fontStyle: 'italic',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  // A run that holds no data now: dimmer than any live row.
+  variantTextHistory: {
+    fontSize: 10,
+    fontFamily: 'monospace',
+    color: '#6b7280',
+    textDecoration: 'line-through',
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',

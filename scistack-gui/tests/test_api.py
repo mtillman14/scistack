@@ -887,8 +887,12 @@ class TestVariableRecordsFunctionVersions:
 
         labels = [v["label"] for v in data["variants"]]
         assert all("bandpass_filter" in label for label in labels)
-        assert any("v1" in label for label in labels)
-        assert any("v2" in label for label in labels)
+        # Each label names its own code by hash (it was "v1"/"v2" until
+        # 2026-12-17), and the two differ.
+        for v in data["variants"]:
+            assert v["fn_hash"].startswith(v["fn_version"])
+            assert v["fn_version"] in v["label"]
+        assert len({v["fn_version"] for v in data["variants"]}) == 2
         # The constant the user configured still leads the label.
         assert all(label.startswith("low_hz=20") for label in labels)
         assert sum("(latest)" in label for label in labels) == 1
@@ -898,7 +902,11 @@ class TestVariableRecordsFunctionVersions:
         data = client.get("/api/variables/FilteredSignal/records").json()
 
         assert data["variants"][0]["is_latest"] is True
-        assert data["variants"][0]["fn_version"] == "v2"
+        # The newest code is the one saved LAST; a hash has no order, so the
+        # row says when its records first appeared.
+        first, second = data["variants"]
+        assert first["first_saved"] > second["first_saved"]
+        assert first["fn_hash"].startswith(first["fn_version"])
 
     def test_variants_are_separated_by_function_hash(self, client, populated_db):
         self._run_edited_body(populated_db)
@@ -915,7 +923,8 @@ class TestVariableRecordsFunctionVersions:
         data = client.get("/api/variables/FilteredSignal/records").json()
 
         versions = {rec["fn_version"] for rec in data["records"]}
-        assert versions == {"v1", "v2"}
+        assert len(versions) == 2
+        assert all(rec["fn_hash"].startswith(rec["fn_version"]) for rec in data["records"])
         assert sum(1 for rec in data["records"] if rec["is_latest"]) == 4
         assert all(rec["saved_at"] for rec in data["records"])
 

@@ -312,7 +312,7 @@ function callVSCode(method: string, params: Record<string, unknown>): Promise<un
  */
 async function callFetch(method: string, rawParams: Record<string, unknown>): Promise<unknown> {
   const routes: Record<string, { path: string | ((p: Record<string, unknown>) => string); method?: string; body?: boolean }> = {
-    get_pipeline:           { path: (p) => `/api/pipeline?pipeline_id=${encodeURIComponent((p.pipeline_id as string) ?? 'main')}${p.run_states === false ? '&run_states=false' : ''}` },
+    get_pipeline:           { path: (p) => `/api/pipeline?pipeline_id=${encodeURIComponent((p.pipeline_id as string) ?? 'main')}${p.run_states === false ? '&run_states=false' : ''}${p.include_history === true ? '&include_history=true' : ''}` },
     get_layout:             { path: (p) => `/api/layout?pipeline_id=${encodeURIComponent((p.pipeline_id as string) ?? 'main')}` },
     get_schema:             { path: '/api/schema' },
     schema_inventory:       { path: '/api/inventory', method: 'POST', body: true },

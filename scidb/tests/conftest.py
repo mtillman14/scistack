@@ -157,3 +157,17 @@ def make_simple_mock_db():
             return nullcontext()  # mock: for_each saves inside one transaction
 
     return _SimpleMockDB()
+
+
+def code_labels(db, fn_name: str) -> list[str]:
+    """The labels of ``fn_name``'s code versions, **oldest first**.
+
+    A version is named by its code hash (``provenance.query
+    .code_version_labels``), so a test cannot spell the label ahead of time:
+    it asks for it here, from the one owner (``function_versions``). Versions
+    used to be ``v1``/``v2``; ``first, second = code_labels(db, "fn")`` is
+    the same pair.
+    """
+    from scidb.provenance.query import function_versions
+
+    return [v["version"] for v in function_versions(db._duck, [fn_name]).get(fn_name, [])]

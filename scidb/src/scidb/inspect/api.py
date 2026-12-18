@@ -225,10 +225,10 @@ class TraceNode:
     #: ``distribute=…[, as_table=[…]]`` for ``invocation_id`` — the third
     #: variant axis, and the one that is invisible in constants and code.
     run_options: str | None = None
-    #: The producing function's per-function version ordinal ("v1"/"v2"/…) for
-    #: ``function_hash``. None when that function has only ever had one
+    #: The producing code's label (the start of ``function_hash``,
+    #: ``code_version_labels``). None when that function has only ever had one
     #: version: ``code_version_ordinals`` omits those on purpose (a single
-    #: version is not a choice), and inventing "v1" here would imply one.
+    #: version is not a choice).
     code_version: str | None = None
     #: Every run that produced this record, oldest first. Populated only with
     #: ``include_runs=True`` — it is an extra join, and most trace callers are
@@ -249,7 +249,7 @@ class ProvenanceTree:
     #: The canonical pin this tree was resolved from (empty for a record_id or
     #: plain-metadata lookup). Echoed back so a JSON consumer can show what was
     #: selected without re-deriving it — and so a pin typed in the display
-    #: dialect (``Code:fn=v2``) reports the ``__code__.fn`` it became.
+    #: dialect (``Code:fn=a81d04e``) reports the ``__code__.fn`` it became.
     selection: dict[str, str] = field(default_factory=dict)
     #: Every record the pin matched, when more than the traced root did. A pin
     #: usually names one record per schema location; ``trace`` roots at one, and
@@ -886,7 +886,7 @@ class Inspector:
           or coexisting variants — it raises with the candidates listed, which
           is what this method has always done and what the caller needs to fix;
         * **with** one, it is the normal shape of the answer: a variant spans
-          schema locations, and ``--variant Code:grSides=v2`` with no
+          schema locations, and ``--variant Code:grSides=a81d04e`` with no
           ``subject=`` is the headline case rather than a mistake. It roots at
           the most recently saved match and returns every one.
         """
@@ -954,7 +954,7 @@ class Inspector:
             )
         if len(rids) > 1:
             # A PIN names a variant, and a variant spans schema locations by
-            # design — `--variant Code:grSides=v2` with no subject= is the
+            # design — `--variant Code:grSides=a81d04e` with no subject= is the
             # headline case, not a mistake. Refusing it would make the pin
             # useless exactly where it is most useful, so root at the most
             # recently saved match and say, in the result and in the log, that
@@ -1158,15 +1158,15 @@ class Inspector:
         The variant-pinned entry point :meth:`trace` never had: ``selection``
         is the vocabulary ``load()`` honours, so
 
-            insp.provenance("GAITRiteSymmetry", {"__code__.grSides": "v2"})
+            insp.provenance("GAITRiteSymmetry", {"__code__.grSides": "a81d04e"})
 
         traces exactly the records
 
             GAITRiteSymmetry.load(**Variant(GAITRiteSymmetry,
-                                            fn="grSides", code_version="v2"
+                                            fn="grSides", code_version="a81d04e"
                                             ).branch_params)
 
-        would return. The display spelling (``{"Code:grSides": "v2"}``) is
+        would return. The display spelling (``{"Code:grSides": "a81d04e"}``) is
         accepted too — one resolution for the Plot Studio picker, the GUI panel
         and the CLI.
 

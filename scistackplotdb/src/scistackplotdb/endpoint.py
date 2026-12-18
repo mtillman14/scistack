@@ -222,7 +222,7 @@ def slot_expression(entry: SlotInput, resolved: "dict[str, dict[str, dict]] | No
     for run options ``run_options="distribute=true"`` (scidb has no "latest"
     run options, so ``"latest"`` there would match nothing); for code, the
     version
-    (``code_version="v2"``), never ``"latest"`` (user, 2026-12-09): the
+    (``code_version="a81d04e"``), never ``"latest"`` (user, 2026-12-09): the
     preview's latest is one version project-wide and leaves out locations
     not run at it, while scidb's ``code_version="latest"`` keeps each
     location's own newest, so after a partial re-run the export would draw
@@ -300,11 +300,11 @@ def variant_expression(input_variable: str, selection: "dict[str, object]") -> s
     Selections spanning two producing functions **nest** rather than resorting
     to dotted-string kwargs::
 
-        Variant(Variant(EMG, fn="loadEMG", code_version="v1"), fn="bandpass", low_hz=20)
+        Variant(Variant(EMG, fn="loadEMG", code_version="3f9c2ab"), fn="bandpass", low_hz=20)
 
     Nesting is documented, merges the two filters (``scidb.model.variant.Variant``
     handles it explicitly), and keeps every keyword readable — where
-    ``**{"__code__.loadEMG": "v1"}`` would leak a reserved namespace into code a
+    ``**{"__code__.loadEMG": "3f9c2ab"}`` would leak a reserved namespace into code a
     user is meant to edit.
     """
     from scistackplot import CODE_FACTOR_PREFIX, LATEST, RUN_FACTOR_PREFIX

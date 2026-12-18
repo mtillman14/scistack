@@ -93,6 +93,13 @@ class AggregatedData:
     fn_variants_map: dict[FnKey, list] = field(
         default_factory=lambda: defaultdict(list)
     )
+    #: The recorded rows :func:`is_live_row` left out of ``fn_variants_map``:
+    #: calls whose data was deleted, cleared or superseded. Kept apart so no
+    #: reader of the live rows can pick one up by accident; drawn only when
+    #: the user asks for history (:func:`attach_history_rows`).
+    fn_history_rows: dict[FnKey, list] = field(
+        default_factory=lambda: defaultdict(list)
+    )
     fn_parameter_names: dict[FnKey, dict[str, str]] = field(
         default_factory=lambda: defaultdict(dict)
     )
@@ -273,6 +280,45 @@ def is_live_row(row: dict) -> bool:
     synthesized or hand-built one) is live."""
     count = row.get("live_record_count")
     return count is None or count > 0
+
+
+def attach_history_rows(nodes: list, fn_history_rows: "dict[FnKey, list]") -> int:
+    """Give each function node ``data["historyVariants"]``: its recorded
+    calls that hold no live data, IN PLACE. Returns how many rows.
+
+    Only for a build the user asked history of (the canvas's "Show history"
+    toggle, ``get_pipeline(include_history=True)``). The rows are for display
+    alone: no state, never a run target (``execution_service`` reads live
+    rows), and never mixed into ``data["variants"]``.
+
+    Each row says what set that run apart: its constants, and its run options
+    in full (``run_options``), since a history row is often one the node was
+    since re-run away from.
+    """
+    by_node = {fn_node_id(*gkey): rows for gkey, rows in fn_history_rows.items() if rows}
+    n = 0
+    for node in nodes:
+        rows = by_node.get(node.get("id"))
+        if not rows or node.get("type") != "functionNode":
+            continue
+        node.setdefault("data", {})["historyVariants"] = [
+            {
+                "constants": row.get("constants") or {},
+                "run_options": row.get("run_options"),
+                "last_saved": row.get("last_saved"),
+                "record_count": row.get("record_count"),
+                "history": True,
+            }
+            for row in sorted(rows, key=lambda r: str(r.get("last_saved") or ""))
+        ]
+        n += len(rows)
+    logger.info(
+        "[graph_builder] history rows attached: %d on %d node(s) %s",
+        n,
+        len(by_node),
+        sorted(by_node),
+    )
+    return n
 
 
 def _one_row_per_variant(rows: list) -> list:
@@ -478,6 +524,9 @@ def group_call_sites_by_wiring(
             gone_calls.add(fn_node_id(fn, cid))
             gone_gkeys.add(gkey)
             rows = [row for row in rows if is_live_row(row)]
+            grouped.fn_history_rows[gkey].extend(
+                {**row, "call_id": call_id_of(cid)} for row in gone
+            )
         for row in rows:
             grouped.fn_variants_map[gkey].append(
                 {
@@ -520,6 +569,8 @@ def group_call_sites_by_wiring(
             sorted(gone_calls),
         )
     _mark_distinguishing_options(grouped.fn_variants_map)
+    for gkey, rows in grouped.fn_history_rows.items():
+        grouped.fn_history_rows[gkey] = _one_row_per_variant(rows)
 
     # const/path-input edge targets follow their call sites into the groups.
     #

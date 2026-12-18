@@ -1,5 +1,11 @@
 # Variant Selection
 
+> **2026-12-17: a code version is named by its code hash, not `v1`/`v2`.**
+> Every `v1`/`v2` below reads as a hash label such as `3f9c2ab`
+> (`provenance.query.code_version_labels`); order is `function_versions`'
+> list order, never the label; `Variant(X, code_version="v2")` raises. See
+> `live-vs-history.md`, Stage 7.
+>
 > Status: **§2 confirmed and FIXED (Stages 1–2, 2026-09-08, tests unrun).
 > §3–§6 remain design.** Plan + staging: `.claude/plan-variant-selection.md`.
 >

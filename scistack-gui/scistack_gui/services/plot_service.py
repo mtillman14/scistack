@@ -924,7 +924,7 @@ def location_tree(
     """Per-location status for one variable under one variant — the picker's data.
 
     ``selection`` is the plotting layer's **column-keyed** variant selection
-    (``{"Code:bandpass": "v1"}``), exactly as a ``Slot.variant`` holds it,
+    (``{"Code:bandpass": "3f9c2ab"}``), exactly as a ``Slot.variant`` holds it,
     because that is what both callers already have: Plot Studio has the open
     slot, and the canvas popup has ``default_selection``. It is translated to scidb's
     ``branch_params_filter`` by ``scistackplotdb.branch_params_for`` — the layer

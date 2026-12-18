@@ -7,7 +7,7 @@ from scistackplot import PlotKind, PlotSpec, Role, RoleError, Shape, resolve, va
 
 from scistackplotdb import ScidbSource, join_kind, joinable, load_variable
 
-from conftest import SUBJECTS
+from conftest import SUBJECTS, ver
 
 
 # --- loading ---------------------------------------------------------------
@@ -321,7 +321,7 @@ def test_code_version_becomes_a_variant_column(two_code_versions):
         "it must be a VARIANT column, not a plain one — that is what arms the "
         "pooling guard"
     )
-    assert set(loaded.frame["Code:scale_signal"]) == {"v1", "v2"}
+    assert set(loaded.frame["Code:scale_signal"]) == {ver(two_code_versions, "scale_signal", 1), ver(two_code_versions, "scale_signal", 2)}
     assert len(loaded.frame) == 2 * 3 * 2 * 2
 
 
@@ -339,11 +339,11 @@ def test_two_code_versions_are_never_pooled(two_code_versions):
     source = ScidbSource(two_code_versions)
     table = source.layer_table(PlotSpec.of("Scaled", PlotKind.BOX))
 
-    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": "v2"}
+    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": ver(two_code_versions, "scale_signal", 2)}
     assert len(table.frame) == 3 * 2 * 2
     # The VALUES are v2's (scale_v2 adds 1), the originally reported bug.
     raw = source.get_table(["Scaled"]).frame
-    expected = raw[raw["Code:scale_signal"] == "v2"]["Scaled"]
+    expected = raw[raw["Code:scale_signal"] == ver(two_code_versions, "scale_signal", 2)]["Scaled"]
     assert sorted(round(v, 9) for v in table.frame["y"]) == sorted(round(v, 9) for v in expected)
 
 
@@ -355,7 +355,7 @@ def test_two_code_versions_compare_as_a_layer_each(two_code_versions):
     spec = PlotSpec(
         layers=[
             Layer(v, PlotKind.BOX, {"value": Slot("Scaled", variant={"Code:scale_signal": v})})
-            for v in ("v1", "v2")
+            for v in (ver(two_code_versions, "scale_signal", 1), ver(two_code_versions, "scale_signal", 2))
         ],
         roles={"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE},
         color=LAYER_FACTOR,
@@ -363,7 +363,9 @@ def test_two_code_versions_compare_as_a_layer_each(two_code_versions):
     table = ScidbSource(two_code_versions).layer_table(spec)
 
     assert len(table.frame) == 2 * 3 * 2 * 2
-    assert sorted(str(c) for c in resolve(spec, table)[0].color_order) == ["v1", "v2"]
+    assert sorted(str(c) for c in resolve(spec, table)[0].color_order) == sorted(
+        ver(two_code_versions, "scale_signal", n) for n in (1, 2)
+    )
 
 
 @pytest.fixture
@@ -409,7 +411,7 @@ def test_default_spec_opens_on_one_variant_of_every_axis(constants_and_code_vers
     spec = default_spec(table, "Scaled")
     stacked = source.layer_table(spec)
     assert stacked.layer_selections["Scaled"]["value"] == {
-        "Code:scale_signal": "v2",
+        "Code:scale_signal": ver(constants_and_code_versions, "scale_signal", 2),
         "scale_signal.factor": "2",
     }
     assert len(stacked.frame) == 3 * 2 * 2
@@ -450,7 +452,7 @@ def test_default_spec_opens_on_current_code(two_code_versions):
 
     assert [layer.name for layer in spec.layers] == ["Scaled"]
     stacked = source.layer_table(spec)
-    assert stacked.layer_selections["Scaled"]["value"] == {"Code:scale_signal": "v2"}
+    assert stacked.layer_selections["Scaled"]["value"] == {"Code:scale_signal": ver(two_code_versions, "scale_signal", 2)}
     validate(spec, stacked)  # must not raise
 
 
@@ -495,7 +497,7 @@ def test_latest_is_one_version_project_wide_and_names_who_never_ran_it(seeded):
 
     table = ScidbSource(seeded).layer_table(PlotSpec.of("Scaled", PlotKind.POINT))
 
-    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": "v2"}
+    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": ver(seeded, "scale_signal", 2)}
     assert set(table.frame["subject"].astype(str)) == {SUBJECTS[0]}
     assert len(table.frame) == 2 * 2
     not_run = table.absent[table.absent[ABSENT_REASON] == ABSENT_NOT_RUN]

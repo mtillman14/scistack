@@ -811,6 +811,7 @@ export interface NameConflictsQuery {
  * via the `definition` "PipelineQuery".
  */
 export interface PipelineQuery {
+  include_history?: boolean
   pipeline_id?: string | null
   run_states?: boolean
 }

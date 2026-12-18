@@ -1147,9 +1147,54 @@ def function_source(duck, function_hash: str) -> dict:
     return {"entry": entry, "units": units}
 
 
+#: How many characters of a code hash name a version. Git's short-hash length:
+#: long enough that two versions of one function do not collide in practice,
+#: short enough to read in a chip. :func:`code_version_labels` lengthens it
+#: when they do collide.
+CODE_LABEL_LENGTH = 7
+
+
+def code_version_labels(hashes) -> dict:
+    """``{function_hash: label}`` — THE name of a code version: the start of
+    its hash, :data:`CODE_LABEL_LENGTH` characters, longer only where two of
+    *hashes* share that start.
+
+    The one owner of the label (user, 2026-12-17). Versions used to be
+    numbered ``v1``/``v2``/… by first save, and the number moved whenever an
+    older version's records were deleted: "why do I see v2 and v3, where is
+    v1" was a question about the label, not about the data. A hash names the
+    code itself, so it is the same on every machine and after every clear.
+
+    The label carries NO order. Oldest-first is the order of
+    :func:`function_versions`' list (by first save); nothing may sort labels
+    to find the newest.
+    """
+    known = sorted({h for h in hashes if h})
+    out: dict = {}
+    for h in known:
+        n = CODE_LABEL_LENGTH
+        while n < len(h) and any(o != h and o.startswith(h[:n]) for o in known):
+            n += 1
+        out[h] = h[:n]
+    return out
+
+
+def match_code_version(wanted: str, hashes) -> list:
+    """The hashes of *hashes* that *wanted* names: every one it is the start
+    of. A label, a longer prefix and the full hash all name one version; the
+    caller decides what none or several mean. ``v2`` names nothing: numbered
+    versions are gone, with no fallback (user, 2026-12-17)."""
+    text = str(wanted).strip().lower()
+    if not text:
+        return []
+    return sorted({h for h in hashes if h and h.lower().startswith(text)})
+
+
 def function_versions(duck, fn_names) -> dict:
-    """``{fn_name: [{"version": "v1", "function_hash": …, "first_saved": …}]}`` —
-    every recorded version of each named function, oldest first.
+    """``{fn_name: [{"version": "3f9c2ab", "function_hash": …, "first_saved": …}]}``
+    — every recorded version of each named function, **oldest first**. The
+    list order is THE order of code versions; ``version`` is the label
+    (:func:`code_version_labels`) and says nothing about order.
 
     The unfiltered counterpart to :func:`code_version_ordinals`, which drops
     single-version functions because *as a plot axis* they are not interesting.
@@ -1158,14 +1203,13 @@ def function_versions(duck, fn_names) -> dict:
     silently omitted it would present the user with an empty list for the most
     common case in any project.
 
-    Ordinals are identical to ``code_version_ordinals``' — the same ordering, in
-    fact the same computation, since that function is now expressed in terms of
-    this one. Two implementations of "which version is v2" that could disagree
-    would be a labelling bug that only appears once somebody edits a function
-    twice, which is exactly when it is hardest to notice.
+    Labels are identical to ``code_version_ordinals``' — that function is
+    expressed in terms of this one, so two readers cannot name one version
+    two ways.
 
     ``first_saved`` is the earliest save timestamp of any record the version
-    produced — what a picker shows beside the ordinal so "v1" has a date on it.
+    produced — what a picker shows beside the label, because a hash alone
+    does not say which version is the older one.
     """
     names = [n for n in dict.fromkeys(fn_names) if n and n != SAVE_FUNCTION_NAME]
     if not names:
@@ -1188,15 +1232,14 @@ def function_versions(duck, fn_names) -> dict:
     for fn_name, versions in by_name.items():
         # (timestamp, hash) sort: hash breaks ties deterministically when two
         # versions share a timestamp, so ordinals never shuffle between reads.
+        labels = code_version_labels(fn_hash for _saved, fn_hash in versions)
         out[fn_name] = [
             {
-                "version": f"v{ordinal}",
+                "version": labels[fn_hash],
                 "function_hash": fn_hash,
                 "first_saved": first_saved or None,
             }
-            for ordinal, (first_saved, fn_hash) in enumerate(
-                sorted(versions), start=1
-            )
+            for first_saved, fn_hash in sorted(versions)
         ]
     logger.debug(
         "function_versions: %d function(s) resolved: %s",
@@ -1252,24 +1295,22 @@ def last_run_versions(duck, fn_names=None) -> dict:
 
 
 def code_version_ordinals(duck, fn_names) -> dict:
-    """``{fn_name: {fn_hash: "vN"}}`` for functions holding **more than one**
-    version, numbered by each version's earliest save.
+    """``{fn_name: {fn_hash: label}}`` for functions holding **more than one**
+    version, **oldest first** (dict order is each version's earliest save).
+    The name is historical: the values were ``v1``/``v2``; they are the hash
+    labels of :func:`code_version_labels` now, and the order is the dict's.
 
     **Scoped per function, deliberately** — unlike ``fn_version`` in
     :func:`variant_identity_batch`, which is numbered per *variable type*. Once
     versions accumulate along a chain, one column exists per upstream function
     and its levels must mean the same thing wherever that function appears; a
-    per-type ordinal would let one hash be ``v1`` in one variable's column and
-    ``v2`` in another's, which is the same incoherence the per-type scope was
-    originally chosen to avoid one level down.
+    per-type label would let one hash read two ways in two variables' columns.
 
     Functions with a single version are **omitted entirely**, so a caller can
     treat presence in this map as "this function is a real axis". That keeps the
-    ordinary single-version project free of columns whose only level is ``v1``.
+    ordinary single-version project free of columns with a single level.
 
-    Ordering is by earliest save, so a new version appends ``v3`` rather than
-    renumbering ``v1``/``v2`` under the user — the same stability guarantee
-    :func:`_order_versions` makes. ``fn_hash`` breaks ties deterministically
+    Ordering is by earliest save; ``fn_hash`` breaks ties deterministically
     when two versions share a timestamp.
     """
     out: dict = {}
@@ -1516,13 +1557,11 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
         ``None`` for raw records (see
         :func:`producing_function_versions_batch`).
     ``fn_version``
-        A stable ordinal — ``"v1"``, ``"v2"``, … — over the distinct producing
-        ``function_hash`` values of this record's **variable type**. **``None``
-        unless the type actually holds more than one version**, so the ordinary
-        single-version case keeps today's clean labels and nothing existing
-        changes appearance. Ordered by each version's *earliest* save, so a new
-        version appends ``v3`` rather than renumbering ``v1``/``v2`` under the
-        user.
+        The label of the producing code (:func:`code_version_labels`, the
+        start of its hash) among the versions of this record's **variable
+        type**. **``None`` unless the type actually holds more than one
+        version**, so the ordinary single-version case shows no version at
+        all.
     ``is_latest``
         Whether this record's **whole upstream chain** — the code of every
         function in it AND the run options each ran under — is the most
@@ -1554,7 +1593,7 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
         (:func:`_supersede_same_invocation` — a re-run at another level, an
         edited input file). Same-instant saves stay latest together.
     ``code_chain``
-        ``{fn_name: "vN"}`` over the record's upstream functions, restricted to
+        ``{fn_name: label}`` over the record's upstream functions, restricted to
         those holding more than one version (:func:`code_version_ordinals`).
         Empty for a project where nothing was ever edited, so this costs the
         ordinary case nothing. Ordinals here are scoped **per function**, unlike
@@ -1569,11 +1608,9 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     ``saved_at``
         The record's newest ``_record_save`` timestamp.
 
-    **The two scopes differ on purpose.** Ordinals are numbered per *type*
-    because Plot Studio turns them into one factor column spanning every
-    location at once, and per-location numbering would let a single hash be
-    ``v1`` at one subject and ``v2`` at another — an incoherent column and a
-    wrong figure. ``is_latest`` is resolved per *location* because pinning "the
+    **The two scopes differ on purpose.** "Does this type hold more than one
+    version" is asked per *type*, because Plot Studio turns the label into one
+    factor column spanning every location at once. ``is_latest`` is resolved per *location* because pinning "the
     latest" must keep each location's own newest version, or a subject never
     re-run under the newest code silently disappears from the figure.
 
@@ -1629,23 +1666,21 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     )
     versions = producing_function_versions_batch(duck, all_rids)
 
-    # --- version ordinals: numbered once per TYPE ---
-    # Deliberately type-wide rather than per schema location. The ordinal is a
-    # LABEL, and Plot Studio turns it into a factor column spanning every
-    # location in one frame; numbering per location would let one hash be "v1"
-    # at subject=1 and "v2" at subject=2, making that column incoherent and the
-    # resulting figure wrong. Computed over every non-excluded record of the
+    # --- version labels: one set per TYPE ---
+    # Deliberately type-wide rather than per schema location: Plot Studio turns
+    # the label into a factor column spanning every location in one frame, so
+    # "more than one version" has to be one answer for the type. Computed over every non-excluded record of the
     # type — not just the requested ones — so a subset request labels the same
     # way a full one does.
     #
     # Over the records that still HAVE DATA (a save event), like every other
     # version label (`function_versions` joins `_record_save`; a stored pin
     # names code by hash, variant_pins). A version whose records were all
-    # deleted or cleared is history: it took "v1" and made the type read as
+    # deleted or cleared is history: it was counted and made the type read as
     # holding two versions after a clear and one re-run (2026-12-17,
     # docs/claude/live-vs-history.md).
     saved = saved_at_batch(duck, all_rids)
-    fn_version_of: dict = {}  # record_id -> "vN"
+    fn_version_of: dict = {}  # record_id -> hash label
     ambiguous: list = []  # types holding more than one function version
     history_versions: dict = {}  # type -> [fn_hash, ...] with no data left
     for vtype, bucket in by_type.items():
@@ -1659,9 +1694,10 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
         if len(ordered) < 2:
             continue
         ambiguous.append((vtype, ordered))
-        for ordinal, fn_hash in enumerate(ordered, start=1):
+        labels = code_version_labels(ordered)
+        for fn_hash in ordered:
             for rid in by_hash[fn_hash]:
-                fn_version_of[rid] = f"v{ordinal}"
+                fn_version_of[rid] = labels[fn_hash]
 
     # --- code chains: the whole upstream version story, not just one hop ---
     # Scoped to the requested LOCATIONS, not to `all_rids`. The type-wide set
@@ -1758,7 +1794,7 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
         sample = "; ".join(
             "{} [{}]".format(
                 vtype,
-                " ".join(f"v{i}={h[:12]}" for i, h in enumerate(ordered, start=1)),
+                " ".join(h[:12] for h in ordered) + " (oldest first)",
             )
             for vtype, ordered in ambiguous[:3]
         )
@@ -2347,7 +2383,7 @@ def records_for_variant(
     ``selection`` is the vocabulary ``load()`` already honours — the dict a
     :class:`~scidb.model.variant.Variant` carries::
 
-        {"__code__.grSides": "v2",
+        {"__code__.grSides": "3f9c2ab",
          "__run__.loadGaitRiteOneFile": "distribute=true",
          "bandpass.low_hz": 20}
 

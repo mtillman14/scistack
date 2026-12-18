@@ -646,7 +646,7 @@ def thaw_code(db, spec, source, frozen_code: dict, *, label: str = ""):
     from scidb.provenance.query import function_versions
     from scistackplot import NoteKind, RestoreNote
     from scistackplot.model.spec import layer_path
-    from scistackplot.reduce.variants import ordinal_rank
+    from scistackplot.reduce.variants import version_rank
 
     if not frozen_code:
         return spec, [], []
@@ -672,6 +672,8 @@ def thaw_code(db, spec, source, frozen_code: dict, *, label: str = ""):
             frozen: dict[str, str] = {}
             for fn_name, hashes in fns.items():
                 by_hash = {v["function_hash"]: v["version"] for v in versions.get(fn_name, [])}
+                # Oldest first: scidb's order, never read off the (hash) label.
+                order = list(by_hash.values())
                 ordinals = [by_hash[h] for h in hashes if h in by_hash]
                 missing = [h for h in hashes if h not in by_hash]
                 if missing:
@@ -688,12 +690,12 @@ def thaw_code(db, spec, source, frozen_code: dict, *, label: str = ""):
                 if column is None:
                     continue  # one version today: nothing to choose between
                 if ordinals:
-                    frozen[column] = max(ordinals, key=ordinal_rank)
-                top = max((ordinal_rank(o) for o in ordinals), default=0)
+                    frozen[column] = max(ordinals, key=lambda o: version_rank(o, order))
+                top = max((version_rank(o, order) for o in ordinals), default=0)
                 present = frame[column].dropna().astype(str)
                 later = sorted(
-                    {level for level in present.unique() if ordinal_rank(level) > top},
-                    key=ordinal_rank,
+                    {level for level in present.unique() if version_rank(level, order) > top},
+                    key=lambda level: version_rank(level, order),
                 )
                 if later:
                     at = frame[frame[column].astype(str).isin(later)]

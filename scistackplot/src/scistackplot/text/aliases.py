@@ -178,7 +178,7 @@ class DisplayText:
         **A variant factor with ONE level is left out** (user, 2026-10-15):
         one series needs no name in the title, and the legend/Variants row
         already says which variant it is — ``Variant=CosmedData · load_cbrace
-        v2`` over a figure that could not be anything else is noise. Only the
+        a81d04e`` over a figure that could not be anything else is noise. Only the
         TITLE: ``figure_key`` keeps the entry, because save-all file names and
         the endpoint's ``for_each`` keys are built from it. A single-level
         schema key (``subject=03``) stays — it says which figure this is.

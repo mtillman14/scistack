@@ -172,19 +172,27 @@ def _pin_values(value) -> tuple[set, object]:
     return wanted_set, wanted
 
 
+#: What a code version was called before 2026-12-17. Only to say so in the
+#: error: nothing resolves it.
+_NUMBERED_VERSION = re.compile(r"^v\d+$", re.IGNORECASE)
+
+
 def _filter_records_by_code_version(df, code_filter: dict, duck):
     """Keep only records whose producing *code* matches ``code_filter``.
 
     The code half of :func:`_filter_records_by_branch_params`. Keys are either
     ``code_filter`` is the CODE axis as ``VariantAxes`` parsed it —
     ``{fn_name: value}``, with ``None`` for the bare (resolve-the-function)
-    form. Values are a per-function ordinal (``"v1"``) or ``"latest"``.
+    form. Values name a version by its code hash — the label
+    (:func:`~scidb.provenance.query.code_version_labels`), a longer start of
+    the hash, or all of it — or are ``"latest"``. ``"v2"`` names nothing:
+    numbered versions are gone, with no fallback (user, 2026-12-17).
 
     Two resolutions, deliberately different:
 
-    * a named ordinal compares against
-      :func:`~scidb.provenance.query.code_version_ordinals`, which is scoped per
-      *function* so ``v2`` names the same code everywhere;
+    * a named version compares the function's hash in each record's chain
+      (:func:`~scidb.provenance.query.match_code_version`), so one name means
+      the same code everywhere;
     * ``"latest"`` uses ``variant_identity_batch``'s ``is_latest``, which is
       chain-wide and resolved per schema *location* — so a location never re-run
       under the newest code keeps its own newest record instead of dropping out
@@ -197,6 +205,18 @@ def _filter_records_by_code_version(df, code_filter: dict, duck):
 
     for fn_name, value in code_filter.items():
         wanted_set, wanted = _pin_values(value)
+
+        # Numbered versions are gone, on every path: also where the pin would
+        # otherwise be a no-op, so "v2" never quietly selects something.
+        numbered = sorted(w for w in wanted_set if _NUMBERED_VERSION.match(str(w)))
+        if numbered:
+            Log.info(f"code_version={wanted!r} on {fn_name!r}: numbered version refused")
+            raise ValueError(
+                f"code_version={numbered[0]!r} matches nothing: numbered versions "
+                f"(v1, v2, ...) are gone. Name the version by its code hash "
+                f"(`scidb variants <Variable>` lists them, oldest first), or "
+                f"use 'latest'."
+            )
 
         if wanted_set == {LATEST_VERSION}:
             # Chain-wide: pins every versioned dimension at once, so it is never
@@ -251,32 +271,55 @@ def _filter_records_by_code_version(df, code_filter: dict, duck):
                 f"these records. Available: {sorted(present_fns) or 'none'}."
             )
 
-        by_hash = ordinals.get(fn_name)
-        if not by_hash:
-            # Single-version function: `code_version_ordinals` omits it, but its
-            # one version IS v1. Treat that as a satisfied pin rather than
-            # matching nothing — the qualified path used to empty the run here.
-            if "v1" not in wanted_set:
-                raise ValueError(
-                    f"{fn_name!r} has only one recorded version, so "
-                    f"code_version={wanted!r} matches nothing. Use 'v1', or "
-                    f"'latest'."
+        # Every version of the function that still has data, oldest first:
+        # single-version functions too, so a pin on a function that was
+        # never edited is satisfied by its one hash rather than by a special
+        # case.
+        known = provenance_query.function_versions(duck, [fn_name]).get(fn_name, [])
+        hashes = [v["function_hash"] for v in known]
+        available = [v["version"] for v in known]
+        wanted_hashes: set = set()
+        unmatched: list = []
+        for name in sorted(wanted_set):
+            hits = provenance_query.match_code_version(name, hashes)
+            if len(hits) == 1:
+                wanted_hashes.add(hits[0])
+            elif hits:
+                # The start of more than one hash: never pick one of them.
+                Log.info(
+                    f"code_version={name!r} on {fn_name!r}: the start of "
+                    f"{len(hits)} versions among {available}"
                 )
-            pinned_fns.add(fn_name)
-            continue
-
-        available = sorted(set(by_hash.values()))
-        if not wanted_set & set(available):
+                raise ValueError(
+                    f"{fn_name!r} has versions {available} (oldest first); "
+                    f"code_version={name!r} matches {len(hits)} of them. "
+                    f"Give more of the hash."
+                )
+            else:
+                unmatched.append(name)
+        # A list is membership (the Plot Studio location picker sends one, and
+        # it may hold a level that is no version): names nothing carries are
+        # ignored as long as one name matches. None matching is an error.
+        if not wanted_hashes:
+            Log.info(
+                f"code_version={wanted!r} on {fn_name!r}: no match among "
+                f"{available} (oldest first)"
+            )
             raise ValueError(
-                f"{fn_name!r} has versions {available}; code_version="
-                f"{wanted!r} matches nothing."
+                f"{fn_name!r} has versions {available} (oldest first); "
+                f"code_version={wanted!r} matches nothing."
+            )
+        if unmatched:
+            Log.debug(
+                f"code_version on {fn_name!r}: {unmatched} name no version "
+                f"among {available}; ignored (a list is membership)"
             )
 
         pinned_fns.add(fn_name)
         keep = {
             rid
             for rid in record_ids
-            if by_hash.get(chains.get(rid, {}).get(fn_name)) in wanted_set
+            if chains.get(rid, {}).get(fn_name) in wanted_hashes
         }
         df = df[df["record_id"].isin(keep)]
         record_ids = df["record_id"].tolist()

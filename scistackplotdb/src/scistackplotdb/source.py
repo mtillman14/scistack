@@ -361,7 +361,15 @@ class ScidbSource(BaseSource):
         """:meth:`_ordered`, with the levels of a replaced Parameter value last
         (``attach_variants``' ``replaced``): a layer naming no variant opens on
         the first level, which must be a current one. They stay pickable."""
-        replaced = next((a.get("replaced", []) for a in axes if a["column"] == name), [])
+        axis = next((a for a in axes if a["column"] == name), {})
+        # A code axis: oldest version first (the one owner of that order).
+        from .variants import code_levels_oldest_first
+
+        ordered = code_levels_oldest_first(axis, values)
+        if ordered is not None:
+            Log.debug("code axis %r levels, oldest first: %s", name, ordered, layer=LAYER)
+            return ordered
+        replaced = axis.get("replaced", [])
         return sorted(self._ordered(name, values), key=lambda level: level in replaced)
 
     def _ordered(self, key: str, values: list[str]) -> list[str]:
@@ -1079,7 +1087,12 @@ class ScidbSource(BaseSource):
         if not group.selection:
             return frame
         # "latest" is one version project-wide, as for a layer's slot.
-        selection = pin_latest(frame, group.selection)
+        order = {
+            axis["column"]: axis.get("order", [])
+            for axis in variable_frame.variant_axes
+            if axis.get("kind") == "code"
+        }
+        selection = pin_latest(frame, group.selection, order)
         mask = selection_mask(frame, selection)
         kept = frame[mask]
         Log.info(

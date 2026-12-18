@@ -41,9 +41,9 @@ VALUES_PIN = "__values__"
 CURRENT_VALUES = "current"
 
 #: ``code_version="latest"`` — keep each schema location's own newest code
-#: chain, rather than a named ordinal.
+#: chain, rather than a named version.
 #:
-#: Deliberately NOT a synonym for "the highest ordinal". A global newest would
+#: Deliberately NOT a synonym for "the newest version". A global newest would
 #: drop every location never re-run under it, silently removing subjects from a
 #: run — the trap documented at ``scistackplotdb/load.py`` for the plotting pin.
 #: This resolves per location, so each contributes its own most recent.
@@ -317,26 +317,31 @@ class Variant:
     (docs/claude/variant-selection.md) — and both are things a user may want to
     hold fixed::
 
-        Variant(FilteredEMG, code_version="v1")                 # one upstream
-        Variant(FilteredEMG, fn="bandpass", code_version="v1")  # disambiguated
-        Variant(FilteredEMG, code_version="latest")             # current code
-        Variant(FilteredEMG, low_hz=20, code_version="v2")      # both at once
+        Variant(FilteredEMG, code_version="3f9c2ab")                 # one upstream
+        Variant(FilteredEMG, fn="bandpass", code_version="3f9c2ab")  # disambiguated
+        Variant(FilteredEMG, code_version="latest")                  # current code
+        Variant(FilteredEMG, low_hz=20, code_version="a81d04e")      # both at once
+
+    A version is named by its **code hash**: the label shown everywhere
+    (:func:`~scidb.provenance.query.code_version_labels`, the first seven
+    characters), any longer start of the hash, or all of it. The hash is of
+    the code itself, so a name means the same code on every machine and after
+    any delete. ``scidb variants`` and the GUI list a function's versions
+    oldest first with the date each first ran. Numbered versions (``"v1"``,
+    ``"v2"``) are gone and raise (2026-12-17).
 
     A bare ``code_version`` resolves against whichever upstream function has more
-    than one recorded version; ``fn=`` names it when several do. Ordinals are the
-    per-function ``v1``/``v2``/… of
-    :func:`~scidb.provenance.query.code_version_ordinals`, so ``v2`` means the
-    same code wherever it appears.
+    than one recorded version; ``fn=`` names it when several do.
 
-    ``"latest"`` is resolved **per schema location**, not as "the highest
-    ordinal" — a location never re-run under the newest code still contributes
-    its own newest record instead of vanishing from the run. Pin a named ordinal
+    ``"latest"`` is resolved **per schema location**, not as "the newest
+    version" — a location never re-run under the newest code still contributes
+    its own newest record instead of vanishing from the run. Pin a named version
     only when you mean it: that *does* drop locations which never ran it, which
     is occasionally what you want and never what you want by accident.
 
     The declared-axis form composes exactly as it does for branch params::
 
-        EachOf(Variant(EMG, code_version="v1"), Variant(EMG, code_version="v2"))
+        EachOf(Variant(EMG, code_version="3f9c2ab"), Variant(EMG, code_version="a81d04e"))
     """
 
     def __init__(
@@ -358,13 +363,13 @@ class Variant:
                       namespaced to ``f"{fn}.{k}"`` (the namespaced form is then
                       matched exactly at load time, never via the ambiguous suffix
                       path). Use this instead of a dotted-string kwarg.
-            code_version: Optional **code**-version pin — ``"v1"``/``"v2"``/… (a
-                      per-function ordinal from
-                      ``provenance_query.code_version_ordinals``) or
+            code_version: Optional **code**-version pin — the start of a
+                      code hash (``"3f9c2ab"``, the label from
+                      ``provenance_query.code_version_labels``, or longer) or
                       ``"latest"``. Bare, it resolves against whichever upstream
                       function has more than one version and raises
                       ``AmbiguousParamError`` when several do; ``fn=`` names one
-                      explicitly. Note the asymmetry: a named ordinal drops
+                      explicitly. Note the asymmetry: a named version drops
                       schema locations that never ran it, while ``"latest"`` is
                       resolved per location and drops none.
             run_options: Optional **run-options** pin — a
@@ -422,7 +427,7 @@ class Variant:
             raise ValueError(
                 "Variant requires at least one branch_param, code_version or "
                 "run_options to pin, e.g. Variant(FilteredEMG, low_hz=20), "
-                'Variant(FilteredEMG, code_version="v1") or '
+                'Variant(FilteredEMG, code_version="latest") or '
                 'Variant(Loaded, run_options="distribute=true").'
             )
 

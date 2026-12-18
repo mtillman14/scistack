@@ -4740,6 +4740,10 @@
     },
     "PipelineQuery": {
       "properties": {
+        "include_history": {
+          "default": false,
+          "type": "boolean"
+        },
         "pipeline_id": {
           "anyOf": [
             {

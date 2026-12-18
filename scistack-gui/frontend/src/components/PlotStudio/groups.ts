@@ -20,7 +20,7 @@
  * own identity — the bars inside a tick, the spaghetti lines — and each later
  * entry wraps around it. So a DEEPER key goes earlier, and a factor with no
  * depth at all (a variant axis, a derived bucket — not a place in the
- * hierarchy) goes first: "v1 against v2 inside each subject".
+ * hierarchy) goes first: "one code version against another inside each subject".
  */
 
 /** How deep a factor nests, with "no depth" DEEPEST — `spec.depth_rank`'s

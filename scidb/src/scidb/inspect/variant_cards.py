@@ -63,7 +63,7 @@ class CodeRef:
     """One version of a step's source seen in a card's chain."""
 
     function_hash: str | None
-    #: The per-function ordinal (``v1``/``v2``). None when the function only
+    #: The code's label (``3f9c2ab``, the start of its hash). None when the function only
     #: has one version, the same rule as ``TraceNode.code_version``.
     version: str | None
     invocations: int
@@ -889,7 +889,17 @@ def variant_outdated(
         made = pq.producing_function_versions_batch(duck, rids) if rids else {}
         hashes = {info["fn_hash"] for info in made.values()}
         labels = ordinals.get(fn_name, {})
-        made_by = ", ".join(sorted(f"{fn_name} {labels.get(h) or 'v1'}" for h in hashes)) or fn_name
+        # A single-version function is not in `ordinals`; its one hash still
+        # has a name, from the same owner.
+        made_by = (
+            ", ".join(
+                sorted(
+                    f"{fn_name} {labels.get(h) or pq.code_version_labels([h])[h]}"
+                    for h in hashes
+                )
+            )
+            or fn_name
+        )
         cur = current.get(fn_name)
         if cur is None:
             out.append(_outdated_row(card, OUTDATED_UNKNOWN, made_by, None,

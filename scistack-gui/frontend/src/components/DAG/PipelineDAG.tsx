@@ -229,6 +229,14 @@ export default function PipelineDAG() {
   // Which refresh dropped a just-placed node/edge (canvasRefreshLog.ts):
   // one report per refresh into scistack.log via report_canvas_refresh.
   const refreshLog = useRef(new CanvasRefreshLog())
+  // "Show history": off, the canvas shows the live database; on, each
+  // function node also lists its recorded calls that hold no data now
+  // (deleted, cleared or superseded). A ref beside the state because
+  // fetchPipeline reads it without being rebuilt (a rebuilt fetchPipeline
+  // refetches on its own). Per session: history is something to look at,
+  // not a way to leave the canvas.
+  const [showHistory, setShowHistory] = useState(false)
+  const showHistoryRef = useRef(false)
 
   const fetchPipeline = useCallback(async (trigger: string = 'unknown') => {
     const refresh = refreshLog.current.start(trigger, performance.now())
@@ -249,7 +257,10 @@ export default function PipelineDAG() {
     // Fetch pipeline first — _build_graph has a side effect (graduate_manual_node)
     // that writes to layout.json. Layout must be read AFTER that write, otherwise
     // savedPositions will have stale keys and dagre will recalculate positions.
-    const data = await callBackend('get_pipeline', { pipeline_id: currentScope }) as { nodes: Node[]; edges: Edge[]; warnings?: GraphWarning[]; accepts_ports?: boolean }
+    const data = await callBackend('get_pipeline', {
+      pipeline_id: currentScope,
+      ...(showHistoryRef.current ? { include_history: true } : {}),
+    }) as { nodes: Node[]; edges: Edge[]; warnings?: GraphWarning[]; accepts_ports?: boolean }
     const tPipeline = performance.now()
     if (discardedAfter(tPipeline - refresh.startedAt, 0)) return
     const accepts = data.accepts_ports === true
@@ -1120,6 +1131,27 @@ export default function PipelineDAG() {
         <Panel position="top-center">
           <div style={styles.undoPanel}>
             <UndoButtons stack={pageUndo} />
+            <label
+              style={styles.historyToggle}
+              title={
+                'The canvas shows the live database. Turn this on to also list, ' +
+                'on each function node, the runs whose data was deleted, cleared ' +
+                'or replaced by a later run. They stay in the database either way.'
+              }
+            >
+              <input
+                type="checkbox"
+                checked={showHistory}
+                onChange={e => {
+                  const on = e.target.checked
+                  showHistoryRef.current = on
+                  setShowHistory(on)
+                  console.info('[canvas] show history', { on, scope: currentScope })
+                  fetchPipeline(`history_toggle:${on ? 'on' : 'off'}`)
+                }}
+              />
+              Show history
+            </label>
           </div>
         </Panel>
         {(selectedIds.length > 0 || clipboard) && (
@@ -1552,6 +1584,18 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 6,
     color: '#e2e8f0',
     userSelect: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+  },
+  historyToggle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 4,
+    fontSize: 12,
+    color: '#94a3b8',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
   },
   clipboardPanel: {
     display: 'flex',

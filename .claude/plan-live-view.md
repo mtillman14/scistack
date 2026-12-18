@@ -117,6 +117,13 @@ showed "v2 (latest)". `variant_identity_batch` numbers versions over every
 - If it cannot: record why in the concept doc and leave the reader on
   explicit `include_history=True`.
 
+**Stage 3 as built (2026-12-17):** run options at dispatch always came from
+the node, so a stale option set could not be dispatched; but every recorded
+row matching the stated wiring became a target, history included. Run
+targets now read live rows only (`derive_target_for_node`, the "why can't
+this run" reader, `matlab_command_service`); a node with no live row is
+built from the stored edges and its settings, like a first run.
+
 ### Stage 4: the remaining unfiltered readers (scidb)
 
 One small commit each, from the audit table in the concept doc: variable
@@ -132,12 +139,23 @@ a variable, key-order suggestions. Each becomes a read of the Stage 1 macros.
   macros or are added to the list with a reason.
 - Modelled on the append-only write guard. A scan, not a framework.
 
+**Stage 5 as built:** `scidb/tests/test_live_view_guard.py`: the SQL scan
+with a per-module scope note, and an AST check that every caller of the
+three variant readers passes `include_history=`.
+
 ### Stage 6: the GUI "show history" toggle
 
 - One field on the `get_pipeline` request, passed to the same readers as
   `include_history`. History rows are drawn dimmed and cannot be run.
 - 80/20: variant chips only. Counts and edges follow only if asked for.
 - Frontend change, so both bundles are rebuilt.
+
+**Stage 6 as built:** "Show history" checkbox on the canvas (top centre),
+`include_history` on `get_pipeline`. History rows are kept apart from the
+live ones (`AggregatedData.fn_history_rows`) and attached as
+`data.historyVariants` only on request (`attach_history_rows`); drawn struck
+through and marked "(history)". They were never runnable: run targets read
+live rows (Stage 3). Off on every load.
 
 ### Stage 7: code versions are named by hash, not v1 / v2 / v3
 
@@ -158,6 +176,15 @@ clear ("where is v1?").
   "newest by date".
 - GUI sidebar, variant cards and popups show the label; both bundles rebuilt.
 - About 29 test files mention "v1"/"v2".
+
+**Stage 7 as built:** owner is `provenance.query.code_version_labels`
+(+ `match_code_version`). The date is not part of the label (a label has to
+be typed into `Variant(...)`); it is shown beside it in the node picker and
+the Variable sidebar. `variant_pins._live_form` stays: it turns the stored
+full hash into today's label, which can lengthen. Order travels with the
+data to the plotting layer (`"order"` on a code axis, `version_rank`,
+`code_levels_oldest_first`); nothing parses a label. `"v2"` raises on every
+path, including where a pin would be a no-op.
 
 ## Scope rule for every stage
 

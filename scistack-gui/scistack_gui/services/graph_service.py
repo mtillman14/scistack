@@ -921,11 +921,20 @@ def _current_value_texts(hidden: dict[str, set]) -> dict[str, set[str]]:
 
 
 def build_graph(
-    db: DatabaseManager, pipeline_id: str = ROOT_SCOPE, *, run_states: bool = True
+    db: DatabaseManager,
+    pipeline_id: str = ROOT_SCOPE,
+    *,
+    run_states: bool = True,
+    include_history: bool = False,
 ) -> dict:
     """
     Build nodes and edges from list_pipeline_variants() and list_variables(),
     restricted to one pipeline SCOPE.
+
+    *include_history* (the canvas's "Show history" toggle) adds each function
+    node's recorded calls that hold no live data, as
+    ``data["historyVariants"]`` (``graph_builder.attach_history_rows``). It
+    changes nothing else: the live rows, states and edges are the same build.
 
     Delegates pure logic to domain.graph_builder and domain.edge_resolver;
     this function orchestrates data fetching and side effects. The full
@@ -2018,6 +2027,13 @@ def build_graph(
         logger.info(
             "[pipeline] %d node(s) state run options their last saved run did not use",
             n_options,
+        )
+    if include_history:
+        n_history = gb.attach_history_rows(nodes, agg.fn_history_rows)
+        logger.info(
+            "[pipeline] history asked for (scope=%s): %d history row(s) attached",
+            pipeline_id,
+            n_history,
         )
     nodes += build_pipeline_nodes(
         db,

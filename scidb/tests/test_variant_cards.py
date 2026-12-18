@@ -244,8 +244,12 @@ class TestOtherAxes:
         result = two_code_versions.inspect.variant_cards("VcScaled")
         key = f"{CODE_PIN_PREFIX}.vc_scale"
         assert result.varying_axes == [key]
-        # Newest first: v2 was saved after v1.
-        assert [c.distinguishing[key] for c in result.cards] == ["v2", "v1"]
+        # Newest first: the second body was saved after the first. A version
+        # is named by its code hash, read here from its one owner.
+        from conftest import code_labels
+
+        first, second = code_labels(two_code_versions, "vc_scale")
+        assert [c.distinguishing[key] for c in result.cards] == [second, first]
 
     def test_the_older_code_version_is_not_what_a_load_returns(self, two_code_versions):
         v2, v1 = two_code_versions.inspect.variant_cards("VcScaled").cards
@@ -257,7 +261,9 @@ class TestOtherAxes:
         v2, v1 = two_code_versions.inspect.variant_cards("VcScaled").cards
         (step,) = v2.upstream.steps
         assert step.function_name == "vc_scale"
-        assert [c.version for c in step.code] == ["v2"]
+        from conftest import code_labels
+
+        assert [c.version for c in step.code] == [code_labels(two_code_versions, "vc_scale")[1]]
         assert step.uniform
 
     def test_run_option_sets_are_two_cards(self, two_run_option_sets):

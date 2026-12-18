@@ -32,16 +32,14 @@ gains the pin's row when it is made and again, with ``released_at`` and
 ``release_reason`` set, when it is released; the view ``_variant_pin`` shows
 each pin's newest row.
 
-**A stored pin names code by HASH, a pin in memory by label.** A card names a
-code version by ordinal (``__code__.fn: "v2"``), and ordinals are recomputed
-from the versions that still have records
-(:func:`~scidb.provenance.query.function_versions`). Deleting or restoring a
-version renumbers the others, so a stored ``"v2"`` would silently move to other
-code. The row therefore stores ``"sha:<function_hash>"``
-(:func:`_stored_form`, on write), and every read turns it back into today's
-label (:func:`_live_form`). Everything that consumes a pin keeps seeing the
-label vocabulary, numbered for the database as it is now. Tests:
-``tests/test_pin_code_version_stability.py``.
+**A stored pin names code by its FULL hash, a pin in memory by label.** A card
+names a code version by its label (``__code__.fn: "3f9c2ab"``, the start of
+the hash: :func:`~scidb.provenance.query.code_version_labels`), and a label is
+only as long as it needs to be among the versions that have records now. The
+row therefore stores ``"sha:<function_hash>"`` (:func:`_stored_form`, on
+write), and every read turns it back into today's label (:func:`_live_form`).
+Rows written when versions were numbered ``v1``/``v2`` already hold the hash,
+so they read unchanged. Tests: ``tests/test_pin_code_version_stability.py``.
 """
 
 from __future__ import annotations
@@ -112,7 +110,7 @@ def _versions_of(duck, selection: dict) -> dict:
 
 
 def _stored_form(duck, selection: dict) -> dict:
-    """``selection`` as the row stores it: each ``__code__.<fn>: "vN"`` becomes
+    """``selection`` as the row stores it: each ``__code__.<fn>: <label>`` becomes
     ``"sha:<hash>"``. ``"latest"``, a value already stored by hash, and a label
     no version carries are kept as they are."""
     versions = _versions_of(duck, selection)

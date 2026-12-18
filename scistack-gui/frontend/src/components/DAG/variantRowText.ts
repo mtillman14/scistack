@@ -20,3 +20,23 @@ export function variantRowText(row: VariantRowText): string {
   if (row.distinguishing_options) parts.push(row.distinguishing_options)
   return parts.join(', ')
 }
+
+/** A recorded call that holds no data now (graph_builder.attach_history_rows). */
+export interface HistoryRowText {
+  constants?: Record<string, unknown> | null
+  /** The run's options in full, e.g. "distribute=group". */
+  run_options?: string | null
+}
+
+/**
+ * The text of one history row, drawn only while "Show history" is on: the
+ * same words a live chip would use, with the run's options in full (a history
+ * row is often a run the node was since re-run away from), marked "(history)".
+ */
+export function historyRowText(row: HistoryRowText): string {
+  const text = variantRowText({
+    constants: row.constants ?? {},
+    distinguishing_options: row.run_options ?? undefined,
+  })
+  return text ? `${text} (history)` : 'history'
+}

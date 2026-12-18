@@ -130,7 +130,7 @@ ROLES = {"session": Role.GROUP, "subject": Role.COLLAPSE, "trial": Role.COLLAPSE
 def comparison_spec():
     return PlotSpec(
         layers=[
-            Layer("baseline", PlotKind.BOX, {"value": Slot("StepLength", variant={"Code:bandpass": "v1"})}),
+            Layer("baseline", PlotKind.BOX, {"value": Slot("StepLength", variant={"Code:bandpass": "3f9c2ab"})}),
             Layer("new filter", PlotKind.BOX, {"value": Slot("StepLength", variant={"bandpass.low_hz": "50"})}),
         ],
         roles=ROLES,
@@ -149,7 +149,7 @@ def test_a_pinned_slot_pins_its_input(table):
 def test_each_variant_becomes_its_own_input(table, comparison_spec):
     code = generate_endpoint(comparison_spec, table)
 
-    assert '"steplength": Variant(StepLength, fn=\'bandpass\', code_version=\'v1\')' in code.foreach_source
+    assert '"steplength": Variant(StepLength, fn=\'bandpass\', code_version=\'3f9c2ab\')' in code.foreach_source
     assert '"steplength_2": Variant(StepLength, fn=\'bandpass\', low_hz=\'50\')' in code.foreach_source
     assert "as_table=['steplength', 'steplength_2']" in code.foreach_source
 
@@ -163,7 +163,7 @@ def test_an_unpinned_code_axis_exports_the_version_drawn_not_every_version(seede
     import numpy as np
     from scidb import for_each
 
-    from conftest import Scaled, Signal
+    from conftest import Scaled, Signal, ver
 
     def scale_signal(signal):
         return float(np.mean(signal))
@@ -173,13 +173,14 @@ def test_an_unpinned_code_axis_exports_the_version_drawn_not_every_version(seede
         for_each(body, inputs={"signal": Signal}, outputs=[Scaled], subject=[], session=[], trial=[])
     spec = PlotSpec.of("Scaled", PlotKind.BOX, roles=ROLES)
     table = ScidbSource(seeded).layer_table(spec)
-    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": "v2"}
+    second = ver(seeded, "scale_signal", 2)
+    assert table.layer_selections["Scaled"]["value"] == {"Code:scale_signal": second}
 
     code = generate_endpoint(spec, table)
 
     # The version the preview drew, not scidb's per-location "latest"
     # (user, 2026-12-09: the two differ after a partial re-run).
-    assert '"scaled": Variant(Scaled, fn=\'scale_signal\', code_version=\'v2\')' in code.foreach_source
+    assert f'"scaled": Variant(Scaled, fn=\'scale_signal\', code_version=\'{second}\')' in code.foreach_source
     # One version only: nothing to choose between, so it loads bare (wireable).
     one = ScidbSource(seeded).layer_table(PlotSpec.of("StepLength", PlotKind.BOX, roles=ROLES))
     plain = generate_endpoint(PlotSpec.of("StepLength", PlotKind.BOX, roles=ROLES), one)
@@ -198,14 +199,14 @@ def test_a_multi_function_selection_nests_variants(table):
     """Two producing functions cannot share one Variant(fn=...), and dotted-string
     kwargs would leak a reserved namespace into code the user is meant to edit."""
     spec = PlotSpec.of(
-        "StepLength", PlotKind.BOX, roles=ROLES, variant={"Code:loadEMG": "v1", "bandpass.low_hz": "20"}
+        "StepLength", PlotKind.BOX, roles=ROLES, variant={"Code:loadEMG": "3f9c2ab", "bandpass.low_hz": "20"}
     )
 
     code = generate_endpoint(spec, table)
 
     assert (
         "Variant(Variant(StepLength, fn='bandpass', low_hz='20'), "
-        "fn='loadEMG', code_version='v1')" in code.foreach_source
+        "fn='loadEMG', code_version='3f9c2ab')" in code.foreach_source
     )
 
 
@@ -260,14 +261,14 @@ def test_a_variant_pin_is_not_wireable_and_says_which_input(table, comparison_sp
 
 
 def test_after_a_partial_rerun_the_export_loads_what_the_preview_drew(seeded):
-    """v2 run on ONE subject only. The preview's latest is v2 project-wide, so
+    """The second version run on ONE subject only. The preview's latest is that version project-wide, so
     it draws that subject and lists the rest as not plotted; scidb's
     `code_version="latest"` would have loaded every subject (each at its own
-    newest). The export pins v2, and loading it gives the preview's rows."""
+    newest). The export pins that version, and loading it gives the preview's rows."""
     import numpy as np
     from scidb import Variant, for_each
 
-    from conftest import Scaled, Signal
+    from conftest import Scaled, Signal, ver
 
     def scale_signal(signal):
         return float(np.mean(signal))
@@ -283,10 +284,11 @@ def test_after_a_partial_rerun_the_export_loads_what_the_preview_drew(seeded):
     spec = PlotSpec.of("Scaled", PlotKind.BOX, roles=ROLES)
     table = ScidbSource(seeded).layer_table(spec)
     previewed = sorted(set(table.frame["subject"]))
-    assert previewed == [first], "the preview draws only the location run at v2"
+    assert previewed == [first], "the preview draws only the location run at the second version"
 
     code = generate_endpoint(spec, table)
-    assert "code_version='v2'" in code.foreach_source
+    second = ver(seeded, "scale_signal", 2)
+    assert f"code_version='{second}'" in code.foreach_source
     assert "code_version='latest'" not in code.foreach_source
 
     seen: list = []
@@ -296,7 +298,7 @@ def test_after_a_partial_rerun_the_export_loads_what_the_preview_drew(seeded):
 
     for_each(
         collect,
-        inputs={"scaled": Variant(Scaled, fn="scale_signal", code_version="v2")},
+        inputs={"scaled": Variant(Scaled, fn="scale_signal", code_version=second)},
         outputs=[],
         as_table=["scaled"],
         subject=[],

@@ -358,7 +358,7 @@ export default function VariantDagPopup({
      * Drop the "current results" flag as soon as the user chooses anything.
      *
      * A variant opens on `{CodeIsLatest: true}` — a per-row flag, NOT an axis.
-     * Leaving it in place while adding `Code:f = v1` asks for rows that are
+     * Leaving it in place while adding `Code:f = 3f9c2ab` asks for rows that are
      * simultaneously the newest and the old version, which is nothing at all:
      * the figure empties and the control looks broken. An explicit choice
      * supersedes the shortcut, which is also what the user means by making it.

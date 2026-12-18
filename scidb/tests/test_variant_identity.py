@@ -182,8 +182,12 @@ class TestFunctionBodyEdit:
         hashes = {ident[r]["fn_hash"] for r in rids}
         assert len(hashes) == 2, "the two bodies must hash differently"
 
+        # Each version is named by the start of its own hash (2026-12-17;
+        # they were "v1"/"v2").
         versions = {ident[r]["fn_version"] for r in rids}
-        assert versions == {"v1", "v2"}
+        assert len(versions) == 2
+        for r in rids:
+            assert ident[r]["fn_hash"].startswith(ident[r]["fn_version"])
 
         assert all(ident[r]["fn_name"] == "load_signal" for r in rids)
         assert sum(1 for r in rids if ident[r]["is_latest"]) == 1
@@ -200,10 +204,10 @@ class TestFunctionBodyEdit:
         latest = [r for r in rids if ident[r]["is_latest"]]
         assert len(latest) == 1
         assert latest[0] not in first, "the newly written record is the latest"
-        assert ident[latest[0]]["fn_version"] == "v2"
+        assert ident[latest[0]]["fn_hash"].startswith(ident[latest[0]]["fn_version"])
 
-    def test_ordinals_are_stable_when_a_third_version_appears(self, db):
-        """A new version appends v3; it must not renumber v1/v2 under the user."""
+    def test_labels_are_stable_when_a_third_version_appears(self, db):
+        """A new version gets its own name; the others keep theirs."""
         _seed_raw(db)
         _run(_load_body_v1, db)
         _run(_load_body_v2, db)
@@ -223,7 +227,9 @@ class TestFunctionBodyEdit:
             assert after[rid]["fn_version"] == label, (
                 f"{rid} was {label} and must stay {label}"
             )
-        assert after[[r for r in rids_after if r not in before][0]]["fn_version"] == "v3"
+        new = [r for r in rids_after if r not in before][0]
+        assert after[new]["fn_version"] not in set(before.values())
+        assert after[new]["fn_hash"].startswith(after[new]["fn_version"])
 
 
 class TestAClearedVersionIsHistory:
@@ -256,7 +262,7 @@ class TestAClearedVersionIsHistory:
         assert ident["fn_version"] is None, "one version with data is not an axis"
         assert ident["is_latest"] is True
 
-    def test_two_versions_with_data_are_still_numbered(self, db):
+    def test_two_versions_with_data_are_both_named(self, db):
         from scidb.store.clear_data import clear_data
 
         _seed_raw(db)
@@ -268,7 +274,9 @@ class TestAClearedVersionIsHistory:
 
         rids = self._with_data(db)
         ident = variant_identity_batch(db._duck, rids)
-        assert sorted(ident[r]["fn_version"] for r in rids) == ["v1", "v2"]
+        labels = sorted(ident[r]["fn_version"] for r in rids)
+        assert len(set(labels)) == 2
+        assert set(labels) == {ident[r]["fn_hash"][: len(ident[r]["fn_version"])] for r in rids}
 
 
 class TestSingleVersionUnchanged:
@@ -356,12 +364,12 @@ class TestScoping:
             assert subset[rid]["fn_version"] == full[rid]["fn_version"]
             assert subset[rid]["is_latest"] == full[rid]["is_latest"]
 
-    def test_ordinals_are_numbered_per_type_not_per_location(self, db):
-        """One hash must get ONE ordinal across every location of the type.
+    def test_a_version_has_one_label_at_every_location(self, db):
+        """One hash must get ONE label across every location of the type.
 
         Plot Studio turns fn_version into a single factor column spanning all
-        locations, so numbering per location — letting h1 be "v1" at subject=1
-        and "v2" at subject=2 — would make that column incoherent.
+        locations. The label is the start of the hash (an injected ``h1`` is
+        shorter than a label, so it is its own), so this holds by construction.
         """
         sid_a = _schema_id(db, subject="1")
         sid_b = _schema_id(db, subject="2")
@@ -372,10 +380,10 @@ class TestScoping:
 
         ident = variant_identity_batch(db._duck, [a1, a2, b2])
 
-        assert ident[a1]["fn_version"] == "v1"
-        assert ident[a2]["fn_version"] == "v2"
-        assert ident[b2]["fn_version"] == "v2", (
-            "h2 is v2 everywhere — the same code cannot be v2 here and v1 there"
+        assert ident[a1]["fn_version"] == "h1"
+        assert ident[a2]["fn_version"] == "h2"
+        assert ident[b2]["fn_version"] == "h2", (
+            "h2 has one name everywhere"
         )
 
     def test_is_latest_is_resolved_per_location(self, db):
@@ -396,12 +404,12 @@ class TestScoping:
             "subject=2's only version is its latest, even though it is the "
             "older code globally"
         )
-        # ...and it still carries the type-wide ordinal, so the plot can name it.
-        assert ident[b1]["fn_version"] == "v1"
+        # ...and it still carries its label, so the plot can name it.
+        assert ident[b1]["fn_version"] == "h1"
 
 
 class TestOrdering:
-    def test_latest_follows_the_most_recent_write_not_the_ordinal(self, db):
+    def test_latest_follows_the_most_recent_write_not_the_first_save(self, db):
         """Re-running an OLDER version makes it latest again — 'latest' means
         most recently written, which is what a plot should show."""
         sid = _schema_id(db)
@@ -411,10 +419,10 @@ class TestOrdering:
 
         ident = variant_identity_batch(db._duck, [v1_old, v2, v1_new])
 
-        # h1 was seen first, so it keeps ordinal v1 even though it is now latest.
-        assert ident[v1_old]["fn_version"] == "v1"
-        assert ident[v1_new]["fn_version"] == "v1"
-        assert ident[v2]["fn_version"] == "v2"
+        # h1 was seen first; it is the older version and is now the latest.
+        assert ident[v1_old]["fn_version"] == "h1"
+        assert ident[v1_new]["fn_version"] == "h1"
+        assert ident[v2]["fn_version"] == "h2"
 
         assert ident[v1_new]["is_latest"] is True
         assert ident[v1_old]["is_latest"] is True, "same version, so also latest"
@@ -520,12 +528,12 @@ class TestCodeChain:
 
         ident = variant_identity_batch(db._duck, [down_old, down_new])
 
-        assert ident[down_old]["code_chain"] == {"load": "v1"}
-        assert ident[down_new]["code_chain"] == {"load": "v2"}
+        assert ident[down_old]["code_chain"] == {"load": "h1"}
+        assert ident[down_new]["code_chain"] == {"load": "h2"}
 
     def test_the_unedited_producer_is_not_an_axis(self, db):
         """`derive` has one version, so it must not appear at all — a column
-        whose only level is v1 is noise in every figure that carries it."""
+        with a single level is noise in every figure that carries it."""
         _down_old, down_new = self._two_layer(db)
 
         ident = variant_identity_batch(db._duck, [down_new])
@@ -577,7 +585,7 @@ class TestCodeChain:
         assert ident[down]["is_latest"] is True
 
     def test_ordinals_are_scoped_per_function(self, db):
-        """`load` v1/v2 must mean the same code wherever it appears, including
+        """`load`'s labels must mean the same code wherever they appear, including
         at a location that only ever saw one of them."""
         sid_a = _schema_id(db, subject="1")
         sid_b = _schema_id(db, subject="2")
@@ -609,8 +617,8 @@ class TestCodeChain:
 
         ident = variant_identity_batch(db._duck, [da, db_rec])
 
-        assert ident[da]["code_chain"] == {"load": "v2"}
-        assert ident[db_rec]["code_chain"] == {"load": "v1"}
+        assert ident[da]["code_chain"] == {"load": "h2"}
+        assert ident[db_rec]["code_chain"] == {"load": "h1"}
         assert ident[db_rec]["is_latest"] is True, (
             "subject=2's only chain is its own latest — pinning must not delete "
             "a location that was never re-run"
@@ -633,7 +641,9 @@ class TestFunctionVersions:
 
         versions = function_versions(db._duck, ["load_signal"])
 
-        assert [v["version"] for v in versions["load_signal"]] == ["v1"]
+        only = versions["load_signal"]
+        assert len(only) == 1
+        assert only[0]["function_hash"].startswith(only[0]["version"])
         assert versions["load_signal"][0]["function_hash"]
         assert versions["load_signal"][0]["first_saved"]
 
@@ -652,7 +662,11 @@ class TestFunctionVersions:
 
         versions = function_versions(db._duck, ["load_signal"])
 
-        assert [v["version"] for v in versions["load_signal"]] == ["v1", "v2", "v3"]
+        listed = versions["load_signal"]
+        assert len(listed) == 3
+        assert [v["first_saved"] for v in listed] == sorted(v["first_saved"] for v in listed)
+        assert all(v["function_hash"].startswith(v["version"]) for v in listed)
+        assert len({v["version"] for v in listed}) == 3
 
     def test_ordinals_match_the_axis_read_exactly(self, db):
         """Two labellings of the same versions that could disagree would be a

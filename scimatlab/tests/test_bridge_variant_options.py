@@ -42,10 +42,10 @@ def test_fn_namespaces_the_pins_not_a_branch_param(db):
 
 def test_code_version_and_run_options_are_pins(db):
     v = _reconstruct_input_for_keys(
-        _variant_spec(VAR, fn="bandpass", code_version="v1", run_options="distribute=true")
+        _variant_spec(VAR, fn="bandpass", code_version="3f9c2ab", run_options="distribute=true")
     )
     assert v.branch_params == {
-        f"{CODE_PIN_PREFIX}.bandpass": "v1",
+        f"{CODE_PIN_PREFIX}.bandpass": "3f9c2ab",
         f"{RUN_PIN_PREFIX}.bandpass": "distribute=true",
     }
 

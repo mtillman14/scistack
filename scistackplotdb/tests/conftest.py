@@ -317,3 +317,15 @@ def scheme_axis(source) -> str:
     matches = [column for column in columns if column.endswith(".scheme")]
     assert len(matches) == 1, f"expected one scheme axis, got {columns}"
     return matches[0]
+
+
+def ver(db, fn_name: str, n: int) -> str:
+    """The label of ``fn_name``'s ``n``-th code version, 1 = the oldest.
+
+    A version is named by its code hash (scidb ``code_version_labels``;
+    it was ``"v1"``/``"v2"`` until 2026-12-17), so a test asks for the label
+    here, from the one owner (``function_versions``), when it needs it.
+    """
+    from scidb.provenance.query import function_versions
+
+    return function_versions(db._duck, [fn_name])[fn_name][n - 1]["version"]

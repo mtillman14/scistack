@@ -20,7 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 def get_pipeline_graph(
-    db, pipeline_id: str = ROOT_SCOPE, *, run_states: bool = True
+    db,
+    pipeline_id: str = ROOT_SCOPE,
+    *,
+    run_states: bool = True,
+    include_history: bool = False,
 ) -> dict:
     """Build the pipeline graph (nodes + edges) for one SCOPE.
 
@@ -42,7 +46,9 @@ def get_pipeline_graph(
         # shared by node state, variant cards and the outdated check (scidb
         # owns it; .claude/plan-get-pipeline-perf.md).
         with current_record_snapshot(db._duck):
-            return build_graph(db, pipeline_id, run_states=run_states)
+            return build_graph(
+                db, pipeline_id, run_states=run_states, include_history=include_history
+            )
     except Exception:
         logger.exception(
             "[pipeline] graph build FAILED (scope=%s) — see traceback", pipeline_id

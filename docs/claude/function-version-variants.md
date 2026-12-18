@@ -1,5 +1,11 @@
 # Function-Version Variants
 
+> **2026-12-17: a code version is named by its code hash, not `v1`/`v2`.**
+> Every `v1`/`v2` below reads as a hash label such as `3f9c2ab`
+> (`provenance.query.code_version_labels`); order is `function_versions`'
+> list order, never the label; `Variant(X, code_version="v2")` raises. See
+> `live-vs-history.md`, Stage 7.
+>
 > Status: **implemented 2026-09-06, all tests passing, uncommitted.** Written
 > first as a diagnosis, then updated once the fix landed. Sections 1–4 and "The
 > two keys" describe the model as it now stands; the ✅ boxes mark what changed

@@ -2661,6 +2661,60 @@ class TestGroupCallSitesByWiring:
             (r["constants"]["sheet"], bool(r.get("staged"))) for r in rows
         ) == [("Grip", False), ("MMT", False), ("ROM", True)]
 
+    def test_the_rows_left_out_are_kept_apart_as_history(self):
+        """Stage 6 (2026-12-17): the calls with no live data are not lost to
+        the builder. They sit in ``fn_history_rows``, never among the live
+        rows, and ``attach_history_rows`` puts them on the node only when the
+        user asks for history."""
+        from scistack_gui.domain.graph_builder import attach_history_rows, fn_node_id
+
+        agg = AggregatedData()
+        cleared, live = ("f", "a" * 16), ("f", "c" * 16)
+        for fkey, value, n, options in (
+            (cleared, "ROM", 0, "distribute=group"),
+            (live, "Grip", 3, "distribute=false"),
+        ):
+            agg.fn_input_params[fkey] = {"signal": "Raw"}
+            agg.fn_outputs[fkey] = {"Left", "Right"}
+            agg.fn_constants[fkey] = {"sheet"}
+            # Two outputs of ONE call: one history row, not two.
+            agg.fn_variants_map[fkey] = [
+                {
+                    "output_type": out,
+                    "constants": {"sheet": value},
+                    "live_record_count": n,
+                    "run_options": options,
+                    "last_saved": "2026-12-01T10:00:00",
+                    "record_count": 4,
+                }
+                for out in ("Left", "Right")
+            ]
+        agg.const_fns["sheet"] = {cleared, live}
+
+        grouped, _, _ = group_call_sites_by_wiring(
+            agg, {}, current_values={"sheet": {"Grip"}},
+            token_for=identity_token, is_current=_all_current,
+        )
+
+        [(gkey, live_rows)] = grouped.fn_variants_map.items()
+        assert [r["constants"]["sheet"] for r in live_rows] == ["Grip"]
+        assert [r["constants"]["sheet"] for r in grouped.fn_history_rows[gkey]] == ["ROM"]
+
+        node = {"id": fn_node_id(*gkey), "type": "functionNode", "data": {"variants": live_rows}}
+        other = {"id": "var__Left", "type": "variableNode", "data": {}}
+        assert attach_history_rows([node, other], grouped.fn_history_rows) == 1
+        assert node["data"]["historyVariants"] == [
+            {
+                "constants": {"sheet": "ROM"},
+                "run_options": "distribute=group",
+                "last_saved": "2026-12-01T10:00:00",
+                "record_count": 4,
+                "history": True,
+            }
+        ]
+        assert node["data"]["variants"] is live_rows, "the live rows are untouched"
+        assert "historyVariants" not in other["data"]
+
     def test_a_cleared_node_with_no_parameters_says_not_run(self):
         """Every node whose data is gone shows "not run", also one with no
         value to hang it on: a bare staged row (user decision 2026-12-17)."""

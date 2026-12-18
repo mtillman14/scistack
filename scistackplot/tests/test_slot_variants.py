@@ -186,17 +186,41 @@ def test_a_stale_code_role_from_a_saved_plot_is_dropped() -> None:
     assert drop_unknown_roles(spec, stacked).roles == {}
 
 
-def test_versions_order_numerically_and_non_versions_rank_lowest() -> None:
-    """``ordinal_rank`` is the one order of code versions (saved-plot thawing
+def test_versions_order_as_given_and_non_versions_rank_lowest() -> None:
+    """``version_rank`` is the one order of code versions (saved-plot thawing
     reads it; 2026-12-09 it imported a name that no longer existed, so every
-    saved plot silently reopened on current code — logged, now tested)."""
+    saved plot silently reopened on current code — logged, now tested).
+
+    The order is GIVEN, oldest first, never read off the label: a version is
+    named by its code hash since 2026-12-17, and sorting hashes says nothing.
+    """
     import pandas as pd
 
-    from scistackplot.reduce.variants import _highest_ordinal, ordinal_rank
+    from scistackplot.reduce.variants import _newest_version, pin_latest, version_rank
 
-    assert sorted(["v10", "v9", "(n/a)", "v1"], key=ordinal_rank) == ["(n/a)", "v1", "v9", "v10"]
-    assert _highest_ordinal(pd.Series(["v9", "v10", "(n/a)", None])) == "v10"
-    assert _highest_ordinal(pd.Series(["(n/a)"])) is None
+    # Oldest first, and deliberately not in text order.
+    order = ["c0ffee1", "0badf00", "beefca7"]
+    rank = lambda level: version_rank(level, order)  # noqa: E731
+    assert sorted(["beefca7", "(n/a)", "0badf00", "c0ffee1"], key=rank) == [
+        "(n/a)", "c0ffee1", "0badf00", "beefca7",
+    ]
+    assert _newest_version(pd.Series(["0badf00", "c0ffee1", "(n/a)", None]), order) == "0badf00"
+    assert _newest_version(pd.Series(["(n/a)"]), order) is None
+
+    frame = pd.DataFrame({"Code:f": ["c0ffee1", "0badf00"]})
+    assert pin_latest(frame, {"Code:f": "latest"}, {"Code:f": order}) == {"Code:f": "0badf00"}
+    # No order given for the column: left as given, so it matches nothing.
+    assert pin_latest(frame, {"Code:f": "latest"}, {}) == {"Code:f": "latest"}
+
+
+def test_a_numbered_label_has_no_meaning_of_its_own() -> None:
+    """``v10`` is not newer than ``v9`` unless the source says so: nothing
+    parses a number out of a label any more (user, 2026-12-17)."""
+    from scistackplot.reduce.variants import version_rank
+
+    assert version_rank("v10", ["v10", "v9"]) == 1
+    assert version_rank("v9", ["v10", "v9"]) == 2
+    assert version_rank("v10", []) == 0
 
 
 def test_a_list_pin_is_membership() -> None:

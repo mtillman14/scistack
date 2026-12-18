@@ -188,7 +188,7 @@ class GroupingDefaultVariantRequest(BaseModel):
 class LocationTreeRequest(BaseModel):
     variable: str
     # The plotting layer's column-keyed variant selection ({"Code:bandpass":
-    # "v1"}). Omitted on the canvas path, where no spec is open: the service
+    # "3f9c2ab"}). Omitted on the canvas path, where no spec is open: the service
     # falls back to the same default a panel opens on.
     selection: dict | None = None
     problems_only: bool | None = False

@@ -26,7 +26,7 @@ classdef Variant
 %   Three names are options, not branch params, exactly as in Python:
 %
 %       scidb.Variant(X, fn="bandpass", low_hz=20)   % pins bandpass.low_hz
-%       scidb.Variant(X, code_version="v1")          % or "latest"
+%       scidb.Variant(X, code_version="3f9c2ab")     % a code hash (or its start), or "latest"
 %       scidb.Variant(X, run_options="distribute=true")
 %
 %   MATLAB stores every name-value pair as given, and Python's
