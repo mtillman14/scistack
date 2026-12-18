@@ -299,7 +299,9 @@ def test_a_panel_per_column_painted_ipsi_or_contra(page, server):
         title = f"subject={subject}, Segmented.side={'L' if left_cycle else 'R'}, cycle={cycle}"
         if index:
             page.get_by_title("Next figure (→)").click()
-        wait(page, f"{drawn} && d.figures[0].title === {title!r}")
+        # The legend too: the figure can be on screen with its title a moment
+        # before its legend (CI v0.4.63, 2026-12-17: legend read as None).
+        wait(page, f"{drawn} && d.figures[0].title === {title!r} && d.figures[0].legend === 'IpsiContra'")
         (figure,) = dom(page, server, f"5-subject{subject}-cycle{cycle}")["figures"]
         # Note 3: the title names the joined column in full.
         assert figure["title"] == title

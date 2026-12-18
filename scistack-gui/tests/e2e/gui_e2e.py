@@ -734,16 +734,24 @@ def unuse_key(page, key: str):
     return resolved.value
 
 
-def board_nudge(page, key: str, direction: str):
+def board_nudge(page, key: str, direction: str, needle: str = ""):
     """Reorder ``key`` WITHIN its row: hold its chip, then "◀ outer"
     (``direction`` "earlier") or "inner ▶" ("later"). The first key of a row
-    nests outermost. Returns the resolve response."""
+    nests outermost. Returns the resolve response.
+
+    ``needle``: text the resolve REQUEST must hold. Without it the first
+    resolve to answer after the click is returned, which can be one sent
+    before it (CI v0.4.63, 2026-12-17: the request read had no
+    ``figure_by``); a caller that reads the request names what it moved."""
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
     page.locator(f'[data-testid="board-chip"][data-key="{key}"]').click()
     button = page.get_by_test_id(f"board-{direction}")
     button.wait_for(timeout=STEP_TIMEOUT_MS)
     assert button.is_enabled(), f"{key} has no neighbour to move {direction} past: {board(page)}"
-    with page.expect_response(lambda r: "/api/plot/resolve" in r.url, timeout=STEP_TIMEOUT_MS) as resolved:
+    with page.expect_response(
+        lambda r: "/api/plot/resolve" in r.url and needle in (r.request.post_data or ""),
+        timeout=STEP_TIMEOUT_MS,
+    ) as resolved:
         button.click()
     page.locator('[data-testid="key-board"][data-pending="0"]').wait_for(timeout=STEP_TIMEOUT_MS)
     logger.info("board: %s moved %s in its row: %s", key, direction, board(page))

@@ -639,10 +639,10 @@ def test_a_figure_per_session_holds_every_subject_whatever_the_key_order(page, s
     wait(page, "d.board.rows.figure.join() === 'subject,session' && d.plotType")
     assert page.evaluate(DOM)["removed"] == [], "Figure > Key order and Filters are gone"
     # The figures' keys reordered in their row: the same four figures.
-    resolved = board_nudge(page, "session", "earlier")
+    resolved = board_nudge(page, "session", "earlier", needle='"figure_by":["session","subject"]')
     assert _sent(resolved)["figure_by"] == ["session", "subject"] and _body(resolved)["figure_count"] == 4, "the order cannot change what a figure is"
     wait(page, "d.board.rows.figure.join() === 'session,subject'")
-    resolved = board_nudge(page, "session", "later")
+    resolved = board_nudge(page, "session", "later", needle='"figure_by":["subject","session"]')
     assert _sent(resolved)["figure_by"] == ["subject", "session"] and _body(resolved)["figure_count"] == 4
     wait(page, "d.board.rows.figure.join() === 'subject,session'")
     if page.evaluate(DOM)["plotType"]["value"] != "bar":
