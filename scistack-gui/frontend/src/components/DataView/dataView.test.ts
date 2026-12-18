@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -128,6 +128,16 @@ test('a subject-level cell on a trial row is inherited; its own and roll-up cell
   assert.equal(inheritedFrom(filt, [['subject', '1'], ['trial', '1']]), null, 'its own row')
   assert.equal(inheritedFrom(filt, [['subject', '1']]), null, 'a roll-up')
   assert.equal(inheritedFrom(mean, [['subject', '2'], ['trial', '1']]), null, 'no cell: nothing to inherit')
+})
+
+test('a trial-level cell on a subject row is a roll-up; its own and inherited cells are not', () => {
+  const mean = column('Mean', ['subject'], { 'subject=1': 'present' })
+  const filt = column('Filt', KEYS, { 'subject=1|trial=1': 'present' })
+  assert.equal(isRollUp(filt, [['subject', '1']]), true, 'above where Filt is saved')
+  assert.equal(isRollUp(filt, [['subject', '1'], ['trial', '1']]), false, 'its own row')
+  assert.equal(isRollUp(mean, [['subject', '1']]), false, 'its own row')
+  assert.equal(isRollUp(mean, [['subject', '1'], ['trial', '7']]), false, 'inherited, not a roll-up')
+  assert.equal(isRollUp(filt, [['subject', '2']]), false, 'no cell: nothing to dim')
 })
 
 test('deletePlanText names what goes, downstream, and removed rows', () => {

@@ -62,6 +62,10 @@ class BatchRows:
     #: Why each skipped item was not stored, by its slot in the caller's list
     #: (``_validate_batch_items`` writes it; ``save_batch(skipped=)`` hands it out).
     skip_reasons: "dict[int, str]" = field(default_factory=dict)
+    #: Each item's value as it is stored (names trimmed, columns that differed
+    #: only by whitespace joined), by its slot in the caller's list
+    #: (``_plan_batch_rows`` writes it; ``save_batch(as_saved=)`` hands it out).
+    named_values: list = field(default_factory=list)
     #: (schema level, key values) -> schema id
     schema_ids: dict = field(default_factory=dict)
     unique_schemas: int = 0

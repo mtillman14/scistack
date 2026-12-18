@@ -633,7 +633,27 @@ class TestFindings:
         assert out[("S01", "t2")].state == st.WARNING
         assert out[("S01", "t2")].findings[0]["kind"] == fnd.NAN_INTRODUCED
         assert v.word == st.SUCCEEDED_WITH_WARNINGS
-        assert v.chip() == "⚠ 1 warning"
+        assert v.chip() == "⚠ 1 warning across 1 subject"
+        assert v.to_dict()["warnings_across"] == {"key": "subject", "count": 1}
+
+    def test_the_chip_names_the_highest_key_and_how_many_of_its_values(self):
+        """The warnings' highest schema key and the number of its values
+        they occur in (user's rule, 2026-12-17)."""
+        keys = ["subject", "group", "movement"]
+        every = [
+            {"subject": s, "group": g, "movement": m}
+            for s in ("PLT003", "PLT005") for g in ("Hip", "Knee", "Thomas Test") for m in ("a", "b", "c")
+        ]
+        thomas = [loc for loc in every if loc["group"] == "Thomas Test"]
+        assert st.spread_across(thomas, keys) == ("subject", 2)
+        assert st.spread_across([loc for loc in every if loc["subject"] == "PLT003"], keys) == ("subject", 1)
+        # A variable saved above subject has no subject: its own highest key.
+        assert st.spread_across(thomas, ["group", "movement"]) == ("group", 1)
+        assert st.spread_across([], keys) is None
+        assert st.Reason(st.WARNING, 6, across=("group", 1)).text() == "⚠ 6 warnings across 1 group"
+        assert st.Reason(st.WARNING, 112, across=("subject", 12)).text() == "⚠ 112 warnings across 12 subjects"
+        assert st.Reason(st.WARNING, 18).text() == "⚠ 18 warnings"
+        assert [st._plural(k) for k in ("subject", "class", "study", "day")] == ["subjects", "classes", "studies", "days"]
 
     def test_all_nan(self, db):
         PsRaw.save(np.array([1.0]), subject="S01", trial="t1")
@@ -641,6 +661,25 @@ class TestFindings:
         rid = PsFilt.load(subject="S01", trial="t1").record_id
         kinds = [f["kind"] for f in fnd.findings_for_records(db, [rid])[rid]]
         assert kinds == [fnd.ALL_NAN]
+
+    def test_findings_of_before_a_clear_do_not_come_back(self, db):
+        """scistack-debug.log 2026-12-17: 52 false "all NaN" findings. The
+        same content saved again after a clear has the same record id; its
+        old findings are history, like the failures of before the clear."""
+        from scidb.store.clear_data import clear_data
+
+        PsRaw.save(np.array([1.0, 2.0]), subject="S01", trial="t1")
+        for_each(ps_scale, {"signal": PsRaw}, [PsFilt], subject=[], trial=[])
+        rid = PsFilt.load(subject="S01", trial="t1").record_id
+        stale = fnd.Finding("PsFilt", rid, {"subject": "S01", "trial": "t1"}, fnd.ALL_NAN, "PsFilt is all NaN here")
+        fnd.write_findings(db, "ps_scale", ["PsFilt"], [stale], "run-before-the-clear")
+        assert [f["kind"] for f in fnd.findings_for_records(db, [rid])[rid]] == [fnd.ALL_NAN]
+
+        clear_data(db, "debugging")
+        PsRaw.save(np.array([1.0, 2.0]), subject="S01", trial="t1")
+        for_each(ps_scale, {"signal": PsRaw}, [PsFilt], subject=[], trial=[])
+        assert PsFilt.load(subject="S01", trial="t1").record_id == rid, "the same content is the same record"
+        assert fnd.findings_for_records(db, [rid]) == {}
 
     def test_outlier_across_siblings(self, db):
         for i in range(10):

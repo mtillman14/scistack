@@ -242,12 +242,38 @@ class VariableStatus:
         }
 
 
+def _plural(key: str) -> str:
+    """A schema key's name for more than one of it: subjects, classes, studies."""
+    low = key.lower()
+    if low.endswith(("s", "x", "z", "ch", "sh")):
+        return key + "es"
+    if low.endswith("y") and len(low) > 1 and low[-2] not in "aeiou":
+        return key[:-1] + "ies"
+    return key + "s"
+
+
+def spread_across(some: list[dict], keys: list[str]) -> "tuple[str, int] | None":
+    """Where *some* locations sit: ``(key, n)`` for the HIGHEST key of *keys*
+    (schema order) they have, with the number of that key's values they
+    occur in. "112 warnings across 12 subjects" (user's rule, 2026-12-17;
+    always the highest key, even when every one of its values has some).
+    None when there is nothing to place."""
+    for key in keys:
+        mine = {loc.get(key) for loc in some if loc.get(key) is not None}
+        if mine:
+            return key, len(mine)
+    return None
+
+
 @dataclass
 class Reason:
     kind: str
     count: int | None
     #: Up to a few locations, for "where?" (the data view filters on them).
     locations: list[dict] = field(default_factory=list)
+    #: ``(schema key, how many of its values)`` the locations are spread
+    #: over (:func:`spread_across`), or None: "6 warnings across 1 group".
+    across: "tuple[str, int] | None" = None
 
     @property
     def glyph(self) -> str:
@@ -266,7 +292,11 @@ class Reason:
             if self.kind in (CODE_CHANGED, INPUTS_CHANGED) and self.count:
                 return f"{self.glyph} {words} ({self.count})"
             return f"{self.glyph} {words}"
-        return f"{self.glyph} {self.count} {words}"
+        where = ""
+        if self.across is not None:
+            key, n = self.across
+            where = f" across {n} {key if n == 1 else _plural(key)}"
+        return f"{self.glyph} {self.count} {words}{where}"
 
     def to_dict(self) -> dict:
         return {
@@ -274,6 +304,7 @@ class Reason:
             "count": self.count,
             "glyph": self.glyph,
             "text": self.text(),
+            "across": None if self.across is None else {"key": self.across[0], "count": self.across[1]},
             "locations": [dict(loc) for loc in self.locations],
         }
 
@@ -288,6 +319,8 @@ class StepVerdict:
     #: Locations with new input data waiting (never part of the word).
     new: int = 0
     warnings: int = 0
+    #: Where the warnings are (:func:`spread_across`), for the chip.
+    warnings_across: "tuple[str, int] | None" = None
     excluded: int = 0
     #: Counted locations (planned minus excluded minus new).
     counted: int = 0
@@ -315,10 +348,15 @@ class StepVerdict:
         if self.reasons:
             return self.reasons[0].text()
         if self.warnings:
-            return Reason(WARNING, self.warnings).text()
+            return self._warnings_text()
         if self.excluded:
             return Reason(EXCLUDED, self.excluded).text()
         return ""
+
+    def _warnings_text(self) -> str:
+        """``⚠ 6 warnings across 1 group``: the one wording, for the chip
+        and the status line."""
+        return Reason(WARNING, self.warnings, across=self.warnings_across).text()
 
     def new_chip(self) -> str:
         """The second chip. It says what to do, because a finished step with
@@ -333,7 +371,7 @@ class StepVerdict:
             parts.append(f"{self.present} of {self.counted} present")
         parts += [r.text() for r in self.reasons]
         if self.word != NOT_COMPLETE and self.warnings:
-            parts.append(Reason(WARNING, self.warnings).text())
+            parts.append(self._warnings_text())
         if self.excluded:
             parts.append(Reason(EXCLUDED, self.excluded).text())
         if self.new:
@@ -352,6 +390,10 @@ class StepVerdict:
             "reasons": [r.to_dict() for r in self.reasons],
             "new": self.new,
             "warnings": self.warnings,
+            "warnings_across": (
+                None if self.warnings_across is None
+                else {"key": self.warnings_across[0], "count": self.warnings_across[1]}
+            ),
             "excluded": self.excluded,
             "counted": self.counted,
             "present": self.present,
@@ -1202,6 +1244,10 @@ def verdict_of(
             where.setdefault(loc.state, []).append(loc.location)
     v.new = counts[NEW]
     v.warnings = counts[WARNING]
+    if v.warnings:
+        keys = list(dict.fromkeys(k for o in outputs for k in o.keys))
+        v.warnings_across = spread_across(where.get(WARNING, []), keys)
+        Log.debug(f"[status] {fn_name}: {v.warnings} warning(s) across {v.warnings_across} (keys {keys})")
     v.excluded = counts[EXCLUDED]
     v.present = counts[PRESENT] + counts[WARNING]
     v.counted = len(merged) - counts[EXCLUDED] - counts[NEW]

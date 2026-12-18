@@ -155,11 +155,16 @@ def comparable_shape(shape_text: str | None) -> tuple[str, str] | None:
 def _value_summary(value: Any) -> tuple[str | None, int, int, str | None, float | None]:
     """``(problem kind, elements, NaN elements, shape text, scalar)``.
 
-    A DataFrame is read column by column (every numeric cell's elements);
-    anything else by ``scicanonicalhash._cells.classify``.
+    A DataFrame is read cell by cell: a blank cell is one NaN value, an
+    array cell is its elements, and any other cell (a number, text, a date)
+    is one filled value. So a table is "all NaN" only when NOTHING in it is
+    filled: one blank cell beside numbers or text is not (scistack-debug.log
+    2026-12-17: a one-row ROM table with ``118, 115`` and one blank column
+    counted 1 value, 1 NaN, and all 52 rows read "all NaN").
+    Anything else is read by ``scicanonicalhash._cells.classify``.
     """
     from scicanonicalhash._cells import ALL_NAN as C_ALL_NAN
-    from scicanonicalhash._cells import BLANK, EMPTY as C_EMPTY, classify
+    from scicanonicalhash._cells import BLANK, EMPTY as C_EMPTY, classify, numeric_elements
 
     from scidb.inspect.cells import describe_value
 
@@ -179,6 +184,8 @@ def _value_summary(value: Any) -> tuple[str | None, int, int, str | None, float 
                 if kind == BLANK:
                     n += 1
                     nan += 1
+                elif numeric_elements(cell) is None:
+                    n += 1  # a number, text, a date...: one filled value
                 else:
                     n += ce
                     nan += cn
@@ -258,6 +265,18 @@ def check_saved(db: "DatabaseManager", saved: list[SavedOutput], *, siblings: bo
     timings["siblings"] = time.perf_counter() - t1
 
     counts = {k: sum(1 for f in out if f.kind == k) for k in KINDS}
+    for k in KINDS:
+        of_kind = [f for f in out if f.kind == k]
+        if of_kind:
+            # Which records, and what was counted in the first: a finding on
+            # every row is otherwise a number with nothing to check it against.
+            first = summaries.get(of_kind[0].record_id) or ()
+            Log.info(
+                f"[findings] {LABELS[k]}: {len(of_kind)} record(s), e.g. "
+                f"{[f.location for f in of_kind[:3]]}; the first counted "
+                f"{first[2] if first else '?'} NaN of {first[1] if first else '?'} value(s)"
+                f"{f' in {first[3]}' if first and first[3] else ''}"
+            )
     Log.info(
         f"[findings] {len(saved)} saved record(s): {len(out)} finding(s) "
         f"{ {k: n for k, n in counts.items() if n} }"
@@ -447,20 +466,39 @@ def write_findings(
 
 def findings_for_records(db: "DatabaseManager", record_ids) -> dict[str, list[dict]]:
     """``{record_id: [finding dict]}``: the findings of the newest run that
-    wrote any for each record. ``{}`` before the table has the column."""
+    wrote any for each record. ``{}`` before the table has the column.
+
+    Findings recorded before the last clear are history, not status, and are
+    left out, like the failures (``outcomes.latest_outcomes``;
+    ``deleted_records.last_clear`` is the one owner of "cleared"). A record
+    saved again with the same content keeps its id, so without this the
+    findings of before the clear came back with it."""
+    from datetime import datetime as _dt
+
     from scidb.provenance.outcomes import TABLE
     from scidb.provenance.query import _chunked_in
+    from scidb.store.deleted_records import last_clear
 
     ids = list(dict.fromkeys(record_ids))
     duck = db._duck
     if not ids or not duck.table_exists(TABLE):
         return {}
+    marker = last_clear(duck)
+    since = marker.cleared_at if marker is not None else _dt.min
     rows = _chunked_in(
         duck,
         f"SELECT record_id, finding, reason, run_id, recorded_at FROM {TABLE} "
         f"WHERE outcome = '{OUTCOME}' AND record_id IN ({{ph}})",
         ids,
     )
+    if marker is not None:
+        kept = [r for r in rows if r[4] is not None and r[4] > since]
+        if len(kept) != len(rows):
+            Log.debug(
+                f"[findings] {len(rows) - len(kept)} finding(s) recorded before the clear "
+                f"of {since} left out (history, not status); {len(kept)} remain"
+            )
+        rows = kept
     newest_run: dict[str, Any] = {}
     for rid, _kind, _text, run_id, at in rows:
         prev = newest_run.get(rid)

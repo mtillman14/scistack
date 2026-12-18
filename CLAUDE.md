@@ -1,4 +1,4 @@
-NOTE 1: You do not have access to Python, it is not installed! Please give me Python commands in copy and paste to Terminal format. Multi-line commands should be given in a form that I can use in a tmp.py file or split into separate copy-pasteable individual lines.
+NOTE 1: Don't run entire pytest suites, that's what CI is for. Just run the tests that actually cover the changes made.
 
 NOTE 2: Whenever an issue is encountered, we prioritize adding logging to observe the internals related to the issue, and tests to prevent regression. This could be an error, or just an architectural decision.
 

@@ -1,7 +1,7 @@
 {
- "hash": "be88232c84604d7dc3bc8ad2e775f85515da67cb53741498a95bea5edb654b9b",
+ "hash": "cd9a2c699876b040ebb134a4d2a14639e41f8a3113c66498c2ccd298d525d1bf",
  "target": "webview",
- "commit": "fb6ebf11-dirty",
+ "commit": "79f931cd-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -44,9 +44,9 @@
   "src/components/DAG/variantRowText.ts": "02215e9f7304fd519485f196ac025f42eb14e4a56d8846d4e48ec564489fec0f",
   "src/components/DataPreview/DataPreviewPopup.tsx": "c306f7885d59abeb960603e21627f52cf1c09263c78a51244b7c1dbd38be04c4",
   "src/components/DataPreview/dataPreview.ts": "c9dca68f3804c154790c1d9a843dbc930ceb9695082a51677787a8dbac3a121f",
-  "src/components/DataView/DataViewPopup.tsx": "592b35f38b40afef32a7653ae1812f0fb73ed03a2c9fb40756404bff2b63d958",
+  "src/components/DataView/DataViewPopup.tsx": "fe9ab6f68efc46605e55facbd875c31f94c36366d1dcb0f1e0bf78469bb42149",
   "src/components/DataView/TryPopup.tsx": "1f3d222b0a8b749b892528dea20d7e2452a99762e10f2218a27fb13cd155bfcb",
-  "src/components/DataView/dataView.ts": "a9ef6ee3b3317e8d09da6fbd288c2a8148f64e9181e9c62c9ea37e2c4b32b5e9",
+  "src/components/DataView/dataView.ts": "44160c2fe118818d2e8eca68cc7e69745448095bca2e3c4f6842ea572d7b1ef3",
   "src/components/DataView/openDataView.ts": "4876c3506863be2ca563a58379930526eb3c9843add1539b369852e4aa3184a1",
   "src/components/DerivedKeysDialog.tsx": "23141339966e14d77b9dbc525c1c567aeee835cdfd3a2f5c7f0457f5b9c6158c",
   "src/components/EntitiesFileEditor.tsx": "bfcb0ea7d301d230ef8d14f5514989476d5052992aa073363ff3f696b9fcc3ee",

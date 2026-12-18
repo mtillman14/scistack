@@ -670,7 +670,16 @@ def _save_one_batch(
     save_t0 = time.perf_counter()
     out_cls = _output_class(output_obj)
     skipped: dict[int, str] = {}
-    record_ids = db.save_batch(out_cls, pairs, profile=False, skipped=skipped)
+    # The values as stored (names trimmed, two spellings of a column joined):
+    # what the anomaly findings look at, so they describe the record.
+    as_saved: list = []
+    record_ids = db.save_batch(out_cls, pairs, profile=False, skipped=skipped, as_saved=as_saved)
+    if len(as_saved) != len(items):
+        Log.debug(
+            f"[batch_save] {label}: {len(as_saved)} stored value(s) handed back for "
+            f"{len(items)} item(s); findings read the values as computed"
+        )
+        as_saved = [i.data for i in items]
     save_elapsed = time.perf_counter() - save_t0
     # save_batch returns None in the slot of any record it skipped
     # (schema-incompatible); count only the records actually persisted.
@@ -699,7 +708,7 @@ def _save_one_batch(
     schema_version = getattr(out_cls, "schema_version", 1)
     pooled_params = _pooled_params_of(state)
     schema_key_set = plan.schema_keys
-    for item, rid in zip(items, record_ids, strict=False):
+    for item, rid, stored in zip(items, record_ids, as_saved, strict=False):
         if not isinstance(rid, str):
             continue
         if state.run_recorder is not None:
@@ -712,7 +721,7 @@ def _save_one_batch(
                     k: str(v) for k, v in item.metadata.items()
                     if k in schema_key_set and v is not None
                 },
-                value=item.data,
+                value=stored,
                 input_rids=[e.rid for e in (item.edges or ()) if getattr(e, "rid", None)],
             ))
         report.graph_records.append(

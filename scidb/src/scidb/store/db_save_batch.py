@@ -185,6 +185,7 @@ class BatchSaveMixin:
         data_items: list[tuple[Any, dict]],
         profile: bool = False,
         skipped: "dict[int, str] | None" = None,
+        as_saved: "list | None" = None,
     ) -> list[str]:
         """
         Save a list of (data_value, metadata_dict) pairs for a single variable type.
@@ -212,6 +213,11 @@ class BatchSaveMixin:
             skipped: if given, filled with ``{slot: reason}`` for every item
                 that was not stored (``missing keys ['Fz']``, ...), so a
                 caller can report it (``for_each`` puts it in the run report).
+            as_saved: if given, extended with each item's value as it is
+                stored (names without surrounding whitespace, two spellings
+                of one column joined), in input order. ``for_each`` checks
+                THESE for anomalies, not the values it handed in: a column
+                that only existed before the join is not part of the record.
 
         Returns:
             List of record_ids for each saved item (in input order), None in
@@ -226,6 +232,8 @@ class BatchSaveMixin:
             self.record_store.write_batch_rows(rows)
             self._log_batch_timings(rows, profile)
             out = rows.aligned_record_ids()
+        if as_saved is not None:
+            as_saved.extend(rows.named_values)
         if skipped is not None:
             for i, rid in enumerate(out):
                 if rid is None:
@@ -283,6 +291,9 @@ class BatchSaveMixin:
         data_items = _names_trimmed(
             type_name, data_items, list(self.dataset_schema_keys), data_names=not rows.is_custom
         )
+        # The value each record IS, for whoever looks at what was saved (the
+        # anomaly findings): still one per caller slot here.
+        rows.named_values = [d for d, _ in data_items]
         if rows.is_custom:
             _t = time.perf_counter()
             data_items = [

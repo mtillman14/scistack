@@ -37,6 +37,7 @@ import {
   isDefaultFilter,
   footerTitle,
   inheritedFrom,
+  isRollUp,
   legendEntries,
   ownLocation,
   plotAtCell,
@@ -226,13 +227,16 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
           // dimmed, since it is saved at its own location, not here.
           const from = inheritedFrom(col, row.path)
           const fromText = from ? stepsText(from) : ''
+          // A finer variable on a coarser row (trial-level on a subject):
+          // less prominent, since the glyph sums up what is under the row.
+          const rollUp = isRollUp(col, row.path)
           const isSel = selected?.column.variable === col.variable && selected.row.id === row.id
           return (
             <td
               key={col.variable}
               style={{ ...styles.glyphCell, ...(isSel ? styles.selectedCell : {}) }}
               title={cell
-                ? `${col.variable}: ${cell.detail || cell.state}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}`
+                ? `${col.variable}: ${cell.detail || cell.state}${from ? ` (saved at ${fromText}, not per ${row.key})` : ''}${rollUp ? ` (the worst of what is under this ${row.key}; saved per ${col.keys[col.keys.length - 1]})` : ''}`
                 : `${col.variable}: not at this level`}
               onClick={() => setSelected({ column: col, row, cell })}
               onContextMenu={e => {
@@ -242,11 +246,12 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 setMenu({ x: e.clientX, y: e.clientY, column: col, path: row.path })
               }}
               data-inherited={from ? 'true' : undefined}
+              data-rollup={rollUp ? 'true' : undefined}
               data-variable={col.variable}
               data-state={cell?.state ?? 'none'}
             >
               {cell
-                ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}) }}>{cell.glyph}</span>
+                ? <span style={{ color: STATE_COLOR[cell.state], ...(from ? styles.inherited : {}), ...(rollUp ? styles.rollUp : {}) }}>{cell.glyph}</span>
                 : <span style={styles.none}>·</span>}
             </td>
           )
@@ -655,6 +660,7 @@ const styles: Record<string, React.CSSProperties> = {
   selectedCell: { outline: '2px solid #0e7490' },
   none: { color: '#e2e8f0' },
   inherited: { opacity: 0.35 },
+  rollUp: { opacity: 0.5 },
   footHead: { fontWeight: 600, padding: 4, position: 'sticky', bottom: 0, background: '#f8fafc' },
   footCell: { textAlign: 'center', fontSize: 10, padding: '4px 2px', position: 'sticky', bottom: 0, background: '#f8fafc', whiteSpace: 'nowrap' },
   pane: { width: 340, borderLeft: '1px solid #e2e8f0', padding: 10, overflow: 'auto' },

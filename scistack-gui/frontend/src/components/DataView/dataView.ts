@@ -237,6 +237,18 @@ export function inheritedFrom(column: Column, path: Step[]): Step[] | null {
   return ownLocation(column, path)
 }
 
+/** Is the row's cell for *column* a ROLL-UP: the row sits ABOVE where the
+ *  column is saved (a subject row, a trial-level variable), so its glyph is
+ *  the worst state of what is under it, not something saved at this row?
+ *  Shown less prominently than a cell at the variable's own level (user,
+ *  2026-12-17). The counterpart of `inheritedFrom`, which is the row BELOW. */
+export function isRollUp(column: Column, path: Step[]): boolean {
+  if (!column.resolved || column.error) return false
+  const rowKeys = new Set(path.map(([k]) => k))
+  if (column.keys.every(k => rowKeys.has(k))) return false
+  return cellFor(column, path) !== null
+}
+
 /** States the filter row leaves unticked when the view opens: an excluded
  *  location is one the user chose to leave out, so it stays out of sight
  *  until asked for (user decision 2026-12-08). */

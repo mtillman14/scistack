@@ -100,3 +100,62 @@ def test_a_schema_key_value_is_saved_and_found_trimmed(db, warned):
     assert any("schema key value" in line for line in warned)
     # Asked for either way, it is the same record.
     assert WsTable.load(subject=" PLT003", group="Hip Passive", db=db) is not None
+
+
+# ---------------------------------------------------------------------------
+# The anomaly findings read the record AS SAVED (scistack-debug.log 2026-12-17:
+# pandas.read_excel's 52 one-row ROM tables all read "all NaN": each still had
+# the " ROM - Left" column, blank in every row of the other subject's sheet,
+# and a blank cell beside plain numbers counted as the table's only value).
+# ---------------------------------------------------------------------------
+
+
+class WsIn(BaseVariable):
+    pass
+
+
+def ws_two_spellings(signal):
+    """One row as a concat of the two subjects' sheets hands it over: the
+    other spelling's column is there, blank."""
+    return pd.DataFrame({
+        "Normal ROM": ["120"], "ROM - Left": [float("nan")], " ROM - Left": [118.0], "ROM - Right": [115.0],
+    })
+
+
+def test_save_batch_hands_back_the_values_as_saved(db):
+    frame = pd.DataFrame({"ROM - Left": [float("nan")], " ROM - Left": [118.0]})
+    as_saved: list = []
+    db.save_batch(WsTable, [(frame, {"subject": "1", "group": "g"})], as_saved=as_saved)
+    assert len(as_saved) == 1
+    assert list(as_saved[0].columns) == ["ROM - Left"]
+    assert as_saved[0]["ROM - Left"].tolist() == [118.0]
+
+
+def test_a_joined_column_is_not_a_finding(db):
+    """The blank column only existed before the join: the stored row has no
+    NaN, so it is neither "all NaN" nor "NaN introduced"."""
+    import numpy as np
+
+    from scidb import for_each
+    from scidb.provenance import findings as fnd
+
+    WsIn.save(np.array([1.0, 2.0]), subject="PLT005", group="Hip")
+    for_each(ws_two_spellings, {"signal": WsIn}, [WsTable], subject=[], group=[])
+    stored = _frames(db)["PLT005"]
+    assert list(stored.columns) == ["Normal ROM", "ROM - Left", "ROM - Right"]
+    n = db._duck.fetchone("SELECT COUNT(*) FROM _run_outcome WHERE outcome = 'finding'")[0] \
+        if db._duck.table_exists("_run_outcome") else 0
+    assert n == 0, fnd.findings_for_records(db, [r[0] for r in db._duck.fetchall("SELECT record_id FROM _record")])
+
+
+@pytest.mark.parametrize("cells, kind, n, nan", [
+    ({"a": [118.0], "b": [115.0], "c": [float("nan")]}, None, 3, 1),       # numbers beside one blank
+    ({"a": ["180°"], "b": [float("nan")], "c": [float("nan")]}, None, 3, 2),  # text beside blanks
+    ({"a": [float("nan")], "b": [None]}, "all_nan", 2, 2),                  # nothing filled
+    ({"a": [[1.0, float("nan")]], "b": [2.0]}, None, 3, 1),                 # an array cell is its elements
+])
+def test_a_table_is_all_nan_only_when_nothing_in_it_is_filled(cells, kind, n, nan):
+    from scidb.provenance.findings import _value_summary
+
+    got = _value_summary(pd.DataFrame(cells))
+    assert got[:3] == (kind, n, nan)
