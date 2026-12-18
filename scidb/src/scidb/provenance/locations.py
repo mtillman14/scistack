@@ -723,7 +723,9 @@ def _producing_functions(duck, variable_name: str) -> set:
     return {row[0] for row in rows}
 
 
-def pathinput_configs(duck, fn_name: str) -> list[tuple[dict, dict]]:
+def pathinput_configs(
+    duck, fn_name: str, call_id: str | None = None
+) -> list[tuple[dict, dict]]:
     """``[(inputs, constants)]`` reconstructed from the stored ``__pathinput__``
     specs of ``fn_name`` — one entry per distinct (spec set, constants) config.
 
@@ -734,6 +736,13 @@ def pathinput_configs(duck, fn_name: str) -> list[tuple[dict, dict]]:
 
     Shared with ``Inspector.pathinput_state``, which had the only copy of this
     reconstruction.
+
+    ``call_id`` keeps only the configs that call site recorded
+    (``provenance_query.invocation_call_ids_batch``, the one backward mapping
+    from an invocation to its call site). Without it the answer is the union
+    over every call site of the function — right for a question about the
+    function, wrong for one about a node: a library loader reused with another
+    ``sheet_name`` is a different call site with its own files to load.
     """
     from scifor import PathInput
 
@@ -742,6 +751,17 @@ def pathinput_configs(duck, fn_name: str) -> list[tuple[dict, dict]]:
     inv_rows = duck.fetchall(
         "SELECT invocation_id FROM _invocation WHERE function_name = ?", [fn_name]
     )
+    if call_id is not None:
+        site_of = provenance_query.invocation_call_ids_batch(
+            duck, [inv_id for (inv_id,) in inv_rows]
+        )
+        kept = [(inv_id,) for (inv_id,) in inv_rows if site_of.get(inv_id) == call_id]
+        Log.debug(
+            f"pathinput_configs({fn_name}): call_id={call_id} keeps {len(kept)} "
+            f"of {len(inv_rows)} invocation(s); the function's call sites: "
+            f"{sorted({c for c in site_of.values() if c})}"
+        )
+        inv_rows = kept
     configs: dict = {}
     for (inv_id,) in inv_rows:
         specs = provenance_query.invocation_path_inputs(duck, inv_id)

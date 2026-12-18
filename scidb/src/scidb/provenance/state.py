@@ -514,7 +514,9 @@ def check_node_state(
     # what should exist; `_discovery_gate` consults it, guards against a walk
     # that cannot resolve, and only ever adds. See its docstring.
     _t = time.perf_counter()
-    for combo in _discovery_gate(fn_name, db, realized_count=len(combo_results)):
+    for combo in _discovery_gate(
+        fn_name, db, realized_count=len(combo_results), call_id=call_id
+    ):
         counts["missing"] += 1
         combo_results.append(
             {"schema_combo": combo, "branch_params": {}, "state": "missing"}
@@ -601,8 +603,17 @@ def clear_discovery_cache() -> None:
     _discovery_cache.clear()
 
 
-def _discovered_combos(fn_name: str, db) -> tuple[int, list[dict]] | None:
+def _discovered_combos(
+    fn_name: str, db, call_id: str | None = None
+) -> tuple[int, list[dict]] | None:
     """``(on_disk_count, never_run_combos)`` for a PathInput-only loader, cached.
+
+    ``call_id`` asks about ONE call site: only the PathInputs and constants
+    that call site recorded are walked. Without it every call site of the
+    function is summed, and one node's unloaded files turn every other node of
+    the same function red (2026-12-18: ``pandas.read_excel`` read once per
+    sheet; the ROM node, fully run, showed "6 missing" for three other sheets,
+    and the red cascaded down its tab).
 
     ``None`` means "do not act on this": the function records no PathInput, so
     there is nothing to enumerate and the caller must fall back to the
@@ -618,7 +629,7 @@ def _discovered_combos(fn_name: str, db) -> tuple[int, list[dict]] | None:
     from scidb.provenance.locations import pathinput_configs
 
     try:
-        configs = pathinput_configs(db._duck, fn_name)
+        configs = pathinput_configs(db._duck, fn_name, call_id=call_id)
     except ValueError as exc:  # an unparseable stored spec
         logger.warning("discovery skipped for %s: %s", fn_name, exc)
         return None
@@ -627,12 +638,13 @@ def _discovered_combos(fn_name: str, db) -> tuple[int, list[dict]] | None:
 
     key = (
         fn_name,
+        call_id,
         tuple(sorted(str(v) for inputs, _c in configs for v in inputs.values())),
     )
     cached = _discovery_cache.get(key)
     now = time.monotonic()
     if cached is not None and cached[0] > now:
-        logger.debug("discovery cache hit for %s", fn_name)
+        logger.debug("discovery cache hit for %s call_id=%s", fn_name, call_id or "-")
         return cached[1]
 
     def _stub():  # check_pathinput_node_state only reads fn.__name__
@@ -655,9 +667,11 @@ def _discovered_combos(fn_name: str, db) -> tuple[int, list[dict]] | None:
 
     _discovery_cache[key] = (now + DISCOVERY_CACHE_SECONDS, (on_disk, missing))
     logger.debug(
-        "discovery for %s: %d match(es) on disk, %d never run, in %.3fs "
-        "(cached %.0fs)",
+        "discovery for %s call_id=%s: %d PathInput config(s), %d match(es) on "
+        "disk, %d never run, in %.3fs (cached %.0fs)",
         fn_name,
+        call_id or "-",
+        len(configs),
         on_disk,
         len(missing),
         elapsed,
@@ -666,8 +680,13 @@ def _discovered_combos(fn_name: str, db) -> tuple[int, list[dict]] | None:
     return on_disk, missing
 
 
-def _discovery_gate(fn_name: str, db, realized_count: int) -> list[dict]:
+def _discovery_gate(
+    fn_name: str, db, realized_count: int, call_id: str | None = None
+) -> list[dict]:
     """Locations a loader's files imply but that it has never produced.
+
+    Scoped like the expected set it adds to: with ``call_id``, only that call
+    site's files count (see :func:`_discovered_combos`).
 
     **This is the canvas half of the PathInput loader gap.** Without it a
     zero-input function reports green the moment *one* combo exists under the
@@ -704,7 +723,7 @@ def _discovery_gate(fn_name: str, db, realized_count: int) -> list[dict]:
 
     if not provenance_query.is_inputless_function(db._duck, fn_name):
         return []
-    found = _discovered_combos(fn_name, db)
+    found = _discovered_combos(fn_name, db, call_id)
     if found is None:
         return []
     on_disk, shortfall = found
@@ -715,21 +734,23 @@ def _discovery_gate(fn_name: str, db, realized_count: int) -> list[dict]:
     # different, legitimate state and must not read as a broken path.
     if on_disk == 0 and realized_count:
         logger.warning(
-            "node %s: PathInput discovery matched nothing on disk, but the "
-            "function has %d realized location(s) — treating discovery as "
+            "node %s call_id=%s: PathInput discovery matched nothing on disk, but "
+            "it has %d realized location(s) — treating discovery as "
             "unavailable rather than reporting everything missing. Check the "
             "data root is reachable and that scistack.toml's paths resolve on "
             "this OS.",
             fn_name,
+            call_id or "-",
             realized_count,
         )
         return []
 
     if shortfall:
         logger.info(
-            "node %s: %d of %d location(s) on disk have never been run "
-            "(exclude them with a reason if that is deliberate)",
+            "node %s call_id=%s: %d of %d location(s) on disk have never been "
+            "run (exclude them with a reason if that is deliberate)",
             fn_name,
+            call_id or "-",
             len(shortfall),
             on_disk,
         )
