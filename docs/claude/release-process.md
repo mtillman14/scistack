@@ -153,3 +153,4 @@ git checkout package.json                  # back to 0.0.0
 - `gui-extension-startup-path.md`: interpreter resolution, readiness, and startup diagnostics.
 - `gui-vscode-extension.md`: the original extension architecture plan.
 - `.github/workflows/publish.yml`, `.github/workflows/ci.yml`.
+- `.claude/skills/release/SKILL.md`: the `/release` checklist for cutting one (preflight, version pick, bundle freshness, watching the run). This doc owns the pipeline; the skill owns the steps.
