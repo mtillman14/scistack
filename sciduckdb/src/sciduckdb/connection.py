@@ -203,6 +203,24 @@ def lock_conflict(exc: BaseException) -> "LockConflict | None":
     )
 
 
+# The one spelling of "does a table or view called ? exist". Asked through
+# DuckConnection.table_exists (cached) on an open project, or through
+# raw_table_exists on a bare connection before one exists.
+TABLE_EXISTS_SQL = (
+    "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?"
+)
+
+
+def raw_table_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
+    """Whether a table or view called *name* exists, asked of a bare duckdb
+    connection: the short-lived read-only one a tool opens to read a file's
+    keys before any :class:`DuckConnection` exists (``scidb``'s
+    ``schema_keys_from_db`` / ``tree_from_db``). Uncached, and it takes no
+    lock: nothing else uses that connection. Anything holding a
+    DuckConnection asks ``DuckConnection.table_exists`` instead."""
+    return con.execute(TABLE_EXISTS_SQL, [name]).fetchone()[0] > 0
+
+
 def connect_file(
     db_path: str | Path, read_only: bool = False, lock_wait_s: float = 0.0
 ) -> duckdb.DuckDBPyConnection:
@@ -1178,10 +1196,7 @@ class DuckConnection:
         if known is not None:
             return known
         generation = self._tables_generation
-        rows = self.fetchall(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
-            [name],
-        )
+        rows = self.fetchall(TABLE_EXISTS_SQL, [name])
         exists = rows[0][0] > 0
         if generation == self._tables_generation:
             self._known_tables[name] = exists

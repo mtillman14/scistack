@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from scifor.schema import SchemaTree
-from sciduckdb import connect_file
+from sciduckdb import connect_file, raw_table_exists
 
 from sciduckdb import append_log
 
@@ -122,9 +122,7 @@ def tree_from_db(db_path: "str | Path") -> SchemaTree:
     keys = schema_keys_from_db(db_path)
     con = connect_file(db_path, read_only=True)
     try:
-        has = con.execute(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?", [TABLE]
-        ).fetchone()[0]
+        has = raw_table_exists(con, TABLE)
         rows = con.execute(f'SELECT "key", parent FROM {TABLE}').fetchall() if has else []
     finally:
         con.close()

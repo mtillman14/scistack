@@ -19,6 +19,7 @@ from .connection import (
     TransactionRolledBackError,
     TransactionWaitTimeout,
     connect_file,
+    raw_table_exists,
     lock_conflict,
 )
 from .append_only import AppendOnlyViolation, check_append_only
@@ -69,6 +70,7 @@ __all__ = [
     "DuckConnection",
     "DatabaseFileTooNewError",
     "connect_file",
+    "raw_table_exists",
     "lock_conflict",
     "LockConflict",
     "OPEN_LOCK_WAIT_S",

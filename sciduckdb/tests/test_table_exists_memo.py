@@ -130,3 +130,45 @@ def test_an_answer_read_before_a_create_is_not_stored_after_it(duck):
 )
 def test_which_statements_may_change_tables(sql, expected):
     assert may_change_tables(sql) is expected
+
+
+def test_raw_table_exists_on_a_bare_connection():
+    """The pre-open readers (scidb's schema_keys_from_db / tree_from_db) have
+    only a bare duckdb connection; they ask through raw_table_exists."""
+    import duckdb
+
+    from sciduckdb import raw_table_exists
+
+    con = duckdb.connect()
+    assert raw_table_exists(con, "t") is False
+    con.execute("CREATE TABLE t (a INTEGER)")
+    con.execute("CREATE VIEW v AS SELECT * FROM t")
+    assert raw_table_exists(con, "t") is True
+    assert raw_table_exists(con, "v") is True
+
+
+def test_one_owner_of_the_table_exists_query():
+    """NOTE 4: "does this table exist?" is spelled once, in
+    sciduckdb/connection.py (TABLE_EXISTS_SQL). 2026-12-18 cached
+    DuckConnection.table_exists; 2026-12-20 found three more hand-written
+    copies in scidb (tree_from_db, schema_keys_from_db). Ask through
+    DuckConnection.table_exists or sciduckdb.raw_table_exists instead."""
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    roots = ["scidb/src", "sciduckdb/src", "scifor/src", "scimatlab/src",
+             "scistackplotdb/src", "scistackstatsdb/src", "scistack-gui/scistack_gui"]
+    pattern = re.compile(
+        r"SELECT\s+COUNT\(\*\)\s+FROM\s+information_schema\.tables", re.I
+    )
+    owner = repo / "sciduckdb/src/sciduckdb/connection.py"
+    hits = [
+        f"{path.relative_to(repo)}"
+        for root in roots if (repo / root).is_dir()
+        for path in (repo / root).rglob("*.py")
+        if path != owner and pattern.search(
+            " ".join(path.read_text(encoding="utf-8").split())
+        )
+    ]
+    assert hits == [], f"table-exists query spelled outside its owner: {hits}"

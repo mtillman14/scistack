@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from sciduckdb import DuckConnection, OldTableShapeError, append_log, connect_file
+from sciduckdb import (
+    DuckConnection, OldTableShapeError, append_log, connect_file, raw_table_exists,
+)
 
 from scidb.model.exceptions import SchemaKeysMismatchError
 from scidb.model.log import Log
@@ -51,17 +53,8 @@ def schema_keys_from_db(db_path: str | Path) -> list[str]:
             f"AND column_name NOT IN ({_NON_KEY_SQL}) "
             "ORDER BY ordinal_position"
         ).fetchall()
-        has_table = (
-            con.execute(
-                "SELECT COUNT(*) FROM information_schema.tables "
-                "WHERE table_name = '_schema'"
-            ).fetchall()[0][0]
-            > 0
-        )
-        has_orders = con.execute(
-            "SELECT COUNT(*) FROM information_schema.tables "
-            "WHERE table_name = '_schema_key_order'"
-        ).fetchall()[0][0]
+        has_table = raw_table_exists(con, "_schema")
+        has_orders = raw_table_exists(con, "_schema_key_order")
         order = (
             [r[0] for r in con.execute(key_orders.DEFAULT_ORDER_SQL).fetchall()]
             if has_orders
