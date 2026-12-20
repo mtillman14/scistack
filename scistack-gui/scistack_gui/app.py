@@ -34,6 +34,7 @@ from scistack_gui.api.stats import router as stats_router
 from scistack_gui.api.variables import router as variables_router
 from scistack_gui.api.variants import router as variants_router
 from scistack_gui.api.ws import router as ws_router
+from scistack_gui.local_guard import DEV_ORIGINS, LocalOnlyMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +47,13 @@ def create_app() -> FastAPI:
     # middleware has no effect.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173"],
+        allow_origins=list(DEV_ORIGINS),
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last, so it runs first: a foreign Host or Origin, or a non-JSON
+    # body, never reaches CORS handling or a route (see local_guard).
+    app.add_middleware(LocalOnlyMiddleware)
 
     app.include_router(bootstrap_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api")
