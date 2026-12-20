@@ -30,6 +30,8 @@ Fially, whenever you encounter a bug and don't know where it comes from, please 
 
 Each skill owns its workflow; hooks in .claude/settings.json remind you to invoke them, and these lines are the backstop if a hook misses.
 
+- /next-work: when I ask what to work on next (a Haiku swarm over the evidence, you rank, the result is a shortlist).
+- /design: when I describe a new feature to build (a Haiku swarm proposes ideas, you judge them, the result is a plan).
 - /plan-check: every plan you draft for my approval is written to .claude/plan-name.md and checked with /plan-check before you present it.
 - /implement-plan: when I approve a plan and ask you to implement it (all stages, "start the plan", "finish the plan").
 - /release: whenever I ask to cut, tag, push or move a release tag.

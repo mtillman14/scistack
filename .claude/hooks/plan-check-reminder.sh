@@ -2,7 +2,7 @@
 # PostToolUse (Write|Edit): after a plan file is written, remind Claude to run /plan-check.
 f=$(jq -r '.tool_input.file_path // .tool_response.filePath // empty')
 case "$f" in
-  /workspace/.claude/plan-*.md|*/scratchpad/plan-for-review.md) ;;
+  /workspace/.claude/plan-*.md|*/scratchpad/plan-for-review.md|*/.claude/plans/*-drafts/plan-for-review.md) ;;
   *) exit 0 ;;
 esac
 jq -n --arg f "$f" '{hookSpecificOutput:{hookEventName:"PostToolUse",
