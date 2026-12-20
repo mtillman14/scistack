@@ -13,8 +13,8 @@ the doc and `.github/workflows/publish.yml` win, and this file should be fixed.
 
 Pushing the tag publishes 13 packages to PyPI. A PyPI version can never be
 uploaded again, so every check below happens **before** the tag is pushed.
-Being asked to cut the release is the approval to push `main` and the tag. It
-is not approval to commit unrelated work found in the tree.
+Being asked to cut the release is the approval to push `main` and the tag,
+and to commit other sessions' work found in the tree (see step 1).
 
 ## 1. Preflight
 
@@ -28,10 +28,20 @@ git log --oneline HEAD..origin/main
 
 - The branch is `main` and it is not behind `origin/main`. If it is behind,
   stop and ask.
-- The release ships the commit at `HEAD`, nothing else. Uncommitted tracked
-  changes (other than `.DS_Store`) are not in it: name them to the user and
-  ask whether they belong in this release. Do not commit them on your own.
-- Untracked files do not matter.
+- **Other sessions' work is always included** (user, 2026-12-20: several
+  Claude sessions work on `main` at once, and that is the point). Uncommitted
+  tracked changes, staged changes, and the untracked files that belong to
+  them (new modules, tests, plans) go into the release. Don't ask.
+  - Commit them in their own commit(s), separate from yours, with a message
+    that says what each change does (read the diff; the session's plan in
+    `.claude/` usually names it).
+  - They get the same checks as your own work: step 3 if they touch the
+    frontend, and step 4's targeted tests for every file they change. A
+    change that fails its tests, or that is visibly half-done (an import of
+    a module that doesn't exist, a TODO in the middle of an edit), stops the
+    release: report it rather than ship it or drop it.
+  - Leave out scratch files: `.DS_Store`, logs and pasted output (`tmp.md`),
+    the user's data files (`*.xlsx`, `*.duckdb`).
 
 ## 2. Pick the version
 
