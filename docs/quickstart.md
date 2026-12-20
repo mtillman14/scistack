@@ -1,20 +1,16 @@
 # Quickstart
 
-<!-- Ground truth (tests/source win over prose). Verified against:
-     scidb/src/scidb/{variable,database}.py (BaseVariable.schema_version; save->record_id;
-       load->.data/.record_id/.metadata; configure_database; get_provenance ->
-       {function_name, function_hash, inputs, constants});
-     scihist/src/scihist/{__init__,foreach,database}.py (configure_database wires the
-       lineage cache backend via configure_backend; for_each(inputs=, outputs=);
-       save(variable_class, data, **metadata) persists a LineageFcnResult WITH lineage);
-     scihist/tests/test_cache_hit.py (save(VarClass, result, ...); reload->cache hit);
-     scihist/tests/test_skip_computed.py (second for_each run skips current combos);
-     scilineage/tests/test_core.py (@lineage_fcn -> LineageFcnResult, value on .data).
-     NOTE: `Thunk` is NOT a real export; persist lineage results with scihist.save. -->
+<!-- Ground truth (tests/source win over prose). Every snippet below was run,
+     in order, as one script against scidb on 2026-12-20 (scidb exports
+     BaseVariable, configure_database, for_each). The second for_each logs
+     "skip_computed: 3/3 combos skipped". get_provenance returns
+     {function_name, function_hash, inputs, constants}.
+     The old page used `scihist` / `scilineage` (@lineage_fcn, scihist.save);
+     both packages are gone: for_each records lineage itself. -->
 
 Go from raw data to a cached, provenance-tracked pipeline in a few minutes. This
-uses the top layer, `scihist`, which gives you typed storage, automatic lineage,
-and caching together. (You can also enter lower — see
+uses `scidb`, which gives you typed storage, automatic lineage, and caching
+together. (You can also enter lower — see
 [Choosing Your Layer](getting-started/choosing-a-layer.md).)
 
 ## Install
@@ -46,11 +42,10 @@ changes. (See [Variables & Storage](concepts/variables.md).)
 ## 2. Configure the database
 
 Declare where data lives and which metadata keys are your experiment's
-*conditions*. Importing `configure_database` from `scihist` also wires up lineage
-caching:
+*conditions*:
 
 ```python
-from scihist import configure_database
+from scidb import configure_database
 
 db = configure_database("experiment.duckdb", ["subject", "session"])
 ```
@@ -69,42 +64,19 @@ raw.record_id   # content-addressed id (same data + coords -> same id)
 raw.metadata    # {"subject": 1, "session": "A"}
 ```
 
-## 4. Process with lineage
+## 4. Process a batch, with lineage
 
-Decorate a processing function with `@lineage_fcn`. Calling it returns a result
-that carries provenance; the value is on `.data`. Persist it with `scihist.save`
-so the lineage is recorded too:
+Write the processing step as a plain function. `for_each` runs it across every
+combination of conditions: it loads each input, calls the function, and saves
+each output together with its lineage. First seed some more inputs:
 
 ```python
-from scihist import save, lineage_fcn
+from scidb import for_each
 
-@lineage_fcn
 def compute_power(signal):
     return float(np.mean(signal ** 2))
 
-power = compute_power(raw)          # a LineageFcnResult; value on power.data
-save(SignalPower, power, subject=1, session="A")   # persists WITH lineage
-```
-
-Now you can ask what produced a stored result:
-
-```python
-prov = db.get_provenance(SignalPower, subject=1, session="A")
-prov["function_name"]   # "compute_power"
-prov["inputs"]          # the variable inputs it consumed
-prov["constants"]       # any literal parameters
-```
-
-## 5. Scale it to a batch
-
-The same function runs across every combination of conditions with `for_each`,
-which loads each input and saves each output for you. First seed some inputs,
-then process them all:
-
-```python
-from scihist import for_each
-
-for s in (1, 2, 3):
+for s in (2, 3):
     RawSignal.save(np.random.randn(100), subject=s, session="A")
 
 for_each(
@@ -114,9 +86,21 @@ for_each(
     subject=[1, 2, 3],
     session=["A"],
 )
+
+SignalPower.load(subject=1, session="A").data   # 0.495
 ```
 
-Each `SignalPower` is saved with full lineage — no loops, no manual bookkeeping.
+No loops, no manual bookkeeping. `for_each` prints a short narrative of the run
+to the console, and writes `scistack.log` beside the database.
+
+## 5. Ask what produced a result
+
+```python
+prov = db.get_provenance(SignalPower, subject=1, session="A")
+prov["function_name"]   # "compute_power"
+prov["inputs"]          # [{"record_id": ..., "param_name": "signal", "variable_type": "RawSignal"}]
+prov["constants"]       # any literal parameters: {} here
+```
 
 ## 6. Re-runs are cached
 
@@ -134,7 +118,7 @@ only the affected results recompute. (See [Computation Caching](concepts/caching
 ## Next steps
 
 - [Choosing Your Layer](getting-started/choosing-a-layer.md) — enter at the level
-  you need (`scifor` / `scidb` / `scihist`)
+  you need (`scifor` / `scidb`)
 - [VO2 Max Walkthrough](guide/walkthrough.md) — a full example pipeline
 - [Concepts](concepts/index.md) — how variables, lineage, caching, and hashing fit
   together
