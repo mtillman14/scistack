@@ -6,7 +6,7 @@ Variables: the handler table for both transports (``VARIABLE_HANDLERS``;
 import logging
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from scistack_gui.api.handlers import Handler, install_routes
 from scistack_gui.services import variable_service
@@ -46,7 +46,8 @@ class DataPreviewQuery(BaseModel):
     columns: list[str] | None = None
     #: {schema key: value}; absent keys mean every value.
     location: dict[str, str] | None = None
-    limit: int | None = None
+    #: Rows sent (the column summaries cover every row); None = the default.
+    limit: int | None = Field(default=None, ge=1, le=5000)
 
 
 class MergeColumnsQuery(BaseModel):

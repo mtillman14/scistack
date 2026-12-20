@@ -1792,11 +1792,22 @@ class Inspector:
         return location_status(self._db, variable, variant=variant, fn_registry=fn_registry)
 
     @_timed
-    def data_view(self, variables=None, fn_registry: dict | None = None, variants: dict | None = None):
-        """Every data-view column, its footer and the row locations (``scidb.provenance.data_view``)."""
+    def data_view(
+        self,
+        variables=None,
+        fn_registry: dict | None = None,
+        variants: dict | None = None,
+        where: list[dict] | None = None,
+        resolve_class=None,
+    ):
+        """Every data-view column, its footer and the row locations; focused on
+        one variable, its values as a table (``scidb.provenance.data_view``)."""
         from scidb.provenance.data_view import data_view
 
-        return data_view(self._db, variables, fn_registry=fn_registry, variants=variants)
+        return data_view(
+            self._db, variables, fn_registry=fn_registry, variants=variants,
+            where=where, resolve_class=resolve_class,
+        )
 
     @_timed
     def variant_outdated(self, variable, fn_registry: dict | None = None):

@@ -7,8 +7,9 @@
  * each column's present/expected count.
  *
  * Focused (a variable's card, a step's chip): only those columns and only
- * their locations; focused on one variable, its column is headed "status"
- * (the full view always names columns by variable). "◂ All variables" goes
+ * their locations. Focused on ONE variable, the tree becomes a flat table of
+ * its values, each row coloured by its state (`ValuesTable`, scidb's
+ * `table`), with sort, search and where= filter rows. "◂ All variables" goes
  * back to every column; a column header there focuses that variable.
  * Clicking a cell opens the right pane: its value, what made it, why it is
  * in that state, and what you can do about it.
@@ -40,6 +41,7 @@ import {
   isRollUp,
   legendEntries,
   ownLocation,
+  parseKey,
   plotAtCell,
   plotAtLabel,
   type Cell,
@@ -52,19 +54,10 @@ import {
 } from './dataView'
 import { openPlotAt, type DataViewRequest } from './openDataView'
 import DataPreviewPopup from '../DataPreview/DataPreviewPopup'
+import ValuesTable, { STATE_COLOR } from './ValuesTable'
+import { isBlankWhere, type WhereFilter } from '../WhereFilter/WhereFilterRow'
 import { openRunReport } from '../RunReport/openRunReport'
 
-const STATE_COLOR: Record<CellState, string> = {
-  present: '#16a34a',
-  warning: '#d97706',
-  outdated: '#d97706',
-  failed: '#dc2626',
-  missing: '#dc2626',
-  missing_input: '#dc2626',
-  new: '#2563eb',
-  not_run: '#6b7280',
-  excluded: '#9ca3af',
-}
 
 
 /** `subject=1, session=BL`, or "(whole dataset)" for no keys. */
@@ -132,12 +125,19 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   useEffect(() => { setVariant(request.variant) }, [requestKey, variantRequestKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const variablesKey = JSON.stringify(variables)
   const variantKey = JSON.stringify(variant ?? null)
+  // The table's where= rows: as typed, and the ones sent (committed with
+  // Enter / blur, or removed). Only the sent ones refetch.
+  const [whereRows, setWhereRows] = useState<WhereFilter[]>([])
+  const [whereSent, setWhereSent] = useState<WhereFilter[]>([])
+  const whereKey = JSON.stringify(whereSent)
 
   const focus = (next: string[] | null) => {
     console.info(next ? `[DataView] focus ${next.join(', ')}` : '[DataView] back to all variables')
     setSelected(null)
     setExpanded(new Set())
     setVariant(undefined)
+    setWhereRows([])
+    setWhereSent([])
     setVariables(next)
   }
 
@@ -145,19 +145,21 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     const t0 = performance.now()
     const one = variables && variables.length === 1 ? variables[0] : null
     const variants = one && variant !== undefined ? { [one]: variant } : null
-    callBackend('data_view', { part: 'view', variables, variants })
+    const where = one ? whereSent.filter(w => !isBlankWhere(w)) : []
+    callBackend('data_view', { part: 'view', variables, variants, ...(where.length ? { where } : {}) })
       .then(raw => {
         const r = raw as DataViewReply
         setReply(r)
         setError(null)
         console.info(
           `[DataView] ${r.columns.length} column(s), ${r.locations.length} row location(s) in ${Math.round(performance.now() - t0)} ms`
-          + (r.variant ? `; variant ${r.variant.choices.find(c => c.card_id === r.variant!.selected_card_id)?.label ?? 'all pooled'}` : ''),
+          + (r.variant ? `; variant ${r.variant.choices.find(c => c.card_id === r.variant!.selected_card_id)?.label ?? 'all pooled'}` : '')
+          + (r.table ? `; table ${r.table.rows.length} of ${r.table.n_rows} row(s)${where.length ? `, where ${where.length} filter(s)` : ''}` : ''),
         )
       })
       .catch(err => setError((err as Error).message))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variablesKey, variantKey])
+  }, [variablesKey, variantKey, whereKey])
 
   useEffect(() => { load() }, [load])
   useBackendMessage(useCallback((msg) => {
@@ -171,6 +173,16 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
   }, [onClose])
 
   const columns = reply?.columns ?? []
+  // Focused on one variable: the values table replaces the tree.
+  const table = reply?.table && columns.length === 1 ? reply.table : null
+  const selectTableRow = (row: { location_key: string }) => {
+    const col = columns[0]
+    const loc = parseKey(row.location_key)
+    const path: Step[] = col.keys.filter(k => k in loc).map(k => [k, loc[k]])
+    const last = path[path.length - 1]
+    const tableRow: Row = { id: row.location_key, key: last?.[0] ?? '', value: last?.[1] ?? '', path, depth: 0, children: [] }
+    setSelected({ column: col, row: tableRow, cell: col.cells[row.location_key] ?? null })
+  }
   const rows = useMemo(() => (reply ? buildRows(
     reply.locations,
     reply.schema_keys,
@@ -289,8 +301,12 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
               ><span style={{ color: STATE_COLOR[e.state] }}>{e.glyph}</span> {e.label}</button>
             ))}
           </div>
-          <button type="button" style={styles.action} onClick={() => setExpanded(new Set(allRowIds(shown)))}>Expand all</button>
-          <button type="button" style={styles.action} onClick={() => setExpanded(new Set())}>Collapse all</button>
+          {!table && (
+            <>
+              <button type="button" style={styles.action} onClick={() => setExpanded(new Set(allRowIds(shown)))}>Expand all</button>
+              <button type="button" style={styles.action} onClick={() => setExpanded(new Set())}>Collapse all</button>
+            </>
+          )}
           <button type="button" style={styles.action} onClick={() => setCleanupOpen(true)} title="Delete variants made by code that is no longer the function's source">Clean up outdated…</button>
           <button type="button" style={styles.close} onClick={onClose} title="Close">×</button>
         </div>
@@ -346,7 +362,34 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
         )}
         {error && <div style={styles.error}>{error}</div>}
         {!reply && !error && <div style={styles.muted}>Loading…</div>}
-        {reply && (
+        {reply && table && (
+          <div style={styles.body}>
+            <ValuesTable
+              table={table}
+              ticked={ticked}
+              whereRows={whereRows}
+              onWhereRows={(rows, send) => {
+                setWhereRows(rows)
+                if (send) {
+                  console.info(`[DataView] where: ${rows.filter(w => !isBlankWhere(w)).length} filter row(s) sent`)
+                  setWhereSent(rows)
+                }
+              }}
+              selectedKey={selected?.row.id ?? null}
+              onSelect={selectTableRow}
+            />
+            {selected && (
+              <CellPane
+                selected={selected}
+                onChanged={load}
+                onClose={() => setSelected(null)}
+                onCloseView={onClose}
+                showPreview={false}
+              />
+            )}
+          </div>
+        )}
+        {reply && !table && (
           <div style={styles.body}>
             <div style={styles.tableWrap}>
               <table style={styles.table}>
@@ -389,6 +432,7 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
                 onChanged={load}
                 onClose={() => setSelected(null)}
                 onCloseView={onClose}
+                showPreview
               />
             )}
           </div>
@@ -420,11 +464,13 @@ function plotCell(column: Column, path: Step[], closeView: () => void): void {
   if (!isVSCodeMode) closeView()
 }
 
-function CellPane({ selected, onChanged, onClose, onCloseView }: {
+function CellPane({ selected, onChanged, onClose, onCloseView, showPreview }: {
   selected: Selected
   onChanged: () => void
   onClose: () => void
   onCloseView: () => void
+  /** False in the values table: the values are already on screen. */
+  showPreview: boolean
 }) {
   const { column, row, cell } = selected
   const [records, setRecords] = useState<CellRecord[] | null>(null)
@@ -505,7 +551,7 @@ function CellPane({ selected, onChanged, onClose, onCloseView }: {
             title={`Plot Studio on ${column.variable}, opened on ${locText || 'the whole dataset'}; ◀ ▶ step through the others`}
           >{plotAtLabel(loc)}</button>
         )}
-        {ids.length > 0 && (
+        {showPreview && ids.length > 0 && (
           <button type="button" style={styles.action} onClick={() => setPreviewOpen(true)}
             title="The values here, column by column, as a function receives them">Preview…</button>
         )}

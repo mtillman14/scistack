@@ -1267,6 +1267,8 @@
         "limit": {
           "anyOf": [
             {
+              "maximum": 5000,
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -1388,6 +1390,22 @@
                 "type": "object"
               },
               "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "where": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "tsType": "object",
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"

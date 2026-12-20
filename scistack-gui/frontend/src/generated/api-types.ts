@@ -507,6 +507,7 @@ export interface DataViewQuery {
   variants?: {
     [k: string]: object
   } | null
+  where?: object[] | null
 }
 /**
  * This interface was referenced by `ApiParams`'s JSON-Schema

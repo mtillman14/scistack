@@ -16,6 +16,8 @@
  * `locationKey` is the same string as `data_view.location_key` in Python.
  */
 
+import { cellText, type ColumnPreview } from '../DataPreview/previewCells.js'
+
 export type CellState =
   | 'present' | 'warning' | 'outdated' | 'failed' | 'missing'
   | 'missing_input' | 'new' | 'not_run' | 'excluded'
@@ -50,6 +52,40 @@ export interface Column {
   error?: string
 }
 
+/** One row of the focused table (scidb `data_view.focused_table`): a data
+ *  row of the shown variant, or a location with no data (`values` empty),
+ *  with its cell's state. */
+export interface TableRow {
+  location_key: string
+  state: CellState
+  glyph: string
+  detail: string
+  values: Record<string, unknown>
+}
+
+/** One where= row's verdict counts over the variable's locations
+ *  (scidb `filter_report`); `text` is scidb's `filter_label`. */
+export interface WhereCount {
+  text: string
+  pass: number
+  fail: number
+  'no value': number
+}
+
+/** Focused on one variable: its values as a flat table. */
+export interface FocusedTable {
+  variable: string
+  /** The location keys the variable is saved at (its cells' keys). */
+  keys: string[]
+  columns: ColumnPreview[]
+  rows: TableRow[]
+  /** Every row, before the cap; `rows` holds the first ones. */
+  n_rows: number
+  truncated: boolean
+  where?: WhereCount[] | null
+  where_error?: string | null
+}
+
 export interface DataViewReply {
   schema_keys: string[]
   glyphs: Record<CellState, string>
@@ -71,6 +107,8 @@ export interface DataViewReply {
   columns: Column[]
   /** Focused on one variable: its variants and the one shown. */
   variant?: VariantChoice | null
+  /** Focused on one variable: its values with each row's state. */
+  table?: FocusedTable | null
 }
 
 /** scidb `data_view._variant_choice`. */
@@ -349,4 +387,51 @@ export function deletePlanText(what: string, plan: DeletePlanReply): string {
   let text = parts.join(', ') + '. Ctrl Z undoes it.'
   if (plan.warnings?.length) text += `\n⚠ ${plan.warnings.join('\n⚠ ')}`
   return text
+}
+
+/** The sort of the focused table: a key, a data column or `status`
+ *  (worst first ascending is "best first"; see SEVERITY). */
+export interface TableSort {
+  column: string
+  desc: boolean
+}
+
+/** The text a focused-table cell shows: a key's value from the row's
+ *  location key, `status` as the state's glyph, else the value as the
+ *  backend wrote it (`cellText`). */
+export function tableCellText(row: TableRow, column: string, keys: string[]): string {
+  if (column === 'status') return row.state
+  if (keys.includes(column)) return parseKey(row.location_key)[column] ?? ''
+  return cellText(row.values[column])
+}
+
+/** Rows sorted by one column: numbers as numbers, blanks last either way,
+ *  ties in the reply's order (the location order). `status` sorts by
+ *  SEVERITY. */
+export function sortTableRows(rows: TableRow[], sort: TableSort | null, keys: string[]): TableRow[] {
+  if (!sort) return rows
+  const sign = sort.desc ? -1 : 1
+  const indexed = rows.map((row, i) => ({ row, i, text: tableCellText(row, sort.column, keys) }))
+  indexed.sort((a, b) => {
+    if (sort.column === 'status') return sign * (SEVERITY[a.row.state] - SEVERITY[b.row.state]) || a.i - b.i
+    const blankA = a.text === '', blankB = b.text === ''
+    if (blankA !== blankB) return blankA ? 1 : -1
+    return sign * numericAware(a.text, b.text) || a.i - b.i
+  })
+  return indexed.map(x => x.row)
+}
+
+/** Rows any of whose cells (keys, values, state, status text) contain
+ *  *text*, case-insensitive. Blank text keeps every row. */
+export function searchTableRows(rows: TableRow[], text: string, keys: string[], columns: string[]): TableRow[] {
+  const needle = text.trim().toLowerCase()
+  if (!needle) return rows
+  return rows.filter(row => [
+    row.state, row.detail, ...keys.map(k => tableCellText(row, k, keys)), ...columns.map(c => tableCellText(row, c, keys)),
+  ].some(t => t.toLowerCase().includes(needle)))
+}
+
+/** Rows whose state is ticked in the legend row. */
+export function filterTableRows(rows: TableRow[], states: string[]): TableRow[] {
+  return rows.filter(row => states.includes(row.state))
 }

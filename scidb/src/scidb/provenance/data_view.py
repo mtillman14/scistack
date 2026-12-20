@@ -26,6 +26,7 @@ filters and the footers answer it.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import TYPE_CHECKING
 
@@ -34,6 +35,11 @@ from scidb.provenance import status as st
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
+
+#: Rows the focused table sends; past it, the reply says ``truncated`` and the
+#: GUI's sort and search cover these rows only (plan D1: load once, sort in
+#: the browser).
+TABLE_ROW_LIMIT = 5000
 
 
 def location_key(location: dict, keys: list[str]) -> str:
@@ -77,6 +83,8 @@ def data_view(
     *,
     fn_registry: dict | None = None,
     variants: dict | None = None,
+    where: list[dict] | None = None,
+    resolve_class=None,
 ) -> dict:
     """Every column of the data view, its footer and the rows' locations.
 
@@ -88,6 +96,10 @@ def data_view(
     choices and the one shown (:func:`_variant_choice`): the one asked for,
     else the current variant when there is exactly one (user decision
     2026-12-02), else every variant pooled.
+
+    Focused on ONE variable, the reply's ``table`` is its values with each
+    row's state (:func:`focused_table`); *where* (filter dicts) and
+    *resolve_class* (name -> variable class) filter its rows.
     """
     from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
 
@@ -104,6 +116,7 @@ def data_view(
         variant = _variant_choice(db, order[0], variants)
         variants[order[0]] = variant["selected"] or {}
     columns = []
+    table = None
     timings: dict[str, float] = {}
     for name in order:
         t1 = time.perf_counter()
@@ -115,6 +128,8 @@ def data_view(
             continue
         timings[name] = time.perf_counter() - t1
         columns.append({**_column(vs, schema_keys), "data_kind": _data_kind(db, name)})
+        if variant is not None:
+            table = focused_table(db, vs, where=where, resolve_class=resolve_class)
     focused = variables is not None
     locations = _row_locations(columns, schema_keys)
     Log.info(
@@ -135,6 +150,7 @@ def data_view(
         "location_orders": location_orders,
         "columns": columns,
         "variant": variant,
+        "table": table,
     }
 
 
@@ -172,20 +188,10 @@ def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:
             f"location"
         )
         Log.debug(f"[data_view] {vs.variable}: cells at saved keys {keys} (runs at {list(vs.keys)})")
-    cells = {}
-    for loc in vs.locations:
-        # Each record at the location it is saved at; the run location's
-        # state (present, outdated, ...) is every one of its records' state.
-        groups: dict[str, list[str]] = {}
-        for rid in loc.record_ids:
-            groups.setdefault(location_key(vs.record_locations.get(rid, loc.location), keys), []).append(rid)
-        for key, rids in (groups or {location_key(loc.location, keys): []}).items():
-            cells[key] = {
-                "state": loc.state,
-                "glyph": loc.glyph,
-                "detail": loc.detail,
-                "record_ids": rids[:5],
-            }
+    cells = {
+        key: {"state": loc.state, "glyph": loc.glyph, "detail": loc.detail, "record_ids": rids[:5]}
+        for key, (loc, rids) in _record_cells(vs, keys).items()
+    }
     # The footer counts the cells the view lists, so it agrees with the rows:
     # one per saved trial of a distributed output (10 trials -> 10/10, not
     # the run's 1/1), one per planned location otherwise (the same count:
@@ -210,6 +216,151 @@ def _column(vs: "st.VariableStatus", schema_keys: list[str]) -> dict:
         "counted": expected,
         "unchecked": vs.unchecked,
         "notes": notes,
+    }
+
+
+def _record_cells(vs: "st.VariableStatus", keys: list[str]) -> dict:
+    """THE rule for which cell each record is in: ``{cell key: (location
+    status, every record id there)}`` at *keys* (``status.saved_keys``).
+
+    Each record sits at the location it is saved at; the run location's state
+    (present, outdated, ...) is every one of its records' state. A location
+    with no record is one cell with no ids. The column's cells and the
+    focused table's rows both read this, so they cannot disagree."""
+    cells: dict[str, tuple] = {}
+    for loc in vs.locations:
+        groups: dict[str, list[str]] = {}
+        for rid in loc.record_ids:
+            groups.setdefault(location_key(vs.record_locations.get(rid, loc.location), keys), []).append(rid)
+        for key, rids in (groups or {location_key(loc.location, keys): []}).items():
+            cells[key] = (loc, rids)
+    return cells
+
+
+def _where_keep(db, name: str, keys: list[str], where: list[dict], resolve_class) -> "tuple[set[str], list[dict]]":
+    """The cell keys every where= row passes at, and each row's counts.
+
+    ``scidb.model.filters.filter_report`` owns pass / fail / no value; this
+    only turns its locations into cell keys. Raises ValueError for a
+    half-filled row or an unknown variable (``filter_parts``): a filter
+    that silently became "no filter" would show rows the user left out."""
+    from scidb.inspect.preview import _variable_class
+    from scidb.model.filters import VERDICT_PASS, VERDICT_PREFIX, filter_report
+
+    target = (resolve_class(name) if resolve_class else None) or _variable_class(name)
+    frame, labels = filter_report(db, target, where, resolve_class or (lambda _n: None))
+    verdicts = [f"{VERDICT_PREFIX}{n}" for n in range(len(labels))]
+    keep: set[str] = set()
+    for row in frame.to_dict("records"):
+        if all(row[v] == VERDICT_PASS for v in verdicts):
+            keep.add(location_key({k: row[k] for k in keys if row.get(k) is not None}, keys))
+    counts = [
+        {"text": label, **{v: int((frame[col] == v).sum()) for v in ("pass", "fail", "no value")}}
+        for label, col in zip(labels, verdicts)
+    ]
+    return keep, counts
+
+
+def focused_table(
+    db: "DatabaseManager",
+    vs: "st.VariableStatus",
+    *,
+    where: list[dict] | None = None,
+    resolve_class=None,
+    limit: int = TABLE_ROW_LIMIT,
+) -> dict:
+    """One variable's values as a flat table, each row with its cell's state.
+
+    One row per data row of the shown variant (a table-valued variable gives
+    several per location), plus one row with no values for each cell with no
+    record (missing, not run, failed, excluded). Values come from
+    ``scidb.inspect.preview`` (the load and the cell text); the join is by
+    record id through :func:`_record_cells`, so rows of other variants are
+    dropped (counted in the log). *where* rows (filter dicts) keep the rows
+    whose location passes every filter, before the *limit*.
+    """
+    from scidb.inspect.preview import _json_cell, column_previews, load_frame
+
+    t0 = time.perf_counter()
+    timings: dict[str, float] = {}
+    keys = list(vs.saved_keys or vs.keys)
+    cells = _record_cells(vs, keys)
+    cell_of = {rid: key for key, (_loc, rids) in cells.items() for rid in rids}
+
+    t1 = time.perf_counter()
+    frame, data_columns = load_frame(db, vs.variable)
+    timings["load"] = time.perf_counter() - t1
+    dropped = 0
+    if "__record_id" in frame.columns:
+        in_view = frame["__record_id"].isin(list(cell_of))
+        dropped = int((~in_view).sum())
+        frame = frame[in_view]
+    else:
+        frame = frame.iloc[0:0]
+
+    where_counts = None
+    where_error = None
+    keep = None
+    rows_where = [w for w in (where or []) if w]
+    if rows_where:
+        t1 = time.perf_counter()
+        try:
+            keep, where_counts = _where_keep(db, vs.variable, keys, rows_where, resolve_class)
+        except ValueError as e:
+            # Shown under the filters; no rows rather than every row, so a bad
+            # filter never reads as "these rows passed".
+            where_error = str(e)
+            keep = set()
+            Log.warn(f"[data_view] table {vs.variable}: where= refused: {e}")
+        timings["where"] = time.perf_counter() - t1
+
+    t1 = time.perf_counter()
+    values_by_cell: dict[str, list[dict]] = {}
+    if len(frame):
+        for rid, values in zip(frame["__record_id"].tolist(), frame[data_columns].to_dict("records")):
+            values_by_cell.setdefault(cell_of[rid], []).append(values)
+    rows: list[dict] = []
+    n_rows = 0
+    filtered_out = 0
+    for key, (loc, _rids) in cells.items():
+        if keep is not None and key not in keep:
+            filtered_out += 1
+            continue
+        found = values_by_cell.get(key) or [None]
+        n_rows += len(found)
+        for values in found:
+            if len(rows) >= limit:
+                break
+            rows.append({
+                "location_key": key,
+                "state": loc.state,
+                "glyph": loc.glyph,
+                "detail": loc.detail,
+                "values": {c: _json_cell(v) for c, v in values.items()} if values else {},
+            })
+    timings["join"] = time.perf_counter() - t1
+    previews = column_previews(db, vs.variable, frame, data_columns)
+    without = sum(1 for key in cells if key not in values_by_cell)
+    Log.info(
+        f"[data_view] table {vs.variable}: {len(frame)} data row(s) in {len(cells)} cell(s) "
+        f"(+{without} cell(s) without data), {dropped} dropped (other variants), "
+        f"{n_rows} row(s), {len(rows)} sent, truncated={n_rows > len(rows)}"
+    )
+    if where_counts is not None:
+        Log.info(
+            f"[data_view] table where: {len(where_counts)} filter(s) → "
+            f"{len(cells) - filtered_out} of {len(cells)} location(s) kept"
+        )
+    Log.timings(f"data_view.table({vs.variable})", timings, total=time.perf_counter() - t0)
+    return {
+        "variable": vs.variable,
+        "keys": keys,
+        "columns": [dataclasses.asdict(p) for p in previews],
+        "rows": rows,
+        "n_rows": n_rows,
+        "truncated": n_rows > len(rows),
+        "where": where_counts,
+        "where_error": where_error,
     }
 
 

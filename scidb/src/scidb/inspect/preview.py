@@ -9,6 +9,7 @@ text keys included. It never writes.
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from scidb.model.log import Log
-from scicanonicalhash._cells import cell_stats
+from scicanonicalhash._cells import cell_stats, nan_count, numeric_elements
 
 #: Rows returned by default; the column summaries still cover every row.
 DEFAULT_ROW_LIMIT = 50
@@ -65,14 +66,36 @@ def _is_missing(value: Any) -> bool:
     return isinstance(value, (float, np.floating)) and bool(np.isnan(value))
 
 
+def _array_text(value: Any) -> str | None:
+    """``float[1200]``, ``int[3x4]`` or ``list[5] 2 NaN`` for a numeric array
+    cell; None for anything else. Its NaN count is ``scicanonicalhash._cells``'
+    (the one reader of what is inside a cell)."""
+    elements = numeric_elements(value)
+    if elements is None:
+        return None
+    if isinstance(value, np.ndarray):
+        kind = {"f": "float", "i": "int", "u": "int", "b": "bool"}.get(value.dtype.kind, "list")
+        shape = "x".join(str(n) for n in value.shape)
+    else:
+        kind, shape = "list", str(len(value))
+    nan, _n = nan_count(elements)
+    return f"{kind}[{shape}]" + (f" {nan} NaN" if nan else "")
+
+
 def _text(value: Any) -> str:
+    """THE text of one cell: a numeric array's shape and NaN count, else its
+    text clipped to ``_TEXT_LIMIT``. The preview's samples and rows and the
+    data view's table all show this."""
+    array = _array_text(value)
+    if array is not None:
+        return array
     text = str(value)
     return text if len(text) <= _TEXT_LIMIT else text[:_TEXT_LIMIT] + "…"
 
 
 def _json_cell(value: Any) -> Any:
     """A cell for a JSON response: numbers and bools as they are, blanks as
-    null, everything else (lists, arrays, datetimes) as clipped text."""
+    null, everything else (lists, arrays, datetimes) as :func:`_text`."""
     if _is_missing(value):
         return None
     if isinstance(value, (bool, np.bool_)):
@@ -82,6 +105,39 @@ def _json_cell(value: Any) -> Any:
     if isinstance(value, (float, np.floating)):
         return float(value)
     return _text(value)
+
+
+def column_previews(db, variable: str, frame: pd.DataFrame, data_columns: list[str]) -> list[ColumnPreview]:
+    """Each data column's stored type, loaded types and samples over *frame*."""
+    stored = _stored_types(db, variable)
+    return [_column_preview(c, frame[c], stored.get(c, "(not stored)")) for c in data_columns]
+
+
+def load_frame(db, variable: str, location: "dict | None" = None) -> "tuple[pd.DataFrame, list[str]]":
+    """``(frame, data columns)``: every row of *variable* at *location*, as a
+    function receives it (``load_all_as_df(layout="spread")``), with
+    ``__record_id``. THE load of the preview and the data view's table."""
+    from sciduckdb import schema_str
+
+    t0 = time.perf_counter()
+    location = {k: schema_str(v) for k, v in (location or {}).items() if v not in (None, "")}
+    keys = list(db.dataset_schema_keys)
+    unknown = sorted(set(location) - set(keys))
+    if unknown:
+        raise ValueError(f"{unknown} are not schema keys. Schema keys: {keys}")
+    frame = db.load_all_as_df(
+        _variable_class(variable),
+        metadata=location or None,
+        layout="spread",
+        include_rid=True,
+        stringify_schema=True,
+    )
+    data_columns = [c for c in frame.columns if c not in keys and not str(c).startswith("__")]
+    Log.info(
+        f"[preview] load {variable}: {len(frame)} row(s), {len(data_columns)} data column(s), "
+        f"location={location or 'all'} in {time.perf_counter() - t0:.3f}s"
+    )
+    return frame, data_columns
 
 
 def _column_preview(name: str, series: pd.Series, stored_type: str) -> ColumnPreview:
@@ -137,11 +193,9 @@ def data_preview(
     columns, as a ``ColumnSelection`` does."""
     from sciduckdb import schema_str
 
+    frame, data_columns = load_frame(db, variable, location)
     location = {k: schema_str(v) for k, v in (location or {}).items() if v not in (None, "")}
     keys = list(db.dataset_schema_keys)
-    unknown = sorted(set(location) - set(keys))
-    if unknown:
-        raise ValueError(f"{unknown} are not schema keys. Schema keys: {keys}")
 
     index = db._find_record(variable, nested_metadata={"schema": {}, "version": {}}, version_id="latest")
     levels = {
@@ -149,25 +203,13 @@ def data_preview(
         for key in keys
         if key in index.columns
     }
-    frame = db.load_all_as_df(
-        _variable_class(variable),
-        metadata=location or None,
-        layout="spread",
-        include_rid=True,
-        stringify_schema=True,
-    )
-
-    data_columns = [c for c in frame.columns if c not in keys and not str(c).startswith("__")]
     missing_columns: list[str] = []
     if columns:
         missing_columns = [c for c in columns if c not in data_columns]
         data_columns = [c for c in columns if c in data_columns]
 
     key_columns = [k for k in keys if k in frame.columns and frame[k].notna().any()]
-    stored = _stored_types(db, variable)
-    previews = [
-        _column_preview(c, frame[c], stored.get(c, "(not stored)")) for c in data_columns
-    ]
+    previews = column_previews(db, variable, frame, data_columns)
     shown = frame[key_columns + data_columns].head(limit)
     rows = [{c: _json_cell(v) for c, v in row.items()} for row in shown.to_dict("records")]
 

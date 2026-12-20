@@ -277,6 +277,7 @@ def data_view(
     call_id: str | None = None,
     variable: str | None = None,
     record_ids: list[str] | None = None,
+    where: list[dict] | None = None,
 ) -> dict:
     """The reply for one *part*:
 
@@ -317,7 +318,12 @@ def data_view(
         fns = {p for n in names for p in _producers(duck, n)[:1]}
         # None (not the full list) for "every variable": scidb then lists every
         # saved location as a row, not only the shown columns' cells.
-        out = insp.data_view(variables or None, fn_registry=_status_registry(db, fns), variants=variants)
+        from scistack_gui.services.where_service import _variable_class
+
+        out = insp.data_view(
+            variables or None, fn_registry=_status_registry(db, fns), variants=variants,
+            where=where, resolve_class=_variable_class,
+        )
     elif part == "step":
         if not function_name:
             raise ValueError("data_view part 'step' needs a function_name")

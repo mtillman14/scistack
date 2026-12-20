@@ -209,6 +209,10 @@ class DataViewQuery(BaseModel):
     variable: str | None = None
     #: With "cell": the cell's record ids.
     record_ids: list[str] | None = None
+    #: With "view" focused on one variable: where= filter rows
+    #: ({variable, column?, op, value}, a function node's Filters rows) that
+    #: the table's rows must pass (scidb.model.filters.filter_report).
+    where: list[dict[str, Any]] | None = None
 
 
 def _data_view(db, req: DataViewQuery) -> dict:
@@ -217,7 +221,7 @@ def _data_view(db, req: DataViewQuery) -> dict:
     return data_view(
         db, req.part, variables=req.variables, variants=req.variants,
         function_name=req.function_name, outputs=req.outputs, call_id=req.call_id,
-        variable=req.variable, record_ids=req.record_ids,
+        variable=req.variable, record_ids=req.record_ids, where=req.where,
     )
 
 

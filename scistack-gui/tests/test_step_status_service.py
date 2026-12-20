@@ -63,6 +63,26 @@ def test_focused_view_rows_are_the_focused_columns_cells(client):
     }
 
 
+def test_focused_view_carries_the_values_table_and_the_full_view_none(client):
+    """Focused on one variable, the reply's ``table`` is its values with each
+    row's state (scidb data_view.focused_table); the full view has none."""
+    assert post(client, "/api/data-view", {"part": "view"})["table"] is None
+    focused = post(client, "/api/data-view", {"part": "view", "variables": ["FilteredSignal"]})
+    table = focused["table"]
+    assert {r["location_key"] for r in table["rows"]} == set(focused["columns"][0]["cells"])
+    assert all(r["state"] == "present" and r["values"] for r in table["rows"])
+    assert table["where"] is None and table["where_error"] is None
+
+
+def test_focused_view_where_rows_reach_the_table(client):
+    """A where= row the GUI sends is resolved through the project's variable
+    classes (where_service); a bad one comes back as text, not a failure."""
+    body = {"part": "view", "variables": ["FilteredSignal"],
+            "where": [{"variable": "FilteredSignal", "op": "~", "value": "1"}]}
+    table = post(client, "/api/data-view", body)["table"]
+    assert table["rows"] == [] and "must be one of" in table["where_error"]
+
+
 def test_view_part_carries_the_legend(client):
     """The data view's legend (its filter buttons) is built from the reply:
     every state, in scidb's order, each with a glyph, a label and a meaning."""
@@ -117,3 +137,13 @@ def test_cleanup_plan_has_nothing_when_the_code_is_current(client):
 def test_bad_parts_are_400(client):
     assert client.post("/api/data-view", json={"part": "bogus"}).status_code == 400
     assert client.post("/api/data-view", json={"part": "step"}).status_code == 400
+
+
+def test_the_preview_refuses_a_row_limit_out_of_range(client):
+    """A negative limit made ``head(-n)`` return almost every row (security
+    review, plan-data-view-table); the request model now refuses it."""
+    for limit in (0, -5, 5001):
+        r = client.post("/api/variables/preview", json={"variable": "RawSignal", "limit": limit})
+        assert r.status_code == 422, (limit, r.status_code, r.text[:200])
+    ok = client.post("/api/variables/preview", json={"variable": "RawSignal", "limit": 2})
+    assert ok.status_code == 200 and len(ok.json()["rows"]) == 2

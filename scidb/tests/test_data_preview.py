@@ -110,3 +110,13 @@ def test_text_rendering_names_types_and_rows(db):
     text = render_data_preview(Inspector(db).preview(Sheet, location={"subject": "A"}))
     assert "Sheet at subject=A" in text
     assert "VARCHAR" in text and "str x1" in text and "1/2" in text
+
+
+def test_an_array_cell_reads_as_its_shape_and_nans(db):
+    """A vector cell shows ``float[3] 1 NaN`` (scidb.inspect.preview._text),
+    not the clipped text of the array; the data view's table shows the same."""
+    Scalar.save(np.array([1.0, np.nan, 3.0]), db=db, subject="A", bout=1)
+    preview = Inspector(db).preview(Scalar)
+    (row,) = preview.rows
+    assert [v for k, v in row.items() if k not in ("subject", "bout")] == ["float[3] 1 NaN"]
+    assert preview.columns[0].samples == ["float[3] 1 NaN"]

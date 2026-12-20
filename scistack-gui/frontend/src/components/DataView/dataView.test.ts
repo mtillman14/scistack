@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, type Column } from './dataView.js'
+import { buildRows, deletePlanText, cellFor, defaultStates, isDefaultFilter, inheritedFrom, isRollUp, plotAtCell, plotAtLabel, columnHeader, dataKindText, dataKindTitle, filterRows, footerTitle, legendEntries, locationKey, parseKey, sortTableRows, searchTableRows, filterTableRows, tableCellText, type Column, type TableRow } from './dataView.js'
 
 const KEYS = ['subject', 'trial']
 
@@ -181,4 +181,44 @@ test('no Plot… where the row shows no cell for the column', () => {
   const c = column('Mass', ['subject'], {})
   assert.equal(plotAtCell(c, [['subject', '1']]), null)
   assert.equal(plotAtLabel([]), 'Plot… (one figure)')
+})
+
+function trow(key: string, state: string, values: Record<string, unknown>, detail = ''): TableRow {
+  return { location_key: key, state: state as never, glyph: '', detail, values }
+}
+
+const TROWS = [
+  trow('subject=10|trial=1', 'present', { knee: 2.5, side: 'L' }),
+  trow('subject=9|trial=1', 'failed', {}, 'f failed here: Problem with your setup or data: no column'),
+  trow('subject=9|trial=2', 'present', { knee: 10, side: 'R' }),
+  trow('subject=2|trial=1', 'present', { knee: 'float[3] 1 NaN', side: null }),
+]
+
+test('the focused table reads keys from the location key and blanks as empty', () => {
+  assert.equal(tableCellText(TROWS[0], 'subject', KEYS), '10')
+  assert.equal(tableCellText(TROWS[3], 'side', KEYS), '')
+  assert.equal(tableCellText(TROWS[1], 'knee', KEYS), '')
+})
+
+test('sorting a key or value is numeric-aware with blanks last both ways', () => {
+  const bySubject = sortTableRows(TROWS, { column: 'subject', desc: false }, KEYS).map(r => r.location_key)
+  assert.deepEqual(bySubject, ['subject=2|trial=1', 'subject=9|trial=1', 'subject=9|trial=2', 'subject=10|trial=1'])
+  const kneeDesc = sortTableRows(TROWS, { column: 'knee', desc: true }, KEYS).map(r => tableCellText(r, 'knee', KEYS))
+  assert.equal(kneeDesc[kneeDesc.length - 1], '', 'the failed row (no value) is last when descending too')
+  assert.equal(sortTableRows(TROWS, null, KEYS), TROWS, 'no sort keeps the reply order')
+})
+
+test('sorting by status puts the worst last ascending', () => {
+  const states = sortTableRows(TROWS, { column: 'status', desc: false }, KEYS).map(r => r.state)
+  assert.deepEqual(states, ['present', 'present', 'present', 'failed'])
+})
+
+test('search matches keys, values and status text, case-insensitive', () => {
+  assert.deepEqual(searchTableRows(TROWS, 'nan', KEYS, ['knee', 'side']).map(r => r.location_key), ['subject=2|trial=1'])
+  assert.deepEqual(searchTableRows(TROWS, 'SETUP', KEYS, ['knee', 'side']).map(r => r.state), ['failed'])
+  assert.equal(searchTableRows(TROWS, '  ', KEYS, ['knee']).length, 4)
+})
+
+test('the state chips filter the table rows', () => {
+  assert.deepEqual(filterTableRows(TROWS, ['failed']).map(r => r.location_key), ['subject=9|trial=1'])
 })
