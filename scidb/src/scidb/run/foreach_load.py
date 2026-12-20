@@ -30,6 +30,7 @@ from scifor import ColName
 from scifor import ColumnSelection
 from scifor import Fixed
 from scifor import Merge
+from scifor.failures import SetupError, SetupTypeError
 from scifor.pathinput import PathInput
 from typing import Any
 
@@ -315,7 +316,7 @@ def _resolve_colname_from_db(colname: "ColName", db: Any | None) -> str:
         if len(data_cols) == 1:
             return data_cols[0]
         elif len(data_cols) == 0:
-            raise ValueError(
+            raise SetupError(
                 f"ColName({var_name}): variable has no data columns "
                 f"(all columns are schema keys). "
                 f"Columns: {df_columns}, schema keys: {schema_keys}"
@@ -651,7 +652,7 @@ def _load_input(
     # Fixed: check for Fixed(Merge(...)) error, then load inner
     if isinstance(var_spec, Fixed):
         if isinstance(var_spec.data, Merge):
-            raise TypeError(
+            raise SetupTypeError(
                 "Fixed cannot wrap a Merge. Use Fixed on individual "
                 "constituents inside the Merge instead: "
                 "Merge(Fixed(df1, ...), df2, name=...)"

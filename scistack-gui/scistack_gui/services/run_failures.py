@@ -21,6 +21,7 @@ import logging
 
 from scifor import stopped_run_of, validate_on_error
 from scifor.failures import FailureGroup, failure_from_exception, format_user_frame
+from scistacklog.journal import received_lines
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,7 @@ def _console_block(target: str, groups: "list[dict]", completed: "int | None") -
     for g in groups:
         lines.append(f"  ✗ {g['reason']} — {g.get('count', 1)} combo(s)")
         lines.append(f"    {format_user_frame_dict(g.get('user_frame'))}")
+        lines += [f"    {line}" for line in received_lines(g.get("example") or {})]
         combos = g.get("combos") or []
         if combos:
             shown = "; ".join(combos[:_CONSOLE_COMBOS_MAX])

@@ -301,3 +301,14 @@ def test_only_scistacklog_reads_the_journal_path():
         if re.search(r"_journal_path\b|get_journal_path\(", text):
             offenders.append(str(src.relative_to(repo)))
     assert offenders == []
+
+
+def test_render_shows_what_the_function_received():
+    """The 'It received' line (plan-setup-blame-and-received.md): wrong inputs
+    point at the setup, the right inputs and an error at the function."""
+    text = render({"kind": "run", "name": "clean", "run_id": "ab12cd34",
+                   **_summary(failures=[_group(received="d=DataFrame 0x3 (subject, a, b)")])})
+    assert "It received: d=DataFrame 0x3 (subject, a, b)" in text
+    plain = render({"kind": "run", "name": "clean", "run_id": "ab12cd34",
+                    **_summary(failures=[_group()])})
+    assert "It received" not in plain

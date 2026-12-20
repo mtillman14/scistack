@@ -133,6 +133,30 @@ class ActionableError(Exception):
     remedy: "dict | None" = None
 
 
+class SetupError(ActionableError, ValueError):
+    """SciStack checked a setting the user chose (an argument, a column, a
+    schema key, a template) and it cannot work; the message says what to
+    change. Blame ``setup``. Still a ``ValueError``, so callers and tests
+    that catch ``ValueError`` are unaffected.
+
+    Use it (or :class:`SetupKeyError` / :class:`SetupTypeError`) for a
+    deliberate check whose message names something the user wrote or set.
+    A plain ``ValueError`` raised in SciStack's code reads as
+    "SciStack internal error" (:func:`classify_blame`)."""
+
+
+class SetupKeyError(ActionableError, KeyError):
+    """:class:`SetupError` for a missing key or column. Still a ``KeyError``.
+    ``str()`` is the message itself: a plain ``KeyError`` quotes it."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if len(self.args) == 1 else super().__str__()
+
+
+class SetupTypeError(ActionableError, TypeError):
+    """:class:`SetupError` for an argument of the wrong kind. Still a ``TypeError``."""
+
+
 class UserValueError(ActionableError):
     """Raised inside SciStack, caused by a value the user's function
     produced (or was handed), fixable by the user.
@@ -325,6 +349,11 @@ class ComboFailure:
     blame: str = "internal"
     probable: bool = False
     remedy: "dict | None" = None
+    # What the user's function was handed when it raised
+    # (:func:`describe_received`: names, types, sizes; never values). Set
+    # only when the function itself raised (stage ``call``); never part of
+    # ``reason``, so it does not split groups.
+    received: str = ""
 
     @property
     def reason(self) -> str:
@@ -345,6 +374,7 @@ class ComboFailure:
             "blame": self.blame,
             "probable": self.probable,
             "remedy": self.remedy,
+            "received": self.received,
         }
 
     @classmethod
@@ -371,6 +401,7 @@ class ComboFailure:
             blame=str(raw.get("blame") or "internal"),
             probable=bool(raw.get("probable")),
             remedy=raw.get("remedy") if isinstance(raw.get("remedy"), dict) else None,
+            received=str(raw.get("received") or ""),
         )
 
 
@@ -532,13 +563,20 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
     return chain
 
 
+RECEIVED_MAX_CHARS = 500
+
+
 def describe_received(inputs: dict) -> str:
     """``name=<type and size>`` for each input a failed call was given.
 
     Logged with a failure: the error often points at a line far from the
     cause (docs/claude/column-selection.md, several rows per combo). Types,
-    sizes and names only, never values."""
-    return ", ".join(f"{name}={_describe_value(v)}" for name, v in inputs.items())
+    sizes and names only, never values. At most :data:`RECEIVED_MAX_CHARS`:
+    it rides on every failure group the GUI receives."""
+    text = ", ".join(f"{name}={_describe_value(v)}" for name, v in inputs.items())
+    if len(text) > RECEIVED_MAX_CHARS:
+        text = text[: RECEIVED_MAX_CHARS - 1] + "…"
+    return text
 
 
 def _describe_value(value: Any) -> str:
@@ -580,6 +618,7 @@ def failure_from_exception(
     metadata: dict,
     stage: FailureStage,
     no_data: bool = False,
+    received: str = "",
 ) -> ComboFailure:
     """Build the record. The traceback comes from the first exception in the
     ``__cause__``/``__context__`` chain that reaches user code — e.g. a
@@ -642,6 +681,7 @@ def failure_from_exception(
         blame=blame,
         probable=probable,
         remedy=remedy,
+        received=received,
     )
 
 

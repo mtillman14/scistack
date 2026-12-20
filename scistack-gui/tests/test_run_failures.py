@@ -278,3 +278,13 @@ def test_a_save_refused_for_duplicate_locations_carries_its_remedy():
     assert group["remedy"]["kind"] == "duplicate_location"
     assert group["remedy"]["items"][0]["location"] == "subject=2455369"
     assert group["blame"] == "setup"
+
+
+def test_console_shows_what_the_function_received():
+    """The run console prints the example's 'received' with the journal's
+    wording (scistacklog.journal.received_lines)."""
+    group = {**_group(count=1), "example": {"received": "signal=ndarray[float64] 0"}}
+    text = RunFailures("r1").add_summary(
+        [group], node_id="fn__x", fn_name="x", target="x", completed=0
+    )
+    assert "It received: signal=ndarray[float64] 0" in text

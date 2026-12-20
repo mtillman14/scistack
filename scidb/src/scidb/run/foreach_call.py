@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from scifor import FOR_EACH_OPTIONS, UNSET, LoopHooks, OptionSpec
+from scifor.failures import SetupTypeError
 from scistacklog import Log
 
 from scidb.run.foreach_config import RunOptions
@@ -53,7 +54,7 @@ def check_caller_hooks(hooks: Any) -> "LoopHooks | None":
     if hooks is None:
         return None
     if not isinstance(hooks, LoopHooks):
-        raise TypeError(
+        raise SetupTypeError(
             f"for_each(hooks=...) takes a scifor.LoopHooks, got {type(hooks).__name__}"
         )
     defaults = LoopHooks()

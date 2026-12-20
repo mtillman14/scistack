@@ -57,6 +57,8 @@ from .each_of import EachOf, require_alternatives
 from .failures import (
     ComboFailure,
     FailureGroup,
+    SetupError,
+    SetupKeyError,
     StoppedRun,
     UserValueError,
     attach_stopped_run,
@@ -153,12 +155,19 @@ def _record_iteration_failure(
         return group.example
     no_data = isinstance(exc, NoDataError)
     failure = failure_from_exception(
-        exc, fn_name=fn_name, metadata=metadata, stage=stage, no_data=no_data
+        exc,
+        fn_name=fn_name,
+        metadata=metadata,
+        stage=stage,
+        no_data=no_data,
+        # On the record, so the journal, the GUI console and the Failures
+        # panel show what the function was handed (the WARN reads it back).
+        received=describe_received(received) if received and not no_data else "",
     )
     groups[reason] = FailureGroup(example=failure, combos=[metadata_str])
     if no_data:
         return failure
-    got = f"received: {describe_received(received)} " if received else ""
+    got = f"received: {failure.received} " if failure.received else ""
     Log.warn(
         f"iteration failed: {metadata_str} — {context}: {exc} "
         f"[{format_user_frame(failure.user_frame)}] {got}"
@@ -819,7 +828,7 @@ def plan_run(
         data_inputs = narrow_inputs(data_inputs, locations, context=f"for_each({fn_name})")
         inputs = {**inputs, **data_inputs}
     if distribute_key is not None and distribute_key in constant_inputs:
-        raise ValueError(
+        raise SetupError(
             f"distribute target '{distribute_key}' conflicts with a constant input named '{distribute_key}'."
         )
     as_table_set = _as_table_set(as_table, data_inputs)
@@ -984,7 +993,7 @@ def _resolve_empty_iterables(
                     layer="scifor",
                 )
             else:
-                raise ValueError(
+                raise SetupError(
                     f"Empty list [] was passed for '{key}', but no input "
                     f"DataFrame has that column and no PathInput template "
                     f"has a {{{key}}} placeholder. Provide values "
@@ -1048,7 +1057,7 @@ def resolve_distribute_target(
     """
     real_schema_keys = list(schema_keys)
     if not real_schema_keys:
-        raise ValueError(
+        raise SetupError(
             "distribute requires a schema. Call set_schema() or "
             "configure_database() first."
         )
@@ -1063,7 +1072,7 @@ def resolve_distribute_target(
             if choices
             else "(none here: the run iterates every schema key, so add one for the pieces)"
         )
-        raise ValueError(
+        raise SetupError(
             f"distribute needs the schema key the pieces are saved at, {hint}. "
             f"distribute=True is no longer accepted: the key below the iterated ones "
             f"depended on the order the schema keys were declared in."
@@ -1080,12 +1089,12 @@ def _named_distribute_target(
     so a 6MWT step iterating ``task`` may distribute straight to ``trial``
     past a ``speed`` key its records never name."""
     if named not in schema_keys:
-        raise ValueError(
+        raise SetupError(
             f"distribute={named!r} is not a schema key (schema keys: {schema_keys})."
         )
     iterated = iterated_schema_keys(schema_keys, metadata_iterables)
     if named not in distribute_target_choices(schema_keys, iterated):
-        raise ValueError(
+        raise SetupError(
             f"distribute={named!r} is a key this run iterates ({iterated}). The target "
             f"is the key the pieces are numbered at, so it must be one the run does not "
             f"iterate. Stop iterating {named!r}, or name a key below it."
@@ -1190,7 +1199,7 @@ def _plan_for_columns(
                     f"{_groups_text(other_cs)}."
                 )
         elif set(col_sets[name]) != set(iterate_columns):
-            raise ValueError(
+            raise SetupError(
                 f"for_columns inputs must iterate over the same columns "
                 f"(zipped by name). '{iterate_params[0]}' has "
                 f"{iterate_columns} but '{name}' has {col_sets[name]}."
@@ -1202,7 +1211,7 @@ def _plan_for_columns(
         every_column=not first_cs.columns,
     )
     if distribute_key is not None:
-        raise ValueError("for_columns cannot be combined with distribute=True.")
+        raise SetupError("for_columns cannot be combined with distribute=True.")
     Log.info(
         _describe_for_columns_plan(iterate_params, mode, column_groups, output_names),
         layer="scifor",
@@ -1247,7 +1256,7 @@ def _require_iterate_input(
             )
         else:
             hint = "Use ColName(df) for the static single-column form instead."
-        raise ValueError(
+        raise SetupError(
             f"ColName() with no argument resolves to the current for_columns "
             f"column, so it requires at least one iterate input "
             f"(for_columns() / ColumnSelection(..., iterate=True)). "
@@ -1260,7 +1269,7 @@ def _require_iterate_input(
         if isinstance(v, PathOutput) and v.has_column_token
     ]
     if path_output_column_params:
-        raise ValueError(
+        raise SetupError(
             f"PathOutput template uses the {{ColName}} token, which resolves to "
             f"the current for_columns column, so it requires at least one iterate "
             f"input (for_columns() / ColumnSelection(..., iterate=True)). "
@@ -2863,13 +2872,13 @@ def resolve_selected_columns(var_spec: Any, schema_keys: list[str]) -> list[str]
         return _apply_exclusions(cols, excl)
     df = cs.data if isinstance(cs, ColumnSelection) else None
     if df is None or not _is_dataframe(df):
-        raise ValueError(
+        raise SetupError(
             "Column selection: cannot resolve all columns — the input is not a "
             "DataFrame-backed ColumnSelection. Pass an explicit column list."
         )
     resolved = _apply_exclusions(_all_data_columns(df, schema_keys), excl)
     if not resolved:
-        raise ValueError(
+        raise SetupError(
             f"Column selection: no data columns found "
             f"(columns were {list(df.columns)}, schema keys {schema_keys}, "
             f"excluded {excl})."
@@ -2919,7 +2928,7 @@ def _apply_column_selection(df: "pd.DataFrame", columns: list[str]) -> Any:
             if parents
             else ""
         )
-        raise KeyError(
+        raise SetupKeyError(
             f"Column(s) {missing} not found. Available columns: {list(df.columns)}{hint}"
         )
     if len(columns) == 1:

@@ -91,6 +91,9 @@ function GroupCard({ group, nodeId }: { group: FailureGroup; nodeId: string }) {
       {group.target && group.target !== group.fn_name && (
         <div style={styles.meta}>in {group.target}</div>
       )}
+      {group.example?.received && (
+        <div style={styles.meta}>It received: {group.example.received}</div>
+      )}
       {stage === 'prepare_inputs' && (
         <div style={styles.meta}>Failed while preparing the inputs, before the function was called.</div>
       )}

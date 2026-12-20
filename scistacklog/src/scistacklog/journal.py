@@ -145,6 +145,15 @@ def _frame_lines(frame) -> list[str]:
     return out
 
 
+def received_lines(failure: dict) -> list[str]:
+    """``It received: …``: what the user's function was handed when it raised
+    (``ComboFailure.received``: names, types, sizes). The one wording, also
+    used by the GUI run console. Wrong inputs point at the setup; the right
+    inputs and an error point at the function's logic."""
+    received = str(failure.get("received") or "").strip() if isinstance(failure, dict) else ""
+    return [f"It received: {received}"] if received else []
+
+
 def _combo_line(combos, count: int) -> list[str]:
     if isinstance(combos, str):
         combos = [combos]
@@ -167,6 +176,7 @@ def _failure_block(failure: dict, fn_name: str, *, count: int | None, combos) ->
     # nothing the scientist can edit, so the frame would only mislead.
     if (failure.get("blame") or "unknown") == "user_code":
         body += _frame_lines(failure.get("user_frame"))
+    body += received_lines(failure)
     body += _combo_line(combos, count or 0)
     return [f"✗ {head}"] + [f"  {line}" for line in body]
 

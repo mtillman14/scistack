@@ -44,7 +44,7 @@ from scifor import ColName, ColumnSelection, EachOf, Fixed, LoopHooks, Merge, re
 from scifor.options import reject_private_options, reject_removed_options
 from scifor import for_each as _scifor_for_each
 from scifor import UNSET, stopped_run_of, validate_on_error
-from scifor.failures import journaled
+from scifor.failures import SetupError, journaled
 from scifor.foreach import bind_path_inputs, spread_output_frame
 from scifor.project.root import project_root as current_project_root
 from scifor import output_column_name as _output_column_name
@@ -571,7 +571,7 @@ def _expand_schema_selection(sel: RunSelection, active_db: Any) -> RunSelection:
     iterables and ``where``; both are None in the result, so EachOf
     alternatives never resolve them again."""
     if active_db is None:
-        raise ValueError(
+        raise SetupError(
             "schema_filter/schema_keys require a database connection, but no db "
             "was provided and no global database is configured."
         )

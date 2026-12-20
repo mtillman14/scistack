@@ -41,6 +41,14 @@ Every failure starts with one of these headings:
 
 The heading says where the error was *raised*, not what caused it. If it says the error was in your function but the line looks right, check what the function was given.
 
+When your function raised the error, the entry also shows what it was given, for the first combination that failed. That covers each input's name, type and size, and a table's columns, but never values:
+
+```
+It received: events=DataFrame 0x5 (subject, trial, heel_strike, toe_off, side), fs=float
+```
+
+The inputs SciStack passes your function come from your setup: the variables, columns and settings you connected to it. If they aren't what you expected (an empty table, a missing column, the wrong type), fix the setup. If they look right, the error is in the function's logic. The Failures panel in the GUI and the run console show the same line.
+
 ## Reporting a problem
 
 Each entry names a run, such as `run=a3f2c1d9`. Every line of `scistack-debug.log` written during that run carries the same text, so searching for it finds the full technical record. Attach `scistack-debug.log` to a bug report, and include the run name.

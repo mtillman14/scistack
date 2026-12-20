@@ -38,7 +38,9 @@ export interface FailureGroup {
   remedy?: Remedy | null
   node_id?: string | null
   target?: string
-  example?: { stage?: string; frames?: FailureFrame[]; metadata?: Record<string, string> }
+  // received: what the function was handed when it raised (names, types,
+  // sizes; scifor.failures.describe_received). '' when not known.
+  example?: { stage?: string; frames?: FailureFrame[]; metadata?: Record<string, string>; received?: string }
 }
 
 /** One way out in a remedy. `action` names a button the dialog offers; null =

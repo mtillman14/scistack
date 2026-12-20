@@ -22,18 +22,20 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from .failures import ActionableError, SetupError, UserValueError
 
 
-class DistributeError(ValueError):
+class DistributeError(ActionableError, ValueError):
     """``distribute`` cannot file this table. Deterministic across
     combinations, so it stops the run instead of skipping each one."""
 
     scifor_fatal = True
 
 
-class MissingSchemaKeyError(ValueError):
+class MissingSchemaKeyError(UserValueError, ValueError):
     """Rows of a returned table have a blank value in a schema-key column, so
-    they have no address to be saved at."""
+    they have no address to be saved at. About what the user's function
+    returned, so a :class:`UserValueError` ("Fixable in your function")."""
 
     scifor_fatal = True
 
@@ -98,7 +100,7 @@ def resolve_target(
     keys = list(schema_keys)
     present = {str(c) for c in columns}
     if target not in keys:
-        raise ValueError(f"{target!r} is not a schema key (schema keys: {keys}).")
+        raise SetupError(f"{target!r} is not a schema key (schema keys: {keys}).")
     if target in present:
         raise DistributeError(
             f"distribute={target!r} but {output_name} carries a {target!r} column: its "

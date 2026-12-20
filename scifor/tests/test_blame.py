@@ -132,6 +132,81 @@ def test_no_data_is_no_data():
     assert failure.blame == "no_data"
 
 
+# ---------------------------------------------------------------------------
+# SciStack's own checks of the user's settings read as setup, not internal
+# (.claude/plan-setup-blame-and-received.md, Stage 1). Before, these were plain
+# ValueError/KeyError raised in scifor's code, so classify_blame called them
+# "SciStack internal error, not caused by your code".
+# ---------------------------------------------------------------------------
+
+
+def _blame_of_escaping(run):
+    """Blame of an exception that escapes for_each (a run-level refusal)."""
+    with pytest.raises(Exception) as info:
+        run()
+    return run_failure(info.value, fn_name="f").blame, info.value
+
+
+def test_missing_column_in_a_column_selection_is_setup():
+    from scifor import ColumnSelection
+
+    set_schema(["subject"])
+    df = pd.DataFrame({"subject": [1, 2], "speed": [1.5, 2.5]})
+    events = []
+    for_each(
+        lambda speed: 0,
+        inputs={"speed": ColumnSelection(df, ["sped"])},
+        subject=[1, 2],
+        hooks=LoopHooks(progress_fn=events.append),
+    )
+    (group,) = _summary(events)["failures"]
+    assert group["blame"] == "setup", group
+    assert group["blame_label"] == "Problem with your setup or data"
+    assert group["exc_type"] == "SetupKeyError"
+    # A plain KeyError quotes its message; the setup one reads as written.
+    assert group["message"].startswith("Column(s) ['sped'] not found")
+
+
+def test_distribute_to_a_key_that_is_not_in_the_schema_is_setup():
+    set_schema(["subject", "trial"])
+    blame, exc = _blame_of_escaping(
+        lambda: for_each(lambda: np.array([1.0]), inputs={}, distribute="cycle", subject=[1])
+    )
+    assert blame == "setup"
+    assert isinstance(exc, ValueError)  # `except ValueError` still catches it
+
+
+def test_colname_without_an_iterate_input_is_setup():
+    from scifor import ColName
+
+    set_schema(["subject"])
+    df = pd.DataFrame({"subject": [1, 2], "velocity": [3.0, 4.0]})
+    blame, _ = _blame_of_escaping(
+        lambda: for_each(
+            lambda table, col_name: 0,
+            inputs={"table": df, "col_name": ColName()},
+            as_table=True,
+            subject=[1, 2],
+        )
+    )
+    assert blame == "setup"
+
+
+def test_distribute_errors_carry_their_blame():
+    from scifor import DistributeError, MissingSchemaKeyError
+
+    assert issubclass(DistributeError, ActionableError) and issubclass(DistributeError, ValueError)
+    # Blank keys in the RETURNED table: fixable in the user's function.
+    assert issubclass(MissingSchemaKeyError, UserValueError) and issubclass(MissingSchemaKeyError, ValueError)
+
+
+def test_setup_key_error_reads_unquoted():
+    from scifor.failures import SetupKeyError
+
+    assert str(SetupKeyError("m")) == "m"
+    assert isinstance(SetupKeyError("m"), KeyError)
+
+
 def test_scistack_own_code_raising_is_internal():
     # scifor.failures._cap(None) raises TypeError inside scifor's own file.
     from scifor.failures import _cap

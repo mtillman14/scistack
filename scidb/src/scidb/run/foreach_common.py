@@ -42,6 +42,7 @@ from scidb.run.foreach_config import function_sources_for
 from scidb.store.database import get_database
 from scifor.failures import as_user_value_error
 from scifor.failures import describe_value_kinds
+from scifor.failures import SetupError, SetupKeyError
 from scifor.merge import drop_constant_keys
 from scifor.merge import merge_frames
 from scifor.merge import select_constituent_columns
@@ -467,7 +468,7 @@ def _apply_per_combo_col_selection(raw: Any, columns: list, cls_name: str) -> An
     df = _to_dataframe(raw, cls_name)
     missing = [c for c in columns if c not in df.columns]
     if missing:
-        raise KeyError(
+        raise SetupKeyError(
             f"Columns {missing} not found in {cls_name}. Available: {list(df.columns)}"
         )
     if len(columns) == 1:
@@ -664,7 +665,7 @@ def _propagate_schema(db, distribute: "bool | str") -> None:
     if _global_db is not None and hasattr(_global_db, "dataset_schema_keys"):
         _scifor.set_schema(_declared_schema(_global_db))
     elif distribute:
-        raise ValueError(
+        raise SetupError(
             "distribute=True requires access to dataset_schema_keys, "
             "but no database is available. Either pass db= to for_each or "
             "call configure_database() first."

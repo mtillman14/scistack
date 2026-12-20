@@ -24,6 +24,8 @@ import pytest
 import scifor
 from scifor import ColumnSelection, LoopHooks, for_each, set_schema, stopped_run_of
 from scifor.failures import (
+    ComboFailure,
+    failure_from_exception,
     groups_from_wire,
     FRAMES_MAX,
     MESSAGE_MAX_CHARS,
@@ -497,3 +499,52 @@ def test_an_exception_without_notes_keeps_its_message():
     from scifor.failures import exception_message
 
     assert exception_message(ValueError("plain")) == "plain"
+
+
+# ---------------------------------------------------------------------------
+# What the function received (.claude/plan-setup-blame-and-received.md, Stage 2)
+# ---------------------------------------------------------------------------
+
+
+def test_failure_record_carries_what_the_function_received():
+    """The inputs' names, types and sizes reach the record (and so the
+    journal, the GUI console and the Failures panel), not only the debug
+    WARN. Never values, and never part of the grouping reason."""
+    set_schema(["subject"])
+    events = []
+
+    def picky(value, scale):
+        raise IndexError("no peak")
+
+    for_each(
+        picky,
+        inputs={"value": _df(), "scale": 2.5},
+        subject=[1, 2, 3],
+        hooks=LoopHooks(progress_fn=events.append),
+    )
+    (group,) = _summary(events)["failures"]
+    received = group["example"]["received"]
+    assert "value=" in received and "scale=float" in received, received
+    assert "2.5" not in received  # types and sizes, never values
+    assert group["reason"] == "IndexError: no peak"
+    assert group["count"] == 3  # one group: received does not split it
+    # The wire round trip keeps it.
+    assert ComboFailure.from_dict(group["example"]).received == received
+
+
+def test_received_is_capped():
+    from scifor.failures import RECEIVED_MAX_CHARS, describe_received
+
+    text = describe_received({f"input_{i:03d}": 1.0 for i in range(200)})
+    assert len(text) == RECEIVED_MAX_CHARS
+    assert text.endswith("…")
+
+
+def test_no_received_when_the_function_was_not_called():
+    """A failure while preparing inputs has no 'received': the function
+    never got anything."""
+    failure = failure_from_exception(
+        ValueError("x"), fn_name="f", metadata={}, stage="prepare_inputs"
+    )
+    assert failure.received == ""
+    assert failure.to_dict()["received"] == ""
