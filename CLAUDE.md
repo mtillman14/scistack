@@ -26,6 +26,8 @@ Finally, after you've collected all relevant information (by reading through the
 
 Also, every time you draft a plan and present it to me for approval, please also write a .claude/plan-name.md file.
 
+Before presenting a plan, run the /plan-check skill on it (a PostToolUse hook reminds you when a plan file is written). When I approve a plan and ask you to implement it, invoke the /implement-plan skill first.
+
 Fially, whenever you encounter a bug and don't know where it comes from, please in your approach consider how we can perform diagnostics, whether with print statements, timing individual steps, etc.
 
 ### Code Intelligence

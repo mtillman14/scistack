@@ -20,7 +20,24 @@
   },
   "sandbox": {
     "network": {
-      "allowedDomains": ["pypi.org", "files.pythonhosted.org"]
+      "allowedDomains": [
+        "pypi.org",
+        "files.pythonhosted.org"
+      ]
     }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/workspace/.claude/hooks/plan-check-reminder.sh 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
