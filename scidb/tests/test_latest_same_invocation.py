@@ -154,11 +154,12 @@ def test_an_already_stale_record_is_not_counted(monkeypatch):
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason="input-file fingerprints not built: a PathInput is identified by its "
     "name only, so the skip gate should not see an edited file "
-    "(.claude/plan-input-file-fingerprints.md). XPASS here means the gate "
-    "re-ran for another reason — read the [skip-gate] DEBUG lines.",
+    "(.claude/plan-input-file-fingerprints.md). Strict (2026-12-20): an XPASS "
+    "fails, so a fix shows up. If it XPASSes with no fingerprint work, the "
+    "gate re-ran for another reason: read the [skip-gate] DEBUG lines.",
 )
 def test_skip_computed_reruns_after_the_file_is_edited(db, tmp_path):
     pi = _csv(tmp_path, "subject,group\nS1,a\n")
