@@ -3224,15 +3224,56 @@ class TestPlacementQualifiedConfigRehydration:
 
         from scistack_gui.domain.graph_builder import apply_placement_configs
 
-        node_configs = {"fn__someOtherFn__deadbeef::main": {"runOptions": {}}}
+        # A 16-hex suffix parses as a call id, so this is an orphan that is
+        # NOT a stale fresh id: usually a node in another tab. DEBUG since
+        # 2026-12-20 (it fired on every build); still in scistack-debug.log.
+        node_configs = {"fn__someOtherFn__deadbeefdeadbeef::main": {"runOptions": {}}}
         nodes = self._resolved(node_configs)
-        with caplog.at_level(logging.WARNING, logger="scistack_gui.domain.graph_builder"):
+        with caplog.at_level(logging.DEBUG, logger="scistack_gui.domain.graph_builder"):
             apply_placement_configs(nodes, node_configs)
         assert any(
-            "match no node in the resolved graph" in r.getMessage()
-            and "fn__someOtherFn__deadbeef::main" in r.getMessage()
+            r.levelno == logging.DEBUG
+            and "match no node in the resolved graph" in r.getMessage()
+            and "fn__someOtherFn__deadbeefdeadbeef::main" in r.getMessage()
             for r in caplog.records
         )
+
+    def test_settings_from_an_older_session_are_logged_at_info(self, caplog):
+        """A fresh node's id (suffix not a call id) left behind before
+        2026-09-15: settings no node reads again. INFO, and the user is told
+        (stale_settings_warning)."""
+        import logging
+
+        from scistack_gui.domain.graph_builder import apply_placement_configs, config_orphans
+
+        node_configs = {"fn__pandas.read_excel__7d4f43ad": {"runOptions": {}}}
+        nodes = self._resolved(node_configs)
+        assert config_orphans(nodes, node_configs) == (
+            ["fn__pandas.read_excel__7d4f43ad"],
+            ["fn__pandas.read_excel__7d4f43ad"],
+        )
+        with caplog.at_level(logging.INFO, logger="scistack_gui.domain.graph_builder"):
+            apply_placement_configs(nodes, node_configs)
+        assert any(
+            r.levelno == logging.INFO
+            and "from an older session" in r.getMessage()
+            and "fn__pandas.read_excel__7d4f43ad" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_stale_settings_warning_names_the_function_not_the_ids(self):
+        from scistack_gui.domain.graph_builder import stale_settings_warning
+
+        assert stale_settings_warning([]) is None
+        w = stale_settings_warning(
+            ["fn__pandas.read_excel__7d4f43ad", "fn__pandas.read_excel__a3854067"]
+        )
+        assert w["kind"] == "stale_settings"
+        assert w["function_name"] == "pandas.read_excel"
+        assert w["message"].startswith("2 saved node settings from an older session")
+        assert "7d4f43ad" not in w["message"]
+        # No ``others``: the dialog would render it as "also wired the same".
+        assert "others" not in w
 
     def test_config_for_a_graph_node_is_not_an_orphan(self, caplog):
         """Neither a qualified nor a bare key for a present node may trip the
@@ -3247,9 +3288,12 @@ class TestPlacementQualifiedConfigRehydration:
             f"{self.BARE}::hyp1": {"runOptions": {}},
         }
         nodes = self._resolved(node_configs)
-        with caplog.at_level(logging.WARNING, logger="scistack_gui.domain.graph_builder"):
+        with caplog.at_level(logging.DEBUG, logger="scistack_gui.domain.graph_builder"):
             apply_placement_configs(nodes, node_configs)
-        assert not [r for r in caplog.records if "match no node" in r.getMessage()]
+        assert not [
+            r for r in caplog.records
+            if "match no node" in r.getMessage() or "older session" in r.getMessage()
+        ]
 
 
 class TestManualInputOverrides:

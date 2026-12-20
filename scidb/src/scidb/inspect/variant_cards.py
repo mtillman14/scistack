@@ -937,6 +937,41 @@ def _outdated_row(card: "VariantCard", flag, made_by, current, text) -> dict:
     }
 
 
+def no_longer_outdated(
+    db: "DatabaseManager",
+    targets: list[dict],
+    fn_registry: "dict | None" = None,
+) -> list[str]:
+    """Which of *targets* (``outdated_cleanup`` candidates' ``target`` dicts)
+    are NOT outdated now, as "V<n> of <variable>" texts (or the raw target
+    when its variant is gone).
+
+    The check "Clean up outdated…" makes at delete time: the dialog lists
+    what was outdated when it opened, and a code edit reverted since (or a
+    re-run) can make a ticked variant current again. Until 2026-12-20 the
+    delete compared the database with itself, so that variant was deleted
+    anyway (.claude/plan-gui-state-one-owner.md, stage 1). Reads
+    :func:`variant_outdated`, the one owner of "is this variant outdated".
+    An unknown answer (MATLAB without a trusted hash) counts as not outdated.
+    """
+    by_variable: dict[str, set] = {}
+    for t in targets:
+        by_variable.setdefault(t["variable"], set()).add(t["card_id"])
+    refused: list[str] = []
+    for name, card_ids in by_variable.items():
+        try:
+            rows = {r["card_id"]: r for r in variant_outdated(db, name, fn_registry)}
+        except NotFoundError:
+            rows = {}
+        for cid in sorted(card_ids, key=str):
+            row = rows.get(cid)
+            if row is None:
+                refused.append(f"{name} variant {cid} (no longer exists)")
+            elif not row["outdated"]:
+                refused.append(f"V{row['ordinal']} of {name}")
+    return refused
+
+
 def outdated_cleanup(
     db: "DatabaseManager",
     fn_registry: "dict | None" = None,

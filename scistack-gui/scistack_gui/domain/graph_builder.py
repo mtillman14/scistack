@@ -4041,6 +4041,62 @@ def _apply_saved_config(node_data: dict, config: dict | None) -> None:
         node_data["whereChips"] = where_chips(config["whereFilters"])
 
 
+def config_orphans(
+    nodes: list[dict], node_configs: dict[str, dict] | None
+) -> tuple[list[str], list[str]]:
+    """Saved node configs that match no node in the resolved graph.
+
+    Returns ``(orphans, stale_fresh)``. ``orphans`` match no node by exact or
+    bare id: usually a node in another tab or a wiring no longer drawn.
+    ``stale_fresh`` is the subset whose bare id is a FRESH node's id
+    (``fn__{fn}__{suffix}`` with a suffix that is not a call id): before
+    2026-09-15 graduation left a fresh node's config behind
+    (``pipeline_store.migrate_node_config`` moves it now), so these are
+    settings from an older session that no node will read again.
+
+    The one owner of both lists: ``apply_placement_configs`` logs them and
+    ``stale_settings_warning`` shows the stale ones to the user.
+    """
+    if not node_configs:
+        return [], []
+    graph_ids = {n["id"] for n in nodes}
+    bare_ids = {strip_placement(nid) for nid in graph_ids}
+    orphans = sorted(
+        nid
+        for nid in node_configs
+        if nid not in graph_ids and strip_placement(nid) not in bare_ids
+    )
+    stale_fresh = [
+        nid
+        for nid in orphans
+        if strip_placement(nid).startswith(FN_ID_PREFIX)
+        and parse_fn_node_id(nid) is None
+        and strip_placement(nid).count("__") >= 2
+    ]
+    return orphans, stale_fresh
+
+
+def stale_settings_warning(stale_fresh: list[str]) -> dict | None:
+    """The canvas warning for settings from an older session (one entry in
+    get_pipeline's ``warnings``, the popup channel). None when there are none."""
+    if not stale_fresh:
+        return None
+    fns = sorted({strip_placement(nid).split("__")[1] for nid in stale_fresh})
+    n = len(stale_fresh)
+    return {
+        "kind": "stale_settings",
+        "signature": "stale_settings:" + ",".join(stale_fresh),
+        "function_name": fns[0] if len(fns) == 1 else None,
+        "message": (
+            f"{n} saved node setting{'s' if n != 1 else ''} from an older session "
+            f"no longer appl{'y' if n != 1 else 'ies'} to any node "
+            f"({', '.join(fns)}). Re-apply {'them' if n != 1 else 'it'} on the "
+            f"{'node' if len(fns) == 1 else 'nodes'} in the canvas: the run "
+            "options, schema level or column choices there are what runs now."
+        ),
+    }
+
+
 def apply_placement_configs(
     nodes: list[dict], node_configs: dict[str, dict] | None
 ) -> int:
@@ -4070,8 +4126,6 @@ def apply_placement_configs(
     """
     if not node_configs:
         return 0
-    graph_ids = {n["id"] for n in nodes}
-    bare_ids = {strip_placement(nid) for nid in graph_ids}
     applied = 0
     for n in nodes:
         if n.get("type") != "functionNode":
@@ -4087,40 +4141,28 @@ def apply_placement_configs(
                 n["id"],
                 sorted(cfg),
             )
-    orphans = sorted(
-        nid
-        for nid in node_configs
-        if nid not in graph_ids and strip_placement(nid) not in bare_ids
-    )
-    if orphans:
-        # Not necessarily wrong: a config may belong to a node in another
-        # scope, or to a wiring that has since been hidden. But if the node
-        # the user is toggling is in this list, the toggle can never stick.
-        # A bare id that parses as fn__{fn}__{something-not-a-wiring-hash} is
-        # a FRESH node's id: before 2026-09-15 graduation left its config
-        # behind (pipeline_store.migrate_node_config now moves it), so these
-        # are settings from an older session that must be re-applied by hand
-        # on the graduated node.
-        stale_fresh = [
-            nid
-            for nid in orphans
-            if strip_placement(nid).startswith(FN_ID_PREFIX)
-            and parse_fn_node_id(nid) is None
-            and strip_placement(nid).count("__") >= 2
-        ]
-        logger.warning(
+    orphans, stale_fresh = config_orphans(nodes, node_configs)
+    if stale_fresh:
+        # The user sees these too: graph_service turns them into a canvas
+        # warning (stale_settings_warning). Settings from an older session
+        # that no node will ever read again.
+        logger.info(
+            "[graph_builder] %d saved node setting(s) from an older session no "
+            "longer apply to any node: %s -- re-apply them on the graduated node",
+            len(stale_fresh),
+            stale_fresh,
+        )
+    rest = [nid for nid in orphans if nid not in stale_fresh]
+    if rest:
+        # Usually normal: a node in another tab, or a wiring no longer drawn.
+        # DEBUG, not WARN: it fired on every build (19x in the 2026-12-18 log)
+        # and said nothing the user could act on. Still in scistack-debug.log,
+        # where an unexpected id shape (2026-09-14) would show up.
+        logger.debug(
             "[graph_builder] %d saved node config(s) match no node in the "
-            "resolved graph (by exact or bare id): %s -- a setting saved "
-            "under one of these ids will not rehydrate%s",
-            len(orphans),
-            orphans,
-            (
-                f". {len(stale_fresh)} of them ({stale_fresh}) are fresh-node ids "
-                "whose node graduated before config migration existed; "
-                "re-apply those settings on the graduated node"
-            )
-            if stale_fresh
-            else "",
+            "resolved graph (by exact or bare id): %s",
+            len(rest),
+            rest,
         )
     return applied
 

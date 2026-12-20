@@ -222,8 +222,8 @@ export default function PipelineDAG() {
   const [portScope, setPortScope] = useState<{ scope: string; accepts: boolean } | null>(null)
   const acceptsPorts = portScope?.scope === currentScope && portScope.accepts
   // Build-time warnings the backend wants the user to SEE, not just log.
-  // Today there is one kind (`wiring_ambiguity`); the shape is deliberately
-  // generic so the next one does not need a second channel.
+  // Kinds: `wiring_ambiguity`, `adopted`, `stale_settings`; the shape is
+  // deliberately generic so the next one does not need a second channel.
   const [graphWarnings, setGraphWarnings] = useState<GraphWarning[]>([])
   const dismissedWarnings = useRef<Set<string>>(new Set())
 
@@ -1535,7 +1535,9 @@ function GraphWarningDialog({
         <div style={warningStyles.title}>
           {warnings.every(w => w.kind === 'adopted')
             ? 'Added from recorded runs'
-            : warnings.length === 1
+            : warnings.every(w => w.kind === 'stale_settings')
+              ? 'Saved settings no longer apply'
+              : warnings.length === 1
               ? 'Two nodes are wired the same'
               : 'Nodes are wired the same'}
         </div>

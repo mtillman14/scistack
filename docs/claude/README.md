@@ -71,7 +71,7 @@ Rules:
 - [Statistics — Design](statistics-design.md) — `statistics-design.md`
 - [Statistics — how it works (owners, data flow, traps)](statistics.md) — `statistics.md`
 - [Testing csv-stats' mixed models against R (lme4 / lmerTest)](lmm-r-oracle-testing.md) — `lmm-r-oracle-testing.md`
-- [What "green" means, and at what granularity](schema-location-status.md) — `schema-location-status.md`
+- [What "green" means, and at what granularity](schema-location-status.md) — `schema-location-status.md` — **superseded in the GUI by pipeline-status.md (2026-11-20)**
 - [csv-stats v1 — Requirements from scistack](csv-stats-v1-requirements.md) — `csv-stats-v1-requirements.md`
 
 ## MATLAB
@@ -89,7 +89,7 @@ Rules:
 
 ## GUI (scistack-gui)
 
-- [Data inventory (missing schema-key combinations)](data-inventory.md) — `data-inventory.md`
+- [Data inventory (missing schema-key combinations)](data-inventory.md) — `data-inventory.md` — **superseded in the GUI by pipeline-status.md (2026-11-20)**
 - [The data view's variant picker and column headers](data-view-variant-picker.md) — `data-view-variant-picker.md`
 - [Debugging a run from the GUI](gui-debugging.md) — `gui-debugging.md`
 - [Configs sharing a call id, and superseded glue versions](configs-sharing-a-call-id.md) — `configs-sharing-a-call-id.md`
@@ -133,7 +133,7 @@ Rules:
 - [DuckDB Column Types for Table (DataFrame) Variables](duckdb-column-types.md) — `duckdb-column-types.md`
 - [Struct-valued table columns](struct-columns.md) — `struct-columns.md`
 - [EachOf — Generalized Variant Expansion](each-of-variant-expansion.md) — `each-of-variant-expansion.md`
-- [Expected locations](expected-locations.md) — `expected-locations.md`
+- [Expected locations](expected-locations.md) — `expected-locations.md` — **superseded in the GUI by pipeline-status.md (2026-11-20)**
 - [Pipeline status: did that step work? (GitHub #28)](pipeline-status.md) — `pipeline-status.md`
 - [Run report](run-report.md) — `run-report.md`
 - [How `scifor.for_each()` Works — A Detailed Walkthrough](scifor-for-each-internals.md) — `scifor-for-each-internals.md`

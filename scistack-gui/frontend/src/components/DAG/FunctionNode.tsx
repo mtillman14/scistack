@@ -10,6 +10,7 @@
 
 import { askConfirm, showMessage } from '../dialogs'
 import { chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
+import { columnChipTitle } from './columnChipTitle'
 import { openDataView } from '../DataView/openDataView'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Handle, Position, useReactFlow, useUpdateNodeInternals } from '@xyflow/react'
@@ -679,18 +680,7 @@ function PipelineFunctionNode({ id, data }: Props) {
               <div
                 key={param}
                 style={unused ? { ...styles.columnChip, ...styles.columnChipUnused } : styles.columnChip}
-                title={
-                  unused
-                    ? `'' is set to  here, but the last run `
-                      + (unused.reason === 'script_run'
-                        ? 'came from a script (which reads source only) and did not use it.'
-                        : unused.reason === 'never_run'
-                          ? 'has not happened yet.'
-                          : 'ran before this selection was made.')
-                      + ' See the Inputs section.'
-                    : `'' is restricted to . Change it in the `
-                      + 'function node’s Inputs section in the sidebar.'
-                }
+                title={columnChipTitle(param, text, unused)}
               >
                 <span style={styles.columnChipParam}>{param}</span>
                 <span style={styles.columnChipCols}>{'⟨'}{text}{'⟩'}</span>

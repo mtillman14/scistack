@@ -36,13 +36,18 @@ def _compact(v) -> dict:
     return d
 
 
-def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = None, facts=None) -> None:
+def attach_step_verdicts(
+    db, nodes: list[dict], variant_cards: "dict | None" = None, facts=None,
+    colour_rules: "dict[str, str] | None" = None,
+) -> None:
     """``node.data.verdict`` for every function node that names its outputs,
     and ``node.data.outdated_variants`` for variable nodes. Never raises: a
     node whose verdict fails keeps its colour and gets no chip.
     *variant_cards*: ``{variable: VariantCards}`` already built by the caller
     (the canvas build's ``canvas_variants``); a variable missing from it is
-    built here. *facts*: the build's ``CanvasFacts``, read here when absent."""
+    built here. *facts*: the build's ``CanvasFacts``, read here when absent.
+    *colour_rules*: ``{node_id: why it has its colour}`` from the build, for
+    :func:`log_colour_vs_chip`."""
     from scidb import BaseVariable
     from scidb.provenance.status import step_status
 
@@ -108,10 +113,56 @@ def attach_step_verdicts(db, nodes: list[dict], variant_cards: "dict | None" = N
         if dt > slowest[0]:
             slowest = (dt, str(fn_name))
     _attach_outdated_variants(db, nodes, registry, variant_cards or {})
+    log_colour_vs_chip(fn_nodes, colour_rules or {})
     logger.info(
         "[step_status] %d verdict(s), %d failed, in %.1f ms (slowest %s %.1f ms)",
         done, failed, (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
     )
+
+
+def log_colour_vs_chip(fn_nodes: list[dict], colour_rules: dict[str, str]) -> int:
+    """One INFO line per node whose colour and chip disagree, and a count.
+
+    Two owners answer "does this step need running?" today: the node colour
+    (scidb ``check_multiple_nodes_state`` + GUI overrides + cascades) and the
+    chip (scidb ``step_status.needs_running``). ``scidb/tests/
+    test_pipeline_status.py::TestNodeColourDivergesFromChip`` pins 7 cases where
+    they differ. Before the colour moves onto the verdict
+    (.claude/plan-gui-state-one-owner.md, stage 2), these lines count which
+    cases a real project hits. Reading only; returns the number that disagree.
+    "pending" nodes (a staged value not run yet) are not compared.
+    """
+    from scistack_gui.ids import strip_placement
+
+    compared = disagree = 0
+    for node in fn_nodes:
+        data = node["data"]
+        verdict = data.get("verdict")
+        colour = data.get("run_state")
+        if verdict is None or colour not in ("green", "red"):
+            continue
+        compared += 1
+        if (colour == "red") == bool(verdict.get("needs_running")):
+            continue
+        disagree += 1
+        rule = colour_rules.get(node["id"]) or colour_rules.get(strip_placement(node["id"]))
+        logger.info(
+            "[colour_vs_chip] %s (%s): colour %s, chip says %s (needs_running=%s; %s); "
+            "colour rule: %s",
+            node["id"],
+            data.get("label"),
+            colour,
+            verdict.get("word"),
+            verdict.get("needs_running"),
+            ", ".join(r.get("kind", "?") + ":" + str(r.get("count", "")) for r in verdict.get("reasons") or [])
+            or "no reasons",
+            rule or "not recorded (see the [pipeline] lines above for this node)",
+        )
+    if compared:
+        logger.info(
+            "[colour_vs_chip] %d of %d function node(s) disagree", disagree, compared
+        )
+    return disagree
 
 
 def exclusions_wire(db) -> list[dict]:
@@ -292,12 +343,10 @@ def data_view(
         duck = db._duck
         names = variables or variable_types_in_pipeline_order(duck, variable_type_edges(duck))
         fns = {p for n in names for p in _producers(duck, n)}
-        plan = insp.outdated_cleanup(fn_registry_for(fns), names)
-        targets = [c["target"] for c in plan["candidates"]]
-        fingerprint = None
-        if targets:
-            fingerprint = insp.delete_plan(targets).fingerprint
-        out = {**plan, "fingerprint_all": fingerprint}
+        # Nothing binds the delete to this preview by fingerprint: the ticked
+        # subset is not known here. cleanup_outdated re-checks each ticked
+        # variant instead (scidb Mutator.delete_outdated).
+        out = insp.outdated_cleanup(fn_registry_for(fns), names)
     logger.info("[data_view] part=%s in %.1f ms", part, (time.perf_counter() - t0) * 1000)
     return out
 
@@ -383,20 +432,30 @@ def _status_registry(db, fn_names) -> dict:
 
 def cleanup_outdated(db, targets: list[dict], reason: str) -> dict:
     """Delete the ticked outdated variants in ONE ``delete_variant`` call:
-    one tombstone, one trash batch, one Ctrl Z."""
-    from scidb.inspect.mutate import Mutator
+    one tombstone, one trash batch, one Ctrl Z. scidb refuses the call if a
+    ticked variant is no longer outdated (``Mutator.delete_outdated``).
 
+    Until 2026-12-20 this passed a fingerprint taken here, at delete time, so
+    the guard compared the database with itself and never refused anything
+    (.claude/plan-gui-state-one-owner.md, stage 1)."""
+    from scidb.inspect.mutate import Mutator
+    from scidb.provenance.status import _producers
+
+    from scistack_gui.services.graph_service import fn_registry_for
     from scistack_gui.services.variant_cards_service import _jsonable
     from scistack_gui.stores import history
 
     if not targets:
         raise ValueError("Tick at least one variant to clean up.")
     reason = (reason or "").strip() or "clean up outdated variants"
-    plan = db.inspect.delete_plan(targets)
-    result = Mutator(db).delete_variant(targets, reason, expect_fingerprint=plan.fingerprint)
+    fns = {p for t in targets for p in _producers(db._duck, t["variable"])}
+    result = Mutator(db).delete_outdated(targets, reason, fn_registry_for(fns))
     if result.extra.get("undoable"):
         history.note_trash(result.extra["tombstone_id"])
-    logger.info("[data_view] cleanup_outdated: %d target(s), %d record(s)", len(targets), plan.total_records)
+    logger.info(
+        "[data_view] cleanup_outdated: %d target(s), deleted %s",
+        len(targets), result.extra.get("by_variable"),
+    )
     return _jsonable(result)
 
 

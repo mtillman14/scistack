@@ -723,6 +723,32 @@ class TestOutdatedFlag:
         assert cand["variable"] == "PsFilt" and cand["records"] == 2
         assert cand["warn"] and not cand["ticked"], "the only variant is the default: say so"
 
+    def test_cleanup_refuses_a_variant_that_is_no_longer_outdated(self, db):
+        """"Clean up outdated…" listed V1 as outdated (code edited); the edit
+        was then reverted, so V1 is current again. Until 2026-12-20 the delete
+        compared the database with itself and deleted V1 anyway
+        (.claude/plan-gui-state-one-owner.md, stage 1)."""
+        from scidb.inspect.mutate import Mutator
+        from scidb.inspect.variant_cards import outdated_cleanup
+
+        _seed(subjects=("S01",))
+        _run()
+
+        def ps_scale_v2(signal):
+            return signal * 3.0
+
+        ps_scale_v2.__name__ = "ps_scale"
+        (cand,) = outdated_cleanup(db, {"ps_scale": ps_scale_v2})["candidates"]
+
+        with pytest.raises(ValueError, match=r"V1 of PsFilt is no longer outdated"):
+            Mutator(db).delete_outdated([cand["target"]], "cleanup", {"ps_scale": ps_scale})
+        assert PsFilt.load(subject="S01", trial="t1") is not None, "nothing was deleted"
+
+        # Still outdated at delete time: deleted, in one call.
+        result = Mutator(db).delete_outdated([cand["target"]], "cleanup", {"ps_scale": ps_scale_v2})
+        assert result.operation == "delete_variant"
+        assert result.extra["by_variable"] == {"PsFilt": 2}
+
     def test_cards_handed_in_give_the_same_answer(self, db):
         """The canvas build hands in the cards it built for current_variants
         rather than building them twice (2026-12-08); the flag must not depend

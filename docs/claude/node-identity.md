@@ -27,8 +27,11 @@ on the canvas, two ids, depending on whether you have run yet.
 The duplicate is the visible half. The invisible half is worse: every
 statement keyed by that id is orphaned the moment it moves. Only
 `columnSelections` is migrated, deliberately
-(`api/pipeline._migrate_column_selections`: *"The other saved settings were
-never applied to that run and stay where they were."*). In the session that
+(then `api/pipeline._migrate_column_selections`, since removed: *"The other
+saved settings were never applied to that run and stay where they were."*;
+today `stores/pipeline_store.migrate_node_config` moves all of a graduating
+node's settings, and settings left behind before 2026-09-15 reach the user as
+a `stale_settings` canvas warning). In the session that
 prompted this, the user re-set `schemaLevel` on the new node six minutes after
 the run, having been given no indication that their setting had stopped
 applying.
@@ -301,7 +304,7 @@ them. That is a storage requirement, not a design question.
 | `subject_ref` as a stable id | `intent-and-fact.md` §3 |
 | `wiring` as an aspect | `intent-and-fact.md` §5 |
 | the overlay keyed by node id | `graph_builder.manual_edge_handle_index` |
-| the partial migration today | `api/pipeline._migrate_column_selections` |
+| settings carried across graduation | `stores/pipeline_store.migrate_node_config`; leftovers: `graph_builder.config_orphans` |
 | the same decision, for Parameters | `ids.py`, `PARAM_ID_PREFIX` |
 | the symptom this came from | `.claude/plan-run-state-and-duplicate-nodes.md` Problem 3 |
 

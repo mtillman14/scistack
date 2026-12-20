@@ -260,6 +260,29 @@ class Mutator:
             },
         )
 
+    def delete_outdated(
+        self, targets: list[dict], reason: str, fn_registry: dict | None = None
+    ) -> MutationResult:
+        """Delete the ticked "Clean up outdated…" variants, refusing the whole
+        call if any of them is no longer outdated (the dialog listed what was
+        outdated when it opened; see ``variant_cards.no_longer_outdated``).
+        Otherwise one ``delete_variant`` call: one tombstone, one Ctrl Z."""
+        from scidb.inspect.variant_cards import no_longer_outdated
+
+        refused = no_longer_outdated(self._db, targets, fn_registry)
+        if refused:
+            Log.info(
+                f"mutate.delete_outdated: refused {len(refused)} of {len(targets)} "
+                f"target(s), no longer outdated: {refused}"
+            )
+            raise ValueError(
+                "Nothing was deleted: since this list was made, "
+                + ", ".join(refused)
+                + (" is" if len(refused) == 1 else " are")
+                + " no longer outdated. Close the dialog and open it again."
+            )
+        return self.delete_variant(targets, reason)
+
     @_mutation
     def restore_deleted(self, tombstone_id: str, reason: str = "undo") -> MutationResult:
         """Undo a ``delete_variant`` from its trash (``scidb.store.trash``).

@@ -44,6 +44,8 @@
     "src/components/Sidebar/outputName.test.ts",
     "src/components/DAG/stepVerdict.ts",
     "src/components/DAG/stepVerdict.test.ts",
+    "src/components/DAG/columnChipTitle.ts",
+    "src/components/DAG/columnChipTitle.test.ts",
     "src/components/DataView/dataView.ts",
     "src/components/DataView/dataView.test.ts",
     "src/components/RunReport/runReportTypes.ts",

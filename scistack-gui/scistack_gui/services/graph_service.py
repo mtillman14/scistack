@@ -575,9 +575,15 @@ def _compute_run_states(
     propagation_input_params: dict[tuple, dict] | None = None,
     hidden_fkeys: set[tuple] | None = None,
     unproduced_outputs: dict[tuple, list[str]] | None = None,
+    colour_rules_out: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """
     Compute run_state for every function and variable node.
+
+    ``colour_rules_out``, when given, is filled with
+    ``{fn_node_id(fn, cid): "<why this call site has its colour>"}`` for the
+    colour-vs-chip diagnostics (step_status_service.log_colour_vs_chip,
+    .claude/plan-gui-state-one-owner.md stage 2a). Reading only.
 
     Function-keyed inputs use FnKey = (fn_name, call_id) so the same fn
     reused across multiple for_each call sites gets a distinct state per
@@ -661,6 +667,11 @@ def _compute_run_states(
         if node_id in state_results:
             fn_own_state[fkey] = state_results[node_id]["state"]
             counts = state_results[node_id].get("counts", {})
+            if colour_rules_out is not None:
+                colour_rules_out[fn_node_id(fn_name, cid)] = (
+                    f"own check {fn_own_state[fkey]} (up_to_date={counts.get('up_to_date', 0)}, "
+                    f"stale={counts.get('stale', 0)}, missing={counts.get('missing', 0)})"
+                )
             logger.debug(
                 "state(%s call_id=%s): %s (up_to_date=%d, stale=%d, missing=%d)",
                 fn_name,
@@ -673,6 +684,8 @@ def _compute_run_states(
         else:
             # Function not in results (no outputs or error) → mark as red
             fn_own_state[fkey] = "red"
+            if colour_rules_out is not None:
+                colour_rules_out[fn_node_id(fn_name, cid)] = "red: no state from scidb (no outputs or an error)"
 
     for fkey, missing in (unproduced_outputs or {}).items():
         if fkey in fn_own_state and fn_own_state[fkey] != "red":
@@ -685,6 +698,10 @@ def _compute_run_states(
                 missing,
             )
             fn_own_state[fkey] = "red"
+            if colour_rules_out is not None:
+                colour_rules_out[fn_node_id(fkey[0], fkey[1])] = (
+                    f"red: drawn output(s) {missing} never recorded"
+                )
 
     # --- Pass 2: DAG propagation (pure) ---
     result = propagate_run_states(
@@ -700,6 +717,18 @@ def _compute_run_states(
         # (graph_builder.superseded_fkeys) are passed the same way.
         hidden_fkeys=hidden_fkeys,
     )
+
+    if colour_rules_out is not None:
+        for fkey, own in fn_own_state.items():
+            key = fn_node_id(fkey[0], fkey[1])
+            final = result.get(key)
+            if fkey in (disconnected_fkeys or set()):
+                colour_rules_out[key] = "red: an input is not connected"
+            elif final is not None and final != own:
+                colour_rules_out[key] = (
+                    f"{final}: lowered from {own} by an upstream step; "
+                    + colour_rules_out.get(key, "")
+                )
 
     elapsed_ms = (time.monotonic() - t0) * 1000
     counts = {"green": 0, "pending": 0, "red": 0}
@@ -1104,6 +1133,9 @@ def build_graph(
 
     facts = CanvasFacts(db, edge_view)
     with_run_states = run_states
+    # Why each function node has its colour, for the colour-vs-chip
+    # diagnostics (step_status_service.log_colour_vs_chip, plan stage 2a).
+    colour_rules: dict[str, str] = {}
     if with_run_states:
         logger.info("[pipeline] Computing run states (delegating to run_state)")
         with within_canvas_facts(facts.on(pipeline_id)):
@@ -1136,6 +1168,7 @@ def build_graph(
                     token_for,
                     manual_nodes=manual_nodes,
                 ),
+                colour_rules_out=colour_rules,
             )
         logger.info("[pipeline] computed run states for %d nodes", len(run_states))
     else:
@@ -1149,6 +1182,7 @@ def build_graph(
     # recorded steps from it (services/adoption.gui_recorded_wirings).
     history_agg = agg
     logger.info("[pipeline] Grouping call sites by wiring")
+    site_rules = colour_rules
     agg, run_states, wiring_member_map = gb.group_call_sites_by_wiring(
         agg,
         run_states,
@@ -1161,6 +1195,16 @@ def build_graph(
         is_current=identity.is_current,
         removed_constants=gb.removed_constants_by_fkey(agg, fn_arguments),
     )
+    # A grouped node's colour is its worst member's (red < pending < green):
+    # its rule is that member's, a red one first.
+    colour_rules = {}
+    for gid, members in wiring_member_map.items():
+        rules = [site_rules[m] for m in members if m in site_rules]
+        red = [r for r in rules if r.startswith(("red", "own check red"))]
+        if rules:
+            colour_rules[gid] = (red or rules)[0] + (
+                f" [{len(members)} call sites]" if len(members) > 1 else ""
+            )
     # The ONE hidden-node filter, for display — identity is fixed by now.
     # Grouped keys are (fn, node token), which is what a hidden function
     # node's id parses to, so hiding a function node matches here.
@@ -1715,6 +1759,10 @@ def build_graph(
                 owner = None if None in owners else owners[0]
                 states = {run_states.get(str(o)) or "red" for o in owners if o is not None}
                 manual_fn_state = states.pop() if owner is not None and len(states) == 1 else "red"
+                colour_rules[node_id] = (
+                    f"manual node {manual_fn_state}: "
+                    + (f"recorded under node {owner}" if owner is not None else "history has never run its wiring")
+                )
                 # INFO: a manual node's colour is decided here and nowhere
                 # the run-state pass logs, so without this line "why is this
                 # node red/green" has no answer in scistack.log.
@@ -1827,6 +1875,7 @@ def build_graph(
                 )
                 n["data"]["run_state"] = state
                 run_states[n["id"]] = state
+                colour_rules[n["id"]] = f"{state}: downstream of a never-run node (was {old})"
 
     # --- Scope filtering (nested pipelines) ---
     # Graduations above MOVE positions (the scope-membership record for
@@ -1974,6 +2023,7 @@ def build_graph(
     # findable once the ids have been resolved -- build_function_nodes above
     # ran on bare ids. See gb.apply_placement_configs.
     applied = gb.apply_placement_configs(nodes, node_configs)
+    stale_settings = gb.stale_settings_warning(gb.config_orphans(nodes, node_configs)[1])
     if applied:
         logger.info(
             "[pipeline] rehydrated placement-qualified config on %d node(s)", applied
@@ -2088,7 +2138,9 @@ def build_graph(
         # the GUI only adds its own reasons (an unconnected input).
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
-        attach_step_verdicts(db, nodes, variant_cards=variant_cards, facts=facts)
+        attach_step_verdicts(
+            db, nodes, variant_cards=variant_cards, facts=facts, colour_rules=colour_rules
+        )
         from scistack_gui.services.step_status_service import members_wire
 
         pipeline_members_wire = members_wire(db, members, nodes, record_counts, variant_cards)
@@ -2207,4 +2259,9 @@ def build_graph(
     notice = _adoption.notification(adoption_plan, adoption_event) if adoption_event else None
     if notice is not None:
         result.setdefault("warnings", []).append(notice)
+    # Settings saved on a node from an older session that no node reads any
+    # more: until 2026-12-20 only a WARN in the log said so
+    # (.claude/plan-gui-state-one-owner.md, stage 1).
+    if stale_settings is not None:
+        result.setdefault("warnings", []).append(stale_settings)
     return result
