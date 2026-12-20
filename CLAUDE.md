@@ -24,11 +24,15 @@ The next place to look for context is the docs/claude folder. This folder contai
 
 Finally, after you've collected all relevant information (by reading through the README's and stopping, or by then reading through the docs/claude folder and stopping, or by then reading through the tests and stopping, etc.), please always ask the user if they would like to pause and write a file to docs/claude to fill conceptual gaps that you can look at later to better understand that aspect of the code's function.
 
-Also, every time you draft a plan and present it to me for approval, please also write a .claude/plan-name.md file.
-
-Before presenting a plan, run the /plan-check skill on it (a PostToolUse hook reminds you when a plan file is written). When I approve a plan and ask you to implement it, invoke the /implement-plan skill first.
-
 Fially, whenever you encounter a bug and don't know where it comes from, please in your approach consider how we can perform diagnostics, whether with print statements, timing individual steps, etc.
+
+### Skills: when to use each
+
+Each skill owns its workflow; hooks in .claude/settings.json remind you to invoke them, and these lines are the backstop if a hook misses.
+
+- /plan-check: every plan you draft for my approval is written to .claude/plan-name.md and checked with /plan-check before you present it.
+- /implement-plan: when I approve a plan and ask you to implement it (all stages, "start the plan", "finish the plan").
+- /release: whenever I ask to cut, tag, push or move a release tag.
 
 ### Code Intelligence
 
