@@ -108,6 +108,11 @@ def test_pipeline_variants_query_count_does_not_grow_with_invocations(
     db, monkeypatch
 ):
     _run(2)
+    # Warm the connection's one-time caches first (DuckConnection.table_exists
+    # remembers its answer, 2026-12-18): uncounted, the first call made one
+    # more query than the second (11 vs 10) and failed CI for v0.4.67 and
+    # v0.4.68. Steady-state counts are what must not grow.
+    pq.pipeline_variants(db._duck)
     few = _count_queries(db, monkeypatch, lambda: pq.pipeline_variants(db._duck))
     _run(8, k=5.0)  # 8 more invocations, a second variant
     many = _count_queries(db, monkeypatch, lambda: pq.pipeline_variants(db._duck))
@@ -124,6 +129,7 @@ def test_function_variant_configs_query_count_does_not_grow(db, monkeypatch):
     (`iterated_keys_for_invocations`) — and a function has a handful of
     configs against hundreds of invocations."""
     _run(2)
+    pq.function_variant_configs(db._duck, "scale")  # warm one-time caches (see above)
     few = _count_queries(
         db, monkeypatch, lambda: pq.function_variant_configs(db._duck, "scale")
     )
