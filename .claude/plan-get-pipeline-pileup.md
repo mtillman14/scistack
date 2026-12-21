@@ -1,5 +1,7 @@
 # Plan: stop `get_pipeline` builds piling up on tab switches
 
+*Updated 2026-12-21 from two new logs: Phase 1 holds; Phase 3 now starts with 3a (check only the steps a tab needs); Phase 2 still waits for evidence. 3a is done (see its status below); a new AFL log decides 3b/3c.*
+
 ## Problem (from scistack-debug.log, 2026-12-18 16:24–16:29)
 - 22 `get_pipeline` builds ran at once, each 255–504 s, about 90% of it lock wait on the one DuckDB connection.
 - One build alone costs about 45 s (about 20 s SQL, 1,300–1,700 statements).
@@ -19,29 +21,63 @@
 - No thread killing, no mid-statement interruption. The `graduate_manual_node` write stays inside its own transaction, so an abandoned build leaves nothing half-written.
 - Skip this phase if Phase 1's numbers are good enough (decide from the log).
 
-## Phase 3: make one build cheaper (each step measured before the next)
-- `information_schema.tables` existence checks: about 80 per build; answer once per build from the existing per-build snapshot.
-- `scidb_current_record()` still read twice per build at 1.1 s each despite `current_record_snapshot`; find the second reader and route it through the snapshot.
-- Per-call-site queries in `expected_invocations` (`pinned_defaults`, `variant_configs`) and `_build_upstream_closure`: batch across the 26 call sites in the scidb layer.
-- `pathinput_discover`: 189 walks of `Y:\` in 4 minutes; share one walk per build.
+## Phase 3: make one build cheaper (revised 2026-12-21; each step measured before the next)
+
+Why revised: the 2026-12-21 logs show every build checks the colour of all 29 steps in the project (295 combinations, 23–29 s), whatever the tab draws. The `main` tab draws no function node (one pipeline box) and the `task = bioimpedance` tab draws 2, yet both builds took 33–40 s. Lock wait was 0 ms, so this is the work itself, not waiting.
+
+**3a. Check only the steps the tab needs (do first).**
+- Today `graph_service._compute_run_states` asks scidb's `check_multiple_nodes_state` about every call site in the project, then the build throws away the ones not on this tab (`scope_filter`).
+- After: it asks only about (1) the steps drawn on this tab, (2) the steps inside pipeline boxes drawn on it (a box's colour is rolled up from them, `scope_service._steps_inside`), and (3) every step upstream of (1) or (2), because a red upstream step turns everything downstream red.
+- Example: the bioimpedance tab asks about `plot_smmi_norms`, `load_json` and the `pandas.read_excel` call that writes `Demographics`: about 3 of 29, so the build should drop from about 40 s to a few seconds. The `main` tab's box holds 13 steps plus their upstream, so main gains less.
+- The membership owner stays `scope_filter.node_scope`; the upstream walk reuses the cascade's own edges (`propagate_run_states`' inputs). No second owner of "what is on this tab".
+- A step that wasn't asked has no colour at all, never a default green. Any reader that finds one missing logs it at WARN (that would be a bug in the set chosen above).
+- Layer: GUI (which canvas nodes to ask about). scidb's check itself is unchanged.
+
+**3b. Batch the per-step queries inside the check (scidb), after 3a is measured.** `expected_invocations` (8–15 s of the check) and its `pinned_defaults` (5–12 s) still run one set of queries per step; batch them across the steps asked about.
+
+**3c. Function hashes (scidb), only if still visible after 3a/3b.** `function_hash` grew from about 2 s to 3–5 s per build; hash each function once per build.
+
+Removed from this phase (from the evidence):
+- ~~Share one `pathinput_discover` walk per build~~: each walk now costs 0.02–0.13 s.
+- ~~The second `scidb_current_record()` read~~: closed. The 2026-12-21 log shows one read per build in 7 of 8 builds (it was 2–6 while builds overlapped).
+
+## Risks of 3a (adversarial pass)
+- **Two owners?** No: tab membership stays `scope_filter.node_scope`, box contents stay `scope_service._steps_inside`, the upstream walk uses the cascade's own inputs.
+- **History leaking into live state?** A step that wasn't checked gets no colour, never an old or default one; a reader that finds one missing logs WARN.
+- **New bug class:** a reader that needs a colour from outside the chosen set (for example a variable drawn here whose producer sits on another tab). It's covered by including every step upstream of what's drawn; the WARN catches anything missed.
+- **Database or Python?** The set is chosen in Python from data the build already holds; the check itself (SQL) just runs fewer times.
+- **What gets deleted:** nothing user-visible. The build stops computing colours it then threw away.
 
 ## Deliberately not doing
 - No cache of finished graphs across requests. The graph also depends on source files, the function registry and the file system, not just the db revision, so a revision-keyed cache would show stale state. Revisit only if Phases 1–3 leave a lone build too slow.
 - No change to one-thread-per-request in `server.py`.
 
 ## Logging (NOTE 2)
+- 3a: one INFO per build: `[run_state] scope=… checking N of M call site(s): D drawn, B inside pipeline boxes, U upstream (skipped: …first 5 names)`, and a WARN if any reader asks for the colour of a step that wasn't checked.
 - One INFO line per `get_pipeline` request: `built` / `joined in-flight build` / `abandoned`, with waiter count and build ms.
 - Client `report_canvas_refresh` gains `coalesced` (requests folded into this one).
 - `RPC >> get_pipeline` already logs the start; keep it so a pile-up is visible from the first line.
 
 ## Tests (targeted only)
+- 3a: a tab whose step's upstream producer sits on another tab and is red still draws that step red; a pipeline box still rolls up its members' colours; a tab with 2 steps asks scidb about only those plus their upstream (assert the call-site list). `scistack-gui/tests/test_get_pipeline_statement_budget.py`: add a scoped build with a lower budget. Existing colour tests to run: `scistack-gui/tests/test_colour_vs_chip_log.py` and `scistack-gui/tests/test_library_fork_chain.py` (a step's red must not reach another canvas).
 - Service: 5 concurrent same-key requests run `build_graph` once; a dirty mark mid-build causes exactly one rebuild; different scopes do not share.
 - Service: an abandoned key stops at the next cut point and writes nothing.
 - Frontend unit: 6 rapid scope switches send at most 2 `get_pipeline` calls and draw the last scope.
 - One e2e journey: switch across 4 hypothesis tabs quickly, assert the final canvas and the request count from the log.
 
 ## Order and check
-- Phase 1, then you rerun the tab-switching session and send the log; Phase 2 and 3 are decided from that.
+- Phase 1 (done), then 3a, then a new log on your AFL tabs to measure; 3b and 3c are decided from that. Phase 2 waits for a log with rapid tab switching (none so far).
+
+## CI tripwires
+- `scistack-gui/tests/test_get_pipeline_statement_budget.py` (the budget should drop; lower it).
+- `scistack-gui/tests/test_library_fork_chain.py` and `test_library_share.py` (cross-canvas colour).
+- GUI bundles: 3a is backend-only, so no rebuild.
+
+## Decisions
+- **D1. After 3a, go straight on to 3b, or measure first?** (a) Measure on a new AFL log, then decide 3b/3c; (b) do 3a and 3b together. **Recommend (a):** 3a may remove most of the cost on small tabs, and 3b is a bigger scidb change.
+
+## Not in this plan
+- The export collision of 2026-12-21 (`export_pipeline` failed with \"connection is busy\" while a canvas build ran): set aside for now, by your call.
 
 ## Status (2026-12-18): Phase 1 done, Phases 2 and 3 wait for a new log
 - Server: `pipeline_service.get_pipeline_graph` runs one build per (db, scope, options) with one queued behind it (`_running` / `_queued`).
@@ -56,3 +92,18 @@
 - Done: `DuckConnection.table_exists` remembers its answers until a statement that may add or remove a table runs (`sciduckdb.append_only.may_change_tables`, checked in `GuardedConnection`, which every statement passes) or the file is reopened. `VersionedStore.table_exists` now asks it instead of running its own query. populated_db build: 126 -> 101 statements; `BUDGET` lowered to 111. Tests: `sciduckdb/tests/test_table_exists_memo.py`.
 - No change needed: the second `scidb_current_record()` read. The log shows 41 "re-read after a write" against only 11 writes (adoption rows from the builds themselves). `write_count` is per connection, so each build's write made every other concurrent build read again. With one build at a time (Phase 1) that cause is gone; check the `[current_record] snapshot served … from N read(s)` line in the next log.
 - Not started: batching the per-call-site queries (`pinned_defaults`, `variant_configs`, `_build_upstream_closure`), sharing one `pathinput_discover` walk per build.
+
+## Evidence (2026-12-21 logs)
+- 8 + 4 builds, one at a time (Phase 1 holds), 15–45 s each, lock wait 0–63 ms, about 1,240–1,300 statements each.
+- `check_multiple_nodes_state: 29 call site(s), 295 combo(s)` on every tab, 9–29 s: `expected_invocations` 8–15 s, `pinned_defaults` 5–12 s, `function_hash` 1.4–5.3 s, `discovery_gate` 1.2–3.1 s.
+- Phase 2: only 3 tab switches, none rapid; no evidence for or against.
+
+## Status of 3a (2026-12-21): done, not yet measured on the AFL project
+- `graph_service._steps_to_check` chooses the steps; `_compute_run_states(only=…)` asks scidb about those. scidb is unchanged.
+- "Drawn on this tab" is read through `scope_filter.resolve_scope_view`, not `node_scope` as written above: it is the narrowing the finished graph goes through, and a step can be drawn on several tabs, for which `node_scope` names only one. Box contents: `scope_service._steps_inside` (through `steps_inside_placements`). Upstream: `run_state.with_upstream`, over the cascade's own edges.
+- Two additions to the set the plan named: the producers of variables drawn here without their step, and, for a hand-placed step that has never run, every step of the same function (its colour is read from whichever step recorded its wiring, possibly on another tab).
+- Hidden steps and old wirings are no longer asked about: the cascade already ignored them.
+- Not asked = no `run_state`, for steps and for variables a skipped step produces; WARN `needs the colour of N node(s) that were not checked` from the canvas, a pipeline box or a never-run node.
+- Statement budget: `main` of the test project draws every step, so its budget stays 111; a tab that draws no step has its own, 87 (79 measured).
+- Tests: `tests/test_steps_to_check.py` (includes: every canvas draws the colours a full check gives), `tests/test_get_pipeline_statement_budget.py`.
+- To measure: `[run_state] scope=… checking N of M call site(s)` beside `[pipeline] get_pipeline scope=…: built in N ms` in the next log.

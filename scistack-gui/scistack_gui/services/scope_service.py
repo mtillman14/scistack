@@ -1020,6 +1020,30 @@ def _steps_inside(child_id: str, by_canvas: dict, children_of: dict, seen=()) ->
     return steps
 
 
+def steps_inside_placements(db, scope_id: str, step_ids, vis) -> set[str]:
+    """Which of *step_ids* (function node ids) sit inside a submodule placed
+    on *scope_id*, at any depth: exactly the steps whose states
+    :func:`build_pipeline_nodes` rolls up into those placements."""
+    from scistack_gui.stores import pipeline_store as ps
+
+    if scope_id not in vis.use_parent.values():
+        return set()
+    children_of = _children_of(ps.get_pipeline_uses(db))
+    by_canvas = _steps_by_canvas(dict.fromkeys(step_ids, ""), vis)
+    inside: set[str] = set()
+    for child_id in children_of.get(scope_id, ()):
+        inside |= set(_steps_inside(child_id, by_canvas, children_of))
+    return inside
+
+
+def _children_of(uses: list[dict]) -> dict[str, list[str]]:
+    """``{canvas: [submodule placed on it, ...]}``."""
+    out: dict[str, list[str]] = {}
+    for u in uses:
+        out.setdefault(u["parent_pipeline_id"], []).append(u["child_pipeline_id"])
+    return out
+
+
 def submodule_canvases(db, nodes: list, edges: list) -> "tuple[dict, dict]":
     """``({submodule id: (nodes, edges)}, {use id: submodule id})``: what every
     placed submodule's canvas draws, from the build's full graph before it
@@ -1124,6 +1148,7 @@ def build_pipeline_nodes(
     fn_disconnected: "dict | None" = None,
     inner: "tuple[dict, dict] | None" = None,
     port_wiring=None,
+    unchecked=frozenset(),
 ) -> list[dict]:
     """The pipelineNode entries for one canvas: one per use row on
     ``scope_id``, carrying the child's name, binding, ports and, given the
@@ -1147,6 +1172,10 @@ def build_pipeline_nodes(
       ``"warning"`` while ``ports.runnable_routes`` over *inner*
       (:func:`submodule_canvases`) finds a route from a start to an output
       port, else ``"error"``.
+
+    *unchecked*: function node ids whose state this build did not ask for
+    (``graph_service._steps_to_check``). One of them inside a placement here is
+    a bug in that choice and is logged; the rollup leaves it out.
     """
     from scistack_gui.domain.run_state import placement_state
     from scistack_gui.stores import layout as layout_store
@@ -1165,10 +1194,10 @@ def build_pipeline_nodes(
     off_by_canvas: dict = {}
     children_of: dict[str, list[str]] = {}
     if fn_states is not None or fn_disconnected:
-        for u in ps.get_pipeline_uses(db):
-            children_of.setdefault(u["parent_pipeline_id"], []).append(u["child_pipeline_id"])
+        children_of = _children_of(ps.get_pipeline_uses(db))
     if fn_states is not None:
         by_canvas = _steps_by_canvas(fn_states, vis)
+    unchecked_by_canvas = _steps_by_canvas(dict.fromkeys(unchecked, ""), vis)
     if fn_disconnected:
         off_by_canvas = _steps_by_canvas(fn_disconnected, vis)
     canvases, child_of_use = inner if inner is not None else ({}, {})
@@ -1197,6 +1226,13 @@ def build_pipeline_nodes(
         }
         if fn_states is not None:
             steps = _steps_inside(child_id, by_canvas, children_of)
+            missing = _steps_inside(child_id, unchecked_by_canvas, children_of)
+            if missing:
+                logger.warning(
+                    "[run_state] placement %s on scope=%s needs the colour of %d step(s) "
+                    "that were not checked: %s",
+                    use["use_id"], scope_id, len(missing), sorted(missing)[:5],
+                )
             state, deciding = placement_state(steps)
             if state is not None:
                 data["run_state"] = state

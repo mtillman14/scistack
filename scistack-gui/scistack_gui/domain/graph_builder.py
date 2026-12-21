@@ -404,6 +404,7 @@ def group_call_sites_by_wiring(
     hidden_edge_ids: "set[str] | frozenset[str]" = frozenset(),
     hidden_node_ids: "set[str] | frozenset[str]" = frozenset(),
     removed_constants: "dict[FnKey, set[str]] | None" = None,
+    unchecked: "set[FnKey] | frozenset[FnKey]" = frozenset(),
 ) -> tuple[AggregatedData, dict[str, str], dict[str, list[str]]]:
     """Re-key the aggregated call-site data to (fn_name, node token) groups.
 
@@ -426,6 +427,10 @@ def group_call_sites_by_wiring(
             are history: no port, line or variant row of the removed
             arguments, and their state does not colour the node. A node with
             nothing else is red, its function has not run as it reads now.
+        unchecked: grouped keys whose own state was not asked for, because
+            the canvas being built does not need them
+            (``graph_service._steps_to_check``). They get no state at all,
+            not even the "pending" of a value not run yet.
 
     Returns:
         (grouped AggregatedData,
@@ -681,7 +686,7 @@ def group_call_sites_by_wiring(
     group_own_states = {
         gkey: min(states, key=lambda s: _STATE_WORST_ORDER.get(s, 0))
         for gkey, states in group_member_states.items()
-        if states
+        if states and gkey not in unchecked
     }
     # Same rule as pass 1 (graph_service.build_graph): the cascade follows the
     # edges visible on the canvas, drawn ones included. Applied again here
@@ -1420,12 +1425,17 @@ def build_variable_nodes(
     record_counts: dict[str, int],
     run_states: dict[str, str],
     variants: dict[str, dict] | None = None,
+    unchecked: "set[str] | frozenset[str]" = frozenset(),
 ) -> list[dict]:
     """Build React Flow variable nodes.
 
     ``total_records`` stays the pooled count of every variant; ``variant``
     (``variant_cards_service.canvas_variants``) carries the current card(s)
     the node shows instead, when there is one.
+
+    A variable with no producer has no entry in *run_states* and is green. One
+    in *unchecked* (node ids) has a producer whose state was not asked for, so
+    it gets no ``run_state`` at all.
     """
     logger.info(
         "[graph_builder] build_variable_nodes: building %d variable node(s)",
@@ -1439,8 +1449,8 @@ def build_variable_nodes(
         }
         if variants and vtype in variants:
             data["variant"] = variants[vtype]
-        state = run_states.get(var_node_id(vtype), "green")
-        data["run_state"] = state
+        if var_node_id(vtype) not in unchecked:
+            data["run_state"] = run_states.get(var_node_id(vtype), "green")
         nodes.append(
             {
                 "id": var_node_id(vtype),

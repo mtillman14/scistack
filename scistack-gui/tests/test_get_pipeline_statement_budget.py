@@ -32,3 +32,21 @@ def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys
         print("\n" + tally.summary(top=15))
     if BUDGET is not None:
         assert tally.count <= BUDGET, tally.summary(top=10)
+
+
+#: Statements a tab that draws none of the steps may run. Below ``BUDGET``
+#: because its steps are not checked (3a of the plan above). Measured 79 on
+#: 2026-12-21, plus ~10% headroom.
+EMPTY_TAB_BUDGET = 87
+
+
+def test_a_tab_that_draws_no_step_does_not_pay_for_them(populated_db, capsys):
+    from scistack_gui.stores import pipeline_store
+
+    tab = pipeline_store.create_hypothesis(populated_db, "empty")
+    get_pipeline_graph(populated_db, tab)
+    with statement_tally("get_pipeline") as tally:
+        get_pipeline_graph(populated_db, tab)
+    with capsys.disabled():
+        print("\n" + tally.summary(top=3))
+    assert tally.count <= EMPTY_TAB_BUDGET, tally.summary(top=10)

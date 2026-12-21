@@ -15,6 +15,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from scidb.store.database import DatabaseManager
 from scidb.model.roles import endpoint_kind
@@ -566,6 +567,148 @@ def fn_registry_for(fn_names) -> dict:
     return fn_registry
 
 
+@dataclass(frozen=True)
+class _StepsToCheck:
+    """Which steps one canvas build asks scidb about (:func:`_steps_to_check`)."""
+
+    #: Call sites to ask about.
+    fkeys: frozenset
+    #: Grouped keys ``(fn, node token)`` NOT asked about: they have no colour.
+    unchecked_steps: frozenset
+    #: The function and variable node ids that have no colour because of it.
+    unchecked_ids: frozenset
+
+
+def _steps_to_check(
+    db,
+    pipeline_id: str,
+    agg,
+    *,
+    token_for,
+    cascade_inputs: dict[tuple, dict],
+    left_out: set[tuple],
+    edge_view,
+) -> _StepsToCheck:
+    """The steps whose colour the canvas *pipeline_id* needs, so the build
+    does not check every step in the project to draw two of them
+    (.claude/plan-get-pipeline-pileup.md, 3a):
+
+    1. the steps drawn here, and the producers of the variables drawn here;
+    2. the steps inside submodules placed here (a placement's colour is rolled
+       up from them);
+    3. for a never-run node in 1 or 2, every step of the same function: its
+       colour is that of whichever node history recorded its wiring under;
+    4. everything upstream of those.
+
+    Owns none of the memberships: "drawn here" is
+    ``scope_filter.resolve_scope_view`` (the narrowing the finished graph goes
+    through), "inside" is ``scope_service.steps_inside_placements``, and
+    "upstream" follows the cascade's own edges (*cascade_inputs* and
+    ``outputs_with_manual_edges``). *left_out*: call sites the cascade ignores
+    (hidden, superseded), never asked about.
+
+    Decided per NODE: a node's colour is the worst of its call sites', so they
+    are asked about all together or not at all.
+    """
+    from scistack_gui import ids
+    from scistack_gui.domain import graph_builder as gb
+    from scistack_gui.domain.run_state import input_types, with_upstream
+    from scistack_gui.domain.scope_filter import resolve_scope_view
+    from scistack_gui.services.scope_service import steps_inside_placements
+
+    # --- The project's steps, as nodes, with the edges the cascade follows ---
+    pi_by_fkey = gb.path_input_bindings_by_fkey(agg.path_inputs)
+    members: dict[tuple, list[tuple]] = {}
+    inputs: dict[tuple, set] = {}
+    outputs: dict[tuple, set] = {}
+    for fkey, params in agg.fn_input_params.items():
+        if fkey in left_out:
+            continue
+        fn = fkey[0]
+        fn_outs = agg.fn_outputs.get(fkey, set())
+        step = (fn, token_for(fn, gb.wiring_id(fn, params, fn_outs, pi_by_fkey.get(fkey, {}))))
+        members.setdefault(step, []).append(fkey)
+        inputs.setdefault(step, set()).update(input_types(cascade_inputs[fkey]))
+        outputs.setdefault(step, set()).update(fn_outs)
+    outputs = gb.outputs_with_manual_edges(outputs, edge_view.wiring_list, edge_view.manual_nodes)
+    step_of_id = {fn_node_id(*step): step for step in members}
+
+    # --- What this canvas draws, by the same narrowing the graph gets ---
+    vis = edge_view.visibility
+    never_run = {
+        nid: meta["label"]
+        for nid, meta in edge_view.manual_nodes.items()
+        if meta.get("type") == "functionNode" and ids.strip_placement(nid) not in step_of_id
+    }
+    candidates = [{"id": nid, "step": step} for nid, step in step_of_id.items()]
+    candidates += [{"id": nid, "never_run": fn} for nid, fn in never_run.items()]
+    candidates += [{"id": var_node_id(v), "variable": v} for v in agg.all_var_types]
+    # A hand-placed variable box, before it folds into the variable's node.
+    candidates += [
+        {"id": nid, "variable": meta["label"]}
+        for nid, meta in edge_view.manual_nodes.items()
+        if meta.get("type") == "variableNode"
+    ]
+    # A row stored under a placed id (``var__X::scope``) is left out of the rows
+    # asked: its id names its canvas, and the finished graph has folded it into
+    # ``var__X`` by the time it is narrowed (a row's id must be bare there).
+    rows = {
+        nid: meta
+        for nid, meta in edge_view.manual_nodes.items()
+        if ids.parse_placement_id(nid) is None
+    }
+    here, _ = resolve_scope_view(
+        candidates, edge_view.drawn_list, pipeline_id, rows, vis.positions_by_scope
+    )
+    drawn = {n["step"] for n in here if "step" in n}
+    variables = {n["variable"] for n in here if "variable" in n}
+    inside_ids = steps_inside_placements(db, pipeline_id, [*step_of_id, *never_run], vis)
+    inside = {step_of_id[nid] for nid in inside_ids if nid in step_of_id}
+    never_run_fns = {n["never_run"] for n in here if "never_run" in n}
+    never_run_fns |= {never_run[nid] for nid in inside_ids if nid in never_run}
+    same_function = {step for step in members if step[0] in never_run_fns}
+
+    needed = with_upstream(drawn | inside | same_function, variables, inputs, outputs)
+    unchecked = set(members) - needed
+
+    def sites(steps) -> int:
+        return sum(len(members[s]) for s in steps)
+
+    skipped = sorted({fn for fn, _ in unchecked})
+    logger.info(
+        "[run_state] scope=%s checking %d of %d call site(s): %d drawn, %d inside pipeline "
+        "boxes, %d of a never-run node's function, %d upstream (skipped: %s)",
+        pipeline_id,
+        sites(needed),
+        len(agg.fn_input_params),
+        sites(drawn),
+        sites(inside - drawn),
+        sites(same_function - inside - drawn),
+        sites(needed - same_function - inside - drawn),
+        ", ".join(skipped[:5]) + (f", +{len(skipped) - 5} more" if len(skipped) > 5 else "")
+        or "none",
+    )
+    return _StepsToCheck(
+        fkeys=frozenset(f for step in needed for f in members[step]),
+        unchecked_steps=frozenset(unchecked),
+        unchecked_ids=frozenset(
+            {fn_node_id(*step) for step in unchecked}
+            | {var_node_id(v) for step in unchecked for v in outputs[step]}
+        ),
+    )
+
+
+def _warn_unchecked(reader: str, node_ids) -> None:
+    """A colour was needed that this build did not ask for: a bug in
+    :func:`_steps_to_check`'s choice, never a reason to guess a colour."""
+    node_ids = sorted(node_ids)
+    if node_ids:
+        logger.warning(
+            "[run_state] %s needs the colour of %d node(s) that were not checked: %s",
+            reader, len(node_ids), node_ids[:5],
+        )
+
+
 def _compute_run_states(
     db: DatabaseManager,
     fn_input_params: dict[tuple, dict],
@@ -576,9 +719,14 @@ def _compute_run_states(
     hidden_fkeys: set[tuple] | None = None,
     unproduced_outputs: dict[tuple, list[str]] | None = None,
     colour_rules_out: dict[str, str] | None = None,
+    only: "frozenset[tuple] | None" = None,
 ) -> dict[str, str]:
     """
     Compute run_state for every function and variable node.
+
+    ``only``, when given, is the call sites to ask about
+    (:func:`_steps_to_check`). It holds everything upstream of its members, so
+    their states are what a full check gives. The others get no state.
 
     ``colour_rules_out``, when given, is filled with
     ``{fn_node_id(fn, cid): "<why this call site has its colour>"}`` for the
@@ -632,9 +780,14 @@ def _compute_run_states(
     # split — and every sub-site takes that answer.
     from scistack_gui.domain.graph_builder import call_id_of
 
+    asked = [f for f in fn_input_params if only is None or f in only]
+    asked_sites = {(fn_name, call_id_of(cid)) for fn_name, cid in asked}
     outputs_by_site: dict[tuple, set] = {}
+    # Over ALL sub-sites of an asked call site, asked themselves or not.
     for fkey in fn_input_params:
         fn_name, cid = fkey
+        if (fn_name, call_id_of(cid)) not in asked_sites:
+            continue
         outputs_by_site.setdefault((fn_name, call_id_of(cid)), set()).update(
             fn_outputs.get(fkey, set())
         )
@@ -661,7 +814,7 @@ def _compute_run_states(
 
     # Convert results to fn_own_state format (FnKey → state)
     fn_own_state: dict[tuple, str] = {}
-    for fkey in fn_input_params:
+    for fkey in asked:
         fn_name, cid = fkey
         node_id = fn_node_id(fn_name, call_id_of(cid or ''))
         if node_id in state_results:
@@ -1136,8 +1289,34 @@ def build_graph(
     # Why each function node has its colour, for the colour-vs-chip
     # diagnostics (step_status_service.log_colour_vs_chip, plan stage 2a).
     colour_rules: dict[str, str] = {}
+    unchecked_steps: frozenset = frozenset()
+    unchecked_ids: frozenset = frozenset()
     if with_run_states:
         logger.info("[pipeline] Computing run states (delegating to run_state)")
+        left_out = gb.hidden_fn_fkeys(
+            agg.fn_input_params,
+            agg.fn_outputs,
+            agg.path_inputs,
+            hidden_ids,
+            token_for,
+        ) | gb.superseded_fkeys(
+            # Nor does a wiring the node has moved on from colour anything.
+            agg.fn_input_params,
+            agg.fn_outputs,
+            agg.path_inputs,
+            token_for=token_for,
+            is_current=identity.is_current,
+        )
+        to_check = _steps_to_check(
+            db,
+            pipeline_id,
+            agg,
+            token_for=token_for,
+            cascade_inputs=state_input_params,
+            left_out=left_out,
+            edge_view=edge_view,
+        )
+        unchecked_steps, unchecked_ids = to_check.unchecked_steps, to_check.unchecked_ids
         with within_canvas_facts(facts.on(pipeline_id)):
             run_states = _compute_run_states(
                 db,
@@ -1145,21 +1324,7 @@ def build_graph(
                 agg.fn_outputs,
                 disconnected_fkeys,
                 propagation_input_params=state_input_params,
-                hidden_fkeys=gb.hidden_fn_fkeys(
-                    agg.fn_input_params,
-                    agg.fn_outputs,
-                    agg.path_inputs,
-                    hidden_ids,
-                    token_for,
-                )
-                # Nor does a wiring the node has moved on from colour anything.
-                | gb.superseded_fkeys(
-                    agg.fn_input_params,
-                    agg.fn_outputs,
-                    agg.path_inputs,
-                    token_for=token_for,
-                    is_current=identity.is_current,
-                ),
+                hidden_fkeys=left_out,
                 unproduced_outputs=gb.unproduced_output_fkeys(
                     agg.fn_input_params,
                     agg.fn_outputs,
@@ -1169,6 +1334,7 @@ def build_graph(
                     manual_nodes=manual_nodes,
                 ),
                 colour_rules_out=colour_rules,
+                only=to_check.fkeys,
             )
         logger.info("[pipeline] computed run states for %d nodes", len(run_states))
     else:
@@ -1194,7 +1360,11 @@ def build_graph(
         token_for=token_for,
         is_current=identity.is_current,
         removed_constants=gb.removed_constants_by_fkey(agg, fn_arguments),
+        unchecked=unchecked_steps,
     )
+    # A variable with one checked producer and one unchecked has half an
+    # answer, which is none.
+    run_states = {nid: s for nid, s in run_states.items() if nid not in unchecked_ids}
     # A grouped node's colour is its worst member's (red < pending < green):
     # its rule is that member's, a red one first.
     colour_rules = {}
@@ -1398,7 +1568,7 @@ def build_graph(
         len(node_variants),
         (time.perf_counter() - t_variants) * 1000.0,
     )
-    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts, run_states, node_variants)
+    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts, run_states, node_variants, unchecked_ids)
     var_node_count = len(nodes)
     # The Parameter nodes drawn here show THIS canvas's unticked values.
     hidden_const_values: dict[str, set] = edge_view.visibility.hidden_values_on(pipeline_id)
@@ -1757,6 +1927,9 @@ def build_graph(
                 owners = [identity.node_by_wiring.get((fn_label, w)) for w in stated_wiring]
                 # An arm never run: the node as a whole has not done its work.
                 owner = None if None in owners else owners[0]
+                _warn_unchecked(
+                    f"never-run node {node_id}", {str(o) for o in owners} & unchecked_ids
+                )
                 states = {run_states.get(str(o)) or "red" for o in owners if o is not None}
                 manual_fn_state = states.pop() if owner is not None and len(states) == 1 else "red"
                 colour_rules[node_id] = (
@@ -1844,9 +2017,14 @@ def build_graph(
     if with_run_states and unrun_producers:
         from scistack_gui.domain.run_state import _STATE_ORDER, cascade_unrun_producers
 
+        # Steps with no colour take no part (nothing drawn here is downstream
+        # of one, _steps_to_check).
+        def _checked(by_step: dict) -> dict:
+            return {k: v for k, v in by_step.items() if k not in unchecked_steps}
+
         lowered = cascade_unrun_producers(
             run_states,
-            gb.input_params_with_manual_edges(
+            _checked(gb.input_params_with_manual_edges(
                 agg.fn_input_params,
                 agg.fn_outputs,
                 agg.fn_constants,
@@ -1855,10 +2033,10 @@ def build_graph(
                 token_for,
                 manual_nodes=manual_nodes,
                 hidden_edge_ids=hidden_edge_ids,
-            ),
-            gb.outputs_with_manual_edges(
+            )),
+            _checked(gb.outputs_with_manual_edges(
                 agg.fn_outputs, manual_edges_for_fn_lookup, manual_nodes
-            ),
+            )),
             unrun_producers,
         )
         for n in nodes:
@@ -1975,7 +2153,7 @@ def build_graph(
             inputs_changed,
         )
 
-    # Every step's state, on EVERY canvas, before the view narrows to this one:
+    # Every checked step's state, on EVERY canvas, before the view narrows to this one:
     # a placement's state is rolled up from the steps inside it
     # (scope_service.build_pipeline_nodes, run_state.placement_state).
     fn_states = (
@@ -2019,6 +2197,11 @@ def build_graph(
         nodes, edges, pipeline_id, manual_nodes, positions_by_scope
     )
     edge_tracer.check("resolve_scope_view", edges)
+    if with_run_states:
+        _warn_unchecked(
+            f"canvas {pipeline_id}",
+            {str(ids.strip_placement(n["id"])) for n in nodes} & unchecked_ids,
+        )
     # Config saved under a placement-qualified id (``...::scope``) is only
     # findable once the ids have been resolved -- build_function_nodes above
     # ran on bare ids. See gb.apply_placement_configs.
@@ -2093,6 +2276,7 @@ def build_graph(
         fn_disconnected=fn_disconnected,
         inner=inner,
         port_wiring=edge_view.port_wiring,
+        unchecked={nid for nid in unchecked_ids if nid.startswith(FN_ID_PREFIX)},
     )
     _annotate_port_defaults(db, nodes, manual_nodes, edge_view.port_wiring)
     from scistack_gui.domain.scope_filter import warn_dangling_edges

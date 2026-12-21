@@ -21,6 +21,52 @@ FnKey = tuple[str, str]
 """(fn_name, call_id) — see graph_builder.AggregatedData."""
 
 
+def input_types(params: dict) -> set[str]:
+    """The variable types one call site's (or node's) input params read.
+
+    A binding may be a LIST — EachOf, which a manual edge drawn beside a
+    still-visible history edge produces (graph_builder.manual_input_overrides).
+    Every source counts: if any producer of any of them is red, the consumer
+    cannot be current. Empty strings are unwired params and are dropped rather
+    than treated as a root variable.
+    """
+    types: set[str] = set()
+    for value in params.values():
+        if isinstance(value, (list, set, tuple)):
+            types.update(vt for vt in value if vt)
+        elif value:
+            types.add(value)
+    return types
+
+
+def with_upstream(
+    steps: set[FnKey],
+    variables: set[str],
+    inputs: dict[FnKey, set[str]],
+    outputs: dict[FnKey, set[str]],
+) -> set[FnKey]:
+    """*steps*, every producer of *variables*, and every step upstream of
+    either: what must have an own state for :func:`propagate_run_states` to
+    colour *steps* and *variables* correctly (a red producer turns everything
+    downstream red). *inputs* / *outputs* are ``{step: variable types}``, over
+    the same edges the cascade follows.
+    """
+    producers: dict[str, set[FnKey]] = {}
+    for step, types in outputs.items():
+        for vtype in types:
+            producers.setdefault(vtype, set()).add(step)
+    needed: set[FnKey] = set()
+    frontier = set(steps).union(*(producers.get(v, set()) for v in variables))
+    while frontier:
+        step = frontier.pop()
+        if step in needed:
+            continue
+        needed.add(step)
+        for vtype in inputs.get(step, ()):
+            frontier |= producers.get(vtype, set()) - needed
+    return needed
+
+
 def propagate_run_states(
     fn_own_states: dict[FnKey, str],
     fn_input_params: dict[FnKey, dict],
@@ -134,22 +180,9 @@ def propagate_run_states(
     fn_effective_state: dict[FnKey, str] = {}
     var_state: dict[str, str] = {}
 
-    # A binding may be a LIST — EachOf, which a manual edge drawn beside a
-    # still-visible history edge produces (graph_builder.manual_input_overrides).
-    # Every source counts: if any producer of any of them is red, the consumer
-    # cannot be current. Empty strings are unwired params and are dropped rather
-    # than treated as a root variable; both spellings resolved to "green" before,
-    # so this changes nothing except that `set(params.values())` no longer
-    # raises on an unhashable list.
-    fn_input_types: dict[FnKey, set] = {}
-    for fkey, params in fn_input_params.items():
-        types: set = set()
-        for value in params.values():
-            if isinstance(value, (list, set, tuple)):
-                types.update(vt for vt in value if vt)
-            elif value:
-                types.add(value)
-        fn_input_types[fkey] = types
+    fn_input_types: dict[FnKey, set] = {
+        fkey: input_types(params) for fkey, params in fn_input_params.items()
+    }
 
     remaining = set(fn_own_state.keys())
     logger.debug(
