@@ -131,3 +131,54 @@ class TestConcurrentFetch:
         errors = self._hammer(mixed, threads=6, iterations=25)
 
         assert not errors, f"concurrent mixed access raised: {errors[:3]}"
+
+    def test_the_commit_log_check_waits_its_turn(self, duck):
+        """It runs again after every reopen, beside whatever else is reading.
+        It took no lock until 2026-12-21: either side failed with "connection
+        is busy with another call"."""
+        duck.execute("CREATE TABLE t AS SELECT range AS a FROM range(50000)")
+
+        def both():
+            duck._commit_log_ready = None  # what reopen() does
+            duck.commit_log_present()
+            duck.fetchall("SELECT a % 7, count(*) FROM t GROUP BY 1")
+
+        errors = self._hammer(both, threads=6, iterations=40)
+
+        assert not errors, f"commit_log_present raised beside reads: {errors[:3]}"
+
+
+class TestEveryStatementHoldsTheLock:
+    def test_nothing_reaches_duckdb_without_it(self, duck):
+        """Each way in, with the connection watched."""
+        from sciduckdb import commit_log
+
+        real, unlocked = duck.con, []
+
+        class Watched:
+            def __getattr__(self, name):
+                if not duck._lock.locked():
+                    unlocked.append(name)
+                return getattr(real, name)
+
+        duck.con = Watched()
+        try:
+            duck.execute("CREATE SEQUENCE rev")
+            duck.execute(
+                f"CREATE TABLE {commit_log.COMMIT_LOG_TABLE} "
+                "(revision BIGINT DEFAULT nextval('rev'), writer VARCHAR, pid BIGINT)"
+            )
+            duck._commit_log_ready = None
+            assert commit_log.current_revision(duck) is None
+            duck.execute("CREATE TABLE t (a INTEGER)")
+            duck.execute("INSERT INTO t VALUES (1)")
+            assert commit_log.current_revision(duck) == 1, "the insert was logged"
+            duck.table_exists("t")
+            duck.fetchall("SELECT a FROM t")
+            duck.fetchone("SELECT a FROM t")
+            duck.fetchdf("SELECT a FROM t")
+            duck.fetch_table("SELECT a FROM t")
+            duck.fetchdf_if_open("SELECT a FROM t")
+        finally:
+            duck.con = real
+        assert unlocked == []

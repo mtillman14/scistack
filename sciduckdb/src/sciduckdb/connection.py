@@ -775,11 +775,31 @@ class DuckConnection:
 
     def commit_log_present(self) -> bool:
         """Whether this file has the ``_commit_log`` table (checked once per
-        connection, on the raw connection so it never marks a write)."""
+        connection, on the raw connection so it never marks a write).
+
+        Takes ``_lock``. Until 2026-12-21 it did not, so the check after each
+        reopen ran beside other threads' statements, and either side failed
+        with "connection is busy with another call" (16 GUI requests in three
+        days, mostly the refreshes right after a run)."""
         if self._commit_log_ready is None:
-            self._commit_log_ready = bool(
-                self.con.execute(commit_log.EXISTS_SQL, [commit_log.COMMIT_LOG_TABLE]).fetchall()
-            )
+            with self._lock:
+                return self._commit_log_present_locked()
+        return self._commit_log_ready
+
+    def _commit_log_present_locked(self) -> bool:
+        """:meth:`commit_log_present` for a caller that holds ``_lock``."""
+        if self._commit_log_ready is None:
+            try:
+                rows = self.con.execute(
+                    commit_log.EXISTS_SQL, [commit_log.COMMIT_LOG_TABLE]
+                ).fetchall()
+            except Exception:
+                logger.exception(
+                    "commit_log_present FAILED thread=%d tx_owner=%s",
+                    threading.get_ident(), self._tx_owner,
+                )
+                raise
+            self._commit_log_ready = bool(rows)
             logger.debug(
                 "[commit_log] %s table %s on %s",
                 commit_log.COMMIT_LOG_TABLE,
@@ -792,7 +812,7 @@ class DuckConnection:
         """Append one ``_commit_log`` row on the raw connection (never through
         ``execute``, so the append does not mark a write itself). Skipped on a
         file without the table. Call with ``_lock`` held."""
-        if not self.commit_log_present():
+        if not self._commit_log_present_locked():
             return
         writer, pid = commit_log.writer_kind(), os.getpid()
         row = self.con.execute(commit_log.INSERT_SQL, [writer, pid]).fetchone()
