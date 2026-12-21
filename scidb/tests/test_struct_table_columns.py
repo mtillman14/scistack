@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import scifor as _scifor
-from scidb import BaseVariable, configure_database
+from scidb import BaseVariable, ColumnTypeChangedError, configure_database
 
 SCHEMA = ["subject", "trial"]
 
@@ -171,3 +171,55 @@ def test_a_field_holding_a_number_in_some_rows_and_a_vector_in_others(db):
     np.testing.assert_array_equal(by_trial[1], [0.0147])
     np.testing.assert_array_equal(by_trial[2], [1.0, 2.0, 3.0])
     np.testing.assert_array_equal(by_trial[3], [0.0112])
+
+
+# ---------------------------------------------------------------------------
+# A later save whose every row has one stance (scistack-debug.log 2026-12-21)
+# ---------------------------------------------------------------------------
+
+
+def _stances(start_stop, durations) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"side": ["L"], "segmented_data": _cells([{"ss": start_stop, "dur": durations}])}
+    )
+
+
+def _stances_of(trial) -> dict:
+    return SegmentedEmg.load(subject=1, trial=trial).data["segmented_data"].iloc[0]
+
+
+FULL = np.array([[1.0, 2.0], [3.0, 4.5], [5.0, 6.0]])
+
+
+def test_a_later_save_of_single_stances_fits_the_stored_columns(db):
+    """MATLAB hands a 1x2 over as a vector and a 1x1 as a number."""
+    SegmentedEmg.save(_stances(FULL, np.array([1.0, 1.5, 1.0])), subject=1, trial=1)
+    before = _stored_types(db)
+
+    SegmentedEmg.save(_stances(np.array([3.55, 4.2]), 0.65), subject=1, trial=2)
+    # The stored metadata survived the wrapped save: a full one still fits.
+    SegmentedEmg.save(_stances(FULL * 2, np.array([2.0, 3.0, 2.0])), subject=1, trial=3)
+
+    assert _stored_types(db) == before
+    np.testing.assert_array_equal(_stances_of(1)["ss"], FULL)
+    np.testing.assert_array_equal(_stances_of(2)["ss"], [[3.55, 4.2]])
+    np.testing.assert_array_equal(_stances_of(2)["dur"], [0.65])
+    np.testing.assert_array_equal(_stances_of(3)["ss"], FULL * 2)
+
+
+def test_a_later_vector_of_another_length_is_refused_with_its_value(db):
+    SegmentedEmg.save(_stances(FULL, np.array([1.0, 1.5])), subject=1, trial=1)
+
+    with pytest.raises(ColumnTypeChangedError, match=r"segmented_data\.ss.*7\.25"):
+        SegmentedEmg.save(
+            _stances(np.array([7.25, 8.0, 9.0]), np.array([1.0, 2.0])), subject=1, trial=2
+        )
+    np.testing.assert_array_equal(_stances_of(1)["ss"], FULL)
+
+
+def test_a_matrix_after_single_stances_is_still_refused(db):
+    """The stored records would have to change shape."""
+    SegmentedEmg.save(_stances(np.array([3.55, 4.2]), 0.65), subject=1, trial=1)
+
+    with pytest.raises(ColumnTypeChangedError):
+        SegmentedEmg.save(_stances(FULL, np.array([1.0, 1.5])), subject=1, trial=2)

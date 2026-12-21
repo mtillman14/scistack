@@ -426,6 +426,10 @@ def storage_to_python(value: Any, meta: dict) -> Any:
         dtype = np.dtype(meta.get("numpy_dtype", "float64"))
         ndim = meta.get("ndim", 1)
         if ndim >= 2:
+            if isinstance(value, (np.ndarray, list)) and len(value) == 0:
+                # np.stack refuses an empty list of rows.
+                hint = meta.get("shape_hint") or [None, 0]
+                return np.empty((0, hint[1]), dtype=dtype)
             # DuckDB returns an ndarray of ndarrays, or one 2-D masked array
             # when an element is NULL. The NaN restoration engages ONLY when a
             # mask is actually present: matrix shape through this branch is
@@ -878,6 +882,60 @@ def _numbers_among_vectors(present: list, col_name: Any) -> "tuple[str, dict] | 
     return _infer_duckdb_type(vectors[0].astype(dtype))
 
 
+def _vectors_among_matrices(present: list, col_name: Any) -> "tuple[str, dict] | None":
+    """The type of a column whose non-empty cells are 2-D numeric matrices AND
+    1-D numeric vectors: a matrix column, each vector stored as a matrix of
+    one row (_vector_cell_to_storage). ``None`` for any other column.
+
+    MATLAB hands every vector over as 1-D (to_python.m), so an N x 2 matrix
+    with N = 1 arrives as a vector of length 2. Real case, scistack-debug.log
+    2026-12-21: ``seconds.gaitPhases.leftStanceStartStop``, one trial with a
+    single stance. A vector is a row only when its length is the column count
+    every matrix shares; otherwise its orientation is unknown and the save is
+    refused here, by name, instead of by a DuckDB cast error.
+    """
+    matrices, vectors = [], []
+    for value in present:
+        if not isinstance(value, (np.ndarray, list)):
+            return None
+        try:
+            array = np.asarray(value)
+        except ValueError:  # a ragged list
+            return None
+        if array.dtype.kind not in "fiub" or array.ndim not in (1, 2):
+            return None
+        (matrices if array.ndim == 2 else vectors).append(array)
+    if not matrices or not vectors:
+        return None
+    # An empty cell (MATLAB's [] is 0 x 0) fits either kind of column.
+    matrices = [m for m in matrices if m.size]
+    vectors = [v for v in vectors if v.size]
+    if not matrices and not vectors:
+        return None
+    dtype = np.result_type(*{a.dtype for a in matrices + vectors})
+    if not matrices:
+        return _infer_duckdb_type(vectors[0].astype(dtype))
+    matrix_type = _infer_duckdb_type(matrices[0].astype(dtype))
+    if not vectors:
+        return matrix_type
+    widths = sorted({m.shape[1] for m in matrices})
+    lengths = sorted({v.size for v in vectors})
+    if lengths != widths:
+        raise TypeError(
+            f"column {col_name!r} holds {len(vectors)} vector(s) of length "
+            f"{lengths} among {len(matrices)} matrices with {widths} column(s): "
+            f"a vector can only be stored as a one-row matrix when its length "
+            f"is the column count of every matrix"
+        )
+    logger.info(
+        "infer_data_columns: column %r holds %d vector(s) among matrices "
+        "(%d of %d cells, %d columns each) -> a matrix column; each "
+        "vector is stored as a matrix of one row",
+        col_name, len(vectors), len(vectors), len(present), widths[0],
+    )
+    return matrix_type
+
+
 def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     """The DuckDB type of one DataFrame column, judged over the WHOLE batch.
 
@@ -894,6 +952,8 @@ def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     - any non-empty cell a string -> VARCHAR (numbers in it stored as text)
     - numbers among 1-D numeric vectors -> a vector column
       (``_numbers_among_vectors``)
+    - 1-D numeric vectors among matrices -> a matrix column
+      (``_vectors_among_matrices``)
     - other array / list / dict / datetime cells -> the first non-empty
       cell's type, as before
     - a datetime64 column (naive or tz-aware), or an object column whose
@@ -923,6 +983,8 @@ def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
         first = first.item()
     if any(isinstance(v, (np.ndarray, list, tuple, dict)) for v in present):
         mixed = _numbers_among_vectors(present, col_name)
+        if mixed is None:
+            mixed = _vectors_among_matrices(present, col_name)
         if mixed is not None:
             return mixed
         # to_python.m sends array cells as Python lists (via .tolist()).
@@ -1115,8 +1177,14 @@ def column_type_change(stored_type: str, incoming_type: str) -> str:
       DOUBLE (user decision D1, 2026-10-22: no stored number changes value).
     - ``"as_text"``: a VARCHAR column receives numbers; they are stored as
       text (user decision D2, 2026-10-22).
-    - ``"refuse"``: anything else (text into a numeric column, scalar vs
-      array, temporal vs number). The save is refused, nothing written.
+    - ``"wrap"``: numbers into a vector column, or vectors into a matrix
+      column: each is stored as a vector of length 1 / a matrix of one row
+      (``_vector_cell_to_storage``), as in a save that holds both. The element
+      type must hold the values. A vector is a row only when its length is the
+      matrices' column count; that check needs the data, so it is the caller's.
+    - ``"refuse"``: anything else (text into a numeric column, an array into
+      a scalar column, temporal vs number). The save is refused, nothing
+      written.
 
     A stored column that is still EMPTY takes any type; that check needs the
     data, so it is the caller's (scidb ``_reconcile_column_types``).
@@ -1127,6 +1195,12 @@ def column_type_change(stored_type: str, incoming_type: str) -> str:
         return "same"
     s_cat, s_depth = _storage_signature(s)
     i_cat, i_depth = _storage_signature(i)
+    if s_depth == i_depth + 1 and s_depth <= 2 and s_cat == i_cat == "numeric":
+        element, values = s.replace("[]", "").strip(), i.replace("[]", "").strip()
+        if element == values or (
+            element != "BOOLEAN" and column_type_change(element, values) == "same"
+        ):
+            return "wrap"
     if s_depth != i_depth:
         return "refuse"
     if s_depth == 0 and s in _INTEGER_DDB_TYPES and (
@@ -1180,10 +1254,17 @@ def record_schema_mismatch(
     return None
 
 
-def _vector_cell_to_storage(value: Any) -> Any:
+def _vector_cell_to_storage(value: Any, ndim: int = 1) -> Any:
     """One cell of an array column of a table, as DuckDB takes it: a list.
     A lone number (Python or numpy scalar, 0-d array) in such a column is a
-    list of length 1 (``_numbers_among_vectors``)."""
+    list of length 1 (``_numbers_among_vectors``). In a matrix column
+    (``ndim`` 2) a non-empty vector is one row (``_vectors_among_matrices``)."""
+    if ndim == 2 and (
+        isinstance(value, list) or (isinstance(value, np.ndarray) and value.ndim)
+    ):
+        cell = value.tolist() if isinstance(value, np.ndarray) else value
+        is_vector = bool(cell) and not isinstance(cell[0], (list, np.ndarray))
+        return [cell] if is_vector else cell
     if isinstance(value, np.ndarray):
         return value.tolist() if value.ndim else [value.item()]
     if isinstance(value, list):
@@ -1261,7 +1342,9 @@ def bulk_df_to_storage_rows(df_list: list, record_ids: list, dtype_meta: dict) -
             n_nan = count_nan_array_elements(vals)
             if n_nan:
                 nan_counts[col] = n_nan
-            col_arrays[col] = [_vector_cell_to_storage(v) for v in vals]
+            col_arrays[col] = [
+                _vector_cell_to_storage(v, col_meta.get("ndim", 1)) for v in vals
+            ]
         elif ptype in ("dict", "json_fallback"):
             col_arrays[col] = [json.dumps(_convert_for_json(v)) for v in raw.to_numpy()]
         elif ptype == "list":

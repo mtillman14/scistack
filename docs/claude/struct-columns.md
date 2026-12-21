@@ -104,7 +104,33 @@ Not covered: numbers beside length-1 arrays only (typed from the first cell,
 either type stores them), text beside vectors, numbers beside matrices.
 
 Once a column is stored as a scalar column with values, a later save of
-vectors is refused (`column_type_change`: scalar vs array).
+vectors is refused (`column_type_change`: array into a scalar column). The
+other way round fits: see "A later save of single rows only" below.
+
+## Vectors beside matrices
+
+`_vectors_among_matrices` (2026-12-21): `to_python.m` hands every MATLAB
+vector over as 1-D, so an N x 2 field with N = 1 (`leftStanceStartStop` of a
+trial with one stance) arrives as a vector of length 2 beside matrices. The
+column is a matrix column; the vector is stored, and loads back, as a matrix
+of one row. This holds only when the vector's length is the column count of
+every matrix; otherwise the save raises a `TypeError` naming the column. An
+empty cell (`[]`, 0 x 0) fits a vector or a matrix column.
+
+## A later save of single rows only
+
+A save in which EVERY row has one stance holds only numbers and vectors, so on
+its own it is typed `DOUBLE` / `DOUBLE[]`. The stored column decides
+(`column_type_change`: `wrap`, applied by `_reconcile_column_types`): numbers
+go into a `DOUBLE[]` column as vectors of length 1, vectors into a `DOUBLE[][]`
+column as one-row matrices when their length is the column count of every
+stored matrix (`_fits_wrapped` reads it from the data). Refused when the
+element type cannot hold the values (2.5 into `BIGINT[]`).
+
+Not covered: the other order. When the FIRST save has only single rows, the
+column is stored as `DOUBLE` / `DOUBLE[]`, and a later save of vectors /
+matrices is refused with `ColumnTypeChangedError`: the stored records would
+have to change shape.
 
 ## Limits
 
@@ -150,3 +176,4 @@ records only.
 - `scimatlab/tests/matlab/scidb/TestTableRoundTrip.m`:
   `test_save_struct_column_one_duckdb_column_per_field`,
   `test_foreach_distribute_struct_column_with_one_sample_row`
+- `sciduckdb/tests/test_mixed_vector_matrix_cells.py`: vectors beside matrices

@@ -19,6 +19,7 @@ from scidb.model.variable import BaseVariable
 from scidb.store.db_helpers import _colliding_locations
 from scidb.store.db_helpers import _sample_values
 from sciduckdb import column_type_change
+from sciduckdb import expand_struct_columns
 from sciduckdb import storage_column_types
 from sciduckdb import stored_tz_companions
 from sciduckdb import tz_companions
@@ -249,6 +250,38 @@ class SaveMixin:
         )[0]
         return {col for col, n in zip(col_types, counts) if n == 0}
 
+    def _fits_wrapped(
+        self: "DatabaseManager", table_name: str, col: str, s_type: str,
+        s_meta: "dict | None", frames: list,
+    ) -> bool:
+        """Whether this save's values of ``col`` can be stored one level
+        deeper (sciduckdb ``column_type_change``: ``"wrap"``). A number always
+        fits a vector column. A vector fits a matrix column as one row when
+        its length is the column count of every stored matrix, read from the
+        data itself. ``frames`` hold the STORED columns."""
+        if (s_meta or {}).get("python_type") != "ndarray":
+            return False  # only an array column's cells are wrapped on save
+        if not s_type.strip().endswith("[][]"):
+            return True
+        widths = {
+            n for (n,) in self._duck.fetchall(
+                f'SELECT DISTINCT len("{col}"[1]) FROM "{table_name}" '
+                f'WHERE len("{col}") > 0'
+            ) if n
+        }
+        lengths = {
+            len(v) for frame in frames if col in frame.columns
+            for v in frame[col].tolist()
+            if isinstance(v, (np.ndarray, list)) and len(v)
+        }
+        fits = lengths <= widths and len(widths) == 1
+        Log.debug(
+            f"[save] {table_name}.{col}: vector length(s) {sorted(lengths)} "
+            f"against stored matrix column count(s) {sorted(widths)} -> "
+            f"{'one row each' if fits else 'does not fit'}"
+        )
+        return fits
+
     def _reconcile_column_types(
         self: "DatabaseManager",
         table_name: str,
@@ -269,6 +302,10 @@ class SaveMixin:
           save's type (a blank first CSV load, values in a later one);
         - integer column, fractional values -> widened to DOUBLE;
         - text column, numbers -> stored as text;
+        - vector column, numbers / matrix column, vectors of the matrices'
+          column count -> stored as vectors of length 1 / one-row matrices
+          (MATLAB hands a 1x1 and a 1xN over that way: a save whose every
+          trial has one stance, scistack-debug.log 2026-12-21);
         - otherwise -> ColumnTypeChangedError, before anything is changed.
 
         Returns the MERGED ``(data_col_types, dtype_meta)``: the stored type
@@ -301,6 +338,19 @@ class SaveMixin:
             table_name, {c: stored_types[c] for c in changes}
         )
 
+        if "wrap" in changes.values() or "refuse" in changes.values():
+            # The fields of a struct column, under their stored names.
+            struct_columns = dtype_meta.get("struct_columns", {})
+            frames = [
+                expand_struct_columns(f, struct_columns)
+                for f in frames if isinstance(f, pd.DataFrame)
+            ]
+        for col, change in changes.items():
+            if change == "wrap" and col not in empty and not self._fits_wrapped(
+                table_name, col, stored_types[col], stored_metas.get(col), frames
+            ):
+                changes[col] = "refuse"
+
         new_types = dict(user_types)
         new_metas = dict(in_metas)
         alters: list[tuple[str, str, bool]] = []  # (column, new type, stored empty)
@@ -315,7 +365,9 @@ class SaveMixin:
                 if s_type.upper() != in_type.upper():
                     alters.append((col, in_type, True))
                 continue  # this save's type and metadata decide the column
-            if in_metas.get(col, {}).get("empty") or change in ("same", "as_text"):
+            if in_metas.get(col, {}).get("empty") or change in (
+                "same", "as_text", "wrap",
+            ):
                 new_types[col] = s_type
                 if s_meta is not None and not s_meta.get("empty"):
                     new_metas[col] = s_meta
@@ -323,6 +375,13 @@ class SaveMixin:
                     Log.info(
                         f"[save] {type_name}: column {col} is stored as text; "
                         f"this save's {in_type} values are stored as text too"
+                    )
+                elif change == "wrap":
+                    Log.info(
+                        f"[save] {type_name}: column {col} is stored as {s_type}; "
+                        f"each of this save's {in_type} values is stored as "
+                        + ("a matrix of one row" if s_type.endswith("[][]")
+                           else "a vector of length 1")
                     )
                 continue
             if change == "widen":

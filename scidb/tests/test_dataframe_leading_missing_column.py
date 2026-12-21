@@ -130,6 +130,15 @@ def test_integers_with_blanks_make_double():
         ("VARCHAR", "BIGINT", "as_text"),
         ("DOUBLE", "VARCHAR", "refuse"),
         ("DOUBLE", "DOUBLE[]", "refuse"),
+        ("DOUBLE[]", "DOUBLE", "wrap"),
+        ("DOUBLE[]", "BIGINT", "wrap"),
+        ("DOUBLE[][]", "DOUBLE[]", "wrap"),
+        ("BOOLEAN[]", "BOOLEAN", "wrap"),
+        ("BIGINT[]", "DOUBLE", "refuse"),  # 2.5 would be cut
+        ("BOOLEAN[]", "DOUBLE", "refuse"),
+        ("DOUBLE[][]", "DOUBLE", "refuse"),
+        ("DOUBLE[]", "VARCHAR", "refuse"),
+        ("DOUBLE[]", "DOUBLE[][]", "refuse"),
         ("TIMESTAMP", "DOUBLE", "refuse"),
     ],
 )

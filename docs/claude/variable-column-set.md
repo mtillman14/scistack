@@ -70,7 +70,8 @@ element type:
 | `same` | BIGINT into DOUBLE | stored as it is |
 | `widen` | DOUBLE into BIGINT, DOUBLE[] into FLOAT[] | column becomes `widened_type` (numpy's promotion) |
 | `as_text` | number into VARCHAR | stored as text |
-| `refuse` | text into a number, scalar vs array, number into BOOLEAN | `ColumnTypeChangedError`, nothing written |
+| `wrap` | DOUBLE into DOUBLE[], DOUBLE[] into DOUBLE[][] | tables only: stored as a vector of length 1 / a one-row matrix (`struct-columns.md`) |
+| `refuse` | text into a number, array into a scalar column, number into BOOLEAN | `ColumnTypeChangedError`, nothing written |
 
 A column with no values yet takes any type. A blank (None / NaN) dict field
 or single value fits any column and changes nothing.

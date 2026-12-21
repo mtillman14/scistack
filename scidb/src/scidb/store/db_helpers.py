@@ -458,16 +458,15 @@ def _set_nested_value(d, path, value):
 def _sample_values(frames: list, col, limit: int = 3) -> list:
     """Up to ``limit`` distinct non-empty values of column ``col`` across
     ``frames`` — the examples a ColumnTypeChangedError shows."""
-    seen: list = []
+    seen: dict = {}  # by repr: `in` on a list of arrays raises
     for frame in frames:
         if not isinstance(frame, pd.DataFrame) or col not in frame.columns:
             continue
         for v in frame[col].dropna().tolist():
-            if v not in seen:
-                seen.append(v)
-                if len(seen) >= limit:
-                    return seen
-    return seen
+            seen.setdefault(repr(v), v)
+            if len(seen) >= limit:
+                return list(seen.values())
+    return list(seen.values())
 
 
 def _value_fingerprint(value) -> str:
