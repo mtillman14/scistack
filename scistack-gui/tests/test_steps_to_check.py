@@ -10,15 +10,14 @@ whatever is skipped: each canvas draws the colours a full check gives.
 """
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-import scidb
 from conftest import FilteredSignal, RawSignal, bandpass_filter
 from scidb import BaseVariable, for_each
 from scistack_gui.domain.run_state import with_upstream
-from scistack_gui.ids import parse_fn_node_id
 from scistack_gui.project import registry
 from scistack_gui.services import graph_service
 from scistack_gui.services.pipeline_service import get_pipeline_graph
@@ -58,15 +57,17 @@ def project(populated_db, monkeypatch):
 
 @pytest.fixture
 def asked(monkeypatch):
-    """The function names each check was asked about, newest build last."""
+    """The function names each build judged, newest build last."""
+    from scistack_gui.services import step_status_service
+
     calls = []
-    real = scidb.check_multiple_nodes_state
+    real = step_status_service.attach_step_verdicts
 
-    def spy(nodes, **kwargs):
-        calls.append({n["fn_name"] for n in nodes})
-        return real(nodes, **kwargs)
+    def spy(db, nodes, *args, **kwargs):
+        calls.append({n["data"]["label"] for n in nodes})
+        return real(db, nodes, *args, **kwargs)
 
-    monkeypatch.setattr(scidb, "check_multiple_nodes_state", spy)
+    monkeypatch.setattr(step_status_service, "attach_step_verdicts", spy)
     return calls
 
 
@@ -96,10 +97,11 @@ def _state(graph, label):
 
 def _full_check(monkeypatch, db, pid):
     """The same build with every step checked, as before 3a."""
-    def everything(db, pipeline_id, agg, *, left_out, **kwargs):
-        return graph_service._StepsToCheck(
-            frozenset(agg.fn_input_params) - left_out, frozenset(), frozenset()
-        )
+    real = graph_service._steps_to_check
+
+    def everything(db, pipeline_id, agg, **kwargs):
+        chosen = real(db, pipeline_id, agg, **kwargs)
+        return replace(chosen, steps=chosen.steps.union(*chosen.makers.values()))
 
     with monkeypatch.context() as m:
         m.setattr(graph_service, "_steps_to_check", everything)
@@ -127,7 +129,7 @@ def test_a_tab_asks_only_about_its_steps_and_their_upstream(project, asked, capl
     lines = [r.getMessage() for r in caplog.records if "checking" in r.getMessage()]
     assert lines == [
         f"[run_state] scope={tab} checking 2 of 3 call site(s): 1 drawn, 0 inside pipeline "
-        "boxes, 0 of a never-run node's function, 1 upstream (skipped: stc_unrelated)"
+        "boxes, 1 upstream; 0 never-run node(s) (skipped: stc_unrelated)"
     ]
     assert not _warnings(caplog)
 
@@ -214,26 +216,19 @@ def test_every_canvas_draws_the_colours_a_full_check_gives(project, monkeypatch,
     assert not _warnings(caplog)
 
 
-def test_a_step_that_was_not_asked_has_no_colour_and_says_so(project, monkeypatch, caplog):
+def test_a_variable_whose_maker_was_not_judged_has_no_colour_and_says_so(project, monkeypatch, caplog):
     """If the choice were ever wrong: no colour and a WARN, never green."""
     real = graph_service._steps_to_check
-    left = _fn_id(project, "stc_unrelated").split("::")[0]
-
     def one_short(db, pipeline_id, agg, **kwargs):
         chosen = real(db, pipeline_id, agg, **kwargs)
-        return graph_service._StepsToCheck(
-            fkeys=frozenset(f for f in chosen.fkeys if f[0] != "stc_unrelated"),
-            unchecked_steps=frozenset({parse_fn_node_id(left)}),
-            unchecked_ids=frozenset({left, "var__StcUnrelated"}),
-        )
+        return replace(chosen, steps=frozenset(s for s in chosen.steps if s[0] != "bandpass_filter"))
 
+    tab = _canvas(project, "tab", _fn_id(project, "stc_summarize"), "var__FilteredSignal")
     monkeypatch.setattr(graph_service, "_steps_to_check", one_short)
-    graph = get_pipeline_graph(project, "main")
-    assert _state(graph, "stc_unrelated") is None
-    assert _state(graph, "StcUnrelated") is None
-    assert _state(graph, "stc_summarize") == "green"
+    graph = get_pipeline_graph(project, tab)
+    assert _state(graph, "FilteredSignal") is None
     (line,) = _warnings(caplog)
-    assert "canvas main needs the colour of 2 node(s) that were not checked" in line
+    assert "1 variable(s) drawn without a colour" in line and "bandpass_filter" in line
 
 
 def test_with_upstream_follows_every_producer_and_survives_a_cycle():

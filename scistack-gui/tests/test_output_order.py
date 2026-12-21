@@ -132,7 +132,6 @@ def test_matlab_split_function_draws_class_handles_in_recorded_order():
         fn_constants={key: set()},
         fn_variants_map={key: []},
         fn_params_map={"matlab_split": []},
-        run_states={},
         matlab_functions={"matlab_split"},
         saved_configs={"matlab_split": None},
         # What build_graph passes once the function is a class-handle one.

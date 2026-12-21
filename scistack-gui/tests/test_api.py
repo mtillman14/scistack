@@ -483,7 +483,9 @@ class TestDisconnectedEdges:
             json={"source": edge["source"], "target": edge["target"]},
         )
 
-    def test_delete_var_input_edge_reddens_and_marks_disconnected(self, client, bp_node_id):
+    def test_delete_var_input_edge_marks_disconnected_and_keeps_the_colour(self, client, bp_node_id):
+        """A removed line is a ✂ chip; the results are still up to date
+        (user's rule 2026-12-21, tests/test_node_colour_rule.py)."""
         edge = self._find_edge(client, "var__RawSignal", bp_node_id)
         r = self._delete(client, edge)
         assert r.status_code == 200
@@ -491,16 +493,16 @@ class TestDisconnectedEdges:
         data = client.get("/api/pipeline").json()
         assert not any(e["id"] == edge["id"] for e in data["edges"])
         node = next(n for n in data["nodes"] if n["id"] == bp_node_id)
-        assert node["data"]["run_state"] == "red"
+        assert node["data"]["run_state"] == "green"
         assert node["data"].get("disconnected") is True
 
-    def test_delete_var_input_edge_reddens_downstream_variable(self, client, bp_node_id):
+    def test_delete_var_input_edge_keeps_the_downstream_colour(self, client, bp_node_id):
         edge = self._find_edge(client, "var__RawSignal", bp_node_id)
         self._delete(client, edge)
 
         nodes = client.get("/api/pipeline").json()["nodes"]
         out_node = next(n for n in nodes if n["id"] == "var__FilteredSignal")
-        assert out_node["data"]["run_state"] == "red"
+        assert out_node["data"]["run_state"] == "green"
 
     def test_delete_const_input_edge_also_disconnects(self, client, bp_node_id):
         edge = self._find_edge(client, "param__low_hz", bp_node_id)
@@ -508,7 +510,7 @@ class TestDisconnectedEdges:
 
         nodes = client.get("/api/pipeline").json()["nodes"]
         node = next(n for n in nodes if n["id"] == bp_node_id)
-        assert node["data"]["run_state"] == "red"
+        assert node["data"]["run_state"] == "green"
         assert node["data"].get("disconnected") is True
 
     def test_delete_output_edge_is_cosmetic_only(self, client, bp_node_id):
@@ -653,13 +655,14 @@ class TestDisconnectedEdges:
         assert "disconnected" in done[0]["error"]
         assert "signal" in done[0]["error"]
 
-    def test_reconnect_different_variable_clears_disconnected_and_run_state(
+    def test_reconnect_different_variable_clears_disconnected_and_needs_a_run(
         self, client, bp_node_id
     ):
         # Regression: deleting the signal edge then manually wiring a
         # DIFFERENT variable onto the same in__signal handle must clear
-        # the disconnected/red state — it used to stay stuck forever
-        # because the disconnected check never looked at manual edges.
+        # the disconnected state — it used to stay stuck forever because the
+        # disconnected check never looked at manual edges. The step is red
+        # for another reason: it has never run with the new input.
         import numpy as np
         from scidb import BaseVariable
 
@@ -685,7 +688,8 @@ class TestDisconnectedEdges:
         data = client.get("/api/pipeline").json()
         node = next(n for n in data["nodes"] if n["id"] == bp_node_id)
         assert not node["data"].get("disconnected")
-        assert node["data"]["run_state"] != "red"
+        assert node["data"]["run_state"] == "red"
+        assert "not_run" in {r["kind"] for r in node["data"]["verdict"]["reasons"]}
 
     def test_reconnect_different_variable_unblocks_run_and_uses_new_input(
         self, client, bp_node_id, monkeypatch
@@ -1575,11 +1579,10 @@ def reload_raw():
     return np.zeros(10)
 
 
-class TestNeverRunProducerColoursDownstream:
-    """2026-10-26: a drawn edge from a red never-run function into a green
-    variable left the variable green (``LoadedData``, 34 records). Never-run
-    nodes are coloured after the cascade, so their red reached nothing; now
-    run_state.cascade_unrun_producers carries it downstream."""
+class TestNeverRunProducerColoursNothingElse:
+    """A never-run function drawn into a variable is red itself and colours
+    nothing else: the variable's colour is that of the steps that MADE its
+    data (user's rule 2026-12-21; from 2026-10-26 to then it turned red)."""
 
     NODE = "manual__reload_raw"
 
@@ -1610,14 +1613,14 @@ class TestNeverRunProducerColoursDownstream:
         assert states[bp_node_id] == "green"
         assert states["var__FilteredSignal"] == "green"
 
-    def test_drawn_output_reddens_variable_and_downstream(self, client, bp_node_id):
+    def test_drawn_output_leaves_the_variable_and_downstream(self, client, bp_node_id):
         try:
             self._place_and_wire(client)
             states = self._states(client)
             assert states[self.NODE] == "red"
-            assert states["var__RawSignal"] == "red"
-            assert states[bp_node_id] == "red"
-            assert states["var__FilteredSignal"] == "red"
+            assert states["var__RawSignal"] == "green"
+            assert states[bp_node_id] == "green"
+            assert states["var__FilteredSignal"] == "green"
         finally:
             _registry._functions.pop("reload_raw", None)
 
@@ -1626,7 +1629,7 @@ class TestNeverRunProducerColoursDownstream:
     ):
         # 2026-10-26, test_library_fork_chain: a never-run load_emg on the
         # `load` submodule, drawn into EmgRaw, reddened filter_emg on the
-        # `emg` canvas. The cascade takes producers on the canvas being built.
+        # `emg` canvas.
         pid = client.post("/api/pipelines", json={"name": "loading"}).json()["pipeline_id"]
         _registry._functions["reload_raw"] = reload_raw
         try:

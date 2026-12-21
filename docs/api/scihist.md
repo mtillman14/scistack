@@ -12,7 +12,7 @@ Every name below is a re-export of the `scidb` (or `scifor`) object of the same 
 |---|---|---|
 | `for_each(...)` | `scidb.for_each` | `skip_computed` defaults to **`True`**, so up-to-date combinations are skipped. |
 | `save`, `configure_database` | `scidb.save`, `scidb.configure_database` | None. |
-| `check_node_state`, `check_combo_state`, `check_pathinput_node_state`, `check_multiple_nodes_state` | `scidb.*` | None. |
+| `check_node_state`, `check_combo_state`, `check_pathinput_node_state` | `scidb.*` | None. |
 | `Fixed`, `Merge`, `ColumnSelection`, `ForEachConfig`, `scistack` | `scidb.*` | None. |
 | `PathInput`, `Col`, `set_schema`, `get_schema` | `scifor.*` | None. |
 

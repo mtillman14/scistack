@@ -91,7 +91,8 @@ the choice.
 
 ## One colour from every canvas
 
-A node's "disconnected" answer, and so its colour, is judged by its own
+A colour never reads wiring (`function-node-colour.md`). A node's
+"disconnected" chip is judged by its own
 canvas's hides plus severed connections (`EdgeView.hidden_edge_ids_of_node`,
 passed to `graph_builder.hidden_wirings` by the graph build and the pipeline
 run's skip report). Before 2026-11-19 the asking canvas's hides judged every

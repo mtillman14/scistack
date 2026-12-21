@@ -217,8 +217,6 @@ ENTITY_NODE_TYPES = frozenset(
 # Wiring grouping (one canvas node per function + input/output shape)
 # ---------------------------------------------------------------------------
 
-_STATE_WORST_ORDER = {"red": 0, "pending": 1, "green": 2}
-
 
 def strip_path_input_params(input_params: dict) -> dict:
     """*input_params* without the entries that are really PathInput specs —
@@ -405,54 +403,35 @@ def removed_constants_by_fkey(
 
 def group_call_sites_by_wiring(
     agg: AggregatedData,
-    run_states: dict[str, str],
     current_values: dict[str, set] | None = None,
     *,
+    values_of=None,
     token_for,
     is_current,
     manual_edges: "list[dict] | tuple" = (),
     manual_nodes: "dict[str, dict] | None" = None,
-    hidden_edge_ids: "set[str] | frozenset[str]" = frozenset(),
-    hidden_node_ids: "set[str] | frozenset[str]" = frozenset(),
     removed_constants: "dict[FnKey, set[str]] | None" = None,
-    unchecked: "set[FnKey] | frozenset[FnKey]" = frozenset(),
-) -> tuple[AggregatedData, dict[str, str], dict[str, list[str]]]:
+) -> AggregatedData:
     """Re-key the aggregated call-site data to (fn_name, node token) groups.
 
     User decision 2026-07-18: one canvas node per function + wiring;
-    constant-value call sites become variant rows INSIDE the node (each row
-    keeps its own per-call-site state chip — the no-blur guarantee moves
-    from separate nodes to separate chips). scidb call identity is
-    untouched; this is presentation-layer grouping only.
+    constant-value call sites become variant rows INSIDE the node. scidb call
+    identity is untouched; this is presentation-layer grouping only. It
+    decides no colour: the step verdicts do, once the graph is built
+    (``graph_service._colour_nodes``).
 
     Args:
         agg: call-site-keyed aggregate (NOT mutated).
-        run_states: propagate_run_states output — per-call-site
-            ``fn__{fn}__{call_id}`` keys plus ``var__*`` keys.
         current_values: each Parameter's current values ({name: {value
             string, ...}}, unticked ones left out); one a group has not run
             gets a SYNTHESIZED ``staged`` variant row on it, so a step whose
             Parameter was edited shows what its next run computes and is not
             drawn up to date.
+        values_of: ``{grouped key} -> current values`` when they differ from
+            step to step (a value is unticked on one canvas, not another).
         removed_constants: :func:`removed_constants_by_fkey`. Those call sites
             are history: no port, line or variant row of the removed
-            arguments, and their state does not colour the node. A node with
-            nothing else is red, its function has not run as it reads now.
-        unchecked: grouped keys whose own state was not asked for, because
-            the canvas being built does not need them
-            (``graph_service._steps_to_check``). They get no state at all,
-            not even the "pending" of a value not run yet.
-
-    Returns:
-        (grouped AggregatedData,
-         node_states — run_states re-keyed to group node ids, group own
-         state = worst member state (red < pending < green — including any
-         synthesized pending row), re-propagated through the DAG (domain.
-         run_state.propagate_run_states) on the GROUPED wiring so a value
-         not run yet cascades to every downstream var__/fn__ node, not
-         just the group it was staged on,
-         member_map — {group_node_id: [legacy member node ids]} for the
-         one-time position/edge adoption).
+            arguments.
 
     ``token_for(fn_name, wiring_id) -> token`` decides the id the group is
     keyed by, and ``is_current(fn_name, wiring_id)`` says whether that wiring
@@ -476,8 +455,6 @@ def group_call_sites_by_wiring(
 
     fkey_to_gkey: dict[FnKey, FnKey] = {}
     historical_fkeys: set[FnKey] = set()
-    member_map: dict[str, list[str]] = {}
-    group_member_states: dict[FnKey, list[str]] = defaultdict(list)
     n_history_rows = 0
     n_gone_rows = 0
     gone_calls: set[str] = set()
@@ -527,9 +504,6 @@ def group_call_sites_by_wiring(
             grouped.fn_constants.setdefault(gkey, set())
             historical_fkeys.add(fkey)
 
-        member_state = run_states.get(fn_node_id(fn, cid))
-        if member_state and fkey not in removed_constants:
-            group_member_states[gkey].append(member_state)
         rows = agg.fn_variants_map.get(fkey, [])
         if fkey in historical_fkeys or fkey in removed_constants:
             n_history_rows += len(rows)
@@ -554,11 +528,8 @@ def group_call_sites_by_wiring(
                     # The REAL call id: a row's call_id goes back to scidb
                     # (run one variant), which knows no split sub-site key.
                     "call_id": call_id_of(cid),
-                    **({"state": member_state} if member_state else {}),
                 }
             )
-
-        member_map.setdefault(fn_node_id(fn, token), []).append(fn_node_id(fn, cid))
 
     if removed_constants:
         logger.info(
@@ -567,10 +538,6 @@ def group_call_sites_by_wiring(
             len(removed_constants),
             {fn_node_id(*f): sorted(args) for f, args in sorted(removed_constants.items())},
         )
-        if run_states:
-            for fkey in removed_constants:
-                if not group_member_states[fkey_to_gkey[fkey]]:
-                    group_member_states[fkey_to_gkey[fkey]].append("red")
 
     n_rows = sum(len(rows) for rows in grouped.fn_variants_map.values())
     for gkey, rows in grouped.fn_variants_map.items():
@@ -663,20 +630,17 @@ def group_call_sites_by_wiring(
         grouped,
         fkey_to_gkey,
         historical_fkeys | removed_constants.keys(),
-        current_values,
+        values_of or (lambda _step: current_values),
         manual_edges,
         manual_nodes,
     ):
         grouped.fn_variants_map[gkey].append(
             {"constants": {arg: value}, "state": "pending", "staged": True}
         )
-        if "pending" not in group_member_states[gkey]:
-            group_member_states[gkey].append("pending")
 
     # A node that ran and holds nothing now (cleared, deleted, superseded) says
     # so: one bare "not run" row when no value row above already does (user
-    # decision 2026-12-17). The row names no input or variant; the node's
-    # colour stays its call sites' own.
+    # decision 2026-12-17). The row names no input or variant.
     for gkey in sorted(gone_gkeys):
         if not grouped.fn_variants_map[gkey]:
             grouped.fn_variants_map[gkey].append(
@@ -687,70 +651,6 @@ def group_call_sites_by_wiring(
                 fn_node_id(*gkey),
             )
 
-    # Group own state = worst member state (including any synthesized
-    # pending row) — then re-propagated through the DAG on the GROUPED
-    # wiring so a value not run yet cascades downstream to every
-    # var__/fn__ node that depends on it, not just the group it was staged
-    # on. A plain "worst member state" assignment (the old approach) only
-    # ever set the group's OWN node — a pending row on bandpass_filter
-    # never reached var__FilteredSignal, since pass 1's DAG propagation
-    # (graph_service._compute_run_states) necessarily runs BEFORE
-    # this staged row even exists.
-    from scistack_gui.domain.run_state import propagate_run_states
-
-    group_own_states = {
-        gkey: min(states, key=lambda s: _STATE_WORST_ORDER.get(s, 0))
-        for gkey, states in group_member_states.items()
-        if states and gkey not in unchecked
-    }
-    # Same rule as pass 1 (graph_service.build_graph): the cascade follows the
-    # edges visible on the canvas, drawn ones included. Applied again here
-    # because this pass re-propagates on the GROUPED wiring, which is rebuilt
-    # from the recorded call sites and so carries no manual bindings either.
-    # `grouped.fn_input_params` itself is left alone — it is what the node ids
-    # were derived from.
-    node_states = propagate_run_states(
-        group_own_states,
-        input_params_with_manual_edges(
-            grouped.fn_input_params,
-            grouped.fn_outputs,
-            grouped.fn_constants,
-            grouped.path_inputs,
-            manual_edges,
-            token_for,
-            manual_nodes=manual_nodes,
-            hidden_edge_ids=hidden_edge_ids,
-        ),
-        outputs_with_manual_edges(grouped.fn_outputs, manual_edges, manual_nodes),
-        # Hidden nodes take no part here either (pass 1 dropped their call
-        # sites via hidden_fn_fkeys). Grouped keys ARE (fn, node token), so a
-        # hidden node id parses straight to one. Without this, a hidden node
-        # that alone produced a variable a visible node reads would leave that
-        # consumer unresolved: marked red as a "possible cycle".
-        hidden_fkeys={
-            parsed
-            for parsed in (parse_fn_node_id(nid) for nid in hidden_node_ids or ())
-            if parsed is not None and parsed in grouped.fn_input_params
-        },
-    )
-
-    # A variable pass 1 coloured but pass 2 no longer reaches gets NO state,
-    # and build_variable_nodes draws a missing state as green — which is how a
-    # red function's only output showed green on 2026-10-20. Say so.
-    lost = sorted(
-        k
-        for k, s in run_states.items()
-        if k.startswith(VAR_ID_PREFIX) and k not in node_states and s != "green"
-    )
-    if lost:
-        logger.warning(
-            "[graph_builder] wiring grouping: %d variable(s) coloured by the "
-            "call-site pass have no producer on the grouped graph and will "
-            "draw green: %s",
-            len(lost),
-            {k: run_states[k] for k in lost},
-        )
-
     n_groups = len(grouped.fn_input_params)
     n_sites = len(agg.fn_input_params)
     if n_groups != n_sites:
@@ -759,7 +659,7 @@ def group_call_sites_by_wiring(
             n_sites,
             n_groups,
         )
-    return grouped, node_states, member_map
+    return grouped
 
 
 def parse_path_input(value: str) -> dict | None:
@@ -1425,7 +1325,7 @@ def _values_not_run(
     grouped: AggregatedData,
     fkey_to_gkey: dict[FnKey, FnKey],
     historical_fkeys: set[FnKey],
-    current_values: dict[str, set[str]],
+    values_of,
     manual_edges,
     manual_nodes: "dict[str, dict] | None",
 ) -> list[tuple[FnKey, str, str]]:
@@ -1437,8 +1337,6 @@ def _values_not_run(
     from scistack_gui.domain.edge_resolver import resolve_function_edges
     from scistack_gui.domain.variant_resolver import is_hidden_value
 
-    if not current_values:
-        return []
     recorded: dict[tuple[FnKey, str], list] = defaultdict(list)
     for fkey, gkey in fkey_to_gkey.items():
         if fkey in historical_fkeys:
@@ -1452,7 +1350,8 @@ def _values_not_run(
                 recorded[(gkey, arg)].append(value)
     out: list[tuple[FnKey, str, str]] = []
     for gkey in list(grouped.fn_constants):
-        if not grouped.fn_constants[gkey]:
+        current_values = values_of(gkey) if grouped.fn_constants[gkey] else None
+        if not current_values:
             continue
         drawn = resolve_function_edges(
             fn_node_ids={fn_node_id(*gkey)},
@@ -1478,18 +1377,13 @@ def _values_not_run(
 def build_variable_nodes(
     all_var_types: set[str],
     record_counts: dict[str, int],
-    run_states: dict[str, str],
-    unchecked: "set[str] | frozenset[str]" = frozenset(),
 ) -> list[dict]:
     """Build React Flow variable nodes.
 
     ``total_records`` is the pooled count of every variant. The current
     card(s) the node shows instead are added once the graph is narrowed to its
-    canvas (``variant_cards_service.attach_canvas_variants``).
-
-    A variable with no producer has no entry in *run_states* and is green. One
-    in *unchecked* (node ids) has a producer whose state was not asked for, so
-    it gets no ``run_state`` at all.
+    canvas (``variant_cards_service.attach_canvas_variants``), and so is the
+    colour (``graph_service._colour_nodes``).
     """
     logger.info(
         "[graph_builder] build_variable_nodes: building %d variable node(s)",
@@ -1501,8 +1395,6 @@ def build_variable_nodes(
             "label": vtype,
             "total_records": record_counts.get(vtype, 0),
         }
-        if var_node_id(vtype) not in unchecked:
-            data["run_state"] = run_states.get(var_node_id(vtype), "green")
         nodes.append(
             {
                 "id": var_node_id(vtype),
@@ -2074,7 +1966,6 @@ def build_function_nodes(
     fn_constants: dict[FnKey, set],
     fn_variants_map: dict[FnKey, list],
     fn_params_map: dict[str, list[str]],
-    run_states: dict[str, str],
     matlab_functions: set[str],
     saved_configs: dict[str, dict | None],
     matlab_output_order: dict[str, list[str]] | None = None,
@@ -2099,7 +1990,6 @@ def build_function_nodes(
         fn_params_map: {fn_name: [all_sig_params]} from registry.  Keyed by
             fn_name only because the function's signature does not vary
             across call sites.
-        run_states: {node_id: state} keyed by composite ``fn__{fn}__{cid}`` IDs.
         matlab_functions: Set of MATLAB function names.
         saved_configs: {fn_name: config_dict or None} from manual nodes.  Same
             saved config applies to every call site of fn_name.  The FALLBACK
@@ -2212,9 +2102,6 @@ def build_function_nodes(
             "output_classes": out_classes,
             "constant_params": constant_params,
         }
-        state = run_states.get(node_id)
-        if state:
-            fn_data["run_state"] = state
         if fn in matlab_functions:
             fn_data["language"] = "matlab"
 
@@ -2686,8 +2573,8 @@ def _edge_list_summary(items: list[str]) -> str:
 # Disconnected wirings — hiding an INBOUND edge (variable/constant/
 # pathInput -> function) means that wiring is missing a required input
 # entirely, not just decluttered from the canvas. Every call site sharing
-# that wiring is affected (run_state forced red, execution blocked) — see
-# domain.run_state.propagate_run_states(disconnected_fkeys=...) and
+# that wiring is affected (the ✂ chip, execution blocked; never the colour) —
+# see step_status_service.attach_step_verdicts and
 # domain.variant_resolver.reconcile_manual_inputs. Hiding an OUTBOUND
 # (function -> variable) edge is deliberately excluded here: it's cosmetic
 # only, since the function's real output still exists in the DB either way.
@@ -3197,125 +3084,6 @@ def input_params_with_manual_edges(
     return out
 
 
-def outputs_with_manual_edges(
-    fn_outputs: dict[FnKey, set],
-    manual_edges: "list[dict] | tuple",
-    manual_nodes: "dict[str, dict] | None" = None,
-) -> dict[FnKey, set]:
-    """``fn_outputs`` of GROUPED keys ``(fn, node token)`` with each node's
-    drawn output edges folded in — **for run-state propagation only**; the
-    output-side mirror of :func:`input_params_with_manual_edges`.
-
-    A grouped node takes its outputs from its CURRENT wiring's call sites
-    only. A node rewired by a run that saved nothing (scistack.log 2026-10-20: a
-    PathInput swapped, every iteration raised) has no current call site, so
-    its outputs were empty and the cascade never reached the variable its
-    drawn edge feeds: ``load_cbrace`` red, ``CosmedData`` green. The edges
-    visible on the DAG are the ground truth
-    (docs/claude/archive/manual-edges-on-history-nodes.md).
-
-    Never use this for identity: ``wiring_id`` hashes outputs.
-    """
-    if not manual_edges:
-        return fn_outputs
-    out = {k: set(v) for k, v in fn_outputs.items()}
-    added: dict[str, list[str]] = {}
-    for edge in manual_edges:
-        parsed = parse_fn_node_id(edge.get("source") or "")
-        if parsed is None or parsed not in out:
-            continue
-        ref = endpoint_ref(edge.get("target") or "", manual_nodes)
-        if not ref.startswith("var:"):
-            continue
-        var = ref[len("var:") :]
-        if var not in out[parsed]:
-            out[parsed].add(var)
-            added.setdefault(fn_node_id(*parsed), []).append(var)
-    if added:
-        logger.info(
-            "[graph_builder] run-state propagation follows %d drawn output "
-            "edge(s) no current call site records: %s",
-            sum(len(v) for v in added.values()),
-            added,
-        )
-    return out
-
-
-def unproduced_output_fkeys(
-    fn_input_params: dict[FnKey, dict],
-    fn_outputs: dict[FnKey, set],
-    path_inputs: dict,
-    manual_edges: "list[dict] | tuple",
-    token_for,
-    manual_nodes: "dict[str, dict] | None" = None,
-) -> dict[FnKey, list[str]]:
-    """``{fkey: [variable, ...]}`` — call sites whose canvas node has a DRAWN
-    output edge to a variable that none of the node's call sites has ever
-    recorded. **For run state only**; the output-side mirror of
-    :func:`input_params_with_manual_edges`.
-
-    Own state (``scidb.check_multiple_nodes_state``) is asked about the
-    RECORDED outputs, so a node rewired to a new, empty output kept the colour
-    of the output it used to write. scistack.log 2026-10-17: ``pandas.read_csv``
-    stayed green with its only visible output ``Rating`` holding 0 records,
-    because the hidden ``RatingsData`` it had written was complete. The edges
-    visible on the DAG are the ground truth
-    (docs/claude/archive/manual-edges-on-history-nodes.md), so an output the node is
-    drawn to write but has never written means it has not done its work.
-
-    Per NODE, not per call site: a node grouping several call sites (variants,
-    or sub-sites split by Run claims) has done the drawn output's work when
-    ANY of them recorded it — a run of the node writes every drawn output.
-    *manual_edges* are the visible ones (``edge_view.effective_edges``); this
-    filters nothing itself.
-    """
-    if not manual_edges:
-        return {}
-    drawn: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for edge in manual_edges:
-        parsed = parse_fn_node_id(edge.get("source") or "")
-        if parsed is None:
-            continue
-        ref = endpoint_ref(edge.get("target") or "", manual_nodes)
-        if ref.startswith("var:"):
-            drawn[(parsed[0], parsed[1])].add(ref[len("var:"):])
-    if not drawn:
-        return {}
-
-    pi_by_fkey = path_input_bindings_by_fkey(path_inputs)
-    fkeys_by_node: dict[tuple[str, str], list[FnKey]] = defaultdict(list)
-    for fkey, params in fn_input_params.items():
-        fn, _ = fkey
-        token = token_for(
-            fn,
-            wiring_id(
-                fn, params, fn_outputs.get(fkey, set()), pi_by_fkey.get(fkey, {})
-            ),
-        )
-        fkeys_by_node[(fn, token)].append(fkey)
-
-    out: dict[FnKey, list[str]] = {}
-    for node_key, wired in drawn.items():
-        fkeys = fkeys_by_node.get(node_key)
-        if not fkeys:
-            continue  # a never-run manual node: graph_service colours it
-        recorded = set().union(*(fn_outputs.get(f, set()) for f in fkeys))
-        missing = sorted(wired - recorded)
-        if not missing:
-            continue
-        for fkey in fkeys:
-            out[fkey] = missing
-        logger.info(
-            "[graph_builder] %s: drawn output(s) %s never recorded by its %d "
-            "call site(s) (recorded %s) — run state forced red until it runs",
-            fn_node_id(*node_key),
-            missing,
-            len(fkeys),
-            sorted(recorded),
-        )
-    return out
-
-
 def stated_wiring_claims(
     fn_input_params: dict[FnKey, dict],
     fn_outputs: dict[FnKey, set],
@@ -3672,9 +3440,8 @@ def hidden_wirings(
         return fed
 
     # Only a node's CURRENT wiring can disconnect it. The result is keyed by
-    # node TOKEN and wiring_disconnected_fkeys maps it back to every call site
-    # of the node, so a hidden edge that only a rewired-away (history) wiring
-    # names used to turn the whole node red, current call sites included.
+    # node TOKEN, so a hidden edge that only a rewired-away (history) wiring
+    # names used to mark the whole node, current call sites included.
     # `is_current` is the identity plan's answer, the same rule the node's
     # handles and edges follow (group_call_sites_by_wiring). Required, so no
     # caller can quietly check history.
@@ -3912,36 +3679,6 @@ def hidden_fn_fkeys(
             len(result),
             sorted(result),
         )
-    return result
-
-
-def wiring_disconnected_fkeys(
-    fn_input_params: dict[FnKey, dict],
-    fn_outputs: dict[FnKey, set],
-    wirings: set[tuple[str, str]],
-    path_inputs: dict[str, dict],
-    token_for,
-) -> set[FnKey]:
-    """Map a (fn_name, node token) set back to raw pre-grouping call-site
-    FnKeys — for feeding domain.run_state.propagate_run_states, which
-    still operates per real call site at the point it runs.
-
-    ``token_for`` must be the SAME one ``hidden_wirings`` was given, or the
-    two sides of the comparison are keyed differently and every call site
-    reads as connected.
-    """
-    if not wirings:
-        return set()
-    pi_by_fkey = path_input_bindings_by_fkey(path_inputs)
-    result: set[FnKey] = set()
-    for fkey, params in fn_input_params.items():
-        fn, _cid = fkey
-        wid = token_for(
-            fn,
-            wiring_id(fn, params, fn_outputs.get(fkey, set()), pi_by_fkey.get(fkey, {})),
-        )
-        if (fn, wid) in wirings:
-            result.add(fkey)
     return result
 
 
@@ -4236,7 +3973,6 @@ def apply_placement_configs(
 def build_manual_node(
     node_id: str,
     meta: dict,
-    manual_fn_state: str | None,
     resolved_input_params: dict[str, str] | None,
     resolved_output_types: list[str] | None,
     matlab_functions: set[str],
@@ -4247,7 +3983,6 @@ def build_manual_node(
     Args:
         node_id: The manual node ID.
         meta: {"type": ..., "label": ..., "config": ...} from pipeline_store.
-        manual_fn_state: Pre-computed run state for function nodes (or None).
         resolved_input_params: Pre-resolved {param: var_type} for function nodes.
         resolved_output_types: Pre-resolved output types for function nodes.
         matlab_functions: Set of MATLAB function names.
@@ -4258,7 +3993,7 @@ def build_manual_node(
     extra: dict = {}
 
     if meta["type"] == "variableNode":
-        extra = {"total_records": 0, "run_state": "red"}
+        extra = {"total_records": 0}
     elif meta["type"] == "parameterNode":
         # Built here only when nothing declares it and no run used it
         # (build_parameter_nodes draws every other one).
@@ -4298,7 +4033,6 @@ def build_manual_node(
             "input_params": resolved_input_params or {},
             "output_types": list(resolved_output_types or []),
             "constant_params": [],
-            "run_state": manual_fn_state or "red",
         }
         if fn_label in matlab_functions:
             extra["language"] = "matlab"

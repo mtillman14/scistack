@@ -41,7 +41,6 @@ def _history_only_agg() -> AggregatedData:
 def _group(is_current):
     return group_call_sites_by_wiring(
         _history_only_agg(),
-        {},
         token_for=lambda _fn, _wiring: TOKEN,
         is_current=is_current,
     )
@@ -49,7 +48,7 @@ def _group(is_current):
 
 class TestParameterEdgesFollowTheCurrentWiring:
     def test_a_history_only_constant_draws_no_edge(self):
-        grouped, _, _ = _group(lambda _fn, _wiring: False)
+        grouped = _group(lambda _fn, _wiring: False)
         gkey = (FN, TOKEN)
         # The handle side, which was already right...
         assert grouped.fn_constants[gkey] == set()
@@ -58,11 +57,11 @@ class TestParameterEdgesFollowTheCurrentWiring:
         assert grouped.const_fns["formulaNum"] == set()
 
     def test_a_current_constant_still_draws_its_edge(self):
-        grouped, _, _ = _group(lambda _fn, _wiring: True)
+        grouped = _group(lambda _fn, _wiring: True)
         assert grouped.const_fns["formulaNum"] == {(FN, TOKEN)}
 
     def test_the_drawn_edge_is_no_longer_superseded(self):
-        grouped, _, _ = _group(lambda _fn, _wiring: False)
+        grouped = _group(lambda _fn, _wiring: False)
         drawn = {
             "id": "manual__zg1466",
             "source": "param__formulaNum::main",

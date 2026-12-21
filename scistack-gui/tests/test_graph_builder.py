@@ -37,7 +37,6 @@ from scistack_gui.domain.graph_builder import (
     resolve_path_input_name,
     seed_undiscovered_path_inputs,
     strip_path_input_params,
-    wiring_disconnected_fkeys,
     wiring_id,
     wirings_downstream_of,
 )
@@ -407,7 +406,7 @@ class TestFilterHidden:
 class TestBuildVariableNodes:
     def test_node_structure(self):
         nodes = build_variable_nodes(
-            {"RawEMG"}, record_counts={"RawEMG": 4}, run_states={}
+            {"RawEMG"}, record_counts={"RawEMG": 4}
         )
         assert len(nodes) == 1
         n = nodes[0]
@@ -416,21 +415,13 @@ class TestBuildVariableNodes:
         assert n["data"]["label"] == "RawEMG"
         assert n["data"]["total_records"] == 4
 
-    def test_run_state_from_map(self):
-        nodes = build_variable_nodes({"A"}, {}, run_states={"var__A": "pending"})
-        assert nodes[0]["data"]["run_state"] == "pending"
-
-    def test_default_run_state_green(self):
-        nodes = build_variable_nodes({"A"}, {}, run_states={})
-        assert nodes[0]["data"]["run_state"] == "green"
-
     def test_sorted_output(self):
-        nodes = build_variable_nodes({"C", "A", "B"}, {}, {})
+        nodes = build_variable_nodes({"C", "A", "B"}, {})
         labels = [n["data"]["label"] for n in nodes]
         assert labels == ["A", "B", "C"]
 
     def test_zero_records_when_missing(self):
-        nodes = build_variable_nodes({"X"}, {}, {})
+        nodes = build_variable_nodes({"X"}, {})
         assert nodes[0]["data"]["total_records"] == 0
 
 
@@ -1007,7 +998,6 @@ class TestBuildFunctionNodes:
             "fn_constants": {self.BP_KEY: {"hz"}},
             "fn_variants_map": {self.BP_KEY: []},
             "fn_params_map": {"bandpass": ["signal", "hz"]},
-            "run_states": {self.BP_NODE: "green"},
             "matlab_functions": set(),
             "saved_configs": {"bandpass": None},
         }
@@ -1022,10 +1012,6 @@ class TestBuildFunctionNodes:
         assert n["type"] == "functionNode"
         assert n["data"]["label"] == "bandpass"
         assert n["data"]["call_id"] == self.BP_CID
-
-    def test_run_state_applied(self):
-        nodes = self._make(run_states={self.BP_NODE: "pending"})
-        assert nodes[0]["data"]["run_state"] == "pending"
 
     def test_matlab_language_flag(self):
         nodes = self._make(matlab_functions={"bandpass"})
@@ -1086,18 +1072,11 @@ class TestBuildFunctionNodes:
                 kb: [{"constants": {"hz": 50}}],
             },
             fn_params_map={"bandpass": ["signal", "hz"]},
-            run_states={
-                f"fn__bandpass__{cid_a}": "green",
-                f"fn__bandpass__{cid_b}": "red",
-            },
             matlab_functions=set(),
             saved_configs={"bandpass": None},
         )
         ids = {n["id"] for n in nodes}
         assert ids == {f"fn__bandpass__{cid_a}", f"fn__bandpass__{cid_b}"}
-        states = {n["id"]: n["data"]["run_state"] for n in nodes}
-        assert states[f"fn__bandpass__{cid_a}"] == "green"
-        assert states[f"fn__bandpass__{cid_b}"] == "red"
 
     def test_unrecorded_param_keeps_its_signature_slot(self):
         # Regression 2026-10-21: the fill-in ran AFTER the sort, so an
@@ -1693,7 +1672,7 @@ class TestEdgeDedupKey:
 
 
 # ---------------------------------------------------------------------------
-# Disconnected wirings — hidden_wirings, wiring_disconnected_fkeys,
+# Disconnected wirings — hidden_wirings,
 # wirings_downstream_of, inbound_edge_candidates
 # ---------------------------------------------------------------------------
 
@@ -1977,42 +1956,6 @@ class TestHiddenWirings:
         assert hidden_wirings(**common, hidden_edge_ids=set(), hidden_edge_ids_of=lambda n: {pi_edge}) == {("f", wid)}
 
 
-class TestWiringDisconnectedFkeys:
-    def test_maps_wirings_back_to_call_sites(self):
-        ka, kb = ("f", _cid("a")), ("f", _cid("b"))
-        wid = wiring_id("f", {"signal": "Raw"}, set(), {})
-        result = wiring_disconnected_fkeys(
-            fn_input_params={ka: {"signal": "Raw"}, kb: {"signal": "Raw"}},
-            fn_outputs={},
-            wirings={("f", wid)},
-            path_inputs={},
-            token_for=identity_token,
-        )
-        assert result == {ka, kb}
-
-    def test_unrelated_wiring_not_included(self):
-        ka = ("f", _cid("a"))
-        other_wid = wiring_id("f", {"signal": "Other"}, set(), {})
-        result = wiring_disconnected_fkeys(
-            fn_input_params={ka: {"signal": "Raw"}},
-            fn_outputs={},
-            wirings={("f", other_wid)},
-            path_inputs={},
-            token_for=identity_token,
-        )
-        assert result == set()
-
-    def test_empty_wirings_is_empty(self):
-        result = wiring_disconnected_fkeys(
-            fn_input_params={("f", _cid()): {}},
-            fn_outputs={},
-            wirings=set(),
-            path_inputs={},
-            token_for=identity_token,
-        )
-        assert result == set()
-
-
 class TestWiringsDownstreamOf:
     def test_direct_consumer_marked_downstream(self):
         a_key, b_key = ("A", _cid("a")), ("B", _cid("b"))
@@ -2184,21 +2127,18 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-1",
             {"type": "variableNode", "label": "MyVar", "config": None},
-            manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
             matlab_functions=set(),
         )
         assert n["id"] == "uuid-1"
         assert n["type"] == "variableNode"
-        assert n["data"]["run_state"] == "red"
         assert n["data"]["total_records"] == 0
 
     def test_an_undeclared_parameter_node_has_no_value(self):
         n = build_manual_node(
             "uuid-2",
             {"type": "parameterNode", "label": "hz", "config": None},
-            manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
             matlab_functions=set(),
@@ -2211,13 +2151,11 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-3",
             {"type": "functionNode", "label": "my_fn", "config": None},
-            manual_fn_state="pending",
             resolved_input_params={"signal": "Raw"},
             resolved_output_types=["Filtered"],
             matlab_functions=set(),
         )
         assert n["type"] == "functionNode"
-        assert n["data"]["run_state"] == "pending"
         assert n["data"]["input_params"] == {"signal": "Raw"}
         assert n["data"]["output_types"] == ["Filtered"]
 
@@ -2225,7 +2163,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-4",
             {"type": "functionNode", "label": "my_fn", "config": None},
-            manual_fn_state="red",
             resolved_input_params={},
             resolved_output_types=[],
             matlab_functions={"my_fn"},
@@ -2236,7 +2173,6 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-5",
             {"type": "pathInputNode", "label": "mypath", "config": None},
-            manual_fn_state=None,
             resolved_input_params=None,
             resolved_output_types=None,
             matlab_functions=set(),
@@ -2248,12 +2184,10 @@ class TestBuildManualNode:
         n = build_manual_node(
             "uuid-6",
             {"type": "functionNode", "label": "fn", "config": None},
-            manual_fn_state=None,
             resolved_input_params={},
             resolved_output_types=[],
             matlab_functions=set(),
         )
-        assert n["data"]["run_state"] == "red"
 
 
 # ---------------------------------------------------------------------------
@@ -2388,7 +2322,6 @@ class TestMatlabParamNameHandles:
             "fn_constants": {self.EX_KEY: set()},
             "fn_variants_map": {self.EX_KEY: []},
             "fn_params_map": {"fn_ex": []},
-            "run_states": {},
             "matlab_functions": {"fn_ex"},
             "saved_configs": {"fn_ex": None},
             "matlab_output_order": {"fn_ex": ["output1"]},
@@ -2458,7 +2391,6 @@ class TestMatlabParamNameHandles:
             fn_constants={key: set()},
             fn_variants_map={key: []},
             fn_params_map={"load_csv": []},
-            run_states={},
             matlab_functions={"load_csv"},
             saved_configs={"load_csv": None},
             matlab_output_order={"load_csv": ["time", "force_left", "force_right"]},
@@ -2599,34 +2531,20 @@ class TestWiringIdPathInputNormalisation:
 class TestGroupCallSitesByWiring:
     def test_same_wiring_groups_to_one_key(self):
         agg, a, b = _two_site_agg()
-        states = {
-            fn_node_id(*a): "green",
-            fn_node_id(*b): "red",
-            "var__Filtered": "red",
-        }
-
-        grouped, node_states, member_map = group_call_sites_by_wiring(
-            agg, states, token_for=identity_token, is_current=_all_current
+        grouped = group_call_sites_by_wiring(
+            agg, token_for=identity_token, is_current=_all_current
         )
 
         wid = wiring_id("bp", {"signal": "Raw"}, {"Filtered"}, {})
         gkey = ("bp", wid)
         assert list(grouped.fn_input_params) == [gkey]
-        # Variant rows keep per-call-site call_id and state.
+        # Variant rows keep their own call_id.
         rows = grouped.fn_variants_map[gkey]
         by_hz = {r["constants"]["low_hz"]: r for r in rows}
-        assert by_hz[20]["state"] == "green" and by_hz[20]["call_id"] == "a" * 16
-        assert by_hz[50]["state"] == "red" and by_hz[50]["call_id"] == "b" * 16
-        # Node state = worst member; var states pass through.
-        assert node_states[fn_node_id("bp", wid)] == "red"
-        assert node_states["var__Filtered"] == "red"
+        assert by_hz[20]["call_id"] == "a" * 16
+        assert by_hz[50]["call_id"] == "b" * 16
         # const edge targets re-keyed to the group.
         assert grouped.const_fns["low_hz"] == {gkey}
-        # member map records both legacy ids.
-        assert set(member_map[fn_node_id("bp", wid)]) == {
-            fn_node_id(*a),
-            fn_node_id(*b),
-        }
 
     def test_one_row_per_call_not_per_output(self):
         """scidb reports a variant per output type; one call is one chip."""
@@ -2641,8 +2559,8 @@ class TestGroupCallSitesByWiring:
             for out in ("Left", "Right")
         ]
 
-        grouped, _, _ = group_call_sites_by_wiring(
-            agg, {}, token_for=identity_token, is_current=_all_current
+        grouped = group_call_sites_by_wiring(
+            agg, token_for=identity_token, is_current=_all_current
         )
 
         [rows] = grouped.fn_variants_map.values()
@@ -2673,9 +2591,8 @@ class TestGroupCallSitesByWiring:
             ]
         agg.const_fns["sheet"] = {cleared, half, live}
 
-        grouped, _, _ = group_call_sites_by_wiring(
+        grouped = group_call_sites_by_wiring(
             agg,
-            {},
             current_values={"sheet": {"ROM", "MMT", "Grip"}},
             token_for=identity_token,
             is_current=_all_current,
@@ -2716,8 +2633,8 @@ class TestGroupCallSitesByWiring:
             ]
         agg.const_fns["sheet"] = {cleared, live}
 
-        grouped, _, _ = group_call_sites_by_wiring(
-            agg, {}, current_values={"sheet": {"Grip"}},
+        grouped = group_call_sites_by_wiring(
+            agg, current_values={"sheet": {"Grip"}},
             token_for=identity_token, is_current=_all_current,
         )
 
@@ -2751,8 +2668,8 @@ class TestGroupCallSitesByWiring:
             {"output_type": "Out", "constants": {}, "live_record_count": 0}
         ]
 
-        grouped, _, _ = group_call_sites_by_wiring(
-            agg, {}, token_for=identity_token, is_current=_all_current
+        grouped = group_call_sites_by_wiring(
+            agg, token_for=identity_token, is_current=_all_current
         )
 
         [rows] = grouped.fn_variants_map.values()
@@ -2778,9 +2695,8 @@ class TestGroupCallSitesByWiring:
         agg.const_fns["k"] = {old, new}
         current = wiring_id("two", {"signal": "Raw"}, {"Left", "Other"}, {})
 
-        grouped, _, _ = group_call_sites_by_wiring(
+        grouped = group_call_sites_by_wiring(
             agg,
-            {fn_node_id(*old): "red", fn_node_id(*new): "green"},
             current_values={"k": {"20", "50"}},
             token_for=lambda _fn, _wiring: "node",
             is_current=lambda _fn, wiring: wiring == current,
@@ -2788,60 +2704,27 @@ class TestGroupCallSitesByWiring:
 
         rows = grouped.fn_variants_map[("two", "node")]
         # 50 ran only with the old outputs: it is "not run", and only that.
-        assert [(r["constants"]["k"], r["state"], bool(r.get("staged"))) for r in rows] == [
-            (20, "green", False),
+        assert [(r["constants"]["k"], r.get("state"), bool(r.get("staged"))) for r in rows] == [
+            (20, None, False),
             ("50", "pending", True),
         ]
 
-    @staticmethod
-    def _rewired_states(*, ran_as_current):
-        """``two`` read Old, was rewired to read New; ``after`` reads its
-        output. The old wiring is red. Returns the final node states."""
+    @pytest.mark.parametrize("ran_as_current", [True, False])
+    def test_an_old_wiring_takes_no_part_once_the_node_ran_as_its_new_one(self, ran_as_current):
+        """``two`` read Old, was rewired to read New. Its old call site is all
+        that is known of it until it runs."""
         from scistack_gui.domain.graph_builder import superseded_fkeys
-        from scistack_gui.domain.run_state import propagate_run_states
 
-        agg = AggregatedData()
-        old, new, after = ("two", "a" * 16), ("two", "b" * 16), ("after", "c" * 16)
-        sites = {old: ("Old", "Mid"), after: ("Mid", "End")}
-        if ran_as_current:
-            sites[new] = ("New", "Mid")
-        for fkey, (source, out) in sites.items():
-            agg.fn_input_params[fkey] = {"signal": source}
-            agg.fn_outputs[fkey] = {out}
+        old, new = ("two", "a" * 16), ("two", "b" * 16)
+        params = {old: {"signal": "Old"}, **({new: {"signal": "New"}} if ran_as_current else {})}
         current = wiring_id("two", {"signal": "New"}, {"Mid"}, {})
-
-        def token_for(fn, _wiring):
-            return f"{fn}-node"
-
-        def is_current(fn, wiring):
-            return fn != "two" or wiring == current
-
-        superseded = superseded_fkeys(
-            agg.fn_input_params,
-            agg.fn_outputs,
-            agg.path_inputs,
-            token_for=token_for,
-            is_current=is_current,
-        )
-        assert superseded == ({old} if ran_as_current else set())
-        own = {f: "red" if f == old else "green" for f in sites}
-        states = propagate_run_states(
-            own, agg.fn_input_params, agg.fn_outputs, hidden_fkeys=superseded
-        )
-        _, node_states, _ = group_call_sites_by_wiring(
-            agg, states, token_for=token_for, is_current=is_current
-        )
-        return node_states
-
-    def test_an_old_wiring_does_not_colour_the_node_or_what_follows(self):
-        states = self._rewired_states(ran_as_current=True)
-        assert states[fn_node_id("two", "two-node")] == "green"
-        assert states["var__Mid"] == "green"
-        assert states[fn_node_id("after", "after-node")] == "green"
-
-    def test_a_node_never_run_as_its_current_wiring_keeps_its_state(self):
-        states = self._rewired_states(ran_as_current=False)
-        assert states[fn_node_id("two", "two-node")] == "red"
+        assert superseded_fkeys(
+            params,
+            {fkey: {"Mid"} for fkey in params},
+            {},
+            token_for=lambda _fn, _wiring: "node",
+            is_current=lambda _fn, wiring: wiring == current,
+        ) == ({old} if ran_as_current else set())
 
     def test_different_wiring_stays_separate(self):
         agg = AggregatedData()
@@ -2852,19 +2735,16 @@ class TestGroupCallSitesByWiring:
         agg.fn_input_params[k2] = {"signal": "Other"}
         agg.fn_outputs[k2] = {"Filtered"}
 
-        grouped, _, _ = group_call_sites_by_wiring(
-            agg, {}, token_for=identity_token, is_current=_all_current
+        grouped = group_call_sites_by_wiring(
+            agg, token_for=identity_token, is_current=_all_current
         )
 
         assert len(grouped.fn_input_params) == 2
 
-    def test_a_value_not_run_synthesizes_a_row_and_pending_state(self):
+    def test_a_value_not_run_synthesizes_a_row(self):
         agg, a, b = _two_site_agg()
-        states = {fn_node_id(*a): "green", fn_node_id(*b): "green"}
-
-        grouped, node_states, _ = group_call_sites_by_wiring(
+        grouped = group_call_sites_by_wiring(
             agg,
-            states,
             current_values={"low_hz": {"99"}},
             token_for=identity_token,
             is_current=_all_current,
@@ -2876,10 +2756,8 @@ class TestGroupCallSitesByWiring:
         assert staged == [
             {"constants": {"low_hz": "99"}, "state": "pending", "staged": True}
         ]
-        # A green group with a staged value downgrades to pending, not red.
-        assert node_states[fn_node_id("bp", wid)] == "pending"
 
-    def test_a_group_that_ran_the_value_stays_green(self):
+    def test_a_group_that_ran_the_value_gets_no_row(self):
         """Regression for the bug where running one of two compute_rolling_vo2
         nodes (sharing a constant, different signals) left it stuck on
         "pending" until the sibling node was also (re)run. Once a group's
@@ -2898,11 +2776,8 @@ class TestGroupCallSitesByWiring:
         agg.fn_constants[hr] = {"window_seconds"}
         agg.fn_variants_map[hr] = [{"constants": {"window_seconds": "30"}}]
         agg.const_fns["window_seconds"] = {vo2, hr}
-        states = {fn_node_id(*vo2): "green", fn_node_id(*hr): "green"}
-
-        grouped, node_states, _ = group_call_sites_by_wiring(
+        grouped = group_call_sites_by_wiring(
             agg,
-            states,
             current_values={"window_seconds": {"25"}},
             token_for=identity_token,
             is_current=_all_current,
@@ -2916,12 +2791,10 @@ class TestGroupCallSitesByWiring:
         )
         vo2_rows = grouped.fn_variants_map[("compute_rolling_vo2", vo2_wid)]
         hr_rows = grouped.fn_variants_map[("compute_rolling_vo2", hr_wid)]
-        # VO2 already ran 25 -> no synthesized staged row, node stays green.
+        # VO2 already ran 25 -> no synthesized staged row.
         assert not any(r.get("staged") for r in vo2_rows)
-        assert node_states[fn_node_id("compute_rolling_vo2", vo2_wid)] == "green"
-        # HR hasn't run 25 -> gets the staged row and downgrades to pending.
+        # HR hasn't run 25 -> gets the staged row.
         assert any(r.get("staged") for r in hr_rows)
-        assert node_states[fn_node_id("compute_rolling_vo2", hr_wid)] == "pending"
 
 
 # ---------------------------------------------------------------------------
@@ -3008,7 +2881,6 @@ class TestMatlabOutputHandleInvariant:
             fn_constants={self.KEY: set()},
             fn_variants_map={self.KEY: []},
             fn_params_map={"loadDelsysEMGOneFile": ["emgFilePath"]},
-            run_states={f"fn__loadDelsysEMGOneFile__{self.CID}": "green"},
             matlab_functions={"loadDelsysEMGOneFile"},
             saved_configs={"loadDelsysEMGOneFile": None},
             matlab_output_order={"loadDelsysEMGOneFile": ["loaded_data"]},
@@ -3083,7 +2955,6 @@ class TestSavedConfigRehydration:
             "fn_constants": {self.KEY: {"hz"}},
             "fn_variants_map": {self.KEY: []},
             "fn_params_map": {"bandpass": ["signal", "hz"]},
-            "run_states": {},
             "matlab_functions": set(),
             "saved_configs": {"bandpass": None},
         }
@@ -3161,7 +3032,6 @@ class TestPlacementQualifiedConfigRehydration:
             fn_constants={self.KEY: set()},
             fn_variants_map={self.KEY: []},
             fn_params_map={"loadGaitRiteOneFile": ["path"]},
-            run_states={},
             matlab_functions={"loadGaitRiteOneFile"},
             saved_configs={"loadGaitRiteOneFile": None},
             node_configs=node_configs,
@@ -3985,56 +3855,6 @@ class TestDeclaredOnlyNodesStartOffCanvas:
         assert edges == [edge]
 
 
-class TestUnproducedOutputs:
-    """graph_builder.unproduced_output_fkeys — the output-side mirror of
-    input_params_with_manual_edges. scistack.log 2026-10-17: pandas.read_csv,
-    rewired from the hidden RatingsData to a new empty Rating, stayed green."""
-
-    FN = "pandas.read_csv"
-    KEY = (FN, "call_csv")
-    RATING = "var__Rating__pfh2a8"
-    MANUAL_NODES = {RATING: {"type": "variableNode", "label": "Rating"}}
-
-    def _site(self, outputs):
-        return {self.KEY: {}}, {self.KEY: set(outputs)}
-
-    def _edge_to(self, target, outputs):
-        wid = wiring_id(self.FN, {}, set(outputs), {})
-        return [{"id": "manual__o", "source": fn_node_id(self.FN, wid), "target": target}]
-
-    def _unproduced(self, outputs, edges):
-        from scistack_gui.domain.graph_builder import unproduced_output_fkeys
-
-        fn_input_params, fn_outputs = self._site(outputs)
-        return unproduced_output_fkeys(
-            fn_input_params, fn_outputs, {}, edges, identity_token, self.MANUAL_NODES
-        )
-
-    def test_a_drawn_output_never_recorded_is_unproduced(self):
-        edges = self._edge_to(self.RATING, {"RatingsData"})
-        assert self._unproduced({"RatingsData"}, edges) == {self.KEY: ["Rating"]}
-
-    def test_a_drawn_output_already_recorded_is_fine(self):
-        edges = self._edge_to("var__RatingsData::main", {"RatingsData"})
-        assert self._unproduced({"RatingsData"}, edges) == {}
-
-    def test_no_manual_edges_means_nothing_forced(self):
-        assert self._unproduced({"RatingsData"}, []) == {}
-
-    def test_the_forced_red_cascades_downstream(self):
-        """Fed into pass 1 as a red own state, the ordinary cascade carries
-        it to the recorded output too."""
-        from scistack_gui.domain.run_state import propagate_run_states
-
-        fn_input_params, fn_outputs = self._site({"RatingsData"})
-        forced = self._unproduced(
-            {"RatingsData"}, self._edge_to(self.RATING, {"RatingsData"})
-        )
-        own = {k: ("red" if k in forced else "green") for k in fn_input_params}
-        states = propagate_run_states(own, fn_input_params, fn_outputs)
-        assert states[fn_node_id(*self.KEY)] == "red"
-
-
 class TestOneMatlabFunctionAtTwoCallSites:
     """scistack-debug.log 2026-12-11: splitTrialsByGaitCycle is placed twice,
     writing SegmentedEMG from `tableOut` at one call site and SegmentedXSENS
@@ -4065,7 +3885,6 @@ class TestOneMatlabFunctionAtTwoCallSites:
                 fn_constants={k: set() for k in self.OUTPUTS},
                 fn_variants_map={k: [] for k in self.OUTPUTS},
                 fn_params_map={self.FN: []},
-                run_states={},
                 matlab_functions={self.FN},
                 saved_configs={self.FN: None},
                 matlab_output_order={self.FN: ["tableOut"]},

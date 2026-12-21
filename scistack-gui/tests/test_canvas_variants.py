@@ -122,6 +122,6 @@ def test_attach_reads_the_submodules_variables_but_marks_only_the_nodes(two_card
 
 
 def test_build_variable_nodes_keeps_the_pooled_count():
-    (node,) = build_variable_nodes({"A"}, {"A": 3}, {})
+    (node,) = build_variable_nodes({"A"}, {"A": 3})
     assert node["data"]["total_records"] == 3
     assert "variant" not in node["data"]

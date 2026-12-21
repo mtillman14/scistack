@@ -14,7 +14,7 @@ All inputs are plain dicts — no DB or fixtures required.
 # matching "fn__f__<16-hex>" node ID.
 import hashlib
 
-from scistack_gui.domain.run_state import cascade_unrun_producers, propagate_run_states
+from scistack_gui.domain.run_state import propagate_run_states
 
 
 def _cid(name: str) -> str:
@@ -316,120 +316,15 @@ class TestPerCallSite:
         assert result[var("Filtered")] == "red"
 
 
-# ---------------------------------------------------------------------------
-# Disconnected wirings (deleted required inbound edge) force red and cascade
-# ---------------------------------------------------------------------------
-
-
-class TestDisconnected:
-    def test_disconnected_green_forced_red(self):
-        result = propagate_run_states(
-            fn_own_states={K("f"): "green"},
-            fn_input_params={K("f"): {"x": "Raw"}},
-            fn_outputs={K("f"): {"Out"}},
-            disconnected_fkeys={K("f")},
-        )
-        assert result[fn("f")] == "red"
-        assert result[var("Out")] == "red"
-
-    def test_disconnected_cascades_downstream(self):
-        result = propagate_run_states(
-            fn_own_states={K("A"): "green", K("B"): "green"},
-            fn_input_params={K("A"): {}, K("B"): {"x": "Out"}},
-            fn_outputs={K("A"): {"Out"}, K("B"): {"FinalOut"}},
-            disconnected_fkeys={K("A")},
-        )
-        assert result[fn("A")] == "red"
-        assert result[var("Out")] == "red"
-        assert result[fn("B")] == "red"
-        assert result[var("FinalOut")] == "red"
-
-    def test_disconnected_downstream_node_itself_unaffected_by_others(self):
-        # Disconnecting B (downstream) must not affect A (upstream).
-        result = propagate_run_states(
-            fn_own_states={K("A"): "green", K("B"): "green"},
-            fn_input_params={K("A"): {}, K("B"): {"x": "Out"}},
-            fn_outputs={K("A"): {"Out"}, K("B"): {"FinalOut"}},
-            disconnected_fkeys={K("B")},
-        )
-        assert result[fn("A")] == "green"
-        assert result[var("Out")] == "green"
-        assert result[fn("B")] == "red"
-
-    def test_disconnected_already_red_stays_red(self):
-        result = propagate_run_states(
-            fn_own_states={K("f"): "red"},
-            fn_input_params={K("f"): {}},
-            fn_outputs={K("f"): {"Out"}},
-            disconnected_fkeys={K("f")},
-        )
-        assert result[fn("f")] == "red"
-
-    def test_disconnected_fkey_not_in_own_states_is_ignored(self):
-        # A disconnected fkey with no own-state entry (e.g. invalid output
-        # classes upstream) must not spuriously enter the propagation graph.
-        result = propagate_run_states(
-            fn_own_states={K("f"): "green"},
-            fn_input_params={K("f"): {}},
-            fn_outputs={K("f"): {"Out"}},
-            disconnected_fkeys={K("ghost")},
-        )
-        assert result[fn("f")] == "green"
-        assert K("ghost") not in result
-
-    def test_empty_disconnected_fkeys_is_noop(self):
-        result = propagate_run_states(
-            fn_own_states={K("f"): "green"},
-            fn_input_params={K("f"): {}},
-            fn_outputs={K("f"): {"Out"}},
-            disconnected_fkeys=set(),
-        )
-        assert result[fn("f")] == "green"
-
-
-# ---------------------------------------------------------------------------
-# Hidden nodes take no part (2026-10-01)
-# ---------------------------------------------------------------------------
-
-
-class TestHiddenNodes:
-    """A hidden node is not a producer of anything on screen. The regression:
-    a hidden, disconnected phantom ``pandas.read_csv`` node still produced
-    ``DemographicsTable`` in the cascade, and the worst-producer rule held the
-    variable red after the visible node had re-run it green."""
-
-    def _phantom_and_real(self, **extra):
-        return propagate_run_states(
-            fn_own_states={K("real"): "green", K("phantom"): "green"},
-            fn_input_params={K("real"): {}, K("phantom"): {}},
-            fn_outputs={K("real"): {"Table"}, K("phantom"): {"Table", "Other"}},
-            disconnected_fkeys={K("phantom")},
-            **extra,
-        )
-
-    def test_without_the_hide_the_phantom_drags_the_variable_red(self):
-        """Control: this is the bug's shape when the hide is not passed."""
-        assert self._phantom_and_real()[var("Table")] == "red"
-
-    def test_a_hidden_node_does_not_colour_its_outputs(self):
-        result = self._phantom_and_real(hidden_fkeys={K("phantom")})
-        assert result[var("Table")] == "green"
-        assert result[fn("real")] == "green"
-
-    def test_a_hidden_node_has_no_state_of_its_own(self):
-        result = self._phantom_and_real(hidden_fkeys={K("phantom")})
-        assert fn("phantom") not in result
-        # A variable only the hidden node produced is not produced at all.
-        assert var("Other") not in result
-
-    def test_a_downstream_step_reads_the_visible_producer(self):
-        result = propagate_run_states(
-            fn_own_states={K("real"): "green", K("phantom"): "red", K("down"): "green"},
-            fn_input_params={K("real"): {}, K("phantom"): {}, K("down"): {"t": "Table"}},
-            fn_outputs={K("real"): {"Table"}, K("phantom"): {"Table"}, K("down"): {"Out"}},
-            hidden_fkeys={K("phantom")},
-        )
-        assert result[fn("down")] == "green"
+def test_a_variable_nothing_made_has_its_own_state():
+    """Raw data that is not there is red, and so is what reads it."""
+    states = propagate_run_states(
+        fn_own_states={K("f"): "green"},
+        fn_input_params={K("f"): {"x": "Raw"}},
+        fn_outputs={K("f"): {"Out"}},
+        root_states={"Raw": "red"},
+    )
+    assert states[fn("f")] == states[var("Out")] == "red"
 
 
 def test_hidden_fn_fkeys_maps_a_hidden_node_id_to_its_call_sites():
@@ -444,57 +339,6 @@ def test_hidden_fn_fkeys_maps_a_hidden_node_id_to_its_call_sites():
     for hidden in (f"fn__loader__{wid}", f"fn__loader__{wid}::main"):
         assert hidden_fn_fkeys(params, outputs, {}, {hidden}, token_for) == {K("loader")}
     assert hidden_fn_fkeys(params, outputs, {}, set(), token_for) == set()
-
-
-# ---------------------------------------------------------------------------
-# Never-run producers (cascade_unrun_producers)
-# ---------------------------------------------------------------------------
-#
-# 2026-10-26: a drawn edge from a red never-run `parse_loaded_data_per_subject`
-# into a green `LoadedData` left the variable green — never-run nodes are
-# coloured after the grouped cascade, so their red reached nothing.
-
-
-class TestCascadeUnrunProducers:
-    def _history(self):
-        """LoadedData (root, green) -> consume -> Out (green)."""
-        node_states = {fn("consume"): "green", var("Out"): "green"}
-        return node_states, {K("consume"): {"x": "LoadedData"}}, {K("consume"): {"Out"}}
-
-    def test_red_unrun_producer_reddens_variable_and_downstream(self):
-        states, params, outputs = self._history()
-        changed = cascade_unrun_producers(
-            states, params, outputs, {"fn__parse__abc123": ("parse", "red", {}, {"LoadedData"})}
-        )
-        assert changed[var("LoadedData")] == "red"
-        assert changed[fn("consume")] == "red"
-        assert changed[var("Out")] == "red"
-
-    def test_no_unrun_producers_changes_nothing(self):
-        states, params, outputs = self._history()
-        assert cascade_unrun_producers(states, params, outputs, {}) == {}
-
-    def test_never_raises_a_state(self):
-        """A green unrun producer cannot turn a red variable green."""
-        states, params, outputs = self._history()
-        states[fn("consume")] = "red"
-        states[var("Out")] = "red"
-        changed = cascade_unrun_producers(
-            states, params, outputs, {"fn__parse__abc123": ("parse", "green", {}, {"Out"})}
-        )
-        assert changed == {}
-
-    def test_unrun_node_takes_its_red_input(self):
-        """An unrun node reading a red variable is reported red too."""
-        states = {fn("up"): "red", var("Mid"): "red"}
-        changed = cascade_unrun_producers(
-            states,
-            {K("up"): {}},
-            {K("up"): {"Mid"}},
-            {"fn__down__abc123": ("down", "green", {"x": ["Mid"]}, {"Leaf"})},
-        )
-        assert changed["fn__down__abc123"] == "red"
-        assert changed[var("Leaf")] == "red"
 
 
 class TestPlacementState:

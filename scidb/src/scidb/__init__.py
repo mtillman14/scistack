@@ -194,7 +194,6 @@ from scidb.run.pipeline import Pipeline, PipelineBinding, Step, active_pipeline,
 from scidb.store.rename import RenameReport, rename_functions
 from scidb.provenance.state import (
     check_combo_state,
-    check_multiple_nodes_state,
     check_node_state,
     check_pathinput_node_state,
 )
@@ -352,7 +351,6 @@ __all__ = [
     "check_combo_state",
     "check_node_state",
     "check_pathinput_node_state",
-    "check_multiple_nodes_state",
     # Logging
     "Log",
     # Batch execution

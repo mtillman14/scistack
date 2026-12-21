@@ -10,8 +10,7 @@ This is the live doc for per-location state and the step verdict. It
 supersedes, as GUI entry points, `schema-location-status.md` (the location
 picker's four colours), `expected-locations.md`, `data-inventory.md` and the
 Coverage popup; those docs stay for the scidb code and CLI they describe.
-`function-node-colour.md` still owns the node's green/red; the chip described
-here sits on top of it.
+The canvas colour follows this verdict too: `function-node-colour.md`.
 
 ## The questions, and the one surface that answers each
 
@@ -60,8 +59,8 @@ upstream comparison uses the hash stored on each ancestor invocation
 (`code_versions_batch`) against `fn_registry`, so the caller must hand in the
 upstream functions too: the GUI's `step_status_service._status_registry` adds
 `status.recorded_functions(db)`. Glue functions are not compared (their stored
-hash is the glue spec's own recipe). The canvas node colour and the variant
-cards' "outdated" still judge a function's own code only. Log: `[status] <var>:
+hash is the glue spec's own recipe). The variant cards' "outdated"
+still judges a function's own code only. Log: `[status] <var>:
 N of M record(s) made from data an edited upstream function produced: …`.
 
 "Code changed" needs the function object (`fn_registry`); with only a name it
@@ -193,10 +192,11 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
 ## GUI wiring
 
 - `services/step_status_service.attach_step_verdicts` puts `data.verdict`
-  (no locations) on every function node and `data.outdated_variants` on
-  variable nodes during `build_graph`; the GUI-only reason "✂ input not
+  (no locations) on every function node, and `attach_outdated_variants` puts
+  `data.outdated_variants` on variable nodes, during `build_graph`; the GUI-only reason "✂ input not
   connected" is prepended in the same chip and changes nothing else: the word
-  and `needs_running` stay scidb's (2026-12-21). The graph also carries
+  and `needs_running` stay scidb's (2026-12-21). `needs_running` is also the
+  node's colour (`function-node-colour.md`). The graph also carries
   `exclusions` for the tree.
 - One read handler `data_view` with parts `view` / `step` / `cell` /
   `outdated` / `cleanup_plan` / `roles`; writes: `cleanup_outdated`,

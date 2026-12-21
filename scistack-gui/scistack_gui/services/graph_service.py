@@ -23,7 +23,6 @@ from scidb.model.roles import endpoint_kind
 from scistack_gui.stores import layout as layout_store
 from scistack_gui.project import registry
 from scistack_gui.ids import (
-    FN_ID_PREFIX,
     ROOT_SCOPE,
     fn_node_id,
     handle_name,
@@ -569,14 +568,14 @@ def fn_registry_for(fn_names) -> dict:
 
 @dataclass(frozen=True)
 class _StepsToCheck:
-    """Which steps one canvas build asks scidb about (:func:`_steps_to_check`)."""
+    """Which steps one canvas build judges (:func:`_steps_to_check`)."""
 
-    #: Call sites to ask about.
-    fkeys: frozenset
-    #: Grouped keys ``(fn, node token)`` NOT asked about: they have no colour.
-    unchecked_steps: frozenset
-    #: The function and variable node ids that have no colour because of it.
-    unchecked_ids: frozenset
+    #: Grouped keys ``(fn, node token)`` of recorded steps.
+    steps: frozenset
+    #: Node ids of hand-placed function nodes no recorded step is.
+    never_run: frozenset
+    #: ``{variable: {step}}``: the steps whose live records are its data.
+    makers: dict
 
 
 def _steps_to_check(
@@ -589,36 +588,33 @@ def _steps_to_check(
     left_out: set[tuple],
     edge_view,
 ) -> _StepsToCheck:
-    """The steps whose colour the canvas *pipeline_id* needs, so the build
-    does not check every step in the project to draw two of them
+    """The steps whose verdict the canvas *pipeline_id* needs, so the build
+    does not judge every step in the project to draw two of them
     (.claude/plan-get-pipeline-pileup.md, 3a):
 
-    1. the steps drawn here, and the producers of the variables drawn here;
+    1. the steps drawn here, and the makers of the variables drawn here;
     2. the steps inside submodules placed here (a placement's colour is rolled
        up from them);
-    3. for a never-run node in 1 or 2, every step of the same function: its
-       colour is that of whichever node history recorded its wiring under;
-    4. everything upstream of those.
+    3. everything upstream of those, on whatever canvas.
 
     Owns none of the memberships: "drawn here" is
     ``scope_filter.resolve_scope_view`` (the narrowing the finished graph goes
-    through), "inside" is ``scope_service.steps_inside_placements``, and
-    "upstream" follows the cascade's own edges (*cascade_inputs* and
-    ``outputs_with_manual_edges``). *left_out*: call sites the cascade ignores
-    (hidden, superseded), never asked about.
+    through), "inside" is ``scope_service.steps_inside_placements``. *left_out*:
+    call sites that take no part (removed by the user, superseded).
 
-    Decided per NODE: a node's colour is the worst of its call sites', so they
-    are asked about all together or not at all.
+    A variable's MAKERS are the steps with live records in it, never a step
+    that is only drawn to write it (user's rule 2026-12-21).
     """
     from scistack_gui import ids
     from scistack_gui.domain import graph_builder as gb
+    from scistack_gui.domain.edge_resolver import resolve_function_edges
     from scistack_gui.domain.run_state import input_types, with_upstream
     from scistack_gui.domain.scope_filter import resolve_scope_view
     from scistack_gui.services.scope_service import steps_inside_placements
 
-    # --- The project's steps, as nodes, with the edges the cascade follows ---
+    # --- The project's steps, as nodes, and who made each variable ---
     pi_by_fkey = gb.path_input_bindings_by_fkey(agg.path_inputs)
-    members: dict[tuple, list[tuple]] = {}
+    n_sites: dict[tuple, int] = {}
     inputs: dict[tuple, set] = {}
     outputs: dict[tuple, set] = {}
     for fkey, params in agg.fn_input_params.items():
@@ -627,11 +623,17 @@ def _steps_to_check(
         fn = fkey[0]
         fn_outs = agg.fn_outputs.get(fkey, set())
         step = (fn, token_for(fn, gb.wiring_id(fn, params, fn_outs, pi_by_fkey.get(fkey, {}))))
-        members.setdefault(step, []).append(fkey)
+        n_sites[step] = n_sites.get(step, 0) + 1
         inputs.setdefault(step, set()).update(input_types(cascade_inputs[fkey]))
-        outputs.setdefault(step, set()).update(fn_outs)
-    outputs = gb.outputs_with_manual_edges(outputs, edge_view.wiring_list, edge_view.manual_nodes)
-    step_of_id = {fn_node_id(*step): step for step in members}
+        outputs.setdefault(step, set()).update(
+            row["output_type"] for row in agg.fn_variants_map.get(fkey, [])
+            if row.get("output_type") and gb.is_live_row(row)
+        )
+    makers: dict[str, set] = {}
+    for step, made in outputs.items():
+        for vtype in made:
+            makers.setdefault(vtype, set()).add(step)
+    step_of_id = {fn_node_id(*step): step for step in n_sites}
 
     # --- What this canvas draws, by the same narrowing the graph gets ---
     vis = edge_view.visibility
@@ -641,7 +643,7 @@ def _steps_to_check(
         if meta.get("type") == "functionNode" and ids.strip_placement(nid) not in step_of_id
     }
     candidates = [{"id": nid, "step": step} for nid, step in step_of_id.items()]
-    candidates += [{"id": nid, "never_run": fn} for nid, fn in never_run.items()]
+    candidates += [{"id": nid, "never_run": nid} for nid in never_run]
     candidates += [{"id": var_node_id(v), "variable": v} for v in agg.all_var_types]
     # A hand-placed variable box, before it folds into the variable's node.
     candidates += [
@@ -664,57 +666,44 @@ def _steps_to_check(
     variables = {n["variable"] for n in here if "variable" in n}
     inside_ids = steps_inside_placements(db, pipeline_id, [*step_of_id, *never_run], vis)
     inside = {step_of_id[nid] for nid in inside_ids if nid in step_of_id}
-    never_run_fns = {n["never_run"] for n in here if "never_run" in n}
-    never_run_fns |= {never_run[nid] for nid in inside_ids if nid in never_run}
-    same_function = {step for step in members if step[0] in never_run_fns}
+    never_run_here = {n["never_run"] for n in here if "never_run" in n}
+    never_run_here |= {nid for nid in inside_ids if nid in never_run}
+    for nid in never_run_here:
+        wired = resolve_function_edges({nid}, edge_view.wiring_list, edge_view.manual_nodes, {})
+        variables |= input_types(wired.input_type_candidates)
 
-    needed = with_upstream(drawn | inside | same_function, variables, inputs, outputs)
-    unchecked = set(members) - needed
+    needed = with_upstream(drawn | inside, variables, inputs, outputs)
+    unchecked = set(n_sites) - needed
 
     def sites(steps) -> int:
-        return sum(len(members[s]) for s in steps)
+        return sum(n_sites[s] for s in steps)
 
     skipped = sorted({fn for fn, _ in unchecked})
     logger.info(
         "[run_state] scope=%s checking %d of %d call site(s): %d drawn, %d inside pipeline "
-        "boxes, %d of a never-run node's function, %d upstream (skipped: %s)",
+        "boxes, %d upstream; %d never-run node(s) (skipped: %s)",
         pipeline_id,
         sites(needed),
         len(agg.fn_input_params),
         sites(drawn),
         sites(inside - drawn),
-        sites(same_function - inside - drawn),
-        sites(needed - same_function - inside - drawn),
+        sites(needed - inside - drawn),
+        len(never_run_here),
         ", ".join(skipped[:5]) + (f", +{len(skipped) - 5} more" if len(skipped) > 5 else "")
         or "none",
     )
     return _StepsToCheck(
-        fkeys=frozenset(f for step in needed for f in members[step]),
-        unchecked_steps=frozenset(unchecked),
-        unchecked_ids=frozenset(
-            {fn_node_id(*step) for step in unchecked}
-            | {var_node_id(v) for step in unchecked for v in outputs[step]}
-        ),
+        steps=frozenset(needed), never_run=frozenset(never_run_here), makers=makers
     )
 
 
-def _warn_unchecked(reader: str, node_ids) -> None:
-    """A colour was needed that this build did not ask for: a bug in
-    :func:`_steps_to_check`'s choice, never a reason to guess a colour."""
-    node_ids = sorted(node_ids)
-    if node_ids:
-        logger.warning(
-            "[run_state] %s needs the colour of %d node(s) that were not checked: %s",
-            reader, len(node_ids), node_ids[:5],
-        )
-
-
 def _own_call_ids(
-    nodes: list[dict], history_agg, agg, stated_wirings: dict, values_here: dict, edge_view
+    nodes: list[dict], history_agg, agg, stated_wirings: dict, values_of, edge_view
 ) -> dict[str, set[str]]:
     """``{function node id: its own scidb call ids}`` (``gb.own_call_ids``) for
-    every function node drawn. An empty set: this node has never run, whatever
-    another node of the same function saved."""
+    every function node in *nodes*. An empty set: this node has never run,
+    whatever another node of the same function saved. *values_of*: ``node id ->
+    {Parameter: current value texts}`` on that node's own canvas."""
     from scistack_gui import ids
     from scistack_gui.domain import graph_builder as gb
     from scistack_gui.domain.edge_resolver import resolve_function_edges
@@ -737,7 +726,8 @@ def _own_call_ids(
         )
         sites = [f for w in sorted(wirings) for f in agg.sites_by_wiring.get((fn, w), [])]
         out[node_id] = gb.own_call_ids(
-            history_agg, sites, drawn.input_type_candidates, drawn.parameter_params, values_here
+            history_agg, sites, drawn.input_type_candidates, drawn.parameter_params,
+            values_of(node_id),
         )
         logger.debug(
             "[step_status] %s judged on %d of %d call site(s) of its wiring: %s",
@@ -746,194 +736,110 @@ def _own_call_ids(
     return out
 
 
-def _compute_run_states(
-    db: DatabaseManager,
-    fn_input_params: dict[tuple, dict],
-    fn_outputs: dict[tuple, set],
-    disconnected_fkeys: set[tuple] | None = None,
-    *,
-    propagation_input_params: dict[tuple, dict] | None = None,
-    hidden_fkeys: set[tuple] | None = None,
-    unproduced_outputs: dict[tuple, list[str]] | None = None,
-    colour_rules_out: dict[str, str] | None = None,
-    only: "frozenset[tuple] | None" = None,
+def _on_their_own_canvas(db, nodes: list[dict], edge_view) -> list[dict]:
+    """Copies of steps not drawn here, with the settings of the canvas each
+    sits on: this build read its own canvas's, and a stated level is part of
+    what a step has to do."""
+    from scistack_gui.stores import pipeline_store as _ps
+
+    by_canvas: dict[str, dict] = {}
+    out = []
+    for node in nodes:
+        canvas = edge_view.visibility.canvas_of_node(node["id"])
+        if canvas not in by_canvas:
+            by_canvas[canvas] = _ps.get_node_configs(db, canvas)
+        configs = by_canvas[canvas]
+        config = {**configs.get(node["id"], {}), **configs.get(f"{node['id']}::{canvas}", {})}
+        out.append({**node, "data": {**node["data"], "schemaLevel": config.get("schemaLevel")}})
+    return out
+
+
+def _colour_nodes(
+    nodes: list[dict],
+    elsewhere: list[dict],
+    to_check: _StepsToCheck,
+    reads: "dict[str, dict]",
+    has_data: set[str],
+    all_var_types: set[str],
 ) -> dict[str, str]:
-    """
-    Compute run_state for every function and variable node.
+    """``data.run_state`` on every function and variable node in *nodes*, by
+    the one rule (``run_state.propagate_run_states``) over the step verdicts
+    already attached to *nodes* and *elsewhere* (upstream or inside a
+    placement, not drawn here). *reads*: ``{bare node id: {argument:
+    variable(s)}}``. Returns ``{bare function node id: state}``.
 
-    ``only``, when given, is the call sites to ask about
-    (:func:`_steps_to_check`). It holds everything upstream of its members, so
-    their states are what a full check gives. The others get no state.
-
-    ``colour_rules_out``, when given, is filled with
-    ``{fn_node_id(fn, cid): "<why this call site has its colour>"}`` for the
-    colour-vs-chip diagnostics (step_status_service.log_colour_vs_chip,
-    .claude/plan-gui-state-one-owner.md stage 2a). Reading only.
-
-    Function-keyed inputs use FnKey = (fn_name, call_id) so the same fn
-    reused across multiple for_each call sites gets a distinct state per
-    call site.
-
-    Pass 1 — own state per function-call-site:
-      Calls scidb.check_multiple_nodes_state() for all nodes in batch.
-
-    Pass 2 — propagate staleness through the DAG (delegated to domain layer).
-      ``disconnected_fkeys`` (call sites with a user-hidden required inbound
-      edge — see domain.graph_builder.hidden_wirings/wiring_disconnected_fkeys)
-      forces those call sites red regardless of DB freshness, cascading
-      downstream through the same propagation.
-
-      ``propagation_input_params`` is ``fn_input_params`` with manual variable
-      edges folded in (graph_builder.input_params_with_manual_edges), and it is
-      used for the CASCADE only. Pass 1's own-state check never sees it — that
-      question is "has this call site done its recorded work", which the drawn
-      edge does not change — and neither does anything that derives an id, since
-      ``wiring_id`` hashes these params. Defaults to ``fn_input_params``.
-
-      ``unproduced_outputs`` (graph_builder.unproduced_output_fkeys) are call
-      sites whose node is DRAWN to write a variable it has never recorded. Pass
-      1 answers from the recorded outputs only, so those are forced red here,
-      before the cascade, which then carries the red downstream.
-
-    Returns {node_id: "green"|"red"} for fn__ and var__ nodes — real,
-    recorded call sites only. "pending" (an unrun staged constant value)
-    is a display-only concept layered on top by
-    domain.graph_builder.group_call_sites_by_wiring, which synthesizes a
-    separate row for the not-yet-existing combo rather than downgrading
-    any real call site's own state (see graph_builder._values_not_run).
-    """
-    from scidb import BaseVariable, check_multiple_nodes_state
-    from scistack_gui.domain.run_state import propagate_run_states
+    A variable whose maker was not judged gets no colour and a WARN: a bug in
+    :func:`_steps_to_check`'s choice, never a reason to guess."""
+    from scistack_gui import ids
+    from scistack_gui.domain.run_state import input_types, propagate_run_states
+    from scistack_gui.services.step_status_service import own_state
 
     t0 = time.monotonic()
-
-    # --- Pass 1: Build function registry and nodes list ---
-    fn_registry = fn_registry_for(fn_name for fn_name, _cid in fn_input_params)
-
-    # Build nodes list for batched state checking. Own state is a property of
-    # the REAL call site ("has it done its recorded work"), so a call site
-    # split by Run claims (graph_builder.split_call_sites_by_claims) is asked
-    # about ONCE, over all its outputs — exactly what it was asked before the
-    # split — and every sub-site takes that answer.
-    from scistack_gui.domain.graph_builder import call_id_of
-
-    asked = [f for f in fn_input_params if only is None or f in only]
-    asked_sites = {(fn_name, call_id_of(cid)) for fn_name, cid in asked}
-    outputs_by_site: dict[tuple, set] = {}
-    # Over ALL sub-sites of an asked call site, asked themselves or not.
-    for fkey in fn_input_params:
-        fn_name, cid = fkey
-        if (fn_name, call_id_of(cid)) not in asked_sites:
+    own: dict[tuple, str] = {}
+    bare_of: dict[tuple, str] = {}
+    for node in [*nodes, *elsewhere]:
+        if node.get("type") != "functionNode":
             continue
-        outputs_by_site.setdefault((fn_name, call_id_of(cid)), set()).update(
-            fn_outputs.get(fkey, set())
-        )
-    nodes = []
-    for (fn_name, cid), fn_out_types in outputs_by_site.items():
-        # Convert output type names to classes
-        output_classes = [
-            cls
-            for cls in map(BaseVariable.get_subclass_by_name, sorted(fn_out_types))
-            if cls is not None
-        ]
-
-        if output_classes:  # Only add if we have valid output classes
-            nodes.append(
-                {
-                    "fn_name": fn_name,
-                    "call_id": cid,
-                    "outputs": output_classes,
-                }
-            )
-
-    # Batch call to check states for all nodes
-    state_results = check_multiple_nodes_state(nodes, fn_registry=fn_registry, db=db)
-
-    # Convert results to fn_own_state format (FnKey → state)
-    fn_own_state: dict[tuple, str] = {}
-    for fkey in asked:
-        fn_name, cid = fkey
-        node_id = fn_node_id(fn_name, call_id_of(cid or ''))
-        if node_id in state_results:
-            fn_own_state[fkey] = state_results[node_id]["state"]
-            counts = state_results[node_id].get("counts", {})
-            if colour_rules_out is not None:
-                colour_rules_out[fn_node_id(fn_name, cid)] = (
-                    f"own check {fn_own_state[fkey]} (up_to_date={counts.get('up_to_date', 0)}, "
-                    f"stale={counts.get('stale', 0)}, missing={counts.get('missing', 0)})"
-                )
-            logger.debug(
-                "state(%s call_id=%s): %s (up_to_date=%d, stale=%d, missing=%d)",
-                fn_name,
-                cid,
-                fn_own_state[fkey],
-                counts.get("up_to_date", 0),
-                counts.get("stale", 0),
-                counts.get("missing", 0),
-            )
-        else:
-            # Function not in results (no outputs or error) → mark as red
-            fn_own_state[fkey] = "red"
-            if colour_rules_out is not None:
-                colour_rules_out[fn_node_id(fn_name, cid)] = "red: no state from scidb (no outputs or an error)"
-
-    for fkey, missing in (unproduced_outputs or {}).items():
-        if fkey in fn_own_state and fn_own_state[fkey] != "red":
-            logger.info(
-                "state(%s call_id=%s): %s -> red — drawn output(s) %s never "
-                "recorded (graph_builder.unproduced_output_fkeys)",
-                fkey[0],
-                fkey[1],
-                fn_own_state[fkey],
-                missing,
-            )
-            fn_own_state[fkey] = "red"
-            if colour_rules_out is not None:
-                colour_rules_out[fn_node_id(fkey[0], fkey[1])] = (
-                    f"red: drawn output(s) {missing} never recorded"
-                )
-
-    # --- Pass 2: DAG propagation (pure) ---
+        bare = str(ids.strip_placement(node["id"]))
+        key = ids.parse_fn_node_id(bare) or (node["data"].get("label"), bare)
+        own[key], bare_of[key] = own_state(node["data"]), bare
+    made = {key: set() for key in own}
+    unjudged: dict[str, list] = {}
+    for vtype, steps in to_check.makers.items():
+        for step in steps:
+            if step in own:
+                made[step].add(vtype)
+            else:
+                unjudged.setdefault(vtype, []).append(step)
     result = propagate_run_states(
-        fn_own_state,
-        propagation_input_params
-        if propagation_input_params is not None
-        else fn_input_params,
-        fn_outputs,
-        disconnected_fkeys,
-        # Call sites of HIDDEN nodes (graph_builder.hidden_fn_fkeys): run
-        # states are computed here, before filter_hidden, so the cascade has
-        # to be told which producers are not on screen. Superseded call sites
-        # (graph_builder.superseded_fkeys) are passed the same way.
-        hidden_fkeys=hidden_fkeys,
+        own,
+        {key: reads.get(bare, {}) for key, bare in bare_of.items()},
+        made,
+        {v: "red" for v in all_var_types if v not in has_data and v not in to_check.makers},
     )
+    states = {bare: result[fn_node_id(*key)] for key, bare in bare_of.items()}
 
-    if colour_rules_out is not None:
-        for fkey, own in fn_own_state.items():
-            key = fn_node_id(fkey[0], fkey[1])
-            final = result.get(key)
-            if fkey in (disconnected_fkeys or set()):
-                colour_rules_out[key] = "red: an input is not connected"
-            elif final is not None and final != own:
-                colour_rules_out[key] = (
-                    f"{final}: lowered from {own} by an upstream step; "
-                    + colour_rules_out.get(key, "")
+    guessed: set[str] = set()
+    for node in nodes:
+        data = node["data"]
+        if node.get("type") == "functionNode":
+            bare = str(ids.strip_placement(node["id"]))
+            state = data["run_state"] = states[bare]
+            key = ids.parse_fn_node_id(bare) or (data.get("label"), bare)
+            if state != "green":
+                from_inputs = sorted(
+                    v for v in input_types(reads.get(bare, {}))
+                    if result.get(var_node_id(v), "green") != "green"
                 )
-
-    elapsed_ms = (time.monotonic() - t0) * 1000
-    counts = {"green": 0, "pending": 0, "red": 0}
-    for nid, s in result.items():
-        if nid.startswith(FN_ID_PREFIX):
-            counts[s] = counts.get(s, 0) + 1
-    logger.debug(
-        "run_states complete: %d call sites in %.1fms (%d green, %d pending, %d red)",
-        len([k for k in result if k.startswith(FN_ID_PREFIX)]),
-        elapsed_ms,
-        counts["green"],
-        counts["pending"],
-        counts["red"],
+                logger.info(
+                    "[run_state] %s (%s) is %s: its own runs %s (%s)%s",
+                    node["id"], data.get("label"), state, own[key],
+                    (data.get("verdict") or {}).get("chip") or "no verdict",
+                    f"; reads {from_inputs}, not up to date" if from_inputs else "",
+                )
+                for row in data.get("variants") or []:
+                    if from_inputs and state == "red" and not row.get("staged"):
+                        row["state"] = "red"
+        elif node.get("type") == "variableNode":
+            vtype = data.get("label")
+            if vtype in unjudged:
+                guessed.add(vtype)
+                continue
+            data["run_state"] = result.get(
+                var_node_id(vtype), "green" if vtype in has_data else "red"
+            )
+    if guessed:
+        logger.warning(
+            "[run_state] %d variable(s) drawn without a colour, made by step(s) that "
+            "were not judged: %s",
+            len(guessed), {v: unjudged[v] for v in sorted(guessed)},
+        )
+    logger.info(
+        "[run_state] coloured %d drawn node(s) from %d step(s) (%d not drawn here) in %.1f ms",
+        sum(1 for n in nodes if "run_state" in n["data"]), len(own), len(elsewhere),
+        (time.monotonic() - t0) * 1000,
     )
-    return result
+    return states
 
 
 def matlab_class_handle_functions(
@@ -1277,13 +1183,6 @@ def build_graph(
         # A step fed by an input port is connected on its own canvas (#27).
         open_arguments=edge_view.port_fed_arguments,
     )
-    disconnected_fkeys = gb.wiring_disconnected_fkeys(
-        agg.fn_input_params,
-        agg.fn_outputs,
-        disconnected_wirings,
-        agg.path_inputs,
-        token_for=token_for,
-    )
     if disconnected_wirings:
         logger.info(
             "[pipeline] %d wiring(s) disconnected (fn, token, judged on canvas): %s",
@@ -1294,47 +1193,30 @@ def build_graph(
             ),
         )
 
-    # --- Compute run states (per call site — state never blurs) ---
-    # Propagation follows the edges that are VISIBLE, which includes the ones
-    # the user drew; without this, red stops at the last history edge and every
-    # step fed by a drawn edge reads green under a red upstream (2026-09-22).
-    # The overlay goes to the DAG cascade ONLY — never to agg.fn_input_params,
-    # which wiring_id hashes into node identity.
-    state_input_params = gb.input_params_with_manual_edges(
-        agg.fn_input_params,
-        agg.fn_outputs,
-        agg.fn_constants,
-        agg.path_inputs,
-        manual_edges_for_fn_lookup,
-        token_for,
-        manual_nodes=manual_nodes,
-        hidden_edge_ids=hidden_edge_ids,
-    )
-    # Run states are the most expensive part of a build (~6 s of 11 s on a
-    # real 843-invocation database, cleanup-audit F15): every call site's
-    # expected invocations are predicted from current data. A caller that
-    # draws no state — the Plot Studio pickers — asks for the graph without
-    # them, and gets nodes with NO run_state rather than a guessed one.
-    # What this canvas says about Parameter values, so a colour and a variant
-    # card judge a record as a run started here would.
+    # --- Which steps need a verdict (their colours come at the end) ---
+    # Verdicts are the most expensive part of a build, so only the steps this
+    # canvas needs are judged. A caller that draws no state (the Plot Studio
+    # pickers) asks for the graph without them, and gets nodes with NO
+    # run_state rather than a guessed one.
     from scidb import within_canvas_facts
 
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 
     facts = CanvasFacts(db, edge_view)
     with_run_states = run_states
-    # Why each function node has its colour, for the colour-vs-chip
-    # diagnostics (step_status_service.log_colour_vs_chip, plan stage 2a).
-    colour_rules: dict[str, str] = {}
-    unchecked_steps: frozenset = frozenset()
-    unchecked_ids: frozenset = frozenset()
+    to_check = None
+    hidden_steps: set[str] = set()
     if with_run_states:
-        logger.info("[pipeline] Computing run states (delegating to run_state)")
+        # Steps the user removed, each judged on its OWN canvas: what a step
+        # colours must not depend on which tab is asking.
+        vis = edge_view.visibility
+        hidden_steps = {n for n in vis.hidden_node_ids_any_canvas() if vis.node_hidden(n)}
+        hidden_steps |= set(vis.combos)
         left_out = gb.hidden_fn_fkeys(
             agg.fn_input_params,
             agg.fn_outputs,
             agg.path_inputs,
-            hidden_ids,
+            hidden_steps,
             token_for,
         ) | gb.superseded_fkeys(
             # Nor does a wiring the node has moved on from colour anything.
@@ -1349,70 +1231,66 @@ def build_graph(
             pipeline_id,
             agg,
             token_for=token_for,
-            cascade_inputs=state_input_params,
+            # Red travels along the lines the user drew too (2026-09-22). A
+            # copy: agg.fn_input_params itself is node identity (wiring_id).
+            cascade_inputs=gb.input_params_with_manual_edges(
+                agg.fn_input_params,
+                agg.fn_outputs,
+                agg.fn_constants,
+                agg.path_inputs,
+                manual_edges_for_fn_lookup,
+                token_for,
+                manual_nodes=manual_nodes,
+                hidden_edge_ids=hidden_edge_ids,
+            ),
             left_out=left_out,
             edge_view=edge_view,
         )
-        unchecked_steps, unchecked_ids = to_check.unchecked_steps, to_check.unchecked_ids
-        with within_canvas_facts(facts.on(pipeline_id)):
-            run_states = _compute_run_states(
-                db,
-                agg.fn_input_params,
-                agg.fn_outputs,
-                disconnected_fkeys,
-                propagation_input_params=state_input_params,
-                hidden_fkeys=left_out,
-                unproduced_outputs=gb.unproduced_output_fkeys(
-                    agg.fn_input_params,
-                    agg.fn_outputs,
-                    agg.path_inputs,
-                    manual_edges_for_fn_lookup,
-                    token_for,
-                    manual_nodes=manual_nodes,
-                ),
-                colour_rules_out=colour_rules,
-                only=to_check.fkeys,
-            )
-        logger.info("[pipeline] computed run states for %d nodes", len(run_states))
     else:
-        logger.info("[pipeline] run states not requested — skipping the state check")
-        run_states = {}
+        logger.info("[pipeline] run states not requested — no step is judged")
 
     # --- Group call sites by wiring (one canvas node per fn + IO shape) ---
-    # Constant-value call sites become variant rows (with their own state
-    # chips) inside one node; staged pending values get synthesized rows.
+    # Constant-value call sites become variant rows inside one node; staged
+    # pending values get synthesized rows.
     # The per-call-site aggregate, before grouping: canvas adoption reads the
     # recorded steps from it (services/adoption.gui_recorded_wirings).
     history_agg = agg
     logger.info("[pipeline] Grouping call sites by wiring")
-    site_rules = colour_rules
-    values_here = _current_value_texts(edge_view.visibility.hidden_values_on(pipeline_id))
-    agg, run_states, wiring_member_map = gb.group_call_sites_by_wiring(
+    _values_by_canvas: dict[str, dict] = {}
+
+    def values_of(node_id: str) -> dict[str, set[str]]:
+        """The Parameter values a run of this node would compute: the ones
+        ticked on ITS canvas, whichever tab is asking."""
+        canvas = edge_view.visibility.canvas_of_node(node_id)
+        if canvas not in _values_by_canvas:
+            _values_by_canvas[canvas] = _current_value_texts(
+                edge_view.visibility.hidden_values_on(canvas)
+            )
+        return _values_by_canvas[canvas]
+
+    agg = gb.group_call_sites_by_wiring(
         agg,
-        run_states,
-        values_here,
+        values_of=lambda step: values_of(ids.fn_node_id(*step)),
         manual_edges=manual_edges_for_fn_lookup,
         manual_nodes=manual_nodes,
-        hidden_edge_ids=hidden_edge_ids,
-        hidden_node_ids=hidden_ids,
         token_for=token_for,
         is_current=identity.is_current,
         removed_constants=gb.removed_constants_by_fkey(agg, fn_arguments),
-        unchecked=unchecked_steps,
     )
-    # A variable with one checked producer and one unchecked has half an
-    # answer, which is none.
-    run_states = {nid: s for nid, s in run_states.items() if nid not in unchecked_ids}
-    # A grouped node's colour is its worst member's (red < pending < green):
-    # its rule is that member's, a red one first.
-    colour_rules = {}
-    for gid, members in wiring_member_map.items():
-        rules = [site_rules[m] for m in members if m in site_rules]
-        red = [r for r in rules if r.startswith(("red", "own check red"))]
-        if rules:
-            colour_rules[gid] = (red or rules)[0] + (
-                f" [{len(members)} call sites]" if len(members) > 1 else ""
-            )
+    # What each step reads, the lines drawn onto it included, for the colours.
+    reads: dict[str, dict] = {
+        ids.fn_node_id(*step): params
+        for step, params in gb.input_params_with_manual_edges(
+            agg.fn_input_params,
+            agg.fn_outputs,
+            agg.fn_constants,
+            agg.path_inputs,
+            manual_edges_for_fn_lookup,
+            token_for,
+            manual_nodes=manual_nodes,
+            hidden_edge_ids=hidden_edge_ids,
+        ).items()
+    }
     # The ONE hidden-node filter, for display — identity is fixed by now.
     # Grouped keys are (fn, node token), which is what a hidden function
     # node's id parses to, so hiding a function node matches here.
@@ -1592,7 +1470,7 @@ def build_graph(
 
     # --- Build nodes (pure) ---
     logger.info("[pipeline] Building nodes (delegating to graph_builder)")
-    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts, run_states, unchecked_ids)
+    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts)
     var_node_count = len(nodes)
     # The Parameter nodes drawn here show THIS canvas's unticked values.
     hidden_const_values: dict[str, set] = edge_view.visibility.hidden_values_on(pipeline_id)
@@ -1660,7 +1538,6 @@ def build_graph(
         agg.fn_constants,
         agg.fn_variants_map,
         fn_params_map,
-        run_states,
         matlab_functions,
         saved_configs,
         matlab_output_order=matlab_output_order,
@@ -1668,6 +1545,9 @@ def build_graph(
         node_configs=node_configs,
         recorded_output_orders=recorded_output_orders,
     )
+    # Every recorded step as a node, before the document view keeps only the
+    # stored ones: a step upstream is judged whether or not a canvas draws it.
+    recorded_steps = {n["id"]: n for n in nodes if n["type"] == "functionNode"}
     fn_node_count = (
         len(nodes)
         - var_node_count
@@ -1844,10 +1724,6 @@ def build_graph(
 
     # Build and append manual nodes that should be added.
     logger.info("[pipeline] Building %d manual node(s) to add", len(to_add))
-    # Never-run function nodes with a drawn output: their colour is decided
-    # here, after the grouped cascade, so it is carried downstream below
-    # (run_state.cascade_unrun_producers).
-    unrun_producers: dict[str, tuple[str, str, dict, set]] = {}
     # The wirings a hand-placed node states, for its verdict (_own_call_ids).
     stated_wirings: dict[str, set[str]] = {}
     for node_id in to_add:
@@ -1855,7 +1731,7 @@ def build_graph(
         # For function nodes, resolve edges and compute state.
         resolved_input_params = None
         resolved_output_types = None
-        manual_fn_state = None
+        state_output_types: list[str] = []
         if meta["type"] == "glueNode":
             # Handles only. A glue node has no run state to compute (D5) and
             # no output type to resolve — its output is fused into whatever
@@ -1931,13 +1807,8 @@ def build_graph(
                 # signature (edges carry out__{port}).
                 resolved_output_types = list(py_ports[fn_label])
             if state_output_types:
-                # The colour of the step this node STATES: the run state of
-                # whichever node history attributes that wiring to, else red.
-                # Until 2026-10-22 this read the state by function NAME and
-                # guarded it with a wiring-conflict heuristic shared with
-                # graduation; both are gone with graduation (Stage 5). A
-                # wiring is the one thing that says which history is this
-                # node's.
+                # The step this node STATES: its verdict is that wiring's own
+                # recorded runs (_own_call_ids), or "never ran".
                 # One wiring per arm of an EachOf (several variables or path
                 # inputs on one input), as a Run records and claims them
                 # (execution_service.record_dispatch_wirings). Until
@@ -1951,62 +1822,30 @@ def build_graph(
                     for arm in path_input_arm_bindings(resolved.path_input_params)
                 ]
                 stated_wirings[node_id] = set(stated_wiring)
-                owners = [identity.node_by_wiring.get((fn_label, w)) for w in stated_wiring]
-                # An arm never run: the node as a whole has not done its work.
-                owner = None if None in owners else owners[0]
-                _warn_unchecked(
-                    f"never-run node {node_id}", {str(o) for o in owners} & unchecked_ids
-                )
-                states = {run_states.get(str(o)) or "red" for o in owners if o is not None}
-                manual_fn_state = states.pop() if owner is not None and len(states) == 1 else "red"
-                colour_rules[node_id] = (
-                    f"manual node {manual_fn_state}: "
-                    + (f"recorded under node {owner}" if owner is not None else "history has never run its wiring")
-                )
-                # INFO: a manual node's colour is decided here and nowhere
-                # the run-state pass logs, so without this line "why is this
-                # node red/green" has no answer in scistack.log.
                 logger.info(
-                    "[pipeline] manual fn node %s (%s): state=%s — states wiring %s "
-                    "(outputs=%s, inputs=%s), %s",
+                    "[pipeline] manual fn node %s (%s): states wiring %s (outputs=%s, inputs=%s)",
                     node_id,
                     fn_label,
-                    manual_fn_state,
                     stated_wiring,
                     state_output_types,
                     inferred_inputs,
-                    f"recorded under node {owner}"
-                    if owner is not None
-                    else "which history has never run",
                 )
-                # A node with an owner states a wiring the grouped cascade
-                # already holds, outputs included; only a never-run one is
-                # missing from it.
-                if owner is None:
-                    unrun_producers[node_id] = (
-                        fn_label,
-                        manual_fn_state,
-                        {p: ts for p, ts in resolved.input_type_candidates.items() if ts},
-                        set(state_output_types),
-                    )
-            else:
-                manual_fn_state = "red"
-                logger.info(
-                    "[pipeline] manual fn node %s (%s): state=red — no output "
-                    "edge wired, so no output to look up",
-                    node_id,
-                    fn_label,
-                )
+            reads[str(ids.strip_placement(node_id))] = {
+                p: ts for p, ts in resolved.input_type_candidates.items() if ts
+            }
 
         node = gb.build_manual_node(
             node_id,
             meta,
-            manual_fn_state,
             resolved_input_params,
             resolved_output_types,
             matlab_functions,
             node_config=node_configs.get(node_id),
         )
+        if state_output_types:
+            # The Variable class behind each handle, as a recorded node has:
+            # a MATLAB handle is a signature name scidb never stored.
+            node["data"]["output_classes"] = list(state_output_types)
         nodes.append(node)
         logger.debug(
             "[pipeline] built manual node: %s (type=%s, label=%s)",
@@ -2014,73 +1853,6 @@ def build_graph(
             meta["type"],
             meta["label"],
         )
-
-    # --- Never-run producers colour what they feed ---
-    # A drawn edge from a never-run node into a variable makes that node a
-    # producer of it, so its red carries to the variable and everything
-    # downstream, like any history producer's would. Only lowers states.
-    # Only producers on THIS canvas (scope_filter.node_scope, the membership
-    # owner): until 2026-10-26 a never-run load_emg on the `load` submodule
-    # reddened EmgRaw, and so filter_emg, on the `emg` canvas
-    # (test_library_fork_chain: carried results drawn red after ⇪ Share).
-    if with_run_states and unrun_producers:
-        from scistack_gui.domain.scope_filter import node_scope
-
-        elsewhere = {
-            nid: node_scope(nid, manual_nodes, positions_by_scope)
-            for nid in unrun_producers
-        }
-        elsewhere = {nid: s for nid, s in elsewhere.items() if s != pipeline_id}
-        if elsewhere:
-            logger.info(
-                "[pipeline] never-run producer(s) on other canvases left out of "
-                "scope %s's cascade: %s",
-                pipeline_id,
-                elsewhere,
-            )
-            unrun_producers = {
-                nid: v for nid, v in unrun_producers.items() if nid not in elsewhere
-            }
-    if with_run_states and unrun_producers:
-        from scistack_gui.domain.run_state import _STATE_ORDER, cascade_unrun_producers
-
-        # Steps with no colour take no part (nothing drawn here is downstream
-        # of one, _steps_to_check).
-        def _checked(by_step: dict) -> dict:
-            return {k: v for k, v in by_step.items() if k not in unchecked_steps}
-
-        lowered = cascade_unrun_producers(
-            run_states,
-            _checked(gb.input_params_with_manual_edges(
-                agg.fn_input_params,
-                agg.fn_outputs,
-                agg.fn_constants,
-                agg.path_inputs,
-                manual_edges_for_fn_lookup,
-                token_for,
-                manual_nodes=manual_nodes,
-                hidden_edge_ids=hidden_edge_ids,
-            )),
-            _checked(gb.outputs_with_manual_edges(
-                agg.fn_outputs, manual_edges_for_fn_lookup, manual_nodes
-            )),
-            unrun_producers,
-        )
-        for n in nodes:
-            state = lowered.get(n["id"])
-            if state is None or "run_state" not in n["data"]:
-                continue
-            old = n["data"]["run_state"]
-            if _STATE_ORDER[state] < _STATE_ORDER.get(old, 2):
-                logger.info(
-                    "[pipeline] %s: %s -> %s — downstream of a never-run node",
-                    n["id"],
-                    old,
-                    state,
-                )
-                n["data"]["run_state"] = state
-                run_states[n["id"]] = state
-                colour_rules[n["id"]] = f"{state}: downstream of a never-run node (was {old})"
 
     # --- Scope filtering (nested pipelines) ---
     # Graduations above MOVE positions (the scope-membership record for
@@ -2180,19 +1952,9 @@ def build_graph(
             inputs_changed,
         )
 
-    # Every checked step's state, on EVERY canvas, before the view narrows to this one:
-    # a placement's state is rolled up from the steps inside it
-    # (scope_service.build_pipeline_nodes, run_state.placement_state).
-    fn_states = (
-        {
-            n["id"]: n["data"]["run_state"]
-            for n in nodes
-            if n.get("type") == "functionNode" and (n.get("data") or {}).get("run_state")
-        }
-        if with_run_states
-        else None
-    )
-    # The same, for a placement's two badges (GitHub #27): which steps inside
+    # Every function node, on EVERY canvas, before the view narrows to this one.
+    all_steps = {**recorded_steps, **{n["id"]: n for n in nodes if n["type"] == "functionNode"}}
+    # For a placement's two badges (GitHub #27): which steps inside
     # are disconnected, and what each submodule canvas draws, so the route
     # trace can say whether anything inside still runs end to end.
     from scistack_gui.services.scope_service import build_pipeline_nodes, submodule_canvases
@@ -2224,11 +1986,6 @@ def build_graph(
         nodes, edges, pipeline_id, manual_nodes, positions_by_scope
     )
     edge_tracer.check("resolve_scope_view", edges)
-    if with_run_states:
-        _warn_unchecked(
-            f"canvas {pipeline_id}",
-            {str(ids.strip_placement(n["id"])) for n in nodes} & unchecked_ids,
-        )
     # Config saved under a placement-qualified id (``...::scope``) is only
     # findable once the ids have been resolved -- build_function_nodes above
     # ran on bare ids. See gb.apply_placement_configs.
@@ -2237,6 +1994,31 @@ def build_graph(
     if applied:
         logger.info(
             "[pipeline] rehydrated placement-qualified config on %d node(s)", applied
+        )
+
+    # --- Verdicts and colours ---
+    # Now, when the settings of every node drawn here are final and before the
+    # pipeline boxes roll their steps up. scidb's words and answer; the GUI
+    # only adds the ✂ chip (step_status_service).
+    fn_states: "dict[str, str] | None" = None
+    if with_run_states:
+        from scistack_gui.services.step_status_service import attach_step_verdicts
+
+        drawn_ids = {str(ids.strip_placement(n["id"])) for n in nodes}
+        needed = {ids.fn_node_id(*step) for step in to_check.steps} | to_check.never_run
+        elsewhere = _on_their_own_canvas(
+            db, [all_steps[i] for i in sorted(needed - drawn_ids) if i in all_steps], edge_view
+        )
+        judged = [n for n in nodes if n["type"] == "functionNode"] + elsewhere
+        attach_step_verdicts(
+            db,
+            judged,
+            _own_call_ids(judged, history_agg, agg, stated_wirings, values_of, edge_view),
+            facts=facts,
+        )
+        fn_states = _colour_nodes(
+            nodes, elsewhere, to_check, reads,
+            {v for v, count in record_counts.items() if count > 0}, agg.all_var_types,
         )
 
     # Which for_columns groups each output handle carries (its tooltip).
@@ -2303,7 +2085,7 @@ def build_graph(
         fn_disconnected=fn_disconnected,
         inner=inner,
         port_wiring=edge_view.port_wiring,
-        unchecked={nid for nid in unchecked_ids if nid.startswith(FN_ID_PREFIX)},
+        unchecked=set() if fn_states is None else set(all_steps) - set(fn_states) - hidden_steps,
     )
     _annotate_port_defaults(db, nodes, manual_nodes, edge_view.port_wiring)
     from scistack_gui.domain.scope_filter import warn_dangling_edges
@@ -2361,29 +2143,14 @@ def build_graph(
         )
 
     if with_run_states:
-        # The step verdict and its reason chip (GitHub #28): scidb's words,
-        # the GUI only adds its own reasons (an unconnected input).
-        from scistack_gui.services.step_status_service import attach_step_verdicts
+        from scistack_gui.services.step_status_service import attach_outdated_variants
 
-        attach_step_verdicts(
-            db,
-            nodes,
-            _own_call_ids(nodes, history_agg, agg, stated_wirings, values_here, edge_view),
-            variant_cards=variant_cards,
-            facts=facts,
-            colour_rules=colour_rules,
-        )
+        attach_outdated_variants(db, nodes, variant_cards)
         from scistack_gui.services.step_status_service import members_wire
 
         pipeline_members_wire = members_wire(db, members, nodes, record_counts, variant_cards)
 
     logger.info("[pipeline] Graph build complete - assembling final result")
-    if not with_run_states:
-        # Nothing was checked, so nothing is reported: variable nodes default
-        # to "green" and the grouped cascade may still derive states from
-        # staged values — neither is an answer to "is this node up to date".
-        for n in nodes:
-            n["data"].pop("run_state", None)
     node_types = {}
     for n in nodes:
         t = n["type"]

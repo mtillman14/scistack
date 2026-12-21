@@ -71,52 +71,28 @@ def propagate_run_states(
     fn_own_states: dict[FnKey, str],
     fn_input_params: dict[FnKey, dict],
     fn_outputs: dict[FnKey, set],
-    disconnected_fkeys: set[FnKey] | None = None,
-    hidden_fkeys: set[FnKey] | None = None,
+    root_states: "dict[str, str] | None" = None,
 ) -> dict[str, str]:
-    """Propagate run states through the DAG, per for_each call site.
+    """THE colour rule (user's rule 2026-12-21,
+    .claude/plan-gui-state-one-owner.md). A colour says whether the data is up
+    to date, so it is the same from every canvas:
 
-    Each (fn_name, call_id) is a separate node in the propagation graph.
-    Variable types with multiple producers (the same output written by
-    multiple call sites) take the most pessimistic producer state so a
-    broken upstream variant correctly degrades downstream nodes.
+    * a **function** has its own state, or a variable's it reads when worse;
+    * a **variable** has the worst state of the steps that MADE its data. One
+      nothing made (raw, hand-saved) has its *root_states* entry, else green.
+
+    Wiring is no input: a removed line is a chip on the step, not a colour.
 
     Args:
-        fn_own_states: {(fn_name, call_id): "green"|"pending"|"red"}.
-        fn_input_params: {(fn_name, call_id): {param_name: variable_type_name}}.
-        fn_outputs: {(fn_name, call_id): {output_type_name, ...}}.
-        disconnected_fkeys: {(fn_name, call_id), ...} — call sites whose
-            wiring has a user-hidden required inbound edge (see
-            graph_builder.hidden_wirings/wiring_disconnected_fkeys). Forced
-            to "red" regardless of their own DB state (a disconnected input
-            always wins over pending/green) — the DAG loop below then
-            cascades that redness downstream through var_state exactly like
-            any other red own-state, no separate cascade needed.
-        hidden_fkeys: {(fn_name, call_id), ...} — call sites whose canvas
-            node the user hid (``graph_builder.hidden_fn_fkeys``). Left out of
-            the cascade ENTIRELY: a hidden node is not a producer of anything
-            on screen, so it neither colours its output variables nor takes a
-            state of its own. Without this, a hidden disconnected phantom kept
-            its output variable red by the worst-producer rule (2026-10-01).
-            Also carries ``graph_builder.superseded_fkeys``: call sites of a
-            wiring the node has moved on from.
+        fn_own_states: ``{step: "green"|"pending"|"red"}``. A step is ``(fn_name, node token)``.
+            Red and green are the step verdict's ``needs_running``; "pending"
+            is a Parameter value staged in the GUI and not run yet.
+        fn_input_params: ``{step: {argument: variable}}``.
+        fn_outputs: ``{step: {variable, ...}}`` the step made the data of. One
+            it is only drawn to write does not belong here.
+        root_states: ``{variable: state}`` for variables no step made.
 
-    Returns:
-        {node_id: "green"|"pending"|"red"} for fn__ and var__ nodes, where
-        function nodes use ``fn__{fn_name}__{call_id}`` IDs.
-
-    State vocabulary: scidb node state is BINARY (green/red). "pending" is
-    a GUI-ONLY third state meaning "a change staged in the GUI (an unrun
-    pending constant value) — nothing in the database yet"; it never comes
-    from scidb. A *real* call site's own state is never downgraded to
-    "pending" here — a recorded, executed combo is either green or red on
-    its own merits, full stop. "pending" for an unrun constant-value combo
-    is represented purely by the SYNTHESIZED staged row that
-    graph_builder.group_call_sites_by_wiring adds for that (not yet
-    existing) combo; the real combo sitting next to it keeps its own true
-    state, so "the old variant is green, the new unrun one is yellow"
-    displays correctly instead of blurring into one color for the whole
-    node (see graph_builder._values_not_run).
+    Returns ``{node id: state}`` for every step and every variable made by one.
     """
     logger.info(
         "[run_state] propagate_run_states: processing %d function call site(s)",
@@ -125,42 +101,6 @@ def propagate_run_states(
 
     # Make a mutable copy so we don't modify the caller's dict.
     fn_own_state = dict(fn_own_states)
-
-    # Hidden nodes take no part: not producers, not consumers, no state.
-    if hidden_fkeys:
-        dropped = sorted(k for k in hidden_fkeys if k in fn_own_state)
-        for fkey in hidden_fkeys:
-            fn_own_state.pop(fkey, None)
-        fn_input_params = {k: v for k, v in fn_input_params.items() if k not in hidden_fkeys}
-        fn_outputs = {k: v for k, v in fn_outputs.items() if k not in hidden_fkeys}
-        if disconnected_fkeys:
-            disconnected_fkeys = set(disconnected_fkeys) - set(hidden_fkeys)
-        if dropped:
-            logger.info(
-                "[run_state] left %d hidden or superseded call site(s) out of the cascade: %s",
-                len(dropped),
-                dropped,
-            )
-
-    # Disconnected wins over everything else — a call site missing a
-    # required inbound edge is forced red even if it was green or staged
-    # pending, before propagation so the cascade below sees it as red.
-    if disconnected_fkeys:
-        forced = 0
-        for fkey in disconnected_fkeys:
-            if fkey not in fn_own_state:
-                continue
-            if fn_own_state[fkey] != "red":
-                logger.debug(
-                    "[run_state] forcing %s red: disconnected required input", fkey
-                )
-                forced += 1
-            fn_own_state[fkey] = "red"
-        if forced:
-            logger.info(
-                "[run_state] forced %d node(s) red due to disconnected input(s)",
-                forced,
-            )
 
     # --- DAG propagation ---
     # var_producers[var_type] = set of FnKeys producing this variable.
@@ -206,8 +146,7 @@ def propagate_run_states(
                 if vtype in var_state:
                     input_var_states.append(var_state[vtype])
                 elif vtype not in var_producers:
-                    # Root variable — no upstream producer, treat as green.
-                    input_var_states.append("green")
+                    input_var_states.append((root_states or {}).get(vtype, "green"))
                 else:
                     all_resolved = False
                     break
@@ -277,79 +216,6 @@ def propagate_run_states(
     )
 
     return result
-
-
-def cascade_unrun_producers(
-    node_states: dict[str, str],
-    fn_input_params: dict[FnKey, dict],
-    fn_outputs: dict[FnKey, set],
-    unrun: dict[str, tuple[str, str, dict, set]],
-) -> dict[str, str]:
-    """Carry the colour of never-run function nodes downstream.
-
-    A never-run (manual) node's colour is decided after the grouped cascade
-    (``graph_service.build_graph``: "which history has never run" -> red), so
-    until 2026-10-26 its red reached no variable: a drawn edge from a red
-    ``parse_loaded_data_per_subject`` into ``LoadedData`` (34 records) left
-    the variable, and everything reading it, green.
-
-    Re-runs :func:`propagate_run_states` on the grouped graph with the
-    never-run nodes added as producers. Each grouped node's own state is its
-    EFFECTIVE state from ``node_states``: the cascade takes the worst of its
-    inputs, so this is idempotent and can only lower a state, never raise it.
-
-    Args:
-        node_states: grouped ``var__``/``fn__`` states (the grouped cascade's
-            output).
-        fn_input_params / fn_outputs: the grouped wiring with drawn edges
-            folded in (``graph_builder.input_params_with_manual_edges`` /
-            ``outputs_with_manual_edges``).
-        unrun: ``{node_id: (fn_label, own_state, input_params, outputs)}``.
-
-    Returns:
-        ``{node_id: state}`` for every node whose state got WORSE, plus each
-        unrun node whose inputs lowered its own state. Unchanged nodes are
-        left out.
-    """
-    if not unrun:
-        return {}
-    own: dict[FnKey, str] = {
-        fkey: node_states.get(fn_node_id(*fkey), "green") for fkey in fn_input_params
-    }
-    inputs = dict(fn_input_params)
-    outputs = {k: set(v) for k, v in fn_outputs.items()}
-    unrun_ids: dict[str, str] = {}
-    for node_id, (label, state, params, outs) in unrun.items():
-        fkey = (label, node_id)
-        own[fkey] = state
-        inputs[fkey] = params
-        outputs[fkey] = set(outs)
-        unrun_ids[fn_node_id(*fkey)] = node_id
-    logger.info(
-        "[run_state] cascading %d never-run producer(s): %s",
-        len(unrun),
-        {nid: (s, sorted(o)) for nid, (_, s, _, o) in unrun.items()},
-    )
-
-    result = propagate_run_states(own, inputs, outputs)
-
-    changed: dict[str, str] = {}
-    for rid, state in result.items():
-        if rid in unrun_ids:
-            node_id = unrun_ids[rid]
-            before = unrun[node_id][1]
-        else:
-            node_id = rid
-            before = node_states.get(rid, "green")
-        if _STATE_ORDER[state] < _STATE_ORDER.get(before, 2):
-            changed[node_id] = state
-    if changed:
-        logger.info(
-            "[run_state] never-run producer(s) lowered %d node(s): %s",
-            len(changed),
-            changed,
-        )
-    return changed
 
 
 def placement_state(member_states: "dict[str, str]") -> "tuple[str | None, list[str]]":

@@ -23,8 +23,9 @@ One commit per stage. Each stage adds its log line and a targeted test, and runs
 - 2c (GUI). The ✂ reason stays a chip and no longer sets `needs_running`; hidden nodes take no part. No tab's wiring is an input to the verdict.
   - **Built 2026-12-21.** `attach_step_verdicts` adds the ✂ reason and chip only. Until 2d the colour still turns red for it. Test: `scistack-gui/tests/test_one_variable_many_inputs.py`.
 - 2d (GUI). The colour is the verdict's `needs_running`, plus red input variables per the Variable rule. The colour stops calling `check_multiple_nodes_state` (deleted if no other caller), and the wiring overrides (`disconnected_fkeys`, `unproduced_output_fkeys`) stop feeding colour.
+  - **Built 2026-12-21.** `graph_service._colour_nodes` over the step verdicts; `check_multiple_nodes_state` and every wiring override deleted. The seven scidb disagreement cases stay pinned, now as differences between `check_node_state` (`Pipeline.plan`) and the verdict; none reaches the canvas. Test: `scistack-gui/tests/test_node_colour_rule.py`.
 - Later, planned separately: "Made by `read_excel` in MMT" on a variable nothing on the tab feeds, then maybe an "Add its steps here" button.
-- 2e (docs). `function-node-colour.md` and `pipeline-status.md` name one owner, and the "Known gaps" section is rewritten.
+- 2e (docs). `function-node-colour.md` and `pipeline-status.md` name one owner, and the "Known gaps" section is rewritten. **Done 2026-12-21.**
 
 ## Stage 3: one owner of "should data exist here?" (item 2, through /design)
 - Outline for `/design`: Expected and Not-expected marks feed `planned_locations` as a SQL join in scidb, using active marks only. The DAG badges read the verdict. The location picker colours its locations from the same states, after parity tests.
@@ -40,7 +41,7 @@ One commit per stage. Each stage adds its log line and a targeted test, and runs
 - The Did It Work? page gets a "which view answers which question" list, the missing glyphs (∅, ✎, ↑) and a colour section rewritten for the single rule.
 
 ## Logging
-- 2a's per-node disagreement line stays at DEBUG after 2d.
+- 2a's disagreement line is gone after 2d (one owner, nothing to compare); `[run_state] <node> is red: …` says why instead.
 - `[data_view] cleanup_outdated refused N target(s): …`
 - `[graph_builder] N settings from an older session …` (INFO; it was a WARN).
 - One INFO line in `aggregate_pipeline_variants` per argument fed by several Parameters.

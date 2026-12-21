@@ -37,21 +37,16 @@ def _compact(v) -> dict:
 
 
 def attach_step_verdicts(
-    db, nodes: list[dict], call_ids: "dict[str, set[str]]",
-    variant_cards: "dict | None" = None, facts=None,
-    colour_rules: "dict[str, str] | None" = None,
+    db, nodes: list[dict], call_ids: "dict[str, set[str]]", facts=None,
 ) -> None:
     """``node.data.verdict`` for every function node that names its outputs,
-    and ``node.data.outdated_variants`` for variable nodes. Never raises: a
-    node whose verdict fails keeps its colour and gets no chip.
+    and ``state`` on each of its variant rows. Never raises: a node whose
+    verdict fails gets no chip, and is drawn red (:func:`own_state`).
     *call_ids*: ``{node id: its own call sites}``
     (``graph_service._own_call_ids``): two nodes of one function writing one
     variable are judged apart.
-    *variant_cards*: ``{variable: VariantCards}`` already built by the caller
-    (the canvas build's ``canvas_variants``); a variable missing from it is
-    built here. *facts*: the build's ``CanvasFacts``, read here when absent.
-    *colour_rules*: ``{node_id: why it has its colour}`` from the build, for
-    :func:`log_colour_vs_chip`."""
+    *facts*: the build's ``CanvasFacts``, read here when absent.
+    *nodes* may sit on other canvases: each is judged by its own."""
     from scidb import BaseVariable
     from scidb.provenance.status import step_status
 
@@ -90,15 +85,27 @@ def attach_step_verdicts(
                 logger.debug("[step_status] %s (%s): handles %s -> classes %s",
                              node["id"], fn_name, data["output_types"], outputs)
             with key_scope_service.node_scope(db, node["id"], stated_scopes, facts):
-                v = step_status(
-                    db,
-                    registry.get(fn_name) or fn_name,
-                    outputs=outputs,
-                    call_id=call_ids[node["id"]],
-                    fn_registry=registry,
-                    inputs=inputs or None,
-                    level=data.get("schemaLevel"),
-                )
+                def judge(sites, fn_name=fn_name, outputs=outputs, inputs=inputs, data=data):
+                    return step_status(
+                        db,
+                        registry.get(fn_name) or fn_name,
+                        outputs=outputs,
+                        call_id=sites,
+                        fn_registry=registry,
+                        inputs=inputs or None,
+                        level=data.get("schemaLevel"),
+                    )
+
+                v = judge(call_ids[node["id"]])
+                # A row is one call site. Most nodes have one, already judged.
+                by_site = {frozenset(call_ids[node["id"]]): v}
+                for row in data.get("variants") or []:
+                    if row.get("staged") or not row.get("call_id"):
+                        continue
+                    site = frozenset([row["call_id"]])
+                    if site not in by_site:
+                        by_site[site] = judge(site)
+                    row["state"] = "red" if by_site[site].needs_running else "green"
             verdict = _compact(v)
             if data.get("disconnected"):
                 verdict["reasons"] = [dict(DISCONNECTED_REASON), *verdict["reasons"]]
@@ -118,57 +125,30 @@ def attach_step_verdicts(
         dt = time.perf_counter() - t1
         if dt > slowest[0]:
             slowest = (dt, str(fn_name))
-    _attach_outdated_variants(db, nodes, registry, variant_cards or {})
-    log_colour_vs_chip(fn_nodes, colour_rules or {})
     logger.info(
         "[step_status] %d verdict(s), %d failed, in %.1f ms (slowest %s %.1f ms)",
         done, failed, (time.perf_counter() - t0) * 1000, slowest[1], slowest[0] * 1000,
     )
 
 
-def log_colour_vs_chip(fn_nodes: list[dict], colour_rules: dict[str, str]) -> int:
-    """One INFO line per node whose colour and chip disagree, and a count.
+def own_state(data: dict) -> str:
+    """A function node's own state, before the variables it reads are looked
+    at (``run_state.propagate_run_states``): its verdict's ``needs_running``.
+    No verdict (no output drawn, or it failed) is red, never green. "pending":
+    up to date, but a Parameter value staged in the GUI has not run."""
+    verdict = data.get("verdict")
+    if verdict is None or verdict["needs_running"]:
+        return "red"
+    staged = any(r.get("staged") and r.get("constants") for r in data.get("variants") or [])
+    return "pending" if staged else "green"
 
-    Two owners answer "does this step need running?" today: the node colour
-    (scidb ``check_multiple_nodes_state`` + GUI overrides + cascades) and the
-    chip (scidb ``step_status.needs_running``). ``scidb/tests/
-    test_pipeline_status.py::TestNodeColourDivergesFromChip`` pins 7 cases where
-    they differ. Before the colour moves onto the verdict
-    (.claude/plan-gui-state-one-owner.md, stage 2), these lines count which
-    cases a real project hits. Reading only; returns the number that disagree.
-    "pending" nodes (a staged value not run yet) are not compared.
-    """
-    from scistack_gui.ids import strip_placement
 
-    compared = disagree = 0
-    for node in fn_nodes:
-        data = node["data"]
-        verdict = data.get("verdict")
-        colour = data.get("run_state")
-        if verdict is None or colour not in ("green", "red"):
-            continue
-        compared += 1
-        if (colour == "red") == bool(verdict.get("needs_running")):
-            continue
-        disagree += 1
-        rule = colour_rules.get(node["id"]) or colour_rules.get(strip_placement(node["id"]))
-        logger.info(
-            "[colour_vs_chip] %s (%s): colour %s, chip says %s (needs_running=%s; %s); "
-            "colour rule: %s",
-            node["id"],
-            data.get("label"),
-            colour,
-            verdict.get("word"),
-            verdict.get("needs_running"),
-            ", ".join(r.get("kind", "?") + ":" + str(r.get("count", "")) for r in verdict.get("reasons") or [])
-            or "no reasons",
-            rule or "not recorded (see the [pipeline] lines above for this node)",
-        )
-    if compared:
-        logger.info(
-            "[colour_vs_chip] %d of %d function node(s) disagree", disagree, compared
-        )
-    return disagree
+def attach_outdated_variants(db, nodes: list[dict], variant_cards: dict) -> None:
+    """``node.data.outdated_variants`` on the variable nodes. *variant_cards*:
+    ``{variable: VariantCards}`` the build already made; a missing one is
+    built here."""
+    fns = {n["data"].get("label") for n in nodes if n.get("type") == "functionNode"}
+    _attach_outdated_variants(db, nodes, _status_registry(db, fns - {None}), variant_cards)
 
 
 def exclusions_wire(db) -> list[dict]:

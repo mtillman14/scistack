@@ -664,12 +664,12 @@ class TestOneInstance:
 
 
 class TestNodeColourDivergesFromChip:
-    """KNOWN DISAGREEMENTS, pinned as they stand (2026-12-07, plan C3/G4).
+    """Where ``check_node_state`` and the step verdict differ, pinned.
 
-    The two calculations mean different things here; which is right is the
-    owner's decision. Each test asserts today's ``(colour red, needs_running)``
-    so a change to either side is made on purpose, not by accident. When one
-    becomes the owner, move the case to ``TestNodeColourAgreesWithChip``.
+    The canvas colour follows the verdict (2026-12-21), so none of this shows
+    on a canvas any more. ``check_node_state`` still answers ``Pipeline.plan``
+    and scripts. Each test asserts ``(its state is red, needs_running)``, so a
+    change to either side is made on purpose.
     """
 
     def test_input_at_a_location_excluded_before_the_run(self, db):

@@ -362,7 +362,7 @@ class TestOneCanvasBuildReadsThemOnce:
 
     def test_the_answers_are_the_same_and_the_reads_do_not_grow_per_step(self, project, caplog):
         from sciduckdb import statement_tally
-        from scidb import check_multiple_nodes_state
+        from scidb import check_node_state
         from scidb.provenance.query import current_record_snapshot
 
         nodes = self._replaced_then(project, 4)
@@ -374,13 +374,19 @@ class TestOneCanvasBuildReadsThemOnce:
                 st.count for shape, st in tally.by_shape.items() if shape.startswith(self.READS)
             )
 
+        def judge():
+            return [
+                check_node_state(n["fn"], n["outputs"], db=db, call_id=n["call_id"])
+                for n in nodes
+            ]
+
         with statement_tally("each") as each:
-            alone = check_multiple_nodes_state(nodes, db=db)
+            alone = judge()
         with caplog.at_level(logging.INFO, logger="scidb.provenance.query"):
             with current_record_snapshot(db._duck), statement_tally("shared") as shared:
-                together = check_multiple_nodes_state(nodes, db=db)
+                together = judge()
         assert together == alone
-        assert {s["state"] for s in alone.values()} == {"red"}
+        assert {s["state"] for s in alone} == {"red"}
         assert reads(each) > 2 * len(nodes)
         assert reads(shared) == 2
         assert any("[shared_read]" in m and "replaced_inputs" in m for m in caplog.messages)

@@ -531,9 +531,8 @@ class TestNodeState:
         assert predicted["counts"]["missing"] > 0
 
         _run(db, glue=glue)
-        # Checked WITHOUT inputs=, i.e. from the graph config alone — which is
-        # also how the GUI asks (check_multiple_nodes_state never passes
-        # inputs). Keeping inputs= here would additionally exercise the
+        # Checked WITHOUT inputs=, i.e. from the graph config alone.
+        # Keeping inputs= here would additionally exercise the
         # never-run fallback, and ``config_from_inputs`` cannot express
         # as_table/distribute (its own docstring says so), so this call — made
         # with as_table=True — would contribute a second, unmatched set of
