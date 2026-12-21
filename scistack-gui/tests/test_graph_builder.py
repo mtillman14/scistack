@@ -6,6 +6,8 @@ All functions are pure — no DB or fixtures required.
 
 import inspect
 import json
+
+import pytest
 from scidb import Parameter
 
 from scifor import PathInput
@@ -1378,8 +1380,26 @@ class TestBuildEdges:
         edges = build_edges({}, {}, {}, {}, [me], hidden_ids={"uuid-var"})
         assert not any(e["id"] == "manual-1" for e in edges)
 
-    def test_no_duplicate_edges(self):
-        # Same var→fn from two params should only produce one edge.
+    @pytest.mark.parametrize("drawn", [False, True])
+    def test_one_variable_into_two_inputs_is_two_edges(self, drawn):
+        """One per argument, from history alone or beside the user's own rows
+        for the same lines. Until 2026-12-21 one was drawn for all of them."""
+        manual = [
+            {"id": f"manual__{p}", "source": "var__Raw::pipe_x", "target": self.F_NODE,
+             "targetHandle": f"in__{p}"}
+            for p in ("a", "b") if drawn
+        ]
+        edges = build_edges(
+            fn_input_params={self.F_KEY: {"a": "Raw", "b": "Raw"}},
+            fn_outputs={},
+            const_fns={},
+            path_inputs={},
+            manual_edges=manual,
+            hidden_ids=set(),
+        )
+        assert sorted(e["targetHandle"] for e in edges) == ["in__a", "in__b"]
+
+    def test_hiding_one_of_two_lines_keeps_the_other(self):
         edges = build_edges(
             fn_input_params={self.F_KEY: {"a": "Raw", "b": "Raw"}},
             fn_outputs={},
@@ -1387,11 +1407,20 @@ class TestBuildEdges:
             path_inputs={},
             manual_edges=[],
             hidden_ids=set(),
+            hidden_edge_ids={connection_id("var__Raw", self.F_NODE, "in__a")},
         )
-        var_to_fn = [
-            e for e in edges if e["source"] == "var__Raw" and e["target"] == self.F_NODE
-        ]
-        assert len(var_to_fn) == 1
+        assert [e["targetHandle"] for e in edges] == ["in__b"]
+
+    def test_a_drawn_row_without_a_port_is_the_history_line(self):
+        edges = build_edges(
+            fn_input_params={self.F_KEY: {"a": "Raw"}},
+            fn_outputs={},
+            const_fns={},
+            path_inputs={},
+            manual_edges=[{"id": "manual__old", "source": "var__Raw", "target": self.F_NODE}],
+            hidden_ids=set(),
+        )
+        assert [e["targetHandle"] for e in edges] == ["in__a"]
 
     def test_manual_edge_not_duplicated_if_already_in_db_edges(self):
         edge_id = connection_id("var__Raw", self.F_NODE, "in__signal")
@@ -1648,16 +1677,11 @@ class TestBuildEdges:
 
 
 class TestEdgeDedupKey:
-    def test_path_input_keys_on_param(self):
-        a = edge_dedup_key("pathInput__p", "fn__f", "in__one")
-        b = edge_dedup_key("pathInput__p", "fn__f", "in__two")
-        assert a != b
-        assert len(a) == 3
-
-    def test_non_path_input_ignores_handle(self):
-        a = edge_dedup_key("var__Raw", "fn__f", "in__one")
-        b = edge_dedup_key("var__Raw", "fn__f", "in__two")
-        assert a == b == ("var__Raw", "fn__f")
+    @pytest.mark.parametrize("source", ["pathInput__p", "var__Raw", "param__k"])
+    def test_an_input_keys_on_the_argument(self, source):
+        a = edge_dedup_key(source, "fn__f", "in__one")
+        b = edge_dedup_key(source, "fn__f", "in__two")
+        assert a == (source, "fn__f", "one") and b == (source, "fn__f", "two")
 
     def test_placement_suffix_stripped_from_both_endpoints(self):
         assert edge_dedup_key("fn__f::main", "var__Out::main") == edge_dedup_key(

@@ -161,9 +161,11 @@ def edge_dedup_key(
     endpoint into the viewing scope afterwards, so two edges over the same
     canonical pair are the same connection.
 
-    PathInput sources also key on the parameter the edge fills: ``pi_name``
-    and ``param_name`` can differ, so unlike var/const edges the source id
-    does not encode the parameter by itself.
+    An edge into an input port also keys on the argument it fills, whatever
+    feeds it: one variable wired into three inputs of a function is three
+    connections. Until 2026-12-21 only PathInputs did, so of ``Demographics``
+    -> ``age`` / ``gender`` / ``smmi_value`` one line was drawn, and the other
+    two hand-drawn ones were dropped as its duplicates.
 
     This is the single definition used both to dedup manual edges against
     DB-derived ones inside build_edges AND to re-check that invariant after
@@ -174,7 +176,7 @@ def edge_dedup_key(
     src = strip_placement(source)
     tgt = strip_placement(target)
     handle = target_handle or ""
-    if src.startswith(PATH_INPUT_ID_PREFIX) and handle.startswith(IN_HANDLE_PREFIX):
+    if handle.startswith(IN_HANDLE_PREFIX):
         return (src, tgt, handle[len(IN_HANDLE_PREFIX) :])
     return (src, tgt)
 
@@ -2388,7 +2390,7 @@ def build_edges(
             if (target_id, param_name) in via_glue:
                 via_glue_hits.append(f"{var_node_id(in_type)}->{fn}.{param_name}")
                 continue
-            key = (var_node_id(in_type), target_id)
+            key = edge_dedup_key(var_node_id(in_type), target_id, in_handle(param_name))
             if key not in seen_edges:
                 seen_edges.add(key)
                 edge_id = connection_id(
@@ -2584,7 +2586,11 @@ def build_edges(
             me["target"],
             me.get("targetHandle") or me.get("target_handle"),
         )
-        if dedup_key in seen_edges:
+        # A row without a port (stored before ports were) names no argument:
+        # any history line between its ends is the same one.
+        if dedup_key in seen_edges or (
+            len(dedup_key) == 2 and any(k[:2] == dedup_key for k in seen_edges)
+        ):
             superseded += 1
             superseded_ids.append(me["id"])
             logger.debug(

@@ -489,7 +489,7 @@ def test_first_build_after_run_has_no_duplicate_edges(client):
         if n["type"] == "functionNode"
         and n["data"].get("input_params", {}).get("signal") == "OtherSignal5"
     )
-    assert edge_dedup_key("var__OtherSignal5", graduated["id"]) in keys
+    assert edge_dedup_key("var__OtherSignal5", graduated["id"], "in__signal") in keys
     assert edge_dedup_key(graduated["id"], "var__OtherFiltered5") in keys
 
 
