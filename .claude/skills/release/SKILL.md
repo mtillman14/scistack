@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a new SciStack release - check main, pick the next vX.Y.Z, make sure the committed GUI bundles are fresh, push the tag, and watch publish.yml until PyPI and the VS Code Marketplace have the version. Use only when the user asks to cut, tag, publish or ship a release.
+description: Cut a new SciStack release - check main, pick the next vX.Y.Z, make sure the committed GUI bundles are fresh, push the tag, and watch publish.yml until PyPI and the VS Code Marketplace have the version. Use only when the user asks to cut, tag, publish or ship a release, or when /implement-plan hands one off because the user stepped away.
 argument-hint: "[vX.Y.Z | patch | minor | major]  (default: patch)"
 ---
 
@@ -11,7 +11,7 @@ of the pipeline (what the tag triggers, secrets, partial failure). Read it
 first. This skill is only the checklist for doing it; where the two disagree,
 the doc and `.github/workflows/publish.yml` win, and this file should be fixed.
 
-Pushing the tag publishes 13 packages to PyPI. A PyPI version can never be
+Pushing the tag publishes 12 packages to PyPI. A PyPI version can never be
 uploaded again, so every check below happens **before** the tag is pushed.
 Being asked to cut the release is the approval to push `main` and the tag,
 and to commit other sessions' work found in the tree (see step 1).
@@ -66,14 +66,14 @@ it. `scistack-gui/tests/test_bundle_freshness.py` is the check (it needs
 `node`; a skip is not a pass):
 
 ```
-python -m pytest scistack-gui/tests/test_bundle_freshness.py -q
+/workspace/.venv-linux/bin/python -m pytest scistack-gui/tests/test_bundle_freshness.py -q
 ```
 
 If it fails, rebuild both targets and commit only the bundles:
 
 ```
-cd scistack-gui/frontend && npm run build
-cd ../extension && npm run build:webview
+(cd scistack-gui/frontend && npm run build)
+(cd scistack-gui/extension && npm run build:webview)
 git add scistack-gui/scistack_gui/static scistack-gui/extension/dist/webview
 git commit -m "build(gui): rebuild the standalone and webview bundles"
 ```
@@ -86,7 +86,7 @@ there, and bring that commit onto `main`. Then run the freshness test again.
 ## 4. Targeted tests
 
 The full suite runs only as the gate of `publish.yml`, after the tag is
-pushed. A red gate publishes nothing but still spends the version number, so
+pushed. A red gate publishes nothing but costs a fix and another full run, so
 run the tests that cover what changed since the last release:
 
 ```
@@ -96,7 +96,7 @@ git diff --stat <last tag>..HEAD
 - Run the test files for the packages and modules that changed. Never a whole
   suite (CLAUDE.md NOTE 1).
 - If the frontend or a GUI endpoint changed, also run
-  `python -m pytest scistack-gui/tests/e2e -q` (about 2 minutes).
+  `/workspace/.venv-linux/bin/python -m pytest scistack-gui/tests/e2e -q` (about 2 minutes).
 - If what decides a node's colour or chip changed (scidb `provenance/status.py`,
   the GUI's `graph_service.py` or `run_state.py`), run the browser journeys too:
   v0.4.71 failed CI on one that no unit test stood in for.
@@ -114,8 +114,9 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-Tags are lightweight, on the `HEAD` that was just pushed. Never move or
-delete a tag that has been pushed, except when you are 100% confident that the tag in question's previous release run failed before releasing to PyPI.
+Tags are lightweight, on the `HEAD` that was just pushed. Move a pushed tag only
+when its run published nothing to PyPI: the `publish` job was skipped or never
+started. Otherwise never move or delete it.
 
 ## 6. Watch the run
 
@@ -141,10 +142,10 @@ is not `success` or `skipped`.
 
 | What failed | What to do |
 | --- | --- |
-| A `ci` job | Nothing was published. Read the failing job's log, fix on `main` with a regression test, and cut the **next** patch version. Do not re-push the same tag. The only exception to this rule is if the previous run failed before the PyPI release step, in which case it is safe to move the same tag to the current release. |
+| A `ci` job | Nothing was published. Read the failing job's log, fix on `main` with a regression test, and push `main`. Confirm the run's `publish` job was skipped, then move the same tag: `git tag -f vX.Y.Z && git push --force origin refs/tags/vX.Y.Z`. Cut the next patch version only if the tag can't be moved. |
 | `publish`, "with attestations" step only | Not a failure: the fallback step publishes without attestations and the run carries a warning. Mention it. |
 | `publish` | Some packages may already be on PyPI. Re-run the failed job from the Actions UI (uploads skip what exists). No new tag. |
-| `publish-vscode` | PyPI is done. Re-run only that job from the Actions UI; an expired `VSCE_PAT` is the usual cause. No new tag: it would republish all 13 packages. |
+| `publish-vscode` | PyPI is done. Re-run only that job from the Actions UI; an expired `VSCE_PAT` is the usual cause. No new tag: it would republish all 12 packages. |
 | "Build Docs" | Independent of the packages. Fix the docs on `main`; the release stands. |
 
 Re-running a job needs the Actions UI or an authenticated `gh run rerun

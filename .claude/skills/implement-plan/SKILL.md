@@ -49,29 +49,21 @@ thought to pin. Before deleting it:
 5. Don't tag until the test files that read the answer have finished. If the
    user says not to wait, name the files still running and what they cover.
 
-**The example (v0.4.71, 2026-12-21).** Node colour moved from
-`check_node_state` to the step verdict. The plan compared them only on 7
-differences already pinned, and CI found two more:
+Situations that tests built on tidy data miss, each with the test in
+`test_pipeline_status.py` that shows how to set it up:
 
-- *Wrong green.* `read_excel` ran with a new sheet, and the step below stayed
-  green on the old sheet's data. The verdict asked "was a record I read
-  replaced?", but a new Parameter value replaces nothing
-  (`test_pipeline_status.py::test_an_input_that_gained_a_version`).
-- *Wrong red.* A loader was red right after loading every file: S01 has trial
-  003, S02 does not, and the verdict expected every combination
-  (`test_loader_with_uneven_files`). Every test project had even data.
+- *Wrong green:* a new Parameter value adds a version and replaces nothing, so
+  the step below must still be asked to re-run
+  (`test_an_input_that_gained_a_version`).
+- *Wrong red:* one subject has a trial another lacks, so not every combination
+  is expected (`test_loader_with_uneven_files`).
+- *Wrong red after every run:* a hand save over a middle result, then a re-run.
+  Judge a place by its newest result (`test_a_hand_save_upstream_then_a_rerun`).
 
-- *Wrong red, for ever.* A hand save over a middle result, then a re-run:
-  the step below kept its result from the replaced value beside the new one,
-  and that old version made it red after every run (judge a place by its
-  newest result: `test_a_hand_save_upstream_then_a_rerun`). Found by
-  `TestAfterOneChange`, the step-3 test above, on its first CI run.
-
-So use **uneven data** in these tests (a subject with fewer trials, a missing
+Use **uneven data** in these tests (a subject with fewer trials, a missing
 file, a value run at some locations only), and cover **both kinds of step**:
 one that reads files and one that reads variables. Test wrong green first; it
-hides stale results. `test_read_excel_parameters.py` and the xsens browser
-journey already covered both, and neither had finished when the tag was pushed.
+hides stale results. `TestAfterOneChange` is the step-3 test to copy.
 
 ### Browser tests
 
@@ -100,7 +92,7 @@ touches, cheaply:
   scistack-gui or scistackplotdb means either import from a supported module or
   update `scidb.SUPPORTED_MODULES` on purpose. Run the `test_scidb_boundary.py`
   of each package you touched.
-- **Import smoke:** `python -c "import scidb, scistackplot, scistackplotdb,
+- **Import smoke:** `/workspace/.venv-linux/bin/python -c "import scidb, scistackplot, scistackplotdb,
   scistack_gui"`. This catches removed names that are still imported, and table
   declarations that fail at import time (LogTable NOT NULL without DEFAULT).
 - **Frontend:** if `frontend/` changed, type-check and rebuild both bundles,
@@ -121,7 +113,7 @@ touches, cheaply:
 
 ## 4. Commit / release
 
-Only when asked. When the user says to cut, tag, push or move a tag, use
+Only when asked, or when the user is stepping away (below). When the user says to cut, tag, push or move a tag, use
 `/release`. If they say "don't wait for the tests", stop waiting: commit and
 hand off, and say which tests were still running.
 

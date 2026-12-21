@@ -56,7 +56,7 @@ Answer each question in the plan, briefly (a "Risks" section):
 7. **Replacing a check or rule?** List every situation the old one catches
    (read its code, not only its tests) and say how the new one answers each.
    Plan a test that compares the two before the old one is deleted
-   (`/implement-plan` step 1 has the method and the v0.4.71 example).
+   (`/implement-plan` step 1 has the method and the situations usually missed).
 8. **Layer:** Is each change in the lowest scistack layer that owns it (NOTE 3)?
 
 ## 5. Required sections

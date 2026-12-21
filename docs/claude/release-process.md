@@ -8,7 +8,7 @@ tag:
 
 | Consumer | How it gets the version |
 | --- | --- |
-| Every Python package (13 of them) | `hatch-vcs` (`[tool.hatch.version] source = "vcs"`) reads the tag at build time |
+| Every Python package (12 of them) | `hatch-vcs` (`[tool.hatch.version] source = "vcs"`) reads the tag at build time |
 | VS Code extension | `extension/scripts/stamp-version.js` writes the tag's `X.Y.Z` into `package.json` **in CI only** |
 | `__version__` of every package that has one (all but scistacklog, sciduckdb, scimatlab) | `importlib.metadata.version(<dist>)`, falling back to `"0.0.0"` when the tree was never installed |
 | Running server (ready frame) | `scistack_gui.__version__` |
@@ -35,7 +35,7 @@ recorded `saved_with: {"scistackplot": "0.1.0"}`.
 ```
 tag push
   └─ ci            (ci.yml via workflow_call: pytest matrix, build, extension)
-      └─ publish   (PyPI: build 13 packages, refuse .dev/rc/+local, trusted publishing)
+      └─ publish   (PyPI: build 12 packages, refuse .dev/rc/+local, trusted publishing)
           └─ publish-vscode
                npm ci (extension + frontend)
                npm run stamp-version     ← GITHUB_REF_NAME → package.json
@@ -72,7 +72,7 @@ and still need a plain `X.Y.Z`). The PyPI job independently refuses
 If PyPI succeeds and the Marketplace step fails (an expired token, for
 example), re-run only the `publish-vscode` job from the Actions UI. It
 re-stamps from the same tag. Do not push a new tag just to retry the
-extension: the new tag would also publish new versions of all 13 Python
+extension: the new tag would also publish new versions of all 12 Python
 packages.
 
 ## Secrets and accounts
