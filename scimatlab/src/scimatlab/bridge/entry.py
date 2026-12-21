@@ -688,6 +688,7 @@ def for_each_prepare(
     handle = _for_each_state_id_counter
     _for_each_state_id_counter += 1
     recorder = _new_run_recorder(state.fn_name, locations, where_arg, skip_computed, save)
+    recorder.narrowing = state.narrowing
     _for_each_state_cache[handle] = {
         "state": state,
         "inputs": inputs,
@@ -1065,7 +1066,10 @@ def _end_matlab_run(handle, cached: dict, recorder, loop_ran: bool, error) -> No
     if recorder is None:
         return
     state = cached["state"]
-    if loop_ran:
+    # With 0 combinations for_each.m never enters its loop. Unless they were all
+    # up to date, that run still has a record: why it was zero.
+    nothing_to_run = error is None and not state.full_combos and not state.skip_computed_count
+    if loop_ran or nothing_to_run:
         recorder.finish(
             _run_db(cached.get("db")),
             output_types=state.output_types,

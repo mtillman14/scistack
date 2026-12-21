@@ -57,7 +57,10 @@ def run_report(
             raise ValueError(f"run_report part {part!r} needs a run_id")
         if part == "summary":
             out = insp.run_report(run_id).to_dict()
-            detail = f"run={run_id} {len(out['attention'])} attention item(s)"
+            detail = (
+                f"run={run_id} verdict={out['summary']['verdict']} "
+                f"{len(out['attention'])} attention item(s)"
+            )
         else:
             out = insp.run_report_data(run_id, status=status or None, limit=max(0, limit)).to_dict()
             detail = f"run={run_id} {len(out['rows'])}/{out['total_rows']} row(s) sent"

@@ -110,6 +110,25 @@ def test_run_done_names_the_stored_run(client, bp_node_id, monkeypatch):
     assert entry["run_ids"] == [newest["run_id"]]
 
 
+def test_a_zero_run_says_why_and_logs_its_verdict(client, populated_db, caplog):
+    from scidb.provenance.narrowing import Narrowing
+    from scidb.provenance.run_summary import RunRecorder
+
+    trail = Narrowing()
+    trail.set_keys({"subject": ["99"]}, {"subject": "scope"})
+    trail.find_missing({"subject": ["99"]}, ["subject"], lambda _k: ["1", "2"])
+    trail.step("existing", 1, 0)
+    r = RunRecorder("bandpass_filter")
+    r.narrowing = trail
+    run_id = r.finish(populated_db, output_types=["FilteredSignal"])
+    with caplog.at_level("INFO"):
+        body = post(client, {"part": "summary", "run_id": run_id}).json()
+    (item,) = [a for a in body["attention"] if a["kind"] == "zero_combinations"]
+    assert item["severity"] == "problem"
+    assert "The database has no data at subject = 99. It has 1, 2." in item["text"]
+    assert f"run={run_id} verdict=nothing_ran" in caplog.text
+
+
 def test_matlab_runs_since_dispatch_become_reports(client, populated_db):
     """A MATLAB run is only watched from outside, so its stored runs are
     found by time and language (the bridge writes them)."""

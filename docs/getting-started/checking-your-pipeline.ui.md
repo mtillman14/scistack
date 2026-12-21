@@ -22,7 +22,7 @@ The chip sits on top of the node's colour (see [What the colours mean](../gui/pr
 
 ## After a run: the run report
 
-Every run is listed in the left panel's **Runs** tab. Double-click a run to open its **Run report**, or right-click a function node and choose **📋 Run report…** to see that step's latest report. To have the report open by itself when a run finishes (one tab per step that ran), tick **Open after every run** in the report's header; it is off by default, and even when ticked it stays closed when nothing ran or everything failed. Its sections:
+Every run is listed in the left panel's **Runs** tab. Double-click a run to open its **Run report**, or right-click a function node and choose **📋 Run report…** to see that step's latest report. To have the report open by itself when a run finishes (one tab per step that ran), tick **Open after every run** in the report's header; it is off by default, and even when ticked it stays closed when everything failed. Its sections:
 
 | Section | What it says |
 |---|---|
@@ -31,6 +31,10 @@ Every run is listed in the left panel's **Runs** tab. Double-click a run to open
 | **What looks odd?** | Results that were saved but look wrong: empty, all NaN, NaN the function added, an unusual shape, or an outlier. |
 | **What was it run with?** | The settings, code version and exclusions in force. |
 | **Inputs** / **Outputs** | Each variable read and written, with **Read the records** for shapes, sizes and NaN cells. |
+
+### Why did nothing run?
+
+When a step finishes with nothing to run, or with no input data anywhere, its report opens by itself, whether or not **Open after every run** is ticked. If it had no combinations at all, **What looks odd?** lists each key's values, where they came from (the tab's scope, the database, files on disk), and what removed the combinations. For example, a tab scoped to `task = walking` when the database only has `ROM` and `MMT` reads: *The database has no data at task = walking. It has ROM, MMT.* Fix the tab's scope, load that data first, or untick that key in the step's settings.
 
 ## The data view
 

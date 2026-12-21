@@ -11,10 +11,10 @@ import {
   locationsText,
   parseAutoOpen,
   readReports,
-  shouldAutoOpen,
   shouldAutoRead,
   tabTone,
   tabsOf,
+  tabsToOpen,
   type RunReport,
   type RunReportData,
   type RunSummary,
@@ -57,14 +57,32 @@ test('a tab opens on the last stored run of its node, in run order', () => {
   assert.deepEqual(tabs.map(t => [t.functionName, t.runId]), [['load', 'b'], ['filter', 'c']])
 })
 
-test('the window opens by itself only when something was computed or up to date', () => {
-  assert.equal(shouldAutoOpen(true, [summary()]), true)
-  assert.equal(shouldAutoOpen(true, [summary({ computed: 0, up_to_date: 3 })]), true)
-  assert.equal(shouldAutoOpen(true, [summary({ computed: 0, failed: 4, verdict: 'failed' })]), false)
-  assert.equal(shouldAutoOpen(true, []), false)
+const tab = (runId: string) => ({ nodeId: null, functionName: runId, runId })
+const opened = (enabled: boolean, summaries: RunSummary[]) =>
+  tabsToOpen(enabled, summaries.map(s => tab(s.run_id)), summaries).map(t => t.runId)
+
+test('ticked, the window opens when something was computed or up to date', () => {
+  assert.deepEqual(opened(true, [summary()]), ['r1'])
+  assert.deepEqual(opened(true, [summary({ computed: 0, up_to_date: 3 })]), ['r1'])
+  assert.deepEqual(opened(true, [summary({ computed: 0, failed: 4, verdict: 'failed' })]), [])
+  assert.deepEqual(opened(true, []), [])
   // One clean step is enough for a pipeline run with a failed step.
-  assert.equal(shouldAutoOpen(true, [summary({ computed: 0, failed: 4 }), summary()]), true)
-  assert.equal(shouldAutoOpen(false, [summary()]), false)
+  assert.deepEqual(
+    opened(true, [summary({ run_id: 'bad', computed: 0, failed: 4, verdict: 'failed' }), summary()]),
+    ['bad', 'r1'],
+  )
+})
+
+test('a step where nothing ran always opens the window, first', () => {
+  const zero = summary({ run_id: 'zero', total: 0, computed: 0, saved_records: 0, verdict: 'nothing_ran' })
+  const failed = summary({ run_id: 'bad', computed: 0, failed: 4, verdict: 'failed' })
+  assert.deepEqual(opened(false, [zero]), ['zero'])
+  // Unticked: only the steps where nothing ran. Ticked: they come first.
+  assert.deepEqual(opened(false, [summary(), zero, failed]), ['zero'])
+  assert.deepEqual(opened(true, [summary(), zero]), ['zero', 'r1'])
+  assert.deepEqual(opened(false, [summary(), failed]), [])
+  // A summary that could not be read opens nothing.
+  assert.deepEqual(tabsToOpen(false, [tab('gone')], []), [])
 })
 
 test('opening after every run is off until it is ticked', () => {

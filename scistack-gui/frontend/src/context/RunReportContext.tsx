@@ -3,11 +3,11 @@
  * that decides when it opens by itself.
  *
  * Three ways in (GitHub issue #17, docs/claude/run-report.md):
- *  - a run ends, ONLY when "Open after every run" is ticked (off by default
- *    since 2026-12-02): `run_done.reports` names the function nodes that
- *    left a stored run; their summaries are fetched, and the window opens
- *    with one tab per node when `shouldAutoOpen` says so (the rule is in
- *    RunReport/runReportTypes.ts);
+ *  - a run ends: `run_done.reports` names the function nodes that left a
+ *    stored run; their summaries are fetched, and the window opens on the
+ *    tabs `tabsToOpen` picks (the rule is in RunReport/runReportTypes.ts):
+ *    a step where nothing ran always, the rest only when "Open after every
+ *    run" is ticked (off by default since 2026-12-02);
  *  - right-click a function node → "Run report…" (`openForNode`), at any
  *    time, on the node's newest recorded run;
  *  - double-click a card in the left panel's Runs tab (`openRunReport`),
@@ -25,7 +25,7 @@ import {
   AUTO_OPEN_STORAGE_KEY,
   parseAutoOpen,
   readReports,
-  shouldAutoOpen,
+  tabsToOpen,
   tabsOf,
   type ReportTab,
   type RunReport,
@@ -118,11 +118,6 @@ export function RunReportProvider({ children }: { children: React.ReactNode }) {
     const params = (msg.params ?? msg) as Record<string, unknown>
     const entries = readReports(params.reports)
     if (entries.length === 0) return
-    if (!autoOpenRef.current) {
-      // eslint-disable-next-line no-console
-      console.debug(`[RunReport] run_done ${String(params.run_id)}: ${entries.length} report(s), auto-open is off`)
-      return
-    }
     const tabs = tabsOf(entries)
     void Promise.all(
       tabs.map(tab =>
@@ -136,15 +131,15 @@ export function RunReportProvider({ children }: { children: React.ReactNode }) {
       ),
     ).then(reports => {
       const got = reports.filter((r): r is RunReport => r !== null)
-      const open = shouldAutoOpen(autoOpenRef.current, got.map(r => r.summary))
+      const open = tabsToOpen(autoOpenRef.current, tabs, got.map(r => r.summary))
       // eslint-disable-next-line no-console
       console.debug(
         `[RunReport] run_done ${String(params.run_id)}: ${tabs.length} tab(s), `
-        + `${got.length} summary(ies) read, auto-open=${open}`,
+        + `${got.length} summary(ies) read, every-run=${autoOpenRef.current}, opening ${open.length} tab(s)`,
       )
-      if (!open) return
+      if (open.length === 0) return
       setTarget({
-        tabs,
+        tabs: open,
         prefetched: Object.fromEntries(got.map(r => [r.summary.run_id, r])),
         openId: ++openId.current,
       })

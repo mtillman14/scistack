@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable
 
 from scidb.model.log import Log
+from scidb.provenance.narrowing import log_zero
 from scidb.provenance.outcomes import OutcomeCollector, record_outcomes
 from scidb.store.tables import RUN_SUMMARY
 
@@ -415,6 +416,9 @@ class RunRecorder:
         self.outcomes = OutcomeCollector()
         #: Anomaly findings over the saved records (scidb.provenance.findings).
         self.findings: list = []
+        #: The preparation's trail (scidb.provenance.narrowing.Narrowing): why
+        #: the run had the combinations it had. Set once prepare returned.
+        self.narrowing: Any = None
         #: The ``_run`` row's id, once the save has written one.
         self.saved_run_id: str | None = None
         self.saved_records = 0
@@ -532,6 +536,7 @@ class RunRecorder:
         started row, the ended row: *error* is the exception the run is
         ending with, if any (``run_lifecycle.end_status``). Never raises."""
         try:
+            self._explain_zero(int(up_to_date or 0), error)
             return self._finish(db, list(output_types or []), int(up_to_date or 0), progress_fn)
         except Exception as e:  # never fail a run over its record
             Log.warn(
@@ -560,6 +565,25 @@ class RunRecorder:
             record_ended(db._duck, self.run_id, fn, status, language=self.language)
         except Exception as e:  # never fail a run over its record
             Log.warn(f"[run_lifecycle] {fn}: could not store the ended row: {type(e).__name__}: {e}")
+
+    def _explain_zero(self, up_to_date: int, error: "BaseException | None") -> None:
+        """A run that ended normally with zero combinations says why, whether
+        or not it is recorded."""
+        if self.narrowing is None or error is not None or self.cancelled or self.stopped:
+            return
+        total = self.counts["total"] + up_to_date
+        self.narrowing.loop_ran(total)
+        if total == 0:
+            log_zero(self.function_name, self.narrowing.to_dict())
+
+    def _notes(self, up_to_date: int) -> dict:
+        notes: dict = {
+            "failures": self.failures, "output_skips": self.output_skips, "save_skips": self.save_skips,
+        }
+        trail = self.narrowing
+        if trail is not None and (trail.steps or self.counts["total"] + up_to_date == 0):
+            notes["narrowing"] = trail.to_dict()
+        return notes
 
     def _finish(self, db, output_types, up_to_date, progress_fn) -> str | None:
         fn = self.function_name
@@ -600,10 +624,7 @@ class RunRecorder:
             self.stopped,
             self.language,
             json.dumps(self.settings, default=_json_default),
-            json.dumps(
-                {"failures": self.failures, "output_skips": self.output_skips, "save_skips": self.save_skips},
-                default=_json_default,
-            ),
+            json.dumps(self._notes(up_to_date), default=_json_default),
         ]
         db._duck.execute(
             f"INSERT INTO {TABLE} ({', '.join(_COLUMNS)}) VALUES "

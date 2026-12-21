@@ -901,6 +901,7 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
             locations=call.selection.locations, context=context, on_error=call.on_error,
         )
     state.run_recorder = recorder
+    recorder.narrowing = state.narrowing
     # The run's "started" row (scidb.provenance.run_lifecycle): from here
     # until the `finally` below writes the ended row, the run reads as
     # running, and as crashed if its process dies.

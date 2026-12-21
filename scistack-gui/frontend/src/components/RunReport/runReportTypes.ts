@@ -272,15 +272,22 @@ export function tabsOf(entries: ReportEntry[]): ReportTab[] {
 }
 
 /**
- * Does the window open by itself when a run ends? Only when the user has
- * not turned it off, and at least one combination was computed or already
- * up to date. A run where nothing ran or everything failed leaves the
- * talking to the failure surfaces (user decision 2026-11-15); right-click
- * still shows its report.
+ * The tabs the window opens by itself when a run ends; none = it stays shut.
+ *
+ * A step whose verdict is "Nothing ran" (zero combinations, or no input data
+ * at any of them) always opens it, ticked or not: nothing else on screen says
+ * why (user decision 2026-12-21). Such steps come first, so the window opens
+ * on one. The other steps join only with "Open after every run" ticked, and
+ * open the window when something was computed or already up to date. Failed
+ * runs keep their own surfaces (node badge, Failures panel).
  */
-export function shouldAutoOpen(enabled: boolean, summaries: RunSummary[]): boolean {
-  if (!enabled) return false
-  return summaries.some(s => s.computed + s.up_to_date > 0)
+export function tabsToOpen(enabled: boolean, tabs: ReportTab[], summaries: RunSummary[]): ReportTab[] {
+  const byRun = new Map(summaries.map(s => [s.run_id, s]))
+  const nothingRan = (t: ReportTab) => t.runId != null && byRun.get(t.runId)?.verdict === 'nothing_ran'
+  const first = tabs.filter(nothingRan)
+  if (!enabled) return first
+  if (first.length === 0 && !summaries.some(s => s.computed + s.up_to_date > 0)) return []
+  return [...first, ...tabs.filter(t => !nothingRan(t))]
 }
 
 /** A tab is flagged when anything is marked "problem"; `pending` until read. */

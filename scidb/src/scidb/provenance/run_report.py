@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 from scidb.model.exceptions import NotFoundError
 from scidb.model.log import Log
 from scidb.provenance import query as provenance_query
+from scidb.provenance.narrowing import zero_text
 from scidb.provenance.run_summary import RunSummary, run_summaries, run_summary, verdict_legend
 
 if TYPE_CHECKING:
@@ -705,6 +706,8 @@ def _summary_attention(
             PROBLEM, "stopped",
             "The run stopped at the first error (on_error=stop); later combinations did not run.",
         ))
+    if s.verdict == "nothing_ran" and not s.total and s.notes.get("narrowing"):
+        out.append(Attention(PROBLEM, "zero_combinations", zero_text(s.notes["narrowing"])))
     for g in s.notes.get("failures") or []:
         n = g.get("count") or 0
         times = f"{n} combination{'' if n == 1 else 's'}"

@@ -99,6 +99,14 @@ class TestRecorded:
         assert db._duck.fetchone("SELECT COUNT(*) FROM _run")[0] == 2
         assert "3 already up to date" in newest.status_line()
 
+    def test_zero_combinations_store_why(self, db):
+        """Up to date is not zero; no matching location is
+        (scidb.provenance.narrowing owns the trail)."""
+        for_each(sum_double, {"signal": SumRaw}, [SumOut], subject=["S99"], trial=[])
+        (s,) = run_summaries(db._duck, "sum_double")
+        assert (s.total, s.verdict) == (0, "nothing_ran")
+        assert [m["key"] for m in s.notes["narrowing"]["missing"]] == ["subject"]
+
     def test_failures_are_counted_and_name_their_run(self, db):
         _run(sum_fragile)
         (s,) = run_summaries(db._duck, "sum_fragile")

@@ -74,6 +74,21 @@ The ⚠ checks happen during the run, while the values are in memory, and are st
 
 "Code changed" needs the function itself. If you pass only the function's name, an edit to its source can't be detected, and only re-saved inputs make a location ↻.
 
+## Why did nothing run?
+
+Sometimes a run finishes without an error but had no combinations to run. `for_each` then prints why, in Python and in MATLAB:
+
+```
+Nothing ran: 0 combinations.
+- Level: subject, session, task.
+- subject: S01, S02 (from the database).
+- session: E01 (from the database).
+- task: walking (given by the call). The database has no data at task = walking. It has ROM, MMT.
+- 2 combinations were built; none has any saved data (2 → 0).
+```
+
+Look for the line that says the database has no data at a value: it is usually a typo, a value that was never loaded, or a key this step shouldn't iterate. Other causes are named the same way: exclusions, a path that matches no file, or inputs with no data at those locations. The same text is in the run's report.
+
 ## Try a step without saving
 
 Before a long run, try the function on a few locations. `try_step` takes the same arguments as `for_each` and saves nothing: no records, and no entry in the run history.

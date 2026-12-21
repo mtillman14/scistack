@@ -171,8 +171,8 @@ ISO strings from the same process.
   table was removed: the Data popup is the per-location view, and it is
   variant-aware (its variant picker defaults to the current variant and
   links back to that variant's newest run report). Rules in `runReportTypes.ts` (unit-tested):
-  `shouldAutoOpen` (something computed or already up to date, and the switch
-  on), `tabsOf` (one tab per node, on its last stored run), `tabTone`,
+  `tabsToOpen` (a step where **nothing ran** always, first; the others only
+  with the switch on and something computed or already up to date), `tabsOf` (one tab per node, on its last stored run), `tabTone`,
   `shouldAutoRead` (records read without asking up to 500 computed
   combinations), `verdictTone`, `legendText`, `columnShapeText` /
   `shapeLines`. Its tests run since 2026-12-02 (they were missing from
@@ -183,17 +183,51 @@ ISO strings from the same process.
   **Open after every run** is kept in the browser's localStorage (per VS Code
   install, not per project). It is **off by default** (2026-12-02, user
   decision): only a stored `'on'` turns it on (`parseAutoOpen`), since the
-  Runs tab now reaches every past run's report.
+  Runs tab now reaches every past run's report. It does not govern a step
+  where nothing ran: that one opens the window either way (2026-12-21).
 * The window has no backdrop, so the canvas stays usable.
+
+## Zero combinations: why nothing ran
+
+*2026-12-21, `.claude/plan-run-went-wrong.md`. Owner:
+`scidb/provenance/narrowing.py`. Tests: `scidb/tests/test_narrowing.py`.*
+
+A run can end normally with zero combinations. `_for_each_prepare` fills one
+`Narrowing` as it goes and the run's recorder stores it in
+`_run_summary.notes["narrowing"]`, only when a step removed something or the
+total is zero:
+
+* **keys**: each iterated key, its values (6 kept) and where they came from:
+  `caller`, `scope` (`key_scope`), `database`, `disk`.
+* **steps**, with counts before and after: `discovery` (no file matches the
+  template), `existing` (no saved data at that combination), `exclusions`,
+  `inputs` (no input rows there), `selection` (scifor's `locations=` filter).
+* **missing** (zero only): keys none of whose values the database has, and the
+  values it does have. One query per key, never on a run that has combinations.
+
+`explain_zero` is THE wording. `RunRecorder.finish` logs it (so the console,
+the GUI's run console and MATLAB show it), and `_summary_attention` shows it
+as the `zero_combinations` problem. A new step that can remove combinations
+must call `narrowing.step`; until it does, the zero is a `[narrowing]` WARN
+("No step SciStack records removed the combinations").
+
+The existing-data filter is skipped when no key was passed as `[]`, for
+example when the scope supplies the only key. The zero then shows up at the
+`inputs` step, which looks up the missing key too.
+
+**MATLAB:** `+scidb/for_each.m` never enters its loop with 0 combinations, so
+no summary event arrives. `_end_matlab_run` records the run anyway when prepare
+left nothing and nothing was up to date.
 
 ## Diagnostics to grep
 
 | Where | Line |
 |---|---|
 | scidb | `[run_summary] run=<id> group=<id> fn=… total=… computed=… not_saved=N wrote in N ms`, then `[run_summary] run=<id> X: N computed result(s) not saved: <reason>` per group |
+| scidb | `[narrowing] fn: Nothing ran: 0 combinations.` + one line per reason (WARN when unexplained); DEBUG `[narrowing] fn: keys: …; steps: …` on every run |
 | scidb | `[run_report] run=<id> fn=…: N invocation(s) … graph N ms, cards N ms` and `[run_report] data run=<id> … load N ms` |
 | scidb | `[cells] record_cells(X): N of M record(s) from K loaded row(s)` |
 | scifor (MATLAB) | `[matlab-events] token N: kept K skip event(s) + summary` / `events taken (mark M)` |
 | bridge | `[bridge] for_each_save: handle=N: no finished loop, run not recorded` |
-| GUI | `[run_thread] run recorded as <id>`; `[run_report] part=… in N ms`; `[run_report] MATLAB run dispatched … stored N run(s)` |
-| browser console | `[RunReport] run_done <id>: N tab(s), M summary(ies) read, auto-open=…` |
+| GUI | `[run_thread] run recorded as <id>`; `[run_report] part=… in N ms` (`part=summary` names the verdict); `[run_report] MATLAB run dispatched … stored N run(s)` |
+| browser console | `[RunReport] run_done <id>: N tab(s), M summary(ies) read, every-run=…, opening K tab(s)` |

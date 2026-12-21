@@ -69,6 +69,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import pandas as pd
 
+from scidb.provenance import narrowing as _narrowing
 from scidb.run.foreach_common import (
     _ForEachState,
     _active_database,
@@ -625,8 +626,37 @@ def _refuse_ambiguous_spellings(key: str, values: list) -> None:
     )
 
 
+def _value_sources(
+    metadata_iterables: dict,
+    *,
+    scoped,
+    explicit: "set[str]",
+    from_database: "set[str]",
+    path_keys: "set[str]",
+    discovery_drives: bool,
+) -> dict[str, str]:
+    """Where each iterated key's values came from, for the narrowing trail
+    (scidb.provenance.narrowing). *from_database*: the ``[]`` keys the
+    database filled."""
+    sources: dict[str, str] = {}
+    for key in metadata_iterables:
+        if key in scoped:
+            sources[key] = _narrowing.SCOPE
+        elif key in explicit:
+            sources[key] = _narrowing.CALLER
+        elif key in from_database and not (discovery_drives and key in path_keys):
+            sources[key] = _narrowing.DATABASE
+        else:
+            sources[key] = _narrowing.DISK
+    return sources
+
+
 def _resolve_iterables(
-    metadata_iterables: dict, inputs: dict, db, distribute: "bool | str"
+    metadata_iterables: dict,
+    inputs: dict,
+    db,
+    distribute: "bool | str",
+    narrowing: "_narrowing.Narrowing",
 ) -> _ResolvedIterables:
     """Prepare stage: settle the metadata iterables before any data loads.
 
@@ -733,6 +763,7 @@ def _resolve_iterables(
     #     drives base_combos. Combos with missing files fail at runtime
     #     and are surfaced as "missing" by check_node_state. ---
     _discovered_combos = None
+    pi = None
     if _has_pathinput(inputs):
         Log.debug("PathInput detected, running filesystem discovery")
         pi = find_pathinput(inputs)
@@ -908,6 +939,24 @@ def _resolve_iterables(
     else:
         Log.debug("no database available for schema stringification, skipping")
     _add_unrecorded_values(metadata_iterables, inputs, needs_resolve, resolved_db or db)
+
+    path_keys = set(pi.placeholder_keys()) if pi is not None else set()
+    narrowing.set_keys(
+        metadata_iterables,
+        _value_sources(
+            metadata_iterables,
+            scoped=_scoped,
+            explicit=user_explicit_keys,
+            from_database=set(needs_resolve) - set(_unresolved_from_db),
+            path_keys=path_keys,
+            discovery_drives=_discovered_combos is not None,
+        ),
+    )
+    found_no_file = _discovered_combos is not None and not _discovered_combos
+    if pi is not None and (
+        found_no_file or any(not metadata_iterables[k] for k in path_keys & set(metadata_iterables))
+    ):
+        narrowing.step(_narrowing.DISCOVERY, None, 0, detail=str(pi.path_template))
     return _ResolvedIterables(
         metadata_iterables,
         _discovered_combos,
@@ -994,6 +1043,7 @@ def _existing_combos(
     *,
     discovered_combos: "list | None" = None,
     disk_filled_keys: "frozenset | set" = frozenset(),
+    narrowing: "_narrowing.Narrowing",
 ) -> "list[dict] | None":
     """Prepare stage: the combos to run, restricted to schema combinations that
     exist in the database and not excluded — or None when the iterables were
@@ -1062,6 +1112,17 @@ def _existing_combos(
                 )
             else:
                 Log.debug(f"all {len(raw_combos)} combos exist in database")
+            if raw_combos and not filtered:
+                # Zero only: the extra reads must cost a normal run nothing.
+                narrowing.find_missing(
+                    metadata_iterables, filter_keys, filter_db.distinct_schema_values
+                )
+            narrowing.step(
+                _narrowing.EXISTING,
+                len(raw_combos),
+                len(filtered),
+                combos=[dict(zip(keys, c, strict=False)) for c in raw_combos[: _narrowing.SHOWN_MAX]],
+            )
             all_combos = filtered
     else:
         Log.debug(f"[locations] no existing-combinations filter: {skip_reason}")
@@ -1078,6 +1139,7 @@ def _existing_combos(
     if _exclusion_db is not None:
         if all_combos is not None:
             _before = len(all_combos)
+            _examples = all_combos[: _narrowing.SHOWN_MAX]
             all_combos = filter_excluded_combos(
                 all_combos,
                 _exclusion_db.dataset_schema_keys,
@@ -1085,6 +1147,7 @@ def _existing_combos(
                 variables=_step_variables(inputs, outputs),
             )
             _after = len(all_combos)
+            narrowing.step(_narrowing.EXCLUSIONS, _before, _after, combos=_examples)
             if _before != _after:
                 Log.info(
                     f"schema exclusions removed {_before - _after} combo(s) "
@@ -1181,6 +1244,7 @@ def _dry_run_preview(
     output_names: list,
     locations,
     cancel_check,
+    narrowing: "_narrowing.Narrowing",
     project_root: "_Path | None" = None,
 ) -> None:
     """Prepare stage (dry run only): convert inputs for display and let scifor
@@ -1197,7 +1261,10 @@ def _dry_run_preview(
         output_names,
         discovered_combos=discovered_combos,
         disk_filled_keys=disk_filled_keys,
+        narrowing=narrowing,
     )
+    if _narrowing.zero_is_explained(narrowing.to_dict()):
+        _narrowing.log_zero(getattr(fn, "__name__", str(fn)), narrowing.to_dict())
     _scifor_for_each(
         fn,
         display_inputs,
@@ -1210,6 +1277,20 @@ def _dry_run_preview(
         hooks=LoopHooks(all_combos=all_combos, cancel_check=cancel_check),
         **metadata_iterables,
     )
+
+
+def _input_rows_detail(inputs: dict, where, locations) -> str:
+    """What the inputs step says it looked for: the variables the step reads,
+    and whatever narrowed their rows."""
+    parts = []
+    names = ", ".join(_step_variables(inputs, None))
+    if names:
+        parts.append(f"It reads {names}.")
+    if where is not None:
+        parts.append(f"where= keeps only rows matching {where}.")
+    if locations is not None:
+        parts.append("The location selection (locations=, or the tab's scope) narrows those rows.")
+    return " ".join(parts)
 
 
 def _iteration_level_of(metadata_iterables: dict, db) -> list[str]:
@@ -2723,7 +2804,8 @@ def _for_each_prepare(
 
     # The metadata iterables: [] filled from the database / disk, schema
     # propagated, schema-key values stringified.
-    resolved = _resolve_iterables(metadata_iterables, inputs, db, distribute)
+    narrowing = _narrowing.Narrowing()
+    resolved = _resolve_iterables(metadata_iterables, inputs, db, distribute, narrowing)
     metadata_iterables, _discovered_combos, needs_resolve, resolved_db, _disk_filled = resolved
 
     output_names = [_output_column_name(o) for o in outputs] if outputs else ["result"]
@@ -2745,6 +2827,7 @@ def _for_each_prepare(
             output_names=output_names,
             locations=selection.locations,
             cancel_check=context.cancel_check,
+            narrowing=narrowing,
             project_root=root,
         )
         return None
@@ -2753,6 +2836,7 @@ def _for_each_prepare(
     # PathInput discovery), in dataset order. Part of invocation identity
     # since 2026-10-01 (docs/claude/iteration-level-identity.md).
     level = _iteration_level_of(metadata_iterables, resolved_db or db)
+    narrowing.level = list(level)
     Log.info(
         f"[level] {fn_name}: iterates "
         + (", ".join(level) if level else "nothing (one call over the whole dataset)")
@@ -2799,6 +2883,7 @@ def _for_each_prepare(
         outputs,
         discovered_combos=_discovered_combos,
         disk_filled_keys=_disk_filled,
+        narrowing=narrowing,
     )
 
     # Bulk-load every input (+ glue fusion on the loaded tables).
@@ -2840,6 +2925,32 @@ def _for_each_prepare(
         selection_axes=selection_axes,
     )
 
+    if not full_combos:
+        base_combos = all_combos if all_combos is not None else _discovered_combos
+        if base_combos is None:
+            base_combos = [
+                dict(zip(metadata_iterables, c, strict=False))
+                for c in product(*metadata_iterables.values())
+            ]
+        if base_combos:
+            # The existing-data filter does not run when no key was `[]`
+            # (every value given by the call or the scope), so the key to
+            # blame is looked up here.
+            lookup_db = resolved_db or db or database_or_none()
+            if lookup_db is not None and not narrowing.missing:
+                narrowing.find_missing(
+                    {k: list(dict.fromkeys(c.get(k) for c in base_combos)) for k in level},
+                    level,
+                    lookup_db.distinct_schema_values,
+                )
+            narrowing.step(
+                _narrowing.INPUTS,
+                len(base_combos),
+                0,
+                combos=base_combos[: _narrowing.SHOWN_MAX],
+                detail=_input_rows_detail(inputs, where, selection.locations),
+            )
+
     if context.preview is not None:
         full_combos = context.preview.choose(full_combos, inputs, run_bindings)
 
@@ -2858,8 +2969,11 @@ def _for_each_prepare(
         artifact_missing=_figure_file_missing(inputs) if endpoint_kind == "plot" else None,
         cancelled=context.cancelled,
     )
+    narrowing.prepared = len(full_combos) + _skip_computed_count
+    narrowing.log_keys(fn_name)
 
     return _ForEachState(
+        narrowing=narrowing,
         fn=fn,
         fn_name=fn_name,
         config_keys=config_keys,

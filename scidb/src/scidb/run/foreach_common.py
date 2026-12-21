@@ -172,6 +172,9 @@ class _ForEachState:
     # `_run_concrete` after prepare; the save tells it the `_run` id it
     # wrote. None on a path that records no summary (the MATLAB bridge).
     run_recorder: Any = None
+    # Why the run has the combinations it has (scidb.provenance.narrowing.
+    # Narrowing); its recorder stores it with the run's summary.
+    narrowing: Any = None
     # {param_name: [data column names]} for inputs whose records are dicts
     # stored one column per key. scifor rebuilds the mapping per combo; see
     # _resolve_mapping_inputs.

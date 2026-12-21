@@ -89,7 +89,8 @@ export const styles: Record<string, CSSProperties> = {
     borderBottom: '1px solid #2a2a4a',
     paddingBottom: 2,
   },
-  attnProblem: { color: '#f0c040', margin: '2px 0', wordBreak: 'break-word' },
+  // pre-line: the zero-combinations item is a headline and one bullet per line.
+  attnProblem: { color: '#f0c040', margin: '2px 0', wordBreak: 'break-word', whiteSpace: 'pre-line' },
   attnNote: { color: '#bbb', margin: '2px 0', wordBreak: 'break-word' },
   ok: { color: '#6be16b' },
   warnText: { color: '#f0c040' },

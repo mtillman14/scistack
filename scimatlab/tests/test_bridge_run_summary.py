@@ -25,6 +25,7 @@ import pandas as pd
 import pytest
 from scidb.provenance.run_report import run_report, run_report_data
 from scidb.provenance.run_summary import run_summaries
+from scidb.store import key_scope
 from scidb.store.database import configure_database
 from scifor import matlab_loop
 from scimatlab.bridge import for_each_prepare, for_each_save, register_matlab_variable
@@ -120,9 +121,27 @@ def test_a_matlab_run_is_recorded_with_its_counts_and_failed_locations(db):
     assert data.status_counts == {"computed": 1, "failed": 1, "no_data": 0}
 
 
+def test_zero_combinations_are_recorded_with_their_reason(db):
+    """+scidb/for_each.m skips its loop when prepare leaves no combination."""
+    register_matlab_variable("Out_RS")
+    raw = register_matlab_variable("Raw_RS")
+    db.save_variable(raw, np.array([1.0]), subject=1)
+    with key_scope.within({"subject": ["9"]}):
+        prep = for_each_prepare(
+            "double_rs", "hash0", {"x": {"kind": "var_type", "type_name": "Raw_RS"}},
+            ["Out_RS"], {"subject": []}, db=db,
+        )
+    assert len(prep["full_combos"]) == 0
+    for_each_save(prep["handle"], [], save=True)
+    (s,) = run_summaries(db._duck, "double_rs")
+    assert (s.language, s.total, s.verdict) == ("matlab", 0, "nothing_ran")
+    (item,) = [a for a in run_report(db, s.run_id).attention if a.kind == "zero_combinations"]
+    assert "The database has no data at subject = 9. It has 1." in item.text
+
+
 def test_a_cleanup_call_without_a_finished_loop_records_nothing(db):
     prep = _prepare(db, [1])
-    # No loop ran since prepare (0 combos, or the loop raised before its summary).
+    # No loop ran since prepare (the loop raised before its summary).
     for_each_save(prep["handle"], [], save=False)
     assert run_summaries(db._duck, "double_rs") == []
 

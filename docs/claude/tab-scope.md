@@ -56,6 +56,16 @@ belongs on that input ("read from: task = MMT").
 next step would still skip the MMT records), a PathInput is shared by every
 tab that uses it, and "Within: task = 6MWT" would stop being true.
 
+### A scope value the database lacks
+
+Fine for a loader: its first save creates the value. A step that **reads**
+variables and iterates the scoped key has nothing to run on: every combination
+names a value with no data (`plot_smmi_norms` under `task = bioimpedance`,
+2026-12-21). The run ends with zero combinations and says which key is to blame
+and what the database has (`run-report.md`, "Zero combinations"). A step that
+does not iterate the scoped key still runs: a location that names no task is
+inside every task scope.
+
 ### What a PathInput does under a scope
 
 | Template | `task` iterated | Result under `task = MMT` |
