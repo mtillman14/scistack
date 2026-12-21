@@ -526,6 +526,18 @@ class TestNodeColourAgreesWithChip:
             PsOther.save(np.array([1.0]), subject="S01", trial=str(i))
         assert _both(db, ps_rows, [PsFilt]) == (False, False)
 
+    def test_a_hand_save_upstream_then_a_rerun(self, db):
+        """v0.4.71's CI (TestAfterOneChange): the step below re-ran on the hand
+        save, and its result from the replaced value stays as another version.
+        A run cannot remove it, so it may not ask for one."""
+        _seed()
+        _run(ps_scale, {"signal": PsRaw}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        PsOut.save(np.array([42.0, 42.0]), subject="S01", trial="t1")
+        assert _both(db, ps_end, [PsBoth])[1] is True
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        assert _both(db, ps_end, [PsBoth])[1] is False
+
     def test_loader_with_uneven_files(self, db, tmp_path):
         """S02 has no t2 on disk, so nothing is owed there (v0.4.71's CI: the
         loader was red right after a run that loaded every file)."""

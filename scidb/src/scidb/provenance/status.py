@@ -1142,11 +1142,22 @@ def variable_status(
                 and _as_naive_utc(failure.recorded_at) is not None
                 and _as_naive_utc(failure.recorded_at) > newest_save
             )
-            code_changed = step.current_hash is not None and any(
-                produced[r][2] and produced[r][2] != step.current_hash for r in rids
-            )
-            inputs_changed = any(superseded.get(r) for r in rids)
-            upstream_fns = sorted({f for r in rids for f in upstream_code.get(r, ())})
+            def _code_changed(r):
+                return step.current_hash is not None and bool(produced[r][2]) and produced[r][2] != step.current_hash
+
+            # Judged by the newest of what is here: a result made from what is
+            # current now is up to date, whatever older versions sit beside it.
+            # A run cannot remove those (a hand save upstream leaves the old
+            # result as another version), so they never ask for one.
+            stale = [
+                r for r in rids
+                if _code_changed(r) or superseded.get(r) or upstream_code.get(r)
+            ]
+            if len(stale) < len(rids):
+                stale = []
+            code_changed = any(_code_changed(r) for r in stale)
+            inputs_changed = any(superseded.get(r) for r in stale)
+            upstream_fns = sorted({f for r in stale for f in upstream_code.get(r, ())})
             found = [f for r in rids for f in finding_rows.get(r, [])]
             if failed_since:
                 vs.locations.append(LocationStatus(

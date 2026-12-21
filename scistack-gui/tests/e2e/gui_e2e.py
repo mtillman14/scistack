@@ -131,6 +131,16 @@ def make_page():
         pg.set_default_timeout(STEP_TIMEOUT_MS)
         pg.smoke_errors = errors  # type: ignore[attr-defined]
         pg.smoke_frames = frames  # type: ignore[attr-defined]
+        # Canvas builds still out (wait_canvas_settled).
+        out: set = set()
+        pg.smoke_canvas_out = out  # type: ignore[attr-defined]
+
+        def _canvas(r) -> bool:
+            return "/api/pipeline?" in r.url or r.url.endswith("/api/pipeline")
+
+        pg.on("request", lambda r: out.add(r) if _canvas(r) else None)
+        pg.on("requestfinished", lambda r: out.discard(r))
+        pg.on("requestfailed", lambda r: out.discard(r))
         try:
             yield pg
         finally:
@@ -153,11 +163,33 @@ def open_canvas(page, server, min_nodes: int = 3) -> None:
 NOTICE_WAIT_MS = 3_000
 
 
+def wait_canvas_settled(page, quiet_ms: int = 1_000, timeout_s: float = STEP_TIMEOUT_MS / 1000) -> None:
+    """Until no canvas build has been out for *quiet_ms*: a run's refresh
+    lands some time after ``run_done``, later on a slow CI machine."""
+    out = getattr(page, "smoke_canvas_out", None)
+    if out is None:
+        return
+    deadline = time.monotonic() + timeout_s
+    quiet_since = time.monotonic()
+    while time.monotonic() < deadline:
+        if out:
+            quiet_since = time.monotonic()
+        elif (time.monotonic() - quiet_since) * 1000 >= quiet_ms:
+            return
+        page.wait_for_timeout(100)
+    logger.warning("wait_canvas_settled: %d canvas build(s) still out after %.0fs", len(out), timeout_s)
+
+
 def dismiss_graph_notice(page) -> bool:
     """Close the modal graph notice (PipelineDAG's GraphWarnings: "Added from
     recorded runs" / "Nodes are wired the same") if it shows. A fresh
     project's first load adopts recorded steps onto the canvas and says so
-    once; the overlay covers the whole page until "Got it"."""
+    once; the overlay covers the whole page until "Got it".
+
+    It waits for the canvas to finish refreshing first: the notice comes with
+    a refresh, and a fixed wait missed it on CI (v0.4.71, the custom plot
+    journey's right-click landed on the notice)."""
+    wait_canvas_settled(page)
     button = page.get_by_role("button", name="Got it", exact=True)
     try:
         button.wait_for(state="visible", timeout=NOTICE_WAIT_MS)
