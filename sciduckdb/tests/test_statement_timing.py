@@ -76,10 +76,12 @@ class TestShapes:
         )
         assert shape == "SELECT a FROM t WHERE x = '?' AND y = ? AND z IN (?, …)"
 
-    def test_summary_names_the_costliest_shape_first(self, duck):
+    def test_summary_names_the_costliest_shape_first(self):
+        """Stated times, not measured ones: on a CI runner a first ``SELECT 1``
+        took longer than counting 3 million rows (v0.4.70, 2026-12-21)."""
         with statement_tally("label") as tally:
-            duck.fetchall("SELECT 1")
-            duck.fetchall("SELECT COUNT(*) FROM range(3000000)")
+            statement_timing.record("fetchall", "SELECT 1", 0.001)
+            statement_timing.record("fetchall", "SELECT COUNT(*) FROM range(3000000)", 0.002)
         text = tally.summary(top=2)
         assert text.startswith("[sql-tally] label: 2 statement(s)")
         assert text.splitlines()[1].startswith("  by kind: SELECT 2x")
