@@ -709,6 +709,43 @@ def _warn_unchecked(reader: str, node_ids) -> None:
         )
 
 
+def _own_call_ids(
+    nodes: list[dict], history_agg, agg, stated_wirings: dict, values_here: dict, edge_view
+) -> dict[str, set[str]]:
+    """``{function node id: its own scidb call ids}`` (``gb.own_call_ids``) for
+    every function node drawn. An empty set: this node has never run, whatever
+    another node of the same function saved."""
+    from scistack_gui import ids
+    from scistack_gui.domain import graph_builder as gb
+    from scistack_gui.domain.edge_resolver import resolve_function_edges
+
+    out: dict[str, set[str]] = {}
+    for node in nodes:
+        if node.get("type") != "functionNode":
+            continue
+        node_id = node["id"]
+        bare = str(ids.strip_placement(node_id))
+        fn = node["data"].get("label")
+        wirings = stated_wirings.get(node_id) or stated_wirings.get(bare)
+        if wirings is None:
+            wirings = agg.current_wirings.get(ids.parse_fn_node_id(bare), set())
+        drawn = resolve_function_edges(
+            fn_node_ids={node_id, bare},
+            manual_edges=edge_view.wiring_list,
+            manual_nodes=edge_view.manual_nodes,
+            existing_node_labels={var_node_id(t): t for t in history_agg.all_var_types},
+        )
+        sites = [f for w in sorted(wirings) for f in agg.sites_by_wiring.get((fn, w), [])]
+        out[node_id] = gb.own_call_ids(
+            history_agg, sites, drawn.input_type_candidates, drawn.parameter_params, values_here
+        )
+        logger.debug(
+            "[step_status] %s judged on %d of %d call site(s) of its wiring: %s",
+            node_id, len(out[node_id]), len(sites), sorted(out[node_id]),
+        )
+    return out
+
+
 def _compute_run_states(
     db: DatabaseManager,
     fn_input_params: dict[tuple, dict],
@@ -1349,10 +1386,11 @@ def build_graph(
     history_agg = agg
     logger.info("[pipeline] Grouping call sites by wiring")
     site_rules = colour_rules
+    values_here = _current_value_texts(edge_view.visibility.hidden_values_on(pipeline_id))
     agg, run_states, wiring_member_map = gb.group_call_sites_by_wiring(
         agg,
         run_states,
-        _current_value_texts(edge_view.visibility.hidden_values_on(pipeline_id)),
+        values_here,
         manual_edges=manual_edges_for_fn_lookup,
         manual_nodes=manual_nodes,
         hidden_edge_ids=hidden_edge_ids,
@@ -1810,6 +1848,8 @@ def build_graph(
     # here, after the grouped cascade, so it is carried downstream below
     # (run_state.cascade_unrun_producers).
     unrun_producers: dict[str, tuple[str, str, dict, set]] = {}
+    # The wirings a hand-placed node states, for its verdict (_own_call_ids).
+    stated_wirings: dict[str, set[str]] = {}
     for node_id in to_add:
         meta = manual_nodes[node_id]
         # For function nodes, resolve edges and compute state.
@@ -1910,6 +1950,7 @@ def build_graph(
                     )
                     for arm in path_input_arm_bindings(resolved.path_input_params)
                 ]
+                stated_wirings[node_id] = set(stated_wiring)
                 owners = [identity.node_by_wiring.get((fn_label, w)) for w in stated_wiring]
                 # An arm never run: the node as a whole has not done its work.
                 owner = None if None in owners else owners[0]
@@ -2325,7 +2366,12 @@ def build_graph(
         from scistack_gui.services.step_status_service import attach_step_verdicts
 
         attach_step_verdicts(
-            db, nodes, variant_cards=variant_cards, facts=facts, colour_rules=colour_rules
+            db,
+            nodes,
+            _own_call_ids(nodes, history_agg, agg, stated_wirings, values_here, edge_view),
+            variant_cards=variant_cards,
+            facts=facts,
+            colour_rules=colour_rules,
         )
         from scistack_gui.services.step_status_service import members_wire
 

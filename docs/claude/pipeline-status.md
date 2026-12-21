@@ -83,6 +83,34 @@ locations)"; the verdict rules ("new data never makes a finished step look
 broken") were taken as the later decision: it stays ✅ with `＋N new`, and the
 node turns red (needs running). The lifecycle test pins this.
 
+### One instance of a function (2026-12-21)
+
+A canvas node is judged on its OWN runs: same function, inputs, outputs and
+Parameter values. `step_status(call_id=...)` takes one call site or several;
+an EMPTY collection means "never ran", whatever another node of the function
+saved. `None` pools every use (CLI, data view).
+
+- **Who picks them:** `graph_service._own_call_ids` → `graph_builder.own_call_ids`.
+  The wiring id gives function, inputs and outputs; it has no Parameter in it,
+  so call sites are then kept by the VALUE of the Parameter drawn in. An
+  argument with no line drawn does not count against a run.
+- **Partly run values:** with k = 20 and 30 on one node, a location only one of
+  them reached is ○ not run ("1 of 2 variants"), where that value's own inputs
+  have data (`_unfinished_sites`).
+- **Failures:** `_run_outcome` rows name only function and output. Each run
+  stores its `call_id` and `input_types` in `_run_summary.settings`
+  (`RunRecorder.prepared`), and `outcomes.other_site_runs` leaves out the runs
+  of other instances. Runs from before that count for every instance.
+- **Saved over by a sibling:** `scale(A) -> Out` and `scale(B) -> Out` with equal
+  constants are ONE variant (the key holds input locations, not types), so a
+  load returns only the newer. Each has still done its work:
+  `query.replaced_by_another_site`, with a note on the verdict.
+- **Loaders:** files on disk with no record are ＋ new (`_unloaded_files`, over
+  `state._discovery_gate`).
+
+Tests: `scidb/tests/test_pipeline_status.py::TestOneInstance`,
+`scistack-gui/tests/test_two_instances.py`.
+
 ## Scoped exclusions (`variable=`)
 
 `exclude_schema(reason, variable=V, **keys)` / `include_schema(...)` store the

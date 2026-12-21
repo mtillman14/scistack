@@ -4530,6 +4530,38 @@ def current_records_by_schema_batch(duck, variable_name: str) -> dict:
     return out
 
 
+def replaced_by_another_site(duck, variable_name: str, site_of: "dict[str, str]") -> dict:
+    """``{schema_id: [record_id, ...]}``: each call site's newest record of a
+    variable where ANOTHER call site of the same function has saved over it.
+
+    A variant is the function, its constants and the input LOCATIONS, not which
+    variable was read. So ``scale(A) -> Out`` and ``scale(B) -> Out`` are one
+    variant, only the newer of the two is current, and running either would
+    make the other read "not run" for ever. A load still returns the current
+    one; this is for the question "has this call site done its work"
+    (``status.step_status``). *site_of*: ``{invocation_id: call_id}``; a record
+    a hand save replaced is not listed, nor is one an invocation outside
+    *site_of* made."""
+    col = {c: i for i, c in enumerate(_VERDICT_COLUMNS)}
+    winner: dict = {}
+    dropped: dict = {}
+    for row in _current_record_rows(duck, [variable_name]):
+        group = (row[col["schema_id"]], row[col["variant_key"]])
+        site = site_of.get(row[col["invocation_id"]])
+        if row[col["is_current"]]:
+            winner[group] = site
+        elif site is not None and row[col["superseded_by"]] == SUPERSEDED_NEWER:
+            dropped.setdefault((group, site), []).append(row[col["record_id"]])
+    lost = {k: rids for k, rids in dropped.items() if k[0] in winner and winner[k[0]] != k[1]}
+    if not lost:
+        return {}
+    saved = saved_at_batch(duck, [r for rids in lost.values() for r in rids])
+    out: dict = {}
+    for ((sid, _variant), _site), rids in lost.items():
+        out.setdefault(sid, []).append(max(rids, key=lambda r: (str(saved.get(r) or ""), r)))
+    return out
+
+
 def current_record_counts(duck) -> dict:
     """``{variable type: N}``: how many records of each type are CURRENT, by
     THE rule (``scidb_current_record()``, :func:`current_record_ids`): what a

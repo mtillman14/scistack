@@ -37,12 +37,16 @@ def _compact(v) -> dict:
 
 
 def attach_step_verdicts(
-    db, nodes: list[dict], variant_cards: "dict | None" = None, facts=None,
+    db, nodes: list[dict], call_ids: "dict[str, set[str]]",
+    variant_cards: "dict | None" = None, facts=None,
     colour_rules: "dict[str, str] | None" = None,
 ) -> None:
     """``node.data.verdict`` for every function node that names its outputs,
     and ``node.data.outdated_variants`` for variable nodes. Never raises: a
     node whose verdict fails keeps its colour and gets no chip.
+    *call_ids*: ``{node id: its own call sites}``
+    (``graph_service._own_call_ids``): two nodes of one function writing one
+    variable are judged apart.
     *variant_cards*: ``{variable: VariantCards}`` already built by the caller
     (the canvas build's ``canvas_variants``); a variable missing from it is
     built here. *facts*: the build's ``CanvasFacts``, read here when absent.
@@ -90,6 +94,7 @@ def attach_step_verdicts(
                     db,
                     registry.get(fn_name) or fn_name,
                     outputs=outputs,
+                    call_id=call_ids[node["id"]],
                     fn_registry=registry,
                     inputs=inputs or None,
                     level=data.get("schemaLevel"),

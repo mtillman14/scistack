@@ -53,6 +53,7 @@ from __future__ import annotations
 import itertools
 import math
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -553,6 +554,22 @@ class _Step:
     #: ``{fn_name: callable}`` the caller handed in: the current source of the
     #: functions UPSTREAM of this step (:func:`_upstream_code_changed`).
     fn_registry: dict | None = None
+    #: ``{invocation_id: call_id}`` of this step's own runs.
+    site_of: dict[str, str] = field(default_factory=dict)
+    #: ``{call_id: [input variable, ...]}`` of the same runs.
+    site_inputs: dict[str, list[str]] = field(default_factory=dict)
+    #: The call sites this step is limited to; None: every one of its function.
+    call_ids: "frozenset[str] | None" = None
+    #: Runs of the function as ANOTHER instance: their failures are not ours.
+    other_runs: list[str] = field(default_factory=list)
+
+
+def _call_ids(call_id) -> "frozenset[str] | None":
+    """*call_id* as given to :func:`step_status`: one, several, or None for
+    every call site. An EMPTY collection is a step that has not run."""
+    if call_id is None or call_id == "":
+        return None
+    return frozenset([call_id]) if isinstance(call_id, str) else frozenset(call_id)
 
 
 def _fn_identity(fn, fn_registry) -> tuple[str, Any]:
@@ -582,27 +599,34 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
             Log.debug(f"[status] {fn_name}: no current hash ({type(e).__name__}: {e})")
     trusts_hash = fn_obj is not None and not hasattr(fn_obj, "hash")
 
-    configs = pq.function_variant_configs(duck, fn_name)
-    if call_id:
-        configs = [c for c in configs if pq.config_call_id(fn_name, c) == call_id]
-    inv_ids: set | None = None
-    if call_id:
-        inv_ids = set()
-        for c in configs:
-            inv_ids |= set(c.get("invocation_ids") or ())
-
+    call_ids = _call_ids(call_id)
+    site_of: dict[str, str] = {}
+    site_inputs: dict[str, list[str]] = {}
     input_types: list[str] = []
-    for c in configs:
+    recorded_types: dict[str, str] = {}
+    for c in pq.function_variant_configs(duck, fn_name):
+        site = pq.config_call_id(fn_name, c)
+        if call_ids is not None and site not in call_ids:
+            continue
+        site_of.update(dict.fromkeys(c.get("invocation_ids") or (), site))
+        mine = site_inputs.setdefault(site, [])
         for t in (c.get("input_types") or {}).values():
+            if isinstance(t, str) and t not in mine:
+                mine.append(t)
             if isinstance(t, str) and t not in input_types:
                 input_types.append(t)
+        recorded_types.update(c.get("input_types") or {})
+    inv_ids: set | None = None if call_ids is None else set(site_of)
     path_inputs = []
+    stated_types: dict[str, str] = {}
     if inputs:
         from scidb.model.input_spec import type_name
         from scifor import PathInput
 
-        for spec in inputs.values():
+        for arg, spec in inputs.items():
             t = type_name(spec)
+            if t:
+                stated_types[arg] = t
             if t and t not in input_types:
                 input_types.append(t)
             if isinstance(spec, PathInput):
@@ -613,7 +637,7 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     else:
         out_names = _recorded_outputs(duck, fn_name, inv_ids)
 
-    recorded = _recorded_level(duck, fn_name, inv_ids)
+    recorded, newest_save = _recorded_level(duck, fn_name, inv_ids)
     lv = input_levels(duck, input_types, path_inputs, schema_keys)
     resolved, rule = resolve_schema_level(schema_keys, stated=level, recorded=recorded, levels=lv)
     if rule == RULE_NOTHING:
@@ -635,8 +659,16 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     )
     last_run = summaries[0].started_at if summaries else None
     ever_ran = bool(summaries) or bool(recorded is not None)
+    other_runs: list[str] = []
+    if call_ids is not None:
+        # The function's newest run may be another instance's: this one last
+        # ran when it last saved.
+        from scidb.provenance.outcomes import other_site_runs
+
+        last_run, ever_ran = newest_save, bool(inv_ids)
+        other_runs = other_site_runs(duck, fn_name, call_ids, stated_types or recorded_types)
     Log.debug(
-        f"[status] {fn_name} call_id={call_id or '-'}: outputs={out_names} inputs={input_types} "
+        f"[status] {fn_name} call_id={_sites_text(call_ids)}: outputs={out_names} inputs={input_types} "
         f"level={step_level} ({rule}) last_run={last_run} hash="
         f"{(current_hash or '-')[:12]}"
     )
@@ -653,7 +685,16 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
         ever_ran=ever_ran,
         notes=notes,
         fn_registry=fn_registry,
+        site_of=site_of,
+        site_inputs=site_inputs,
+        call_ids=call_ids,
+        other_runs=other_runs,
     )
+
+
+def _sites_text(call_ids: "frozenset[str] | None") -> str:
+    """The call sites asked about, for a log line."""
+    return "-" if call_ids is None else ",".join(sorted(call_ids)) or "none"
 
 
 def recorded_functions(db) -> list[str]:
@@ -758,9 +799,10 @@ def _recorded_outputs(duck, fn_name: str, inv_ids: set | None) -> list[str]:
     return sorted(out)
 
 
-def _recorded_level(duck, fn_name: str, inv_ids: set | None) -> list[str] | None:
-    """The keys this step iterated on its newest saved invocation (``None``:
-    never ran under this wiring)."""
+def _recorded_level(duck, fn_name: str, inv_ids: set | None) -> "tuple[list[str] | None, Any]":
+    """``(keys, when)`` of this step's newest saved invocation: the keys it
+    iterated, and the save as naive UTC. ``(None, None)``: never ran under
+    this wiring."""
     rows = duck.fetchall(
         "SELECT inv.invocation_id, inv.iteration_level, MAX(rs.timestamp) AS ts "
         "FROM _invocation inv "
@@ -770,10 +812,10 @@ def _recorded_level(duck, fn_name: str, inv_ids: set | None) -> list[str] | None
         "GROUP BY inv.invocation_id, inv.iteration_level ORDER BY ts DESC",
         [fn_name],
     )
-    for inv, level, _ts in rows:
+    for inv, level, ts in rows:
         if inv_ids is None or inv in inv_ids:
-            return list(level)
-    return None
+            return list(level), _utc(ts)
+    return None, None
 
 
 def _utc(ts: Any) -> datetime | None:
@@ -810,12 +852,14 @@ def _as_naive_utc(ts: Any) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 
-def _records_by_location(db, variable: str) -> dict[str, dict]:
-    """``{record_id: location}`` of *variable*'s current records."""
+def _records_by_location(db, variable: str, by_sid: "dict | None" = None) -> dict[str, dict]:
+    """``{record_id: location}`` of *variable*'s current records, or of
+    *by_sid* (``{schema_id: [record_id]}``)."""
     from scidb.provenance import query as pq
     from scidb.provenance.locations import _combos_for_schema_ids
 
-    by_sid = pq.current_records_by_schema_batch(db._duck, variable)
+    if by_sid is None:
+        by_sid = pq.current_records_by_schema_batch(db._duck, variable)
     if not by_sid:
         return {}
     combos = _combos_for_schema_ids(db, by_sid.keys())
@@ -872,15 +916,15 @@ class _InputPresence:
         return found, newest
 
 
-def _failures(duck, schema_keys, variable: str, fn_name: str) -> list:
+def _failures(duck, schema_keys, variable: str, step: _Step) -> list:
     """The step's failed locations: raised an error, or computed a value the
     save dropped (``outcomes.NOT_SAVED``; its ``describe`` says which)."""
     from scidb.provenance.outcomes import FAILED as OUTCOME_FAILED
     from scidb.provenance.outcomes import NOT_SAVED, latest_outcomes
 
     return [
-        o for o in latest_outcomes(duck, schema_keys, variable)
-        if o.function_name == fn_name and o.outcome in (OUTCOME_FAILED, NOT_SAVED)
+        o for o in latest_outcomes(duck, schema_keys, variable, not_runs=step.other_runs)
+        if o.function_name == step.fn_name and o.outcome in (OUTCOME_FAILED, NOT_SAVED)
     ]
 
 
@@ -940,7 +984,19 @@ def variable_status(
     # The step's own current records of this variable, projected onto keys.
     t0 = time.perf_counter()
     records = _records_by_location(db, variable)
-    produced = pq.producing_invocation_batch(duck, list(records))
+    # Records of this step that another instance of its function saved over.
+    replaced = _records_by_location(
+        db, variable, pq.replaced_by_another_site(duck, variable, step.site_of)
+    )
+    if step.call_ids is not None and replaced:
+        # Judging one instance: its own runs count, whoever saved last.
+        records = {**records, **replaced}
+        vs.notes.append(
+            f"{len(replaced)} of {step.fn_name}'s {variable} record(s) were saved over by another "
+            f"{step.fn_name} step that writes {variable}; a load returns the newer ones"
+        )
+        Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
+    produced = pq.producing_invocation_batch(duck, list({**records, **replaced}))
     mine = {
         rid: loc for rid, loc in records.items()
         if rid in produced and produced[rid][1] == step.fn_name
@@ -963,6 +1019,11 @@ def variable_status(
         proj = _project(loc, keys, partial)
         if proj is not None:
             at_loc.setdefault(proj, []).append(rid)
+    ran_at = {k: list(v) for k, v in at_loc.items()}
+    for rid, loc in replaced.items():
+        proj = _project(loc, keys, partial)
+        if proj is not None and rid not in mine:
+            ran_at.setdefault(proj, []).append(rid)
     _tick("present", t0)
 
     t0 = time.perf_counter()
@@ -975,7 +1036,7 @@ def variable_status(
     t0 = time.perf_counter()
     saved = pq.saved_at_batch(duck, rid_list) if rid_list else {}
     finding_rows = fnd.findings_for_records(db, rid_list) if rid_list else {}
-    failures = _failures(duck, schema_keys, variable, step.fn_name)
+    failures = _failures(duck, schema_keys, variable, step)
     _tick("facts", t0)
 
     t0 = time.perf_counter()
@@ -987,6 +1048,7 @@ def variable_status(
     _tick("inputs", t0)
 
     t0 = time.perf_counter()
+    unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
     last_run = _as_naive_utc(step.last_run_utc)
     excluded_with_data: list[dict] = []
     for loc, excl in zip(planned, exclusions):
@@ -1018,6 +1080,11 @@ def variable_status(
                 vs.locations.append(LocationStatus(
                     location=loc, state=FAILED, record_ids=rids, error=failure.reason,
                     detail=failure.describe() + " (an older record is still here)",
+                ))
+            elif (lacking := unfinished(loc)):
+                vs.locations.append(LocationStatus(
+                    location=loc, state=NOT_RUN, record_ids=rids,
+                    detail=f"{lacking} of {step.fn_name}'s variants have not run here",
                 ))
             elif code_changed or inputs_changed or upstream_fns:
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
@@ -1079,6 +1146,7 @@ def variable_status(
                     else f"no {variable} here"
                 ),
             ))
+    vs.locations.extend(_unloaded_files(db, step, keys, at_loc, planned, location_filter))
     vs.saved_keys = saved_keys(keys, mine, schema_keys)
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
@@ -1091,6 +1159,65 @@ def variable_status(
         Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
     _tick("states", t0)
     return vs
+
+
+def _unfinished_sites(step: _Step, keys, ran_at: dict, produced: dict, presences: dict, variant):
+    """``f(location) -> "1 of 2"`` when only some of the step's
+    call sites (a Parameter set to 20 and 30 is two) have run at a location
+    where all of them could, else ``""``.
+
+    Pooled, one value's records hid the other's gap: k=2 run for one subject
+    read "succeeded" because k=1 had run for every one. *ran_at* is ``{location
+    tuple: record ids}``, with the records one site saved over another's. A site
+    with none does not count (a value no longer in use has none), and only
+    where their own inputs have data. A site that reads no variable (a loader)
+    has nothing to say where it should run; its files do
+    (:func:`_unloaded_files`). One variant asked for is judged alone."""
+    def site(rid: str) -> "str | None":
+        return step.site_of.get(produced[rid][0])
+
+    live = {site(r) for rids in ran_at.values() for r in rids} - {None}
+    judged = {s for s in live if step.site_inputs.get(s)}
+    if variant or len(judged) < 2:
+        return lambda loc: ""
+
+    def lacking(loc: dict) -> str:
+        here = {site(r) for r in ran_at.get(_loc_key(loc, keys), ())}
+        gone = [
+            s for s in judged - here
+            if all(presences[x].newest_save(loc)[0] for x in step.site_inputs[s] if x in presences)
+        ]
+        return f"{len(gone)} of {len(judged)}" if gone else ""
+
+    return lacking
+
+
+def _unloaded_files(db, step: _Step, keys, at_loc, planned, location_filter) -> list[LocationStatus]:
+    """A loader's files on disk at locations no record has named yet, as ＋ new.
+    ``_schema`` has never heard of them, so they are in no planned set.
+    ``state._discovery_gate`` owns the walk, its cache and the exclusions."""
+    from scidb.provenance.state import _discovery_gate
+
+    if any(step.site_inputs.values()) or not step.site_of:
+        return []
+    known = {_loc_key(p, keys) for p in planned} | set(at_loc)
+    out: list[LocationStatus] = []
+    sites = [None] if step.call_ids is None else sorted(step.call_ids)
+    for site in sites:
+        for combo in _discovery_gate(step.fn_name, db, realized_count=len(at_loc), call_id=site):
+            loc = {k: str(combo[k]) for k in keys if combo.get(k) is not None}
+            mark = _loc_key(loc, keys)
+            if mark in known or (location_filter is not None and not location_filter.matches(loc)):
+                continue
+            known.add(mark)
+            out.append(LocationStatus(
+                location=loc, state=NEW,
+                detail="a file on disk that has not been loaded; the next run loads it",
+            ))
+    if out:
+        Log.info(f"[status] {step.fn_name}: {len(out)} file location(s) on disk not loaded yet, "
+                 f"e.g. {out[0].location}")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1281,7 +1408,7 @@ def step_status(
     fn,
     outputs=None,
     *,
-    call_id: str | None = None,
+    call_id: "str | Collection[str] | None" = None,
     fn_registry: dict | None = None,
     inputs: dict | None = None,
     level: Any = None,
@@ -1296,7 +1423,10 @@ def step_status(
             changed") or its name (looked up in *fn_registry*; without it,
             a code edit cannot be seen and only re-saved inputs read ↻).
         outputs: output variable classes or names; default the recorded ones.
-        call_id: restrict to one call site (``check_node_state``'s scope).
+        call_id: restrict to one call site, or to several (one canvas node's
+            own runs). None pools every use of the function; an EMPTY
+            collection is an instance that has never run, whatever other
+            instances of the function saved to the same output.
         inputs: the step's inputs as ``for_each`` takes them: the intent of
             a never-run node (its input types and PathInputs give the level).
         level: a stated iteration level (``SchemaLevel.from_stated`` shape).
@@ -1344,7 +1474,7 @@ def step_status(
     for o in outs:
         v.notes.extend(n for n in o.notes if n not in v.notes)
     Log.info(
-        f"[status] {step.fn_name} call_id={call_id or '-'}: {v.status_line()} "
+        f"[status] {step.fn_name} call_id={_sites_text(step.call_ids)}: {v.status_line()} "
         f"(needs_running={v.needs_running})"
     )
     Log.timings(

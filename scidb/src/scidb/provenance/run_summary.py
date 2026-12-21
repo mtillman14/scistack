@@ -431,6 +431,19 @@ class RunRecorder:
 
     # ---- collecting ------------------------------------------------------
 
+    def prepared(self, state: Any) -> None:
+        """What the run's preparation decided: its trail, and WHICH call site
+        ran (``call_id``, and the variable type per argument). A failure row
+        names only its function and output, so without the site one instance's
+        error marked every instance (``outcomes.latest_outcomes``)."""
+        from scidb.model.input_spec import type_name
+
+        self.narrowing = state.narrowing
+        self.settings["call_id"] = state.call_id
+        self.settings["input_types"] = {
+            p: t for p, t in ((p, type_name(v)) for p, v in (state.inputs or {}).items()) if t
+        }
+
     def observe(self, info: dict) -> None:
         """One scifor progress event."""
         self.outcomes.observe(info)

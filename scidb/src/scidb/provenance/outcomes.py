@@ -36,6 +36,7 @@ run time.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -240,11 +241,42 @@ def record_not_saved(
     return len(rows)
 
 
-def latest_outcomes(duck, schema_keys: list[str], variable: str) -> list[Outcome]:
+def other_site_runs(duck, function_name: str, call_ids, input_types: "dict | None") -> list[str]:
+    """Run ids of *function_name* that ran as another instance than the one
+    *call_ids* names, by what each run stored (``RunRecorder.prepared``).
+
+    A call that never saved anything is in no variant config, so *call_ids*
+    cannot hold it: it belongs to the instance whose *input_types*
+    (``{argument: variable type}``) it ran with. A run stored before
+    2026-12-21 does not say, and counts for every instance."""
+    from scidb.provenance import query as pq
+    from scidb.provenance.run_summary import TABLE as SUMMARY
+
+    if not duck.table_exists(SUMMARY):
+        return []
+    known = {pq.config_call_id(function_name, c) for c in pq.function_variant_configs(duck, function_name)}
+    out = []
+    for run_id, settings in duck.fetchall(
+        f"SELECT run_id, settings FROM {SUMMARY} WHERE function_name = ?", [function_name]
+    ):
+        site = json.loads(settings) if settings else {}
+        ran_as = site.get("call_id")
+        if not ran_as or ran_as in call_ids:
+            continue
+        if ran_as in known or site.get("input_types") != input_types:
+            out.append(run_id)
+    return out
+
+
+def latest_outcomes(
+    duck, schema_keys: list[str], variable: str, *, not_runs: "list[str] | tuple" = ()
+) -> list[Outcome]:
     """The current outcome per (function, location) of every run that listed
     *variable* among its outputs. ``[]`` before the table exists. Outcomes
     recorded before the last clear (``deleted_records.last_clear``, the one
-    owner of "cleared", plan D8) are history, not status, and are left out."""
+    owner of "cleared", plan D8) are history, not status, and are left out.
+    *not_runs*: run ids whose outcomes are not asked about
+    (:func:`other_site_runs`)."""
     from scidb.store.deleted_records import last_clear
 
     if not duck.table_exists(TABLE):
@@ -262,10 +294,10 @@ def latest_outcomes(duck, schema_keys: list[str], variable: str) -> list[Outcome
             ) AS rn
             FROM {TABLE}
             WHERE list_contains(output_types, ?) AND outcome <> '{FINDING}'
-              AND recorded_at > ?
+              AND recorded_at > ? AND NOT coalesce(list_contains(?, run_id), false)
         ) WHERE rn = 1
         """,
-        [variable, since],
+        [variable, since, list(not_runs)],
     )
     n = len(schema_keys)
     out = []

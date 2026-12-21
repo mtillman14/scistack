@@ -127,6 +127,15 @@ class AggregatedData:
     Q6). Keyed by the real call id (:func:`call_id_of`), so splitting a call
     site by claims never loses it."""
 
+    sites_by_wiring: dict[tuple[str, str], list[FnKey]] = field(default_factory=dict)
+    """``{(fn_name, wiring id): [call sites]}``, set by
+    :func:`group_call_sites_by_wiring`, without the ones passing an argument
+    the function no longer takes. Read by :func:`own_call_ids`."""
+
+    current_wirings: dict[FnKey, set[str]] = field(default_factory=dict)
+    """``{(fn_name, node token): {wiring id}}``: what each node runs as NOW,
+    not what it used to run as."""
+
     def constant_node(self, fkey: FnKey, argument: str) -> str:
         """The Parameter node a call site's constant *argument* belongs to."""
         return self.fn_parameter_names.get(fkey, {}).get(argument) or argument
@@ -484,6 +493,10 @@ def group_call_sites_by_wiring(
         token = token_for(fn, wid)
         gkey = (fn, token)
         fkey_to_gkey[fkey] = gkey
+        if fkey not in removed_constants:
+            grouped.sites_by_wiring.setdefault((fn, wid), []).append(fkey)
+        if is_current(fn, wid):
+            grouped.current_wirings.setdefault(gkey, set()).add(wid)
 
         # A node's SHAPE comes from its current wiring only — never the union
         # of every shape it has ever run as. A node that was rewired owns its
@@ -1363,6 +1376,46 @@ def filter_hidden(agg: AggregatedData, hidden_ids: set[str]) -> AggregatedData:
             hidden_path_names,
         )
     return agg
+
+
+def own_call_ids(
+    agg: AggregatedData,
+    sites: "list[FnKey]",
+    drawn_inputs: "dict[str, list[str]]",
+    drawn_parameters: "dict[str, str]",
+    current_values: "dict[str, set[str]]",
+) -> set[str]:
+    """The scidb call ids among *sites* that are one node's OWN runs: same
+    inputs and Parameter values as the node has now (user's rule 2026-12-21,
+    .claude/plan-gui-state-one-owner.md). *sites* already share its function
+    and wiring; *agg* is the per-call-site aggregate.
+
+    A wiring id has no Parameter in it, so two nodes alike but for their
+    Parameter share *sites*; the VALUE tells them apart, never the Parameter's
+    name (renaming one makes no run stale).
+
+    An argument with nothing drawn into it does not count against a run: a
+    removed line says "not connected" and leaves the results up to date."""
+    from scistack_gui.domain.variant_resolver import is_hidden_value
+
+    own: set[str] = set()
+    for fkey in sites:
+        recorded = agg.fn_input_params.get(fkey, {})
+        if any(
+            types and recorded.get(arg) in agg.all_var_types and recorded[arg] not in types
+            for arg, types in drawn_inputs.items()
+        ):
+            continue
+        rows = agg.fn_variants_map.get(fkey) or [{}]
+        constants = rows[0].get("constants") or {}
+        if any(
+            arg in constants and name in current_values
+            and not is_hidden_value(constants[arg], current_values[name])
+            for arg, name in drawn_parameters.items()
+        ):
+            continue
+        own.add(call_id_of(fkey[1]))
+    return own
 
 
 def _values_not_run(

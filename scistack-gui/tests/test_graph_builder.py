@@ -2394,6 +2394,7 @@ class TestMatlabParamNameHandles:
         from scistack_gui.services import graph_service, step_status_service
 
         seen = {}
+        nodes = self._make_nodes()
 
         def fake_step_status(db, fn, outputs, **kw):
             seen["outputs"] = outputs
@@ -2406,7 +2407,7 @@ class TestMatlabParamNameHandles:
         monkeypatch.setattr(graph_service, "fn_registry_for", lambda names: {})
         monkeypatch.setattr(step_status_service, "_attach_outdated_variants",
                             lambda db, nodes, reg, variant_cards: None)
-        step_status_service.attach_step_verdicts(None, self._make_nodes())
+        step_status_service.attach_step_verdicts(None, nodes, {n["id"]: set() for n in nodes})
         assert seen["outputs"] == ["Result"]
 
     def test_edges_use_param_name_in_source_handle(self):

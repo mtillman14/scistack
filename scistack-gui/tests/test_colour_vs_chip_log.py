@@ -88,7 +88,9 @@ def test_an_agreeing_canvas_logs_only_the_count(registered, caplog):
 def test_an_unregistered_function_is_logged_as_a_disagreement(populated_db, caplog):
     """Found while building stage 2a (2026-12-20): when the step's code is not
     in the registry, the colour is red ("own check red", all counts 0) and the
-    chip says succeeded. Pinned as it stands, for stage 2b to decide."""
+    chip says succeeded. Decided in 2b: the chip is right (a colour is about
+    the data, and code nobody can read has not changed it); the colour follows
+    it in 2d."""
     with caplog.at_level(logging.INFO, logger=LOGGER):
         get_pipeline_graph(populated_db)
     lines = [r.getMessage() for r in caplog.records if "[colour_vs_chip]" in r.getMessage()]

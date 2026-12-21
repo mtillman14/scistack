@@ -527,6 +527,141 @@ class TestNodeColourAgreesWithChip:
     def test_states_fixture(self, states_db):
         assert _both(states_db, ps_scale, [PsFilt]) == (True, True)
 
+    def test_unscoped_variants_one_partial(self, db):
+        _seed()
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=["S01"], trial=[])
+        assert _both(db, ps_gain, [PsFilt]) == (True, True)
+
+    def test_loader_with_an_unloaded_file_on_disk(self, db, tmp_path):
+        from scidb.provenance.state import clear_discovery_cache
+
+        root = tmp_path / "files"
+        pi = _loader_files(root, [("S01", "t1"), ("S01", "t2")])
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=["S01"], trial=["t1", "t2"])
+        _loader_files(root, [("S02", "t1")])
+        clear_discovery_cache()
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (True, True)
+
+
+class TestOneInstance:
+    """A step is judged on its OWN runs (user's rule, 2026-12-21). By name and
+    output alone, an instance that had never run read "succeeded" from another
+    instance's records."""
+
+    def _sites(self, db, fn="ps_gain"):
+        from scidb.provenance import query as pq
+
+        return {
+            (c["input_types"].get("signal"), c["constants"].get("k")): pq.config_call_id(fn, c)
+            for c in pq.function_variant_configs(db._duck, fn)
+        }
+
+    def _judge(self, db, cls, call_id, fn=ps_gain):
+        return st.step_status(db, fn, [PsFilt], call_id=call_id, inputs={"signal": cls})
+
+    def _two(self, second_trials=("t1", "t2")):
+        """ps_gain reading PsRaw everywhere, and reading PsOther for some."""
+        _seed(), _seed(cls=PsOther, value=5.0)
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        for_each(ps_gain, {"signal": PsOther, "k": 1.0}, [PsFilt],
+                 subject=["S01", "S02"], trial=list(second_trials))
+
+    def test_an_instance_that_never_ran_is_not_run(self, db):
+        _seed(), _seed(cls=PsOther, value=5.0)
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        ran = self._judge(db, PsRaw, set(self._sites(db).values()))
+        never = self._judge(db, PsOther, ())
+        assert (ran.word, ran.needs_running) == (st.SUCCEEDED, False)
+        assert (never.word, never.needs_running) == (st.NOT_COMPLETE, True)
+        assert _states(never.outputs[0]) == {
+            (s, t): st.NOT_RUN for s in ("S01", "S02") for t in ("t1", "t2")
+        }
+
+    def test_each_instance_counts_its_own_locations(self, db):
+        self._two(second_trials=("t1",))
+        sites = self._sites(db)
+        a = self._judge(db, PsRaw, sites["PsRaw", 1.0])
+        b = self._judge(db, PsOther, [sites["PsOther", 1.0]])
+        assert (a.present, a.counted, a.needs_running) == (4, 4, False)
+        assert (b.present, b.counted, b.needs_running) == (2, 4, True)
+
+    def test_running_one_instance_never_reddens_the_other(self, db):
+        """Same constants, same output, same locations: one variant to a load,
+        so each save replaces the other's. Each has still done its work."""
+        self._two()
+        a_site, b_site = (self._sites(db)[k, 1.0] for k in ("PsRaw", "PsOther"))
+        for _ in range(2):
+            a, b = self._judge(db, PsRaw, a_site), self._judge(db, PsOther, b_site)
+            assert not a.needs_running and not b.needs_running
+            _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        assert any("saved over by another ps_gain" in n for n in a.notes + b.notes)
+        # A hand save is nobody's run: the step's own result is gone.
+        PsFilt.save(np.array([9.0, 9.0]), subject="S01", trial="t1")
+        assert self._judge(db, PsRaw, a_site).needs_running
+
+    def test_same_inputs_different_parameter_values(self, db):
+        _seed()
+        _run(ps_gain, {"signal": PsRaw, "k": 20.0})
+        for_each(ps_gain, {"signal": PsRaw, "k": 30.0}, [PsFilt], subject=["S01"], trial=[])
+        sites = self._sites(db)
+        assert not self._judge(db, PsRaw, sites["PsRaw", 20.0]).needs_running
+        assert self._judge(db, PsRaw, sites["PsRaw", 30.0]).needs_running
+        # One node holding both values: the partly run one is not hidden.
+        both = self._judge(db, PsRaw, sites.values())
+        assert both.needs_running
+        assert _states(both.outputs[0])["S02", "t1"] == st.NOT_RUN
+        assert "1 of 2" in {l.location["subject"]: l.detail for l in both.outputs[0].locations}["S02"]
+
+    def test_a_value_is_not_expected_where_its_own_input_has_no_data(self, db):
+        _seed(), _seed(subjects=("S01",), cls=PsOther, value=5.0)
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
+        _run(ps_gain, {"signal": PsOther, "k": 1.0})
+        v = st.step_status(db, ps_gain, [PsFilt])
+        assert (v.word, v.needs_running) == (st.SUCCEEDED, False)
+
+    def test_an_edit_outdates_every_instance(self, db):
+        self._two()
+
+        def ps_gain(signal, k):
+            return signal * k + 1.0
+
+        for (cls, _k), site in self._sites(db).items():
+            v = self._judge(db, {"PsRaw": PsRaw, "PsOther": PsOther}[cls], site, fn=ps_gain)
+            assert [r.kind for r in v.reasons] == [st.CODE_CHANGED]
+
+    @pytest.mark.parametrize("saved_before", [True, False])
+    def test_a_failure_belongs_to_the_instance_that_failed(self, db, saved_before):
+        _seed(), _seed(cls=PsOther, value=5.0)
+        _run(ps_flaky)
+        if saved_before:
+            _run(ps_flaky, {"signal": PsOther})
+        _FLAKY["boom"] = True
+        try:
+            _run(ps_flaky, {"signal": PsOther}, skip_computed=False)
+        finally:
+            _FLAKY["boom"] = False
+        sites = self._sites(db, "ps_flaky")
+        a = self._judge(db, PsRaw, sites["PsRaw", None], fn=ps_flaky)
+        b = self._judge(db, PsOther, [sites["PsOther", None]] if saved_before else (), fn=ps_flaky)
+        assert (a.word, a.needs_running) == (st.SUCCEEDED, False)
+        assert [r.kind for r in b.reasons] == [st.FAILED]
+
+    def test_a_loaders_unloaded_file_is_new(self, db, tmp_path):
+        from scidb.provenance.state import clear_discovery_cache
+
+        root = tmp_path / "files"
+        pi = _loader_files(root, [("S01", "t1")])
+        _run(ps_load, {"filepath": pi}, [PsOut])
+        _loader_files(root, [("S02", "t1")])
+        clear_discovery_cache()
+        v = st.step_status(db, ps_load, [PsOut], inputs={"filepath": pi})
+        assert _states(v.outputs[0]) == {("S01", "t1"): st.PRESENT, ("S02", "t1"): st.NEW}
+        assert (v.word, v.new, v.needs_running) == (st.SUCCEEDED, 1, True)
+        ex.exclude_schema("not wanted", db=db, subject="S02", trial="t1")
+        clear_discovery_cache()
+        assert not st.step_status(db, ps_load, [PsOut], inputs={"filepath": pi}).needs_running
+
 
 class TestNodeColourDivergesFromChip:
     """KNOWN DISAGREEMENTS, pinned as they stand (2026-12-07, plan C3/G4).
@@ -550,14 +685,6 @@ class TestNodeColourDivergesFromChip:
         ex.exclude_schema("bad", db=db, variable=PsRaw, subject="S01", trial="t1")
         _run()
         assert _both(db, ps_scale, [PsFilt]) == (True, False)
-
-    def test_unscoped_variants_one_partial(self, db):
-        # Without call_id the colour unions every variant config's expected
-        # set; status pools every variant's records per location.
-        _seed()
-        _run(ps_gain, {"signal": PsRaw, "k": 1.0})
-        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsFilt], subject=["S01"], trial=[])
-        assert _both(db, ps_gain, [PsFilt]) == (True, False)
 
     def test_failed_rerun_keeps_older_record(self, db):
         # Colour: the expected invocation is still present. Status: the
@@ -589,17 +716,6 @@ class TestNodeColourDivergesFromChip:
         PsFilt.save(np.array([42.0, 42.0]), subject="S01", trial="t1")
         assert _both(db, ps_scale, [PsFilt]) == (False, True)
 
-    def test_loader_with_an_unloaded_file_on_disk(self, db, tmp_path):
-        # Colour asks the filesystem (_discovery_gate); status plans from
-        # _schema only, which has never heard of S02.
-        from scidb.provenance.state import clear_discovery_cache
-
-        root = tmp_path / "files"
-        pi = _loader_files(root, [("S01", "t1"), ("S01", "t2")])
-        for_each(ps_load, {"filepath": pi}, [PsOut], subject=["S01"], trial=["t1", "t2"])
-        _loader_files(root, [("S02", "t1")])
-        clear_discovery_cache()
-        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (True, False)
 
 
 # ---------------------------------------------------------------------------

@@ -688,7 +688,7 @@ def for_each_prepare(
     handle = _for_each_state_id_counter
     _for_each_state_id_counter += 1
     recorder = _new_run_recorder(state.fn_name, locations, where_arg, skip_computed, save)
-    recorder.narrowing = state.narrowing
+    recorder.prepared(state)
     _for_each_state_cache[handle] = {
         "state": state,
         "inputs": inputs,
