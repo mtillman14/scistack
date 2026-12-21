@@ -497,12 +497,54 @@ class TestNodeColourAgreesWithChip:
             got[c["constants"]["k"]] = _both(db, ps_gain, [PsFilt], call_id=cid)
         assert got == {1.0: (False, False), 2.0: (True, True)}
 
+    def test_an_input_that_gained_a_version(self, db):
+        """v0.4.71's CI: the step below a new Parameter value stayed ✅. The new
+        version replaces nothing, so no record it read was superseded."""
+        _seed()
+        _run(ps_gain, {"signal": PsRaw, "k": 1.0}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        assert _both(db, ps_end, [PsBoth]) == (False, False)
+        for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsOut], subject=["S01"], trial=["t1"])
+        assert _both(db, ps_end, [PsBoth]) == (True, True)
+        v = st.step_status(db, ps_end, [PsBoth])
+        assert _states(v.outputs[0])[("S01", "t1")] == st.OUTDATED
+        assert _states(v.outputs[0])[("S01", "t2")] == st.PRESENT
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        assert _both(db, ps_end, [PsBoth]) == (False, False)
+
+    def test_an_input_with_two_versions_both_read(self, db):
+        _seed()
+        for k in (1.0, 2.0):
+            _run(ps_gain, {"signal": PsRaw, "k": k}, [PsOut])
+        _run(ps_end, {"m": PsOut}, [PsBoth])
+        assert _both(db, ps_end, [PsBoth]) == (False, False)
+
     def test_distributed_missing_trial_needs_no_run(self, db):
         PsRaw.save(np.arange(2.0), subject="S01")
         for_each(ps_rows, {"signal": PsRaw}, [PsFilt], subject=["S01"], distribute="trial")
         for i in range(1, 4):
             PsOther.save(np.array([1.0]), subject="S01", trial=str(i))
         assert _both(db, ps_rows, [PsFilt]) == (False, False)
+
+    def test_loader_with_uneven_files(self, db, tmp_path):
+        """S02 has no t2 on disk, so nothing is owed there (v0.4.71's CI: the
+        loader was red right after a run that loaded every file)."""
+        from scidb.provenance.state import clear_discovery_cache
+
+        clear_discovery_cache()
+        root = tmp_path / "files"
+        pi = _loader_files(root, [("S01", "t1"), ("S01", "t2"), ("S02", "t1")])
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=[], trial=[])
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (False, False)
+        v = st.step_status(db, ps_load, [PsOut], inputs={"filepath": pi})
+        assert _states(v.outputs[0])[("S02", "t2")] == st.MISSING_INPUT
+        # The file arrives: now it is owed.
+        _loader_files(root, [("S02", "t2")])
+        clear_discovery_cache()
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (True, True)
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=[], trial=[])
+        clear_discovery_cache()
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (False, False)
 
     def test_loader_fully_loaded(self, db, tmp_path):
         from scidb.provenance.state import clear_discovery_cache
@@ -661,6 +703,90 @@ class TestOneInstance:
         ex.exclude_schema("not wanted", db=db, subject="S02", trial="t1")
         clear_discovery_cache()
         assert not st.step_status(db, ps_load, [PsOut], inputs={"filepath": pi}).needs_running
+
+
+def _change_added_value(chain):
+    chain.gains.append(2.0)
+    chain.run_gain()
+
+
+def _change_added_value_at_one_location(chain):
+    for_each(ps_gain, {"signal": PsRaw, "k": 2.0}, [PsOut], subject=["S01"], trial=["t1"])
+    chain.gains.append(2.0)
+
+
+def _change_raw_resaved(chain):
+    PsRaw.save(np.array([5.0, 6.0]), subject="S01", trial="t1")
+
+
+def _change_raw_resaved_and_first_step_run(chain):
+    _change_raw_resaved(chain)
+    chain.run_gain()
+
+
+def _change_raw_at_a_new_location(chain):
+    _seed(subjects=("S03",))
+
+
+def _change_new_location_reached_the_first_step(chain):
+    _change_raw_at_a_new_location(chain)
+    chain.run_gain()
+
+
+def _change_middle_saved_by_hand(chain):
+    PsOut.save(np.array([42.0, 42.0]), subject="S01", trial="t1")
+
+
+def _change_middle_made_by_another_function(chain):
+    _run(ps_scale, {"signal": PsRaw}, [PsOut])
+
+
+class TestAfterOneChange:
+    """Run a three-step chain, change one thing, and ask of EVERY step whether
+    it needs running: the verdict (which colours the canvas) may not say no
+    where ``check_node_state`` says yes, unless a step above it says yes.
+    Then run the chain and both say no.
+
+    The canvas moved from the one check to the other in v0.4.71 with only their
+    known differences compared; an input that gained a version was missed.
+    """
+
+    class Chain:
+        def __init__(self):
+            self.gains = [1.0]
+
+        def run_gain(self):
+            for k in self.gains:
+                _run(ps_gain, {"signal": PsRaw, "k": k}, [PsOut])
+
+        def run(self):
+            self.run_gain()
+            _run(ps_end, {"m": PsOut}, [PsBoth])
+            _run(ps_scale, {"signal": PsBoth}, [PsFilt])
+
+    STEPS = ((ps_gain, PsOut), (ps_end, PsBoth), (ps_scale, PsFilt))
+
+    @pytest.mark.parametrize("change", [
+        _change_added_value, _change_added_value_at_one_location,
+        _change_raw_resaved, _change_raw_resaved_and_first_step_run,
+        _change_raw_at_a_new_location, _change_new_location_reached_the_first_step,
+        _change_middle_saved_by_hand, _change_middle_made_by_another_function,
+    ], ids=lambda f: f.__name__.removeprefix("_change_"))
+    def test_no_step_reads_up_to_date_that_is_not(self, db, change):
+        _seed()
+        chain = self.Chain()
+        chain.run()
+        assert [_both(db, fn, [out]) for fn, out in self.STEPS] == [(False, False)] * 3
+        change(chain)
+        answers = {fn.__name__: _both(db, fn, [out]) for fn, out in self.STEPS}
+        above = False
+        for name, (old, new) in answers.items():
+            assert new or above or not old, f"{name} reads up to date: {answers}"
+            above = above or new
+        assert above, f"nothing needs running after the change: {answers}"
+        chain.run()
+        after = {fn.__name__: _both(db, fn, [out])[1] for fn, out in self.STEPS[1:]}
+        assert not any(after.values()), after
 
 
 class TestNodeColourDivergesFromChip:

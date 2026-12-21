@@ -928,6 +928,75 @@ def _failures(duck, schema_keys, variable: str, step: _Step) -> list:
     ]
 
 
+def _read_by(duck, invocation_ids) -> "dict[str, dict[tuple[str, Any], set[str]]]":
+    """``{invocation_id: {(variable, schema_id): {record_id, ...}}}``: the
+    variable records each run read. An input that passed through glue counts as
+    the variable the glue read."""
+    from scidb.provenance.graph import EDGE_VARIABLE, LINEAGE_EDGE_MACRO
+    from scidb.provenance.query import GLUE_RECORD_TYPES
+
+    ids = sorted(set(invocation_ids))
+    if not ids:
+        return {}
+    out: dict[str, dict] = {}
+    for inv, vtype, sid, rid in duck.fetchall(
+        f"WITH RECURSIVE read(root, record_id, type, schema_id) AS ("
+        f"SELECT e.invocation_id, r.record_id, r.type, r.schema_id "
+        f"FROM {LINEAGE_EDGE_MACRO}() e JOIN _record r ON r.record_id = e.input_record_id "
+        f"WHERE e.kind = '{EDGE_VARIABLE}' AND e.invocation_id IN (SELECT unnest(?::VARCHAR[])) "
+        "UNION "
+        "SELECT read.root, r.record_id, r.type, r.schema_id FROM read "
+        "JOIN _invocation_output io ON io.output_record_id = read.record_id "
+        "JOIN _invocation_input ii ON ii.invocation_id = io.invocation_id "
+        "JOIN _record r ON r.record_id = ii.input_record_id "
+        "WHERE read.type IN (SELECT unnest(?::VARCHAR[]))) "
+        "SELECT root, type, schema_id, record_id FROM read",
+        [ids, list(GLUE_RECORD_TYPES)],
+    ):
+        out.setdefault(inv, {}).setdefault((vtype, sid), set()).add(rid)
+    return out
+
+
+def _unread_inputs(db, step: _Step, at_loc: "dict[tuple, list[str]]", produced: dict) -> dict[tuple, list[str]]:
+    """``{location: [variable, ...]}``: where a step read a variable that now
+    has, at the very place it was read from, a current version the step has not
+    read: its maker ran with another Parameter value, added or instead.
+
+    ``superseded_batch`` cannot see this. A record of another variant replaces
+    nothing, so the step read "succeeded" from the old value's data
+    (2026-12-21). "Current" is what an unnamed load returns."""
+    from scidb.provenance.query import current_records_by_schema_batch
+    from scidb.store.variant_pins import default_records_by_schema
+
+    read_by = _read_by(db._duck, [produced[r][0] for rids in at_loc.values() for r in rids])
+    current: dict[str, dict] = {}
+    out: dict[tuple, list[str]] = {}
+    for loc, rids in at_loc.items():
+        read: dict[tuple, set] = {}
+        for rid in rids:
+            for where, records in read_by.get(produced[rid][0], {}).items():
+                read.setdefault(where, set()).update(records)
+        behind = set()
+        for (variable, sid), records in read.items():
+            if variable not in step.inputs:
+                continue
+            if variable not in current:
+                found = default_records_by_schema(db, variable)
+                current[variable] = (
+                    current_records_by_schema_batch(db._duck, variable) if found is None else found
+                )
+            if set(current[variable].get(sid, ())) - records:
+                behind.add(variable)
+        if behind:
+            out[loc] = sorted(behind)
+    if out:
+        Log.info(
+            f"[status] {step.fn_name}: {len(out)} location(s) have a version of "
+            f"{sorted({v for vs in out.values() for v in vs})} it has not read"
+        )
+    return out
+
+
 def variable_status(
     db: "DatabaseManager",
     step: _Step,
@@ -1029,6 +1098,8 @@ def variable_status(
     t0 = time.perf_counter()
     rid_list = list(mine)
     superseded = pq.superseded_batch(duck, rid_list) if rid_list else {}
+    # One variant's view asks about that variant's data, not the others.
+    unread = {} if variant else _unread_inputs(db, step, at_loc, produced)
     _tick("superseded", t0)
     t0 = time.perf_counter()
     upstream_code = _upstream_code_changed(duck, rid_list, step, variable)
@@ -1049,6 +1120,7 @@ def variable_status(
 
     t0 = time.perf_counter()
     unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
+    unloaded = _unloaded_files(db, step, len(at_loc))
     last_run = _as_naive_utc(step.last_run_utc)
     excluded_with_data: list[dict] = []
     for loc, excl in zip(planned, exclusions):
@@ -1086,12 +1158,17 @@ def variable_status(
                     location=loc, state=NOT_RUN, record_ids=rids,
                     detail=f"{lacking} of {step.fn_name}'s variants have not run here",
                 ))
-            elif code_changed or inputs_changed or upstream_fns:
+            elif code_changed or inputs_changed or unread.get(key) or upstream_fns:
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
                 if code_changed:
                     detail = f"{step.fn_name}'s code changed since this was made"
                 elif inputs_changed:
                     detail = "an input was re-saved since this was made"
+                elif unread.get(key):
+                    detail = (
+                        f"{', '.join(unread[key])} has a version here that {step.fn_name} "
+                        f"has not used yet"
+                    )
                 else:
                     names = ", ".join(upstream_fns)
                     detail = (
@@ -1133,7 +1210,15 @@ def variable_status(
             step.ever_ran and last_run is not None and newest_input is not None
             and newest_input > last_run
         )
-        if is_new:
+        if unloaded is not None and not any(_same_place(c, loc) for c in unloaded):
+            # The plan is every combination of the key values, and files are
+            # rarely that even (S01 has trial 003, S02 does not). Nothing is
+            # owed where there is nothing to load.
+            vs.locations.append(LocationStatus(
+                location=loc, state=MISSING_INPUT, missing_input="a file",
+                detail="no file to load here",
+            ))
+        elif is_new:
             vs.locations.append(LocationStatus(
                 location=loc, state=NEW,
                 detail="input data added since the last run; the next run processes it",
@@ -1146,7 +1231,7 @@ def variable_status(
                     else f"no {variable} here"
                 ),
             ))
-    vs.locations.extend(_unloaded_files(db, step, keys, at_loc, planned, location_filter))
+    vs.locations.extend(_new_files(step, keys, unloaded or [], at_loc, planned, location_filter))
     vs.saved_keys = saved_keys(keys, mine, schema_keys)
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
@@ -1192,28 +1277,48 @@ def _unfinished_sites(step: _Step, keys, ran_at: dict, produced: dict, presences
     return lacking
 
 
-def _unloaded_files(db, step: _Step, keys, at_loc, planned, location_filter) -> list[LocationStatus]:
-    """A loader's files on disk at locations no record has named yet, as ＋ new.
-    ``_schema`` has never heard of them, so they are in no planned set.
+def _same_place(combo: dict, loc: dict) -> bool:
+    """Whether they agree on every key both name."""
+    return all(str(combo[k]) == str(v) for k, v in loc.items() if v is not None and combo.get(k) is not None)
+
+
+def _unloaded_files(db, step: _Step, n_loaded: int) -> "list[dict] | None":
+    """The locations of a loader's files on disk that it has never loaded, or
+    None when *step* is not a file loader that has run. Empty too when the
+    files cannot be reached: "cannot tell" is not "everything is missing".
     ``state._discovery_gate`` owns the walk, its cache and the exclusions."""
+    from scidb.provenance.locations import pathinput_configs
     from scidb.provenance.state import _discovery_gate
 
     if any(step.site_inputs.values()) or not step.site_of:
-        return []
+        return None
+    sites = [None] if step.call_ids is None else sorted(step.call_ids)
+    try:
+        if not any(pathinput_configs(db._duck, step.fn_name, call_id=site) for site in sites):
+            return None
+    except ValueError:  # an unparseable stored spec: _discovery_gate says so
+        return None
+    return [
+        combo for site in sites
+        for combo in _discovery_gate(step.fn_name, db, realized_count=n_loaded, call_id=site)
+    ]
+
+
+def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) -> list[LocationStatus]:
+    """*unloaded* files at locations no record has named yet, as ＋ new.
+    ``_schema`` has never heard of them, so they are in no planned set."""
     known = {_loc_key(p, keys) for p in planned} | set(at_loc)
     out: list[LocationStatus] = []
-    sites = [None] if step.call_ids is None else sorted(step.call_ids)
-    for site in sites:
-        for combo in _discovery_gate(step.fn_name, db, realized_count=len(at_loc), call_id=site):
-            loc = {k: str(combo[k]) for k in keys if combo.get(k) is not None}
-            mark = _loc_key(loc, keys)
-            if mark in known or (location_filter is not None and not location_filter.matches(loc)):
-                continue
-            known.add(mark)
-            out.append(LocationStatus(
-                location=loc, state=NEW,
-                detail="a file on disk that has not been loaded; the next run loads it",
-            ))
+    for combo in unloaded:
+        loc = {k: str(combo[k]) for k in keys if combo.get(k) is not None}
+        mark = _loc_key(loc, keys)
+        if mark in known or (location_filter is not None and not location_filter.matches(loc)):
+            continue
+        known.add(mark)
+        out.append(LocationStatus(
+            location=loc, state=NEW,
+            detail="a file on disk that has not been loaded; the next run loads it",
+        ))
     if out:
         Log.info(f"[status] {step.fn_name}: {len(out)} file location(s) on disk not loaded yet, "
                  f"e.g. {out[0].location}")

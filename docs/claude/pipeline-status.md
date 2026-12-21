@@ -63,6 +63,18 @@ hash is the glue spec's own recipe). The variant cards' "outdated"
 still judges a function's own code only. Log: `[status] <var>:
 N of M record(s) made from data an edited upstream function produced: …`.
 
+**Nothing reads current while its input has a version it has not used**
+(`status._unread_inputs`, 2026-12-21). A new Parameter value upstream makes a
+second version that replaces nothing, so `superseded_batch` does not see it.
+Compared only at the places the step's records read from, with "current" being
+what an unnamed load returns. Log: `[status] <fn>: N location(s) have a version
+of [...] it has not read`.
+
+**A file loader owes only the files that exist** (`status._unloaded_files`,
+2026-12-21). The planned set is every combination of the key values; a planned
+place with no file reads ↓ missing input ("no file to load here") and needs no
+run.
+
 "Code changed" needs the function object (`fn_registry`); with only a name it
 cannot be seen and only re-saved inputs read ↻. MATLAB proxies hash through
 `function_hash_for`, as `check_node_state` does.

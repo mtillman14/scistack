@@ -173,5 +173,6 @@ class TestManualNodeLogging:
         [line] = _messages(caplog, f"manual fn node {fn_node} ")
         text = line.getMessage()
         assert line.levelno == logging.INFO
-        assert "state=" in text
         assert "LogOutB" in text
+        [line] = [r for r in _messages(caplog, "[run_state] ") if f" {fn_node}" in r.getMessage()]
+        assert "is red: its own runs red" in line.getMessage()

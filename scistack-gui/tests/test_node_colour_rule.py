@@ -26,6 +26,10 @@ def ncr_unrun(x):
     return x
 
 
+def ncr_below(x):
+    return x
+
+
 @pytest.fixture
 def project(populated_db, monkeypatch):
     monkeypatch.setitem(registry._functions, "bandpass_filter", bandpass_filter)
@@ -115,3 +119,22 @@ def test_the_log_says_why_a_node_is_not_green(project, caplog):
         get_pipeline_graph(project)
     lines = [r.getMessage() for r in caplog.records if " is red: " in r.getMessage()]
     assert len(lines) == 1 and "(bandpass_filter) is red: its own runs red" in lines[0]
+
+
+def test_a_step_below_a_new_parameter_value_is_red_until_it_runs(project, monkeypatch):
+    """Adding low_hz=30 gives FilteredSignal a second version; what read only
+    the first is not up to date (the gap CI found in v0.4.71)."""
+    from scidb import BaseVariable
+
+    class NcrBelow(BaseVariable):
+        pass
+
+    monkeypatch.setitem(registry._functions, "ncr_below", ncr_below)
+    ncr = {"inputs": {"x": FilteredSignal}, "outputs": [NcrBelow], **WHERE}
+    for_each(ncr_below, **ncr)
+    assert _colours(project)["ncr_below"] == "green"
+    for_each(bandpass_filter, inputs={"signal": RawSignal, "low_hz": 30},
+             outputs=[FilteredSignal], **WHERE)
+    assert _colours(project)["ncr_below"] == "red"
+    for_each(ncr_below, **ncr)
+    assert _colours(project)["ncr_below"] == "green"

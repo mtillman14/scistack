@@ -38,9 +38,8 @@ from test_gui_smoke import MODULE, SEED  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-#: How long each get_pipeline reply is held: stands in for the real project's
-#: slow build, so every switch lands while a refresh is still out.
-HOLD_MS = 1500
+#: How long to wait for a request that should not come.
+SETTLE_MS = 3000
 
 
 @pytest.fixture(scope="module")
@@ -67,11 +66,12 @@ def test_quick_tab_switches_send_two_canvas_builds(page, server):
     sent: list[str] = []
     page.on("request", lambda r: sent.append(r.url) if _canvas_request(r.url) else None)
 
-    def hold(route):
-        time.sleep(HOLD_MS / 1000)
-        route.continue_()
-
-    page.route(_canvas_request, hold)
+    # The first build stays out until every click has landed: stands in for the
+    # real project's slow build. A fixed delay raced the clicks, and a reply
+    # that beats a click rightly sends another build (v0.4.71's CI).
+    held: list = []
+    clicking = True
+    page.route(_canvas_request, lambda r: held.append(r) if clicking else r.continue_())
 
     order = ["Alpha", "Beta", "Gamma", "Alpha", "Beta", first]
     t0 = time.monotonic()
@@ -79,9 +79,13 @@ def test_quick_tab_switches_send_two_canvas_builds(page, server):
         page.get_by_text(name, exact=True).first.click()
     logger.info("step switch_tabs: %d switches in %.2fs", len(order), time.monotonic() - t0)
 
+    clicking = False
+    assert len(held) == 1, f"{len(held)} builds out at once: {sent}"
+    held[0].continue_()
+
     # The seeded pipeline is on the first hypothesis; the others are empty.
     node(page, "function", "smoke_double").wait_for(timeout=STEP_TIMEOUT_MS)
-    page.wait_for_timeout(2 * HOLD_MS)  # anything still queued would be sent by now
+    page.wait_for_timeout(SETTLE_MS)  # anything still queued would be sent by now
     logger.info("step switch_tabs: canvas requests sent: %s", sent)
 
     assert len(sent) <= 2, (
