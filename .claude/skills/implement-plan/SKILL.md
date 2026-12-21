@@ -61,6 +61,12 @@ differences already pinned, and CI found two more:
   003, S02 does not, and the verdict expected every combination
   (`test_loader_with_uneven_files`). Every test project had even data.
 
+- *Wrong red, for ever.* A hand save over a middle result, then a re-run:
+  the step below kept its result from the replaced value beside the new one,
+  and that old version made it red after every run (judge a place by its
+  newest result: `test_a_hand_save_upstream_then_a_rerun`). Found by
+  `TestAfterOneChange`, the step-3 test above, on its first CI run.
+
 So use **uneven data** in these tests (a subject with fewer trials, a missing
 file, a value run at some locations only), and cover **both kinds of step**:
 one that reads files and one that reads variables. Test wrong green first; it
@@ -73,9 +79,12 @@ journey already covered both, and neither had finished when the tag was pushed.
   journeys that read it before tagging: `grep -ln "run_state\|node_state"
   scistack-gui/tests/e2e/*.py`. The unit tests of a colour rule all passed
   while a five-node pipeline a user would draw was red.
-- Never stage a race with a fixed delay. Hold the reply until the clicks are
-  done, then release it (`test_gui_tab_switch_journey.py`): a delay that is
-  long enough here is too short on CI.
+- No fixed delays in browser tests, either to stage a race or to wait for
+  something that may appear. Wait for the event that causes it: hold a reply
+  until the clicks are done (`test_gui_tab_switch_journey.py`); look for the
+  canvas notice only once the canvas has stopped refreshing
+  (`gui_e2e.wait_canvas_settled`). v0.4.71 failed CI on both: a change that
+  makes a build slower turns every fixed wait into a failure.
 - Before calling a CI failure flaky, find the line in its log that shows the
   app did the right thing. If there is none, treat it as a bug.
 
