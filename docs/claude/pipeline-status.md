@@ -195,7 +195,8 @@ call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
 - `services/step_status_service.attach_step_verdicts` puts `data.verdict`
   (no locations) on every function node and `data.outdated_variants` on
   variable nodes during `build_graph`; the GUI-only reason "✂ input not
-  connected" is prepended in the same chip. The graph also carries
+  connected" is prepended in the same chip and changes nothing else: the word
+  and `needs_running` stay scidb's (2026-12-21). The graph also carries
   `exclusions` for the tree.
 - One read handler `data_view` with parts `view` / `step` / `cell` /
   `outdated` / `cleanup_plan` / `roles`; writes: `cleanup_outdated`,

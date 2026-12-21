@@ -103,7 +103,8 @@ def attach_step_verdicts(
             if data.get("disconnected"):
                 verdict["reasons"] = [dict(DISCONNECTED_REASON), *verdict["reasons"]]
                 verdict["chip"] = DISCONNECTED_REASON["text"]
-                verdict["needs_running"] = True
+                # A chip only (user's rule 2026-12-21): wiring says nothing
+                # about whether the results are up to date.
             data["verdict"] = verdict
             if any(r.get("kind") == "code_changed" for r in verdict["reasons"]):
                 offer = restore_offer(db, fn_name)
