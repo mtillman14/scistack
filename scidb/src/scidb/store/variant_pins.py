@@ -536,14 +536,25 @@ def default_load_args(
 def default_records_by_schema(db, variable) -> dict | None:
     """``{schema_id: [record_id, ...]}`` of the default records, or None when no
     pin reaches ``variable``. The node-state predictor's view of the default,
-    resolved through the loader's own ``records_for_variant``."""
-    found = _default_filter(db, variable)
+    resolved through the loader's own ``records_for_variant``. Read once per
+    variable in a canvas build (``provenance.query._shared_read``): do not
+    change the returned dict."""
+    from scidb.provenance.query import _shared_read
+
+    name = getattr(variable, "__name__", variable)
+    return _shared_read(
+        db._duck, "default_records", name, lambda: _read_default_records(db, name)
+    )
+
+
+def _read_default_records(db, name: str) -> dict | None:
+    """:func:`default_records_by_schema`, read from the database."""
+    found = _default_filter(db, name)
     if found is None:
         return None
     from scidb.provenance.query import _chunked_in, records_for_variant
 
     selection, sources = found
-    name = getattr(variable, "__name__", variable)
     rids = records_for_variant(db, name, selection)
     out: dict = {}
     if rids:

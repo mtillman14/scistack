@@ -324,3 +324,91 @@ class TestAnArgumentTheFunctionNoLongerTakes:
         self._old_and_new()
         with canvas_facts.within({"arguments": {"rv_read": ["sheet"]}}):
             assert _bmi(Variant(RvTable, n=1)) == ["a:1", "a:1"]
+
+
+class TestOneCanvasBuildReadsThemOnce:
+    """Every step of a canvas build asked the whole-project questions again:
+    about 100 reads of the replaced values for 28 steps (2026-12-21,
+    .claude/plan-get-pipeline-pileup.md 3b). Inside current_record_snapshot
+    they are read once (``provenance.query._shared_read``), and again as soon
+    as anything they were read from changes."""
+
+    #: How the two reads of replaced_inputs start (shapes are cut short).
+    READS = ("SELECT DISTINCT inv.function_name, ii.param_name",
+             "SELECT DISTINCT ii.invocation_id, inv.function_name, ii.param_name")
+
+    def _steps(self, n):
+        """*n* call sites of rv_bmi below a replaced value (one per constant)."""
+        from scidb.provenance.query import config_call_id, function_variant_configs
+
+        def rv_bmi(table, k):
+            return f"bmi({table},{k})"
+
+        for k in range(n):
+            for_each(rv_bmi, inputs={"table": RvTable, "k": k}, outputs=[RvBmi],
+                     subject=["1", "2"])
+        sites = {
+            config_call_id("rv_bmi", c)
+            for c in function_variant_configs(_db()._duck, "rv_bmi")
+        }
+        return [{"fn": rv_bmi, "call_id": s, "outputs": [RvBmi]} for s in sorted(sites)]
+
+    def _replaced_then(self, project, n):
+        project(sheet=["a"])
+        _read("a")
+        project(sheet=["b"])
+        _read("b")
+        return self._steps(n)
+
+    def test_the_answers_are_the_same_and_the_reads_do_not_grow_per_step(self, project, caplog):
+        from sciduckdb import statement_tally
+        from scidb import check_multiple_nodes_state
+        from scidb.provenance.query import current_record_snapshot
+
+        nodes = self._replaced_then(project, 4)
+        _read("b", subjects=("3",))  # a new subject: some steps owe work
+        db = _db()
+
+        def reads(tally):
+            return sum(
+                st.count for shape, st in tally.by_shape.items() if shape.startswith(self.READS)
+            )
+
+        with statement_tally("each") as each:
+            alone = check_multiple_nodes_state(nodes, db=db)
+        with caplog.at_level(logging.INFO, logger="scidb.provenance.query"):
+            with current_record_snapshot(db._duck), statement_tally("shared") as shared:
+                together = check_multiple_nodes_state(nodes, db=db)
+        assert together == alone
+        assert {s["state"] for s in alone.values()} == {"red"}
+        assert reads(each) > 2 * len(nodes)
+        assert reads(shared) == 2
+        assert any("[shared_read]" in m and "replaced_inputs" in m for m in caplog.messages)
+
+    def test_a_change_inside_the_build_is_seen(self, project):
+        from scidb.provenance.query import current_record_snapshot, replaced_inputs
+        from scidb.store.variant_pins import default_records_by_schema
+
+        project(sheet=["a", "b"])
+        _read("a")
+        _read("b")
+        db = _db()
+
+        def answers():
+            return replaced_inputs(db._duck), default_records_by_schema(db, "RvTable")
+
+        with current_record_snapshot(db._duck):
+            seen = [answers()]
+            project(sheet=["b"])  # the declaration
+            seen.append(answers())
+            with canvas_facts.within({"unused": {"sheet": ["b"]}}):  # the canvas
+                seen.append(answers())
+            seen.append(answers())
+            _read("b", subjects=("3",))  # the database
+            seen.append(answers())
+            last = seen[-1]
+        assert last == answers()
+        assert seen[0] == ({}, None)
+        # Both subjects ran as one invocation per value.
+        assert len(seen[1][0]) == 1 and len(seen[2][0]) == 2 and seen[3] == seen[1]
+        assert len(seen[1][1]) == 2 and len(last[1]) == 3

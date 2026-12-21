@@ -590,7 +590,13 @@ def replaced_inputs(duck) -> dict[str, dict[str, str]]:
     renamed Parameter keeps its own. An undeclared Parameter, or a plain
     constant (no name recorded), is never replaced while its argument exists:
     nothing says so.
-    One small query when nothing is."""
+    One small query when nothing is, and one read per canvas build
+    (:func:`_shared_read`): do not change the returned dicts."""
+    return _shared_read(duck, "replaced_inputs", None, lambda: _read_replaced_inputs(duck))
+
+
+def _read_replaced_inputs(duck) -> dict[str, dict[str, str]]:
+    """:func:`replaced_inputs`, read from the database."""
     from scidb.project.entities import declared_parameters, is_declared_value
     from scidb.store import canvas_facts
 
@@ -656,10 +662,18 @@ def _replaced_invocations(duck, named: "dict | None" = None) -> dict[str, str]:
     """``{invocation_id: why}`` of :func:`replaced_inputs`, without the inputs
     *named* asks for, and with glue seen through: a Parameter fed through glue
     is recorded on the glue's own invocation, and the step that consumed its
-    output is the one in the pipeline."""
+    output is the one in the pipeline. Shared like :func:`replaced_inputs`."""
+    keep = frozenset(named or {})
+    return _shared_read(
+        duck, "replaced_invocations", keep, lambda: _read_replaced_invocations(duck, keep)
+    )
+
+
+def _read_replaced_invocations(duck, keep: frozenset) -> dict[str, str]:
+    """:func:`_replaced_invocations`, without the ``fn.argument`` keys in *keep*."""
     hits: dict[str, str] = {}
     for inv, keys in replaced_inputs(duck).items():
-        why_not = [why for key, why in keys.items() if key not in (named or {})]
+        why_not = [why for key, why in keys.items() if key not in keep]
         if why_not:
             hits[inv] = why_not[0]
     if hits:
@@ -2771,7 +2785,19 @@ def function_variant_configs(duck, fn_name: str) -> list[dict]:
     predict expected invocation_ids for input data that exists now but may
     not have been run yet, and (via :func:`config_call_id` +
     ``invocation_ids``) to scope node-state checks to one call site.
+
+    Read once per function in a canvas build (:func:`_shared_read`), however
+    many call sites the function has. Each caller gets its own config dicts;
+    the values inside them are shared, so do not change those.
     """
+    shared = _shared_read(
+        duck, "variant_configs", fn_name, lambda: _read_function_variant_configs(duck, fn_name)
+    )
+    return [dict(cfg) for cfg in shared]
+
+
+def _read_function_variant_configs(duck, fn_name: str) -> list[dict]:
+    """:func:`function_variant_configs`, read from the database."""
     inv_rows = duck.fetchall(
         "SELECT invocation_id, as_table, distribute, across_variants, iteration_level "
         "FROM scidb_invocation() WHERE function_name = ?",
@@ -4155,12 +4181,15 @@ def current_record_snapshot(duck):
     the next reader read again. ``include_excluded`` readers always read
     their own. Nested blocks share the outer one. A ``ContextVar``: another
     thread's readers are never served from it.
+
+    The block also shares the other answers every step of a build asks for
+    again (:func:`_shared_read`).
     """
     if _SNAPSHOT.get() is not None or not isinstance(getattr(duck, "write_count", None), int):
         yield
         return
     snap = {"duck": duck, "by_type": None, "writes": None, "reads": 0, "served": 0,
-            "read_ms": 0.0}
+            "read_ms": 0.0, "shared": {}, "shared_at": None, "tally": {}}
     token = _SNAPSHOT.set(snap)
     try:
         yield
@@ -4170,6 +4199,57 @@ def current_record_snapshot(duck):
             "[current_record] snapshot served %d reader call(s) from %d read(s) in %.1f ms",
             snap["served"], snap["reads"], snap["read_ms"],
         )
+        if snap["tally"]:
+            logger.info(
+                "[shared_read] %s",
+                "; ".join(
+                    f"{name}: {asked} ask(s), {read} read(s) in {ms:.0f} ms"
+                    for name, (asked, read, ms) in sorted(snap["tally"].items())
+                ),
+            )
+
+
+def _shared_read(duck, name: str, key, read):
+    """``read()``, or the answer an earlier ``(name, key)`` ask got inside the
+    open :func:`current_record_snapshot`. Outside one, always ``read()``.
+
+    Why: a canvas build checks each step on its own, and each check asked the
+    whole-project questions again. On 2026-12-21 (28 steps) "which Parameter
+    values are no longer in use" was read about 100 times, and the default
+    records of ``LoadedGAITRite`` seven times
+    (``.claude/plan-get-pipeline-pileup.md``, 3b).
+
+    An answer is reused only while everything it was read from is unchanged:
+    the database (``write_count``), the declared Parameters and the canvas
+    facts. Any change drops them all. The answer is handed out as is, so
+    callers must not change it.
+    """
+    snap = _SNAPSHOT.get()
+    if snap is None or snap["duck"] is not duck:
+        return read()
+    from scidb.project.entities import declared_parameters
+    from scidb.store import canvas_facts
+
+    def now() -> tuple:
+        declared = {n: [repr(v) for v in p.values] for n, p in declared_parameters().items()}
+        return duck.write_count, declared, canvas_facts.current()
+
+    at = now()
+    if snap["shared_at"] != at:
+        if snap["shared"]:
+            logger.debug("[shared_read] %d answer(s) dropped: something changed", len(snap["shared"]))
+        snap.update(shared={}, shared_at=at)
+    tally = snap["tally"].setdefault(name, [0, 0, 0.0])
+    tally[0] += 1
+    if (name, key) in snap["shared"]:
+        return snap["shared"][name, key]
+    started = time.perf_counter()
+    answer = read()
+    tally[1] += 1
+    tally[2] += (time.perf_counter() - started) * 1000
+    if now() == at and snap["shared_at"] == at:  # nothing changed while reading
+        snap["shared"][name, key] = answer
+    return answer
 
 
 def _current_record_rows(duck, types, *, include_excluded: bool = False) -> list:

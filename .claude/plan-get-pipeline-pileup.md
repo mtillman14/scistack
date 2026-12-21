@@ -1,6 +1,6 @@
 # Plan: stop `get_pipeline` builds piling up on tab switches
 
-*Updated 2026-12-21 from two new logs: Phase 1 holds; Phase 3 now starts with 3a (check only the steps a tab needs); Phase 2 still waits for evidence. 3a is done (see its status below); a new AFL log decides 3b/3c.*
+*Updated 2026-12-21 (13:24 log): 3a does not help the `main` tab, so 3b is built (status at the end; not yet measured on the AFL project). 3c is next. 3a on a small tab, and Phase 2, still wait for a log.*
 
 ## Problem (from scistack-debug.log, 2026-12-18 16:24–16:29)
 - 22 `get_pipeline` builds ran at once, each 255–504 s, about 90% of it lock wait on the one DuckDB connection.
@@ -107,3 +107,19 @@ Removed from this phase (from the evidence):
 - Statement budget: `main` of the test project draws every step, so its budget stays 111; a tab that draws no step has its own, 87 (79 measured).
 - Tests: `tests/test_steps_to_check.py` (includes: every canvas draws the colours a full check gives), `tests/test_get_pipeline_statement_budget.py`.
 - To measure: `[run_state] scope=… checking N of M call site(s)` beside `[pipeline] get_pipeline scope=…: built in N ms` in the next log.
+
+## Evidence (2026-12-21 13:24–13:28 log, first one with 3a)
+- 7 builds, all of `main`, 30.1–41.5 s each (33–40 s before 3a). Lock wait at most 1.9 s. About 1,200–1,340 statements each.
+- 3a saves almost nothing on `main`: 30 of 31 call sites checked (15 inside pipeline boxes, 15 upstream).
+- The check, over the 6 builds logged whole: 21.2–28.3 s. `expected_invocations` 10.1–15.0 s, of which `pinned_defaults` 6.4–9.6 s; `function_hash` 2.8–4.8 s; `discovery_gate` 2.2–3.9 s.
+- Phase 1 holds: three extra refresh requests were folded into later ones.
+- Colour vs chip (`plan-gui-state-one-owner.md` D4): 0 of 1 disagree, 7 times, always `SPM_Analysis`. One node is not enough to decide 2b.
+- Not in this log: any other tab (3a on a small tab), rapid tab switching (Phase 2), any run.
+- Also seen, not in this plan: `create_glue` 21.0 s and `save_glue` 38.8 s, about 50 ms of it SQL: each reloads the whole project (31 modules, 636 `.m` files on a network drive).
+
+## Status of 3b (2026-12-21): built, not yet measured on the AFL project
+- Cause: the steps did not need different queries batched; each asked the same whole-project questions again. "Which Parameter values are no longer in use" (`replaced_inputs`) ran its two queries about 100 times each per build (about 5.3 s of SQL), and the default records of `LoadedGAITRite` were read 7 times.
+- Changed from the plan above: the answers are shared inside the build's existing `current_record_snapshot` (`provenance.query._shared_read`), not batched across steps. Shared: `replaced_inputs`, `_replaced_invocations`, `function_variant_configs`, `default_records_by_schema`.
+- An answer is dropped as soon as the database, the declared Parameters or the canvas facts change. Outside a build nothing is shared.
+- To measure: `[shared_read] <name>: N ask(s), M read(s) in … ms`, one INFO line per build, beside `pinned_defaults` in the `check_multiple_nodes_state` timing line.
+- Tests: `scidb/tests/test_replaced_values.py::TestOneCanvasBuildReadsThemOnce`.
