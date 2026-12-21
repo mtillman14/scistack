@@ -65,8 +65,10 @@ read descending down the popup.
 **The canvas Variable node shows the current card(s)** (2026-10-16). Before
 this it printed every record of the type: all variants pooled, plus replaced
 saves.
-- The flow: `api/pipeline._build_graph` → `variant_cards_service.canvas_variants`
-  → scidb `current_variants`.
+- The flow: `graph_service.build_graph` → `variant_cards_service.attach_canvas_variants`
+  → `canvas_variants` → scidb `current_variants`. It runs after the graph is
+  narrowed to its canvas (since 2026-12-21), so a tab reads only the variables
+  it draws, plus those inside its submodules (the left panel counts them).
 - `current_variants` calls `build_variant_cards(detail=False)` per variable.
   That is the SAME build with the per-location lists, runs and upstream DAG
   skipped. Grouping, the `latest` verdict and `_mark_defaults` run unchanged,

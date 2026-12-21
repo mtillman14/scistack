@@ -1424,14 +1424,13 @@ def build_variable_nodes(
     all_var_types: set[str],
     record_counts: dict[str, int],
     run_states: dict[str, str],
-    variants: dict[str, dict] | None = None,
     unchecked: "set[str] | frozenset[str]" = frozenset(),
 ) -> list[dict]:
     """Build React Flow variable nodes.
 
-    ``total_records`` stays the pooled count of every variant; ``variant``
-    (``variant_cards_service.canvas_variants``) carries the current card(s)
-    the node shows instead, when there is one.
+    ``total_records`` is the pooled count of every variant. The current
+    card(s) the node shows instead are added once the graph is narrowed to its
+    canvas (``variant_cards_service.attach_canvas_variants``).
 
     A variable with no producer has no entry in *run_states* and is green. One
     in *unchecked* (node ids) has a producer whose state was not asked for, so
@@ -1447,8 +1446,6 @@ def build_variable_nodes(
             "label": vtype,
             "total_records": record_counts.get(vtype, 0),
         }
-        if variants and vtype in variants:
-            data["variant"] = variants[vtype]
         if var_node_id(vtype) not in unchecked:
             data["run_state"] = run_states.get(var_node_id(vtype), "green")
         nodes.append(

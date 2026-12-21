@@ -35,9 +35,10 @@ def test_one_canvas_build_stays_within_its_statement_budget(populated_db, capsys
 
 
 #: Statements a tab that draws none of the steps may run. Below ``BUDGET``
-#: because its steps are not checked (3a of the plan above). Measured 79 on
-#: 2026-12-21, plus ~10% headroom.
-EMPTY_TAB_BUDGET = 87
+#: because its steps are not checked (3a of the plan above): 79 on 2026-12-21,
+#: then 50 once the variant details were read only for the variables drawn
+#: (3d). Plus ~10% headroom.
+EMPTY_TAB_BUDGET = 55
 
 
 def test_a_tab_that_draws_no_step_does_not_pay_for_them(populated_db, capsys):

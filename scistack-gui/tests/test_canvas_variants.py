@@ -85,10 +85,43 @@ def test_a_single_variant_is_current_alone(client, populated_db):
     assert current["ordinal"] == 1 and current["record_count"] == 4
 
 
-def test_build_variable_nodes_passes_the_payload_through():
-    payload = {"variant_count": 1, "current": [], "has_default": False}
-    (node,) = build_variable_nodes({"A"}, {"A": 3}, {}, {"A": payload})
-    assert node["data"]["variant"] == payload
+def test_a_tab_reads_only_the_variables_it_draws(two_cards, monkeypatch):
+    """Every build used to read every variable in the project: 12 for a tab
+    that draws 2 (2026-12-21, .claude/plan-get-pipeline-pileup.md)."""
+    from scistack_gui.services.pipeline_service import get_pipeline_graph
+    from scistack_gui.stores import layout as layout_store
+    from scistack_gui.stores import pipeline_store as ps
+
+    whole = {n["id"]: n["data"] for n in get_pipeline_graph(two_cards, "main")["nodes"]}
+    tab = ps.create_hypothesis(two_cards, "tab")
+    layout_store.write_node_position("var__FilteredSignal", 0, 0, tab)
+
+    asked = []
+    real = svc.canvas_variants
+    monkeypatch.setattr(
+        svc, "canvas_variants",
+        lambda db, names, counts: asked.append(set(names)) or real(db, names, counts),
+    )
+    graph = get_pipeline_graph(two_cards, tab)
+    (node,) = [n for n in graph["nodes"] if n["type"] == "variableNode"]
+    assert asked == [{"FilteredSignal"}]
+    assert "RawSignal" in {d.get("label") for d in whole.values()}, "the project has more"
+    assert node["data"]["variant"] == whole["var__FilteredSignal"]["variant"]
+
+
+def test_attach_reads_the_submodules_variables_but_marks_only_the_nodes(two_cards):
+    nodes = [
+        {"type": "variableNode", "data": {"label": "FilteredSignal"}},
+        {"type": "variableNode", "data": {"label": "NoRecords"}},
+        {"type": "functionNode", "data": {"label": "RawSignal"}},
+    ]
+    counts = {"FilteredSignal": 8, "RawSignal": 4, "NoRecords": 0}
+    cards = svc.attach_canvas_variants(two_cards, nodes, counts, also={"RawSignal"})
+    assert set(cards) == {"FilteredSignal", "RawSignal"}
+    assert ["variant" in n["data"] for n in nodes] == [True, False, False]
+
+
+def test_build_variable_nodes_keeps_the_pooled_count():
+    (node,) = build_variable_nodes({"A"}, {"A": 3}, {})
     assert node["data"]["total_records"] == 3
-    (bare,) = build_variable_nodes({"B"}, {}, {})
-    assert "variant" not in bare["data"]
+    assert "variant" not in node["data"]

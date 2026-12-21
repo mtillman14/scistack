@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import time
 
 logger = logging.getLogger("scistack_gui.variant_cards")
 
@@ -195,6 +196,30 @@ def canvas_variants(db, names, pooled_counts: dict[str, int]) -> "tuple[dict[str
             f" (pinned via {result.default_sources})" if result.default_selection else "",
         )
     return out, built
+
+
+def attach_canvas_variants(db, nodes: list[dict], record_counts: dict[str, int], also=()) -> dict:
+    """``data["variant"]`` (:func:`canvas_variants`) on every Variable node in
+    *nodes*, the graph already narrowed to its canvas. Returns the
+    ``{variable: VariantCards}`` it read, for the outdated check, which also
+    needs the variables in *also*. A variable with no records has no variant."""
+    t0 = time.perf_counter()
+    var_nodes = [n for n in nodes if n.get("type") == "variableNode"]
+    drawn = {n["data"].get("label") for n in var_nodes}
+    names = {v for v in drawn | set(also) if record_counts.get(v, 0) > 0}
+    payloads, cards = canvas_variants(db, names, record_counts)
+    for node in var_nodes:
+        payload = payloads.get(node["data"].get("label"))
+        if payload is not None:
+            node["data"]["variant"] = payload
+    logger.info(
+        "[pipeline] canvas_variants: %d variable(s) (%d drawn here, %d only inside "
+        "submodules) of %d with records, in %.1f ms",
+        len(names), len(names & drawn), len(names - drawn),
+        sum(1 for c in record_counts.values() if c > 0),
+        (time.perf_counter() - t0) * 1000.0,
+    )
+    return cards
 
 
 # ---------------------------------------------------------------------------

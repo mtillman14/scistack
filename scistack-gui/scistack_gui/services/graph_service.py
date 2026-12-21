@@ -1554,21 +1554,7 @@ def build_graph(
 
     # --- Build nodes (pure) ---
     logger.info("[pipeline] Building nodes (delegating to graph_builder)")
-    # Which variant each Variable node shows: the popup's "current" card(s)
-    # (scidb _mark_defaults), never re-derived here.
-    from scistack_gui.services.variant_cards_service import canvas_variants
-
-    t_variants = time.perf_counter()
-    with within_canvas_facts(facts.on(pipeline_id)):
-        node_variants, variant_cards = canvas_variants(
-            db, [v for v in agg.all_var_types if record_counts.get(v, 0) > 0], record_counts
-        )
-    logger.info(
-        "[pipeline] canvas_variants: %d variable(s) in %.1f ms",
-        len(node_variants),
-        (time.perf_counter() - t_variants) * 1000.0,
-    )
-    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts, run_states, node_variants, unchecked_ids)
+    nodes = gb.build_variable_nodes(agg.all_var_types, record_counts, run_states, unchecked_ids)
     var_node_count = len(nodes)
     # The Parameter nodes drawn here show THIS canvas's unticked values.
     hidden_const_values: dict[str, set] = edge_view.visibility.hidden_values_on(pipeline_id)
@@ -2316,6 +2302,22 @@ def build_graph(
                     n["data"]["figure_output"] = _figure_output_setting(n["data"])
     if endpoint_count:
         logger.info("[pipeline] tagged %d endpoint node(s)", endpoint_count)
+
+    # Which variant each Variable node shows: the popup's "current" card(s)
+    # (scidb _mark_defaults), never re-derived here. Asked now, when the graph
+    # holds only what this canvas draws: until 2026-12-21 every build asked for
+    # every variable in the project (12 for a tab that draws 2, ~6 s of 18).
+    # The left panel also counts the variables inside this pipeline's
+    # submodules (members_wire), so their cards come from the same read.
+    from scistack_gui.services.variant_cards_service import attach_canvas_variants
+
+    with within_canvas_facts(facts.on(pipeline_id)):
+        variant_cards = attach_canvas_variants(
+            db,
+            nodes,
+            record_counts,
+            also=(members or {}).get("variables", ()) if with_run_states else (),
+        )
 
     if with_run_states:
         # The step verdict and its reason chip (GitHub #28): scidb's words,

@@ -1,6 +1,6 @@
 # Plan: stop `get_pipeline` builds piling up on tab switches
 
-*Updated 2026-12-21 (13:24 log): 3a does not help the `main` tab, so 3b is built (status at the end; not yet measured on the AFL project). 3c is next. 3a on a small tab, and Phase 2, still wait for a log.*
+*Updated 2026-12-21 (13:24 log): 3a does not help the `main` tab, so 3b is built (status at the end; not yet measured on the AFL project). 3c is next. 13:33–13:40 log: small tabs measured; the connection bug and 3d (variant details per tab) fixed from it, see the end.*
 
 ## Problem (from scistack-debug.log, 2026-12-18 16:24–16:29)
 - 22 `get_pipeline` builds ran at once, each 255–504 s, about 90% of it lock wait on the one DuckDB connection.
@@ -123,3 +123,13 @@ Removed from this phase (from the evidence):
 - An answer is dropped as soon as the database, the declared Parameters or the canvas facts change. Outside a build nothing is shared.
 - To measure: `[shared_read] <name>: N ask(s), M read(s) in … ms`, one INFO line per build, beside `pinned_defaults` in the `check_multiple_nodes_state` timing line.
 - Tests: `scidb/tests/test_replaced_values.py::TestOneCanvasBuildReadsThemOnce`.
+
+## Evidence (2026-12-21 13:33–13:40 log; v0.4.70, so 3a but not 3b)
+- Small tabs: the check fell to 3.7–4.6 s (4 of 31 call sites on the bioimpedance tab), but the builds still took 14.5–20.3 s. In an 18.0 s one: check 4.6 s, variant details 6.2 s (12 variables; the tab draws 2), step verdicts 3.0 s, reading the history 1.5 s.
+- Phase 2: one 20.6 s build was discarded because the tab had changed; the client folded 4 requests into the next. Cheaper builds first.
+- "connection is busy with another call": 16 requests failed from 2026-12-18 on, including both canvas refreshes after the last two runs. Cause: `DuckConnection.commit_log_present` used the connection without `_lock`, once after every reopen.
+
+## Status of 3d and the connection bug (2026-12-21): built, not yet measured on the AFL project
+- Connection: `commit_log_present` takes `_lock` (`sciduckdb/tests/test_fetch_locking.py`). It is probably also the export collision listed under "Not in this plan"; same error, not reproduced through export.
+- 3d: `variant_cards_service.attach_canvas_variants` runs on the graph after it is narrowed to its canvas, so there is no second rule for "drawn here". To measure: `[pipeline] canvas_variants: N variable(s) (D drawn here, S only inside submodules) of T with records, in … ms`.
+- Next candidates: step verdicts (`resolve` is 1.0–1.3 s per step; 3b may lower it) and 3c.
