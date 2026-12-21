@@ -97,6 +97,11 @@ git diff --stat <last tag>..HEAD
   suite (CLAUDE.md NOTE 1).
 - If the frontend or a GUI endpoint changed, also run
   `python -m pytest scistack-gui/tests/e2e -q` (about 2 minutes).
+- If what decides a node's colour or chip changed (scidb `provenance/status.py`,
+  the GUI's `graph_service.py` or `run_state.py`), run the browser journeys too:
+  v0.4.71 failed CI on one that no unit test stood in for.
+- If the user says not to wait for the tests, first name the unfinished files
+  that cover this release's own changes, then do as they say.
 - If the extension changed: `cd scistack-gui/extension && npm test`.
 
 Any failure stops the release. Report it with the output.

@@ -53,7 +53,11 @@ Answer each question in the plan, briefly (a "Risks" section):
 6. **What gets deleted?** List the UI, code paths and arguments that become
    obsolete, and remove them in the plan. Say what functionality, if any, is lost
    (Chesterton's fence). No migration or back-compat code: the project is in beta.
-7. **Layer:** Is each change in the lowest scistack layer that owns it (NOTE 3)?
+7. **Replacing a check or rule?** List every situation the old one catches
+   (read its code, not only its tests) and say how the new one answers each.
+   Plan a test that compares the two before the old one is deleted
+   (`/implement-plan` step 1 has the method and the v0.4.71 example).
+8. **Layer:** Is each change in the lowest scistack layer that owns it (NOTE 3)?
 
 ## 5. Required sections
 

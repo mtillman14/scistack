@@ -31,6 +31,54 @@ This skill is the order of work between "approved" and "done".
    that. If you aren't sure which files cover it, grep the tests for the
    changed functions.
 
+### Replacing a check, rule or reader: compare old and new before deleting
+
+When a stage swaps the code that answers a question (is this up to date, which
+record is current, what is drawn), the old code's tests only cover what someone
+thought to pin. Before deleting it:
+
+1. Write down every situation the old code answers, from its code and
+   docstring, not only from its tests or a list of known differences.
+2. Write one test that sets up each situation and asserts old == new. Every
+   difference is either a decision the user made or a bug.
+3. Change the state and ask again: **run, change one thing, check, run again,
+   check.** Change each of: a Parameter value (replaced, and *added* beside the
+   old one), an input's data, an upstream step two levels up, the wiring, the
+   code. Assert the step *below* the change too, not only the changed step.
+4. Then delete the old code. Keep the situations as tests of the new one.
+5. Don't tag until the test files that read the answer have finished. If the
+   user says not to wait, name the files still running and what they cover.
+
+**The example (v0.4.71, 2026-12-21).** Node colour moved from
+`check_node_state` to the step verdict. The plan compared them only on 7
+differences already pinned, and CI found two more:
+
+- *Wrong green.* `read_excel` ran with a new sheet, and the step below stayed
+  green on the old sheet's data. The verdict asked "was a record I read
+  replaced?", but a new Parameter value replaces nothing
+  (`test_pipeline_status.py::test_an_input_that_gained_a_version`).
+- *Wrong red.* A loader was red right after loading every file: S01 has trial
+  003, S02 does not, and the verdict expected every combination
+  (`test_loader_with_uneven_files`). Every test project had even data.
+
+So use **uneven data** in these tests (a subject with fewer trials, a missing
+file, a value run at some locations only), and cover **both kinds of step**:
+one that reads files and one that reads variables. Test wrong green first; it
+hides stale results. `test_read_excel_parameters.py` and the xsens browser
+journey already covered both, and neither had finished when the tag was pushed.
+
+### Browser tests
+
+- When a stage changes what a node shows (colour, chip, edges), run the
+  journeys that read it before tagging: `grep -ln "run_state\|node_state"
+  scistack-gui/tests/e2e/*.py`. The unit tests of a colour rule all passed
+  while a five-node pipeline a user would draw was red.
+- Never stage a race with a fixed delay. Hold the reply until the clicks are
+  done, then release it (`test_gui_tab_switch_journey.py`): a delay that is
+  long enough here is too short on CI.
+- Before calling a CI failure flaky, find the line in its log that shows the
+  app did the right thing. If there is none, treat it as a bug.
+
 If a test outside the stage fails, check whether it fails on `main` before
 "fixing" it.
 
