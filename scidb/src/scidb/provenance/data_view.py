@@ -101,6 +101,7 @@ def data_view(
     row's state (:func:`focused_table`); *where* (filter dicts) and
     *resolve_class* (name -> variable class) filter its rows.
     """
+    from scidb.model.figure_identity import is_figure_type
     from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
 
     t0 = time.perf_counter()
@@ -109,7 +110,15 @@ def data_view(
     order = variable_types_in_pipeline_order(duck, variable_type_edges(duck))
     if variables is not None:
         wanted = [getattr(v, "__name__", v) for v in variables]
+        figures = [v for v in wanted if is_figure_type(v)]
+        if figures:
+            Log.info(f"[data_view] refused: {figures} are figures, not data tables")
+            raise ValueError(
+                f"{', '.join(figures)} is a figure, not a data table: open it in Plot Studio"
+            )
         order = [v for v in order if v in wanted] + [v for v in wanted if v not in order]
+    else:
+        order = [v for v in order if not is_figure_type(v)]
     variants = dict(variants or {})
     variant = None
     if variables is not None and len(order) == 1:

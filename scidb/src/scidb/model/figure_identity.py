@@ -86,6 +86,15 @@ def figure_type(name: str) -> type:
     recorded into — THE owner; created once per process, then reused."""
     type_name = figure_type_name(name)
     cls = BaseVariable._all_subclasses.get(type_name) or _FIGURE_TYPES.get(type_name)
+    if cls is not None and not (isinstance(cls, type) and issubclass(cls, FigureRecord)):
+        # A plain class under a figure's name (2026-12-21: the data view made
+        # one for Figure_joint_rom, and plot_joint_rom was then refused with
+        # "takes no outputs="). The figure type owns the name.
+        Log.warn(
+            f"[figure] class {type_name} is not a FigureRecord (made by "
+            f"{getattr(cls, '__module__', '?')}); the figure type replaces it"
+        )
+        cls = _FIGURE_TYPES.get(type_name)
     if cls is None:
         cls = type(type_name, (FigureRecord,), {"schema_version": 1, "__module__": __name__})
         Log.debug(f"[figure] implicit figure type {type_name} for name {name!r}")

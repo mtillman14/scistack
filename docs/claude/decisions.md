@@ -1234,3 +1234,31 @@ Reverses "the file is exactly what this project now uses" from D-2026-12-02.
   conversion. It shares `_run`/`switch_project` with ✎ Make my own copy.
 - Cost accepted (80/20): a labmate with the same code receives `name.fn`, so
   their existing results for those steps do not match, and the steps run again.
+
+## 2026-12-21: runs refused before they start; a submodule runs within its tab's scope
+
+Plan: `.claude/plan-run-preflight.md`. From the AFL log of 16:05–16:21.
+
+- **A step inside a submodule runs within its tab's "Within"**, at any depth
+  (`key_scope_service.node_values`). Placed on several tabs: the tab the user
+  opened it from (the run request's `tab_id`, D1), else the one scope those
+  tabs agree on, else none (WARN). A scope stated on the submodule itself wins.
+  Step colours read the same scope, so a step's colour follows what its run does.
+- **Refused before it starts** (`execution_service`): a wired PathInput that is
+  not declared (a wiring reason, so the canvas, the Python run and the MATLAB
+  route all say it); an input Variable with no data within the scope and made by
+  no earlier step of the same run (`run_preflight`, `scidb.types_without_data`);
+  a schema key the node states that has no values, unless a file template the
+  step reads names it or the tab's scope states it (D2).
+- **Never refused:** a loader in a scope with no data yet (Within task=6MWT and
+  no 6MWT record). It reads files, not Variables; making that data is the run
+  (user, 2026-12-21).
+- **Kept advisory:** a MATLAB Variable with no classdef and no declaration. A
+  user's `startup.m` can put a class on MATLAB's path that the GUI never sees
+  (`matlab_command_format._unresolvable_var_types`).
+- **Figures are not data tables:** the data view refuses a `Figure_*` type, and
+  a figure's name always resolves to its FigureRecord type
+  (`BaseVariable.get_subclass_by_name`). A plain class under that name made the
+  next plot run refuse its own output.
+- **A second entities file is named at startup** (`scifor ... unread_entities_files`),
+  and a PathInput drawn only from a run's recorded template shows "not declared in …".

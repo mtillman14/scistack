@@ -59,6 +59,13 @@ def _place(client, node_id, node_type, label, pipeline_id="main"):
 @pytest.fixture
 def chain(client):
     """pathinputA -> fcnB -> varC -> fcnD -> varE on main."""
+    from scidb import PathInput
+
+    from scistack_gui.project import registry as _registry
+
+    # Declared: a run fed by an undeclared PathInput is refused
+    # (execution_service._path_input_blocker).
+    _registry._path_inputs["A"] = PathInput("{subject}/a.csv", name="A")
     _place(client, A, "pathInputNode", "A")
     _place(client, B, "functionNode", "fcn_b")
     _place(client, C, "variableNode", "VarC")
@@ -1537,8 +1544,10 @@ class TestMatlabCommandForANodeThatCannotRun:
         nothing connected to that port. Returns the fn node id."""
         from scidb import BaseVariable
 
-        for label in ("PortRunIn", "PortRunOut"):
-            type(label, (BaseVariable,), {})
+        classes = {label: type(label, (BaseVariable,), {}) for label in ("PortRunIn", "PortRunOut")}
+        # The input has data: a run whose input has none is refused before
+        # it starts (execution_service.run_preflight), for another reason.
+        classes["PortRunIn"].save([1.0, 2.0], subject=1, session="pre", db=get_db())
         sub = client.post("/api/pipelines", json={"name": "sub"}).json()["pipeline_id"]
         _place(client, "mf_run", "functionNode", self.FN, sub)
         _place(client, "mv_run_in", "variableNode", "PortRunIn", sub)

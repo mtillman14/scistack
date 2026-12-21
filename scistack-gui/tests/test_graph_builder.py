@@ -979,6 +979,27 @@ class TestBuildPathInputNodes:
         assert n["type"] == "pathInputNode"
         assert n["data"]["template"] == "{s}/f.csv"
         assert n["data"]["root_folder"] == "/data"
+        assert n["data"]["not_declared"] is None
+
+    def test_a_recorded_name_nothing_declares_is_marked(self):
+        """2026-12-21: emgPath_6MWT was drawn from its last run while the
+        entities file that is read did not declare it; nothing said so."""
+        from scistack_gui.domain.graph_builder import convert_scidb_path_inputs
+
+        agg = convert_scidb_path_inputs(
+            {
+                "spec": {
+                    "template": "{subject}/{trial}.mat",
+                    "root_folder": None,
+                    "functions": [(("loadDelsysEMGOneFile", "c1"), "emgFilePath")],
+                    "declared_names": {(("loadDelsysEMGOneFile", "c1"), "emgFilePath"): "emgPath_6MWT"},
+                }
+            },
+            {"emgPathTemplate10MWT": PathInput("{subject}/x.mat", name="x")},
+        )
+        nodes = build_path_input_nodes(agg, "src/pkg/scistack_entities.toml")
+        assert [n["data"]["label"] for n in nodes] == ["emgPath_6MWT"]
+        assert nodes[0]["data"]["not_declared"] == "src/pkg/scistack_entities.toml"
 
 
 # ---------------------------------------------------------------------------

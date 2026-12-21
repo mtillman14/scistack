@@ -248,3 +248,15 @@ def test_a_steps_verdict_counts_only_locations_inside_the_scope(db, rom_files):
     assert tasks(inside) == {"ROM"}
     assert "6MWT" in tasks(everywhere), "unscoped, the 6MWT locations are planned too (the 2938-missing symptom)"
     assert sum(o.counts["missing"] for o in inside.outputs) == 0
+
+
+def test_types_without_data_reads_within_the_scope(db):
+    """2026-12-21: a run within task=6MWT is refused before it starts when an
+    input has no data there; a value the database does not hold yet is fine
+    as a scope (no record is inside it, so every input is reported)."""
+    from scidb import types_without_data
+
+    assert types_without_data(["WalkRaw"], {"task": ["6MWT"]}, db) == []
+    assert types_without_data(["WalkRaw"], {"task": ["ROM"]}, db) == ["WalkRaw"]
+    assert types_without_data(["WalkRaw", "RomRaw"], None, db) == ["RomRaw"]
+    assert types_without_data([], {"task": ["ROM"]}, db) == []

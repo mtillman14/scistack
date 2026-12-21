@@ -183,3 +183,46 @@ def test_a_canvas_save_is_all_or_nothing(client):
     assert ok.json()["ok"] is True, ok.text
     names = [o["name"] for o in ok.json()["orders"]]
     assert "post" in names and "pre" not in names
+
+
+class TestASubmoduleRunsWithinItsTab:
+    """2026-12-21: loadDelsysEMGOneFile sat in preprocess_emg, inside
+    segment_emg_joint_angles, on the 6MWT tab (Within task=6MWT). The run read
+    the scope of its own canvas, which states none, and ran every task."""
+
+    def _nested(self, db, tab_scopes):
+        tabs = []
+        for name, scope in tab_scopes:
+            tab = ps.create_hypothesis(db, name)
+            key_scope.set_key_scope(tab, scope, db)
+            tabs.append(tab)
+        outer = ps.create_pipeline(db, "segment_emg_joint_angles")
+        inner = ps.create_pipeline(db, "preprocess_emg")
+        ps.add_pipeline_use(db, outer, inner)
+        for tab in tabs:
+            ps.add_pipeline_use(db, tab, outer)
+        return tabs, f"fn__loadDelsysEMGOneFile__abc::{inner}"
+
+    def test_a_step_two_submodules_deep_takes_the_tabs_scope(self, client):
+        db = get_db()
+        _tabs, node = self._nested(db, [("6MWT", {"session": ["6MWT"]})])
+        assert key_scope_service.node_values(db, node) == {"session": ["6MWT"]}
+        with key_scope_service.node_scope(db, node) as values:
+            assert values == {"session": ["6MWT"]}
+
+    def test_two_tabs_the_one_opened_from_wins(self, client):
+        """D1: placed on two tabs with different scopes."""
+        db = get_db()
+        (six, rom), node = self._nested(
+            db, [("6MWT", {"session": ["6MWT"]}), ("ROM", {"session": ["ROM"]})]
+        )
+        assert key_scope_service.node_values(db, node, tab=six) == {"session": ["6MWT"]}
+        assert key_scope_service.node_values(db, node, tab=rom) == {"session": ["ROM"]}
+        assert key_scope_service.node_values(db, node) == {}, "no tab named: they disagree"
+
+    def test_a_scope_on_the_submodule_itself_wins(self, client):
+        db = get_db()
+        _tabs, node = self._nested(db, [("6MWT", {"session": ["6MWT"]})])
+        inner = node.split("::")[1]
+        key_scope.set_key_scope(inner, {"session": ["pre"]}, db)
+        assert key_scope_service.node_values(db, node) == {"session": ["pre"]}

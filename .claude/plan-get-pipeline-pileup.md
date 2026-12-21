@@ -133,3 +133,12 @@ Removed from this phase (from the evidence):
 - Connection: `commit_log_present` takes `_lock` (`sciduckdb/tests/test_fetch_locking.py`). It is probably also the export collision listed under "Not in this plan"; same error, not reproduced through export.
 - 3d: `variant_cards_service.attach_canvas_variants` runs on the graph after it is narrowed to its canvas, so there is no second rule for "drawn here". To measure: `[pipeline] canvas_variants: N variable(s) (D drawn here, S only inside submodules) of T with records, in … ms`.
 - Next candidates: step verdicts (`resolve` is 1.0–1.3 s per step; 3b may lower it) and 3c.
+
+## Evidence (2026-12-21 16:05–16:21 log; v0.4.71: 3a, 3b, 3d, connection fix)
+- 18 builds. `main`: 7.0–8.7 s (30–41 s on 13:24; about 1,000–1,100 statements, was 1,200–1,340). Small tabs: 3.7–6.4 s (14.5–20.3 s on 13:33). One 9.9 s build of a 3-step tab carried 2.8 s of lock wait behind a run.
+- 3a on small tabs: the bioimpedance tab checks 2 of 31 call sites; `main` still checks 27 of 31 (15 inside boxes, 12 upstream).
+- 3b: `[shared_read]` lines show `replaced_inputs` read once per build (3–4 asks), `variant_configs` 36 asks → 13 reads on `main`; `[current_record] snapshot served 48 reader call(s) from 1 read(s)`.
+- 3d: `canvas_variants` 10–470 ms (0–3 variables drawn of 12 with records); variant details are no longer the largest part.
+- Step verdicts now take 0.04–0.5 s each (`step_status` TOTAL); `pipeline_variants` 1.4 s, of which `annotate` 1.2 s, is the largest single piece left.
+- Connection bug: 0 "connection is busy" in this log. A MATLAB session holding the file (16:18) gave "Can't open a connection ... with a different configuration": a separate issue (the GUI and MATLAB opened the file with different settings), not this plan's.
+- Status: Phase 3 is done for now; 3c (function hashes) is not needed. Next candidate only if asked: `pipeline_variants.annotate`.

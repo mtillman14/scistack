@@ -373,3 +373,41 @@ class TestCheckedText:
         assert entities_file._decode_error_line(exc) == 7
         assert entities_file._decode_error_line(ValueError("no location")) == 0
 
+
+
+class TestUnreadEntitiesFiles:
+    """2026-12-21: the project read src/<pkg>/scistack_entities.toml while its
+    EMG PathInputs sat in src/scistack_entities.toml; nothing said so."""
+
+    def _write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+
+    def test_the_other_file_is_named_with_its_declarations(self, tmp_path):
+        used = tmp_path / "src" / "pkg" / "scistack_entities.toml"
+        self._write(used, 'variables = ["Demographics"]\n')
+        other = tmp_path / "src" / "scistack_entities.toml"
+        self._write(
+            other,
+            """
+            variables = ["RawEMG"]
+            [path_inputs]
+            emgPath_6MWT = "{subject}/{trial}.mat"
+            """,
+        )
+        found = entities_file.unread_entities_files(tmp_path, used)
+        assert found == [(other, ["RawEMG", "emgPath_6MWT"])]
+
+    def test_the_file_that_is_read_and_a_library_are_not_counted(self, tmp_path):
+        used = tmp_path / "src" / "scistack_entities.toml"
+        self._write(used, 'variables = ["A"]\n')
+        self._write(
+            tmp_path / "src" / "lib" / "scistack_entities.toml",
+            'variables = ["B"]\n[library]\nschema_keys = ["subject"]\n',
+        )
+        assert entities_file.unread_entities_files(tmp_path, used) == []
+
+    def test_no_file_read_still_names_the_one_found(self, tmp_path):
+        self._write(tmp_path / "src" / "pkg" / "scistack_entities.toml", 'variables = ["A"]\n')
+        found = entities_file.unread_entities_files(tmp_path, None)
+        assert [names for _p, names in found] == [["A"]]

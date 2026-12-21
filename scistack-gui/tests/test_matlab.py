@@ -2444,14 +2444,19 @@ class TestCollectEdgePathInputs:
         )
         assert result["filepath"]["alternate_templates"] == alts
 
-    def test_unknown_declared_name_is_skipped(self):
+    def test_unknown_declared_name_is_refused(self):
+        """Leaving it out sent MATLAB a call with no argument, and every
+        place failed with "Not enough input arguments" (2026-12-21)."""
+        import pytest
+
         from scistack_gui.services.matlab_command_service import (
+            NodeCannotRunError,
             _collect_edge_path_inputs,
         )
 
         edges = [self._edge("pathInput__gone", "fn__load_raw", "in__filepath")]
-        result = _collect_edge_path_inputs("load_raw", {}, edges, {})
-        assert result == {}
+        with pytest.raises(NodeCannotRunError, match="not declared"):
+            _collect_edge_path_inputs("load_raw", {}, edges, {})
 
     def test_ignores_edges_for_other_functions(self):
         from scistack_gui.services.matlab_command_service import (

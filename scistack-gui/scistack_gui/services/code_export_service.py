@@ -421,10 +421,10 @@ def _generate_python_script(db, pipeline_id: str, pipeline_ids: list) -> tuple[s
     from scistack_gui.services.execution_service import (
         _discard_compiled,
         build_backend_pipeline,
-        refuse_valueless_parameters,
+        refuse_unrunnable_steps,
     )
 
-    refuse_valueless_parameters(db, pipeline_id)
+    refuse_unrunnable_steps(db, pipeline_id)
     built: dict = {}
     try:
         pipe = build_backend_pipeline(db, pipeline_id, built)

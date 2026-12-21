@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 import time
 
+import scidb
+
 logger = logging.getLogger(__name__)
 
 #: How many runs the Runs tab lists, newest first.
@@ -86,6 +88,8 @@ def list_data_tables(db) -> dict:
             "last_saved": v.last_saved,
         }
         for v in db.inspect.variables()
+        # A plot's figure is opened in Plot Studio, never as a data table.
+        if not scidb.is_figure_type(v.name)
     ]
     logger.info(
         "[side_panel] list_data_tables n=%d (superseded records kept: %s) in %.1f ms",

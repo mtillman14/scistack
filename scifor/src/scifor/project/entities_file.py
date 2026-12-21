@@ -636,6 +636,52 @@ def _project_config(start: "Path | str | None") -> "Path | None":
     return config
 
 
+def unread_entities_files(
+    root: "Path | str", used: "Path | str | None"
+) -> "list[tuple[Path, list[str]]]":
+    """Other ``scistack_entities.toml`` files under *root*'s ``src`` folder
+    (``src/`` and ``src/<package>/``) that the project does not read, each
+    with the names it declares. A library's file (one with a ``[library]``
+    table) is not counted.
+
+    2026-12-21: a project read ``src/<package>/scistack_entities.toml`` while
+    its EMG PathInputs were still declared in ``src/scistack_entities.toml``;
+    nothing said so, and runs failed as "not declared". Each file found is
+    WARNed about here, the one owner of the rule."""
+    root = Path(root)
+    src = root / "src"
+    if not src.is_dir():
+        return []
+    used_resolved = Path(used).resolve() if used else None
+    candidates = [src / DEFAULT_ENTITIES_FILENAME]
+    try:
+        candidates += sorted(p / DEFAULT_ENTITIES_FILENAME for p in src.iterdir() if p.is_dir())
+    except OSError as e:
+        Log.debug("[entities] %s not listed (%s)", src, e)
+    out: list[tuple[Path, list[str]]] = []
+    for path in candidates:
+        if not path.is_file() or (used_resolved is not None and path.resolve() == used_resolved):
+            continue
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:  # unreadable: still worth naming
+            Log.warn("[entities] another entities file %s is not read (and not valid: %s)", path, e)
+            out.append((path, []))
+            continue
+        if isinstance(data.get(LIBRARY), dict):
+            continue
+        names = parse_entities(path.read_text(encoding="utf-8"), path).names()
+        Log.warn(
+            "[entities] another entities file %s is not read (this project reads %s); "
+            "it declares %s",
+            path,
+            used or "no entities file",
+            names,
+        )
+        out.append((path, names))
+    return out
+
+
 def resolve_entities_path(
     root: "Path | str", section: "dict | None"
 ) -> "Path | None":

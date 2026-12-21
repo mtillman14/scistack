@@ -185,7 +185,7 @@ export default function FunctionNode({ id, data }: Props) {
 function PipelineFunctionNode({ id, data }: Props) {
   const { getNodes, getEdges } = useReactFlow()
   const updateNodeInternals = useUpdateNodeInternals()
-  const { currentScope } = useScope()
+  const { currentScope, breadcrumb } = useScope()
   // "+ argument": reveal a defaulted argument's port (OptionalArgumentPicker).
   const [argPickerOpen, setArgPickerOpen] = useState(false)
   const hiddenArgs = optionalPorts(data)
@@ -303,6 +303,9 @@ function PipelineFunctionNode({ id, data }: Props) {
         run_id: newRunId,
         schema_selection: data.schemaSelection ?? null,
         schema_level: data.schemaLevel ?? null,
+        // The tab the user is in: a step inside a submodule runs within
+        // that tab's "Within" (key_scope_service.node_values).
+        tab_id: breadcrumb[0]?.pipeline_id ?? null,
         run_options: runOptionsPatch
           ? { ...(data.runOptions ?? {}), ...runOptionsPatch }
           : (data.runOptions ?? null),
@@ -325,7 +328,7 @@ function PipelineFunctionNode({ id, data }: Props) {
       finishRun(newRunId, false, 0, false, message)
       setRunning(false)
     }
-  }, [id, data, getNodes, getEdges, startRun, appendLine, finishRun, pinGate, runStarted])
+  }, [id, data, getNodes, getEdges, startRun, appendLine, finishRun, pinGate, runStarted, breadcrumb])
   const handleRun = useCallback(() => { void runWith() }, [runWith])
 
   // Another component asks this node to run again (RERUN_NODE_EVENT).

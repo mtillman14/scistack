@@ -25,6 +25,9 @@ export interface PathInputNodeData {
   aliases?: PathInputAliases
   key_regex?: PathInputKeyRegex
   alternate_templates: PathInputAlternate[]
+  /** The entities file that is read, when it does not declare this
+   *  PathInput (drawn from a run's recorded template only). */
+  not_declared?: string | null
 }
 
 interface Props {
@@ -47,6 +50,12 @@ export default function PathInputNode({ data }: Props) {
       <div style={styles.label}>{data.label}</div>
 
       <div style={styles.template}>{data.template}</div>
+
+      {data.not_declared && (
+        <div style={styles.notDeclared} title={`Declare it in ${data.not_declared} to run steps it feeds`}>
+          not declared in {data.not_declared.split(/[\\/]/).slice(-2).join('/')}
+        </div>
+      )}
 
       {data.root_folder && (
         <div style={styles.rootFolder}>root: {data.root_folder}</div>
@@ -122,6 +131,12 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 3,
     padding: '1px 5px',
     color: '#fbbf24',
+  },
+  notDeclared: {
+    fontSize: 10,
+    color: '#f87171',
+    fontWeight: 600,
+    marginBottom: 3,
   },
   altBadge: {
     marginTop: 3,

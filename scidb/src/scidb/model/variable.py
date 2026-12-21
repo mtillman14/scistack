@@ -263,7 +263,10 @@ class BaseVariable(metaclass=VariableMeta):
         canvas showed a finished plot_ node red until it ran again."""
         from scidb.model.figure_identity import figure_type_by_name
 
-        return cls._all_subclasses.get(name) or figure_type_by_name(name)
+        # A figure's name always means its figure type: a plain class
+        # registered under it (2026-12-21) made a plot run refuse its own
+        # output. figure_type_by_name is None for any other name.
+        return figure_type_by_name(name) or cls._all_subclasses.get(name)
 
     @classmethod
     def unregister(cls, name: str) -> bool:

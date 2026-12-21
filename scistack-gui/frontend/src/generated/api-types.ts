@@ -2260,6 +2260,7 @@ export interface RunRequest {
   run_options?: object | null
   schema_level?: string[] | null
   schema_selection?: object | null
+  tab_id?: string | null
   variants?: object[]
 }
 /**

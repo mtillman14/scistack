@@ -498,6 +498,9 @@ def load_config(project_path: Path | None, db_path: Path) -> SciStackConfig:
     from scifor.project.entities_file import resolve_entities_path
 
     entities_file: Path | None = resolve_entities_path(project_root, section)
+    from scifor.project.entities_file import unread_entities_files
+
+    unread_entities_files(project_root, entities_file)  # WARNs per file
     if entities_file is None:
         logger.info(
             "[config] No entities file for %s (no entities_file key and no "

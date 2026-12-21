@@ -81,6 +81,122 @@ def _parameter_blocker(resolved) -> "str | None":
     return "; ".join(p for name in sorted(names) if (p := value_problem(name, declared, rejected)))
 
 
+def _path_input_blocker(resolved) -> "str | None":
+    """Why the wiring's PathInputs give it nothing to read, or None: every
+    PathInput drawn into an argument must be declared now. One drawn only
+    from a run's recorded template used to be LEFT OUT of a MATLAB call,
+    which then failed at every place with "Not enough input arguments"
+    (2026-12-21, emgPath_6MWT)."""
+    from scistack_gui.domain.edge_resolver import path_input_names
+    from scistack_gui.project import registry
+
+    declared = registry.get_path_inputs_registry()
+    missing = sorted(
+        {n for ref in resolved.path_input_params.values() for n in path_input_names(ref)}
+        - set(declared)
+    )
+    if not missing:
+        return None
+    cfg = registry._config
+    where = getattr(cfg, "entities_file", None) or "the entities file"
+    return (
+        f"PathInput(s) {', '.join(repr(n) for n in missing)} "
+        f"{'is' if len(missing) == 1 else 'are'} not declared in {where} "
+        "(the canvas draws it from an earlier run only)"
+    )
+
+
+def _target_inputs(targets) -> "tuple[set[str], list]":
+    """``(variable type names, PathInput objects)`` the targets read."""
+    from scistack_gui.domain.edge_resolver import (
+        BINDING_MERGE,
+        BINDING_PATHINPUT,
+        BINDING_VARIABLE,
+        path_input_names,
+    )
+    from scistack_gui.project import registry
+
+    registry_pis = registry.get_path_inputs_registry()
+    type_names: set[str] = set()
+    path_inputs: list = []
+    for t in targets or []:
+        for binding in (t.get("bindings") or {}).values():
+            kind, ref = binding.get("kind"), binding.get("ref")
+            if kind == BINDING_VARIABLE:
+                type_names.update(ref if isinstance(ref, (list, tuple)) else [ref])
+            elif kind == BINDING_MERGE:
+                type_names.update(ref.get("tables") or [])
+            elif kind == BINDING_PATHINPUT:
+                path_inputs.extend(
+                    registry_pis[n] for n in path_input_names(ref) if n in registry_pis
+                )
+    return {str(n) for n in type_names if n}, path_inputs
+
+
+def run_preflight(
+    db, node_id: "str | None", function_name: str, targets, level=None, rule=None,
+    produced: "set[str] | None" = None, tab: "str | None" = None,
+) -> "str | None":
+    """Why a run of *function_name* would find nothing to work on, checked
+    BEFORE it starts, or None. Both run routes (Python, MATLAB) ask here.
+
+    * an input Variable with no data within the tab's scope ("Within"),
+      unless an earlier step of the same run makes it (*produced*);
+    * a schema key the node STATES (D2, 2026-12-21) that has no values: not
+      in the database, not named by a PathInput template the step reads
+      (a loader finds them on disk), not stated by the tab's scope.
+
+    A loader in a scope with no data yet (Within task=6MWT, no 6MWT record)
+    is never refused: it reads files, not Variables, and the scope names
+    its task. Making that data is what the run is for.
+
+    Undeclared PathInputs and Parameters are wiring (:func:`_wiring_blocker`).
+    """
+    from scidb import types_without_data
+    from scidb.run.schema_level import RULE_STATED, path_input_level
+
+    from scistack_gui.services import key_scope_service
+
+    scope = key_scope_service.node_values(db, node_id, tab=tab) if node_id else {}
+    type_names, path_inputs = _target_inputs(targets)
+    problems: list[str] = []
+    wanted = sorted(type_names - set(produced or ()))
+    try:
+        empty = types_without_data(wanted, scope, db) if wanted else []
+    except Exception as exc:  # noqa: BLE001 - a check, never the run's failure
+        logger.warning("[preflight] %s: data check skipped (%r)", function_name, exc)
+        empty = []
+    if empty:
+        where = f" within {', '.join(f'{k} = {chr(44).join(v)}' for k, v in scope.items())}" if scope else ""
+        problems.append(
+            f"{', '.join(empty)} {'has' if len(empty) == 1 else 'have'} no data{where} "
+            "(run the step that makes it first)"
+        )
+    if level is not None and rule == RULE_STATED:
+        schema_keys = list(db.dataset_schema_keys)
+        from_files: set[str] = set()
+        for pi in path_inputs:
+            from_files |= set(path_input_level(pi, schema_keys) or [])
+        valueless = [
+            k for k in level.keys
+            if k not in from_files and k not in scope and not db.distinct_schema_values(k)
+        ]
+        if valueless:
+            problems.append(
+                f"the stated key(s) {', '.join(valueless)} have no values in the "
+                "database and no file template names them (untick them in the "
+                "node's settings)"
+            )
+    if problems:
+        logger.warning("[preflight] %s (node %s): refused — %s", function_name, node_id or "-", problems)
+        return "; ".join(problems)
+    logger.info(
+        "[preflight] %s (node %s): ok (%d input variable(s), %d PathInput(s), scope %s)",
+        function_name, node_id or "-", len(type_names), len(path_inputs), scope or "none",
+    )
+    return None
+
+
 def _db_path_input_params(db, function_name: str) -> dict[str, dict[str, str]]:
     """``{call_id: {param_name: declared PathInput name}}`` for *function_name*
     from real DB history.
@@ -776,7 +892,7 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
                     "no variable on the canvas that places it)"
                 )
         else:
-            reason = _parameter_blocker(resolved)
+            reason = _path_input_blocker(resolved) or _parameter_blocker(resolved)
             if reason is None:
                 return None
     logger.info(
@@ -832,25 +948,39 @@ def _stated_wiring(db, node_id: str, function_name: str, view):
     return with_implicit_figure(db, node_id, function_name, resolved)
 
 
-def refuse_valueless_parameters(db, pipeline_id: str) -> None:
-    """Stop a whole-pipeline run, script or export when a Parameter feeding one
-    of its steps has no value. Its step has no targets, so without this the run
-    would leave it out and report success. The plan lists it as skipped
-    instead (:func:`plan_pipeline`)."""
+def refuse_unrunnable_steps(db, pipeline_id: str) -> None:
+    """Stop a whole-pipeline run, script or export before it starts when one
+    of its steps cannot run: a PathInput or Parameter feeding it is not
+    declared or has no value, or an input Variable has no data within the
+    scope and no earlier step of the pipeline makes it (:func:`run_preflight`).
+    Such a step has no targets, so without this the run would leave it out
+    and report success. The plan lists it as skipped instead
+    (:func:`plan_pipeline`)."""
     from scistack_gui.domain.parameter_values import ParameterValueError
 
-    problems: list[str] = []
+    steps = []
     for step in scope_steps(db, pipeline_id):
         view, meta = _node_meta(
-            db, step["node_id"], caller=f"refuse_valueless_parameters({pipeline_id})"
+            db, step["node_id"], caller=f"refuse_unrunnable_steps({pipeline_id})"
         )
         if meta is None:
             continue
-        resolved = _stated_wiring(db, step["node_id"], step["function"], view)
-        problem = _parameter_blocker(resolved)
+        steps.append((step, view, _stated_wiring(db, step["node_id"], step["function"], view)))
+    produced = {t for _s, _v, resolved in steps for t in resolved.output_types}
+
+    problems: list[str] = []
+    for step, view, resolved in steps:
+        problem = _path_input_blocker(resolved) or _parameter_blocker(resolved)
         # Only when it is THE reason: a step cut off from its inputs is
         # skipped for that, whatever its Parameters hold.
         if problem and _wiring_blocker(step["node_id"], step["function"], view, resolved) == problem:
+            problems.append(f"'{step['function']}': {problem}")
+            continue
+        problem = run_preflight(
+            db, step["node_id"], step["function"], [{"bindings": resolved.bindings}],
+            produced=produced,
+        )
+        if problem:
             problems.append(f"'{step['function']}': {problem}")
     if problems:
         logger.warning("[execution] pipeline %s refused: %s", pipeline_id, problems)
@@ -3054,7 +3184,7 @@ def run_pipeline(
             f"PathInput(s) {', '.join(roots)} have no root folder in this project: set "
             "where the files are (sidebar → PathInputs → root folder) before running"
         )
-    refuse_valueless_parameters(db, pipeline_id)
+    refuse_unrunnable_steps(db, pipeline_id)
     built: dict = {}
     rendered: list = []
     pipe = None

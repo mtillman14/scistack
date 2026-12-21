@@ -60,6 +60,7 @@ from scidb.model.figure_identity import (
     FigureRecord,
     default_output_name,
     implicit_figure_type_name,
+    is_figure_type,
     load_figure,
     next_instance_name,
     takes_argument,
@@ -168,6 +169,7 @@ from scidb.store.canvas_facts import within as within_canvas_facts
 # holds, the ambient scope merged into `locations`, a scope's key chain, the
 # values scoped orders name, and why a parameter name is refused.
 from scidb.store.key_scope import known_values as key_scope_known_values
+from scidb.store.key_scope import types_without_data
 from scidb.store.key_scope import with_scope as with_key_scope
 from scidb.store.key_orders import chain_for as key_chain_for
 from scidb.store.key_orders import stated_values as key_order_stated_values
@@ -370,6 +372,7 @@ __all__ = [
     "FigureRecord",
     "load_figure",
     "implicit_figure_type_name",
+    "is_figure_type",
     "default_output_name",
     "next_instance_name",
     "takes_argument",
@@ -412,6 +415,7 @@ __all__ = [
     "key_scopes",
     "set_key_scope",
     "within_key_scope",
+    "types_without_data",
     # What a canvas says about recorded Parameter values (scidb.store.canvas_facts)
     "within_canvas_facts",
     "with_key_scope",

@@ -46,6 +46,12 @@ def fn_arguments(fn_name: str) -> list:
     return registry.function_arguments(fn_name) or []
 
 
+def _entities_file_name() -> "str | None":
+    """The entities file this project reads (``registry._config``), as text."""
+    cfg = registry._config
+    return str(cfg.entities_file) if cfg is not None and cfg.entities_file is not None else None
+
+
 def _figure_output_setting(data: dict) -> dict:
     """A ``plot_`` node's Output section, from its graph data: where its figure
     is saved and what it is called (``pathoutput_inputs.figure_output``, as a
@@ -1490,7 +1496,7 @@ def build_graph(
         entities_file,
     )
     const_node_count = len(nodes) - var_node_count
-    nodes += gb.build_path_input_nodes(agg.path_inputs)
+    nodes += gb.build_path_input_nodes(agg.path_inputs, _entities_file_name())
     # Merge nodes history recorded (docs/claude/merge-node.md). The node's own
     # setting (config mergeHow, written by the panel or by adoption) is what
     # the next canvas run uses, so it is what the node shows.

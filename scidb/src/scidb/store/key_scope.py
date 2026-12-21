@@ -209,6 +209,34 @@ def sql_predicate(values: "Mapping[str, Sequence[str]]", alias: str = "s") -> tu
     return (" AND ".join(parts) or "TRUE"), params
 
 
+def types_without_data(
+    type_names: Sequence[str], values: "Mapping[str, Sequence[str]] | None" = None, db=None
+) -> list[str]:
+    """The names in *type_names* with no included record inside the scope
+    *values* (none: anywhere). A step reading one has nothing to run on there,
+    so a run is refused before it starts rather than finishing with every
+    place "no data" (2026-12-21: RawEMG within task=6MWT)."""
+    from scidb.store.record_exclusion import not_excluded_sql
+
+    names = sorted({str(t) for t in type_names if t})
+    if not names:
+        return []
+    duck = _duck_of(db)
+    if not (duck.table_exists("_record") and duck.table_exists("_schema")):
+        return names
+    where, params = sql_predicate(normalize(values))
+    marks = ", ".join("?" for _ in names)
+    rows = duck.fetchall(
+        "SELECT DISTINCT r.type FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "  # noqa: S608
+        f"WHERE r.type IN ({marks}) AND {not_excluded_sql('r')} AND {where}",
+        [*names, *params],
+    )
+    have = {r[0] for r in rows}
+    missing = [n for n in names if n not in have]
+    Log.debug(f"[key_scope] types_without_data within {describe(normalize(values))}: {missing}")
+    return missing
+
+
 def with_scope(locations: Any = None, values: "Mapping[str, Sequence[str]] | None" = None) -> Any:
     """*locations* (a ``for_each`` / ``step_status`` ``locations=`` selection)
     narrowed to the scope *values* (default: the ambient one). No scope:

@@ -172,12 +172,23 @@ def _stored_types(db, type_name: str) -> dict[str, str]:
 
 
 def _variable_class(type_name: str) -> type:
-    """The loaded class, or a stand-in when none is imported (the CLI). The
-    loader needs only the name unless the variable has custom serialization."""
+    """The class called *type_name* (``BaseVariable.get_subclass_by_name``,
+    which also knows a plot's figure type), or a stand-in when none is
+    imported (the CLI). The loader needs only the name unless the variable
+    has custom serialization.
+
+    The stand-in is never registered: a registered stand-in named like a
+    figure took that name from the figure type, and the next plot run was
+    refused (2026-12-21, ``Figure_joint_rom``)."""
     from scidb.model.variable import BaseVariable
 
-    known = BaseVariable._all_subclasses.get(type_name)
-    return known if known is not None else type(type_name, (BaseVariable,), {})
+    known = BaseVariable.get_subclass_by_name(type_name)
+    if known is not None:
+        return known
+    stand_in = type(type_name, (BaseVariable,), {})
+    if BaseVariable._all_subclasses.get(type_name) is stand_in:
+        BaseVariable.unregister(type_name)
+    return stand_in
 
 
 def data_preview(

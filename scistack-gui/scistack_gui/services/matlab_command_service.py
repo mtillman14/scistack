@@ -472,12 +472,12 @@ def _collect_edge_path_inputs(
         declared = [n for n in path_input_names(ref) if n in saved_pis]
         missing = [n for n in path_input_names(ref) if n not in saved_pis]
         if missing:
-            logger.warning(
-                "generate_matlab_command: %s: '%s' is wired to PathInput(s) %s "
-                "that are no longer declared — left out",
-                function_name,
-                param_name,
-                missing,
+            # Refused before here (execution_service._path_input_blocker);
+            # leaving it out sent MATLAB a call with no argument, and every
+            # place failed with "Not enough input arguments" (2026-12-21).
+            raise NodeCannotRunError(
+                f"'{function_name}' can't run: '{param_name}' is wired to "
+                f"PathInput(s) {missing} that are not declared."
             )
         if declared:
             out[param_name] = _declared_path_inputs(declared, saved_pis)
@@ -977,14 +977,23 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
     # Resolved by the one owner, exactly as a Python Run of this node
     # would (cleanup-audit F22): never a raw null the generator used to
     # read as "every key".
-    resolved_level = default_schema_level(
+    resolved_level, _level_rule = default_schema_level(
         db,
         function_name,
         fn_variants,
         stated=params.get("schema_level"),
         node_id=_node_id,
         route="matlab run",
-    )[0]
+    )
+    from scistack_gui.services.execution_service import run_preflight
+
+    _problem = run_preflight(
+        db, _node_id, function_name, fn_variants, resolved_level, _level_rule,
+        tab=params.get("tab_id"),
+    )
+    if _problem:
+        logger.info("generate_matlab_command: refused, no script sent: %s", _problem)
+        raise NodeCannotRunError(f"'{function_name}' can't run: {_problem}.")
 
     cmd = _fmt(
         function_name=function_name,
@@ -1032,7 +1041,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         # The node's step name (Q6), so a MATLAB run is named like the node.
         step=_step_name_of(db, _node_id) if _node_id else None,
         # The key scope of the tab the node sits on (`task = ROM`).
-        key_scope=key_scope_service.node_values(db, _node_id) or None,
+        key_scope=key_scope_service.node_values(db, _node_id, tab=params.get("tab_id")) or None,
         canvas_facts=canvas_facts_service.on_node(db, _node_id) or None,
     )
     logger.info(
@@ -1179,9 +1188,9 @@ def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict
         generate_matlab_pipeline_command as _fmt,
         path_output_entries,
     )
-    from scistack_gui.services.execution_service import refuse_valueless_parameters
+    from scistack_gui.services.execution_service import refuse_unrunnable_steps
 
-    refuse_valueless_parameters(db, pipeline_id)
+    refuse_unrunnable_steps(db, pipeline_id)
 
     from scistack_gui.runtime.db import get_db_path
     from scistack_gui.domain.graph_builder import path_input_display

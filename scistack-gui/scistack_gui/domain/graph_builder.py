@@ -967,7 +967,13 @@ def convert_scidb_path_inputs(
                         "alternate_templates": [],
                     }
                 )
-                result[pi_name] = {**display, "functions": {membership}}
+                result[pi_name] = {
+                    **display,
+                    "functions": {membership},
+                    # Drawn from a run's recorded template only: nothing
+                    # declares it, so a run fed by it is refused.
+                    "not_declared": pi_name not in path_input_registry,
+                }
             else:
                 existing["functions"].add(membership)
     return result
@@ -1662,7 +1668,9 @@ def build_parameter_nodes(
     return nodes
 
 
-def build_path_input_nodes(path_inputs: dict[str, dict]) -> list[dict]:
+def build_path_input_nodes(
+    path_inputs: dict[str, dict], entities_file: "str | None" = None
+) -> list[dict]:
     """Build React Flow path input nodes.
 
     ``path_inputs`` is keyed by the PathInput's SOURCE-DECLARED name (see
@@ -1670,11 +1678,23 @@ def build_path_input_nodes(path_inputs: dict[str, dict]) -> list[dict]:
     ``seed_undiscovered_path_inputs``) — no longer the function parameter
     name, and no longer layout.json-authored (see
     ``docs/claude/code-discovery-categories.md``).
+
+    A PathInput nothing declares now (drawn from a run's recorded template)
+    carries ``not_declared``: the entities file that is read
+    (*entities_file*), so the node can say where it is missing.
     """
     logger.info(
         "[graph_builder] build_path_input_nodes: building %d path input node(s)",
         len(path_inputs),
     )
+    undeclared = sorted(n for n, pi in path_inputs.items() if pi.get("not_declared"))
+    if undeclared:
+        logger.warning(
+            "[graph_builder] PathInput(s) %s are drawn from recorded runs but not "
+            "declared in %s: a run fed by them is refused until they are",
+            undeclared,
+            entities_file or "any entities file",
+        )
     nodes = []
     for pi_name in sorted(path_inputs.keys()):
         pi = path_inputs[pi_name]
@@ -1696,6 +1716,9 @@ def build_path_input_nodes(path_inputs: dict[str, dict]) -> list[dict]:
                     # draws no edge but has run, so it is not declared-only
                     # ("recorded", group_call_sites_by_wiring).
                     DECLARED_ONLY: not (pi.get("functions") or pi.get("recorded")),
+                    "not_declared": (entities_file or "the entities file")
+                    if pi.get("not_declared")
+                    else None,
                 },
             }
         )

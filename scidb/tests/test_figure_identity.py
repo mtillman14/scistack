@@ -235,3 +235,49 @@ def test_duplicate_named_step_in_pipeline_is_refused(db, tmp_path):
         _run(db, tmp_path, "other", "A")  # another name: fine
         with pytest.raises(ValueError, match="give one a different name|Give one a different name"):
             _run(db, tmp_path, "same", "B")
+
+
+class TestPlainClassUnderAFigureName:
+    """2026-12-21: opening Figure_joint_rom in the data view registered a
+    plain class with that name; the next run of plot_joint_rom resolved its
+    output by name, got the plain class, and was refused ("takes no
+    outputs="). A figure's name always means its figure type."""
+
+    def test_preview_class_of_a_figure_is_the_figure_type(self, db, tmp_path):
+        from scidb.inspect.preview import _variable_class
+
+        _seed()
+        _run(db, tmp_path, "seen", None)
+        cls = _variable_class(figure_type_name("seen"))
+        assert issubclass(cls, FigureRecord)
+        assert cls is figure_type("seen")
+
+    def test_a_stand_in_is_never_registered(self):
+        from scidb.inspect.preview import _variable_class
+
+        cls = _variable_class("NothingDeclaresThis")
+        assert cls.__name__ == "NothingDeclaresThis"
+        assert BaseVariable._all_subclasses.get("NothingDeclaresThis") is None
+
+    def test_rerun_after_a_plain_class_took_the_name(self, db, tmp_path):
+        _seed()
+        _run(db, tmp_path, "taken", None)
+        name = figure_type_name("taken")
+        type(name, (BaseVariable,), {})  # what the old data view did
+        resolved = BaseVariable.get_subclass_by_name(name)
+        assert issubclass(resolved, FigureRecord)
+        assert figure_type("taken") is resolved
+        # The canvas re-run passes the recorded output by name.
+        _run(db, tmp_path, "taken", "again", outputs=[resolved])
+        assert load_figure("taken", subject="1").data.endswith("1.png")
+
+    def test_data_view_refuses_a_figure(self, db, tmp_path):
+        from scidb.provenance.data_view import data_view
+
+        _seed()
+        _run(db, tmp_path, "pic", None)
+        with pytest.raises(ValueError, match="open it in Plot Studio"):
+            data_view(db, [figure_type_name("pic")])
+        shown = [c["variable"] for c in data_view(db)["columns"]]
+        assert figure_type_name("pic") not in shown
+        assert "StepLen" in shown
