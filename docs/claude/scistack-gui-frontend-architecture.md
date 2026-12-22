@@ -244,6 +244,16 @@ returns `null` when `breadcrumb.length === 1`. (The Run-endpoints panel
 and sidebar Pipelines section are new-by-requirement chrome — the
 parity rule as applied means: existing elements unchanged.)
 
+**One refresh out, at most one waiting.** Anything that rebuilds on
+`dag_updated` goes through `LatestOnly` (`DAG/latestOnly.ts`): the canvas
+since 2026-12-18, the Data view (`DataViewPopup`) since 2026-12-22. Without
+it every notice sends its own build while the earlier ones still run, all on
+one database connection. The waiting one starts after the one out ends, so it
+reads every change made meanwhile, and it runs the CURRENT fetch, so it asks
+for what is open then. An answer for a view the user has left is dropped.
+Tests: `latestOnly.test.ts`, `tests/e2e/test_gui_tab_switch_journey.py`,
+`tests/e2e/test_data_view_reload_journey.py`.
+
 ## Sidebar
 
 Tabs: Runs / Edit / Project, plus an auto-activated Node tab when a

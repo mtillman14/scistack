@@ -20,11 +20,12 @@
  * Locations and Expected locations as GUI entry points (those stay hidden).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { callBackend, isVSCodeMode } from '../../api'
 import { askConfirm, askText, showMessage } from '../dialogs'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { overlay } from '../modalStyles'
+import { LatestOnly } from '../DAG/latestOnly'
 import {
   allRowIds,
   buildRows,
@@ -141,30 +142,61 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     setVariables(next)
   }
 
-  const load = useCallback(() => {
+  const fetchView = async (trigger: string, coalesced: number) => {
+    if (!mounted.current) return
     const t0 = performance.now()
     const one = variables && variables.length === 1 ? variables[0] : null
     const variants = one && variant !== undefined ? { [one]: variant } : null
     const where = one ? whereSent.filter(w => !isBlankWhere(w)) : []
-    callBackend('data_view', { part: 'view', variables, variants, ...(where.length ? { where } : {}) })
-      .then(raw => {
-        const r = raw as DataViewReply
-        setReply(r)
-        setError(null)
-        console.info(
-          `[DataView] ${r.columns.length} column(s), ${r.locations.length} row location(s) in ${Math.round(performance.now() - t0)} ms`
-          + (r.variant ? `; variant ${r.variant.choices.find(c => c.card_id === r.variant!.selected_card_id)?.label ?? 'all pooled'}` : '')
-          + (r.table ? `; table ${r.table.rows.length} of ${r.table.n_rows} row(s)${where.length ? `, where ${where.length} filter(s)` : ''}` : ''),
-        )
-      })
-      .catch(err => setError((err as Error).message))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variablesKey, variantKey, whereKey])
+    // The view was closed, or asks for something else now (another variable,
+    // variant or filter): the load for that is waiting, so drop this answer.
+    const left = () => {
+      if (mounted.current && shownKey.current === viewKey) return false
+      console.info(`[DataView] load (${trigger}) dropped after ${Math.round(performance.now() - t0)} ms: the view moved on`)
+      return true
+    }
+    try {
+      const r = await callBackend('data_view', {
+        part: 'view', variables, variants, ...(where.length ? { where } : {}),
+      }) as DataViewReply
+      if (left()) return
+      setReply(r)
+      setError(null)
+      console.info(
+        `[DataView] ${r.columns.length} column(s), ${r.locations.length} row location(s) in ${Math.round(performance.now() - t0)} ms (${trigger}`
+        + `${coalesced ? `, stood in for ${coalesced} more` : ''})`
+        + (r.variant ? `; variant ${r.variant.choices.find(c => c.card_id === r.variant!.selected_card_id)?.label ?? 'all pooled'}` : '')
+        + (r.table ? `; table ${r.table.rows.length} of ${r.table.n_rows} row(s)${where.length ? `, where ${where.length} filter(s)` : ''}` : ''),
+      )
+    } catch (err) {
+      if (!left()) setError((err as Error).message)
+    }
+  }
 
-  useEffect(() => { load() }, [load])
+  // One load out and at most one waiting, as on the canvas (LatestOnly). Until
+  // 2026-12-22 every exclusion, delete and `dag_updated` sent its own load
+  // while the earlier ones were still being built (scistack-debug.log). The
+  // waiting one runs the fetch current THEN, so it asks for the open view.
+  const viewKey = JSON.stringify([variablesKey, variantKey, whereKey])
+  const shownKey = useRef(viewKey)
+  shownKey.current = viewKey
+  const fetchRef = useRef(fetchView)
+  fetchRef.current = fetchView
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const gate = useRef<LatestOnly | null>(null)
+  if (gate.current === null) {
+    gate.current = new LatestOnly((trigger, coalesced) => fetchRef.current(trigger, coalesced))
+  }
+  const load = useCallback((trigger: string = 'change here') => gate.current!.request(trigger), [])
+
+  useEffect(() => { load('view') }, [load, viewKey])
   useBackendMessage(useCallback((msg) => {
     const kind = (msg.type ?? msg.method) as string | undefined
-    if (kind === 'dag_updated' || kind === 'run_done') load()
+    if (kind === 'dag_updated' || kind === 'run_done') load(kind)
   }, [load]))
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }

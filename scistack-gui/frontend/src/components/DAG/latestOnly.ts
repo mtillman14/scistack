@@ -1,5 +1,6 @@
 /**
- * One canvas refresh at a time, with at most one more waiting.
+ * One refresh at a time, with at most one more waiting. Used by the canvas
+ * (PipelineDAG) and the Data view (DataViewPopup), one gate each.
  *
  * 2026-12-18 (scistack-debug.log): switching hypothesis tabs took minutes.
  * Each tab switch and each `dag_updated` sent its own get_pipeline while the
@@ -45,7 +46,7 @@ export class LatestOnly {
     try {
       await this.run(trigger, coalesced)
     } catch (err) {
-      console.warn(`[canvas] refresh (${trigger}) failed`, err)
+      console.warn(`[refresh] ${trigger} failed`, err)
     } finally {
       this.running = false
       const next = this.waiting
