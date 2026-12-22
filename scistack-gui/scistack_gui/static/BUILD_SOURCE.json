@@ -1,7 +1,7 @@
 {
- "hash": "7553d257284169f94a226c248320c502509979fd4195bae9da6f7b0bd9aa87db",
+ "hash": "5ea4ea2a98d15e527cf931a9099cc18b3c65050b311fa97910b0b8360d4e0902",
  "target": "standalone",
- "commit": "c3d7a8ce-dirty",
+ "commit": "57495cd0-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -16,7 +16,7 @@
   "src/components/ClientErrorBoundary.tsx": "252bc62a66dfff98b0c8be42609115d234326cf1e6b3cffea2e7ed4e12e93a0c",
   "src/components/DAG/Breadcrumb.tsx": "d416c956280be7319e68c0ae4c1d19c48ba148f68656a8b3920fdc322880af30",
   "src/components/DAG/ClearDataDialog.tsx": "5c519e7df50098e866f96e26634249c953128bb1c55ce052fbc7a92255ca9f70",
-  "src/components/DAG/FunctionNode.tsx": "3e11d1643958db3e76145aee9f105f701bf46d97c0c9bab85085b71b7085875c",
+  "src/components/DAG/FunctionNode.tsx": "4e59183a41ce35b8dec732a7c0b9fa507ab826ac794911ede81192e8471ae6c3",
   "src/components/DAG/GlueNode.tsx": "413f8f0e4dfbcfd0a2befbd3dcf566df2ca359b9d43a6d83cdd8c44b7fc77c50",
   "src/components/DAG/MergeNode.tsx": "a01bbcde6b327e52e9d36176e2a5241de319f79d99326336745b5bbe6fdc26c7",
   "src/components/DAG/OptionalArgumentPicker.tsx": "070d360a96bee2776f39a99185e7634d8b964f67e9c19fdb4fb0420830531385",
@@ -41,7 +41,7 @@
   "src/components/DAG/portDefaults.ts": "a5f13fba4098397028f9bac8aaa5b725936278b8183669e19c12701771f45fe7",
   "src/components/DAG/runFailures.ts": "358c11285c540a6eeea6c260e1e9e85c2b063c43c243bd3b201de3f087c73f5c",
   "src/components/DAG/runStateStyles.ts": "6e0287652b51998e879c826378f653c776912e9f4fef2a1f98cb08515eaa6993",
-  "src/components/DAG/stepVerdict.ts": "d36b0b603e2f20d6c20088b202abf98340ffbf39569debbe3d5c12679780b3d9",
+  "src/components/DAG/stepVerdict.ts": "cb751137340778580f2efa0b724d472604e8c331dc238c2936a30ec8cfbcc279",
   "src/components/DAG/variableNodeText.ts": "471451a2368d676791da0a69575d5aee0ba1c7f161d128f9b30c7719e80a091b",
   "src/components/DAG/variantRowText.ts": "02215e9f7304fd519485f196ac025f42eb14e4a56d8846d4e48ec564489fec0f",
   "src/components/DataPreview/DataPreviewPopup.tsx": "c306f7885d59abeb960603e21627f52cf1c09263c78a51244b7c1dbd38be04c4",
