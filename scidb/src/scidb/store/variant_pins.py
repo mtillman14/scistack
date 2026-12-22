@@ -382,12 +382,10 @@ def forget_type_graph(duck) -> None:
 def _type_parents(duck) -> dict[str, set]:
     """``{variable type: {direct input variable types}}`` from the graph.
 
-    A glued input reports its SOURCE type, matching how ``pipeline_structure``
-    describes type flow. Two queries plus one glue lookup, cached on the
-    invocation count.
+    ``provenance.query.direct_input_types`` (the owner) over every recorded
+    call, cached on the invocation count.
     """
     from scidb.provenance import query as pq
-    from scidb.provenance.graph import GLUE_TYPE, NON_VARIABLE_INPUT_TYPES
 
     (count,) = duck.fetchone("SELECT COUNT(*) FROM _invocation")
     cached = getattr(duck, _TYPE_GRAPH_ATTR, None)
@@ -395,25 +393,7 @@ def _type_parents(duck) -> dict[str, set]:
         Log.debug(f"variant_pins: type graph cache hit ({count} invocations)")
         return cached[1]
     t0 = time.perf_counter()
-    rows = duck.fetchall(
-        "SELECT DISTINCT ro.type, ri.type, "
-        "CASE WHEN ri.type = ? THEN ii.input_record_id END "
-        "FROM _invocation_input ii "
-        "JOIN _record ri ON ri.record_id = ii.input_record_id "
-        "JOIN _invocation_output io ON io.invocation_id = ii.invocation_id "
-        "JOIN _record ro ON ro.record_id = io.output_record_id "
-        f"WHERE ri.type NOT IN {pq._types_sql(NON_VARIABLE_INPUT_TYPES)}",
-        [GLUE_TYPE, *NON_VARIABLE_INPUT_TYPES],
-    )
-    glue_rids = [g for _o, _i, g in rows if g is not None]
-    glue_src = pq.glue_source_batch(duck, glue_rids) if glue_rids else {}
-    parents: dict[str, set] = {}
-    for out_type, in_type, glue_rid in rows:
-        if glue_rid is not None:
-            in_type = (glue_src.get(glue_rid) or {}).get("variable_type") or in_type
-        if in_type == out_type or in_type == GLUE_TYPE:
-            continue
-        parents.setdefault(out_type, set()).add(in_type)
+    parents = pq.direct_input_types(duck)
     try:
         setattr(duck, _TYPE_GRAPH_ATTR, (count, parents))
     except AttributeError:  # pragma: no cover - a slotted connection: no cache

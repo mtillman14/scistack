@@ -278,7 +278,7 @@ def _leaf_states_from_status(
     unlisted = [combo for combo in present if combo not in leaves]
     if unlisted:
         exclusions = governing_exclusions(
-            [dict(c) for c in unlisted], schema_keys, db, variables=[name]
+            [dict(c) for c in unlisted], schema_keys, db, outputs=[name]
         )
         for combo, exclusion in zip(unlisted, exclusions, strict=True):
             leaves[combo] = "green" if exclusion is None else "grey"

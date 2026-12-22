@@ -24,9 +24,9 @@ A row with a scope
 says "this variable is bad or absent here"; a row without one is a bad
 trial, out of everything. Asked about variable V, the rows that compete are
 the unscoped ones and those scoped to V, under the same most-specific rule.
-A step skips a location excluded for any variable it reads or writes, and
-its outputs read excluded "inherited from <input>" there
-(:func:`governing_exclusions`). "Mark missing as expected" is a scoped
+The exclusion carries to everything computed from V, however far down, where
+it reads "inherited from V"; an include scoped to a later variable stops it
+there (:func:`governing_exclusions`, the rule). "Mark missing as expected" is a scoped
 exclusion with :data:`MARKED_MISSING_REASON`, "mark present as expected" a
 scoped include with :data:`MARKED_PRESENT_REASON` (:func:`mark_missing_expected`,
 :func:`mark_present_expected`).
@@ -72,8 +72,8 @@ def exclude_schema(
         reason: Human-readable explanation of why this data is excluded.
         db: DatabaseManager (defaults to ``get_database()``).
         variable: Optional variable (class or name) the exclusion is scoped
-            to: only that variable is bad or absent here. Every step that
-            reads it skips the location. ``None`` = out of everything.
+            to: that variable is bad or absent here, and so is everything
+            computed from it. ``None`` = out of everything.
         **schema_keys: Schema key values identifying the combination to exclude.
 
     Raises:
@@ -121,8 +121,9 @@ def include_schema(
         reason: Human-readable explanation of why this data is re-included.
         db: DatabaseManager (defaults to ``get_database()``).
         variable: Optional variable (class or name) the include is scoped to:
-            it re-includes the location for that variable only, against an
-            exclusion of everything or of that variable.
+            it re-includes the location for that variable and what is computed
+            from it, against an exclusion of everything, of that variable, or
+            one inherited from upstream.
         **schema_keys: Schema key values identifying the combination to include.
 
     Raises:
@@ -155,6 +156,9 @@ def include_schema(
         )
     )
     if governing is None or governing.included:
+        if _inherited_exclusion(db, keyset, scope) is not None:
+            _insert_row(db, schema_keys, status=True, reason=reason, variable=scope)
+            return
         _refuse_if_scoped_elsewhere(db, keyset, scope)
     if governing is None:
         raise ValueError(
@@ -166,6 +170,19 @@ def include_schema(
         raise ValueError(f"Schema combination {schema_keys!r} is already included.")
 
     _insert_row(db, schema_keys, status=True, reason=reason, variable=scope)
+
+
+def _inherited_exclusion(db, keyset: dict, scope: str | None) -> Exclusion | None:
+    """The exclusion *scope* inherits at *keyset* from something upstream: what
+    an include scoped to it would stop."""
+    if scope is None:
+        return None
+    (found,) = governing_exclusions([keyset], db.dataset_schema_keys, db, outputs=[scope])
+    if found is not None:
+        from scidb.model.log import Log
+
+        Log.info(f"[exclusions] {scope} at {keyset}: excluded, {found.describe(scope)}")
+    return found
 
 
 def _refuse_if_scoped_elsewhere(db, keyset: dict, scope: str | None) -> None:
@@ -227,11 +244,9 @@ def mark_present_expected_dict(
     db = _get_db(db)
     _validate_keys(db, schema_keys)
     scope = variable_scope(variable)
-    (governing,) = governing_overrides(
-        [{k: str(v) for k, v in schema_keys.items()}],
-        db.dataset_schema_keys, db, variable=scope,
-    )
-    if governing is None or governing.included:
+    keyset = {k: str(v) for k, v in schema_keys.items()}
+    (governing,) = governing_overrides([keyset], db.dataset_schema_keys, db, variable=scope)
+    if (governing is None or governing.included) and _inherited_exclusion(db, keyset, scope) is None:
         from scidb.model.log import Log
 
         Log.info(
@@ -435,19 +450,22 @@ def _override_rows(db: DatabaseManager, schema_keys_order: list[str]) -> list[Ov
 @dataclass(frozen=True)
 class Exclusion:
     """Why one location is left out for a step: the row that excludes it,
-    and the variable whose scope it came from (``inherited_from`` names an
-    input of the step when that is where the exclusion lives)."""
+    and the variable whose scope it came from (``inherited_from`` names it
+    when that is something upstream, however far)."""
 
     override: Override
     #: The variable the excluding scope belongs to; None = everything.
     scope: str | None
+    #: The variables it came through, nearest first, ending with ``scope``.
+    #: Empty when the row is the asked variable's own, or global.
+    via: tuple[str, ...] = ()
 
     @property
     def reason(self) -> str:
         return self.override.reason
 
     def inherited_from(self, variable: str | None) -> str | None:
-        """The input this exclusion is inherited from, when asked about
+        """The variable this exclusion is inherited from, when asked about
         *variable* (an output): None when it is global or *variable*'s own."""
         if self.scope is None or self.scope == variable:
             return None
@@ -486,18 +504,30 @@ def governing_exclusions(
     combos: list[dict],
     schema_keys_order: list[str],
     db: DatabaseManager,
-    variables=None,
     *,
+    outputs=(),
+    inputs=None,
     as_of=None,
 ) -> list[Exclusion | None]:
     """The exclusion that leaves each combo out for a step, or None.
 
-    *variables*: every variable the step reads or writes (names or classes).
-    A combo is excluded when the row governing it is an exclusion for
-    everything, or for any one of *variables* (each scope asked by
-    :func:`governing_overrides`, the matching rules' owner). Scopes are
-    asked in order, everything first, so a global exclusion is reported
-    before an inherited one. ``None``/empty = everything only.
+    *outputs* / *inputs*: the variables the step writes and reads (names or
+    classes). A combo is left out when ANY output is excluded there. No
+    outputs: the step is judged by its inputs and the unscoped rows alone.
+    *inputs* None: whatever the output's current records were computed from,
+    which is how a reader asks about a variable instead of a step.
+
+    One variable at one location:
+
+    1. The row governing it (:func:`governing_overrides`' rule) decides when it
+       excludes, or when it is an include for THIS variable.
+    2. Otherwise it is excluded when anything it was computed from is, all the
+       way up (``provenance.query.live_type_graph``, current calls only).
+
+    An unscoped include only cancels an unscoped exclusion, so it does not
+    stop rule 2. Going up through a variable keeps only the keys it is saved
+    at: a bad trial behind a subject mean does not exclude every other trial
+    normalised by that mean.
 
     *as_of* (naive UTC): answer as the table stood then, from the rows
     written at or before it (the table is append-only). None = now.
@@ -505,27 +535,157 @@ def governing_exclusions(
     rows = _override_rows(db, schema_keys_order)
     if as_of is not None:
         rows = [o for o in rows if o.changed_at is None or changed_at_utc(o.changed_at) <= as_of]
-    if not rows:
+    if not rows or not combos:
         return [None] * len(combos)
-    scopes: list[str | None] = [None]
-    for v in variables or ():
-        s = variable_scope(v)
-        if s is not None and s not in scopes:
-            scopes.append(s)
-    by_scope = {
-        s: [o for o in rows if o.variable is None or o.variable == s] for s in scopes
-    }
+    rule = _Rule(db, rows, schema_keys_order)
+    out_names = list(dict.fromkeys(variable_scope(v) for v in outputs or ())) or [None]
+    in_names = None if inputs is None else list(dict.fromkeys(variable_scope(v) for v in inputs))
     out: list[Exclusion | None] = []
     for combo in combos:
-        c = {k: v for k, v in combo.items() if k in schema_keys_order}
-        found = None
-        for s in scopes:
-            o = most_specific_match(by_scope[s], c)
-            if o is not None and not o.included:
-                found = Exclusion(o, o.variable)
-                break
-        out.append(found)
+        c = {k: str(v) for k, v in combo.items() if k in schema_keys_order and v is not None}
+        out.append(next(
+            (e for e in (rule.excluded(name, c, in_names) for name in out_names) if e), None
+        ))
+    rule.log(out_names, out)
     return out
+
+
+class _Rule:
+    """:func:`governing_exclusions`' rule over one set of rows."""
+
+    def __init__(self, db, rows: list[Override], schema_keys_order) -> None:
+        self._db, self._keys = db, list(schema_keys_order)
+        self._rows = rows
+        self._by_scope: dict = {}
+        #: The variables with an exclusion of their own: with none, nothing is
+        #: inherited and the graph is never read.
+        self._sources = {o.variable for o in rows if o.variable and not o.included}
+        self._graph = None
+        self._memo: dict = {}
+        self._stopped: dict = {}
+
+    def _own(self, variable, combo: dict) -> Override | None:
+        if variable not in self._by_scope:
+            self._by_scope[variable] = [
+                o for o in self._rows if o.variable is None or o.variable == variable
+            ]
+        return most_specific_match(self._by_scope[variable], combo)
+
+    def _live_graph(self):
+        if self._graph is None:
+            from scidb.provenance.query import live_type_graph
+
+            self._graph = live_type_graph(self._db._duck, self._keys)
+        return self._graph
+
+    def excluded(self, variable, combo: dict, inputs=None, path: tuple = ()) -> Exclusion | None:
+        memo_key = (variable, tuple(sorted(combo.items())), inputs is None)
+        if memo_key in self._memo:
+            return self._memo[memo_key]
+        own = self._own(variable, combo)
+        if own is not None and not own.included:
+            found = Exclusion(own, own.variable)
+        elif own is not None and own.variable is not None:
+            found = None
+            stopped = self._inherited(variable, combo, inputs, path)
+            if stopped is not None:
+                self._stopped.setdefault((variable, stopped.scope), []).append(combo)
+        else:
+            found = self._inherited(variable, combo, inputs, path)
+        if not path or found is not None:
+            # A miss below the top may be one cut short by a cycle.
+            self._memo[memo_key] = found
+        return found
+
+    def _inherited(self, variable, combo, inputs, path) -> Exclusion | None:
+        if not self._sources:
+            return None
+        if inputs is None:
+            if variable is None:
+                return None
+            parents, saved_keys = self._live_graph()
+            inputs = sorted(parents.get(variable, ()))
+            if variable in saved_keys:
+                combo = {k: v for k, v in combo.items() if k in saved_keys[variable]}
+        path = (*path, variable)
+        for parent in inputs:
+            if parent is None or parent in path:
+                continue
+            found = self.excluded(parent, combo, None, path)
+            if found is not None:
+                return Exclusion(found.override, found.scope, (parent, *found.via))
+        return None
+
+    def log(self, names: list, found: list) -> None:
+        from collections import Counter
+
+        from scidb.model.log import Log
+
+        label = ", ".join(n or "(any)" for n in names)
+        routes = Counter(
+            (e.scope, e.via[:-1]) for e in found if e is not None and e.via and e.scope
+        )
+        for (scope, between), n in sorted(routes.items(), key=str):
+            via = f" via {' < '.join(between)}" if between else ""
+            Log.debug(f"[exclusions] {label}: {n} location(s) excluded, inherited from {scope}{via}")
+        for (variable, scope), combos in sorted(self._stopped.items(), key=str):
+            Log.debug(
+                f"[exclusions] {variable}: an include at {len(combos)} location(s) "
+                f"(e.g. {combos[0]}) stops the exclusion from {scope}"
+            )
+
+
+def below_level(exclusion: Exclusion, level) -> bool:
+    """Does *exclusion* name a key a step running per *level* does not iterate?
+    Then it takes rows out of the step's input, not a run out of the step."""
+    return not set(exclusion.override.keys) <= set(level)
+
+
+def excluded_below_level(db, variable: str, locations: list[dict], level) -> list[bool]:
+    """Per location of *variable*: does a step running per *level* leave its
+    row out? The run (:func:`drop_rows_below_level`) and the prediction of what
+    a run would read (``provenance.query``) both ask this."""
+    found = governing_exclusions(
+        locations, list(db.dataset_schema_keys), db, outputs=[variable]
+    )
+    return [e is not None and below_level(e, level) for e in found]
+
+
+def drop_rows_below_level(db, frame, variable: str, level, *, context: str = ""):
+    """*frame* (records of *variable*, a column per schema key) without the rows
+    whose location is excluded below *level* (:func:`below_level`). Asked once
+    per distinct location."""
+    from scidb.model.log import Log
+    from scidb.store.schema_values import schema_str
+
+    order = list(db.dataset_schema_keys)
+    keys = [k for k in order if k in frame.columns]
+    if frame.empty or set(keys) <= set(level):
+        return frame
+    places = [
+        tuple(None if _blank(v) else schema_str(v) for v in row)
+        for row in frame[keys].itertuples(index=False, name=None)
+    ]
+    distinct = list(dict.fromkeys(places))
+    left_out = excluded_below_level(
+        db, variable,
+        [{k: v for k, v in zip(keys, p, strict=True) if v is not None} for p in distinct],
+        level,
+    )
+    out = {p for p, gone in zip(distinct, left_out, strict=True) if gone}
+    if not out:
+        return frame
+    keep = [p not in out for p in places]
+    Log.info(
+        f"[exclusions] {context} ({variable}): dropped {len(places) - sum(keep)} of "
+        f"{len(places)} row(s) at {len(out)} excluded location(s), "
+        f"e.g. {dict(zip(keys, next(p for p in distinct if p in out), strict=True))}"
+    )
+    return frame[keep].reset_index(drop=True)
+
+
+def _blank(value) -> bool:
+    return value is None or value != value  # NaN / NaT
 
 
 def most_specific_match(rows, combo: dict):
@@ -586,23 +746,30 @@ def exclusion_status(
     combos: list[dict],
     schema_keys_order: list[str],
     db: DatabaseManager,
-    variables=None,
+    *,
+    outputs=(),
+    inputs=None,
 ) -> list[bool]:
     """Is each combo excluded? One bool per combo, in order.
 
     A consumer of :func:`governing_exclusions` (and through it
-    :func:`governing_overrides`, which owns the matching rules). *variables*
-    as there: the step's variables, whose scoped exclusions count too.
+    :func:`governing_overrides`, which owns the matching rules). *outputs* /
+    *inputs* as there.
     ``filter_excluded_combos`` (for_each) and ``scidb.provenance.inventory`` ask this.
     """
-    return [e is not None for e in governing_exclusions(combos, schema_keys_order, db, variables)]
+    return [
+        e is not None
+        for e in governing_exclusions(combos, schema_keys_order, db, outputs=outputs, inputs=inputs)
+    ]
 
 
 def filter_excluded_combos(
     combos: list[dict],
     schema_keys_order: list[str],
     db: DatabaseManager,
-    variables=None,
+    *,
+    outputs=(),
+    inputs=None,
 ) -> list[dict]:
     """Remove excluded combos from the list (``for_each``'s consumer of
     :func:`exclusion_status`, which owns the matching rules).
@@ -613,13 +780,13 @@ def filter_excluded_combos(
             ``_for_each_prepare``).
         schema_keys_order: Ordered list of all schema keys from the DB.
         db: DatabaseManager.
-        variables: The variables the step reads and writes: a location
-            excluded for any one of them is removed too (scoped exclusions).
+        outputs, inputs: The variables the step writes and reads
+            (:func:`governing_exclusions`).
 
     Returns:
         Filtered list with excluded combos removed.
     """
-    found = governing_exclusions(combos, schema_keys_order, db, variables)
+    found = governing_exclusions(combos, schema_keys_order, db, outputs=outputs, inputs=inputs)
     result = [c for c, ex in zip(combos, found) if ex is None]
 
     removed = len(combos) - len(result)

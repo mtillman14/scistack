@@ -160,6 +160,12 @@ def _check_via_graph(
     if _has_superseded_ancestor(db, output_record_id, combo_str):
         return "stale"
 
+    from scidb.provenance.excluded_inputs import changed_by_exclusions
+
+    if why := changed_by_exclusions(db, [output_record_id]):
+        logger.debug("stale: %s — %s", combo_str, why[output_record_id])
+        return "stale"
+
     logger.debug("up_to_date: %s (graph, deep walk clean)", combo_str)
     return "up_to_date"
 
@@ -350,9 +356,12 @@ def check_node_state(
     combo_results: list[dict] = []
     # One query for every location, not one per combo (cleanup-audit F21).
     combos_by_sid = _schema_ids_to_combos(db, [sid for _inv, sid in expected])
+    behind = _changed_by_exclusions_at(db, fn_name, outputs) if present else set()
     for inv_id, schema_id in expected:
         state: ComboState = (
-            "up_to_date" if (inv_id, schema_id) in present else "missing"
+            "up_to_date"
+            if (inv_id, schema_id) in present and schema_id not in behind
+            else "missing"
         )
         counts[state] += 1
         combo_results.append(
@@ -454,6 +463,27 @@ DISCOVERY_CACHE_SECONDS = 5.0
 
 #: ``{(fn_name, spec_key): (monotonic_deadline, combos)}``
 _discovery_cache: dict = {}
+
+
+def _changed_by_exclusions_at(db, fn_name: str, outputs) -> set:
+    """Where *fn_name*'s current result was made before an exclusion changed
+    what it reads. The call expected there can be on record all the same, from
+    before the exclusion (``excluded_inputs``)."""
+    from scidb.provenance import query as provenance_query
+    from scidb.provenance.excluded_inputs import changed_by_exclusions
+    from scidb.store.exclusions import override_history
+
+    if not override_history(db):
+        return set()
+    at = {
+        rid: sid
+        for o in outputs or ()
+        for rid, sid, _inv, made_by, _variant in provenance_query.current_pipeline_records(
+            db._duck, getattr(o, "__name__", o)
+        )
+        if made_by == fn_name
+    }
+    return {at[rid] for rid in changed_by_exclusions(db, list(at))}
 
 
 def clear_discovery_cache() -> None:
@@ -769,7 +799,7 @@ def check_pathinput_node_state(
 
     should = filter_excluded_combos(
         should, schema_keys, db,
-        variables=[getattr(o, "__name__", o) for o in outputs or ()],
+        outputs=[getattr(o, "__name__", o) for o in outputs or ()], inputs=(),
     )
 
     # --- realized locations produced under the current constants (graph truth) ---

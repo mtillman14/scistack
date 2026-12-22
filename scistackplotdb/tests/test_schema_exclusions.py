@@ -69,3 +69,32 @@ def test_a_record_written_behind_the_sources_back_reaches_the_next_get_table(see
     StepLength.save(9.99, subject="01", session="pre", trial="9")
     after = len(source.get_table(["StepLength"]).frame)
     assert after == before + 1, "a memo hit served a frame the database has moved past"
+
+
+def test_an_exclusion_for_one_variable_leaves_it_out_of_its_plot_only(seeded):
+    """Until 2026-12-22 a plot asked only about exclusions for everything, so
+    "Exclude StepLength only" was still drawn."""
+    source = ScidbSource(seeded)
+    n = len(source.get_table(["StepLength"]).frame)
+    m = len(source.get_table(["Signal"]).frame)
+    scidb.exclude_schema("bad", variable="StepLength", subject="02", session="pre", trial="1")
+    assert len(source.get_table(["StepLength"]).frame) == n - 1
+    assert len(source.get_table(["Signal"]).frame) == m
+
+
+def test_a_plot_leaves_out_what_was_computed_from_an_excluded_trial(seeded):
+    from conftest import StepLength
+
+    class DoubledStep(scidb.BaseVariable):
+        pass
+
+    def double_it(x):
+        return x * 2.0
+
+    scidb.for_each(
+        double_it, {"x": StepLength}, [DoubledStep], subject=[], session=[], trial=[]
+    )
+    source = ScidbSource(seeded)
+    n = len(source.get_table(["DoubledStep"]).frame)
+    scidb.exclude_schema("bad", variable="StepLength", subject="02", session="pre", trial="1")
+    assert len(source.get_table(["DoubledStep"]).frame) == n - 1

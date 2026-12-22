@@ -75,6 +75,26 @@ classdef TestScopedExclusions < matlab.unittest.TestCase
             testCase.verifyEqual(height(scidb.list_exclusions()), 2);
         end
 
+        function test_it_reaches_everything_computed_from_the_variable(testCase)
+            % RawSignal -> ProcessedSignal -> FilteredSignal: excluding the
+            % first skips the last too; an include there stops it.
+            for s = 1:2
+                RawSignal().save([1 2 3], 'subject', s, 'session', "A");
+            end
+            scidb.for_each(@double_values, struct('x', RawSignal()), ...
+                {ProcessedSignal()}, 'subject', [], 'session', []);
+            scidb.exclude_schema("bad sensor", 'subject', 1, 'session', "A", 'variable', "RawSignal");
+            scidb.for_each(@double_values, struct('x', ProcessedSignal()), ...
+                {FilteredSignal()}, 'subject', [], 'session', []);
+            testCase.verifyEqual(numel(FilteredSignal().list_versions('subject', 1)), 0);
+            testCase.verifyEqual(numel(FilteredSignal().list_versions('subject', 2)), 1);
+            scidb.include_schema("filtering fixes it", 'subject', 1, 'session', "A", ...
+                'variable', "FilteredSignal");
+            scidb.for_each(@double_values, struct('x', ProcessedSignal()), ...
+                {FilteredSignal()}, 'subject', [], 'session', []);
+            testCase.verifyEqual(numel(FilteredSignal().list_versions('subject', 1)), 1);
+        end
+
         % --- The presets: mark missing / present as expected ---
 
         function test_mark_missing_expected_is_a_scoped_exclusion(testCase)

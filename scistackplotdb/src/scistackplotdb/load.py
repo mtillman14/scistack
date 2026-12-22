@@ -1085,7 +1085,7 @@ def _drop_excluded_rows(db, frame: pd.DataFrame, keys: list[str], variable: str)
         {key: str(value) for key, value in row.items() if value is not None and not pd.isna(value)}
         for row in locations.to_dict("records")
     ]
-    kept = filter_excluded_combos(combos, list(keys), db)
+    kept = filter_excluded_combos(combos, list(keys), db, outputs=[variable])
     if len(kept) == len(combos):
         return frame
     kept_set = {tuple(sorted(c.items())) for c in kept}

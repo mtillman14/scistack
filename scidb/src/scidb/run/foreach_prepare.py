@@ -985,7 +985,7 @@ def _add_unrecorded_values(
     keys = [k for k in needs_resolve if k in set(db.dataset_schema_keys)]
     if not keys:
         return
-    partial = partial_keys(db, _step_variables(inputs, None), keys)
+    partial = partial_keys(db, _input_variables(inputs), keys)
     added = sorted({k for ks in partial.values() for k in ks})
     for key in added:
         values = metadata_iterables.get(key)
@@ -1089,7 +1089,7 @@ def _existing_combos(
                 from scidb.store.unrecorded import blank_combinations
 
                 blank = blank_combinations(
-                    filter_db, _step_variables(inputs, None), filter_keys
+                    filter_db, _input_variables(inputs), filter_keys
                 )
                 existing_set |= blank
                 Log.debug(
@@ -1147,7 +1147,8 @@ def _existing_combos(
                 all_combos,
                 _exclusion_db.dataset_schema_keys,
                 _exclusion_db,
-                variables=_step_variables(inputs, outputs),
+                outputs=_output_variables(outputs),
+                inputs=_input_variables(_with_merged_tables(inputs)),
             )
             _after = len(all_combos)
             narrowing.step(_narrowing.EXCLUSIONS, _before, _after, combos=_examples)
@@ -1206,9 +1207,8 @@ def _refuse_self_cycle(fn_name: str, inputs: dict, outputs: "list | None") -> No
     Log.debug(f"[cycle] {fn_name}: reads {sorted(read)}, writes {[w for w in written if w]}; no cycle")
 
 
-def _step_variables(inputs: dict, outputs: "list | None") -> list[str]:
-    """The variable types a step reads and writes: the scopes whose
-    exclusions it honours (``scidb.store.exclusions``, scoped exclusions)."""
+def _input_variables(inputs: "dict | None") -> list[str]:
+    """The variable types a step reads."""
     from scidb.model.input_spec import type_name
 
     names: list[str] = []
@@ -1219,17 +1219,66 @@ def _step_variables(inputs: dict, outputs: "list | None") -> list[str]:
             name = None
         if name and name not in names:
             names.append(name)
-    for out in outputs or ():
-        if isinstance(out, str):
-            name = out
-        elif isinstance(out, type):
-            name = out.__name__
-        else:
-            name = type(out).__name__
-        if isinstance(name, str) and name not in names:
-            names.append(name)
-    Log.debug(f"[exclusions] step variables (scopes honoured): {names}")
     return names
+
+
+def _with_merged_tables(inputs: "dict | None") -> dict:
+    """*inputs* with each ``Merge`` as its tables: a bad table excludes the
+    location like any other input."""
+    from scifor import Merge
+
+    out: dict = {}
+    for name, spec in (inputs or {}).items():
+        tables = spec.tables if isinstance(spec, Merge) else (spec,)
+        out.update({(name, i): t for i, t in enumerate(tables)})
+    return out
+
+
+def _drop_excluded_rows(fn_name: str, inputs: dict, loaded: dict, db, level) -> dict:
+    """*loaded* without the rows excluded below the run's level (a trial, for a
+    step that runs per subject). What is excluded AT the level is the combo
+    filter's (Step 9.5). A ``Fixed`` input is left alone, as in
+    ``scifor.narrow_inputs``: it reads the one location it names."""
+    import copy
+
+    import pandas as pd
+    from scifor import ColumnSelection, Merge
+
+    from scidb.model.input_spec import type_name
+    from scidb.store.exclusions import drop_rows_below_level
+
+    db = db or database_or_none()
+    if db is None:
+        return loaded
+
+    def narrowed(spec, value, label):
+        if isinstance(value, Merge) and isinstance(spec, Merge):
+            out = copy.copy(value)
+            out.tables = tuple(
+                narrowed(s, v, label) for s, v in zip(spec.tables, value.tables, strict=True)
+            )
+            return out
+        if isinstance(value, ColumnSelection) and isinstance(value.data, pd.DataFrame):
+            out = copy.copy(value)
+            out.data = narrowed(spec, value.data, label)
+            return out
+        name = type_name(spec) if isinstance(value, pd.DataFrame) else None
+        if name is None:
+            return value
+        return drop_rows_below_level(db, value, name, level, context=f"{fn_name} {label}")
+
+    return {
+        param: narrowed(inputs.get(param), value, f"input '{param}'")
+        for param, value in loaded.items()
+    }
+
+
+def _output_variables(outputs: "list | None") -> list[str]:
+    names = [
+        o if isinstance(o, str) else getattr(o if isinstance(o, type) else type(o), "__name__", None)
+        for o in outputs or ()
+    ]
+    return list(dict.fromkeys(n for n in names if n))
 
 
 def _dry_run_preview(
@@ -1286,7 +1335,7 @@ def _input_rows_detail(inputs: dict, where, locations) -> str:
     """What the inputs step says it looked for: the variables the step reads,
     and whatever narrowed their rows."""
     parts = []
-    names = ", ".join(_step_variables(inputs, None))
+    names = ", ".join(_input_variables(inputs))
     if names:
         parts.append(f"It reads {names}.")
     if where is not None:
@@ -1382,7 +1431,9 @@ def _load_all_inputs(
     """
     # Step 10: Load all inputs into DataFrames (with __record_id and __branch_params)
     Log.debug(f"loading {len(inputs)} input(s) into DataFrames")
-    unnarrowed = _convert_inputs(inputs, db, where)
+    unnarrowed = _drop_excluded_rows(
+        fn_name, inputs, _convert_inputs(inputs, db, where), db, level
+    )
     # Before anything reads the record ids: every call's Selection, its lineage
     # and the skip gate all derive from these rows, so the three cannot disagree
     # about what a selection left out. schema_str because a date key loads with

@@ -170,10 +170,43 @@ where `g` failed stays ✕ and gains the other data. Tests:
 `exclude_schema(reason, variable=V, **keys)` / `include_schema(...)` store the
 scope in `__scidb_schema_overrides.variable` (NULL = everything). Asked about
 V, unscoped rows and V-scoped rows compete under the one most-specific rule
-(`most_specific_match`). `governing_exclusions(combos, keys, db, variables)`
-asks each scope, everything first; `for_each` passes every variable the step
-reads and writes (`foreach_prepare._step_variables`), so a location scoped
-out for an input is skipped and its outputs read ⊘ "inherited from <input>".
+(`most_specific_match`).
+
+**It carries all the way downstream** (user decision, 2026-12-22; until then
+one step). `governing_exclusions(combos, keys, db, outputs=, inputs=)` is the
+one owner. V is excluded at a location when its governing row excludes it, or
+else when anything it was computed from is excluded there. Details that are
+easy to get wrong:
+
+- An include scoped to V stops the inheritance at V. An UNSCOPED include does
+  not: it only cancels an unscoped exclusion.
+- A step passes its declared `inputs`. Everything above them, and a reader
+  asking about a variable (`inputs=None`), comes from
+  `provenance.query.live_type_graph`: current records only, so an old wiring
+  excludes nothing, and before a step has run nothing is known.
+- The graph is `direct_input_types`, which resolves glue per record. Never
+  `variable_type_edges`: its one `__glue__` node joins every glued source to
+  every glued output. `variant_pins` reads the same owner, over all calls.
+- Going up through a variable keeps only the keys it is saved at. A bad trial
+  behind a subject mean must not exclude the subject's other trials
+  normalised by that mean.
+- With several outputs, a step skips a location if any output is excluded.
+
+**Averages.** A step running above its input's level leaves the excluded rows
+out: `exclusions.excluded_below_level`, asked by the run
+(`foreach_prepare._drop_excluded_rows`) and by the prediction of what a run
+would read (`query._predict_config_invocations`). They must agree or the node
+is red for ever. A `Fixed` input is left alone. Excluding or re-including a
+trial re-saves nothing, so `superseded_batch` cannot see it:
+`provenance/excluded_inputs.changed_by_exclusions` does, and the result reads
+↑ inputs changed. The skip gate asks it too
+(`foreach._replaced_after_exclusion_change`): exclude, run, include, run finds
+the first result again, and skipping would leave the newer, wrong one current.
+
+Plots leave out the same locations (`scistackplotdb.load._drop_excluded_rows`).
+`Variable.load()` does not. Tests: `scidb/tests/test_exclusions_downstream.py`,
+`scistackplotdb/tests/test_schema_exclusions.py`.
+
 Presets: `mark_missing_expected` (scoped exclusion, reason "marked missing as
 expected") and `mark_present_expected` (scoped include). A dataset with a
 schema key named `variable` must use `exclude_schema_dict(..., variable=)`.

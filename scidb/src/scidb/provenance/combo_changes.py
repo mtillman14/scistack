@@ -176,7 +176,7 @@ def combo_changes(
     prev = previous_run(db, summary)
     duck = db._duck
     schema_keys = list(db.dataset_schema_keys)
-    scopes = list(scope_variables or []) + [v for v in summary.output_types if v not in (scope_variables or [])]
+    inputs = [v for v in scope_variables or [] if v not in summary.output_types]
     out: list[VariableChanges] = []
     end_now = _local_end(summary)
     end_prev = _local_end(prev) if prev is not None else None
@@ -208,7 +208,9 @@ def combo_changes(
         def excluded_at(run):
             if run is None:
                 return [None] * len(sids)
-            return governing_exclusions(combos, schema_keys, db, scopes, as_of=run.started_at)
+            return governing_exclusions(
+                combos, schema_keys, db, outputs=[variable], inputs=inputs, as_of=run.started_at
+            )
 
         ex_now = excluded_at(summary)
         ex_prev = excluded_at(prev)

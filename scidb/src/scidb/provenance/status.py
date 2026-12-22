@@ -1176,6 +1176,9 @@ def variable_status(
     superseded = pq.superseded_batch(duck, rid_list) if rid_list else {}
     # One variant's view asks about that variant's data, not the others.
     unread = {} if variant else _unread_inputs(db, step, at_loc, produced)
+    from scidb.provenance.excluded_inputs import changed_by_exclusions
+
+    by_exclusion = changed_by_exclusions(db, rid_list, location_filter)
     _tick("superseded", t0)
     t0 = time.perf_counter()
     upstream_code = _upstream_code_changed(duck, rid_list, step, variable)
@@ -1233,7 +1236,7 @@ def variable_status(
 
     t0 = time.perf_counter()
     exclusions = governing_exclusions(
-        planned, schema_keys, db, variables=[variable, *step.inputs]
+        planned, schema_keys, db, outputs=[variable], inputs=step.inputs
     )
     _tick("exclusions", t0)
 
@@ -1273,12 +1276,13 @@ def variable_status(
             # result as another version), so they never ask for one.
             stale = [
                 r for r in rids
-                if _code_changed(r) or superseded.get(r) or upstream_code.get(r)
+                if _code_changed(r) or superseded.get(r) or upstream_code.get(r) or by_exclusion.get(r)
             ]
             if len(stale) < len(rids):
                 stale = []
             code_changed = any(_code_changed(r) for r in stale)
             inputs_changed = any(superseded.get(r) for r in stale)
+            excluded_since = next((by_exclusion[r] for r in stale if r in by_exclusion), None)
             upstream_fns = sorted({f for r in stale for f in upstream_code.get(r, ())})
             found = [f for r in rids for f in finding_rows.get(r, [])]
             if failed_since:
@@ -1291,12 +1295,14 @@ def variable_status(
                     location=loc, state=NOT_RUN, record_ids=rids,
                     detail=f"{lacking} of {step.fn_name}'s variants have not run here",
                 ))
-            elif code_changed or inputs_changed or unread.get(key) or upstream_fns:
+            elif code_changed or inputs_changed or excluded_since or unread.get(key) or upstream_fns:
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
                 if code_changed:
                     detail = f"{step.fn_name}'s code changed since this was made"
                 elif inputs_changed:
                     detail = "an input was re-saved since this was made"
+                elif excluded_since:
+                    detail = excluded_since
                 elif unread.get(key):
                     detail = (
                         f"{', '.join(unread[key])} has a version here that {step.fn_name} "
@@ -1526,7 +1532,7 @@ def _not_selected(db, step: _Step, keys, expected, selected, within, variable: s
             left.setdefault(_loc_key(loc, keys), loc)
     locs = list(left.values())
     found = governing_exclusions(
-        locs, list(db.dataset_schema_keys), db, variables=[variable, *step.inputs]
+        locs, list(db.dataset_schema_keys), db, outputs=[variable], inputs=step.inputs
     )
     out = [loc for loc, ex in zip(locs, found, strict=True) if ex is None]
     if out:
@@ -1636,7 +1642,7 @@ def _at_saved_keys(db, vs: VariableStatus, step: "_Step", keys: list[str], locat
             {k: v for k, v in zip(saved, proj) if v is not _ALL}
             for proj in groups if proj not in seen
         ]
-        exclusions = governing_exclusions(cands, schema_keys, db, variables=[variable, *step.inputs])
+        exclusions = governing_exclusions(cands, schema_keys, db, outputs=[variable], inputs=step.inputs)
         for loc, excl in zip(cands, exclusions):
             rids = groups.get(_loc_key(loc, saved), [])
             if excl is not None:
@@ -1926,7 +1932,7 @@ def _add_data_saved_elsewhere(db, vs: VariableStatus, step: "_Step") -> None:
             at = vs.other_records[rid][1]
             groups.setdefault(tuple(at.get(k) for k in saved), []).append(rid)
         locs = [dict(zip(saved, values)) for values in groups]
-        exclusions = governing_exclusions(locs, schema_keys, db, variables=[vs.variable, *step.inputs])
+        exclusions = governing_exclusions(locs, schema_keys, db, outputs=[vs.variable], inputs=step.inputs)
         for loc, excl, here in zip(locs, exclusions, groups.values()):
             placed.update(here)
             if excl is not None:
@@ -2023,7 +2029,7 @@ def _raw_status(db, name: str) -> VariableStatus:
         proj = _project(loc, keys, partial)
         if proj is not None:
             at_loc.setdefault(proj, []).append(rid)
-    for loc, excl in zip(planned, governing_exclusions(planned, schema_keys, db, variables=[name])):
+    for loc, excl in zip(planned, governing_exclusions(planned, schema_keys, db, outputs=[name])):
         rids = at_loc.get(_loc_key(loc, keys), [])
         if excl is not None:
             vs.locations.append(LocationStatus(loc, EXCLUDED, excl.describe(name), rids,

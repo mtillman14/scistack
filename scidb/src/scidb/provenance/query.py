@@ -1345,6 +1345,18 @@ def code_version_ordinals(duck, fn_names) -> dict:
     return out
 
 
+def type_and_schema_id_batch(duck, record_ids) -> dict:
+    """``{record_id: (type, schema_id)}``, current or not."""
+    return {
+        rid: (rtype, sid)
+        for rid, rtype, sid in _chunked_in(
+            duck,
+            "SELECT record_id, type, schema_id FROM _record WHERE record_id IN ({ph})",
+            list(record_ids),
+        )
+    }
+
+
 def saved_at_batch(duck, record_ids) -> dict:
     """``{record_id: latest_save_timestamp}`` from ``_record_save``.
 
@@ -2595,6 +2607,71 @@ def variable_type_edges(duck) -> list[tuple[str, str]]:
         [SAVE_FUNCTION_NAME],
     )
     return [(src, dst) for src, dst in rows]
+
+
+def direct_input_types(duck, *, current_only: bool = False) -> dict[str, set]:
+    """``{variable type: {direct input variable types}}``, every glued input
+    under its SOURCE type. The one owner of that graph: variant pins and
+    exclusions (``scidb.store.exclusions``) both read it.
+
+    Glue is resolved per record, unlike :func:`variable_type_edges`, whose
+    ``__glue__`` node joins every glued source to every glued output.
+
+    *current_only*: only the calls behind a current record, so an old wiring
+    connects nothing.
+    """
+    current = (
+        f" AND ro.record_id IN (SELECT record_id FROM {CURRENT_RECORD_MACRO}() WHERE is_current)"
+        if current_only else ""
+    )
+    rows = duck.fetchall(
+        "SELECT DISTINCT ro.type, ri.type, "
+        "CASE WHEN ri.type = ? THEN ii.input_record_id END "
+        "FROM _invocation_input ii "
+        "JOIN _record ri ON ri.record_id = ii.input_record_id "
+        "JOIN _invocation_output io ON io.invocation_id = ii.invocation_id "
+        "JOIN _record ro ON ro.record_id = io.output_record_id "
+        f"WHERE ri.type NOT IN {_types_sql(NON_VARIABLE_INPUT_TYPES)}{current}",
+        [GLUE_TYPE, *NON_VARIABLE_INPUT_TYPES],
+    )
+    glue_rids = [g for _o, _i, g in rows if g is not None]
+    glue_src = glue_source_batch(duck, glue_rids) if glue_rids else {}
+    parents: dict[str, set] = {}
+    for out_type, in_type, glue_rid in rows:
+        if glue_rid is not None:
+            in_type = (glue_src.get(glue_rid) or {}).get("variable_type") or in_type
+        if in_type == out_type or in_type == GLUE_TYPE:
+            continue
+        parents.setdefault(out_type, set()).add(in_type)
+    return parents
+
+
+def live_type_graph(duck, schema_keys) -> "tuple[dict[str, set], dict[str, frozenset]]":
+    """``(parents, saved_keys)`` of the current records: what each variable is
+    computed from (:func:`direct_input_types`) and the schema keys it is saved
+    at. Read once per :func:`current_record_snapshot`."""
+    keys = tuple(schema_keys)
+
+    def read():
+        started = time.perf_counter()
+        flags = "".join(f', bool_or(s."{k}" IS NOT NULL)' for k in keys)
+        saved = {
+            row[0]: frozenset(k for k, has in zip(keys, row[1:], strict=True) if has)
+            for row in duck.fetchall(
+                f"SELECT c.type{flags} FROM {CURRENT_RECORD_MACRO}() c "
+                "LEFT JOIN _schema s ON s.schema_id = c.schema_id "
+                "WHERE c.is_current GROUP BY c.type"
+            )
+        }
+        parents = direct_input_types(duck, current_only=True)
+        logger.debug(
+            "live_type_graph: %d variable(s), %d edge(s) in %.1f ms",
+            len(saved), sum(len(p) for p in parents.values()),
+            (time.perf_counter() - started) * 1000,
+        )
+        return parents, saved
+
+    return _shared_read(duck, "live_type_graph", keys, read)
 
 
 def related_variable_types(
@@ -5022,6 +5099,7 @@ def _predict_config_invocations(
     defaults: dict | None = None,
     *,
     fn_name: str | None = None,
+    db=None,
 ) -> None:
     """Add expected ``(invocation_id, schema_id)`` pairs for one config × current
     input data into ``into``.
@@ -5040,6 +5118,9 @@ def _predict_config_invocations(
       the typed ``GraphRecord.bindings`` since 2026-09-20);
     * an input COARSER than the level broadcasts: the record at the enclosing
       location binds at every location beneath it.
+
+    With *db*, the locations a run leaves out of an aggregated input
+    (``store.exclusions.excluded_below_level``) are left out here too.
 
     Without a known level (a config with no outputs yet, or the never-run
     fallback) the old per-location cross product is used.
@@ -5212,6 +5293,16 @@ def _predict_config_invocations(
     locations = _schema_locations(duck, all_sids, schema_keys)
     iterated_set = set(iterated)
 
+    def _left_out(vtype: str, by_sid: dict) -> set:
+        """The locations a run leaves out of this input: excluded below its level."""
+        below = [sid for sid in by_sid if set(locations.get(sid, {})) - iterated_set]
+        if db is None or not below:
+            return set()
+        from scidb.store.exclusions import excluded_below_level
+
+        gone = excluded_below_level(db, vtype, [locations[sid] for sid in below], iterated)
+        return {sid for sid, out in zip(below, gone, strict=True) if out}
+
     def _project(loc: dict) -> tuple:
         return tuple(loc.get(k) for k in iterated)
 
@@ -5225,7 +5316,10 @@ def _predict_config_invocations(
         # The keys this input's table has, as ``narrow_inputs`` saw them: one
         # with no value anywhere is no column, and constrains nothing.
         param_columns = {k for sid in by_sid for k in locations.get(sid, {})}
+        left_out = _left_out(input_types[p], by_sid)
         for sid, rids in by_sid.items():
+            if sid in left_out:
+                continue
             loc = locations.get(sid, {})
             if selection_axis is not None and not selection_axis.admits(loc, param_columns):
                 continue  # the run this config names never read it
@@ -5243,11 +5337,14 @@ def _predict_config_invocations(
     merge_served: dict[str, list] = {}  # p -> [({L: [rid]}, [(loc, [rid])]) per constituent]
     for p, parts in merge_parts.items():
         served = []
-        for by_sid in parts:
+        for vtype, by_sid in zip([t for t in merges[p]["types"] if t], parts, strict=True):
             part_columns = {k for sid in by_sid for k in locations.get(sid, {})}
+            left_out = _left_out(vtype, by_sid)
             at_or_below: dict = {}
             enclosing: list = []
             for sid, rids in by_sid.items():
+                if sid in left_out:
+                    continue
                 loc = locations.get(sid, {})
                 if selection_axis is not None and not selection_axis.admits(loc, part_columns):
                     continue
@@ -5758,7 +5855,9 @@ def expected_invocations_for_function(
             )
             expected |= owed
             continue
-        _predict_config_invocations(duck, fn_hash, cfg, expected, defaults, fn_name=fn_name)
+        _predict_config_invocations(
+            duck, fn_hash, cfg, expected, defaults, fn_name=fn_name, db=db
+        )
     _add("expected.predict", _t)
 
     # (c) live prediction from the declared inputs — the NEVER-RUN fallback,
@@ -5783,7 +5882,7 @@ def expected_invocations_for_function(
         if (call_id is None or fallback_cid == call_id) and not already_run:
             _t = _time.perf_counter()
             _predict_config_invocations(
-                duck, fn_hash, fallback_cfg, expected, defaults, fn_name=fn_name
+                duck, fn_hash, fallback_cfg, expected, defaults, fn_name=fn_name, db=db
             )
             _add("expected.predict", _t)
         elif already_run:

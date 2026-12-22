@@ -1421,6 +1421,7 @@ def _find_skip_gate_record(
         params,
     )
     _rejections: list = []
+    newer: list = []  # results of the same call over another set of records
     for (rid,) in rows:
         sig = provenance_query.stored_invocation_signature(db._duck, rid)
         if sig is None:
@@ -1483,7 +1484,10 @@ def _find_skip_gate_record(
                     f"expected {len(expected_input_rids)}; stored-only={_extra}, "
                     f"expected-only={_missing})"
                 )
+                newer.append(rid)
                 continue
+            if newer and _replaced_after_exclusion_change(db, newer, rid, type_name, schema_combo):
+                return None
         return rid
     # Gate diagnostics (NOTE 2): a silent None here is indistinguishable from a
     # legitimate first run, so record WHY each candidate was rejected.
@@ -1499,6 +1503,25 @@ def _find_skip_gate_record(
             f"{fn_name!r}: NO candidate records found (query returned 0 rows)"
         )
     return None
+
+
+def _replaced_after_exclusion_change(db, newer: list, rid: str, type_name, combo) -> bool:
+    """Was *rid*, the result a run would compute now, replaced by one of
+    *newer* that an exclusion change has since put out of date?
+
+    Exclude a trial, run, include it again: the first result matches again, but
+    the one without the trial was saved after it and is what a load returns.
+    Skipping would leave that one current for good. Computing again saves
+    *rid* anew, which makes it the newest."""
+    from scidb.provenance.excluded_inputs import changed_by_exclusions
+
+    changed = changed_by_exclusions(db, newer)
+    if changed:
+        Log.info(
+            f"[skip-gate] {type_name} at {combo or '(root)'}: {rid[:12]} matches, but a newer "
+            f"result replaced it ({next(iter(changed.values()))}): computed again"
+        )
+    return bool(changed)
 
 
 def _build_skip_hook(

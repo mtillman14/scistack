@@ -59,9 +59,13 @@ scidb.include_schema("re-reviewed, recording was valid", 'subject', 1, 'trial', 
 tbl = scidb.list_exclusions()
 ```
 
-**Scoped to one variable** (`variable=`): only that variable is bad or absent
-here. Every step that reads it skips the location, and the step's outputs
-read ⊘ "inherited from <variable>". Two presets write the same rows:
+**Scoped to one variable** (`variable=`): that variable is bad or absent
+here, and so is everything computed from it, however many steps down. Those
+steps skip the location and their outputs read ⊘ "inherited from <variable>".
+Including a later variable again (`include_schema(..., variable=Filtered)`)
+stops it there. A step that averages over trials leaves the excluded ones out,
+and its saved result reads out of date until it is run again. Two presets
+write the same rows:
 
 ```python
 scidb.exclude_schema("EMG lead fell off", variable=RawEMG, subject=3, trial=2)

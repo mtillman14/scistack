@@ -583,14 +583,14 @@ function CellPane({ selected, onChanged, onClose, onCloseView, showPreview }: {
             <button type="button" style={styles.action} onClick={() => change('include_schema_combo', null)}
               title="Remove an exclusion that covers every variable here">Include again…</button>
             <button type="button" style={styles.action} onClick={() => change('include_schema_combo', column.variable)}
-              title={`Remove an exclusion of ${column.variable} only`}>Include {column.variable} again…</button>
+              title={`Count ${column.variable} here again, and everything computed from it, even if what it was made from stays excluded`}>Include {column.variable} again…</button>
           </>
         ) : (
           <>
             <button type="button" style={styles.action} onClick={() => change('exclude_schema_combo', null)}
               title="Skip this location in every step (e.g. a subject who withdrew)">Exclude here…</button>
             <button type="button" style={styles.action} onClick={() => change('exclude_schema_combo', column.variable)}
-              title={`Only ${column.variable} is bad or missing on purpose here; steps reading it skip this location, other steps still run`}>Exclude {column.variable} only…</button>
+              title={`${column.variable} is bad or missing on purpose here: skip this location for it and everything computed from it; other steps still run`}>Exclude {column.variable} only…</button>
           </>
         )}
         {ids.length > 0 && (

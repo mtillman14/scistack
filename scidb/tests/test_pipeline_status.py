@@ -144,10 +144,10 @@ class TestScopedExclusions:
         ex.exclude_schema("emg bad", db=db, variable="PsRaw", subject="S01")
         assert ex.exclusion_status([{"subject": "S01", "trial": "t1"}], SCHEMA, db) == [False]
         assert ex.exclusion_status(
-            [{"subject": "S01", "trial": "t1"}], SCHEMA, db, variables=["PsRaw"]
+            [{"subject": "S01", "trial": "t1"}], SCHEMA, db, outputs=["PsRaw"]
         ) == [True]
         assert ex.exclusion_status(
-            [{"subject": "S01", "trial": "t1"}], SCHEMA, db, variables=["PsOther"]
+            [{"subject": "S01", "trial": "t1"}], SCHEMA, db, outputs=["PsOther"]
         ) == [False]
 
     def test_for_each_skips_a_location_scoped_to_its_input(self, db):
@@ -166,7 +166,7 @@ class TestScopedExclusions:
         ex.exclude_schema("bad trial", db=db, subject="S01", trial="t1")
         ex.include_schema("emg was fine", db=db, variable="PsRaw", subject="S01", trial="t1")
         combo = [{"subject": "S01", "trial": "t1"}]
-        assert ex.exclusion_status(combo, SCHEMA, db, variables=["PsRaw"]) == [True], (
+        assert ex.exclusion_status(combo, SCHEMA, db, inputs=["PsRaw"]) == [True], (
             "the global exclusion still governs everything else the step reads"
         )
         (o,) = ex.governing_overrides(combo, SCHEMA, db, variable="PsRaw")
@@ -174,7 +174,7 @@ class TestScopedExclusions:
 
     def test_mark_presets(self, db):
         ex.mark_missing_expected(PsRaw, db=db, subject="S02")
-        (e,) = ex.governing_exclusions([{"subject": "S02", "trial": "t1"}], SCHEMA, db, ["PsRaw"])
+        (e,) = ex.governing_exclusions([{"subject": "S02", "trial": "t1"}], SCHEMA, db, outputs=["PsRaw"])
         assert e.reason == ex.MARKED_MISSING_REASON
         assert e.inherited_from("PsFilt") == "PsRaw"
         assert ex.mark_present_expected(PsRaw, db=db, subject="S02") is True

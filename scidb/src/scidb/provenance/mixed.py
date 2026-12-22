@@ -153,7 +153,7 @@ def _read(db: "DatabaseManager", variable: str) -> list[MixedSave]:
         return []
 
     needed = list({row[0]: (row, loc) for rs in crowded.values() for row, loc in rs}.values())
-    excluded = governing_exclusions([loc for _r, loc in needed], keys, db, variables=[variable])
+    excluded = governing_exclusions([loc for _r, loc in needed], keys, db, outputs=[variable])
     saved_at = pq.saved_at_batch(duck, [row[0] for row, _loc in needed])
     kept = {
         row[0]: _Saved(row[0], row[3], row[4], row[2], str(saved_at.get(row[0]) or ""), loc)
