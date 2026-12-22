@@ -94,6 +94,8 @@ def attach_step_verdicts(
                         fn_registry=registry,
                         inputs=inputs or None,
                         level=data.get("schemaLevel"),
+                        # What every run of this node is limited to.
+                        locations=data.get("schemaSelection"),
                     )
 
                 v = judge(call_ids[node["id"]])

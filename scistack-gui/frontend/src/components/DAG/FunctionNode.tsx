@@ -9,7 +9,7 @@
  */
 
 import { askConfirm, showMessage } from '../dialogs'
-import { chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
+import { chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
 import { columnChipTitle } from './columnChipTitle'
 import { openDataView } from '../DataView/openDataView'
 import { useState, useCallback, useEffect, useRef } from 'react'
@@ -599,8 +599,8 @@ function PipelineFunctionNode({ id, data }: Props) {
               title={verdictTitle(data.verdict) + '\nClick to see where.'}
               onClick={e => {
                 e.stopPropagation()
-                const top = data.verdict?.reasons[0]?.kind ?? (data.verdict?.warnings ? 'warning' : 'excluded')
-                openDataView({ variables: data.output_types ?? null, states: statesForReason(top), functionName: data.label })
+                const states = data.verdict ? statesForReason(chipKind(data.verdict)) : []
+                openDataView({ variables: data.output_types ?? null, states, functionName: data.label })
               }}
             >
               {data.verdict.chip}

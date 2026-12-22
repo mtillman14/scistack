@@ -30,6 +30,8 @@ export interface StepVerdict {
   new: number
   warnings: number
   excluded: number
+  /** Expected locations the step's own selection leaves out. */
+  not_selected: number
   counted: number
   present: number
   needs_running: boolean
@@ -42,13 +44,19 @@ export type ChipTone = 'problem' | 'warning' | 'info' | 'none'
 const PROBLEM_KINDS = new Set(['failed', 'missing_input', 'disconnected', 'cancelled', 'stopped'])
 
 /** The reason chip's tone: a problem (red), a warning or a stale result
- *  (amber), informational (grey: only exclusions), or no chip at all. */
+ *  (amber), informational (grey: exclusions, or locations the step's
+ *  selection leaves out), or no chip at all. */
 export function chipTone(v: StepVerdict | null | undefined): ChipTone {
   if (!v || !v.chip) return 'none'
   const top = v.reasons[0]
   if (top) return PROBLEM_KINDS.has(top.kind) ? 'problem' : 'warning'
   if (v.warnings) return 'warning'
   return 'info'
+}
+
+/** What the reason chip is about, in scidb's order (`StepVerdict.chip`). */
+export function chipKind(v: StepVerdict): string {
+  return v.reasons[0]?.kind ?? (v.warnings ? 'warning' : v.excluded ? 'excluded' : 'not_selected')
 }
 
 /** The tooltip: the whole status line, then each reason. */
@@ -68,6 +76,8 @@ export function statesForReason(kind: string | undefined): string[] {
     case 'inputs_changed': return ['outdated']
     case 'warning': return ['warning']
     case 'excluded': return ['excluded']
+    // Left out by the step, so what matters is whether anything saved it.
+    case 'not_selected': return ['not_run', 'missing_input', 'new']
     case 'new': return ['new']
     default: return []
   }

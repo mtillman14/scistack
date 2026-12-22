@@ -744,8 +744,8 @@ def _own_call_ids(
 
 def _on_their_own_canvas(db, nodes: list[dict], edge_view) -> list[dict]:
     """Copies of steps not drawn here, with the settings of the canvas each
-    sits on: this build read its own canvas's, and a stated level is part of
-    what a step has to do."""
+    sits on: this build read its own canvas's, and a stated level or location
+    selection is part of what a step has to do."""
     from scistack_gui.stores import pipeline_store as _ps
 
     by_canvas: dict[str, dict] = {}
@@ -756,7 +756,8 @@ def _on_their_own_canvas(db, nodes: list[dict], edge_view) -> list[dict]:
             by_canvas[canvas] = _ps.get_node_configs(db, canvas)
         configs = by_canvas[canvas]
         config = {**configs.get(node["id"], {}), **configs.get(f"{node['id']}::{canvas}", {})}
-        out.append({**node, "data": {**node["data"], "schemaLevel": config.get("schemaLevel")}})
+        stated = {key: config.get(key) for key in ("schemaLevel", "schemaSelection")}
+        out.append({**node, "data": {**node["data"], **stated}})
     return out
 
 

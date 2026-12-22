@@ -14,6 +14,8 @@ Every function node carries a short **chip** under its name: the most important 
 
 A second chip, **＋4 new · run to include**, means new data arrived after the step last finished. The step still succeeded (new data never makes a finished step look broken), but the node is red because running it again would add those four locations.
 
+A grey chip, **◌ 3 not selected**, means the step's settings limit it to some locations (for example one subject) and leave out three it would otherwise run. The step is judged only on the locations it is set to run, so it can be green. Click the chip to see whether another step saved data at the ones left out.
+
 The chip sits on top of the node's colour (see [What the colours mean](../gui/process.md#what-the-colours-mean)): the colour says *whether* the step needs running, the chip says *why*.
 
 /// info | 📷 Screenshot

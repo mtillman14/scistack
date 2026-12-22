@@ -98,8 +98,10 @@ narrows what is counted, and the verdict says what it leaves out:
 never turns the step red (user decision D1). A location outside the tab's
 "Within" is not listed, nor is an excluded one. A stored run's verdict has no
 `not_selected`: its `locations` hold the tab's scope merged in. The Data view is
-about the variable and ignores the selection. Tests:
-`scidb/tests/test_step_selection_status.py`.
+about the variable and ignores the selection. The GUI passes the node's saved
+`schemaSelection`, which every run of it uses, on whichever canvas it sits
+(`attach_step_verdicts`, `graph_service._on_their_own_canvas`). Tests:
+`scidb/tests/test_step_selection_status.py`, `scistack-gui/tests/test_steps_to_check.py`.
 
 Resolved 5 of the plan said "a ✅ step flips to ○ N not run (new
 locations)"; the verdict rules ("new data never makes a finished step look

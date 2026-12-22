@@ -1,6 +1,6 @@
 # Plan: a step counts only the locations it is set to run
 
-*2026-12-21. Status: approved with D1 (a); stage 1 done.*
+*2026-12-21. Status: approved with D1 (a); stages 1 and 2 done.*
 
 ## The request
 
@@ -67,6 +67,11 @@ No new setting, screen, table or stored value.
 - A stored run holds the tab's "Within" merged into its selection, so a run
   report does not say "not selected": it could not tell the two apart.
 - A location that is excluded and also not selected counts as excluded only.
+- A tab also colours steps that sit on other canvases, and copied only their level
+  (`graph_service._on_their_own_canvas`). It now copies the selection too, or a
+  step would change colour with the tab.
+- The settings saved under a function's name apply to one old kind of node only,
+  so the node's own settings, as drawn, are what the count reads.
 
 ## Stages
 
