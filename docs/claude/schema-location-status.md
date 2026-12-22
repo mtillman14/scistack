@@ -2,8 +2,9 @@
 
 > **GUI superseded 2026-11-20 (GitHub #28):** the GUI's per-location answer is now
 > `scidb.provenance.status` (eight states, the step verdict) and the data view;
-> see [pipeline-status.md](pipeline-status.md). `location_states` and this
-> document still describe the Plot Studio picker and the scidb code.
+> see [pipeline-status.md](pipeline-status.md). Since 2026-12-21 the picker
+> (`location_states`) reads that same answer, `status.location_status`, and only
+> turns it into a tree of four colours.
 
 > Written 2026-09-13, ahead of the schema location picker
 > (`.claude/plan-schema-location-picker.md`).
@@ -96,89 +97,43 @@ selection.
 
 ### The four states, and why exactly these
 
-| state | means | computed from |
+| state | means | data view states |
 |---|---|---|
-| **green** | a record exists here for this variant, and every input it was computed from is still the newest at its own location | present ∧ ¬superseded |
-| **amber** | a record exists, but something upstream has been **re-saved** since it was computed | the superseded-ancestor relation, set-wise |
-| **red** | expected here, no record for this variant | expected − present |
-| **grey** | deliberately excluded (`exclusions.exclude_schema`, with its reason) | `_schema_overrides` |
+| **green** | data here for this variant | ✓ present, ⚠ warning |
+| **amber** | data here, but its step should run again | ↻ outdated, ✕ failed on a re-run, ○ only some variants run |
+| **red** | no data here, and there should be | ∅ missing, ○ not run, ↓ missing input, ＋ new, ✕ failed |
+| **grey** | excluded, for every variable or for this one | ⊘ excluded |
 
-Two deliberate exclusions from this list, both load-bearing:
-
-- **A function-body edit is NOT amber.** `check_combo_state` would call it
-  stale; this granularity does not, for three reasons. It is untrustworthy for
-  MATLAB functions (above); it is already the canvas's job, where the node goes
-  red for exactly this; and the record-level decision was made and recorded —
-  a lineage-path function-hash mismatch is a traceability fact, not staleness
-  (`defer-content-staleness`). What the picker shows instead is the **version
-  actually used per location** (`v1`/`v2` from `provenance_query.function_versions`),
-  which is strictly more informative than a colour and is the same fact the
-  variant-span banner reports (`plot-variant-rows.md` §3).
+- **A function-body edit is amber** (user decision D2, 2026-12-21; until then
+  it stayed green). The data view calls it outdated, and one location must not be
+  green in one view and outdated in the other. The status owner already leaves
+  out functions whose hash can't be trusted (`_Step.trusts_hash`). The version
+  used is still shown per location.
 - **Grey does not count in the denominator.** An exclusion is a decision the
   user already made and justified; rendering it red would make their own
   bookkeeping read as a permanent defect, and the header verdict would never go
   green again on any real project.
 
-This leaves amber as a **single, pure graph relation** — "an input record this
-was computed from is no longer the latest at its location" — with no hashing,
-no heuristics, and no per-function trust rules. That is what makes four states
-as reliable as two.
-
 ### The denominator
 
-`red` requires knowing what *should* be here, which is the same question
-`check_node_state` answers, so it uses the same source and cannot disagree with
-the canvas:
+One owner: `scidb.provenance.status.location_status(variable)`, the data view's
+column ([planning-keys.md](planning-keys.md) has the rule). It covers planned
+locations by key role, exclusions scoped to the variable, files on disk never
+loaded, trials saved below the level a step runs at, and data saved by another
+function or by hand. `tests/test_picker_agrees_with_data_view.py` holds the two
+views together.
 
-- variable-input functions → `expected_invocations_for_function` (live
-  prediction over current input data, per variant config, scoped by `call_id`);
-- **inputless / PathInput-only functions → `check_pathinput_node_state`'s
-  should-run set** (`PathInput.discover()` ∩ grid − exclusions).
+- **Paths have no "not recorded" or "all" step.** Such a location is the shorter
+  path of its other keys (`subject=S2`), the one form a selection can store.
+- **When the plan can't be worked out** (over `MAX_PLANNED`, or an unknown
+  level), the locations that hold data are listed with the reason.
+- **Not covered:** when two loaders write one variable, only the newest one's
+  files on disk are checked.
+- Expected / Not expected marks (`expected-locations.md`) are not read here.
 
-The second line is the interesting one: it is the only live source for "what
-should exist" that a zero-input function has, and consulting it is what lets
-either surface count the subjects that sit on disk and were never loaded.
-
-**Both surfaces now use it.** The picker had it first (it opens on demand, so
-the filesystem walk was cheap to justify); `state._discovery_gate` then brought
-the same rule to `check_node_state`, which runs on **every canvas refresh** and
-so needed three things the picker did not:
-
-- a short TTL cache (`state.DISCOVERY_CACHE_SECONDS`) so a burst of refreshes
-  collapses into one walk;
-- a **credibility guard** — discovery finding nothing while the function has
-  realized outputs means the walk is broken here (Windows separators read on
-  POSIX, an unmounted drive, a moved data root), so the gate stands down rather
-  than reporting an entire study missing;
-- the discipline that it may only ever ADD red. Nothing in the gate can turn a
-  red node green.
-
-The escape hatch for a file you never intend to load is an **exclusion**, and
-deliberately only that: there is no recorded grid to consult
-(`_run.where_clause` is display-only by design), and an exclusion makes the user
-write down why. It is the same mechanism the picker subtracts from its
-denominator, so the badge and the pane agree by construction.
-
-**Expected locations (2026-11-07):** the picker now also reads
-`scidb.provenance.expectation` (docs/claude/expected-locations.md): locations
-that owner says should exist join the denominator, Not-expected ones are grey
-("not counted"), and a parent with nothing below it is one red node. Declared
-values and shared keys close much of the hole below for keys whose values are
-shared; data present although not expected is a note.
-
-**The hole this does not close**: expected sets are derived one function at a
-time, so a *downstream* variable inherits its loader's blind spot. If eight
-subjects were never loaded, `FilteredEMG`'s expected set — predicted from the
-`RawEMG` records that exist — never mentions them, and its picker reads `12/12`.
-Propagating a loader's discovery set down the chain means mapping combos across
-schema levels and is unbuilt; until then, integrity is checked at the loader,
-which is where the missing data actually is.
-
-- Records with **no producing invocation** (raw, manual, MATLAB direct saves)
-  have no expected set at all. Their denominator is the locations where the
-  variable already has records: every location reads green or grey, and `n/n` is
-  honest only in the weak sense that nothing claims to know better. The picker
-  must say so rather than imply coverage it cannot verify.
+Until 2026-12-21 the picker worked this out itself, from each producing
+function's expected runs plus `expectation()`. It ignored key roles and
+exclusions made for one variable, so it disagreed with the data view.
 
 ### Roll-up
 
@@ -196,25 +151,10 @@ appear as one list.
 
 ## Batching is the whole implementation
 
-Per-location status over a study is four set operations plus one propagation,
-not a loop over `check_combo_state`:
-
-1. **expected** — one call per producing function (already set-returning);
-2. **present** — the `_find_record` latest-collapse per
-   `(variable, schema_id, variant)`, in one query, masked by the variant
-   selection;
-3. **superseded** — build the upstream closure of *all* present record_ids at
-   once (`_build_upstream_closure`), compute latest-per-location for every
-   referenced rid in one query, mark the directly-dirty inputs, then propagate
-   dirtiness forward through the closure edges in a single pass. Linear, and it
-   reproduces `_has_superseded_ancestor` exactly — including its glue-chain rule
-   (a virtual glue record has no `_record_save` row, so it must be walked
-   through, never treated as superseded);
-4. **excluded** — `exclusions.list_exclusions`.
-
-The correctness anchor is that the batch result must agree, location for
-location, with `check_combo_state` on a fixture holding one of each state — a
-test that survives any later rewrite of either side.
+Per-location status over a study is a fixed number of batched queries, never a
+loop over `check_combo_state` (`status.variable_status`, whose phases are in the
+`[timing]` lines). `TestAgreesWithCheckComboState` still checks the result
+location for location.
 
 ## Where this must live
 
@@ -241,7 +181,7 @@ and merges:
 
 | | |
 |---|---|
-| **which locations** | only those EVERY variable has. A location one input lacks is one the function cannot be called at, so it is absent — not present-and-red. |
+| **which locations** | those EVERY variable has or should have. One an input should have but lacks is red; one nothing says it should have is absent. |
 | **what state** | the worst across the variables, so green-here-and-red-there reads red. |
 | **except grey** | an excluded location stays grey. The exclusion is a decision the user made and justified; reddening it because some variable has no record there argues with them. |
 | **`record_id` / `code_version`** | `None`. Several records sit at an intersected location and naming one would be a lie the renderer cannot qualify. |

@@ -196,20 +196,11 @@ All through `scistack_gui/services/expectation_service.py`, which only calls
 * Icons and colours are the frontend's (`expectationTypes.ts`); every word is
   the backend's.
 
-## The location picker reads this owner (Stage 6)
+## The location picker no longer reads this (2026-12-21)
 
-`locations.location_states` adds `_expectation_locations`: missing-unexpected
-locations join the picker's universe (red when absent for the variant),
-missing-as-expected ones are grey like exclusions ("not counted", in the GUI
-and the CLI), a parent with nothing below it is one red node, and data present
-although not expected keeps its colour and is counted in a note. The picker's
-own function-derived expected set still applies (union). Excluded locations
-that absent data would otherwise put in the universe stay in it, grey.
-
-Function nodes (`intersect_location_states`) join their inputs' universes, so a
-location an input should have but lacks shows red there (the function cannot
-run), not hidden. Tests: `TestPickerParity` in `scidb/tests/test_expectation.py`,
-`TestIntersectedLocations` in `scidb/tests/test_locations.py`.
+It did from 2026-11-07 (Stage 6). It now reads `status.location_status`, the data
+view's answer ([schema-location-status.md](schema-location-status.md)). Marks and
+sharing settings affect only `scidb expected` and the hidden screens.
 
 ## Export / import (`scidb.project.bundle`, 2026-11-08)
 

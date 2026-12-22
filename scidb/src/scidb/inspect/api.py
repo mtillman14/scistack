@@ -1409,7 +1409,6 @@ class Inspector:
         variant: dict | None = None,
         problems_only: bool = False,
         fn_registry: dict | None = None,
-        **grid,
     ):
         """Per-location status for one variable under one variant (a
         :class:`~scidb.provenance.locations.LocationTree`).
@@ -1417,23 +1416,19 @@ class Inspector:
         The granularity ``node_state`` (per function, binary) and
         ``schema_tree`` (per location, all variables, counts only) leave
         between them: *is my variable good at subject 03 trial 7, and if not,
-        which locations are the problem?* Four states — green / amber (an input
-        was re-saved since) / red (expected, absent) / grey (excluded, and so
+        which locations are the problem?* Four states — green / amber (data here,
+        but its step should run again) / red (missing) / grey (excluded, and so
         counted in neither the numerator nor the denominator). See
         ``docs/claude/schema-location-status.md``.
 
-        Nothing is computed here: ``scidb.provenance.locations.location_states`` owns the
-        rule, so this facade, the ``scidb locations`` command and the GUI's
+        Nothing is computed here: ``scidb.provenance.status.location_status`` owns the
+        rule, so the data view, this facade, the ``scidb locations`` command and the GUI's
         picker cannot disagree about what a colour means.
 
         variant: a branch-params filter in scidb's vocabulary
         (``{"bandpass.low_hz": 20}``, ``{"__code__": "latest"}``).
         problems_only: prune to the branches holding an amber or red leaf;
         counts are left intact, so a pruned node still reports ``1/8``.
-        grid: iteration grid for PathInput discovery (lists per schema key).
-        Only consulted for loader-produced variables, where discovery is the
-        only live source for what *should* exist — which is what lets this
-        surface see a file that was never loaded.
         """
         from scidb.provenance.locations import location_states, prune_to_problems
 
@@ -1448,7 +1443,6 @@ class Inspector:
             variant=variant,
             db=self._db,
             fn_registry=fn_registry,
-            **grid,
         )
         return prune_to_problems(tree) if problems_only else tree
 

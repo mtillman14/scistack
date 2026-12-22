@@ -37,8 +37,8 @@ def output_variables_for_node(db, node_id: str) -> list[str]:
     The fallback for a node with no variable inputs — a loader reading files.
     Its locations are not the intersection of anything; they are wherever its
     own output exists or is expected, which is exactly what
-    ``location_states`` answers for that variable (with the discovery basis for
-    a PathInput loader, so un-loaded files show as red rather than being
+    ``location_states`` answers for that variable (files on
+    disk included for a PathInput loader, so un-loaded ones show as red rather than being
     invisible).
     """
     from scistack_gui.services.execution_service import derive_target_for_node
@@ -108,8 +108,8 @@ def node_location_tree(
     2. **No variable inputs, but an output** — a loader reading files. Its
        locations are not an intersection of anything; they are wherever its own
        output exists or is expected, which is what ``location_states`` answers
-       for that variable (with the discovery basis, so a file on disk that was
-       never loaded shows red rather than being invisible).
+       for that variable (a file on disk that was never loaded shows red rather
+       than being invisible).
     3. **Nothing resolvable** — the canvas cannot place this node at all. The
        note then carries the SAME explanation the Run button would give, since
        it is the same question: a hidden input edge, or a node that has never
@@ -209,7 +209,6 @@ def _unresolvable(db, node_id: str) -> dict:
         "total": 0,
         "green": 0,
         "verdict": "grey",
-        "basis": "present_only",
         "notes": [note],
         "roots": [],
         "selection": {},

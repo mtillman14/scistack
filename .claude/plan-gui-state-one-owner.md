@@ -28,8 +28,8 @@ One commit per stage. Each stage adds its log line and a targeted test, and runs
 - 2e (docs). `function-node-colour.md` and `pipeline-status.md` name one owner, and the "Known gaps" section is rewritten. **Done 2026-12-21.**
 
 ## Stage 3: one owner of "should data exist here?" (item 2, through /design)
-- Outline for `/design`: Expected and Not-expected marks feed `planned_locations` as a SQL join in scidb, using active marks only. The DAG badges read the verdict. The location picker colours its locations from the same states, after parity tests.
-- Example: marking `S03 / 6MWT` Not expected greys it in the Coverage popup today, but the data view still counts it missing. After this stage both views show it as not expected.
+**Built 2026-12-21**, the other way round: the marks were already hidden in the GUI, so the location picker now reads the data view's
+answer. See `plan-picker-reads-data-view-status.md`.
 
 ## Stage 4: one argument fed by two Parameters (item 6, scidb and GUI)
 - Before: `read_excel`'s `sheet_name` shows only `sheet_name_ROM`, and that node also counts `sheet_name_demographics`'s values. After: two Parameter nodes, each with its own counts. In `aggregate_pipeline_variants`, `fn_parameter_names` becomes multi-valued, and the WARN becomes INFO.

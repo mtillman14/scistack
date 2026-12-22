@@ -111,7 +111,6 @@ class RenderStyle:
     loc_excluded_label: str = "  (not counted)"  # excluded, or marked Not expected
     loc_header_fmt: str = "{variable}: {green}/{total} locations green"
     loc_variant_fmt: str = "  variant: {variant}"
-    loc_basis_fmt: str = "  denominator: {basis}"
     loc_depth_more_fmt: str = "{prefix}… +{n} deeper"
 
     # -- expected locations (`scidb expected`) --------------------------------
@@ -387,7 +386,6 @@ def render_location_tree(tree, style: RenderStyle | None = None, depth: int = 0)
                 variant=", ".join(f"{k}={v}" for k, v in sorted(tree.variant.items()))
             )
         )
-    lines.append(s.loc_basis_fmt.format(basis=tree.basis))
     # Notes are caveats about what the count is worth, so they belong beside it
     # rather than at the bottom where a long tree would bury them.
     lines.extend(f"  ! {note}" for note in tree.notes)

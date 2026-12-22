@@ -16,6 +16,7 @@ Fixture (schema keys subject/trial), for ``LocFilt``::
     (S01, t3)  red     — LocRaw exists, bandpass never run there
     (S02, t1)  grey    — deliberately excluded, with a reason
     (S02, t2)  green
+    (S02, t3)  red     — S01 has a t3, so S02 should too (key roles: crossed)
 """
 
 import numpy as np
@@ -190,19 +191,24 @@ class TestFourStates:
 
     def test_header_counts_exclude_grey(self, states_db):
         tree = location_states(LocFilt, db=states_db)
-        assert tree.counts == {"green": 2, "amber": 1, "red": 1, "grey": 1}
-        assert tree.total == 4  # grey is in neither the numerator nor denominator
+        assert tree.counts == {"green": 2, "amber": 1, "red": 2, "grey": 1}
+        assert tree.total == 5  # grey is in neither the numerator nor denominator
         assert tree.green == 2
         assert tree.verdict == "red"
 
     def test_rollup_takes_the_worst_state_beneath(self, states_db):
+        from scidb.store.exclusions import exclude_schema
+
         tree = location_states(LocFilt, db=states_db)
         s01 = _node_at(tree, subject="S01")
         assert s01.state == "red"  # worst of green/amber/red
         assert s01.counts == {"green": 1, "amber": 1, "red": 1, "grey": 0}
         s02 = _node_at(tree, subject="S02")
-        assert s02.state == "green"  # the grey child does not spoil it
-        assert s02.counts == {"green": 1, "amber": 0, "red": 0, "grey": 1}
+        assert s02.state == "red"  # t3 is missing
+        assert s02.counts == {"green": 1, "amber": 0, "red": 1, "grey": 1}
+        exclude_schema("never recorded", subject="S02", trial="t3")
+        s02 = _node_at(location_states(LocFilt, db=states_db), subject="S02")
+        assert s02.state == "green"  # the grey children do not spoil it
 
     def test_top_level_starts_with_one_node_per_first_key(self, states_db):
         tree = location_states(LocFilt, db=states_db)
@@ -222,20 +228,22 @@ class TestFourStates:
     def test_a_node_with_only_grey_beneath_it_is_grey_not_green(self, states_db):
         from scidb.store.exclusions import exclude_schema
 
-        exclude_schema("whole subject withdrawn", subject="S02", trial="t2")
+        exclude_schema("whole subject withdrawn", subject="S02")
         tree = location_states(LocFilt, db=states_db)
         s02 = _node_at(tree, subject="S02")
         assert s02.state == "grey"
-        assert s02.counts == {"green": 0, "amber": 0, "red": 0, "grey": 2}
+        assert s02.counts == {"green": 0, "amber": 0, "red": 0, "grey": 3}
 
     def test_verdict_is_green_only_when_everything_that_counts_is(self, states_db):
+        from scidb.store.exclusions import exclude_schema
+
         tree = location_states(LocRaw, db=states_db)
-        # LocRaw is raw: no producing function, so nothing can be stale or
-        # missing — every location it holds is green.
-        assert tree.basis == "present_only"
-        assert tree.counts["amber"] == 0 and tree.counts["red"] == 0
-        assert tree.verdict == "green"
-        assert any("no producing function" in note for note in tree.notes)
+        # LocRaw is saved by hand: nothing can be stale, but S02/t3 is missing.
+        assert (tree.counts["amber"], tree.counts["red"]) == (0, 1)
+        assert tree.verdict == "red"
+        assert any("not made by a step" in note for note in tree.notes)
+        exclude_schema("never recorded", subject="S02", trial="t3")
+        assert location_states(LocRaw, db=states_db).verdict == "green"
 
 
 class TestAgreesWithCheckComboState:
@@ -262,7 +270,7 @@ class TestAgreesWithCheckComboState:
                     f"check_combo_state says {theirs!r}"
                 )
                 checked += 1
-        assert checked == 4
+        assert checked == 5
 
     def test_excluded_is_the_only_permitted_divergence(self, states_db):
         tree = location_states(LocFilt, db=states_db)
@@ -326,7 +334,6 @@ class TestPathInputLoaderDenominator:
     def test_unloaded_file_reads_red_here(self, loader_db):
         db, _path_input = loader_db
         tree = location_states(LocLoaded, db=db)
-        assert tree.basis == "discovery"
         assert _state_of(tree, subject="S01", trial="t1") == "green"
         assert _state_of(tree, subject="S01", trial="t2") == "green"
         # On disk, never loaded — invisible to every other surface in the system.
@@ -378,7 +385,8 @@ class TestVariantScoping:
     def test_unscoped_sees_every_variant(self, variant_db):
         tree = location_states(LocFilt, db=variant_db)
         assert _state_of(tree, subject="S01", trial="t1") == "green"
-        assert _state_of(tree, subject="S02", trial="t1") == "green"
+        # Data is here, but low_hz=50 has not run here: run again.
+        assert _state_of(tree, subject="S02", trial="t1") == "amber"
 
     def test_a_variant_that_only_ran_somewhere_reds_the_rest(self, variant_db):
         tree = location_states(
@@ -447,16 +455,19 @@ class TestInspectorFacade:
 
         tree = Inspector(states_db).locations("LocFilt", problems_only=True)
 
-        # S02's only non-green location is excluded, so the whole branch goes.
-        assert [n.value for n in tree.roots] == ["S01"]
+        assert [n.value for n in tree.roots] == ["S01", "S02"]
+        # Healthy and excluded locations go: S02 keeps only its missing t3.
+        assert [n.value for n in tree.roots[1].children] == ["t3"]
         # ...and the counts are NOT recomputed: 1 of S01's 3 is still green.
         assert tree.roots[0].counts == {"green": 1, "amber": 1, "red": 1, "grey": 0}
-        assert tree.counts == {"green": 2, "amber": 1, "red": 1, "grey": 1}
+        assert tree.counts == {"green": 2, "amber": 1, "red": 2, "grey": 1}
         assert {n.value for n in tree.roots[0].children} == {"t2", "t3"}
 
     def test_problems_only_on_a_clean_variable_is_empty(self, states_db):
         from scidb.inspect import Inspector
+        from scidb.store.exclusions import exclude_schema
 
+        exclude_schema("never recorded", subject="S02", trial="t3")
         tree = Inspector(states_db).locations("LocRaw", problems_only=True)
 
         assert tree.roots == []
@@ -481,7 +492,8 @@ class TestSerialization:
         tree = location_states(LocFilt, db=states_db)
         payload = tree.to_dict()
 
-        assert payload["total"] == 4
+        assert payload["total"] == 5
+        assert "basis" not in payload
         assert payload["green"] == 2
         assert payload["verdict"] == "red"
         assert "total" not in dataclasses.asdict(tree)
@@ -501,9 +513,8 @@ class TestRenderer:
 
         text = render.render_location_tree(location_states(LocFilt, db=states_db))
 
-        assert "LocFilt: 2/4 locations green" in text
-        assert "1 amber, 1 red, 1 excluded" in text
-        assert "denominator: expected" in text
+        assert "LocFilt: 2/5 locations green" in text
+        assert "1 amber, 2 red, 1 excluded" in text
         assert "subject=S01" in text and "trial=t3" in text
 
     def test_counts_appear_on_parents_not_leaves(self, states_db):
@@ -551,9 +562,9 @@ class TestRenderer:
         )
 
         assert "subject=S01" in text
-        assert "trial=" not in text  # a trial-level study is thousands of lines
-        assert "... +3 deeper" in text  # S01 holds t1, t2, t3
-        assert "... +2 deeper" in text  # S02 holds t1, t2
+        rows = [line for line in text.splitlines() if not line.lstrip().startswith("!")]
+        assert not any("trial=" in line for line in rows)  # a trial-level study is thousands of lines
+        assert text.count("... +3 deeper") == 2  # t1, t2, t3 under each subject
 
     def test_notes_are_shown_beside_the_count(self, states_db):
         from scidb.inspect import render
@@ -561,7 +572,7 @@ class TestRenderer:
         text = render.render_location_tree(location_states(LocRaw, db=states_db))
 
         assert "! " in text
-        assert "no producing function" in text
+        assert "not made by a step" in text
 
 
 class TestCli:
@@ -569,16 +580,15 @@ class TestCli:
         payload = run_locations_json(capsys, states_path, ["LocFilt", "--json"])
 
         assert payload["variable"] == "LocFilt"
-        assert (payload["green"], payload["total"]) == (2, 4)
+        assert (payload["green"], payload["total"]) == (2, 5)
         assert payload["verdict"] == "red"
-        assert payload["basis"] == "expected"
 
     def test_problems_flag(self, states_path, capsys):
         payload = run_locations_json(
             capsys, states_path, ["LocFilt", "--problems", "--json"]
         )
 
-        assert [r["value"] for r in payload["roots"]] == ["S01"]
+        assert [r["value"] for r in payload["roots"]] == ["S01", "S02"]
 
     def test_variant_flag_literal_evals_values(self, states_path, capsys):
         """``low_hz=20`` must match the stored int, not the string."""
@@ -588,6 +598,14 @@ class TestCli:
 
         assert payload["variant"] == {"loc_bandpass.low_hz": 20}
         assert payload["green"] == 2  # the same records; there is only one variant
+
+    def test_a_location_argument_is_refused(self, states_path):
+        """`scidb locations X subject=01` never narrowed the list, only a
+        file search that is gone; refused rather than ignored."""
+        from scidb.inspect.cli import main
+
+        with pytest.raises(SystemExit):
+            main(["--db", str(states_path), "locations", "LocFilt", "subject=S01"])
 
     def test_human_render_smoke(self, states_path, capsys):
         from scidb.inspect.cli import main
@@ -816,7 +834,6 @@ class TestLocationStatesReusesTheDiscoveryWalk:
         calls, original = self._count_walks(path_input)
         try:
             first_tree = location_states(LocLoaded, db=db)
-            assert first_tree.basis == "discovery"
             walked = calls["n"]
             assert walked >= 1, "the first call must actually walk"
 
@@ -840,18 +857,6 @@ class TestLocationStatesReusesTheDiscoveryWalk:
             assert calls["n"] > walked
         finally:
             type(path_input).discover = original
-
-    def test_cache_hit_is_logged_as_such(self, loader_db, caplog):
-        """A served-from-cache open must say so, or it reads as a fast walk."""
-        import logging
-
-        db, _ = loader_db
-        location_states(LocLoaded, db=db)
-        with caplog.at_level(logging.INFO, logger="scidb"):
-            location_states(LocLoaded, db=db)
-        text = "\n".join(r.getMessage() for r in caplog.records)
-        assert "discovery served from cache" in text
-        assert "no filesystem walk" in text
 
     def test_ttl_expiry_walks_again(self, loader_db, monkeypatch):
         """The cache is a TTL, not an event: after it lapses, the walk runs."""
@@ -888,9 +893,8 @@ class TestIntersectedLocations:
 
     def test_a_location_one_input_should_have_but_lacks_is_red(self, states_db):
         """The function cannot run where an input is missing, and the pane says
-        so. "Should have" is scidb.provenance.expectation's (plan Stage 6):
-        subject is shared, so LocLoaded should exist at every subject, and at
-        every trial that subject has anywhere in the dataset."""
+        so. "Should have" is status.location_status's: every combination of the
+        crossed keys' values in the dataset."""
         # LocLoaded exists at S01/t1 alone; LocRaw exists at five locations.
         LocLoaded.save(np.array([1.0]), subject="S01", trial="t1")
 
@@ -901,21 +905,8 @@ class TestIntersectedLocations:
         assert _state_of(tree, subject="S01", trial="t3") == "red"
         assert _state_of(tree, subject="S02", trial="t2") == "red"
         assert _state_of(tree, subject="S02", trial="t1") == "grey"  # excluded
-        assert tree.total == 4
-
-    def test_a_not_expected_mark_takes_the_location_out_of_the_count(self, states_db):
-        """Marking the input Not expected there is the user saying the gap is
-        fine: grey, not red, and out of the total."""
-        from scidb.provenance.expectation import mark_expectation
-
-        LocLoaded.save(np.array([1.0]), subject="S01", trial="t1")
-        mark_expectation(states_db, "LocLoaded", False, "S02 has no loaded file", subject="S02")
-
-        tree = intersect_location_states([LocRaw, LocLoaded], db=states_db)
-
-        assert _state_of(tree, subject="S02", trial="t2") == "grey"
-        assert _state_of(tree, subject="S01", trial="t2") == "red"
-        assert tree.total == 3
+        assert _state_of(tree, subject="S02", trial="t3") == "red"
+        assert tree.total == 5
 
     def test_the_worst_state_across_variables_wins(self, states_db):
         """Green in one input and red in another reads red: the node cannot

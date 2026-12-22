@@ -11,6 +11,23 @@ steps (clicks in the GUI), and what you should see.
 
 ---
 
+## The location picker and the Data view agree (2026-12-21, unchecked)
+
+What changed: the picker (Plot Studio, Try) lists the same locations as the Data
+view and respects "Mark missing as expected". The Data view no longer says "not
+run" where another function, or you by hand, saved data.
+
+1. Restart the GUI on the AbilityForLife project. Open the Data view on one
+   variable and note its footer, e.g. 48/50.
+2. Plot the same variable and open the location picker: green plus "to run again"
+   is 48, and the total is 50. Red rows are the Data view's locations without data.
+3. In the Data view, mark a location missing as expected. Reopen the picker: that
+   row is grey, "not counted".
+4. In `scistack.log`, compare the `[timing] location_states(...)` total with an
+   older log. Send me both if it is slower.
+
+---
+
 ## One colour from every canvas, submodule status, position diagnostics (2026-11-19, unchecked)
 
 What changed: a node's colour no longer depends on which canvas you look from; a

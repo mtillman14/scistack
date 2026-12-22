@@ -1105,14 +1105,9 @@ def _cmd_state(insp: Inspector, args) -> None:
 
 
 def _cmd_locations(insp: Inspector, args) -> None:
-    # Branch-param values are literal-eval'd (low_hz=20 must match the stored
-    # int), and no key here is ever a schema key — a location filter is the
-    # positional grid, a variant is `fn.param`.
+    # Branch-param values are literal-eval'd: low_hz=20 must match the stored int.
     variant = _coerce_non_schema(_parse_kv(args.variant or []), [])
-    grid = _parse_kv_lists(args.metadata)
-    tree = insp.locations(
-        args.type, variant=variant or None, problems_only=args.problems, **grid
-    )
+    tree = insp.locations(args.type, variant=variant or None, problems_only=args.problems)
     if args.json:
         _emit_json(tree)
     else:
@@ -1469,12 +1464,6 @@ def _add_commands(
         help="Per-location status for one variable: green/amber/red/grey.",
     )
     p.add_argument("type", help="Variable type name.")
-    p.add_argument(
-        "metadata",
-        nargs="*",
-        help="Iteration grid for PathInput discovery (repeat keys for lists: "
-        "subject=S01 subject=S02). Only consulted for loader-produced variables.",
-    )
     p.add_argument(
         "--variant",
         action="append",

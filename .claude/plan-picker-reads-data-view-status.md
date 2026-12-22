@@ -1,6 +1,6 @@
 # Plan: the location picker and the Data view agree on where data should exist
 
-*Approved 2026-12-21 with D1a and D2a; stage 1 built 2026-12-21, not committed. Replaces stage 3 of `plan-gui-state-one-owner.md`.*
+*Approved 2026-12-21 with D1a and D2a; All stages built 2026-12-21. Replaces stage 3 of `plan-gui-state-one-owner.md`.*
 
 ## The request
 You want one answer to "should data exist here?", as the smallest change that makes the views agree. You settled that
@@ -77,12 +77,13 @@ The picker stops working the answer out for itself and only turns each location 
 | The data folder cannot be reached: not everything turns red | same guard (`state._discovery_gate`) |
 | An input was saved again since: amber | same |
 | The function's code changed: stays green | amber, as the Data view says "outdated" (D2) |
+| An input gained a new version its step has not used: green | amber |
 | Several Parameter values pooled, one not run at S02: green | amber |
 | Location excluded for every variable: grey | same |
 | Location excluded for this variable only: ignored | grey |
 | Two file loaders write one variable, and only the older one has an unloaded file: red | **lost**: only the newest function's files are checked, as in the Data view. Its data already loaded still shows (stage 1) |
 | Expected / Not expected marks, declared values: used | ignored (settled) |
-| A subject with nothing below it anywhere: one red row | its combinations under the key roles; one row if the missing key is ragged |
+| A subject with nothing below it anywhere: one red row | its combinations under the key roles; one row if the missing key is ragged; not listed if the subject is its own planning group |
 
 ## Logging
 - Stage 1, INFO: `[status] O: 2 location(s) hold data g did not save (f: 2, by hand: 0)`.

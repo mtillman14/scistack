@@ -962,7 +962,6 @@ def _location_tree(db, variable, *, selection, problems_only, csv_path) -> dict:
             "total": 0,
             "green": 0,
             "verdict": "grey",
-            "basis": "present_only",
             "notes": [
                 "A CSV carries no provenance, so there is nothing to verify "
                 "here — schema locations and their status come from the "
@@ -991,14 +990,13 @@ def _location_tree(db, variable, *, selection, problems_only, csv_path) -> dict:
     payload["selection"] = dict(selection)
     logger.info(
         "[plot] location_tree(%s): %d/%d green (amber=%d, red=%d, excluded=%d) "
-        "basis=%s selection=%s%s",
+        "selection=%s%s",
         variable,
         payload["green"],
         payload["total"],
         payload["counts"].get("amber", 0),
         payload["counts"].get("red", 0),
         payload["counts"].get("grey", 0),
-        payload["basis"],
         selection or "none",
         " [problems only]" if problems_only else "",
     )

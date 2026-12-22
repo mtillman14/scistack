@@ -2,17 +2,17 @@
  * SchemaLocationPicker — every schema location for one Variable Variant, with
  * its integrity status, and the two things you can do with one.
  *
- * Backed by `plot_location_tree` (scidb.locations.location_states). Four states,
- * defined once in Python and only *drawn* here — see
+ * Backed by `plot_location_tree` (scidb.locations.location_states), which reads
+ * the data view's own answer (`status.location_status`). Four states, defined
+ * once in Python and only *drawn* here — see
  * docs/claude/schema-location-status.md:
  *
- *   green  a record exists for this variant, and everything it was computed
- *          from is still the newest at its own location
- *   amber  a record exists, but something upstream has been RE-SAVED since
- *   red    expected here, and no record for this variant
- *   grey   deliberately excluded, or marked Not expected and absent
- *          (scidb.provenance.expectation), and so counted in neither the numerator nor
- *          the denominator
+ *   green  data here for this variant
+ *   amber  data here, but its step should run again (outdated, a failed
+ *          re-run, or only some variants run)
+ *   red    no data here, and there should be
+ *   grey   excluded, and so counted in neither the numerator nor the
+ *          denominator
  *
  * TWO PANES, ONE SELECTION. They are two lenses on the same stored pair, and
  * neither holds its own checkbox state, so they cannot disagree:
@@ -250,7 +250,7 @@ export default function SchemaLocationPicker({
             <span style={styles.counts}>{node.counts.green}/{countable}</span>
           )}
           {node.state === 'grey' && node.children.length === 0 && (
-            <span style={styles.excluded} title="Excluded from analysis, or marked Not expected (Expected locations)">not counted</span>
+            <span style={styles.excluded} title="Excluded, for every variable or for this one">not counted</span>
           )}
           {node.code_version && (
             <span style={styles.version} title="the code version that produced this record">
@@ -288,7 +288,7 @@ export default function SchemaLocationPicker({
                 {tree.green}/{tree.total} locations green
               </span>
               {tree.counts.amber > 0 && (
-                <span style={{ color: COLOR.amber }}>{tree.counts.amber} stale</span>
+                <span style={{ color: COLOR.amber }}>{tree.counts.amber} to run again</span>
               )}
               {tree.counts.red > 0 && (
                 <span style={{ color: COLOR.red }}>{tree.counts.red} missing</span>

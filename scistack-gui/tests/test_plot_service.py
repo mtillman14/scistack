@@ -2144,7 +2144,6 @@ def test_location_tree_reports_every_location(populated_db):
     assert tree["variable"] == "FilteredSignal"
     assert (tree["green"], tree["total"]) == (4, 4)  # 2 subjects x 2 sessions
     assert tree["verdict"] == "green"
-    assert tree["basis"] == "expected"
     assert [r["value"] for r in tree["roots"]] == ["1", "2"]
     assert [c["key"] for c in tree["roots"][0]["children"]] == ["session", "session"]
 

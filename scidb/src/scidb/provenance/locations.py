@@ -5,23 +5,18 @@
 binary) and :func:`scidb.provenance.state.check_combo_state` (per function + combo, one at
 a time). Read it before changing what a colour means here.
 
-The short version:
+**One owner.** Which locations a variable should have, which are excluded and
+what state each is in come from :func:`scidb.provenance.status.location_status`,
+the data view's column. This module only turns that into a tree with four
+colours, so the picker and the data view cannot disagree (2026-12-21,
+``.claude/plan-picker-reads-data-view-status.md``):
 
-* **green** — a record exists at this location for this variant, and everything
-  it was computed from is still the newest at its own location;
-* **amber** — a record exists, but something upstream has been **re-saved**
-  since. Deliberately *not* "the function body changed": that is untrustworthy
-  for MATLAB functions, it is already what reddens the canvas node, and the
-  record-level decision was made in ``defer-content-staleness``. The body
-  actually used is reported per location as ``code_version`` instead;
-* **red** — expected here, and no record for this variant. "Expected" is the
-  union of what the producing function should have run and what
-  ``scidb.provenance.expectation`` (the one owner of "should exist": declared
-  values, shared keys, Expected marks) says;
-* **grey** — deliberately excluded (``scidb.store.exclusions``), or marked Not
-  expected and absent, and therefore counted in neither the numerator nor the
-  denominator. Data present although not expected keeps its colour and is
-  counted in a note.
+* **green** — data here, present (or with a warning);
+* **amber** — data here, but its step should run again here: outdated (code
+  or an input changed), failed on a re-run, or only some variants run;
+* **red** — no data here for this variant, and there should be;
+* **grey** — excluded (``scidb.store.exclusions``, for every variable or this
+  one), so counted in neither the numerator nor the denominator.
 
 Everything is computed in batch. A loop over ``check_combo_state`` would issue
 two DB round-trips per ancestor edge per location; this issues a fixed number of
@@ -38,18 +33,12 @@ from typing import Literal
 from scidb.provenance import query as provenance_query
 from scidb.model.log import Log
 from scidb.store.schema_values import schema_str
-from scidb.provenance.graph import SAVE_FUNCTION_NAME, constants_identity_key
+from scidb.provenance.graph import constants_identity_key
 
 LocationState = Literal["green", "amber", "red", "grey"]
 
 #: Order used when a parent summarises its children: the worst state wins.
 _SEVERITY: dict[str, int] = {"grey": 0, "green": 1, "amber": 2, "red": 3}
-
-#: Where the denominator came from. Surfaced so a caller can say how much the
-#: count is worth — ``present_only`` in particular means "nothing knows what
-#: *should* be here", which is not the same as complete.
-Basis = Literal["expected", "discovery", "mixed", "present_only"]
-
 
 @dataclass
 class LocationNode:
@@ -99,7 +88,6 @@ class LocationTree:
     variant: dict
     roots: list[LocationNode] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
-    basis: Basis = "present_only"
     #: Plain-English caveats about what the numbers can and cannot be trusted
     #: to mean. Renderers must show these — several of them are the difference
     #: between a count and a claim.
@@ -139,7 +127,6 @@ class LocationTree:
             "total": self.total,
             "green": self.green,
             "verdict": self.verdict,
-            "basis": self.basis,
             "notes": list(self.notes),
             "roots": [r.to_dict() for r in self.roots],
         }
@@ -156,7 +143,6 @@ def location_states(
     variant: dict | None = None,
     db=None,
     fn_registry: dict | None = None,
-    **grid: list,
 ) -> LocationTree:
     """Status of every schema location for one variable, under one variant.
 
@@ -167,11 +153,8 @@ def location_states(
             :mod:`scidb.model.variant`). ``None`` means every variant of the variable,
             in which case a location is present if *any* variant is.
         db: DatabaseManager (global DB if omitted).
-        fn_registry: ``{fn_name: callable}`` for live source-edit detection when
-            deriving the expected set, exactly as ``inspect.graph._node_states``
-            takes it. Omitted ⇒ the most recently run stored hash.
-        **grid: iteration grid for PathInput discovery (``subject=["01","02"]``).
-            Omitted keys are wildcards, matching ``for_each``.
+        fn_registry: ``{fn_name: callable}``, the current source, to see edited
+            code (:func:`scidb.provenance.status.location_status`).
 
     Returns:
         A :class:`LocationTree`, collapsed nowhere — the caller decides what to
@@ -199,55 +182,17 @@ def location_states(
     timings["present"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    expected, basis, expected_notes = _expected_locations(db, name, fn_registry, grid)
-    notes.extend(expected_notes)
-    timings["expected"] = time.perf_counter() - t0
-
-    t0 = time.perf_counter()
-    amber = _superseded_locations(duck, present)
-    timings["superseded"] = time.perf_counter() - t0
-
-    # The one owner of "should exist" (scidb.provenance.expectation, plan
-    # Stage 6): what the function should have run is only half of it. Declared
-    # values, shared keys and Expected marks add locations; Not expected marks
-    # take them out of the denominator.
-    t0 = time.perf_counter()
-    should, not_expected, unexpected_present = _expectation_locations(db, name, schema_keys, notes)
-    timings["expectation"] = time.perf_counter() - t0
-
-    universe = set(expected) | set(present) | should | not_expected
-    t0 = time.perf_counter()
-    excluded = _excluded_locations(db, universe, schema_keys)
-    # Missing as expected counts in neither the numerator nor the denominator,
-    # exactly like an exclusion: grey.
-    excluded |= {c for c in not_expected if c in universe and c not in present}
-    timings["excluded"] = time.perf_counter() - t0
-    if unexpected_present:
-        notes.append(
-            f"{len(unexpected_present)} location(s) hold data although they are not "
-            f"expected; see Expected locations (scidb expected {name})."
-        )
+    leaf_states = _leaf_states_from_status(db, name, variant, fn_registry, present, notes)
+    timings["status"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
     versions = _code_versions(duck, present)
     timings["versions"] = time.perf_counter() - t0
 
-    leaf_states: dict[tuple, LocationState] = {}
-    for combo in universe:
-        if combo in excluded:
-            leaf_states[combo] = "grey"
-        elif combo not in present:
-            leaf_states[combo] = "red"
-        elif combo in amber:
-            leaf_states[combo] = "amber"
-        else:
-            leaf_states[combo] = "green"
-
     tree = LocationTree(
         variable=name,
         schema_keys=schema_keys,
         variant=variant,
-        basis=basis,
         notes=notes,
     )
     t0 = time.perf_counter()
@@ -263,7 +208,7 @@ def location_states(
     Log.info(
         f"location_states({name}): {tree.green}/{tree.total} green "
         f"(amber={tree.counts.get('amber', 0)}, red={tree.counts.get('red', 0)}, "
-        f"grey={tree.counts.get('grey', 0)}) basis={basis} "
+        f"grey={tree.counts.get('grey', 0)}) from location_status "
         f"variant={variant or '(any)'}",
     )
     # Phase breakdown at INFO, not DEBUG. The location tree is one of two
@@ -278,6 +223,72 @@ def location_states(
         total=time.perf_counter() - _t_all,
     )
     return tree
+
+
+def _leaf_states_from_status(
+    db, name: str, variant: dict, fn_registry: dict | None, present: dict, notes: list[str]
+) -> dict[tuple, LocationState]:
+    """``{location: colour}`` from ``status.location_status``, THE owner of
+    where data should exist. *notes* gains what it has to say.
+
+    A location with a "not recorded" or an "all" key is the shorter path of
+    its other keys, the one way a selection can name it. When both fall on
+    one path, the one holding data is shown.
+
+    Too many planned locations, or a step whose level cannot be worked out:
+    the locations that hold data are listed, with the reason the rest are not.
+    """
+    from scidb.provenance import status as st
+    from scidb.store.exclusions import governing_exclusions
+
+    schema_keys = list(db.dataset_schema_keys)
+    colours: dict[str, LocationState] = {
+        st.PRESENT: "green", st.WARNING: "green", st.EXCLUDED: "grey",
+    }
+    locations, record_locations = [], {}
+    try:
+        vs = st.location_status(db, name, variant=variant or None, fn_registry=fn_registry)
+        locations, record_locations = vs.locations, vs.record_locations
+        notes.extend(vs.notes)
+        checked = vs.resolved
+    except ValueError as e:  # more planned locations than MAX_PLANNED
+        notes.append(str(e))
+        checked = False
+
+    leaves: dict[tuple, LocationState] = {}
+    holding: set[tuple] = set()
+    for loc in locations:
+        # Where its records are: another function may save deeper than this
+        # step does, and a location holding data must stay selectable.
+        combos = {
+            _as_combo(record_locations.get(rid, loc.location), schema_keys) for rid in loc.record_ids
+        } or {_as_combo(loc.location, schema_keys)}
+        for combo in combos:
+            holds = bool(loc.record_ids) or combo in present
+            colour = colours.get(loc.state, "amber" if holds else "red")
+            if combo in leaves:
+                if combo in holding and not holds:
+                    continue
+                if (combo in holding) == holds:
+                    colour = max(colour, leaves[combo], key=_SEVERITY.__getitem__)
+            leaves[combo] = colour
+            if holds:
+                holding.add(combo)
+
+    unlisted = [combo for combo in present if combo not in leaves]
+    if unlisted:
+        exclusions = governing_exclusions(
+            [dict(c) for c in unlisted], schema_keys, db, variables=[name]
+        )
+        for combo, exclusion in zip(unlisted, exclusions, strict=True):
+            leaves[combo] = "green" if exclusion is None else "grey"
+        Log.info(
+            f"location_states({name}): {len(unlisted)} location(s) hold data but are not in "
+            f"location_status (checked={checked}), e.g. {dict(unlisted[0])}"
+        )
+    if not checked and present:
+        notes.append("Only the locations that hold data are listed: the missing ones could not be worked out.")
+    return leaves
 
 
 def _leaf_states_of(
@@ -311,7 +322,6 @@ def intersect_location_states(
     variant: dict | None = None,
     db=None,
     fn_registry: dict | None = None,
-    **grid: list,
 ) -> LocationTree:
     """One tree for SEVERAL variables: the locations they all have.
 
@@ -319,7 +329,7 @@ def intersect_location_states(
     A node has no single variable — it has inputs — and the locations it will
     actually run are the ones every input has, which is the INNER JOIN of their
     location sets. Each input's set is its whole universe, what it holds plus
-    what it *should* hold (``scidb.provenance.expectation``), so a location an
+    what it *should* hold (``status.location_status``), so a location an
     input should have but lacks survives as red: the function cannot be called
     there, and the pane exists to say where and why. A location nothing says an
     input should have is absent.
@@ -342,7 +352,7 @@ def intersect_location_states(
         variant: applied to EVERY variable. A per-variable selection would be
             the plotting layer's question, not a function node's — a node runs
             on whatever its inputs currently are.
-        db, fn_registry, grid: as :func:`location_states`.
+        db, fn_registry: as :func:`location_states`.
 
     Returns:
         A :class:`LocationTree` whose nodes carry no ``record_id`` or
@@ -364,7 +374,7 @@ def intersect_location_states(
         )
     if len(names) == 1:
         return location_states(
-            names[0], variant=variant, db=db, fn_registry=fn_registry, **grid
+            names[0], variant=variant, db=db, fn_registry=fn_registry
         )
 
     _t_all = time.perf_counter()
@@ -373,7 +383,7 @@ def intersect_location_states(
     for name in names:
         t0 = time.perf_counter()
         trees.append(
-            location_states(name, variant=variant, db=db, fn_registry=fn_registry, **grid)
+            location_states(name, variant=variant, db=db, fn_registry=fn_registry)
         )
         timings[name] = time.perf_counter() - t0
 
@@ -398,7 +408,6 @@ def intersect_location_states(
             merged[combo] = max(states, key=lambda s: _SEVERITY[s])
 
     label = " ∩ ".join(names)
-    bases = {tree.basis for tree in trees}
     notes = [
         f"Locations every input has ({label}) — a location any one of them is "
         f"missing cannot be run, so it is not listed.",
@@ -410,7 +419,6 @@ def intersect_location_states(
         variable=label,
         schema_keys=list(db.dataset_schema_keys),
         variant=dict(variant or {}),
-        basis=bases.pop() if len(bases) == 1 else "mixed",
         notes=notes,
     )
     t0 = time.perf_counter()
@@ -519,158 +527,6 @@ def _present_by_location(db, name: str, variant: dict) -> dict:
     return {combo: rid for combo, (_rank, rid) in best.items()}
 
 
-def _expected_locations(
-    db, name: str, fn_registry: dict | None, grid: dict
-) -> tuple[set, Basis, list[str]]:
-    """The denominator: where a record *should* exist.
-
-    Union over every function recorded as producing ``name``:
-
-    * a **PathInput-only loader** enumerates via discovery
-      (``check_pathinput_node_state``'s should-run set). This is the half that
-      closes the partial-loader hole for this surface — see
-      ``.claude/plan-pathinput-loader-staleness-gap.md``. Note it does not (and
-      must not) change ``check_node_state``, so the canvas badge is unaffected;
-    * anything else uses ``expected_invocations_for_function``, the same live
-      derivation the canvas's red/green uses, so the two cannot disagree.
-
-    A variable with **no producing function at all** (raw, manual, MATLAB direct
-    save) has no derivable expected set. Its denominator falls back to where it
-    already has records, and a note says so — ``n/n`` there means "nothing knows
-    better", not "complete".
-    """
-    from scidb.run.foreach_config import function_hash_for
-    from scidb.inspect.graph import _stored_function_hashes
-
-    duck = db._duck
-    notes: list[str] = []
-    fns = _producing_functions(duck, name)
-    if not fns:
-        notes.append(
-            f"{name} has no producing function recorded (raw, manual, or a direct "
-            f"save), so there is no source for what *should* exist here. The total "
-            f"counts only the locations that already hold a record."
-        )
-        return set(), "present_only", notes
-
-    stored = _stored_function_hashes(duck)
-    expected: set = set()
-    bases: set = set()
-
-    for fn_name in sorted(fns):
-        if provenance_query.is_inputless_function(duck, fn_name):
-            combos, note = _discovery_expected(db, fn_name, grid)
-            if note:
-                notes.append(note)
-            if combos is None:
-                bases.add("present_only")
-                continue
-            expected |= combos
-            bases.add("discovery")
-            continue
-
-        fn_obj = (fn_registry or {}).get(fn_name)
-        if fn_obj is not None:
-            fn_hash = function_hash_for(fn_obj)
-        elif fn_name in stored:
-            fn_hash = stored[fn_name]
-        else:
-            notes.append(
-                f"No stored function hash for {fn_name}; its expected locations "
-                f"could not be derived."
-            )
-            bases.add("present_only")
-            continue
-
-        pairs = provenance_query.expected_invocations_for_function(
-            db, fn_name, fn_hash
-        )
-        sids = {sid for _inv, sid in pairs if sid is not None}
-        expected |= set(_combos_for_schema_ids(db, sids).values())
-        bases.add("expected")
-
-    if not expected:
-        return set(), "present_only", notes
-    if bases == {"expected"}:
-        return expected, "expected", notes
-    if bases == {"discovery"}:
-        return expected, "discovery", notes
-    return expected, "mixed", notes
-
-
-def _superseded_locations(duck, present: dict) -> set:
-    """Locations whose current record was computed from inputs that have since
-    been re-saved. One closure build for the whole tree."""
-    if not present:
-        return set()
-    flags = provenance_query.superseded_batch(duck, list(present.values()))
-    return {combo for combo, rid in present.items() if flags.get(rid)}
-
-
-def _expectation_locations(db, name: str, schema_keys: list[str], notes: list[str]):
-    """``(should exist, not expected, present although not expected)`` as
-    location combos, from ``scidb.provenance.expectation`` (every variant
-    together; the picker decides presence per variant itself).
-
-    A row with a wildcard (nothing below a parent anywhere) becomes the
-    shorter combo of its concrete keys, which the tree shows as one node.
-    Never fails the picker: an error becomes a note.
-    """
-    from scidb.provenance import expectation as ex
-
-    try:
-        result = ex.expectation(db, name)
-    except Exception as e:  # unregistered variable, cap exceeded, …
-        notes.append(f"Expected locations unavailable: {e}")
-        Log.debug(f"location_states({name}): expectation unavailable: {e}")
-        return set(), set(), set()
-    should, not_expected, unexpected_present = set(), set(), set()
-    for row in result.rows:
-        combo = _as_combo({k: v for k, v in row.values.items() if v is not None}, schema_keys)
-        if not combo:
-            continue
-        if row.status == ex.MISSING_UNEXPECTED:
-            should.add(combo)
-        elif row.status == ex.MISSING_EXPECTED:
-            not_expected.add(combo)
-        elif row.status == ex.PRESENT_UNEXPECTED:
-            unexpected_present.add(combo)
-        elif row.status == ex.EXCLUDED and not row.present:
-            # Excluded wins over the 2x2 but the location is still part of the
-            # variable's universe: the picker shows it grey (the caller's
-            # _excluded_locations colours it). Skipping it dropped it from a
-            # function node's intersection instead of showing it grey.
-            (should if row.expected else not_expected).add(combo)
-    Log.debug(
-        f"location_states({name}): expectation adds {len(should)} should-exist, "
-        f"{len(not_expected)} not-expected, {len(unexpected_present)} unexpectedly present"
-    )
-    return should, not_expected, unexpected_present
-
-
-def _excluded_locations(db, universe: set, schema_keys: list[str]) -> set:
-    """Locations the user has deliberately excluded, with a reason.
-
-    Uses ``exclusions.filter_excluded_combos`` — the same wildcard/specificity
-    resolution ``for_each`` applies — rather than re-reading the overrides table,
-    so an exclusion means here exactly what it means to a run.
-    """
-    if not universe:
-        return set()
-    from scidb.store.exclusions import filter_excluded_combos
-
-    combos = [dict(c) for c in universe]
-    kept = filter_excluded_combos(combos, schema_keys, db)
-    kept_keys = {tuple(sorted(c.items())) for c in kept}
-    excluded = {c for c in universe if tuple(sorted(dict(c).items())) not in kept_keys}
-    if excluded:
-        Log.debug(
-            f"location_states: {len(excluded)} location(s) excluded and therefore "
-            f"counted in neither the numerator nor the denominator",
-        )
-    return excluded
-
-
 def _code_versions(duck, present: dict) -> dict:
     """``{combo: "a81d04e"}`` for locations whose producing function has more than one
     recorded version.
@@ -702,25 +558,6 @@ def _code_versions(duck, present: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Graph shape helpers
 # ---------------------------------------------------------------------------
-
-
-def _producing_functions(duck, variable_name: str) -> set:
-    """Every real function recorded as producing this variable type.
-
-    Excludes the synthetic ``__save__`` anchor and empty-hash invocations,
-    matching every other function-enumerating query in ``provenance_query``.
-    Glue chains need no exclusion here: a glue invocation's output record is
-    typed ``__glue__``, so the ``r.type = variable_name`` filter has already
-    dropped it.
-    """
-    rows = duck.fetchall(
-        "SELECT DISTINCT inv.function_name FROM _invocation inv "
-        "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
-        "JOIN _record r ON r.record_id = io.output_record_id "
-        "WHERE r.type = ? AND inv.function_name <> ? AND inv.function_hash <> ''",
-        [variable_name, SAVE_FUNCTION_NAME],
-    )
-    return {row[0] for row in rows}
 
 
 def pathinput_configs(
@@ -788,82 +625,6 @@ def pathinput_configs(
             inputs[param] = PathInput.from_spec(spec)
         out.append((inputs, constants))
     return out
-
-
-def _discovery_expected(db, fn_name: str, grid: dict) -> tuple[set | None, str | None]:
-    """The should-run set of a PathInput-only loader, as location combos.
-
-    ``None`` (plus a note) when the loader records no PathInput at all — a
-    constant-only function over no grid has nothing to enumerate, and guessing
-    would be worse than saying so.
-
-    **Cached, briefly.** The walk behind this is the one step of
-    ``location_states`` with no timeout and no log line inside it, and on a
-    network share it is the slowest by far: on 2026-09-13 a second "Schema Key
-    Locations" open, ~70 s after a 2 s success, re-walked the same unchanged UNC
-    share and blocked for minutes with the log simply stopping between two
-    database queries (.claude/plot-at-scale-plan.md §9).
-
-    The cache is :data:`scidb.provenance.state._discovery_cache` — the SAME dict, TTL and
-    ``clear_discovery_cache`` the canvas badge already uses for this walk,
-    under its own key shape, rather than a second cache of the same filesystem.
-    That inherits its staleness decision deliberately: a short TTL, not event
-    invalidation, because the filesystem changes behind our back and a hook
-    would only guess when (see ``DISCOVERY_CACHE_SECONDS``). Five seconds is
-    enough to make the re-open the user actually does — close, reopen — free.
-    """
-    import time as _time
-
-    from scidb.provenance.state import (
-        DISCOVERY_CACHE_SECONDS,
-        _discovery_cache,
-        check_pathinput_node_state,
-    )
-
-    cache_key = (
-        "expected",  # distinguishes from the canvas badge's (fn, spec) entries
-        str(db.dataset_db_path),
-        fn_name,
-        tuple(sorted((k, tuple(v)) for k, v in grid.items())),
-    )
-    cached = _discovery_cache.get(cache_key)
-    now = _time.monotonic()
-    if cached is not None and cached[0] > now:
-        Log.info(
-            f"location_states: {fn_name} discovery served from cache "
-            f"({len(cached[1])} location(s), {cached[0] - now:.1f}s left); "
-            f"no filesystem walk"
-        )
-        return set(cached[1]), None
-
-    duck = db._duck
-    try:
-        configs = pathinput_configs(duck, fn_name)
-    except ValueError as exc:
-        return None, str(exc)
-    if not configs:
-        return None, (
-            f"{fn_name} takes no variable inputs and records no PathInput, so the "
-            f"locations it should produce cannot be enumerated."
-        )
-
-    def _stub():  # check_pathinput_node_state only reads fn.__name__
-        pass
-
-    _stub.__name__ = fn_name
-
-    combos: set = set()
-    for inputs, _constants in configs:
-        res = check_pathinput_node_state(_stub, [], inputs, db=db, **grid)
-        for entry in res["combos"]:
-            combos.add(_as_combo(entry["schema_combo"], db.dataset_schema_keys))
-    Log.info(
-        f"location_states: {fn_name} is a PathInput-only loader — {len(combos)} "
-        f"location(s) enumerated by discovery rather than by what it has already "
-        f"produced (closes the partial-loader gap for this view)",
-    )
-    _discovery_cache[cache_key] = (now + DISCOVERY_CACHE_SECONDS, frozenset(combos))
-    return combos, None
 
 
 # ---------------------------------------------------------------------------

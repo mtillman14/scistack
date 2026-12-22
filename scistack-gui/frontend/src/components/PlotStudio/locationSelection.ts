@@ -82,7 +82,6 @@ export interface LocationTree {
   total: number
   green: number
   verdict: LocationState
-  basis: 'expected' | 'discovery' | 'mixed' | 'present_only'
   notes: string[]
   roots: LocationNode[]
   selection: Record<string, unknown>
