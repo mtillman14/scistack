@@ -864,7 +864,7 @@ export default function PipelineDAG() {
     pendingCenterRef.current.set(nodeId, position)
 
     const buildFnData = async () => {
-      if (nodeType !== 'functionNode') return { run_state: 'red' as const }
+      if (nodeType !== 'functionNode' && nodeType !== 'glueNode') return { run_state: 'red' as const }
       try {
         const info = await callBackend('get_function_params', { name: label }) as {
           params: string[]
@@ -875,6 +875,11 @@ export default function PipelineDAG() {
           output_names?: string[]
           language?: string
           endpoint_kind?: 'plot' | 'stat' | null
+        }
+        // A glue node draws every parameter. It needs them now: a line drawn
+        // before the refetch (50 s on a large project) must name its argument.
+        if (nodeType === 'glueNode') {
+          return { input_params: Object.fromEntries(info.params.map(p => [p, ''])), language: info.language }
         }
         const input_ports = info.input_ports ?? info.params
         const input_params: Record<string, string> = {}
@@ -904,7 +909,7 @@ export default function PipelineDAG() {
           data: {
             label,
             ...(nodeType === 'variableNode' ? { total_records: 0, run_state: 'red' } : {}),
-            ...(nodeType === 'functionNode' ? fnExtra : {}),
+            ...(nodeType === 'functionNode' || nodeType === 'glueNode' ? fnExtra : {}),
             ...(nodeType === 'parameterNode' ? { values: [], source_kind: 'constant' } : {}),
             ...(nodeType === 'pathInputNode' ? { template: '', root_folder: null, aliases: {}, key_regex: {}, alternate_templates: [] } : {}),
             ...(nodeType === 'mergeNode' ? { how: 'exact', constituents: [], conflict: false, hows: [] } : {}),

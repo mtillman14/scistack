@@ -52,17 +52,18 @@ def _entities_file_name() -> "str | None":
     return str(cfg.entities_file) if cfg is not None and cfg.entities_file is not None else None
 
 
-def _figure_output_setting(data: dict) -> dict:
+def _figure_output_setting(data: dict, fed_ports=()) -> dict:
     """A ``plot_`` node's Output section, from its graph data: where its figure
     is saved and what it is called (``pathoutput_inputs.figure_output``, as a
-    run reads it), the defaults, and the project's plot folder."""
+    run reads it), the defaults, and the project's plot folder. *fed_ports*: the
+    arguments a line is drawn into, glue included."""
     from scidb import DEFAULT_FIGURE_TEMPLATE, FIGURE_PATH_PARAM, default_output_name
     from scifor.project.outputs import plot_folder
 
     from scistack_gui.domain.pathoutput_inputs import figure_output
 
     name = data["label"]
-    fed = {p for p, t in (data.get("input_params") or {}).items() if t}
+    fed = {p for p, t in (data.get("input_params") or {}).items() if t} | set(fed_ports)
     output = figure_output(
         name, registry.python_function(name), fn_params_from_registry(name),
         fed | set(data.get("constant_params") or []),
@@ -2129,7 +2130,7 @@ def build_graph(
                 n["data"]["endpoint_kind"] = kind
                 endpoint_count += 1
                 if kind == "plot":
-                    n["data"]["figure_output"] = _figure_output_setting(n["data"])
+                    n["data"]["figure_output"] = _figure_output_setting(n["data"], fed_ports.get(n["id"], ()))
     if endpoint_count:
         logger.info("[pipeline] tagged %d endpoint node(s)", endpoint_count)
 

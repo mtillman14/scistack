@@ -106,6 +106,27 @@ def _path_input_blocker(resolved) -> "str | None":
     )
 
 
+def _glue_blocker(resolved, defaulted=()) -> "str | None":
+    """Why a glue on the wiring has nothing to reshape, or None: every glue
+    chain drawn into an argument needs a source at its first glue. A run
+    without one used to go ahead with the argument unfilled, and a ``plot_``
+    step then gave it the figure's save path (2026-12-22,
+    glue_spm_removals_emg). *defaulted*: arguments a port default fills."""
+    unwired = {
+        arg: names for arg, names in (resolved.glue_chains or {}).items()
+        if arg not in resolved.bindings and arg not in set(defaulted)
+    }
+    if not unwired:
+        return None
+    return "; ".join(
+        f"argument '{arg}' comes from glue '{' > '.join(names)}', and nothing is "
+        f"connected to the input of '{names[0]}' (connect a PathInput, Parameter or "
+        "variable; if a line is already drawn there it names no current argument: "
+        "delete it and draw it again)"
+        for arg, names in sorted(unwired.items())
+    )
+
+
 def _target_inputs(targets) -> "tuple[set[str], list]":
     """``(variable type names, PathInput objects)`` the targets read."""
     from scistack_gui.domain.edge_resolver import (
@@ -622,7 +643,9 @@ def _figure_output(function_name: str, target: dict, stated, names, formats) -> 
         registry.python_function(function_name),
         fn_params_from_registry(function_name),
         {*(target.get("bindings") or {}), *(target.get("constants") or {}),
-         *(target.get("input_types") or {})},
+         *(target.get("input_types") or {}),
+         # Fed by glue, even one with no source: never free for a path.
+         *(target.get("glue_chains") or {})},
         stated,
         names,
         formats,
@@ -892,7 +915,11 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
                     "no variable on the canvas that places it)"
                 )
         else:
-            reason = _path_input_blocker(resolved) or _parameter_blocker(resolved)
+            reason = (
+                _path_input_blocker(resolved)
+                or _parameter_blocker(resolved)
+                or _glue_blocker(resolved, view.defaulted_arguments(node_id))
+            )
             if reason is None:
                 return None
     logger.info(
@@ -970,7 +997,11 @@ def refuse_unrunnable_steps(db, pipeline_id: str) -> None:
 
     problems: list[str] = []
     for step, view, resolved in steps:
-        problem = _path_input_blocker(resolved) or _parameter_blocker(resolved)
+        problem = (
+            _path_input_blocker(resolved)
+            or _parameter_blocker(resolved)
+            or _glue_blocker(resolved, view.defaulted_arguments(step["node_id"]))
+        )
         # Only when it is THE reason: a step cut off from its inputs is
         # skipped for that, whatever its Parameters hold.
         if problem and _wiring_blocker(step["node_id"], step["function"], view, resolved) == problem:

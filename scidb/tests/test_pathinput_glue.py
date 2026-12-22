@@ -452,3 +452,26 @@ class TestEditedGlueNodeState:
         differ = [m for m in messages if "recorded config(s)" in m]
         assert differ and "glue_chains" in differ[0] and "pathinput_glue" in differ[0]
         assert "input_types" not in differ[0], differ[0]
+
+
+@pytest.mark.parametrize("axis", [False, True])
+def test_a_pathoutput_is_refused_before_the_glue_runs(db, tmp_path, axis):
+    """It passed for a constant, so the body got the PathOutput object and
+    failed inside ``open()`` with a TypeError naming neither the argument nor
+    the fix (2026-12-22)."""
+    from scidb import GlueOutputPathError
+    from scidb.run.glue import normalize_glue, split_chains
+    from scifor import PathOutput
+
+    GLUE_SEEN.clear()
+    out = PathOutput(str(tmp_path / "{subject}.png"), name="fig")
+    if axis:
+        with pytest.raises(GlueOutputPathError, match="'cfg'"):
+            split_chains({"cfg": EachOf(out, out)}, normalize_glue({"cfg": _spec()}))
+        return
+    with pytest.raises(GlueOutputPathError, match="'cfg'.*PathInput"):
+        for_each(
+            use_cfg, inputs={"cfg": out}, outputs=[Weighted],
+            glue={"cfg": _spec()}, subject=["1"], session=["A"],
+        )
+    assert GLUE_SEEN == []

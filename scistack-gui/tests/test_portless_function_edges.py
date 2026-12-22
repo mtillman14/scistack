@@ -4,6 +4,9 @@
 edge saved without one is ignored on every read and the function runs without
 that input. Found 2026-11-05: an edge drawn while ``combine_groups`` had no
 arguments lost its input for good, and MATLAB said "Not enough input arguments".
+
+The same for a glue node (2026-12-22): ``runConfig`` was wired into a glue node
+dropped moments before, whose only handle had no name.
 """
 
 from __future__ import annotations
@@ -11,13 +14,12 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import pytest
+
 from scistack_gui.runtime.db import get_db
 from scistack_gui.stores import pipeline_store as ps
 
-FUNCTION_NODE_TSX = (
-    Path(__file__).resolve().parents[1]
-    / "frontend" / "src" / "components" / "DAG" / "FunctionNode.tsx"
-)
+DAG_DIR = Path(__file__).resolve().parents[1] / "frontend" / "src" / "components" / "DAG"
 
 
 def _place(client):
@@ -88,9 +90,39 @@ def test_an_output_edge_needs_no_target_port(client):
     assert "e_out" in _stored_ids()
 
 
-def test_function_nodes_draw_no_input_handle_except_their_ports():
-    """The canvas half of the rule. A generic target handle on a function with
-    no ports is what produced the portless edge: every target handle in
-    FunctionNode.tsx must carry a port id."""
-    source = FUNCTION_NODE_TSX.read_text(encoding="utf-8")
+def test_a_portless_edge_into_a_glue_node_is_refused(client):
+    r = client.put(
+        "/api/layout/var__glue_cfg__ab12cd34",
+        json={"x": 0, "y": 0, "node_type": "glueNode", "label": "glue_cfg", "pipeline_id": "main"},
+    )
+    assert r.status_code == 200, r.text
+    body = {"source": "var__RawSignal", "target": "var__glue_cfg__ab12cd34"}
+    r = client.put("/api/edges/e_glue", json=body)
+    assert r.status_code == 400
+    assert "glue_cfg" in r.json()["detail"]
+    assert "e_glue" not in _stored_ids()
+
+    r = client.put("/api/edges/e_glue", json={**body, "target_handle": "in__filepath"})
+    assert r.status_code == 200, r.text
+    assert "e_glue" in _stored_ids()
+
+
+@pytest.mark.parametrize("component", ["FunctionNode.tsx", "GlueNode.tsx"])
+def test_nodes_with_arguments_draw_no_input_handle_except_their_ports(component):
+    """The canvas half of the rule. A generic target handle on a node with no
+    ports is what produced the portless edge: every target handle must carry a
+    port id."""
+    source = (DAG_DIR / component).read_text(encoding="utf-8")
     assert '<Handle type="target"' not in source
+
+
+def test_a_dropped_glue_node_can_learn_its_arguments(client, monkeypatch):
+    """The drop asks this for the ports to draw, as for a function node."""
+    from scistack_gui.project import registry
+
+    def glue_cfg(filepath, scale=1):
+        return filepath
+
+    monkeypatch.setitem(registry._functions, "glue_cfg", glue_cfg)
+    r = client.get("/api/function/glue_cfg/params")
+    assert r.json()["params"] == ["filepath", "scale"]

@@ -59,22 +59,21 @@ export default function GlueNode({ id, data }: Props) {
 
   return (
     <div style={styles.container}>
-      {leftHandles.length > 0
-        ? leftHandles.map((h, i) => (
-            <Handle
-              key={h.id}
-              id={h.id}
-              type="target"
-              position={Position.Left}
-              style={{
-                ...handleStyle(i, leftHandles.length, 'left'),
-                ...(leftHandles.length > 1 && !h.piped ? styles.extraHandle : {}),
-              }}
-              title={h.title}
-            />
-          ))
-        : <Handle type="target" position={Position.Left} />
-      }
+      {/* Every target handle names its argument. An unnamed one drawn while
+          the arguments were unknown took edges that fed nothing. */}
+      {leftHandles.map((h, i) => (
+        <Handle
+          key={h.id}
+          id={h.id}
+          type="target"
+          position={Position.Left}
+          style={{
+            ...handleStyle(i, leftHandles.length, 'left'),
+            ...(leftHandles.length > 1 && !h.piped ? styles.extraHandle : {}),
+          }}
+          title={h.title}
+        />
+      ))}
 
       <div style={styles.label} title={data.label}>
         <span style={styles.icon} aria-hidden>⟿</span>
@@ -87,7 +86,7 @@ export default function GlueNode({ id, data }: Props) {
       </div>
 
       {leftHandles.length === 0 && (
-        <div style={styles.hint}>Wire a variable into this node</div>
+        <div style={styles.hint}>No arguments found. Check its code, then Refresh Code.</div>
       )}
 
       <Handle type="source" position={Position.Right} id="out__" />

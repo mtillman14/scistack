@@ -120,6 +120,12 @@ class GlueExtraInputError(GlueError):
     matlab_identifier = "scidb:glue:extraInput"
 
 
+class GlueOutputPathError(GlueError):
+    """A glue chain is fed by a ``PathOutput``: a file to write, not an input."""
+
+    matlab_identifier = "scidb:glue:outputPath"
+
+
 class GlueUnboundParameterError(GlueError):
     """A required parameter of a glue body has no binding.
 
@@ -807,12 +813,28 @@ def split_chains(inputs: dict[str, Any], chains: GlueChains) -> GlueSplit:
     A chain naming a param that is not an input at all lands in ``table``,
     where ``fuse_glue`` reports it as "chain declared but no such input on this
     call" — one place that warning is worded, not two.
+
+    A ``PathOutput`` head is refused (:class:`GlueOutputPathError`).
     """
+    from scidb.model.figure_identity import holds_path_output
+
     split = GlueSplit()
     for param, chain in chains.items():
         spec = inputs.get(param, _MISSING)
         if spec is _MISSING:
             split.table[param] = chain
+        elif holds_path_output(spec):
+            # Not a value and not data: it would pass for a constant, and the
+            # glue body would get the PathOutput object itself.
+            names = " > ".join(chain_names(chain))
+            Log.error(f"[glue] '{param}': glue [{names}] is fed by an output path {spec!r}; refused")
+            raise GlueOutputPathError(
+                f"glue [{names}] on parameter '{param}' is fed by a PathOutput "
+                f"({spec!r}), which names a file to WRITE. Glue reshapes an "
+                f"input: feed '{param}' a PathInput (a file to read), a "
+                f"Parameter or a variable, and give the PathOutput to a "
+                f"parameter with no glue."
+            )
         elif is_pathinput_input(spec):
             split.pathinput[param] = chain
             Log.info(

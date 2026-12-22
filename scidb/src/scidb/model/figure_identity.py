@@ -202,7 +202,8 @@ def unfilled_arguments(fn: Any, filled) -> list[str]:
     ]
 
 
-def _holds_path_output(spec: Any) -> bool:
+def holds_path_output(spec: Any) -> bool:
+    """Whether an input spec is a ``PathOutput``, or an ``EachOf`` holding one."""
     from scifor import EachOf, PathOutput
 
     if isinstance(spec, EachOf):
@@ -232,7 +233,7 @@ def with_figure_path(fn: Any, inputs: dict, filled=()) -> dict:
     name = fn if isinstance(fn, str) else function_name(fn)
     if endpoint_kind(name) != "plot":
         return inputs
-    stated = [p for p, spec in inputs.items() if _holds_path_output(spec)]
+    stated = [p for p, spec in inputs.items() if holds_path_output(spec)]
     if not stated:
         missing = unfilled_arguments(fn, {*inputs, *filled})
         if missing:

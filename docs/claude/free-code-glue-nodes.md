@@ -576,6 +576,24 @@ single_column | multi_column | dataframe` plus column types). Deliberately not
 scaffolded into the file as a comment: a comment goes stale on rewire, the panel
 re-reads on every open.
 
+### 4a-bis. A glue with no source, and a PathOutput head (2026-12-22)
+
+- **No source:** a glue drawn into an argument, with nothing connected to its
+  piped input, stops the step before it runs (`execution_service._glue_blocker`,
+  part of `_wiring_blocker`). It used to be a WARN only. On a `plot_` step the
+  argument then looked unfilled, and a stated output path goes to the one
+  unfilled argument (`pathoutput_inputs.figure_output`), so the glue body got
+  the `PathOutput`. A glued argument now always counts as filled there.
+- **How the source went missing:** a line drawn into a glue node dropped
+  moments before was stored with `targetHandle` null, because the node drew an
+  unnamed handle until the next graph refetch (50 s on that project). The
+  resolver ignores such a line. Now the drop fetches the arguments
+  (`get_function_params`), `GlueNode.tsx` draws only named handles, and
+  `layout_service._refuse_portless_input` refuses the line, as for functions.
+  Lines stored before this stay ignored: delete and redraw them.
+- **PathOutput head:** `glue.split_chains` raises `GlueOutputPathError`. A
+  `PathOutput` names a file to write. It used to pass for a constant.
+
 ### 4b. Extra inputs (since 2026-12-08; scidb only so far)
 
 A glue may take more than one parameter. One is the **piped** input (the

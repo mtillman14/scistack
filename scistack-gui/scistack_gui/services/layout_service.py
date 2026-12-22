@@ -499,7 +499,7 @@ def put_edge(
             f"connecting '{source}' to '{target}' would create a dependency "
             f"cycle: {' -> '.join(cycle_path)}"
         )
-    _refuse_portless_function_input(manual_nodes, edge_id, source, target, target_handle)
+    _refuse_portless_input(manual_nodes, edge_id, source, target, target_handle)
     _refuse_illegal_merge_wire(manual_nodes, existing_edges, source, target, target_handle)
     _refuse_illegal_port_wire(db, view, existing_edges, edge_id, source, target, source_handle, target_handle)
     pipeline_store.write_manual_edge(
@@ -597,26 +597,31 @@ def delete_edge(
     return {"ok": True}
 
 
-def _refuse_portless_function_input(
+def _refuse_portless_input(
     manual_nodes: dict, edge_id: str, source: str, target: str, target_handle: "str | None"
 ) -> None:
-    """Every edge into a function names the argument it feeds.
+    """Every edge into a function or glue node names the argument it feeds.
 
     ``edge_resolver`` binds an input only through its ``in__{argument}`` port,
     so an edge without one is stored and then ignored. On 2026-11-05 an edge
     drawn while ``combine_groups`` had no arguments was saved with no port. It
     stayed that way after ``tableIn`` was added, and the function ran with no
-    inputs: "Not enough input arguments"."""
+    inputs: "Not enough input arguments".
+
+    Glue was left out until 2026-12-22: a PathInput wired into a glue node
+    dropped moments before (no ports drawn yet) was saved with no port, and
+    the glue ran as if nothing fed it (``glue_spm_removals_emg``)."""
     if (target_handle or "").startswith(IN_HANDLE_PREFIX):
         return
     bare = strip_placement(target)
     meta = manual_nodes.get(target) or manual_nodes.get(bare) or {}
-    if meta.get("type") != "functionNode" and not bare.startswith(FN_ID_PREFIX):
+    is_function = meta.get("type") == "functionNode" or bare.startswith(FN_ID_PREFIX)
+    if not is_function and meta.get("type") != "glueNode":
         return
     label = meta.get("label") or bare
     logger.warning(
         "[layout_service] put_edge rejected: %s (%s -> %s, target_handle=%r) names "
-        "no 'in__<argument>' port on function %r, so it could never bind",
+        "no 'in__<argument>' port on %r, so it could never bind",
         edge_id,
         source,
         target,

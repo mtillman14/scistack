@@ -192,3 +192,70 @@ class TestRouting:
 
         assert "host_execution_required" not in result, result
         assert started == [result["run_id"]]
+
+
+# ---------------------------------------------------------------------------
+# A glue with nothing connected to its input (2026-12-22)
+# ---------------------------------------------------------------------------
+
+
+def glue_peek_config(filepath):
+    with open(filepath) as f:
+        return f.read()
+
+
+def plot_glued(signal, removals):
+    return None
+
+
+class TestAGlueWithNoSource:
+    """``glue_spm_removals_emg`` got the PathOutput of the ``plot_`` step it
+    feeds: the glue had no source, so its argument looked unfilled, and the
+    stated output path goes to the one unfilled argument."""
+
+    NODE = "fn__plot_glued__aa11bb22"
+    CONFIG_GLUE = "var__glue_peek_config__ab12cd34"
+
+    def _plot_canvas(self, client, db, monkeypatch):
+        from scistack_gui.project import registry
+        from scistack_gui.stores import pipeline_store
+
+        for fn in (glue_peek_config, plot_glued):
+            monkeypatch.setitem(registry._functions, fn.__name__, fn)
+        _place(client, self.CONFIG_GLUE, "glueNode", "glue_peek_config")
+        _place(client, self.NODE, "functionNode", "plot_glued")
+        _edge(client, "p1", "var__RawSignal", self.NODE, "in__signal")
+        _edge(client, "p2", self.CONFIG_GLUE, self.NODE, "in__removals")
+        pipeline_store.update_node_config(db, self.NODE, {"pathOutputs": {"figure_path": "a.png"}})
+
+    def test_the_run_is_refused_naming_the_glue(self, client, populated_db, monkeypatch):
+        from scistack_gui.services.execution_service import derive_target_for_node, no_target_reason
+
+        self._plot_canvas(client, populated_db, monkeypatch)
+        assert derive_target_for_node(populated_db, self.NODE) == []
+        reason = no_target_reason(populated_db, self.NODE)
+        assert "'removals'" in reason and "'glue_peek_config'" in reason, reason
+
+    def test_connecting_it_makes_the_step_runnable(self, client, populated_db, monkeypatch):
+        from scistack_gui.services.execution_service import derive_target_for_node
+
+        self._plot_canvas(client, populated_db, monkeypatch)
+        _edge(client, "p3", "var__RawSignal", self.CONFIG_GLUE, "in__filepath")
+        (target,) = derive_target_for_node(populated_db, self.NODE)
+        assert target["bindings"]["removals"]["kind"] == "variable"
+        assert target["bindings"]["figure_path"]["kind"] == "pathoutput"
+
+    def test_the_output_section_does_not_claim_the_glued_argument(self, client, populated_db, monkeypatch):
+        self._plot_canvas(client, populated_db, monkeypatch)
+        nodes = client.get("/api/pipeline").json()["nodes"]
+        (node,) = [n for n in nodes if n["data"].get("label") == "plot_glued"]
+        assert node["data"]["figure_output"]["param"] == "figure_path"
+
+    def test_a_glued_argument_is_never_free_for_the_path(self, client, populated_db, monkeypatch):
+        """The binding rule itself, for a target built some other way."""
+        from scistack_gui.services.execution_service import _figure_output
+
+        self._plot_canvas(client, populated_db, monkeypatch)
+        target = {"bindings": {"signal": {}}, "glue_chains": {"removals": ["glue_peek_config"]}}
+        out = _figure_output("plot_glued", target, {"figure_path": "a.png"}, {}, {})
+        assert out["param"] == "figure_path"
