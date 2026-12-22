@@ -109,6 +109,16 @@ exactly 1 DuckDB row with its own `record_id`.
 
 ---
 
+## When a cell looks shallower than it is
+
+MATLAB sends a 1x1 as a number and a 1xN as a vector, so a column's type is
+judged over the whole save, the fields beside it, and the stored column. A
+stored column is converted `DOUBLE` -> `DOUBLE[]` or `DOUBLE[]` -> `DOUBLE[][]`
+when later data shows it (never back): `struct-columns.md`. All type rules:
+`variable-column-set.md`.
+
+---
+
 ## Struct-valued columns
 
 A column holding a struct per row is stored as one column per field, not as

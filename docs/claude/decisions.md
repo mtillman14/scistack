@@ -1278,3 +1278,17 @@ subject/session/task over struct records saved per cycle, and got a table.
   change.
 - **`AcrossVariants` keeps the table:** its rows carry the setting columns.
 - **Glue** on several structs must return as many: the row check a table had.
+
+## 2026-12-22: the fields of a struct are stored alike; a stored column can deepen
+
+Plan: `.claude/plan-struct-field-shapes.md`. Rules: `struct-columns.md`. One
+muscle of `SPM_EMG_6MWT` had one cluster (1x2) and was `DOUBLE[]` beside
+`DOUBLE[][]` fields.
+
+- **Only two shape conversions:** `DOUBLE` -> `DOUBLE[]` and `DOUBLE[]` ->
+  `DOUBLE[][]`, stored values included. One level at a time, never back.
+- **A number beside a vector stays a number** until that same field holds a
+  vector in some record: it may be a real scalar.
+- **A vector beside matrices of its length is always a matrix row**, square
+  matrices included (3x1 beside 3x3 comes back 1x3).
+- **No conversion script:** the next save of the variable converts its column.

@@ -365,14 +365,10 @@ class BatchSaveMixin:
             rows.data_col_types = {c: str(first_data[c].dtype) for c in first_data.columns}
             rows.dtype_meta = {"custom": True}
         else:
-            # The rest of the batch types columns that the first frame
-            # leaves blank (a spread CSV whose first subject has no value).
+            # Every record has a say in the types: a blank first subject (a
+            # spread CSV), or a field that is one row here and two there.
             rows.data_col_types, rows.dtype_meta = infer_data_columns(
-                first_data,
-                more_frames=(
-                    [d for d, _ in data_items[1:]]
-                    if isinstance(first_data, pd.DataFrame) else ()
-                ),
+                first_data, more_values=[d for d, _ in data_items[1:]], variable=type_name
             )
         rows.is_dataframe = rows.dtype_meta.get("mode") == "dataframe"
 
@@ -382,7 +378,9 @@ class BatchSaveMixin:
         # degenerate record itself is caught by the validation pass.
         if not rows.data_col_types and not rows.is_dataframe and not rows.is_custom:
             for _dv, _ in data_items:
-                _ct, _dm = infer_data_columns(_dv)
+                _ct, _dm = infer_data_columns(
+                    _dv, more_values=[d for d, _ in data_items], variable=type_name
+                )
                 if _ct:
                     first_data = _dv
                     rows.data_col_types, rows.dtype_meta = _ct, _dm
@@ -396,8 +394,7 @@ class BatchSaveMixin:
         """The items that fit the batch's columns; the rest are skipped.
 
         A single record whose value doesn't fit the batch's columns (empty
-        dict, missing/extra keys, or a scalar where the column stores a
-        vector, etc.) would abort the atomic batch insert and lose ALL saves
+        dict, missing/extra keys, text where the column is numeric, etc.) would abort the atomic batch insert and lose ALL saves
         in the batch. Skip such records with a clear per-record warning and
         persist the rest. ``rows.valid_orig_idx`` maps each kept item back to
         its slot in the caller's list, so the returned record ids stay
@@ -444,8 +441,7 @@ class BatchSaveMixin:
                     f"the batch's {list(rows.data_col_types)}"
                 )
             else:
-                _rec_col_types, _ = infer_data_columns(_dv)
-                _reason = record_schema_mismatch(rows.data_col_types, _rec_col_types)
+                _reason = record_schema_mismatch(_dv, rows.data_col_types, rows.dtype_meta)
             if _reason is None:
                 valid_items.append((_dv, _fm))
                 rows.valid_orig_idx.append(_idx)
@@ -558,6 +554,11 @@ class BatchSaveMixin:
             if _pyarrow_available() and all(
                 m.get("python_type") == "ndarray" and m.get("ndim", 1) == 1
                 for m in col_metas.values()
+            ) and all(
+                # Anything else (a lone number, a blank, a nested struct) is
+                # converted by value_to_storage_row.
+                isinstance(d.get(c), np.ndarray) and d[c].ndim == 1
+                for d, _ in data_items for c in col_metas
             ):
                 rows.arrow_columns = {col: [] for col in rows.data_col_types}
 

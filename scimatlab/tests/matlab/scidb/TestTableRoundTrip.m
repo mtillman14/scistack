@@ -426,6 +426,26 @@ classdef TestTableRoundTrip < matlab.unittest.TestCase
             end
         end
 
+        function test_struct_fields_of_one_row_and_of_several(testCase)
+            %% scistack-debug.log 2026-12-22 (SPM_EMG_6MWT): clusters x 2 per
+            %  muscle, one cluster for TA. TA is a matrix like the others and
+            %  loads back as 1x2; it was a DOUBLE[] and came back 2x1.
+            first = struct('HAM', [1 2; 3 4; 5 6], 'TA', [7.5 8.5], 'peak', 3.2);
+            second = struct('HAM', [1 2; 3 4], 'TA', [1 2; 3 4], 'peak', 4.5);
+            TableVar().save(first, 'subject', 1, 'session', 'A');
+            TableVar().save(second, 'subject', 2, 'session', 'A');
+
+            types = testCase.getColumnTypes('TableVar_data');
+            testCase.verifyEqual(types('HAM'), "DOUBLE[][]");
+            testCase.verifyEqual(types('TA'), "DOUBLE[][]");
+            testCase.verifyEqual(types('peak'), "DOUBLE");
+
+            result = TableVar().load('subject', 1, 'session', 'A');
+            testCase.verifyEqual(result.data.TA, first.TA, 'AbsTol', 1e-10);
+            result = TableVar().load('subject', 2, 'session', 'A');
+            testCase.verifyEqual(result.data.TA, second.TA, 'AbsTol', 1e-10);
+        end
+
         function test_foreach_distribute_struct_column_with_one_sample_row(testCase)
             %% The case from scistack-debug.log 2026-12-11: each row is one
             %  gait cycle filed by distribute, and a one-sample cycle puts a

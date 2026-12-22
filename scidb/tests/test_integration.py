@@ -97,14 +97,15 @@ class TestEndToEndArrayWorkflow:
         loaded = array_class.load(subject=1, type="timeseries")
         np.testing.assert_array_almost_equal(loaded.data, original)
 
-    def test_preserve_dtype(self, db, array_class):
-        """Test that array dtype is preserved."""
+    def test_preserve_dtype(self, db):
+        """Array dtype is preserved. One variable per dtype: a column has one
+        type, so a variable given several dtypes keeps the one that holds them
+        all (test_struct_field_shapes.py, fractions after integers)."""
         for dtype in [np.int32, np.int64, np.float32, np.float64]:
-            original = np.array([1, 2, 3], dtype=dtype)
-            array_class.save(original, subject=1, dtype=str(dtype))
+            cls = type(f"Array_{np.dtype(dtype).name}", (BaseVariable,), {})
+            cls.save(np.array([1, 2, 3], dtype=dtype), subject=1)
 
-            loaded = array_class.load(subject=1, dtype=str(dtype))
-            assert loaded.data.dtype == dtype
+            assert cls.load(subject=1).data.dtype == dtype
 
 
 class TestEndToEndDataFrameWorkflow:
@@ -795,25 +796,26 @@ class TestSaveBatchSchemaValidation:
         with pytest.raises(NotFoundError):
             EmgValue2.load(subject=1, trial=2)
 
-    def test_skips_shape_mismatch_record(self, db):
-        """A scalar where the column stores a vector (or vice versa) is skipped."""
+    def test_a_number_among_vectors_is_saved_as_a_vector(self, db):
+        """MATLAB hands a vector of length 1 over as a number. Until 2026-12-22
+        this record was skipped."""
 
         class EmgValue3(BaseVariable):
             schema_version = 1
 
         vec = {"RHAM": np.array([1.0, 2.0]), "RVL": np.array([3.0, 4.0])}
-        # RHAM is a bare scalar here -> DOUBLE vs the batch's DOUBLE[] -> skip.
         scalar = {"RHAM": 1.0, "RVL": np.array([3.0, 4.0])}
         data_items = [
             (vec, {"subject": 1, "trial": 1}),
-            (scalar, {"subject": 1, "trial": 2}),  # shape mismatch -> skip
+            (scalar, {"subject": 1, "trial": 2}),
+            ({**vec, "RVL": "text"}, {"subject": 1, "trial": 3}),  # skip
         ]
         record_ids = db.save_batch(EmgValue3, data_items)
 
-        assert isinstance(record_ids[0], str)
-        assert record_ids[1] is None
+        assert [isinstance(r, str) for r in record_ids] == [True, True, False]
+        np.testing.assert_array_equal(EmgValue3.load(subject=1, trial=2).data["RHAM"], [1.0])
         with pytest.raises(NotFoundError):
-            EmgValue3.load(subject=1, trial=2)
+            EmgValue3.load(subject=1, trial=3)
 
     def test_leading_empty_dict_does_not_define_schema(self, db):
         """An empty dict as the FIRST item must not become the table schema;

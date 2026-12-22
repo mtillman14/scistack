@@ -302,19 +302,14 @@ def _python_to_storage(value: Any, meta: dict) -> Any:
             value = value.item()
         elif isinstance(value, np.generic):
             value = value.item()
+        if ptype in ("int", "bool") and _is_missing_cell(value):
+            return None  # NaN has no place in a BIGINT / BOOLEAN column
 
     if ptype == "str":
         return _str_to_storage(value)
 
     if ptype == "ndarray":
-        arr = value
-        # Scalar in a column typed as ndarray (e.g. ragged vectors): wrap as 1-element list
-        if not isinstance(arr, np.ndarray):
-            return [arr]
-        if arr.ndim == 1:
-            return arr.tolist()
-        if arr.ndim == 2:
-            return [row.tolist() for row in arr]
+        return _vector_cell_to_storage(value, meta.get("ndim", 1))
 
     if ptype == "ndarray_json":
         return json.dumps(value.tolist())
@@ -425,11 +420,17 @@ def storage_to_python(value: Any, meta: dict) -> Any:
     if ptype == "ndarray":
         dtype = np.dtype(meta.get("numpy_dtype", "float64"))
         ndim = meta.get("ndim", 1)
+        if _is_missing_cell(value):
+            # NULL: the record held no value when the column took its type.
+            return (
+                np.empty((0, (meta.get("shape_hint") or [None, 0])[1] or 0), dtype=dtype)
+                if ndim >= 2 else np.array([np.nan])
+            )
         if ndim >= 2:
             if isinstance(value, (np.ndarray, list)) and len(value) == 0:
                 # np.stack refuses an empty list of rows.
                 hint = meta.get("shape_hint") or [None, 0]
-                return np.empty((0, hint[1]), dtype=dtype)
+                return np.empty((0, hint[1] or 0), dtype=dtype)
             # DuckDB returns an ndarray of ndarrays, or one 2-D masked array
             # when an element is NULL. The NaN restoration engages ONLY when a
             # mask is actually present: matrix shape through this branch is
@@ -882,10 +883,32 @@ def _numbers_among_vectors(present: list, col_name: Any) -> "tuple[str, dict] | 
     return _infer_duckdb_type(vectors[0].astype(dtype))
 
 
+def _arrays_of_one_depth(arrays: list) -> "tuple[str, dict] | None":
+    """The type of a column of vectors only, or of matrices only, when its
+    first cell does not say it all: the element type holds every array ([3, 4]
+    before [2.7] is DOUBLE[], or 2.7 would be stored as 3), and matrices of
+    different widths share no column count (``shape_hint`` ``[None, None]``).
+    ``None`` when the first cell's type is right for all."""
+    filled = [a for a in arrays if a.size]
+    if not filled:
+        return None
+    widths = {a.shape[1] for a in filled} if filled[0].ndim == 2 else set()
+    if len({a.dtype for a in filled}) == 1 and len(widths) <= 1 and arrays[0].size:
+        return None
+    ddb_type, meta = _infer_duckdb_type(
+        filled[0].astype(np.result_type(*{a.dtype for a in filled}))
+    )
+    if len(widths) > 1:
+        meta["shape_hint"] = [None, None]
+    return ddb_type, meta
+
+
 def _vectors_among_matrices(present: list, col_name: Any) -> "tuple[str, dict] | None":
     """The type of a column whose non-empty cells are 2-D numeric matrices AND
     1-D numeric vectors: a matrix column, each vector stored as a matrix of
-    one row (_vector_cell_to_storage). ``None`` for any other column.
+    one row (_vector_cell_to_storage). Arrays of one kind get an element type
+    that holds every one of them (``_arrays_of_one_depth``). ``None`` for any
+    other column.
 
     MATLAB hands every vector over as 1-D (to_python.m), so an N x 2 matrix
     with N = 1 arrives as a vector of length 2. Real case, scistack-debug.log
@@ -906,7 +929,7 @@ def _vectors_among_matrices(present: list, col_name: Any) -> "tuple[str, dict] |
             return None
         (matrices if array.ndim == 2 else vectors).append(array)
     if not matrices or not vectors:
-        return None
+        return _arrays_of_one_depth(matrices or vectors)
     # An empty cell (MATLAB's [] is 0 x 0) fits either kind of column.
     matrices = [m for m in matrices if m.size]
     vectors = [v for v in vectors if v.size]
@@ -916,6 +939,8 @@ def _vectors_among_matrices(present: list, col_name: Any) -> "tuple[str, dict] |
     if not matrices:
         return _infer_duckdb_type(vectors[0].astype(dtype))
     matrix_type = _infer_duckdb_type(matrices[0].astype(dtype))
+    if len({m.shape[1] for m in matrices}) > 1:
+        matrix_type[1]["shape_hint"] = [None, None]
     if not vectors:
         return matrix_type
     widths = sorted({m.shape[1] for m in matrices})
@@ -1009,6 +1034,119 @@ def _batch_column_type(cells: pd.Series, col_name: Any) -> tuple[str, dict]:
     return _infer_duckdb_type(first)
 
 
+def _unwrap_single(value: Any) -> Any:
+    """A numpy scalar, or an array holding one value, as a Python scalar:
+    MATLAB sends a scalar as a 1x1 array, and it is stored as a scalar."""
+    if isinstance(value, np.ndarray) and value.size == 1:
+        return value.item()
+    if isinstance(value, np.generic) and value.dtype.kind in "fiub":
+        return value.item()
+    return value
+
+
+def _is_numeric(value: Any) -> bool:
+    """A number, or an array of numbers."""
+    return _is_number_cell(value) or (
+        isinstance(value, np.ndarray) and value.dtype.kind in "fiub" and value.ndim <= 2
+    )
+
+
+def join_record_columns(cells: list, col_name: Any, where: str = "") -> tuple[str, dict]:
+    """The type of one struct field (or of a single value), judged over every
+    record of a save: ``cells`` holds one value per record.
+
+    The dict counterpart of ``_batch_column_type``, on the same rules for
+    numbers, vectors and matrices. It differs in what it does with a record
+    that fits none of them: a table's save is refused, a record is skipped
+    (``record_schema_mismatch``), so here such a value only leaves the type
+    undisturbed. Until 2026-12-22 the first record decided alone: a 1x2 beside
+    another subject's 3x2 was skipped, and 2.7 after 3 was stored as 3.
+    """
+    present = [v for v in cells if not _is_missing_cell(v)]
+    if not present:
+        return _infer_duckdb_type(cells[0])
+    first = present[0]
+    if not _is_numeric(first):
+        return _infer_duckdb_type(first)
+    numeric = [v for v in present if _is_numeric(v)]
+    label = where + str(col_name)
+    if any(isinstance(v, np.ndarray) for v in numeric):
+        joined = _numbers_among_vectors(numeric, label)
+        if joined is None:
+            try:
+                joined = _vectors_among_matrices(numeric, label)
+            except TypeError as exc:
+                logger.debug("infer_data_columns: %s; nothing converted", exc)
+                depth = np.ndim(first)
+                joined = _arrays_of_one_depth([v for v in numeric if np.ndim(v) == depth])
+        return joined or _infer_duckdb_type(first)
+    # A NaN among integers makes DOUBLE too, as in a table column.
+    if type(first) is int and any(isinstance(v, float) for v in cells):
+        return "DOUBLE", {"python_type": "float"}
+    return _infer_duckdb_type(first)
+
+
+def _match_neighbours(
+    col_types: dict, metas: dict, paths: dict, cells: dict, where: str = ""
+) -> None:
+    """Make a vector field a matrix field, in place, when the matrix fields
+    beside it in the same struct share its length as their column count.
+
+    MATLAB hands a 1x2 over as a vector of length 2, so ``TA`` with one
+    cluster was DOUBLE[] beside DOUBLE[][] ``HAM``, ``RF``, ``MG``, ``GLUT``
+    (SPM_EMG_6MWT, scistack-debug.log 2026-12-22). Square matrices count too
+    (user decision 2026-12-22). ``paths``: ``{column: path}``; fields with the
+    same path but for the last key are one struct. Numbers are never changed
+    here: beside a vector, a number is most often a real scalar.
+    """
+    structs: dict = {}
+    for col, path in paths.items():
+        if metas[col].get("python_type") == "ndarray":
+            structs.setdefault(tuple(path[:-1]), []).append(col)
+    for cols in structs.values():
+        matrices = [c for c in cols if metas[c].get("ndim") == 2]
+        vectors = [c for c in cols if metas[c].get("ndim") == 1]
+        if not matrices or not vectors:
+            continue
+        widths = {metas[c]["shape_hint"][1] for c in matrices} - {0}
+        for col in vectors:
+            lengths = {np.size(v) for v in cells[col] if not _is_missing_cell(v)} - {0}
+            if len(widths) != 1 or None in widths or lengths != widths:
+                logger.debug(
+                    "infer_data_columns: field %r stays %s: vector length(s) %s, "
+                    "column count(s) of the matrices beside it %s (None: they vary)",
+                    where + str(col), col_types[col], sorted(lengths),
+                    sorted(widths, key=str),
+                )
+                continue
+            old = col_types[col]
+            col_types[col] = old + "[]"
+            metas[col] = {**metas[col], "ndim": 2, "shape_hint": [None, *widths]}
+            logger.info(
+                "infer_data_columns: field %r %s -> %s (neighbouring fields): "
+                "the matrices beside it %s have %d columns, so each vector is "
+                "stored as a matrix of one row",
+                where + str(col), old, col_types[col], matrices[:8], *widths,
+            )
+
+
+def _record_fields(value: Any) -> dict:
+    """The fields of one record by stored column name, single values unwrapped
+    (``_unwrap_single``)."""
+    return {k: _unwrap_single(v) for k, v in _flatten_dict(value)[0].items()}
+
+
+def stored_cells(value: Any, dtype_meta: dict) -> pd.DataFrame:
+    """One record's values under its STORED column names, before conversion."""
+    if isinstance(value, pd.DataFrame):
+        return expand_struct_columns(value, dtype_meta.get("struct_columns", {}))
+    fields = (
+        _record_fields(value) if isinstance(value, dict)
+        else {next(iter(dtype_meta["columns"])): value}
+    )
+    return pd.DataFrame({k: _object_column([v]) for k, v in fields.items()})
+
+
 def _batch_frame(sample: pd.DataFrame, more_frames: list | tuple) -> pd.DataFrame:
     """``sample`` plus every DataFrame of ``more_frames``, as one frame (one
     concat; a column a record lacks reads as missing there)."""
@@ -1029,16 +1167,18 @@ def infer_data_columns(
     sample_value: Any,
     data_col_name: str | None = None,
     *,
-    more_frames: list | tuple = (),
+    more_values: list | tuple = (),
+    variable: str = "",
 ) -> tuple[dict, dict]:
     """
     From a sample data value, return:
       - data_col_types: dict of {col_name: duckdb_type_str}
       - dtype_meta: metadata dict for round-trip restoration
 
-    ``more_frames``: the rest of a DataFrame batch. Each column's type is
-    judged over the sample AND these (see ``_batch_column_type``).
-
+    ``more_values``: the rest of the batch. Each column's type is judged over
+    the sample AND these (``_batch_column_type`` for tables,
+    ``join_record_columns`` for structs and single values).
+    ``variable``: the variable's name, for the log.
 
     ``data_col_types`` are the STORED columns: each datetime column is
     followed by its ``<col>__tz`` companion (sciduckdb.datetimes), which
@@ -1046,6 +1186,7 @@ def infer_data_columns(
     A table column holding structs is stored as its field columns
     (``dtype_meta["struct_columns"]``, see ``_find_struct_columns``).
     """
+    where = f"{variable}." if variable else ""
     # DataFrame mode: each DataFrame column → its own DuckDB column.
     # One DuckDB row is stored per DataFrame row; the column type reflects
     # the individual cell value type (independent of table height).
@@ -1056,7 +1197,7 @@ def infer_data_columns(
             "columns": {},
             "df_columns": list(sample_value.columns),
         }
-        batch = _batch_frame(sample_value, more_frames)
+        batch = _batch_frame(sample_value, more_values)
         stored_names = list(sample_value.columns)
         struct_columns = _find_struct_columns(batch, stored_names)
         if struct_columns:
@@ -1072,9 +1213,16 @@ def infer_data_columns(
                 ddb_type = "VARCHAR"
                 col_meta = {"python_type": "str"}
             else:
-                ddb_type, col_meta = _batch_column_type(batch[col_name], col_name)
+                ddb_type, col_meta = _batch_column_type(
+                    batch[col_name], f"{where}{col_name}"
+                )
             col_types[col_name] = ddb_type
             meta["columns"][col_name] = col_meta
+        for fields in struct_columns.values():
+            _match_neighbours(
+                col_types, meta["columns"], fields,
+                {name: batch[name].tolist() for name in fields}, where,
+            )
         return storage_column_types(col_types, meta), meta
 
     # Dict mode: each key → its own DuckDB column (nested dicts are flattened)
@@ -1090,18 +1238,27 @@ def infer_data_columns(
         if has_nested:
             meta["nested"] = True
             meta["path_map"] = path_map
-        for col_name, val in flat.items():
-            # Unwrap length-1 arrays to scalars before type inference
-            if isinstance(val, np.ndarray) and val.size == 1:
-                val = val.item()
-            ddb_type, col_meta = _infer_duckdb_type(val)
-            col_types[col_name] = ddb_type
-            meta["columns"][col_name] = col_meta
+        # Records with other fields do not take part: they are skipped.
+        records = [_record_fields(v) for v in (sample_value, *more_values) if isinstance(v, dict)]
+        records = [f for f in records if f.keys() == flat.keys()]
+        cells = {col: [f[col] for f in records] for col in flat}
+        for col_name in flat:
+            col_types[col_name], meta["columns"][col_name] = join_record_columns(
+                cells[col_name], col_name, where
+            )
+        _match_neighbours(col_types, meta["columns"], path_map, cells, where)
         return storage_column_types(col_types, meta), meta
 
     # Single-column mode — use provided name or default to "value"
     col_name = data_col_name or "value"
-    ddb_type, col_meta = _infer_duckdb_type(sample_value)
+    ddb_type, col_meta = join_record_columns(
+        [
+            _unwrap_single(v) if isinstance(v, np.generic) else v
+            for v in (sample_value, *more_values)
+            if v is sample_value or not isinstance(v, (dict, pd.DataFrame))
+        ],
+        col_name, where,
+    )
     meta = {"mode": "single_column", "columns": {col_name: col_meta}}
     return storage_column_types({col_name: ddb_type}, meta), meta
 
@@ -1167,27 +1324,91 @@ _INTEGER_DDB_TYPES = {
 _FLOAT_DDB_TYPES = {"FLOAT", "REAL", "DOUBLE"}
 
 
+_NUMPY_OF_DDB = {
+    "BOOLEAN": "bool", "TINYINT": "int8", "SMALLINT": "int16", "INTEGER": "int32",
+    "BIGINT": "int64", "UTINYINT": "uint8", "USMALLINT": "uint16",
+    "UINTEGER": "uint32", "UBIGINT": "uint64", "FLOAT": "float32",
+    "REAL": "float32", "DOUBLE": "float64",
+}
+
+
+def _split_type(ddb_type: str) -> tuple[str, int]:
+    """``DOUBLE[][]`` -> ``("DOUBLE", 2)``."""
+    t = ddb_type.strip().upper()
+    return t.replace("[]", "").strip(), t.count("[]")
+
+
+def widened_type(stored_type: str, incoming_type: str) -> str:
+    """The numeric type that holds the values of both: the element type numpy
+    promotes the two to, at the deeper of the two array depths. The stored
+    element type where numpy has no answer (DECIMAL, HUGEINT) and for BOOLEAN
+    beside numbers."""
+    (s, s_depth), (i, i_depth) = _split_type(stored_type), _split_type(incoming_type)
+    element = s
+    if s != i and i.startswith("DECIMAL") and s in _INTEGER_DDB_TYPES:
+        element = "DOUBLE"
+    elif s != i and "BOOLEAN" not in (s, i) and s in _NUMPY_OF_DDB and i in _NUMPY_OF_DDB:
+        joined = np.result_type(_NUMPY_OF_DDB[s], _NUMPY_OF_DDB[i])
+        element = s if joined == np.dtype(_NUMPY_OF_DDB[s]) else _numpy_dtype_to_duckdb(joined)
+    return element + "[]" * max(s_depth, i_depth)
+
+
+def merged_column_meta(stored: dict, incoming: dict) -> dict:
+    """One metadata for a numeric column that restores the stored records AND
+    the incoming ones: there is one per column, not one per record. With the
+    last save's int64 alone, an earlier [1.5, 2.7] loaded as [1, 2]."""
+    if "ndarray" not in (stored.get("python_type"), incoming.get("python_type")):
+        kinds = {stored.get("python_type"), incoming.get("python_type")}
+        return dict(incoming) if kinds == {"int", "float"} and (
+            incoming["python_type"] == "float"
+        ) else dict(stored)
+    if stored.get("python_type") == incoming.get("python_type"):
+        deeper = stored if stored.get("ndim", 1) >= incoming.get("ndim", 1) else incoming
+        merged = dict(deeper)
+        merged["numpy_dtype"] = str(np.result_type(
+            stored.get("numpy_dtype", "float64"), incoming.get("numpy_dtype", "float64")
+        ))
+        return merged
+    # A scalar column turned into an array one, or arrays beside Python lists.
+    if stored.get("python_type") in SCALAR_PTYPES:
+        merged = dict(incoming)
+        if stored["python_type"] == "float":
+            merged["numpy_dtype"] = str(np.result_type(
+                "float64", incoming.get("numpy_dtype", "float64")
+            ))
+        return merged
+    return dict(stored)
+
+
 def column_type_change(stored_type: str, incoming_type: str) -> str:
-    """What a save of ``incoming_type`` values does to a stored column of
-    ``stored_type`` that already holds values — the one owner of the rule.
+    """What values of ``incoming_type`` do to a column of ``stored_type`` that
+    already holds values — the one owner of the rule, for a stored column and
+    for the records of one save.
 
     - ``"same"``: the values fit as they are (equal types, or one numeric
       kind into a wider one: BIGINT values into DOUBLE).
-    - ``"widen"``: an integer column receives fractions; the column becomes
-      DOUBLE (user decision D1, 2026-10-22: no stored number changes value).
+    - ``"widen"``: the element type cannot hold the values (fractions into an
+      integer column or array, doubles into FLOAT); the column becomes
+      ``widened_type`` (user decision D1, 2026-10-22: no stored number changes
+      value).
     - ``"as_text"``: a VARCHAR column receives numbers; they are stored as
       text (user decision D2, 2026-10-22).
     - ``"wrap"``: numbers into a vector column, or vectors into a matrix
       column: each is stored as a vector of length 1 / a matrix of one row
       (``_vector_cell_to_storage``), as in a save that holds both. The element
-      type must hold the values. A vector is a row only when its length is the
-      matrices' column count; that check needs the data, so it is the caller's.
-    - ``"refuse"``: anything else (text into a numeric column, an array into
-      a scalar column, temporal vs number). The save is refused, nothing
+      type must hold the values.
+    - ``"deepen"``: the other way round, vectors into a number column or
+      matrices into a vector column: the column becomes ``widened_type`` and
+      its stored values are wrapped (``deepen_sql``). One level at a time,
+      never back (user decision 2026-12-22).
+    - ``"refuse"``: anything else (text into a numeric column, a matrix into
+      a number column, temporal vs number). The save is refused, nothing
       written.
 
-    A stored column that is still EMPTY takes any type; that check needs the
-    data, so it is the caller's (scidb ``_reconcile_column_types``).
+    A vector is a row of a matrix only when its length is the matrices' column
+    count. That check needs the data, for ``wrap`` and ``deepen`` alike, so it
+    is the caller's; so is "a stored column that is still EMPTY takes any
+    type" (scidb ``_reconcile_column_types``).
     """
     s = stored_type.strip().upper()
     i = incoming_type.strip().upper()
@@ -1195,18 +1416,22 @@ def column_type_change(stored_type: str, incoming_type: str) -> str:
         return "same"
     s_cat, s_depth = _storage_signature(s)
     i_cat, i_depth = _storage_signature(i)
-    if s_depth == i_depth + 1 and s_depth <= 2 and s_cat == i_cat == "numeric":
-        element, values = s.replace("[]", "").strip(), i.replace("[]", "").strip()
-        if element == values or (
-            element != "BOOLEAN" and column_type_change(element, values) == "same"
-        ):
-            return "wrap"
+    numeric = s_cat == i_cat == "numeric"
+    (element, _), (values, _) = _split_type(s), _split_type(i)
+    if numeric and max(s_depth, i_depth) <= 2:
+        if s_depth == i_depth + 1:
+            whole_into_whole = not (
+                element in _INTEGER_DDB_TYPES
+                and (values in _FLOAT_DDB_TYPES or values.startswith("DECIMAL"))
+            )
+            if element == values or (element != "BOOLEAN" and whole_into_whole):
+                return "wrap"
+        if i_depth == s_depth + 1 and (element == values or "BOOLEAN" not in (element, values)):
+            return "deepen"
     if s_depth != i_depth:
         return "refuse"
-    if s_depth == 0 and s in _INTEGER_DDB_TYPES and (
-        i in _FLOAT_DDB_TYPES or i.startswith("DECIMAL")
-    ):
-        return "widen"
+    if numeric:
+        return "same" if widened_type(s, i) == s else "widen"
     if s_cat == i_cat:
         return "same"
     if s_depth == 0 and s_cat == "string" and i_cat == "numeric":
@@ -1214,43 +1439,104 @@ def column_type_change(stored_type: str, incoming_type: str) -> str:
     return "refuse"
 
 
-def record_schema_mismatch(
-    ref_col_types: dict, rec_col_types: dict
-) -> str | None:
+def deepen_sql(column: str, stored_type: str, new_type: str) -> str:
+    """The SQL that wraps the stored values of ``column`` for a column one
+    level deeper: 3.2 -> [3.2], [1, 2] -> [[1, 2]]. The SQL twin of
+    ``_vector_cell_to_storage``, so a converted value equals one saved into
+    the converted column: a blank is a vector [NULL] or a matrix of no rows."""
+    quoted = f'"{column}"'
+    element, depth = _split_type(stored_type)
+    inner = _split_type(new_type)[0] + "[]" * depth
+    if depth == 0:
+        return f"[CAST({quoted} AS {inner})]"
+    blank = f"{quoted} IS NULL OR len({quoted}) = 0 OR ({blank_vector_sql(column, element)})"
+    return f"CASE WHEN {blank} THEN [] ELSE [CAST({quoted} AS {inner})] END"
+
+
+def blank_vector_sql(column: str, element: str) -> str:
+    """SQL: this vector is one blank value, how a vector column holds a
+    record without a value."""
+    first = f'"{column}"[1]'
+    nan = f" OR isnan({first})" if element in _FLOAT_DDB_TYPES else ""
+    return f'len("{column}") = 1 AND ({first} IS NULL{nan})'
+
+
+def row_length(cell: Any) -> int | None:
+    """The column count an array cell has, or would have as a matrix of one
+    row; None for a blank or empty cell."""
+    if _is_missing_cell(_unwrap_single(cell)) or not isinstance(cell, (np.ndarray, list)):
+        return None
+    if len(cell) == 0:
+        return None
+    return len(cell[0] if is_matrix_cell(cell) else cell) or None
+
+
+def is_matrix_cell(cell: Any) -> bool:
+    """True for a 2-D array, or a list of lists, that has rows."""
+    if isinstance(cell, np.ndarray) and cell.dtype != object:
+        return cell.ndim == 2 and cell.size > 0
+    return (
+        isinstance(cell, (np.ndarray, list)) and len(cell) > 0
+        and isinstance(cell[0], (np.ndarray, list))
+    )
+
+
+def _cell_mismatch(value: Any, col_type: str, col_meta: dict) -> str | None:
+    """Why one record's value cannot join a column of the batch, or None."""
+    ref_depth = _split_type(col_type)[1]
+    is_array_column = col_meta.get("python_type") == "ndarray"
+    if ref_depth == 0:
+        value = _unwrap_single(value)
+    if _is_missing_cell(value):
+        return None
+    if is_array_column and isinstance(value, np.ndarray) and not value.size:
+        return None  # MATLAB's [] fits a vector and a matrix column
+    value_type = _infer_duckdb_type(value)[0]
+    change = column_type_change(col_type, value_type)
+    if change == "same":
+        return None
+    if change == "wrap" and is_array_column:
+        width = (col_meta.get("shape_hint") or [None, None])[1] if ref_depth == 2 else None
+        if ref_depth == 1 or np.size(value) == width:
+            return None
+    return f"batch column is {col_type} but record value is {value_type}" + (
+        f" of length {np.size(value)}" if change == "wrap" else ""
+    )
+
+
+def record_schema_mismatch(value: Any, col_types: dict, dtype_meta: dict) -> str | None:
     """Return a human-readable reason a record can't join the batch, or None.
 
-    A record "fits" the batch schema when it has exactly the reference column
-    set and every column's storage signature matches.  This is the predicate
-    used by save_batch to skip (with a warning) records that would otherwise
-    abort the atomic batch insert:
+    A record "fits" when it has exactly the batch's columns and each value can
+    be stored in its column (``column_type_change``: as it is, or wrapped; a
+    blank fits any). Used by save_batch to skip (with a warning) records that
+    would otherwise abort the atomic batch insert:
 
       * empty/partial dicts  -> missing keys
       * unexpected dict keys -> extra keys
-      * a scalar where the column stores a vector (or vice versa),
-        or a string where the column is numeric -> signature mismatch
-
+      * a string where the column is numeric, a vector whose length is not
+        the matrices' column count -> type mismatch
     """
-    ref_keys = set(ref_col_types)
-    rec_keys = set(rec_col_types)
-    if ref_keys != rec_keys:
-        missing = sorted(ref_keys - rec_keys)
-        extra = sorted(rec_keys - ref_keys)
+    metas = dtype_meta["columns"]
+    if dtype_meta.get("mode") == "multi_column" and isinstance(value, dict):
+        fields = _record_fields(value)
+    elif dtype_meta.get("mode") == "single_column" and not isinstance(value, (dict, pd.DataFrame)):
+        fields = {next(iter(metas)): value}
+    else:
+        return f"key set differs from batch schema: a {type(value).__name__} value"
+    if metas.keys() != fields.keys():
+        missing = sorted(metas.keys() - fields.keys())
+        extra = sorted(fields.keys() - metas.keys())
         parts = []
         if missing:
             parts.append(f"missing keys {missing}")
         if extra:
             parts.append(f"unexpected keys {extra}")
-        if not parts:
-            parts.append("key set differs from batch schema")
         return "; ".join(parts)
-    for col in ref_col_types:
-        ref_sig = _storage_signature(ref_col_types[col])
-        rec_sig = _storage_signature(rec_col_types[col])
-        if ref_sig != rec_sig:
-            return (
-                f"column '{col}' shape/type mismatch: batch column is "
-                f"{ref_col_types[col]} but record value is {rec_col_types[col]}"
-            )
+    for col, meta in metas.items():
+        reason = _cell_mismatch(fields[col], col_types[col], meta)
+        if reason:
+            return f"column '{col}' shape/type mismatch: {reason}"
     return None
 
 
@@ -1258,7 +1544,12 @@ def _vector_cell_to_storage(value: Any, ndim: int = 1) -> Any:
     """One cell of an array column of a table, as DuckDB takes it: a list.
     A lone number (Python or numpy scalar, 0-d array) in such a column is a
     list of length 1 (``_numbers_among_vectors``). In a matrix column
-    (``ndim`` 2) a non-empty vector is one row (``_vectors_among_matrices``)."""
+    (``ndim`` 2) a non-empty vector is one row (``_vectors_among_matrices``)
+    and a blank is a matrix of no rows. ``deepen_sql`` is its SQL twin."""
+    if ndim == 2 and _is_missing_cell(_unwrap_single(value)):
+        return []
+    if ndim == 1 and isinstance(value, np.ndarray) and value.ndim > 1 and value.size <= 1:
+        return value.reshape(-1).tolist()
     if ndim == 2 and (
         isinstance(value, list) or (isinstance(value, np.ndarray) and value.ndim)
     ):

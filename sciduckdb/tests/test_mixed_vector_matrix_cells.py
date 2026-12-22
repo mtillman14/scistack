@@ -66,7 +66,7 @@ def test_the_batch_save_of_a_struct_field(duck):
         )
         for v in (MATRIX, ROW)
     ]
-    types, meta = infer_data_columns(frames[0], more_frames=frames[1:])
+    types, meta = infer_data_columns(frames[0], more_values=frames[1:])
     assert types == {"seconds.gaitPhases.leftStanceStartStop": "DOUBLE[][]"}
 
     cols = ", ".join(f'"{c}" {t}' for c, t in types.items())

@@ -157,7 +157,7 @@ class TestRoundTrip:
     def test_a_batch_of_tables_is_typed_and_stored_together(self):
         first = pd.DataFrame({"s": _cells([{"x": np.array([1.0, 2.0])}])})
         second = pd.DataFrame({"s": _cells([{"x": np.array([3.0])}])})
-        types, meta = infer_data_columns(first, more_frames=[second])
+        types, meta = infer_data_columns(first, more_values=[second])
 
         rows = bulk_df_to_storage_rows([first, second], ["r1", "r2"], meta)
 

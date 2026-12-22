@@ -102,7 +102,7 @@ def test_empty_list_in_a_vector_column_stays_empty():
 def test_batch_of_frames_keeps_each_record_id_on_its_rows():
     first = pd.DataFrame({"a": [1.0, 2.0]})
     second = pd.DataFrame({"a": [3.0]})
-    _, dtype_meta = infer_data_columns(first, more_frames=[second])
+    _, dtype_meta = infer_data_columns(first, more_values=[second])
 
     rows = bulk_df_to_storage_rows([first, second], ["r1", "r2"], dtype_meta)
 

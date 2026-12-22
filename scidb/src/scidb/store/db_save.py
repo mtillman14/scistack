@@ -18,12 +18,18 @@ from scidb.model.log import Log
 from scidb.model.variable import BaseVariable
 from scidb.store.db_helpers import _colliding_locations
 from scidb.store.db_helpers import _sample_values
+from sciduckdb import blank_vector_sql
 from sciduckdb import column_type_change
-from sciduckdb import expand_struct_columns
+from sciduckdb import deepen_sql
+from sciduckdb import is_matrix_cell
+from sciduckdb import merged_column_meta
+from sciduckdb import row_length
 from sciduckdb import storage_column_types
+from sciduckdb import stored_cells
 from sciduckdb import stored_tz_companions
 from sciduckdb import tz_companions
 from sciduckdb import user_column_types
+from sciduckdb import widened_type
 from typing import Any
 
 if TYPE_CHECKING:
@@ -250,37 +256,52 @@ class SaveMixin:
         )[0]
         return {col for col, n in zip(col_types, counts) if n == 0}
 
-    def _fits_wrapped(
-        self: "DatabaseManager", table_name: str, col: str, s_type: str,
-        s_meta: "dict | None", frames: list,
-    ) -> bool:
-        """Whether this save's values of ``col`` can be stored one level
-        deeper (sciduckdb ``column_type_change``: ``"wrap"``). A number always
-        fits a vector column. A vector fits a matrix column as one row when
-        its length is the column count of every stored matrix, read from the
-        data itself. ``frames`` hold the STORED columns."""
-        if (s_meta or {}).get("python_type") != "ndarray":
-            return False  # only an array column's cells are wrapped on save
-        if not s_type.strip().endswith("[][]"):
-            return True
-        widths = {
+    def _stored_row_lengths(
+        self: "DatabaseManager", source: str, col: str, ddb_type: str
+    ) -> set[int]:
+        """The distinct column counts of a stored matrix column, or lengths
+        of a stored vector column, read from the data; blanks do not count.
+        ``source``: a quoted table name, or ``read_parquet(...)``."""
+        if ddb_type.strip().endswith("[][]"):
+            expr, keep = f'len("{col}"[1])', f'len("{col}") > 0'
+        else:
+            element = ddb_type.replace("[]", "").strip().upper()
+            expr = f'len("{col}")'
+            keep = f'len("{col}") > 0 AND NOT coalesce({blank_vector_sql(col, element)}, FALSE)'
+        return {
             n for (n,) in self._duck.fetchall(
-                f'SELECT DISTINCT len("{col}"[1]) FROM "{table_name}" '
-                f'WHERE len("{col}") > 0'
+                f'SELECT DISTINCT {expr} FROM {source} WHERE {keep}'
             ) if n
         }
-        lengths = {
-            len(v) for frame in frames if col in frame.columns
-            for v in frame[col].tolist()
-            if isinstance(v, (np.ndarray, list)) and len(v)
-        }
-        fits = lengths <= widths and len(widths) == 1
+
+    def _shape_change(
+        self: "DatabaseManager", table_name: str, col: str, change: str,
+        s_type: str, in_type: str, s_meta: "dict | None", cells: list,
+    ) -> str:
+        """``change`` (``"wrap"`` / ``"deepen"``, sciduckdb
+        ``column_type_change``) once the data has been looked at: a number
+        always becomes a vector of length 1, a vector becomes a row of a
+        matrix only when its length is the one column count all the matrices
+        share, stored and incoming. ``cells``: this save's values of ``col``."""
+        if change == "wrap" and (s_meta or {}).get("python_type") != "ndarray":
+            return "refuse"  # only an array column's cells are wrapped on save
+        matrix_type = s_type if change == "wrap" else in_type
+        if not matrix_type.strip().endswith("[][]"):
+            return change
+        stored = self._stored_row_lengths(f'"{table_name}"', col, s_type)
+        incoming = {n for n in map(row_length, cells) if n}
+        fits = len(stored | incoming) <= 1
+        if not fits and change == "deepen" and not any(map(is_matrix_cell, cells)):
+            # Vectors that only the fields beside them made matrices of; the
+            # stored vectors say otherwise, and vectors fit as they are.
+            change = "same"
+        elif not fits:
+            change = "refuse"
         Log.debug(
-            f"[save] {table_name}.{col}: vector length(s) {sorted(lengths)} "
-            f"against stored matrix column count(s) {sorted(widths)} -> "
-            f"{'one row each' if fits else 'does not fit'}"
+            f"[save] {table_name}.{col}: {in_type} into {s_type}: stored row "
+            f"length(s) {sorted(stored)}, this save's {sorted(incoming)} -> {change}"
         )
-        return fits
+        return change
 
     def _reconcile_column_types(
         self: "DatabaseManager",
@@ -288,24 +309,27 @@ class SaveMixin:
         variable_class: type[BaseVariable],
         data_col_types: dict,
         dtype_meta: dict,
-        frames: list,
+        values: list,
     ) -> tuple[dict, dict]:
         """The one owner of "may this save's column TYPES go into the
-        variable's existing DataFrame table". Call it right after
-        ``_check_column_set`` on every DataFrame save path; store and upsert
-        with what it returns.
+        variable's existing table". Call it right after ``_check_column_set``
+        on every save path but a ``to_db`` one; store and upsert with what it
+        returns. ``values``: the records of this save.
 
         Per column (rule for a column with values: sciduckdb
         ``column_type_change``):
         - this save is empty in it -> the stored type and metadata stand;
         - the stored column is still empty -> converted in place to this
           save's type (a blank first CSV load, values in a later one);
-        - integer column, fractional values -> widened to DOUBLE;
+        - an element type that cannot hold the values (integers, then
+          fractions) -> widened;
         - text column, numbers -> stored as text;
         - vector column, numbers / matrix column, vectors of the matrices'
           column count -> stored as vectors of length 1 / one-row matrices
           (MATLAB hands a 1x1 and a 1xN over that way: a save whose every
           trial has one stance, scistack-debug.log 2026-12-21);
+        - the other order -> the column is converted one level deeper and its
+          stored values wrapped the same way (user decision 2026-12-22);
         - otherwise -> ColumnTypeChangedError, before anything is changed.
 
         Returns the MERGED ``(data_col_types, dtype_meta)``: the stored type
@@ -313,7 +337,7 @@ class SaveMixin:
         never overwrites a decided column with this save's guess. History:
         scistack.log 2026-10-22, IP_SPINAL_STIMULATION blank then 'Y'.
         """
-        if dtype_meta.get("mode") != "dataframe" or dtype_meta.get("custom"):
+        if dtype_meta.get("custom"):
             return data_col_types, dtype_meta
         stored_types = self.stored_data_column_types(table_name)
         if not stored_types:
@@ -321,7 +345,7 @@ class SaveMixin:
         t0 = time.perf_counter()
         type_name = variable_class.__name__
         stored_metas = (self.get_dtype_meta(type_name) or {}).get("columns", {})
-        in_metas = dtype_meta.get("columns", {})
+        in_metas = dict(dtype_meta.get("columns", {}))
         # Datetime zone companions follow their column (sciduckdb.datetimes):
         # judged through it, and re-derived from the merged metadata below.
         user_types = user_column_types(data_col_types, dtype_meta)
@@ -332,45 +356,82 @@ class SaveMixin:
             if s_type is None or in_metas.get(col, {}).get("empty"):
                 continue
             change = column_type_change(s_type, in_type)
+            kinds = (
+                stored_metas.get(col, {}).get("python_type"),
+                in_metas.get(col, {}).get("python_type"),
+            )
+            if change == "same" and kinds[0] != kinds[1] and (
+                "ndarray_json" in kinds or kinds == ("str", "json_fallback")
+            ):
+                # Text and JSON share VARCHAR, but are not read back alike.
+                change = "refuse"
             if change != "same" or stored_metas.get(col, {}).get("empty", col not in stored_metas):
                 changes[col] = change
+
+        frames: list = []
+        if set(changes.values()) - {"same"}:
+            frames = [stored_cells(v, dtype_meta) for v in values]
+        blank: set = set()
+        for col in list(changes):
+            cells = [v for f in frames if col in f.columns for v in f[col].tolist()]
+            if cells and all(
+                v is None or (isinstance(v, float) and np.isnan(v)) for v in cells
+            ):
+                # A struct field or single value without a value in any record
+                # of this save says nothing about the column.
+                blank.add(col)
+                del changes[col]
+                continue
+            in_type = user_types[col]
+            if (
+                changes[col] == "refuse" and in_type.endswith("[][]")
+                and "[" not in stored_types[col] and not any(map(is_matrix_cell, cells))
+            ):
+                # Vectors that only the fields beside them made matrices of,
+                # into a number column: vectors again, one level at a time.
+                user_types[col] = in_type[:-2]
+                in_metas[col] = {**in_metas[col], "ndim": 1}
+                changes[col] = column_type_change(stored_types[col], user_types[col])
+            if changes[col] in ("wrap", "deepen"):
+                changes[col] = self._shape_change(
+                    table_name, col, changes[col], stored_types[col],
+                    user_types[col], stored_metas.get(col), cells,
+                )
+                if changes[col] == "same":  # they stay vectors
+                    in_metas[col] = {**in_metas[col], "ndim": 1}
         empty = self._stored_empty_columns(
             table_name, {c: stored_types[c] for c in changes}
         )
 
-        if "wrap" in changes.values() or "refuse" in changes.values():
-            # The fields of a struct column, under their stored names.
-            struct_columns = dtype_meta.get("struct_columns", {})
-            frames = [
-                expand_struct_columns(f, struct_columns)
-                for f in frames if isinstance(f, pd.DataFrame)
-            ]
-        for col, change in changes.items():
-            if change == "wrap" and col not in empty and not self._fits_wrapped(
-                table_name, col, stored_types[col], stored_metas.get(col), frames
-            ):
-                changes[col] = "refuse"
-
         new_types = dict(user_types)
         new_metas = dict(in_metas)
-        alters: list[tuple[str, str, bool]] = []  # (column, new type, stored empty)
+        alters: list[tuple[str, str, str]] = []  # (column, new type, why)
         conflicts = []
         for col, in_type in user_types.items():
             s_type = stored_types.get(col)
             if s_type is None:
                 continue
             s_meta = stored_metas.get(col)
+            in_meta = in_metas.get(col, {})
             change = changes.get(col, "same")
-            if col in empty:
+            if col in empty and change != "deepen":
                 if s_type.upper() != in_type.upper():
-                    alters.append((col, in_type, True))
+                    alters.append((col, in_type, "empty"))
                 continue  # this save's type and metadata decide the column
-            if in_metas.get(col, {}).get("empty") or change in (
+            if change in ("widen", "deepen"):
+                new_types[col] = widened_type(s_type, in_type)
+                new_metas[col] = merged_column_meta(s_meta or in_meta, in_meta)
+                alters.append((col, new_types[col], change))
+                continue
+            if in_meta.get("empty") or col in blank or change in (
                 "same", "as_text", "wrap",
             ):
                 new_types[col] = s_type
                 if s_meta is not None and not s_meta.get("empty"):
-                    new_metas[col] = s_meta
+                    decided = in_meta.get("empty") or col in blank or change != "same"
+                    new_metas[col] = (
+                        s_meta if decided else merged_column_meta(s_meta, in_meta)
+                    )
                 if change == "as_text":
                     Log.info(
                         f"[save] {type_name}: column {col} is stored as text; "
@@ -383,9 +444,6 @@ class SaveMixin:
                         + ("a matrix of one row" if s_type.endswith("[][]")
                            else "a vector of length 1")
                     )
-                continue
-            if change == "widen":
-                alters.append((col, in_type, False))
                 continue
             conflicts.append(
                 (col, s_type, in_type, _sample_values(frames, col))
@@ -403,22 +461,33 @@ class SaveMixin:
             self._duck.execute(
                 f'DROP VIEW IF EXISTS "{variable_class.view_name()}"'
             )
-            for col, new_type, was_empty in alters:
-                using = f" USING CAST(NULL AS {new_type})" if was_empty else ""
+            for col, new_type, why in alters:
+                old_type = stored_types[col]
+                using, note = "", (
+                    f"widened {old_type} -> {new_type}: the stored type cannot "
+                    f"hold this save's values"
+                )
+                if why == "empty":
+                    using = f" USING CAST(NULL AS {new_type})"
+                    note = (
+                        f"was empty in every stored record; its type is now "
+                        f"{new_type}, decided by this save's values"
+                    )
+                elif why == "deepen":
+                    using = f" USING {deepen_sql(col, old_type, new_type)}"
+                    n_rows = self._duck.fetchall(f'SELECT COUNT(*) FROM "{table_name}"')[0][0]
+                    note = (
+                        f"{old_type} -> {new_type} (stored column): this save has "
+                        f"{user_types[col]} values, so each of the {n_rows} stored "
+                        f"value(s) is now "
+                        + ("a matrix of one row" if new_type.endswith("[][]")
+                           else "a vector of length 1")
+                    )
                 self._duck.execute(
                     f'ALTER TABLE "{table_name}" ALTER COLUMN "{col}" '
                     f"SET DATA TYPE {new_type}{using}"
                 )
-                Log.info(
-                    f"[save] {type_name}: column {col} "
-                    + (
-                        f"was empty in every stored record; its type is now "
-                        f"{new_type}, decided by this save's values"
-                        if was_empty
-                        else f"widened {stored_types[col]} -> {new_type} for "
-                        f"this save's fractional values"
-                    )
-                )
+                Log.info(f"[save] {type_name}: column {col} {note}")
             self._create_variable_view(variable_class)
 
         merged_meta = dict(dtype_meta)

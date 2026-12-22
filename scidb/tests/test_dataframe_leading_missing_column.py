@@ -92,7 +92,7 @@ def test_object_column_typed_from_its_values_not_row_zero():
 def test_column_blank_in_first_record_typed_from_later_record():
     first = pd.DataFrame({"X": _obj(np.nan)})
     later = pd.DataFrame({"X": _obj(np.nan, "Y")})
-    types, meta = infer_data_columns(first, more_frames=[later])
+    types, meta = infer_data_columns(first, more_values=[later])
     assert types["X"] == "VARCHAR"
     assert meta["columns"]["X"] == {"python_type": "str"}
 
@@ -111,7 +111,7 @@ def test_all_empty_column_is_undecided(column):
 def test_numbers_and_strings_across_records_make_text():
     first = pd.DataFrame({"X": [2.5]})
     later = pd.DataFrame({"X": _obj("Y")})
-    types, _ = infer_data_columns(first, more_frames=[later])
+    types, _ = infer_data_columns(first, more_values=[later])
     assert types["X"] == "VARCHAR"
 
 
@@ -129,7 +129,7 @@ def test_integers_with_blanks_make_double():
         ("VARCHAR", "DOUBLE", "as_text"),
         ("VARCHAR", "BIGINT", "as_text"),
         ("DOUBLE", "VARCHAR", "refuse"),
-        ("DOUBLE", "DOUBLE[]", "refuse"),
+        ("DOUBLE", "DOUBLE[]", "deepen"),
         ("DOUBLE[]", "DOUBLE", "wrap"),
         ("DOUBLE[]", "BIGINT", "wrap"),
         ("DOUBLE[][]", "DOUBLE[]", "wrap"),
@@ -138,7 +138,13 @@ def test_integers_with_blanks_make_double():
         ("BOOLEAN[]", "DOUBLE", "refuse"),
         ("DOUBLE[][]", "DOUBLE", "refuse"),
         ("DOUBLE[]", "VARCHAR", "refuse"),
-        ("DOUBLE[]", "DOUBLE[][]", "refuse"),
+        ("DOUBLE[]", "DOUBLE[][]", "deepen"),
+        ("BIGINT", "DOUBLE[]", "deepen"),
+        ("DOUBLE", "DOUBLE[][]", "refuse"),  # one level at a time
+        ("BOOLEAN", "DOUBLE[]", "refuse"),
+        ("BIGINT[]", "DOUBLE[]", "widen"),
+        ("FLOAT[]", "DOUBLE[]", "widen"),
+        ("DOUBLE[]", "BIGINT[]", "same"),
         ("TIMESTAMP", "DOUBLE", "refuse"),
     ],
 )

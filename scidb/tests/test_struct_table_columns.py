@@ -217,9 +217,16 @@ def test_a_later_vector_of_another_length_is_refused_with_its_value(db):
     np.testing.assert_array_equal(_stances_of(1)["ss"], FULL)
 
 
-def test_a_matrix_after_single_stances_is_still_refused(db):
-    """The stored records would have to change shape."""
+def test_a_matrix_after_single_stances_converts_the_stored_columns(db):
+    """The first save has one stance per trial; the next shows what the
+    columns really hold, and the stored values are wrapped to match."""
     SegmentedEmg.save(_stances(np.array([3.55, 4.2]), 0.65), subject=1, trial=1)
 
-    with pytest.raises(ColumnTypeChangedError):
-        SegmentedEmg.save(_stances(FULL, np.array([1.0, 1.5])), subject=1, trial=2)
+    SegmentedEmg.save(_stances(FULL, np.array([1.0, 1.5])), subject=1, trial=2)
+
+    types = _stored_types(db)
+    assert types["segmented_data.ss"] == "DOUBLE[][]"
+    assert types["segmented_data.dur"] == "DOUBLE[]"
+    np.testing.assert_array_equal(_stances_of(1)["ss"], [[3.55, 4.2]])
+    np.testing.assert_array_equal(_stances_of(1)["dur"], [0.65])
+    np.testing.assert_array_equal(_stances_of(2)["ss"], FULL)

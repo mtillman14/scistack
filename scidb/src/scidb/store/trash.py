@@ -46,6 +46,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sciduckdb import column_type_change
+from sciduckdb import deepen_sql
+
 from scidb.model.log import Log
 from scidb.store.tables import TRASH
 
@@ -287,11 +290,29 @@ def missing_files(e: TrashEntry) -> list[str]:
 
 def distinct_in_files(duck, e: TrashEntry, table: str, column: str) -> set:
     """Distinct ``column`` values over the trashed rows of ``table``."""
-    paths = [Path(e.trash_dir) / f["file"] for f in e.files if f["table"] == table]
-    if not paths:
+    files = files_sql(e, table)
+    if files is None:
         return set()
-    files = "[" + ", ".join(_path_literal(p) for p in paths) + "]"
     return {v for (v,) in duck.fetchall(f'SELECT DISTINCT "{column}" FROM read_parquet({files})')}
+
+
+def files_sql(e: TrashEntry, table: str) -> str | None:
+    """The trashed files of ``table`` as a ``read_parquet`` argument."""
+    paths = [Path(e.trash_dir) / f["file"] for f in e.files if f["table"] == table]
+    return "[" + ", ".join(_path_literal(p) for p in paths) + "]" if paths else None
+
+
+def changed_types(duck, e: TrashEntry, table: str) -> list[tuple[str, str, str]]:
+    """``(column, trashed type, live type)`` for every column whose type in
+    the live table is no longer the one it was deleted with."""
+    files = files_sql(e, table)
+    if files is None:
+        return []
+    live = {r[0]: r[1] for r in duck.fetchall(f'DESCRIBE "{table}"')}
+    trashed = duck.fetchall(f"DESCRIBE SELECT * FROM read_parquet({files})")
+    return [
+        (r[0], r[1], live[r[0]]) for r in trashed if r[0] in live and live[r[0]] != r[1]
+    ]
 
 
 def insert_files(duck, e: TrashEntry) -> dict[str, int]:
@@ -301,8 +322,24 @@ def insert_files(duck, e: TrashEntry) -> dict[str, int]:
     restored: dict[str, int] = {}
     for f in reversed(e.files):
         path = Path(e.trash_dir) / f["file"]
+        deepened = {
+            col: (trashed, live)
+            for col, trashed, live in changed_types(duck, e, f["table"])
+            if column_type_change(trashed, live) == "deepen"
+        }
+        replace = ", ".join(
+            f'{deepen_sql(col, trashed, live)} AS "{col}"'
+            for col, (trashed, live) in deepened.items()
+        )
+        if deepened:
+            Log.info(
+                f"[trash] {f['table']}: column(s) {deepened} were converted since the "
+                f"delete; the restored values are wrapped the same way"
+            )
         duck.execute(
-            f'INSERT INTO "{f["table"]}" BY NAME SELECT * FROM read_parquet({_path_literal(path)})'
+            f'INSERT INTO "{f["table"]}" BY NAME SELECT *'
+            + (f" REPLACE ({replace})" if replace else "")
+            + f" FROM read_parquet({_path_literal(path)})"
         )
         restored[f["table"]] = restored.get(f["table"], 0) + int(f["rows"])
     return restored

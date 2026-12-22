@@ -29,25 +29,19 @@ This note is about **`multi_column`** — e.g. a Delsys EMG record
 
 ---
 
-## 2. The schema is inferred from the FIRST record
+## 2. Names come from the first record, types from every record
 
-*(Since 2026-12-16 a number column is then widened over the rest of the batch,
-3 then 2.7 -> DOUBLE: variable-column-set.md. Names and shapes still come from
-the first record.)*
+The column NAMES come from the first usable record. The TYPES are judged over
+every record of the save that has those names (`join_record_columns`, then
+`_match_neighbours` across the fields of one struct): 3 then 2.7 is `DOUBLE`, a
+number beside a vector in the same field is `DOUBLE[]`, a 1x2 beside an Nx2 is
+`DOUBLE[][]`. Until 2026-12-22 the first record decided the types too, and the
+others were skipped or rounded to it. Rules: `struct-columns.md`.
 
-In `save_batch`, the column set and per-column types come from the **first
-record only** (`data_col_types, dtype_meta = infer_data_columns(first_data)`),
-and that `dtype_meta` is persisted in `_variables`. Consequences:
-
-- Every other record in the batch is assumed to have the **same dict keys** and
-  the **same per-column shape**.
-- A record missing a key → `data_val[key]` `KeyError` in the row-build loop.
-- A record with an **extra** key → silently dropped (the loop only iterates the
-  first record's columns) unless validation rejects it first.
-
-Because the batch insert is **atomic**, a single bad record used to abort the
-entire batch (the original Delsys bug: two empty EMG files → empty dicts →
-`KeyError('RHAM')` → 0 of 268 saved).
+- A record missing a key, or with an extra one, does not fit (section 3).
+- The batch insert is **atomic**: one bad record used to abort all of it (the
+  original Delsys bug: two empty EMG files -> `KeyError('RHAM')` -> 0 of 268
+  saved), hence the skip below.
 
 ### Reference-schema selection
 If the **first** record is degenerate (an empty dict → no columns), it must not
@@ -65,8 +59,9 @@ A record is **skipped (not saved, not fatal)** when it would break the insert:
 
 - **empty / partial dict** → missing keys
 - **unexpected keys** → extra keys
-- **shape/type change** → e.g. a scalar where the column stores a vector, or a
-  string where the column is numeric
+- **type mismatch** → a string where the column is numeric, or a vector whose
+  length is not the column count of the save's matrices. A number in a vector
+  column, a fitting vector in a matrix column and a blank are saved.
 
 Skipped records produce a per-record `Log.warn` naming the record's metadata and
 the reason. The rest of the batch is saved normally.
@@ -79,16 +74,11 @@ the reason. The rest of the batch is saved normally.
 - `scimatlab/bridge.py::save_batch_bridge` emits an empty string for `None`
   slots so the newline-delimited result stays row-aligned on the MATLAB side.
 
-### How "would it break?" is decided — `_storage_signature`
-Comparison is by a **coarse signature** `(category, array_depth)`, not exact
-type:
-- `array_depth` = count of trailing `[]` (0 scalar, 1 vector, 2 matrix).
-- `category` buckets numeric / string / json / temporal / other.
+### How "would it break?" is decided
 
-So `BIGINT` vs `DOUBLE` are compatible (both `numeric`, depth 0 — DuckDB
-coerces), but `DOUBLE` vs `DOUBLE[]` (shape change) and `DOUBLE` vs `VARCHAR`
-(category change) are rejected. The goal is to skip only records that genuinely
-can't share the column, not ones DuckDB would coerce.
+`record_schema_mismatch(value, col_types, dtype_meta)` asks
+`column_type_change(batch type, value's type)`, the same rule a stored column
+answers to: `same` and `wrap` fit, anything else is a mismatch.
 
 **Note:** `dataframe` mode is intentionally **not** validated this way (an empty
 frame infers `VARCHAR` columns and would false-positive against real-typed
@@ -131,11 +121,8 @@ internally consistent. Only `multi_column` inference unwrapped while storage did
 not — hence the bug appeared only for dict values that were specifically a
 size-1 ndarray (real EMG/time-series vectors are long, so it stayed hidden).
 
-### Knock-on for validation
-Because `record_schema_mismatch` infers per-record types the same way, a batch
-mixing a 1-sample dict value (scalar column) with multi-sample ones (`DOUBLE[]`)
-flags the 1-sample record as a **shape mismatch** and skips it. Consistent
-behavior, and an extreme edge case for real time-series, but worth knowing.
+A length-1 array in a save where the same field is longer elsewhere stays an
+array: the column is `DOUBLE[]` and it loads as `[1.0]`.
 
 ---
 
@@ -144,5 +131,6 @@ behavior, and an extreme edge case for real time-series, but worth knowing.
 `scidb/tests/test_integration.py`:
 - `TestSaveBatchSchemaValidation` — empty dict, partial keys, shape mismatch,
   leading-empty reference, all-empty (all `None`).
+- `scidb/tests/test_struct_field_shapes.py`: mixed shapes in one save and in two.
 - `TestSaveBatchSingleElementArrayDict` — length-1 float/int array dict values
   round-trip as scalars.

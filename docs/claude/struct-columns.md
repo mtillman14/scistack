@@ -103,9 +103,7 @@ type holds every cell (an integer vector beside 2.5 is `DOUBLE[]`).
 Not covered: numbers beside length-1 arrays only (typed from the first cell,
 either type stores them), text beside vectors, numbers beside matrices.
 
-Once a column is stored as a scalar column with values, a later save of
-vectors is refused (`column_type_change`: array into a scalar column). The
-other way round fits: see "A later save of single rows only" below.
+A later save follows the same rule in either order: see "Across saves" below.
 
 ## Vectors beside matrices
 
@@ -117,20 +115,45 @@ of one row. This holds only when the vector's length is the column count of
 every matrix; otherwise the save raises a `TypeError` naming the column. An
 empty cell (`[]`, 0 x 0) fits a vector or a matrix column.
 
-## A later save of single rows only
+## Fields of one struct
+
+`_match_neighbours` (2026-12-22): a vector field becomes a matrix field when
+the matrix fields beside it, in the same struct, all have one column count and
+every vector has that length. It is what tells that one record's `TA` (1x2)
+beside `HAM` (Nx2) is a matrix: `SPM_EMG_6MWT`, scistack-debug.log 2026-12-22.
+It holds for a plain struct and for a struct in a table column; a nested struct
+compares only its own fields.
+
+- MATLAB then gets 1x2 back. A 1-D vector loads as a column, so it was 2x1.
+- Square matrices count too (user decision): `t` (3x1) beside `R` (3x3) comes
+  back as 1x3.
+- Numbers are never changed by their neighbours. `{peak: 3.2, trace: [...]}`
+  keeps `peak` as `DOUBLE`, or it could no longer be plotted as a scalar.
+  `peak` becomes a vector only when some record's `peak` is one.
+- When every field has one row, nothing says "matrix": all are `DOUBLE[]`
+  until a later record shows it.
+
+## Across saves
 
 A save in which EVERY row has one stance holds only numbers and vectors, so on
-its own it is typed `DOUBLE` / `DOUBLE[]`. The stored column decides
+its own it is typed `DOUBLE` / `DOUBLE[]`. A deeper stored column stands
 (`column_type_change`: `wrap`, applied by `_reconcile_column_types`): numbers
 go into a `DOUBLE[]` column as vectors of length 1, vectors into a `DOUBLE[][]`
 column as one-row matrices when their length is the column count of every
 stored matrix (`_fits_wrapped` reads it from the data). Refused when the
 element type cannot hold the values (2.5 into `BIGINT[]`).
 
-Not covered: the other order. When the FIRST save has only single rows, the
-column is stored as `DOUBLE` / `DOUBLE[]`, and a later save of vectors /
-matrices is refused with `ColumnTypeChangedError`: the stored records would
-have to change shape.
+The other order (`deepen`, 2026-12-22): the first save has only single rows and
+a later one has vectors / matrices. The column is converted one level deeper
+with one `ALTER TABLE` in the save's transaction, and each stored value is
+wrapped (`deepen_sql`, the SQL twin of `_vector_cell_to_storage`). Stored
+vectors become rows only when all of them, and the incoming matrices, share one
+length; otherwise `ColumnTypeChangedError`. Never two levels at once, never
+back.
+
+Undo follows: `trash.insert_files` wraps rows deleted before the conversion
+with the same SQL, and `_restore_conflicts` refuses them when their lengths do
+not fit.
 
 ## Limits
 
@@ -177,3 +200,5 @@ records only.
   `test_save_struct_column_one_duckdb_column_per_field`,
   `test_foreach_distribute_struct_column_with_one_sample_row`
 - `sciduckdb/tests/test_mixed_vector_matrix_cells.py`: vectors beside matrices
+- `scidb/tests/test_struct_field_shapes.py`: neighbouring fields, both orders in
+  one save and in two, blanks, undo

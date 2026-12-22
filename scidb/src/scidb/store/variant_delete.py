@@ -96,6 +96,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from sciduckdb import column_type_change
+
 from scidb.model.log import Log
 from scidb.store.deleted_records import (
     cleared_since,
@@ -944,6 +946,25 @@ def _restore_conflicts(db, e) -> list[str]:
     for table in sorted({f["table"] for f in e.files}):
         if not duck.table_exists(table):
             conflicts.append(f"table {table} no longer exists")
+            continue
+        for col, trashed, live in trash.changed_types(duck, e, table):
+            # The live column now holds what the trashed values can be stored
+            # as (a wider number, one level deeper), or the restore is refused.
+            if column_type_change(live, trashed) not in ("same", "wrap"):
+                conflicts.append(
+                    f"{table}.{col} was {trashed} when deleted and is {live} now"
+                )
+            elif live.endswith("[][]") and not trashed.endswith("[][]"):
+                # A vector goes back as a matrix row only at the row length
+                # the live matrices have.
+                source = f"read_parquet({trash.files_sql(e, table)})"
+                lengths = db._stored_row_lengths(source, col, trashed)
+                widths = db._stored_row_lengths(f'"{table}"', col, live)
+                if len(lengths | widths) > 1:
+                    conflicts.append(
+                        f"{table}.{col} held vectors of length {sorted(lengths)} when "
+                        f"deleted and holds matrices with {sorted(widths)} column(s) now"
+                    )
     # The trash holds only data (lineage was kept, plan D2), so the one
     # collision is a record whose data is back: a re-run saved it again.
     back = _live(duck, "_record_save", "record_id", e.record_ids)
