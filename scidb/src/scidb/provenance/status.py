@@ -53,12 +53,14 @@ from __future__ import annotations
 import itertools
 import math
 import time
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from scidb.model.log import Log
+from scidb.provenance.graph import SAVE_FUNCTION_NAME
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -218,6 +220,10 @@ class VariableStatus:
     #: for a step that saves below its level. Then every location the step
     #: saved at is listed per saved location (present, ∅ missing or ⊘).
     saved_keys: list[str] = field(default_factory=list)
+    #: ``{record_id: (who saved it, location)}`` of the variable's current
+    #: records this step did NOT make: another function's name, or None for a
+    #: hand save. :func:`location_status` places them; a verdict never does.
+    other_records: dict[str, tuple[str | None, dict]] = field(default_factory=dict, repr=False)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -1071,6 +1077,11 @@ def variable_status(
         if rid in produced and produced[rid][1] == step.fn_name
         and (step.invocation_ids is None or produced[rid][0] in step.invocation_ids)
     }
+    makers = {rid: produced[rid][1] if rid in produced else None for rid in records}
+    others = {
+        rid: (None if makers[rid] == SAVE_FUNCTION_NAME else makers[rid], loc)
+        for rid, loc in records.items() if makers[rid] != step.fn_name
+    }
     if variant:
         # A variant card's selection (or a branch-params pin: the same
         # vocabulary) -> its records, by THE resolver (records_for_variant),
@@ -1078,8 +1089,10 @@ def variable_status(
         keep = set(pq.records_for_variant(db, variable, variant))
         n_before = len(mine)
         mine = {r: loc for r, loc in mine.items() if r in keep}
+        others = {r: other for r, other in others.items() if r in keep}
         Log.debug(f"[status] {variable}: variant {variant} keeps {len(mine)} of {n_before} record(s)")
     vs.record_locations = mine
+    vs.other_records = others
     from scidb.store.unrecorded import partial_keys
 
     partial = set(partial_keys(db, [variable], keys).get(variable, ()))
@@ -1625,6 +1638,91 @@ def run_verdict(db: "DatabaseManager", run_id: str, fn_registry: dict | None = N
     return v
 
 
+def _add_data_saved_elsewhere(db, vs: VariableStatus, step: "_Step") -> None:
+    """Put the data *step* did not save (``vs.other_records``) at its
+    locations in *vs*, in place.
+
+    The question here is "where is there data?", not "what must this step
+    run?": a load returns another function's data and hand saves too, so
+    their locations are never "not run". *step*'s own records win where it
+    has any; an exclusion stays ⊘; a location where *step* failed stays ✕ and
+    gains the records, as it does with an older record of its own. A step
+    that runs above where the other data is saved (``distribute``) has one
+    location for all of it: that becomes one per saved location.
+    """
+    from scidb.store.exclusions import governing_exclusions
+
+    if not vs.other_records or not vs.resolved:
+        return
+    saved = list(vs.saved_keys or vs.keys)
+    schema_keys = list(db.dataset_schema_keys)
+
+    def by_hand(rids: list[str]) -> bool:
+        return any(vs.other_records[r][0] is None for r in rids)
+
+    def described(rids: list[str]) -> str:
+        fns = sorted({vs.other_records[r][0] for r in rids} - {None})
+        who = [*fns, *(["hand"] if by_hand(rids) else [])]
+        return f"saved by {' and '.join(who)}, not checked against {step.fn_name}"
+
+    # {the keys a location names: {its values there: record ids}}, built once
+    # per distinct set of keys (one or two in practice).
+    indexes: dict[tuple, dict[tuple, list[str]]] = {}
+
+    def under(loc: dict) -> list[str]:
+        named = tuple(loc)
+        if named not in indexes:
+            index = indexes[named] = {}
+            for rid, (_who, at) in vs.other_records.items():
+                index.setdefault(tuple(at.get(k) for k in named), []).append(rid)
+        return indexes[named].get(tuple(loc.values()), [])
+
+    out: list[LocationStatus] = []
+    placed: set[str] = set()
+    known: set[str] = set()
+
+    def add(rids: list[str]) -> None:
+        """One location per place *rids* are saved at, unless excluded."""
+        groups: dict[tuple, list[str]] = {}
+        for rid in rids:
+            at = vs.other_records[rid][1]
+            groups.setdefault(tuple(at.get(k) for k in saved), []).append(rid)
+        locs = [dict(zip(saved, values)) for values in groups]
+        exclusions = governing_exclusions(locs, schema_keys, db, variables=[vs.variable, *step.inputs])
+        for loc, excl, here in zip(locs, exclusions, groups.values()):
+            placed.update(here)
+            if excl is not None:
+                out.append(LocationStatus(
+                    location=loc, state=EXCLUDED, record_ids=here,
+                    detail=excl.describe(vs.variable), exclusion=excl.to_dict(vs.variable),
+                ))
+                continue
+            out.append(LocationStatus(location=loc, state=PRESENT, record_ids=here, detail=described(here)))
+            vs.unchecked += by_hand(here)
+
+    for loc in vs.locations:
+        rids = under(loc.location)
+        known.update(rids)
+        if loc.record_ids or loc.state == EXCLUDED or not rids:
+            out.append(loc)
+        elif loc.state == FAILED:
+            placed.update(rids)
+            out.append(replace(loc, record_ids=rids, detail=f"{loc.detail} (data {described(rids)}, is here)"))
+        else:
+            add(rids)
+    # Data at a location the plan does not name is still data.
+    add([rid for rid in vs.other_records if rid not in known])
+    vs.locations = out
+    vs.record_locations = {**vs.record_locations, **{r: vs.other_records[r][1] for r in placed}}
+    if placed:
+        n_by = Counter(vs.other_records[r][0] or "by hand" for r in placed)
+        n_locs = sum(1 for loc in out if placed.intersection(loc.record_ids))
+        Log.info(
+            f"[status] {vs.variable}: {n_locs} location(s) hold data {step.fn_name} did not save "
+            f"({', '.join(f'{who}: {n}' for who, n in sorted(n_by.items()))})"
+        )
+
+
 def location_status(
     db: "DatabaseManager",
     variable,
@@ -1635,13 +1733,15 @@ def location_status(
     """One variable's planned locations and states, as its producing step
     writes it (the data view's column). A variable no step produces (raw,
     manual) is judged at the keys its records carry: present or not, never
-    "not run"-with-a-function."""
+    "not run"-with-a-function. Data another function or a hand save put there
+    is present too (:func:`_add_data_saved_elsewhere`)."""
     name = getattr(variable, "__name__", variable)
     producers = _producers(db._duck, name)
     if producers:
         fn_name = producers[0]
         step = _resolve_step(db, fn_name, [name], None, fn_registry, None, None)
         vs = variable_status(db, step, name, variant=variant)
+        _add_data_saved_elsewhere(db, vs, step)
         if len(producers) > 1:
             vs.notes.append(
                 f"{name} is written by {len(producers)} functions ({', '.join(producers)}); "

@@ -122,6 +122,23 @@ saved. `None` pools every use (CLI, data view).
 Tests: `scidb/tests/test_pipeline_status.py::TestOneInstance`,
 `scistack-gui/tests/test_two_instances.py`.
 
+## Data the newest function did not save (2026-12-21)
+
+A step's verdict and a variable's column ask different questions, so they may
+differ at one location:
+
+- **"What must this step run?"** (`step_status`, the node's colour and chip)
+  looks only at the step's own runs.
+- **"Where is there data?"** (`location_status`, the data view's column) also
+  counts current records another function made or that were saved by hand,
+  because a load returns them.
+
+Example: `f` saved `O` at S1, then `g` saved `O` at S2. `g`'s node says ○ not
+run at S1; the data view says ✓ at S1, "saved by f, not checked against g".
+Owner: `status._add_data_saved_elsewhere`. An exclusion stays ⊘. A location
+where `g` failed stays ✕ and gains the other data. Tests:
+`scidb/tests/test_data_saved_elsewhere.py`.
+
 ## Scoped exclusions (`variable=`)
 
 `exclude_schema(reason, variable=V, **keys)` / `include_schema(...)` store the
