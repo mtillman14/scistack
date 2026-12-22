@@ -1,7 +1,7 @@
 {
- "hash": "f6cbddd1fdfa656f75f071ada3d4cebb4105fe482630ed45cae03f818eb5e311",
+ "hash": "e2303f5cea1d3a1558d552cadf87b4dc9c34f1808c61aabf32321c35681ca64f",
  "target": "webview",
- "commit": "d738bf84",
+ "commit": "100273aa",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -96,7 +96,7 @@
   "src/components/PlotStudio/PresetsSection.tsx": "ef5e17bde6871bab59f0a87cab8385ef8afa127b605db6240288f7bf3241d12b",
   "src/components/PlotStudio/SavedPlotsRail.tsx": "39a8dd581c828bdb9619693de16fc12099c98ed5c1d563dae5b656895856f6f1",
   "src/components/PlotStudio/SchemaKeyLevels.tsx": "15593c6ba266789c0b482fe3754422bdf46a71033b8237915ffba2bd62cb7d0d",
-  "src/components/PlotStudio/SchemaLocationPicker.tsx": "7c0dd42065574a44923825d2d912d28191f65e67e98bc77ef897b690f7fc3159",
+  "src/components/PlotStudio/SchemaLocationPicker.tsx": "58560e6123a2bc44034e344ceb6f4ca2ef4c458c5ee3e23f3db49375280a4fe0",
   "src/components/PlotStudio/TestResultsSection.tsx": "c19c1e11880d01f63c51fea1f0d71e03cf10e22774f05dcc28d6393e2b1835b6",
   "src/components/PlotStudio/TimeZoneSection.tsx": "9d2f2bd779d3ac45d729303f94e5b9c8f5206c4e64850f546ed267831903c299",
   "src/components/PlotStudio/VariablePickPopup.tsx": "be14a66ed1af0c83caa46d53715374179386e15894f9f3000b65599824ee28f6",
@@ -120,7 +120,7 @@
   "src/components/PlotStudio/kindTiles.ts": "f384d3255ec1eae95c24b12beedac5481a1b1e648d2d26847af6146c73662f28",
   "src/components/PlotStudio/layers.ts": "ccefa883f67bff4e112de594e6baf1cbacc0b68bc1f008e818455661d4cd1703",
   "src/components/PlotStudio/legendPlace.ts": "96c511b2a87a71312929f6aae178d1ee2d4171e7db4ad8571bf76e2627086936",
-  "src/components/PlotStudio/locationSelection.ts": "5508a06b1b97bc4c23715dd27d580cba4e595945485c3ea88ae8d0785c56ae55",
+  "src/components/PlotStudio/locationSelection.ts": "ffc22ef2598440d905aa4ab1ff604184b7db5bc100dbc6bd3c620d377d9e8c4e",
   "src/components/PlotStudio/markWeights.ts": "a4a88417ab36774074732892e1ec997ae22024d016b257485d267dfe30b89bf7",
   "src/components/PlotStudio/notPlotted.ts": "5ad890035a1a478760d3ea4813ce0abbd9648fa41548c899705572d23d77b97f",
   "src/components/PlotStudio/panelOverrides.ts": "94fbf6dca2e36be9e487af6fc740037aa576593dafaa7b772d5d9ec71a7573cb",
