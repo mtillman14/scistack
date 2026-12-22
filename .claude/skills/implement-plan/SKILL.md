@@ -88,6 +88,11 @@ If a test outside the stage fails, check whether it fails on `main` before
 These have failed CI after a release before. Check the ones the change
 touches, cheaply:
 
+- **Guards, always, whatever changed:** `/workspace/.venv-linux/bin/python
+  tools/guard_tests.py`. These scan the whole source tree ("raw lineage SQL
+  lives in these modules"), so no choice of tests by changed module picks them.
+  A guard that fails is usually right about the code: read the rule it names
+  before adding a module to its allowlist.
 - **scidb boundary:** a new `scidb.store.*` (or other non-public) import in
   scistack-gui or scistackplotdb means either import from a supported module or
   update `scidb.SUPPORTED_MODULES` on purpose. Run the `test_scidb_boundary.py`

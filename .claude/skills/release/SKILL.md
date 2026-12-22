@@ -93,6 +93,11 @@ run the tests that cover what changed since the last release:
 git diff --stat <last tag>..HEAD
 ```
 
+- **Always, first:** `/workspace/.venv-linux/bin/python tools/guard_tests.py`,
+  the tests that scan the whole source tree. Choosing by changed module never
+  picks them: v0.4.72 failed CI on `test_live_view_guard.py`, and the guard was
+  right (a cleared variable counted as having data). Run them even when the
+  user says not to wait for the tests.
 - Run the test files for the packages and modules that changed. Never a whole
   suite (CLAUDE.md NOTE 1).
 - If the frontend or a GUI endpoint changed, also run

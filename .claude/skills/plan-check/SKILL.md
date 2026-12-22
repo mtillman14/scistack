@@ -66,7 +66,8 @@ Answer each question in the plan, briefly (a "Risks" section):
   `scistack-debug.log`. The user diagnoses almost everything from that log.
 - **Tests (targeted)**: the regression tests to add, and the existing test
   files that cover the change. Name the files.
-- **CI tripwires**: the procedural tests this change could trip (scidb
+- **CI tripwires**: `tools/guard_tests.py` (always), and the other procedural
+  tests this change could trip (scidb
   boundary imports / `SUPPORTED_MODULES`, LogTable validation, statement
   budget, golden snapshots, bundle freshness, browser journeys).
 - **Not in this plan.**
