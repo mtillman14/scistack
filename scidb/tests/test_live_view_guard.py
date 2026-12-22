@@ -62,7 +62,7 @@ ALLOWED: dict[str, str] = {
     "scidb/src/scidb/store/db_versions.py": ALL,
     "scidb/src/scidb/store/variant_pins.py": ALL,
     "scidb/src/scidb/store/key_order_suggest.py": ALL,
-    "scidb/src/scidb/store/unrecorded.py": ALL,
+    "scidb/src/scidb/store/unrecorded.py": LIVE,
     "scidb/src/scidb/inspect/graph.py": ALL,
     "scidb/src/scidb/inspect/variant_cards.py": ALL,
     "scidb/src/scidb/inspect/api.py": "status totals (labelled), structure, audit",

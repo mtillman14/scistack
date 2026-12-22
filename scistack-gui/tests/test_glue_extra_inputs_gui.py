@@ -597,3 +597,61 @@ class TestOneMatlabCallReadsOneNode:
             "no node_id given" in r.getMessage() and "2 nodes" in r.getMessage()
             for r in caplog.records
         )
+
+
+class TestAnExtraThroughASubmodulePort:
+    """The gait pipeline (log 2026-12-21): inside a submodule, one glue
+    function placed twice, each with its own sampling rate from a port."""
+
+    USES = [{"use_id": "u1", "parent_pipeline_id": "main", "child_pipeline_id": "sub"}]
+
+    @pytest.fixture
+    def canvas(self, signatures):
+        signatures["glue_to_samples"] = ["events", "rate_hz"]
+
+        def node(kind, label, scope="sub"):
+            return {"type": kind, "label": label, "pipeline_id": scope}
+
+        nodes, edges = {}, []
+        for kind in ("emg", "xsens"):
+            nodes |= {
+                f"port_{kind}": node("inputPortNode", f"{kind}_rate"),
+                f"var__g_{kind}": node(GLUE_NODE_TYPE, "glue_to_samples"),
+                f"fn__split__{kind}": node("functionNode", "split"),
+                f"param__{kind}_rate": node("parameterNode", f"{kind}_rate", "main"),
+            }
+            edges += [
+                _edge(f"{kind}1", f"param__{kind}_rate", "u1", f"in__{kind}_rate"),
+                _edge(f"{kind}2", f"port_{kind}", f"var__g_{kind}", "in__rate_hz"),
+                _edge(f"{kind}3", "var__Events", f"var__g_{kind}", "in__events"),
+                _edge(f"{kind}4", f"var__g_{kind}", f"fn__split__{kind}", "in__events"),
+            ]
+        return nodes, edges
+
+    def test_each_step_gets_its_own_rate(self, canvas, caplog):
+        from scistack_gui.domain import ports
+
+        nodes, edges = canvas
+        joined = ports.resolve_wiring(edges, nodes, self.USES).edges
+        with caplog.at_level(logging.WARNING):
+            for kind in ("emg", "xsens"):
+                got = resolve_function_edges({f"fn__split__{kind}"}, joined, nodes, {})
+                assert got.glue_extras == {
+                    "events": {"glue_to_samples": {"rate_hz": parameter_binding(f"{kind}_rate")}}
+                }
+        assert "not a bindable source" not in caplog.text
+
+    def test_asking_for_names_on_the_drawn_edges_does_not_warn(self, canvas, caplog):
+        """Drawing the canvas only compares chains by name; it warned 72 times
+        in ten minutes that the rate "stays unbound" while every run had it."""
+        from scistack_gui.domain.edge_resolver import resolve_glue_chain
+
+        nodes, edges = canvas
+        with caplog.at_level(logging.WARNING):
+            names, head = resolve_glue_chain("var__g_emg", edges, nodes, {})
+        assert names == ["glue_to_samples"] and head["ref"] == ["Events"]
+        assert "not a bindable source" not in caplog.text
+        # Asked for the inputs themselves, an unusable source still warns.
+        with caplog.at_level(logging.WARNING):
+            resolve_glue_links("var__g_emg", edges, nodes, {})
+        assert "not a bindable source" in caplog.text

@@ -463,8 +463,9 @@ def clear_discovery_cache() -> None:
 
 def _discovered_combos(
     fn_name: str, db, call_id: str | None = None
-) -> tuple[int, list[dict]] | None:
-    """``(on_disk_count, never_run_combos)`` for a PathInput-only loader, cached.
+) -> tuple[int, list[dict], list[dict]] | None:
+    """``(on_disk_count, never_run_combos, every_combo)`` for a PathInput-only
+    loader, cached. The combos leave excluded locations out.
 
     ``call_id`` asks about ONE call site: only the PathInputs and constants
     that call site recorded are walked. Without it every call site of the
@@ -513,6 +514,7 @@ def _discovered_combos(
     started = time.perf_counter()
     on_disk = 0
     missing: list[dict] = []
+    places: list[dict] = []
     for inputs, _constants in configs:
         # No grid: the canvas has no for_each call in hand, so this is pure
         # discovery — every file the template matches, minus exclusions. See
@@ -521,9 +523,10 @@ def _discovered_combos(
         result = check_pathinput_node_state(_stub, [], inputs, db=db)
         on_disk += result.get("discovered", len(result["combos"]))
         missing.extend(c["schema_combo"] for c in result["combos"] if c["state"] == "missing")
+        places.extend(c["schema_combo"] for c in result["combos"])
     elapsed = time.perf_counter() - started
 
-    _discovery_cache[key] = (now + DISCOVERY_CACHE_SECONDS, (on_disk, missing))
+    _discovery_cache[key] = (now + DISCOVERY_CACHE_SECONDS, (on_disk, missing, places))
     logger.debug(
         "discovery for %s call_id=%s: %d PathInput config(s), %d match(es) on "
         "disk, %d never run, in %.3fs (cached %.0fs)",
@@ -535,7 +538,15 @@ def _discovered_combos(
         elapsed,
         DISCOVERY_CACHE_SECONDS,
     )
-    return on_disk, missing
+    return on_disk, missing, places
+
+
+def files_on_disk(fn_name: str, db, call_id: str | None = None) -> "list[dict] | None":
+    """The location of every file a loader's PathInputs match now (excluded
+    ones left out). None when that cannot be said: no PathInput recorded, or the
+    walk matched nothing at all, which is what a broken path looks like."""
+    found = _discovered_combos(fn_name, db, call_id)
+    return found[2] if found is not None and found[0] else None
 
 
 def _discovery_gate(
@@ -585,7 +596,7 @@ def _discovery_gate(
     found = _discovered_combos(fn_name, db, call_id)
     if found is None:
         return []
-    on_disk, shortfall = found
+    on_disk, shortfall, _places = found
 
     # `on_disk` is the RAW number of matches the walk returned, not the number
     # that survived the grid and the exclusions (2026-09-22). The guard is

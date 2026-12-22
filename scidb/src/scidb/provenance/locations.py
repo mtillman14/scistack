@@ -599,6 +599,10 @@ def pathinput_configs(
             f"{sorted({c for c in site_of.values() if c})}"
         )
         inv_rows = kept
+    kept = provenance_query.invocations_not_replaced(duck, [i for (i,) in inv_rows])
+    if len(kept) < len(inv_rows):
+        Log.debug(f"pathinput_configs({fn_name}): {len(inv_rows) - len(kept)} replaced call(s) left out")
+        inv_rows = [row for row in inv_rows if row[0] in kept]
     configs: dict = {}
     for (inv_id,) in inv_rows:
         specs = provenance_query.invocation_path_inputs(duck, inv_id)

@@ -653,7 +653,7 @@ def resolve_glue_chain(
     extras, for callers that compare chains by name
     (``graph_builder.history_glue_on_canvas``). One walk, two views."""
     links, head = resolve_glue_links(
-        glue_node_id, manual_edges, manual_nodes, existing_node_labels
+        glue_node_id, manual_edges, manual_nodes, existing_node_labels, with_extras=False
     )
     return [link["name"] for link in links], head
 
@@ -664,6 +664,8 @@ def resolve_glue_links(
     manual_nodes: dict[str, dict],
     existing_node_labels: dict[str, str],
     _seen: set[str] | None = None,
+    *,
+    with_extras: bool = True,
 ) -> tuple[list[dict], dict | None]:
     """Walk back from a glue node to the thing it ultimately reshapes.
 
@@ -691,6 +693,10 @@ def resolve_glue_links(
     PathInput head resolves exactly as it would on a direct edge. A glue node
     may be fed by another glue node (a two-step reshape); the recursion is
     guarded by ``_seen`` so a cycle on the canvas cannot hang the graph build.
+
+    ``with_extras=False``: the caller wants names only. Extras are then not
+    resolved, so edges as DRAWN (cut in two at a submodule port) don't warn
+    that a port is no source; a run reads the joined edges, where it is.
     """
     from scistack_gui.domain.glue_extras import glue_params
 
@@ -743,7 +749,7 @@ def resolve_glue_links(
                 params,
             )
         piped_edge = by_param.get(piped)
-        for arg in params[1:]:
+        for arg in params[1:] if with_extras else ():
             edge = by_param.get(arg)
             if edge is None:
                 continue
@@ -795,7 +801,8 @@ def resolve_glue_links(
     source = piped_edge.get("source", "")
     if is_glue_node(source, manual_nodes):
         upstream, head = resolve_glue_links(
-            source, manual_edges, manual_nodes, existing_node_labels, _seen
+            source, manual_edges, manual_nodes, existing_node_labels, _seen,
+            with_extras=with_extras,
         )
         return [*upstream, link], head
 

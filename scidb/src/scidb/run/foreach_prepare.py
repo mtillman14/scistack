@@ -56,7 +56,7 @@ from scifor import for_each as _scifor_for_each
 from scifor import LoopHooks
 from scifor import output_column_name as _output_column_name
 from scifor import schema_types as _scifor_schema_types
-from scifor.distribute import distribute_option, distribute_target_name
+from scifor.distribute import distribute_option, distribute_target_name, row_order_warning
 from scifor.foreach import bind_path_inputs
 from scifor.foreach import resolve_distribute_target as _scifor_resolve_distribute_target
 from scifor.foreach import resolve_pathinput_discovery as _scifor_resolve_pathinput_discovery
@@ -765,6 +765,9 @@ def _resolve_iterables(
     _discovered_combos = None
     pi = None
     if _has_pathinput(inputs):
+        from scifor.pathinput import refuse_missing_roots
+
+        refuse_missing_roots(inputs)
         Log.debug("PathInput detected, running filesystem discovery")
         pi = find_pathinput(inputs)
         if pi is not None:
@@ -2858,6 +2861,13 @@ def _for_each_prepare(
             metadata_iterables,
             named=distribute_target_name(distribute),
         )
+        by_row = row_order_warning(
+            distribute,
+            reads_file=_has_pathinput(inputs),
+            reads_data=any(is_loadable(v) for v in inputs.values()),
+        )
+        if by_row:
+            Log.warn(f"{fn_name}: {by_row}")
 
     # The call's identity: config keys and call_id (glue names included).
     config_keys, call_id = _build_call_identity(

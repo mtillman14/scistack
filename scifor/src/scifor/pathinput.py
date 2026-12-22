@@ -6,6 +6,7 @@ import os
 import re
 import string as _string
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -826,6 +827,16 @@ class PathInput:
             return root_dir, segments
         return self._base_root(), segments
 
+    def missing_root(self) -> "str | None":
+        """Why the folder this input looks in is not on this machine, or None
+        when it is there."""
+        root, _segments = self._root_and_segments()
+        if root.is_dir():
+            return None
+        absolute = self.root_folder is None or root != self._root_dir()
+        written = self.path_template if absolute else str(self.root_folder)
+        return f"{written!r}: {unresolvable_here(written) or 'no such folder'}"
+
     def _fallback_segment_regex(
         self,
         segment: str,
@@ -1446,3 +1457,36 @@ class PathInput:
             f"PathInput({self.path_template!r}, root_folder={self.root_folder!r}, "
             f"name={self.name!r})"
         )
+
+
+def leading_pathinput(path_inputs: "Iterable[PathInput]") -> "PathInput | None":
+    """THE PathInput whose files say where a call runs: the one that names the
+    most keys, the first of them on a tie.
+
+    A loader often reads its data file (``{subject}/{task}/gait.xlsx``) beside a
+    coarser one (``config_{subject}.json``). Taking the first listed one let a
+    subject with only a config file count as data to load, and a recorded call
+    has no order: the graph lists its inputs in whatever order the rows come."""
+    return max(path_inputs, key=lambda pi: len(pi.placeholder_keys()), default=None)
+
+
+def refuse_missing_roots(inputs: dict) -> None:
+    """Refuse a run when a PathInput's folder is not on this machine.
+
+    Without the folder nothing can be discovered, so the run fell back to every
+    combination of the known key values and failed at each one (2026-12-21: 150
+    failures from a ``Y:`` folder opened on a Mac)."""
+    from .failures import SetupError
+
+    for spec in inputs.values():
+        pi = spec if isinstance(spec, PathInput) else getattr(spec, "data", None)
+        if not isinstance(pi, PathInput):
+            continue
+        reason = pi.missing_root()
+        if reason is not None:
+            Log.warn("refused: PathInput %r has no folder here: %s", pi.name, reason, layer="scifor")
+            raise SetupError(
+                f"Nothing was run: the data folder of path input {pi.name!r} cannot be "
+                f"found on this computer ({reason}). Connect the drive, or change the "
+                f"path input's root folder."
+            )

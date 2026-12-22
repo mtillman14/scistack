@@ -89,6 +89,9 @@ it had been declared before `trial` (`TestKeyAddedLater`).
 
 ## "Not recorded" (`scidb.store.unrecorded`)
 
+Only records whose data is present count (`deleted_records.has_data_sql`, since
+2026-12-21): a deleted record keeps its lineage row but plans and runs nothing.
+
 For one variable V and one key k:
 
 | V's records | What it means | Effect |

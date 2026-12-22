@@ -737,6 +737,8 @@ def _summary_attention(
             f"location{'' if n == 1 else 's'} ({where}{more}): {g.get('reason')}",
             variable=g.get("variable"),
         ))
+    for by_row in _row_order_warnings(db._duck, graph):
+        out.append(Attention(PROBLEM, "numbered_by_row", by_row))
     if s.settings.get("save") is False:
         out.append(Attention(NOTE, "draft", "This was a draft run (save=False): nothing was stored."))
     elif s.computed and not s.saved_records:
@@ -754,6 +756,26 @@ def _summary_attention(
     # (status.run_verdict) answers "what is still missing" with the planned
     # locations instead. _expectation_attention stays for the CLI (fence).
     return out
+
+
+def _row_order_warnings(duck, graph: _RunGraph) -> list[str]:
+    """The distinct ``row_order_warning`` texts of the run's calls."""
+    from scifor.distribute import row_order_warning
+
+    rows = provenance_query._chunked_in(
+        duck,
+        "SELECT invocation_id, distribute FROM scidb_invocation() WHERE invocation_id IN ({ph})",
+        list(graph.invocation_ids),
+    )
+    texts = (
+        row_order_warning(
+            distribute,
+            reads_file=bool(graph.edges.get(inv, {}).get("path_inputs")),
+            reads_data=bool(graph.edges.get(inv, {}).get("var_inputs")),
+        )
+        for inv, distribute in rows
+    )
+    return sorted({t for t in texts if t})
 
 
 def _expectation_attention(db: "DatabaseManager", variables: list[str]) -> list[Attention]:

@@ -422,3 +422,16 @@ class TestIncludeUnderCoarserExclusion:
         exclude_schema(subject=3, trial=2, reason="bad trial", db=db)
         with pytest.raises(ValueError, match="no exclusion record"):
             include_schema(subject=3, reason="nothing to lift", db=db)
+
+    def test_an_exclusion_for_one_variable_is_named(self, db):
+        """2026-12-21: "already included" about a cell shown as excluded: the
+        exclusion was LoadedGAITRite's alone."""
+        exclude_schema(subject=3, trial=2, reason="lost", db=db, variable="ExGait")
+        with pytest.raises(ValueError, match="subject=3, trial=2 is already included .*only for: ExGait"):
+            include_schema(subject=3, trial=2, reason="found", db=db)
+        with pytest.raises(ValueError, match="for ExOther.*only for: ExGait"):
+            include_schema(subject=3, trial=2, reason="found", db=db, variable="ExOther")
+        include_schema(subject=3, trial=2, reason="found", db=db, variable="ExGait")
+        with pytest.raises(ValueError, match="already included") as again:
+            include_schema(subject=3, trial=2, reason="found", db=db)
+        assert "ExGait" not in str(again.value)

@@ -127,6 +127,12 @@ dropped location also gets a `_run_outcome` row, `outcome='not_saved'`,
 batch's reference columns are its FIRST item's, so if the odd one out comes
 first, the others are the ones reported (with "unexpected keys").
 
+**Numbered by row order** (`numbered_by_row`, a problem, 2026-12-21): a file
+loader run with `distribute`. The condition and the wording are
+`scifor.distribute.row_order_warning`; the run's log (WARN), this report and
+the step's notes (the chip's hover text) show it. Splitting saved data is not
+flagged: there the row order defines the key.
+
 **"What this run wrote":** an invocation's output slots append across runs, so
 per (invocation, type, location) the report takes the record with the newest
 `_record_save` at or before the run's `_run.timestamp`. An older run's report

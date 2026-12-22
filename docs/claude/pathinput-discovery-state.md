@@ -34,6 +34,21 @@ The location picker (`provenance/locations.py` `_discovery_expected`) asks the
 same discovery question through the same function,
 `check_pathinput_node_state`, so the picker and the canvas badge always agree.
 
+## Which files are looked for
+
+*2026-12-21. Tests: `scidb/tests/test_loader_files_and_row_order.py`.*
+
+- **Which call sites.** A call whose results were all deleted is left out when
+  another call still has data for the same variable
+  (`query.invocations_not_replaced`, used by `pathinput_configs` and
+  `status._file_sites`). The step was run again another way, and the old call
+  would report every file as new. A call whose variable nothing else provides
+  still counts: after a clear, it is what is left to run.
+- **Which PathInput.** With several, the one naming the most keys; the first on
+  a tie (`scifor.pathinput.leading_pathinput`, for runs and status alike). A
+  recorded call has no input order, so "the first" alone could pick the config
+  file. On a tie, status may therefore pick another one than the run did.
+
 ## The spelling rule: compare in the saved spelling
 
 `PathInput.discover()` returns locations **as the disk spells them**:
@@ -96,3 +111,12 @@ Grep `scistack-debug.log` for the function name and read these lines in order:
   the gate is skipped, not trusted.
 
 Regression tests: `scidb/tests/test_schema_key_types.py::TestDiscoveryStateSpellsLikeTheRun`.
+
+## A data folder that is not on this machine (2026-12-21)
+
+`scifor.pathinput.refuse_missing_roots` refuses a run (scidb and scifor
+`for_each`, so MATLAB runs too) when a PathInput's root folder does not exist
+here: a Windows path on a Mac, an unmapped `{root}`, an unplugged drive. Before,
+discovery found nothing and the run tried every combination of the known key
+values. A folder that exists but holds no matching file is not refused.
+Tests: `scidb/tests/test_old_failures_and_missing_folders.py`.

@@ -74,6 +74,9 @@ of [...] it has not read`.
 2026-12-21). The planned set is every combination of the key values; a planned
 place with no file reads ↓ missing input ("no file to load here") and needs no
 run.
+An old failure at a place with no file and no record is not shown either
+(2026-12-21, `status._failures_with_a_file`): a run with a wrong data folder
+failed everywhere it tried. It stays while no file at all can be found.
 
 "Code changed" needs the function object (`fn_registry`); with only a name it
 cannot be seen and only re-saved inputs read ↻. MATLAB proxies hash through

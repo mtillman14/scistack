@@ -221,14 +221,11 @@ def spec_name(spec: Any) -> str:
 
 
 def find_pathinput(inputs: dict):
-    """The first ``PathInput`` among *inputs*, unwrapping ``Fixed``, or
+    """The ``PathInput`` among *inputs* whose files say where to run
+    (:func:`scifor.pathinput.leading_pathinput`), unwrapping ``Fixed``, or
     ``None``."""
     from scifor import Fixed
-    from scifor.pathinput import PathInput
+    from scifor.pathinput import PathInput, leading_pathinput
 
-    for v in inputs.values():
-        if isinstance(v, PathInput):
-            return v
-        if isinstance(v, Fixed) and isinstance(v.data, PathInput):
-            return v.data
-    return None
+    specs = (v.data if isinstance(v, Fixed) else v for v in inputs.values())
+    return leading_pathinput(v for v in specs if isinstance(v, PathInput))

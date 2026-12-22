@@ -112,6 +112,28 @@ def resolve_target(
     return target, carried
 
 
+def row_order_warning(value: Any, *, reads_file: bool, reads_data: bool) -> "str | None":
+    """What to say about a file loader that uses ``distribute``, or None. THE
+    condition and the wording: the run's log, the run report and the step's
+    status all show this.
+
+    A returned table that names the target key is refused
+    (:func:`resolve_target`), so distribute always means row order. Splitting
+    saved data that way defines the key (cycle 1, 2, ...). In a file the rows
+    usually have numbers of their own, and a gap shifts every later one
+    (2026-12-21: a GAITRite file without trial 4 filed trials 5-11 as 4-10, and
+    the EMG was cut with the next trial's gait events)."""
+    target = distribute_target_name(value)
+    if target is None or not reads_file or reads_data:
+        return None
+    return (
+        f"{target} was numbered 1, 2, 3... by row order, not read from the file. If the "
+        f"file skips a {target}, every later one gets the wrong number. To use the "
+        f"file's own numbers, return a table with a {target!r} column and turn off "
+        f"distribute."
+    )
+
+
 def _is_blank(value: Any) -> bool:
     if value is None:
         return True

@@ -18,6 +18,11 @@ A NULL in a key column means "this record does not name this key"
 Before 2026-12-06 such records matched no iterated value and silently never
 ran, and planned locations never listed them.
 
+Only records whose data is present count (``deleted_records.has_data_sql``):
+a deleted record keeps its lineage row, and on 2026-12-21 twenty deleted
+``SegmentedXSENS`` records with no cycle still put 11 locations in the plan and
+11 empty calls in every run.
+
 Consumers: ``scidb.run.foreach_prepare`` (adds ``None`` to a key's values and
 keeps the blank combos that exist), ``scidb.run.bindings.RecordPool``,
 ``scidb.provenance.status.planned_locations`` and
@@ -91,12 +96,14 @@ def partial_keys(
         return {}
     if not (duck.table_exists("_record") and duck.table_exists("_schema")):
         return {}
+    from scidb.store.deleted_records import has_data_sql
+
     sums = ", ".join(
         f'SUM(CASE WHEN s."{k}" IS NULL THEN 1 ELSE 0 END), COUNT(s."{k}")' for k in wanted
     )
     rows = duck.fetchall(
         f"SELECT r.type, {sums} FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
-        f"WHERE {where} GROUP BY r.type"
+        f"WHERE {where} AND {has_data_sql('r')} GROUP BY r.type"
     )
     out: dict[str, list[str]] = {}
     for row in rows:
@@ -133,10 +140,12 @@ def blank_combinations(
     partial = partial_keys(db, variables, keys)
     if not partial:
         return set()
+    from scidb.store.deleted_records import has_data_sql
+
     cols = ", ".join(f's."{k}"' for k in keys)
     rows = duck.fetchall(
         f"SELECT DISTINCT r.type, {cols} FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
-        f"WHERE r.type IN ({_quoted(partial)})"
+        f"WHERE r.type IN ({_quoted(partial)}) AND {has_data_sql('r')}"
     )
     out: set[tuple] = set()
     for row in rows:
@@ -169,6 +178,8 @@ def mixed_groups(
     partial = partial_keys(db, variables, [k for k in keys if k not in planning])
     if not partial:
         return []
+    from scidb.store.deleted_records import has_data_sql
+
     group_cols = ", ".join(f's."{k}"' for k in planning)
     select_group = f"{group_cols}, " if planning else ""
     group_by = f"GROUP BY {group_cols}" if planning else ""
@@ -178,7 +189,7 @@ def mixed_groups(
             rows = duck.fetchall(
                 f"SELECT {select_group}SUM(CASE WHEN s.\"{k}\" IS NULL THEN 1 ELSE 0 END), "
                 f"COUNT(s.\"{k}\") FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
-                f"WHERE r.type = ? {group_by}",
+                f"WHERE r.type = ? AND {has_data_sql('r')} {group_by}",
                 [variable],
             )
             for row in rows:

@@ -2772,6 +2772,27 @@ def present_invocation_schema_pairs(duck, inv_ids) -> set:
     return {(r[0], r[1]) for r in rows}
 
 
+def invocations_not_replaced(duck, inv_ids) -> set:
+    """*inv_ids* without the calls whose every result was deleted while another
+    of them still has data for the same variables: the step was run again
+    another way, so the old call is history. A call whose variable nothing else
+    provides is kept: after a clear, that one is still to be run."""
+    from scidb.store.deleted_records import has_data_sql
+
+    rows = _chunked_in(
+        duck,
+        f"SELECT io.invocation_id, r.type, bool_or({has_data_sql('r')}) "
+        f"FROM _invocation_output io JOIN _record r ON r.record_id = io.output_record_id "
+        f"WHERE io.invocation_id IN ({{ph}}) GROUP BY 1, 2",
+        list(inv_ids),
+    )
+    provided = {t for _inv, t, live in rows if live}
+    has_data = {inv for inv, _t, live in rows if live}
+    unprovided = {inv for inv, t, _live in rows if t not in provided}
+    saved_nothing = set(inv_ids) - {inv for inv, _t, _live in rows}
+    return has_data | unprovided | saved_nothing
+
+
 def function_variant_configs(duck, fn_name: str) -> list[dict]:
     """Distinct config "shapes" ``fn_name`` has been invoked with (from the graph).
 

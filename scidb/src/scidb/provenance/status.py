@@ -637,6 +637,7 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     from scidb.provenance.run_summary import run_summaries
     from scidb.run.foreach_config import function_hash_for
     from scidb.run.schema_level import RULE_NOTHING, input_levels, resolve_schema_level
+    from scifor.distribute import row_order_warning
 
     duck = db._duck
     schema_keys = list(db.dataset_schema_keys)
@@ -667,6 +668,15 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
             if isinstance(t, str) and t not in input_types:
                 input_types.append(t)
         recorded_types.update(c.get("input_types") or {})
+        by_row = row_order_warning(
+            c.get("distribute"),
+            reads_file=bool(c.get("path_inputs")),
+            reads_data=bool(c.get("input_types")),
+        )
+        if by_row and by_row not in notes and pq.present_invocation_schema_pairs(
+            duck, c.get("invocation_ids") or ()
+        ):
+            notes.append(by_row)
     inv_ids: set | None = None if call_ids is None else set(site_of)
     path_inputs = []
     stated_types: dict[str, str] = {}
@@ -1154,6 +1164,8 @@ def variable_status(
     t0 = time.perf_counter()
     unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
     unloaded, files_known = _unloaded_files(db, step, len(at_loc))
+    if unloaded is not None:
+        failures = _failures_with_a_file(db, step, failures, mine)
     _tick("states", t0)
     # What one run reads: the step as wired now, or any one of its call sites
     # (two uses of a function may read different variables).
@@ -1381,6 +1393,26 @@ def _location_words(loc: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in loc.items() if v is not None)
 
 
+def _file_sites(db, step: _Step) -> "list[str | None]":
+    """The call sites whose files *step* answers for: not one whose results were
+    deleted and made again another way (``query.invocations_not_replaced``). It
+    has nothing loaded, so all its files read as "new" (2026-12-21:
+    loadGaitRiteOneFile, "+2 new" after a full run). None: every call site of
+    the function, pooled; ``pathinput_configs`` applies the same rule there."""
+    from scidb.provenance.query import invocations_not_replaced
+
+    if step.call_ids is None:
+        return [None]
+    here = {inv: s for inv, s in step.site_of.items() if s in step.call_ids}
+    sites = {here[inv] for inv in invocations_not_replaced(db._duck, here)}
+    if here and sites != set(here.values()):
+        Log.debug(
+            f"[status] {step.fn_name}: files not checked for replaced call site(s) "
+            f"{sorted(set(here.values()) - sites)}"
+        )
+    return sorted(sites or step.call_ids)
+
+
 def _unloaded_files(db, step: _Step, n_loaded: int) -> "tuple[list[dict] | None, bool]":
     """``(the locations of a loader's files on disk that it has never loaded,
     whether every file could be looked for)``. The first is None when *step* is
@@ -1392,7 +1424,7 @@ def _unloaded_files(db, step: _Step, n_loaded: int) -> "tuple[list[dict] | None,
 
     if any(step.site_inputs.values()) or not step.site_of:
         return None, True
-    sites = [None] if step.call_ids is None else sorted(step.call_ids)
+    sites = _file_sites(db, step)
     try:
         if not any(pathinput_configs(db._duck, step.fn_name, call_id=site) for site in sites):
             return None, True
@@ -1402,6 +1434,46 @@ def _unloaded_files(db, step: _Step, n_loaded: int) -> "tuple[list[dict] | None,
         _discovery_gate(step.fn_name, db, realized_count=n_loaded, call_id=site) for site in sites
     ]
     return [combo for combos in found for combo in combos or []], None not in found
+
+
+def _failures_with_a_file(db, step: _Step, failures: list, records: dict[str, dict]) -> list:
+    """*failures* of a file loader, without those at a place that has no file
+    and no record. A run whose data folder was wrong fails everywhere it tried,
+    and no later run goes back to the places that never had a file, so the ✕
+    stayed for good (2026-12-21: RawEMG at 20 locations, RawXSENS beside it
+    clean). Every failure is kept while the files cannot be listed."""
+    from scidb.provenance.state import files_on_disk
+
+    if not failures:
+        return failures
+    places = list(records.values())
+    for site in _file_sites(db, step):
+        files = files_on_disk(step.fn_name, db, site)
+        if files is None:
+            return failures
+        places.extend(files)
+    # _same_place, by lookup: {the keys a place and a failure share: the places' values}.
+    named = [{k: str(v) for k, v in p.items() if v is not None} for p in places]
+    held: dict[tuple, set[tuple]] = {}
+
+    def _something_at(keys: dict) -> bool:
+        for shared in {tuple(sorted(set(p) & set(keys))) for p in shapes}:
+            if shared not in held:
+                held[shared] = {tuple(p[k] for k in shared) for p in named if set(shared) <= set(p)}
+            if tuple(str(keys[k]) for k in shared) in held[shared]:
+                return True
+        return False
+
+    shapes = {tuple(p) for p in named}
+    kept, gone = [], []
+    for o in failures:
+        (kept if _something_at(o.keys) else gone).append(o)
+    if gone:
+        Log.info(
+            f"[status] {step.fn_name}: {len(gone)} old failure(s) not shown, "
+            f"no file there now (e.g. {_location_words(gone[0].keys)}: {gone[0].reason})"
+        )
+    return kept
 
 
 def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) -> list[LocationStatus]:

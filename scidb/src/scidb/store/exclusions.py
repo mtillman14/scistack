@@ -154,6 +154,8 @@ def include_schema(
             else "nothing (default: included)"
         )
     )
+    if governing is None or governing.included:
+        _refuse_if_scoped_elsewhere(db, keyset, scope)
     if governing is None:
         raise ValueError(
             f"Schema combination {schema_keys!r} has no exclusion record and "
@@ -164,6 +166,25 @@ def include_schema(
         raise ValueError(f"Schema combination {schema_keys!r} is already included.")
 
     _insert_row(db, schema_keys, status=True, reason=reason, variable=scope)
+
+
+def _refuse_if_scoped_elsewhere(db, keyset: dict, scope: str | None) -> None:
+    """Raise, naming the variables, when *keyset* is excluded after all, but only
+    for variables other than *scope*. "Already included" is no help to someone
+    looking at an excluded cell (2026-12-21)."""
+    named = sorted({o.variable for o in _override_rows(db, db.dataset_schema_keys) if o.variable})
+    held = []
+    for variable in named:
+        (o,) = governing_overrides([keyset], db.dataset_schema_keys, db, variable=variable)
+        if variable != scope and o is not None and not o.included and o.variable:
+            held.append(variable)
+    if held:
+        where = ", ".join(f"{k}={v}" for k, v in keyset.items())
+        raise ValueError(
+            f"{where} is already included for {scope or 'all variables together'}. It is "
+            f"excluded only for: {', '.join(held)}. Include it again for "
+            f"{'that variable' if len(held) == 1 else 'each of those variables'}."
+        )
 
 
 def mark_missing_expected(

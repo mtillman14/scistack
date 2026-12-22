@@ -37,6 +37,7 @@ from .distribute import (
     group_ordinals,
     multi_row_groups,
     resolve_target,
+    row_order_warning,
 )
 
 if TYPE_CHECKING:
@@ -92,7 +93,7 @@ from .outputs import (
     is_no_output,
     output_column_name,
 )
-from .pathinput import PathInput
+from .pathinput import PathInput, leading_pathinput, refuse_missing_roots
 from .pathoutput import PathOutput
 from .project.root import project_root as current_project_root
 from .schema import expand_schema_keys, get_schema, tree_for
@@ -804,6 +805,14 @@ def plan_run(
         if distribute
         else None
     )
+    if prebuilt is None:  # scidb's own preparation says it for its runs
+        by_row = row_order_warning(
+            distribute,
+            reads_file=_find_pathinput(inputs) is not None,
+            reads_data=any(_is_data_input(v) for v in inputs.values()),
+        )
+        if by_row:
+            Log.warn("%s: %s", fn_name, by_row, layer="scifor")
 
     # Capture input schema-key column dtypes for output round-trip: output
     # metadata columns must come back as EXACTLY the input column's dtype
@@ -960,6 +969,8 @@ def _resolve_empty_iterables(
     # directly) is owned by PathInput.apply_discovery so scifor and scidb
     # share one implementation.
     pi = _find_pathinput(inputs)
+    if pi is not None:
+        refuse_missing_roots(inputs)
     if pi is not None and (
         not metadata_iterables
         or any(isinstance(v, list) and len(v) == 0 for v in metadata_iterables.values())
@@ -3039,15 +3050,13 @@ def _distinct_values_from_inputs(inputs: dict, key: str) -> list:
 
 
 def _find_pathinput(inputs: dict) -> "PathInput | None":
-    """Return the first bare PathInput in inputs, or None.
+    """The bare PathInput whose files say where to run
+    (:func:`scifor.pathinput.leading_pathinput`), or None.
 
     Bare only — ``Fixed(PathInput(...))`` is a scidb-only pattern (scifor's
     ``Fixed`` wraps DataFrames, not loadable specs).
     """
-    for var_spec in inputs.values():
-        if isinstance(var_spec, PathInput):
-            return var_spec
-    return None
+    return leading_pathinput(v for v in inputs.values() if isinstance(v, PathInput))
 
 
 def resolve_pathinput_discovery(
