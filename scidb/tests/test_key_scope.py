@@ -260,3 +260,21 @@ def test_types_without_data_reads_within_the_scope(db):
     assert types_without_data(["WalkRaw"], {"task": ["ROM"]}, db) == ["WalkRaw"]
     assert types_without_data(["WalkRaw", "RomRaw"], None, db) == ["RomRaw"]
     assert types_without_data([], {"task": ["ROM"]}, db) == []
+
+
+def test_types_without_data_counts_a_variable_saved_with_no_schema_keys(db):
+    """A norms table has no location, so it is inside every scope; the step
+    reading it was refused with "has no data" (caught before v0.4.72)."""
+    RomRaw.save("norms", db=db)
+
+    assert scidb.types_without_data(["RomRaw"], None, db) == []
+    assert scidb.types_without_data(["RomRaw"], {"task": ["ROM"]}, db) == []
+
+
+def test_types_without_data_reports_a_cleared_variable(db):
+    """A clear keeps the ``_record`` rows, so reading those said "has data"."""
+    from scidb.store.clear_data import clear_data
+
+    assert scidb.types_without_data(["WalkRaw"], None, db) == []
+    clear_data(db, "test")
+    assert scidb.types_without_data(["WalkRaw"], None, db) == ["WalkRaw"]

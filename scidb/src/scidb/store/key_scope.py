@@ -212,11 +212,13 @@ def sql_predicate(values: "Mapping[str, Sequence[str]]", alias: str = "s") -> tu
 def types_without_data(
     type_names: Sequence[str], values: "Mapping[str, Sequence[str]] | None" = None, db=None
 ) -> list[str]:
-    """The names in *type_names* with no included record inside the scope
-    *values* (none: anywhere). A step reading one has nothing to run on there,
+    """The names in *type_names* with no current record inside the scope
+    *values* (none: anywhere). "Current" is ``scidb_current_record()``'s rule:
+    a cleared or excluded record is no data (docs/claude/live-vs-history.md).
+    A record saved with no schema keys is inside every scope. A step reading one has nothing to run on there,
     so a run is refused before it starts rather than finishing with every
     place "no data" (2026-12-21: RawEMG within task=6MWT)."""
-    from scidb.store.record_exclusion import not_excluded_sql
+    from scidb.provenance.query import CURRENT_RECORD_MACRO
 
     names = sorted({str(t) for t in type_names if t})
     if not names:
@@ -225,11 +227,10 @@ def types_without_data(
     if not (duck.table_exists("_record") and duck.table_exists("_schema")):
         return names
     where, params = sql_predicate(normalize(values))
-    marks = ", ".join("?" for _ in names)
     rows = duck.fetchall(
-        "SELECT DISTINCT r.type FROM _record r JOIN _schema s ON s.schema_id = r.schema_id "  # noqa: S608
-        f"WHERE r.type IN ({marks}) AND {not_excluded_sql('r')} AND {where}",
-        [*names, *params],
+        f"SELECT DISTINCT r.type FROM {CURRENT_RECORD_MACRO}(types := ?::VARCHAR[]) r "  # noqa: S608
+        f"LEFT JOIN _schema s ON s.schema_id = r.schema_id WHERE r.is_current AND {where}",
+        [names, *params],
     )
     have = {r[0] for r in rows}
     missing = [n for n in names if n not in have]
