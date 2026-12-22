@@ -374,7 +374,7 @@ def check_node_state(
     _t = time.perf_counter()
     for combo in _discovery_gate(
         fn_name, db, realized_count=len(combo_results), call_id=call_id
-    ):
+    ) or []:
         counts["missing"] += 1
         combo_results.append(
             {"schema_combo": combo, "branch_params": {}, "state": "missing"}
@@ -540,8 +540,9 @@ def _discovered_combos(
 
 def _discovery_gate(
     fn_name: str, db, realized_count: int, call_id: str | None = None
-) -> list[dict]:
-    """Locations a loader's files imply but that it has never produced.
+) -> "list[dict] | None":
+    """Locations a loader's files imply but that it has never produced. None:
+    the credibility guard below fired, so nothing is known about the files.
 
     Scoped like the expected set it adds to: with ``call_id``, only that call
     site's files count (see :func:`_discovered_combos`).
@@ -601,7 +602,7 @@ def _discovery_gate(
             call_id or "-",
             realized_count,
         )
-        return []
+        return None
 
     if shortfall:
         logger.info(

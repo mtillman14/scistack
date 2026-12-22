@@ -1133,15 +1133,20 @@ def variable_status(
 
     t0 = time.perf_counter()
     unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
-    unloaded = _unloaded_files(db, step, len(at_loc))
+    unloaded, files_known = _unloaded_files(db, step, len(at_loc))
     last_run = _as_naive_utc(step.last_run_utc)
     excluded_with_data: list[dict] = []
+    excluded_with_input: list[tuple[dict, str]] = []  # (location, the input that has data)
     for loc, excl in zip(planned, exclusions):
         key = _loc_key(loc, keys)
         rids = at_loc.get(key, [])
         if excl is not None:
-            if rids or any(p.newest_save(loc)[0] for p in presences.values()):
+            if rids:
                 excluded_with_data.append(loc)
+            else:
+                held_by = next((x for x, p in presences.items() if p.newest_save(loc)[0]), None)
+                if held_by is not None:
+                    excluded_with_input.append((loc, held_by))
             vs.locations.append(LocationStatus(
                 location=loc, state=EXCLUDED, record_ids=rids,
                 detail=excl.describe(variable), exclusion=excl.to_dict(variable),
@@ -1240,7 +1245,10 @@ def variable_status(
             # owed where there is nothing to load.
             vs.locations.append(LocationStatus(
                 location=loc, state=MISSING_INPUT, missing_input="a file",
-                detail="no file to load here",
+                detail=(
+                    "no file to load here" if files_known
+                    else "can't tell if there is a file here: the data folder can't be read"
+                ),
             ))
         elif is_new:
             vs.locations.append(LocationStatus(
@@ -1260,10 +1268,18 @@ def variable_status(
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
     if excluded_with_data:
-        first = ", ".join(f"{k}={v}" for k, v in excluded_with_data[0].items() if v is not None)
         vs.notes.append(
-            f"{len(excluded_with_data)} excluded location(s) hold data (e.g. {first}); "
+            f"{len(excluded_with_data)} excluded location(s) hold data (e.g. "
+            f"{_location_words(excluded_with_data[0])}); "
             f"runs skip them. Include them again if the data belongs in the analysis."
+        )
+        Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
+    if excluded_with_input:
+        first, held_by = excluded_with_input[0]
+        vs.notes.append(
+            f"{len(excluded_with_input)} excluded location(s) have input data (e.g. "
+            f"{held_by} at {_location_words(first)}); "
+            f"runs skip them. Include them again if they belong in the analysis."
         )
         Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
     _tick("states", t0)
@@ -1306,26 +1322,31 @@ def _same_place(combo: dict, loc: dict) -> bool:
     return all(str(combo[k]) == str(v) for k, v in loc.items() if v is not None and combo.get(k) is not None)
 
 
-def _unloaded_files(db, step: _Step, n_loaded: int) -> "list[dict] | None":
-    """The locations of a loader's files on disk that it has never loaded, or
-    None when *step* is not a file loader that has run. Empty too when the
-    files cannot be reached: "cannot tell" is not "everything is missing".
+def _location_words(loc: dict) -> str:
+    return ", ".join(f"{k}={v}" for k, v in loc.items() if v is not None)
+
+
+def _unloaded_files(db, step: _Step, n_loaded: int) -> "tuple[list[dict] | None, bool]":
+    """``(the locations of a loader's files on disk that it has never loaded,
+    whether every file could be looked for)``. The first is None when *step* is
+    not a file loader that has run. The second is False when the files cannot be
+    reached: "cannot tell" is not "everything is missing", nor "no file".
     ``state._discovery_gate`` owns the walk, its cache and the exclusions."""
     from scidb.provenance.locations import pathinput_configs
     from scidb.provenance.state import _discovery_gate
 
     if any(step.site_inputs.values()) or not step.site_of:
-        return None
+        return None, True
     sites = [None] if step.call_ids is None else sorted(step.call_ids)
     try:
         if not any(pathinput_configs(db._duck, step.fn_name, call_id=site) for site in sites):
-            return None
+            return None, True
     except ValueError:  # an unparseable stored spec: _discovery_gate says so
-        return None
-    return [
-        combo for site in sites
-        for combo in _discovery_gate(step.fn_name, db, realized_count=n_loaded, call_id=site)
+        return None, True
+    found = [
+        _discovery_gate(step.fn_name, db, realized_count=n_loaded, call_id=site) for site in sites
     ]
+    return [combo for combos in found for combo in combos or []], None not in found
 
 
 def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) -> list[LocationStatus]:

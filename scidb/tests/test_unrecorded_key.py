@@ -409,6 +409,14 @@ class TestBalanceDesign:
                        eyes="closed", shoes="off", trial=t)
         v = st.step_status(balance_db, uk_scale, [UkFilt])
         print(f"\nnotes: {v.notes}")
+        # Only the input has data there, and the note must not say UkFilt does.
+        note = next(n for n in v.notes if "excluded location(s)" in n)
+        assert "have input data (e.g. UkRaw at " in note, v.notes
+        # Excluding a condition that has results: now the step's own data is there.
+        ex.exclude_schema("bad day", db=balance_db, **{
+            k: next(l for l in locs if l.state == st.PRESENT).location[k] for k in ("subject", "session", "task")
+        })
+        v = st.step_status(balance_db, uk_scale, [UkFilt])
         assert any("excluded location(s) hold data" in n for n in v.notes), v.notes
 
 

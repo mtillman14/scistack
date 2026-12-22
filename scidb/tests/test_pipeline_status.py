@@ -558,6 +558,27 @@ class TestNodeColourAgreesWithChip:
         clear_discovery_cache()
         assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (False, False)
 
+    def test_unreachable_files_read_cant_tell(self, db, tmp_path):
+        """A disconnected drive must not be reported as "no file" (found on a
+        real project, 2026-12-21), nor turn the loader red."""
+        import shutil
+
+        from scidb.provenance.state import clear_discovery_cache
+
+        def gap():
+            clear_discovery_cache()
+            v = st.step_status(db, ps_load, [PsOut], inputs={"filepath": pi})
+            return next(l for l in v.outputs[0].locations if l.location == {"subject": "S02", "trial": "t2"})
+
+        root = tmp_path / "files"
+        pi = _loader_files(root, [("S01", "t1"), ("S01", "t2"), ("S02", "t1")])
+        for_each(ps_load, {"filepath": pi}, [PsOut], subject=[], trial=[])
+        assert gap().detail == "no file to load here"
+        shutil.rmtree(root)
+        assert gap().state == st.MISSING_INPUT
+        assert "can't tell" in gap().detail
+        assert _both(db, ps_load, [PsOut], inputs={"filepath": pi}) == (False, False)
+
     def test_loader_fully_loaded(self, db, tmp_path):
         from scidb.provenance.state import clear_discovery_cache
 
