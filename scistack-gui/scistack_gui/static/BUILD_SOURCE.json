@@ -1,7 +1,7 @@
 {
- "hash": "9a4826dfc106391aa7c1464889ede80a12b31c1f8202f562b3e02ada0064a343",
+ "hash": "dd9f25c15c431b3c0a82c1958ccb6a0968d3bf59081ed879aadab6a7df234a74",
  "target": "standalone",
- "commit": "52be7427-dirty",
+ "commit": "6f14a98f-dirty",
  "files": {
   "index.html": "def2c28bc82b23c78a7f8b53d99fb075e6eee60bcafbbf819206367f858bfa8e",
   "package-lock.json": "4ea35c82e162a9399f34ac6eff1d2ef4abe8529c80e31f6671664c825ede5a2c",
@@ -34,7 +34,7 @@
   "src/components/DAG/glueConsumers.ts": "8e8b56e92bfa42269996963fbbbc641e8f0a2cb2245df53910b987b28b8daa7f",
   "src/components/DAG/glueHandles.ts": "9bd2e4f499e537f26652b49b6c4f17f04020e79090a6d6a7e2df03d477bc0fa5",
   "src/components/DAG/inputPorts.ts": "dd401fab93bb86602929c5bf90600d94c74627fc7056c0fa5d8023a1717081f8",
-  "src/components/DAG/latestOnly.ts": "a29d28bbcf54dc1b84195fa4f5cf2a14d43dcf04814c2965abd322053f23482f",
+  "src/components/DAG/latestOnly.ts": "ed7a93804633ab8f1bb99ac96522e95fe8ac717bec541790d7eaa685133a6a68",
   "src/components/DAG/mergePorts.ts": "bf485bd670533fd6bb6d95d57622d7b9537408a617e2fce20bed5aac2cb233e3",
   "src/components/DAG/nodeSelection.ts": "32edfc8f0a285c34854953f5be83e83c57b5de7366db5cc9162258d0771c3432",
   "src/components/DAG/placementBadges.ts": "7fe992a96e3b7b17b0cf1b893895182012f033da790ba9ef58c74d7ba7152e92",
@@ -47,7 +47,7 @@
   "src/components/DataPreview/DataPreviewPopup.tsx": "c306f7885d59abeb960603e21627f52cf1c09263c78a51244b7c1dbd38be04c4",
   "src/components/DataPreview/dataPreview.ts": "1926199fed82656a4075a8cba07067b3e92454614ba4f5ab903e2a37cbb05000",
   "src/components/DataPreview/previewCells.ts": "3e18285a66803e3d205302fb39a980ed20d87012029d32922bf27104f2ab7669",
-  "src/components/DataView/DataViewPopup.tsx": "7b8201e1fc971d2b269d37f561e18ab7a616dd18ef6c54a6cbfb6d8e5ad0c1e6",
+  "src/components/DataView/DataViewPopup.tsx": "fce1c315b928c7c23959335872e8c2a7fb00a71b0cf62390b48ff8eb7604d99b",
   "src/components/DataView/TryPopup.tsx": "1f3d222b0a8b749b892528dea20d7e2452a99762e10f2218a27fb13cd155bfcb",
   "src/components/DataView/ValuesTable.tsx": "3a5637d8f559db55349f8a856e206ea6159edf0af6d268fd6cbbcd11f3c0b5c5",
   "src/components/DataView/dataView.ts": "ea7e3329fe50dbd64d7f70309aba7b453b4b9eb123297ea96e1d0e0f6821d1c5",
