@@ -723,6 +723,45 @@ def purge_module(package_name: str) -> None:
         sys.modules.pop(name, None)
 
 
+def modules_loaded_from(paths: list[Path]) -> list[str]:
+    """Names in ``sys.modules`` whose source is one of *paths*.
+
+    Loose project files are executed by location and never enter
+    ``sys.modules`` themselves, so a hit means ANOTHER file imported this one
+    by name (``from helper import f``) and holds that copy.
+    """
+    wanted = {
+        os.path.normcase(str(spelling)) for p in paths for spelling in (p, Path(p).resolve())
+    }
+    found = []
+    for name, mod in list(sys.modules.items()):
+        # __dict__, not getattr: a lazy module would import itself to answer.
+        file = getattr(mod, "__dict__", {}).get("__file__")
+        if name != "__main__" and isinstance(file, str) and os.path.normcase(file) in wanted:
+            found.append(name)
+    return found
+
+
+def purge_modules_from(paths: list[Path]) -> list[str]:
+    """Forget every by-name import of *paths*, so the next ``import`` reads
+    the file again. Returns the names dropped.
+
+    Without this a re-scan re-executes an importing file but hands it the
+    cached old copy of what it imports.
+    """
+    dropped = modules_loaded_from(paths)
+    for name in dropped:
+        mod = sys.modules.pop(name, None)
+        # `from pkg import mod` reads the parent's attribute before sys.modules.
+        parent, _, child = name.rpartition(".")
+        owner = sys.modules.get(parent) if parent else None
+        if owner is not None and vars(owner).get(child) is mod:
+            delattr(owner, child)
+    if dropped:
+        logger.info("[discovery] dropped cached import(s) of project files: %s", sorted(dropped))
+    return dropped
+
+
 @dataclass
 class ModuleWalkError:
     """Import (or callback) failure for a single module; the walk continues."""

@@ -172,7 +172,7 @@ def _matlab_source_path(name: str):
         from scistack_gui.matlab import registry as _mr
 
         fn = _mr.get_matlab_function(name)
-        return Path(fn.path) if getattr(fn, "path", None) else None
+        return Path(fn.file_path) if fn.file_path else None
     except Exception:
         return None
 
@@ -212,6 +212,7 @@ def create_glue_node(
     if registry.lookup_function(name) is not None:
         return {"ok": False, "error": f"'{name}' already exists."}
 
+    dir_was_configured = _glue_dir() is not None
     path = glue_file_path(name, language, create=True)
     if path is None:
         return {
@@ -228,9 +229,7 @@ def create_glue_node(
     history.note_write(path)
     path.write_text(source, encoding="utf-8")
     logger.info("[glue] created %s (%s)", path, language)
-    # Full config re-read, not the narrow per-file reload: a brand-new glue
-    # file is not in the cached module list yet. See _reload_project.
-    result = _reload_project()
+    result = _load_new_file(path, dir_was_configured)
     if result.get("error"):
         return {"ok": False, "error": f"{name} was written but not loaded: {result['error']}"}
     return {"ok": True, "name": name, "path": str(path), "source": source}
@@ -380,9 +379,8 @@ def _refresh(path: "Path | None" = None) -> dict:
     chain hash moves, so the consumer's virtual glue record moves, so its
     next run recomputes instead of skipping.
 
-    A ``.m`` glue file gets the narrow per-source reload; a ``.py`` one falls
-    through to the full re-scan, because a project module has no narrower
-    re-read (see ``target_file_service._reload_after_write``).
+    Only the written file is re-read, in either language (see
+    ``target_file_service._reload_after_write`` for the exceptions).
     """
     from scistack_gui.services.target_file_service import _reload_after_write
 
@@ -394,21 +392,37 @@ def _refresh(path: "Path | None" = None) -> dict:
     return {"error": error} if error else {}
 
 
+def _load_new_file(path: Path, dir_was_configured: bool) -> dict:
+    """Load a code file the GUI just created (a glue node or a function).
+
+    The loaded config's file list was computed before *path* existed, so the
+    file is added to it and then read on its own. When creating it also wrote
+    the directory into scistack.toml (the first one in a project), WHICH files
+    are configured changed, and only a full reload answers that.
+    """
+    from scistack_gui.project import registry
+    from scistack_gui.project.config import track_new_code_file
+
+    if (
+        dir_was_configured
+        and registry._config is not None
+        and track_new_code_file(registry._config, path)
+    ):
+        return _refresh(path)
+    logger.info(
+        "[glue] full reload for new file %s (directory already configured: %s)",
+        path,
+        dir_was_configured,
+    )
+    return _reload_project()
+
+
 def _reload_project() -> dict:
     """Re-read scistack.toml from disk, then reload both registries.
 
-    Required after CREATING a glue file, and not interchangeable with
-    :func:`_refresh`. The in-memory ``registry._config`` holds a ``modules``
-    list computed when the config was last parsed; ``glue_dir``'s files are
-    folded into that list at parse time (``config.load_config``). A brand-new
-    glue file therefore is not in it, so a plain re-scan walks the old module
-    set and the function is never discovered — it would exist on disk, be
-    absent from the registry, and the node would appear to create successfully
-    while doing nothing.
-
-    The same reasoning is why ``target_file_service.get_or_create_target_file``
-    calls ``reload_registries_from_disk`` after auto-creating the entities
-    file, rather than the narrow reload it uses for ordinary writes.
+    For a change to which files are configured: a new code directory, a
+    deleted file. A write to one file is :func:`_refresh`, a new file
+    :func:`_load_new_file`.
     """
     from scistack_gui.runtime import db as db_module
     from scistack_gui.services.registry_reload_service import (

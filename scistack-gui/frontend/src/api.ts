@@ -419,6 +419,7 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
     create_function:        { path: '/api/functions/new', method: 'POST', body: true },
     get_function_code:      { path: (p) => `/api/functions/${encodeURIComponent(p.name as string)}/code` },
     save_function_code:     { path: (p) => `/api/functions/${encodeURIComponent(p.name as string)}/code`, method: 'PUT', body: true },
+    refresh_function_source: { path: (p) => `/api/functions/${encodeURIComponent(p.name as string)}/refresh-source`, method: 'POST' },
     get_project_code:       { path: '/api/project/code' },
     refresh_project:        { path: '/api/project/refresh', method: 'POST' },
     clear_data_plan:        { path: '/api/project/clear-data/plan' },

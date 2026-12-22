@@ -8151,6 +8151,9 @@
     "put_node_config": {
       "$ref": "#/$defs/NodeConfigUpdate"
     },
+    "refresh_function_source": {
+      "$ref": "#/$defs/FunctionCodeRef"
+    },
     "refresh_parameter_source": {
       "$ref": "#/$defs/ParameterName"
     },
@@ -8514,6 +8517,7 @@
     "put_edge",
     "put_layout",
     "put_node_config",
+    "refresh_function_source",
     "refresh_parameter_source",
     "release_pin",
     "remove_library",

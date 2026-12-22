@@ -17,6 +17,7 @@ import importlib.metadata
 import importlib.util
 import inspect
 import io
+import linecache
 import logging
 import os
 import time
@@ -32,6 +33,8 @@ from scifor.project.discovery import (
     PathInsertAll,
     find_top_level_side_effects,
     headless_matplotlib,
+    modules_loaded_from,
+    purge_modules_from,
     sibling_import_dirs,
     walk_package,
 )
@@ -366,6 +369,9 @@ def _load_file_modules(
         search_dirs,
     )
     started = time.perf_counter()
+    # A file imported by name from another one is cached in sys.modules; drop
+    # those copies or the importing file is re-run against the old code.
+    purge_modules_from(paths)
     with PathInsertAll(search_dirs), headless_matplotlib():
         _exec_file_modules(paths, on_progress)
     logger.info(
@@ -446,53 +452,60 @@ def _exec_file_modules(
             _record_load_error(str(path), "File does not exist")
             continue
 
-        refusal = _screen_for_side_effects(path)
-        if refusal is not None:
-            # INFO, not WARNING: a stray script sitting in a folder-scanned
-            # tree is routine and must not read as a GUI failure on the
-            # console -- same reasoning as the failed-import path below. The
-            # Paths -> Discovered Code panel is where this surfaces to users.
-            logger.info("[registry] Refusing to import %s -- %s", path, refusal)
-            _record_load_error(str(path), refusal)
-            continue
+        _exec_file_module(f"scistack_user_{i}_{path.stem}", path)
 
-        mod_name = f"scistack_user_{i}_{path.stem}"
-        _module_paths[mod_name] = str(path)
-        started = time.perf_counter()
+
+def _exec_file_module(mod_name: str, path: Path) -> bool:
+    """Import one file as *mod_name* and register what it declares. A failure
+    is recorded as a load error and returns False. Assumes sys.path is ready."""
+    refusal = _screen_for_side_effects(path)
+    if refusal is not None:
+        # INFO, not WARNING: a stray script sitting in a folder-scanned
+        # tree is routine and must not read as a GUI failure on the
+        # console -- same reasoning as the failed-import path below. The
+        # Paths -> Discovered Code panel is where this surfaces to users.
+        logger.info("[registry] Refusing to import %s -- %s", path, refusal)
+        _record_load_error(str(path), refusal)
+        return False
+
+    _module_paths[mod_name] = str(path)
+    started = time.perf_counter()
+    try:
+        spec = importlib.util.spec_from_file_location(mod_name, path)
+        mod = importlib.util.module_from_spec(spec)
         try:
-            spec = importlib.util.spec_from_file_location(mod_name, path)
-            mod = importlib.util.module_from_spec(spec)
-            try:
-                with _suppress_user_code_output():
-                    spec.loader.exec_module(mod)
-            finally:
-                # Timed whether or not the import raised: a script that runs
-                # 40 s of analysis and then dies is exactly the one to name.
-                import_s = time.perf_counter() - started
-                _warn_if_slow_import(path, import_s)
-            fn_count_before = len(_functions)
-            _scan_module_functions(mod, source=str(path))
-            fn_count_after = len(_functions)
-            _scan_module_parameters(mod, source=str(path))
-            _scan_module_path_inputs(mod, source=str(path))
-            _scan_module_variables(mod, source=str(path))
-            logger.info(
-                "[registry] Loaded module file: %s (%d functions, import %.2fs)",
-                path,
-                fn_count_after - fn_count_before,
-                import_s,
-            )
-        except Exception as e:
-            # DEBUG, not ERROR: a failed import during discovery is routine
-            # (framework/example/debug files sitting in a folder-scanned
-            # tree were never meant to be pipeline code) and must not read
-            # as a GUI failure on the console. Still fully recorded via
-            # _record_load_error for the 📁 Paths -> Discovered Code panel,
-            # and the traceback is recoverable via scistack.log at DEBUG.
-            logger.debug(
-                "[registry] Failed to load module file: %s", path, exc_info=True
-            )
-            _record_load_error(str(path), str(e))
+            with _suppress_user_code_output():
+                spec.loader.exec_module(mod)
+        finally:
+            # Timed whether or not the import raised: a script that runs
+            # 40 s of analysis and then dies is exactly the one to name.
+            import_s = time.perf_counter() - started
+            _warn_if_slow_import(path, import_s)
+        fn_count_before = len(_functions)
+        _scan_module_functions(mod, source=str(path))
+        fn_count_after = len(_functions)
+        _scan_module_parameters(mod, source=str(path))
+        _scan_module_path_inputs(mod, source=str(path))
+        _scan_module_variables(mod, source=str(path))
+        logger.info(
+            "[registry] Loaded module file: %s (%d functions, import %.2fs)",
+            path,
+            fn_count_after - fn_count_before,
+            import_s,
+        )
+    except Exception as e:
+        # DEBUG, not ERROR: a failed import during discovery is routine
+        # (framework/example/debug files sitting in a folder-scanned
+        # tree were never meant to be pipeline code) and must not read
+        # as a GUI failure on the console. Still fully recorded via
+        # _record_load_error for the 📁 Paths -> Discovered Code panel,
+        # and the traceback is recoverable via scistack.log at DEBUG.
+        logger.debug(
+            "[registry] Failed to load module file: %s", path, exc_info=True
+        )
+        _record_load_error(str(path), str(e))
+        return False
+    return True
 
 
 def _load_packages(names: list[str]) -> None:
@@ -987,6 +1000,73 @@ def reload_entities_file() -> "str | None":
         removed or "[]",
     )
     return None
+
+
+def _drop_cached_code(path: Path) -> None:
+    """Forget Python's caches of *path*'s old text.
+
+    A ``.pyc`` is matched by size and whole-second mtime, so two saves of the
+    same length within a second would load the first one's code. (The MATLAB
+    side has the same guard: ``parser.invalidate_classify_cache``.)
+    """
+    linecache.cache.pop(str(path), None)
+    try:
+        Path(importlib.util.cache_from_source(str(path))).unlink(missing_ok=True)
+    except (OSError, NotImplementedError) as e:
+        logger.debug("[registry] Cannot drop the bytecode cache of %s: %s", path, e)
+
+
+def reload_source(path: Path) -> bool:
+    """Re-import only *path*, a ``.py`` file the GUI just wrote.
+
+    True when that is the whole reload. False when the caller must do the full
+    one: the config does not list the file, or another project file imports it
+    by name and would keep running the old code.
+
+    A file that no longer imports returns True: its functions are gone from
+    the registry and the reason is in the load errors, which is what the
+    writers check before rolling back.
+    """
+    from scistack_gui.project.config import listed_path
+
+    listed = listed_path(_config.modules, path) if _config is not None else None
+    if listed is None:
+        logger.info("[registry] One-file reload of %s not possible: not a listed module", path)
+        return False
+
+    started = time.perf_counter()
+    source = str(listed)
+    # Read before the prune, which forgets that an importer failed on it.
+    missing = f"No module named '{listed.stem}'"
+    imported_by_name = bool(modules_loaded_from([listed])) or any(
+        missing in e["error"] for e in _load_errors
+    )
+    toml = str(_config.entities_file) if _config.entities_file is not None else None
+    toml_parameters = {n for n, src in _parameter_sources.items() if src == toml}
+
+    _prune_sources({source})
+    _drop_cached_code(listed)
+    # Keep the module name the full load gave the file.
+    mod_name = next((n for n, p in _module_paths.items() if p == source), None)
+    if mod_name is None:
+        mod_name = f"scistack_user_{len(_config.modules) - 1}_{listed.stem}"
+    with PathInsertAll(sibling_import_dirs(_config.modules)), headless_matplotlib():
+        loaded = _exec_file_module(mod_name, listed)
+
+    # The entities file is read last in a full load, so its Parameters win.
+    if any(_parameter_sources.get(n) != toml for n in toml_parameters):
+        reload_entities_file()
+
+    logger.info(
+        "[registry] One-file reload of %s: %s in %.2fs%s",
+        listed,
+        "loaded" if loaded else "FAILED to load",
+        time.perf_counter() - started,
+        "; other project files import it, so a full reload follows"
+        if loaded and imported_by_name
+        else " (nothing else re-imported)",
+    )
+    return not (loaded and imported_by_name)
 
 
 def _load_entities_file(path: Path) -> None:

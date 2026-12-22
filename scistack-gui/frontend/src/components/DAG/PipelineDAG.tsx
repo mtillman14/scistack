@@ -708,6 +708,19 @@ export default function PipelineDAG() {
       .catch(err => void showMessage(`Could not refresh '${name}' from file: ${(err as Error).message}`))
   }, [contextMenu])
 
+  // The same for a function or glue node: only the file defining it is re-read.
+  const handleRefreshFunctionSource = useCallback(() => {
+    const name = contextMenu?.fnLabel ?? contextMenu?.glueLabel
+    setContextMenu(null)
+    if (!name) return
+    callBackend('refresh_function_source', { name })
+      .then(res => {
+        const r = res as { ok: boolean; error?: string }
+        if (!r.ok) void showMessage(`Could not refresh '${name}' from file: ${r.error ?? 'unknown error'}`)
+      })
+      .catch(err => void showMessage(`Could not refresh '${name}' from file: ${(err as Error).message}`))
+  }, [contextMenu])
+
   // Location is already on the node's data (unlike functions, no RPC
   // round-trip needed to look it up — see ParameterNodeData).
   const handleOpenParameterSource = useCallback(() => {
@@ -1322,6 +1335,14 @@ export default function PipelineDAG() {
           >
             ▦ Data view
           </button>
+          <button
+            style={styles.contextMenuItem}
+            onClick={handleRefreshFunctionSource}
+            type="button"
+            title="Re-read only this node's file, after editing it outside the GUI. Much faster than Refresh Code."
+          >
+            🔄 Refresh from file
+          </button>
           {contextMenu.fnLabel?.startsWith('plot_') && contextMenu.fnNodeId && (
             <button
               style={styles.contextMenuItem}
@@ -1464,6 +1485,14 @@ export default function PipelineDAG() {
               🧪 Test glue{(contextMenu.glueConsumers ?? []).length > 1 ? ` into ${c.functionName}` : ''} (saves nothing)
             </button>
           ))}
+          <button
+            style={styles.contextMenuItem}
+            onClick={handleRefreshFunctionSource}
+            type="button"
+            title="Re-read only this node's file, after editing it outside the GUI. Much faster than Refresh Code."
+          >
+            🔄 Refresh from file
+          </button>
         </div>
       )}
       {contextMenu && contextMenu.nodeType === 'parameterNode' && contextMenu.paramSourceFile && (

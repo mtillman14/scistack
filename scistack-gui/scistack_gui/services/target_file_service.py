@@ -1058,11 +1058,11 @@ def _reload_after_write(path: "Path | None") -> "str | None":
     - ``.m``    -> ``matlab_registry.reload_source(path)``
     - the loaded single-file module (legacy ``--module``) ->
       ``registry.refresh_module()``, which is already a one-file reload.
+    - ``.py``   -> ``registry.reload_source(path)``
 
-    Anything else falls back to the full :func:`_refresh_registries`. That
-    is the hand-configured ``.py`` entities file: it is imported as one of
-    many project modules, so there is no narrower way to re-read it, and
-    being slow is much better than not reloading it at all.
+    ``reload_source`` declines a file the config does not list, or one that
+    other project files import; those get the full
+    :func:`_refresh_registries`.
 
     The narrow paths never re-read scistack.toml: no entity write can change
     which files are configured. The full fallback does (it is the same
@@ -1086,6 +1086,8 @@ def _reload_after_write(path: "Path | None") -> "str | None":
             registry._module_path
         ):
             registry.refresh_module()
+            return None
+        if suffix == ".py" and registry.reload_source(Path(path)):
             return None
         return _refresh_registries()
     except Exception as e:

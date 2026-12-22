@@ -279,6 +279,7 @@ export interface ApiParams {
   put_edge: EdgeCreate
   put_layout: PositionUpdate
   put_node_config: NodeConfigUpdate
+  refresh_function_source: FunctionCodeRef
   refresh_parameter_source: ParameterName
   release_pin: ReleaseRequest
   remove_library: LibraryName

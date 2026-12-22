@@ -110,6 +110,9 @@ the one just written, so it now doesn't:
 | --- | --- |
 | an entity in the TOML | `registry.reload_entities_file()` — one TOML parse |
 | a declaration in a `.m` | `matlab_registry.reload_source(path)` — one file |
+| a glue node's or function's `.py` | `registry.reload_source(path)` — one import. Full instead when another project file imports it by name |
+| a NEW glue node or function file | `glue_service._load_new_file`: added to the loaded config, then one file. Full for the first one, which writes its directory into `scistack.toml` |
+| right-click a function or glue node → Refresh from file | `pipeline_service.refresh_function_source(name)` — the one file defining it |
 | the loaded single-file module | `registry.refresh_module()` |
 | *which* files are configured | `reload_registries_from_disk` (full — correct) |
 | user hit 🔄 Refresh Code | full (deliberate escape hatch) |

@@ -14,7 +14,7 @@ function anywhere else stays read-only here.
 
 The file mechanics (where to refresh, how to verify a write took, how to roll
 back a body that no longer imports) are glue's, imported, not copied:
-``glue_service._reload_project`` / ``_refresh`` / ``_resolves`` /
+``glue_service._load_new_file`` / ``_refresh`` / ``_resolves`` /
 ``_is_editable`` / ``_source_path``.
 """
 
@@ -92,7 +92,7 @@ def function_file_path(name: str, create: bool = False) -> "Path | None":
 
 
 def create_function(name: str, params: "list[str] | None" = None) -> dict:
-    """Write a new function file and reload the project.
+    """Write a new function file and load it.
 
     Returns ``{"ok": True, "name", "path", "source"}`` or
     ``{"ok": False, "error": ...}``.
@@ -107,6 +107,7 @@ def create_function(name: str, params: "list[str] | None" = None) -> dict:
         if not str(p).isidentifier():
             return {"ok": False, "error": f"'{p}' is not a valid parameter name."}
 
+    dir_was_configured = _functions_dir() is not None
     path = function_file_path(name, create=True)
     if path is None:
         return {
@@ -120,8 +121,7 @@ def create_function(name: str, params: "list[str] | None" = None) -> dict:
     history.note_write(path)
     path.write_text(source, encoding="utf-8")
     logger.info("[function_code] created %s", path)
-    # A brand-new file is not in the cached module list: a full re-read.
-    result = glue_service._reload_project()
+    result = glue_service._load_new_file(path, dir_was_configured)
     if result.get("error"):
         return {"ok": False, "error": f"{name} was written but not loaded: {result['error']}"}
     if not glue_service._resolves(name, "python"):

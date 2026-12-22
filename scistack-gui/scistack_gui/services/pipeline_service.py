@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+from pathlib import Path
 import threading
 import time
 
@@ -539,13 +540,58 @@ def refresh_module() -> dict:
     # After the builtins are back, so every signature is readable: an edge on
     # an argument the function no longer takes is disconnected (renamed or
     # removed argument; the user redraws it).
-    disconnected: list[dict] = []
+    return {"ok": True, **result, "disconnected_edges": _disconnect_removed_arguments()}
+
+
+def _disconnect_removed_arguments() -> list[dict]:
     try:
         from scistack_gui.runtime.db import get_db
         from scistack_gui.services.layout_service import disconnect_removed_arguments
 
-        disconnected = disconnect_removed_arguments(get_db())
+        return disconnect_removed_arguments(get_db())
     except Exception:
         logger.exception("Failed to disconnect edges on removed arguments after refresh")
+        return []
 
-    return {"ok": True, **result, "disconnected_edges": disconnected}
+
+def refresh_function_source(name: str) -> dict:
+    """A function or glue node's "Refresh from file": re-read the one file
+    that defines *name*, after an edit made outside the GUI.
+
+    :func:`refresh_module` for one file, and it falls back to that when one
+    file is not enough (``registry.reload_source`` says when; also when
+    *name* is not loaded, as after a refresh of a file that did not import,
+    since then nothing records which file it was in).
+
+    Unlike a save from the code panel nothing is rolled back: the file is the
+    user's own edit, so a broken one is reported and left alone.
+    """
+    from scistack_gui.matlab import registry as matlab_registry
+    from scistack_gui.project import registry
+    from scistack_gui.services import glue_service
+
+    resolved = registry.resolve_function(name)
+    if "." in name:  # a library's function is `pkg.fn` (scifor.project.names)
+        return {"ok": False, "error": f"'{name}' comes from a library, not a project file."}
+    if resolved.language == "matlab":
+        path = resolved.fn.file_path
+    else:
+        path = glue_service._source_path(resolved.fn) if resolved.fn else None
+    if resolved.fn is not None and (path is None or path == Path()):
+        return {"ok": False, "error": f"'{name}' is built in; it has no file to refresh."}
+    logger.info("[refresh_function] %s (%s) from %s", name, resolved.language, path)
+
+    if resolved.language == "matlab":
+        error = matlab_registry.reload_source(path)
+        if error:
+            return {"ok": False, "error": error}
+    elif path is None or not registry.reload_source(path):
+        result = refresh_module()
+        if not result["ok"]:
+            return result
+
+    now = registry.resolve_function(name)
+    if now.fn is None:
+        logger.warning("[refresh_function] %s no longer loads: %s", name, now.reason)
+        return {"ok": False, "error": now.reason}
+    return {"ok": True, "disconnected_edges": _disconnect_removed_arguments()}

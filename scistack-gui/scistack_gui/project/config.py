@@ -360,6 +360,39 @@ def _fold_code_dir(project_root: Path, section: dict, key: str, modules: list) -
     return directory
 
 
+def listed_path(paths: list[Path], path: Path) -> "Path | None":
+    """*path* as *paths* spells it, or ``None``. Lexical (no ``stat``): the
+    callers' paths come from the config itself."""
+    key = os.path.normcase(str(_normalize(path)))
+    return next((p for p in paths if os.path.normcase(str(p)) == key), None)
+
+
+def track_new_code_file(config: SciStackConfig, path: Path) -> bool:
+    """Add a file the GUI just created to the loaded *config*, where the next
+    :func:`load_config` would put it. False when that cannot be told without
+    re-reading the config; the caller then does the full reload.
+
+    A ``.py`` in a GUI code directory is always discovered
+    (:func:`_fold_code_dir`). A ``.m`` is only when ``matlab.sources`` covers
+    the directory, which another ``.m`` already found there shows.
+    """
+    if _is_test_file(path):
+        return False
+    code_dirs = [d for d in (config.glue_dir, config.functions_dir) if d is not None]
+    home = next((d for d in code_dirs if _is_under(path, d)), None)
+    if home is None:
+        return False
+    if path.suffix == ".py":
+        files = config.modules
+    elif any(_is_under(p, home) for p in config.matlab_sources):
+        files = config.matlab_sources
+    else:
+        return False
+    if listed_path(files, path) is None:
+        files.append(path)
+    return True
+
+
 def load_config(project_path: Path | None, db_path: Path) -> SciStackConfig:
     """Load a SciStackConfig from the project's scistack.toml.
 
