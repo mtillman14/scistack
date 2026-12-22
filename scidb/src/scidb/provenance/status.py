@@ -143,10 +143,12 @@ VERDICT_LABELS = {
 # Reason kinds, in THE priority order (a run adds cancelled / stopped first).
 CANCELLED = "cancelled"
 STOPPED = "stopped"
+#: Only told (a chip, the status line): never a reason, so not in the order.
+NOT_SELECTED = "not_selected"
 REASON_ORDER = (CANCELLED, STOPPED, FAILED, MISSING, MISSING_INPUT, NOT_RUN, CODE_CHANGED, INPUTS_CHANGED)
 REASON_GLYPHS = {
     CANCELLED: "⏸", STOPPED: "⏸", FAILED: "✕", MISSING: "∅", MISSING_INPUT: "↓", NOT_RUN: "○",
-    CODE_CHANGED: "✎", INPUTS_CHANGED: "↑", WARNING: "⚠", EXCLUDED: "⊘", NEW: "＋",
+    CODE_CHANGED: "✎", INPUTS_CHANGED: "↑", WARNING: "⚠", EXCLUDED: "⊘", NEW: "＋", NOT_SELECTED: "◌",
 }
 
 #: Above this many planned locations per output the product is not built.
@@ -224,6 +226,8 @@ class VariableStatus:
     #: records this step did NOT make: another function's name, or None for a
     #: hand save. :func:`location_status` places them; a verdict never does.
     other_records: dict[str, tuple[str | None, dict]] = field(default_factory=dict, repr=False)
+    #: Expected locations the step's own selection leaves out (:func:`_not_selected`).
+    not_selected: list[dict] = field(default_factory=list, repr=False)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -293,7 +297,7 @@ class Reason:
             FAILED: "failed", MISSING: "missing", MISSING_INPUT: "missing input", NOT_RUN: "not run",
             CODE_CHANGED: "code changed", INPUTS_CHANGED: "inputs changed",
             WARNING: "warning" if self.count == 1 else "warnings",
-            EXCLUDED: "excluded", NEW: "new",
+            EXCLUDED: "excluded", NEW: "new", NOT_SELECTED: "not selected",
         }[self.kind]
         if self.kind in (CANCELLED, STOPPED, CODE_CHANGED, INPUTS_CHANGED) or self.count is None:
             if self.kind in (CODE_CHANGED, INPUTS_CHANGED) and self.count:
@@ -329,6 +333,9 @@ class StepVerdict:
     #: Where the warnings are (:func:`spread_across`), for the chip.
     warnings_across: "tuple[str, int] | None" = None
     excluded: int = 0
+    #: Expected locations the step's selection leaves out: told, never counted
+    #: (user decision D1, 2026-12-21).
+    not_selected: int = 0
     #: Counted locations (planned minus excluded minus new).
     counted: int = 0
     present: int = 0
@@ -350,7 +357,8 @@ class StepVerdict:
 
     def chip(self) -> str:
         """The node's ONE reason chip: the top reason, else warnings, else
-        exclusions (informational), else ``""``. ＋ new is a second chip
+        exclusions, else what the selection leaves out (both informational),
+        else ``""``. A step with no chip has no tooltip either. ＋ new is a second chip
         (:meth:`new_chip`), never folded in here."""
         if self.reasons:
             return self.reasons[0].text()
@@ -358,6 +366,8 @@ class StepVerdict:
             return self._warnings_text()
         if self.excluded:
             return Reason(EXCLUDED, self.excluded).text()
+        if self.not_selected:
+            return Reason(NOT_SELECTED, self.not_selected).text()
         return ""
 
     def _warnings_text(self) -> str:
@@ -381,6 +391,8 @@ class StepVerdict:
             parts.append(self._warnings_text())
         if self.excluded:
             parts.append(Reason(EXCLUDED, self.excluded).text())
+        if self.not_selected:
+            parts.append(Reason(NOT_SELECTED, self.not_selected).text())
         if self.new:
             parts.append(f"＋{self.new} new to process")
         return " · ".join(parts)
@@ -402,6 +414,7 @@ class StepVerdict:
                 else {"key": self.warnings_across[0], "count": self.warnings_across[1]}
             ),
             "excluded": self.excluded,
+            "not_selected": self.not_selected,
             "counted": self.counted,
             "present": self.present,
             "needs_running": self.needs_running,
@@ -1065,9 +1078,12 @@ def variable_status(
     *,
     variant: dict | None = None,
     location_filter: Any = None,
+    within: Any = None,
     timings: dict | None = None,
 ) -> VariableStatus:
-    """Every planned location of *variable* as *step* writes it."""
+    """Every planned location of *variable* as *step* writes it.
+    *location_filter*: only these. *within*: the part of it that is the tab's
+    scope, given when the rest is the step's own selection."""
     from scidb.provenance import findings as fnd
     from scidb.provenance import query as pq
     from scidb.provenance.outcomes import outcome_for
@@ -1183,6 +1199,10 @@ def variable_status(
         vs.notes.append(str(e))
         Log.warn(f"[status] {step.fn_name} -> {variable}: {e}")
         return vs
+    if within is not None:
+        vs.not_selected = _not_selected(
+            db, step, keys, [*planned, *(unloaded or [])], location_filter, within, variable
+        )
     if location_filter is not None:
         planned = [p for p in planned if location_filter.matches(p)]
     from scidb.store.key_roles import planning_keys as _planning_keys
@@ -1476,6 +1496,30 @@ def _failures_with_a_file(db, step: _Step, failures: list, records: dict[str, di
     return kept
 
 
+def _not_selected(db, step: _Step, keys, expected, selected, within, variable: str) -> list[dict]:
+    """The *expected* locations (planned ones and files on disk) that the
+    step's selection leaves out. One outside the tab's scope (*within*) is
+    another tab's, and an excluded one is ⊘ already: neither is listed."""
+    from scidb.store.exclusions import governing_exclusions
+
+    left: dict[tuple, dict] = {}
+    for place in expected:
+        loc = {k: str(place[k]) if place[k] is not None else None for k in keys if k in place}
+        if within.matches(loc) and not selected.matches(loc):
+            left.setdefault(_loc_key(loc, keys), loc)
+    locs = list(left.values())
+    found = governing_exclusions(
+        locs, list(db.dataset_schema_keys), db, variables=[variable, *step.inputs]
+    )
+    out = [loc for loc, ex in zip(locs, found, strict=True) if ex is None]
+    if out:
+        Log.info(
+            f"[status] {step.fn_name} -> {variable}: {len(out)} expected location(s) not "
+            f"selected, e.g. {_location_words(out[0])}"
+        )
+    return out
+
+
 def _new_files(step: _Step, keys, unloaded, at_loc, planned, location_filter) -> list[LocationStatus]:
     """*unloaded* files at locations no record has named yet, as ＋ new.
     ``_schema`` has never heard of them, so they are in no planned set."""
@@ -1709,7 +1753,8 @@ def step_status(
         inputs: the step's inputs as ``for_each`` takes them: the intent of
             a never-run node (its input types and PathInputs give the level).
         level: a stated iteration level (``SchemaLevel.from_stated`` shape).
-        locations: a ``locations=`` selection; the verdict is scoped to it.
+        locations: a ``locations=`` selection; the verdict is scoped to it,
+            and says how many expected locations it leaves out.
         variant: a variant selection (a card's ``selection``, or a
             branch-params pin) to judge one variant's records.
     """
@@ -1727,23 +1772,30 @@ def step_status(
     # verdict like a locations= selection does (key_scope.with_scope).
     from scidb.store import key_scope
 
+    from scifor.locations import LocationFilter
+
+    has_selection = not LocationFilter.of(locations).is_empty()
+    within = LocationFilter.of(key_scope.with_scope(None)) if has_selection else None
     locations = key_scope.with_scope(locations)
     if locations is not None:
-        from scifor.locations import LocationFilter
-
         flt = LocationFilter.of(locations)
         if flt.is_empty():
             flt = None
         elif key_scope.current():
             Log.info(f"[status] {step.fn_name}: counted within {key_scope.describe(key_scope.current())}")
     outs = [
-        variable_status(db, step, name, variant=variant, location_filter=flt, timings=timings)
+        variable_status(
+            db, step, name, variant=variant, location_filter=flt, within=within, timings=timings
+        )
         for name in step.outputs
     ]
     if not outs:
         outs = [VariableStatus(variable="", function_name=step.fn_name, keys=[], resolved=False,
                                notes=[f"{step.fn_name}: no output variable to judge"])]
     v = verdict_of(step.fn_name, outs, ever_ran=step.ever_ran)
+    # Here, not in verdict_of: a stored run (run_verdict) holds the tab's scope
+    # merged into its selection, so it cannot tell which of them left one out.
+    v.not_selected = len({_loc_key(loc, o.keys) for o in outs for loc in o.not_selected})
     v.level = step.level
     v.level_rule = step.level_rule
     v.notes.extend(n for n in step.notes if n not in v.notes)

@@ -92,6 +92,15 @@ second chip (`＋4 new · run to include`: it says what to do, because a ✅ on 
 never "0 of 0". `needs_running` is true for any ✕ ○ ＋ ↻ or a step that never
 ran; parity with `check_node_state` is pinned by tests.
 
+**A step's own location selection** (`step_status(locations=)`, 2026-12-21)
+narrows what is counted, and the verdict says what it leaves out:
+`not_selected`, a grey "◌ 3 not selected" chip when nothing matters more. It
+never turns the step red (user decision D1). A location outside the tab's
+"Within" is not listed, nor is an excluded one. A stored run's verdict has no
+`not_selected`: its `locations` hold the tab's scope merged in. The Data view is
+about the variable and ignores the selection. Tests:
+`scidb/tests/test_step_selection_status.py`.
+
 Resolved 5 of the plan said "a ✅ step flips to ○ N not run (new
 locations)"; the verdict rules ("new data never makes a finished step look
 broken") were taken as the later decision: it stays ✅ with `＋N new`, and the
