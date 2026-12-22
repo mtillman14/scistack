@@ -54,7 +54,7 @@ import itertools
 import math
 import time
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -423,6 +423,7 @@ def planned_locations(
     keys: list[str],
     *,
     variables: "list[str] | None" = None,
+    own: "Callable[[dict, list[str]], bool] | None" = None,
     max_planned: int = MAX_PLANNED,
 ) -> list[dict[str, Any]]:
     """The planned locations at *keys* (schema order), live from ``_schema``.
@@ -436,7 +437,9 @@ def planned_locations(
     3. **Ragged keys:** under each crossed combination (a condition), only
        the combinations of the ragged keys found there. A condition with none
        is ONE location that leaves the ragged keys out ("all trials"). An
-       absent key means every value; ``None`` means not recorded.
+       absent key means every value; ``None`` means not recorded. With
+       ``key_roles.ragged_shared`` off, "found" means *own(location, ragged
+       keys)* says so (:func:`_own_values`), not "found in any variable".
     4. **Not recorded is found, never expected:** every location of
        *variables*' records with a not-recorded key
        (``scidb.store.unrecorded.blank_combinations``) is added as is, never
@@ -446,7 +449,7 @@ def planned_locations(
     the whole dataset). Raises ``ValueError`` above *max_planned*.
     """
     from scidb.provenance.inventory import strata_of
-    from scidb.store.key_roles import PLANNING, RAGGED, key_roles
+    from scidb.store.key_roles import PLANNING, RAGGED, key_roles, ragged_shared
     from scidb.store.unrecorded import blank_combinations
 
     order = list(db.dataset_schema_keys)
@@ -472,11 +475,18 @@ def planned_locations(
 
     # 3: the ragged combinations found under each (group, condition).
     ragged_at: dict[tuple, list[tuple]] = {}
+    shared = not ragged or own is None or ragged_shared(db)
+    left_out: list[dict] = []
     if ragged:
         head = planning + crossed
         rank = {k: {v: i for i, v in enumerate(levels[k])} for k in ragged}
         for combo in db.distinct_schema_combinations(head + ragged):
             combo = tuple(str(v) for v in combo)
+            if not shared:
+                loc = dict(zip(head + ragged, combo))
+                if not own(loc, ragged):
+                    left_out.append(loc)
+                    continue
             ragged_at.setdefault(combo[: len(head)], []).append(combo[len(head):])
         for found in ragged_at.values():
             found.sort(key=lambda t: tuple(rank[k].get(v, 0) for k, v in zip(ragged, t)))
@@ -524,9 +534,44 @@ def planned_locations(
     Log.debug(
         f"[status] planned_locations({keys}): planning={planning} crossed={crossed} "
         f"ragged={ragged} groups={len(strata)} all-rows={n_all_rows} "
-        f"not-recorded={len(out) - n_before} -> {len(out)} location(s)"
+        f"not-recorded={len(out) - n_before} ragged_shared={shared} "
+        f"left-out={len(left_out)}{f' (e.g. {left_out[0]})' if left_out else ''} "
+        f"-> {len(out)} location(s)"
     )
     return out
+
+
+def _own_values(
+    db, variable: str, keys: list[str], *,
+    reads: "list[list[str]]" = (), presences: "dict[str, _InputPresence] | None" = None,
+    failures: list = (), files: "list[dict] | None" = None,
+) -> "Callable[[dict, list[str]], bool]":
+    """``own(location, ragged keys)`` for :func:`planned_locations`: whether
+    *variable* itself is expected there when ragged values are not shared.
+
+    It is where the variable has data, where its step can run (every input of
+    one entry of *reads* has data), where the step last FAILED (it saved
+    nothing, and must not vanish), and where one of its *files* is waiting.
+    Only a record or failure naming every ragged key says anything about one."""
+    from scidb.provenance.outcomes import outcome_for
+
+    known: dict[str, Any] = {}
+
+    def own(loc: dict, ragged: list[str]) -> bool:
+        if not known:
+            records = _records_by_location(db, variable)
+            known["data"] = _InputPresence(
+                {r: at for r, at in records.items() if all(at.get(k) is not None for k in ragged)}, keys, {}
+            )
+            known["failed"] = [o for o in failures if all(k in o.keys for k in ragged)]
+        return (
+            known["data"].newest_save(loc)[0]
+            or any(all(presences[x].newest_save(loc)[0] for x in inputs) for inputs in reads)
+            or outcome_for(known["failed"], loc) is not None
+            or any(_same_place(f, loc) for f in files or [])
+        )
+
+    return own
 
 
 #: Stands for a key a planned location leaves out (a ragged key's "all"
@@ -1031,31 +1076,6 @@ def variable_status(
     def _tick(phase: str, t0: float) -> None:
         timings[phase] = timings.get(phase, 0.0) + time.perf_counter() - t0
 
-    t0 = time.perf_counter()
-    try:
-        planned = planned_locations(db, keys, variables=[variable, *step.inputs])
-    except ValueError as e:
-        vs.resolved = False
-        vs.notes.append(str(e))
-        Log.warn(f"[status] {step.fn_name} -> {variable}: {e}")
-        return vs
-    if location_filter is not None:
-        planned = [p for p in planned if location_filter.matches(p)]
-    from scidb.store.key_roles import planning_keys as _planning_keys
-    from scidb.store.unrecorded import mixed_groups
-
-    vs.notes.extend(
-        mixed_groups(db, [variable, *step.inputs], keys,
-                     [k for k in _planning_keys(db) if k in keys])
-    )
-    _tick("planned", t0)
-
-    t0 = time.perf_counter()
-    exclusions = governing_exclusions(
-        planned, schema_keys, db, variables=[variable, *step.inputs]
-    )
-    _tick("exclusions", t0)
-
     # The step's own current records of this variable, projected onto keys.
     t0 = time.perf_counter()
     records = _records_by_location(db, variable)
@@ -1134,6 +1154,41 @@ def variable_status(
     t0 = time.perf_counter()
     unfinished = _unfinished_sites(step, keys, ran_at, produced, presences, variant)
     unloaded, files_known = _unloaded_files(db, step, len(at_loc))
+    _tick("states", t0)
+    # What one run reads: the step as wired now, or any one of its call sites
+    # (two uses of a function may read different variables).
+    reads = [r for r in (step.inputs, *step.site_inputs.values()) if r and set(r) <= set(presences)]
+
+    t0 = time.perf_counter()
+    try:
+        planned = planned_locations(
+            db, keys, variables=[variable, *step.inputs],
+            own=_own_values(db, variable, keys, reads=reads, presences=presences,
+                            failures=failures, files=unloaded),
+        )
+    except ValueError as e:
+        vs.resolved = False
+        vs.notes.append(str(e))
+        Log.warn(f"[status] {step.fn_name} -> {variable}: {e}")
+        return vs
+    if location_filter is not None:
+        planned = [p for p in planned if location_filter.matches(p)]
+    from scidb.store.key_roles import planning_keys as _planning_keys
+    from scidb.store.unrecorded import mixed_groups
+
+    vs.notes.extend(
+        mixed_groups(db, [variable, *step.inputs], keys,
+                     [k for k in _planning_keys(db) if k in keys])
+    )
+    _tick("planned", t0)
+
+    t0 = time.perf_counter()
+    exclusions = governing_exclusions(
+        planned, schema_keys, db, variables=[variable, *step.inputs]
+    )
+    _tick("exclusions", t0)
+
+    t0 = time.perf_counter()
     last_run = _as_naive_utc(step.last_run_utc)
     excluded_with_data: list[dict] = []
     excluded_with_input: list[tuple[dict, str]] = []  # (location, the input that has data)
@@ -1408,7 +1463,9 @@ def _at_saved_keys(db, vs: VariableStatus, step: "_Step", keys: list[str], locat
     schema_keys = list(db.dataset_schema_keys)
     saved = vs.saved_keys
     try:
-        planned = planned_locations(db, saved, variables=[variable])
+        planned = planned_locations(
+            db, saved, variables=[variable], own=_own_values(db, variable, saved)
+        )
     except ValueError as e:
         vs.notes.append(f"{variable}'s saved locations were not checked: {e}")
         Log.warn(f"[status] {step.fn_name} -> {variable}: {e}")
@@ -1799,7 +1856,7 @@ def _raw_status(db, name: str) -> VariableStatus:
         return vs
     from scidb.store.unrecorded import partial_keys
 
-    planned = planned_locations(db, keys, variables=[name])
+    planned = planned_locations(db, keys, variables=[name], own=_own_values(db, name, keys))
     partial = set(partial_keys(db, [name], keys).get(name, ()))
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in records.items():

@@ -273,7 +273,8 @@ def data_view(
     * ``outdated`` — one variable's cards, outdated or not;
     * ``cleanup_plan`` — every outdated variant with what deleting it removes;
     * ``roles`` — each schema key's role (crossed / planning / ragged) and
-      the one-sentence meaning of each role;
+      the one-sentence meaning of each role, and whether ragged values are
+      shared across variables;
     * ``cell`` — what made one cell's record(s) ("made by f v3 with …").
     """
     from scidb.inspect import Inspector
@@ -291,10 +292,14 @@ def data_view(
             raise ValueError("data_view part 'cell' needs a variable")
         out = cell_detail(db, variable, list(record_ids or []))
     elif part == "roles":
-        from scidb.store.key_roles import MEANINGS, key_roles
+        from scidb.store.key_roles import (
+            MEANINGS, RAGGED_OWN_WARNING, RAGGED_SHARED_MEANING, key_roles, ragged_shared,
+        )
 
         out = {"roles": key_roles(db), "meanings": dict(MEANINGS),
-               "schema_keys": list(db.dataset_schema_keys)}
+               "schema_keys": list(db.dataset_schema_keys),
+               "ragged_shared": ragged_shared(db),
+               "ragged_words": {"shared": RAGGED_SHARED_MEANING, "own": RAGGED_OWN_WARNING}}
     elif part == "view":
         from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
         from scidb.provenance.status import _producers

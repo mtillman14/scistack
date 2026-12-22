@@ -1087,6 +1087,20 @@ SCHEMA_KEY_ROLE = _core(
     bundle=BUNDLE_INTENT, kept="key roles: planning / ragged (declarations)",
 )
 
+# Whether a ragged value found in one variable is expected in all of them
+# (scidb.store.key_roles, the one owner; append-only, newest row is current).
+RAGGED_SHARED = _core(
+    "_ragged_shared",
+    """
+    CREATE TABLE IF NOT EXISTS _ragged_shared (
+        shared      BOOLEAN NOT NULL,
+        declared_at VARCHAR NOT NULL,
+        source      VARCHAR NOT NULL
+    )
+    """,
+    bundle=BUNDLE_INTENT, kept="ragged values shared across variables or not (declaration)",
+)
+
 # Each schema key's PARENT (scidb.store.schema_tree_store, the one owner;
 # scifor.schema.SchemaTree holds the rules). One row per key, the whole tree,
 # replaced as a unit. The tree is a default, never a firewall: a record may

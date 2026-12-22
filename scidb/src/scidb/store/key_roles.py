@@ -22,7 +22,12 @@ do: a step that pools all subjects behaves the same whatever the roles.
 
 **Declared explicitly, always.** Nothing is worked out from the data.
 
-Storage: ``_schema_key_role``, append-only; the newest row per key is current.
+One more setting, for the whole project (:func:`ragged_shared`): whether a
+ragged value found in ANY variable is expected in every variable (the default),
+or each variable is expected only at values of its own.
+
+Storage: ``_schema_key_role`` and ``_ragged_shared``, append-only; the newest
+row (per key) is current.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Iterable
 
 from scidb.model.log import Log
-from scidb.store.tables import SCHEMA_KEY_ROLE
+from scidb.store.tables import RAGGED_SHARED, SCHEMA_KEY_ROLE
 
 if TYPE_CHECKING:
     from scidb.store.database import DatabaseManager
@@ -49,6 +54,42 @@ MEANINGS = {
     PLANNING: "each combination of these keys has its own expected values",
     RAGGED: "only the values found under each condition are expected (e.g. trial counts)",
 }
+
+#: The project-wide setting's words: the checkbox, and what unticking costs.
+RAGGED_SHARED_MEANING = "A value found in any variable is expected in every variable"
+RAGGED_OWN_WARNING = (
+    "Each variable is expected only at values of its own. "
+    "Data that should exist but was never saved or found is not reported."
+)
+
+
+def ragged_shared(db: "DatabaseManager") -> bool:
+    """Whether a ragged value found in any variable is expected in every
+    variable. True when nothing is declared, or before the table exists."""
+    duck = getattr(db, "_duck", None)
+    if duck is None or not duck.table_exists(RAGGED_SHARED.name):
+        return True
+    row = duck.fetchone(
+        f"SELECT shared FROM {RAGGED_SHARED.name} ORDER BY declared_at DESC, rowid DESC LIMIT 1"
+    )
+    return True if row is None else bool(row[0])
+
+
+def set_ragged_shared(db: "DatabaseManager", shared: bool, source: str = "api") -> bool:
+    """Set :func:`ragged_shared`. Returns whether anything changed."""
+    before = ragged_shared(db)
+    if before == bool(shared):
+        return False
+    db._duck.execute(
+        f"INSERT INTO {RAGGED_SHARED.name} (shared, declared_at, source) VALUES (?, ?, ?)",
+        [bool(shared), datetime.now(timezone.utc).isoformat(), source],
+    )
+    words = {True: "on", False: "off"}
+    Log.info(
+        f"[key_roles] ragged values shared across variables: "
+        f"{words[before]} -> {words[bool(shared)]} (source={source})"
+    )
+    return True
 
 
 def key_roles(db: "DatabaseManager") -> dict[str, str]:

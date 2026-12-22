@@ -51,6 +51,8 @@ set_key_roles(get_database(), planning=["subject"], ragged=["trial"])
 
 With `subject` a planning key, levels are combined within each subject: if S01 has `t1, t2` and S02 has `t3`, the step plans three locations, not six. At least one key must stay crossed or ragged. Roles only change what is *expected*; runs, plots and statistics never read them. In the GUI, set them in the **Schema keys** dialog.
 
+A ragged value found in *any* variable is expected in every variable: 15 walking trials and 3 EMG trials leave 12 EMG trials missing. If your instruments record different trials, turn that off, for the whole project, with `set_ragged_shared(get_database(), False)` or the checkbox under **Ragged** in the dialog. Each variable is then expected only at values of its own, so data that should exist but was never saved or found is not reported.
+
 A record that leaves a key blank while others name it (one person was never tested with shoes off) is **not recorded** at that key, shown `—`: it is still processed, and it is expected only where it sits. The exact rule is in the repository's `docs/claude/planning-keys.md`.
 
 ## Each location's state

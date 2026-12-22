@@ -54,6 +54,28 @@ existed such records were never processed at all.
    variables' records with a not-recorded key is added as it is, never
    crossed with other values.
 
+### Ragged values: shared, or each variable's own (2026-12-21)
+
+One project-wide setting, `key_roles.ragged_shared` (the checkbox under
+**Ragged** in the Schema Keys dialog; on by default). It decides what "found
+there" means in step 3:
+
+| | "Found" means |
+|---|---|
+| **on** | any variable has the value under that condition |
+| **off** | `status._own_values` says so: the variable has data there, OR every input of one use of its step does, OR the step last failed there, OR a file is waiting there |
+
+- Off is for instruments that record different trials (15 GAITRite, 3 EMG). Its
+  cost: a value that should exist but was never saved or found is not reported.
+- "One use": a function used twice, reading A and reading B, is expected where
+  either use could run (`_Step.site_inputs`), not only where A and B both are.
+- An input saved above the ragged keys counts as present at each value; an own
+  record or failure must name every ragged key to count.
+- A condition where nothing is found is still one `(all)` location.
+- An exclusion at a value no longer expected is not listed; it stays stored.
+
+Tests: `scidb/tests/test_ragged_shared.py`.
+
 Two spellings, never confused:
 
 | In a location dict | Means | Shown |

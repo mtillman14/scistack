@@ -39,6 +39,8 @@ const NODE_W = 120
 const NODE_H = 38
 
 export type KeyRole = 'crossed' | 'planning' | 'ragged'
+/** scidb's words for the shared-values checkbox, and for leaving it unticked. */
+export interface RaggedWords { shared: string; own: string }
 const ROLE_ORDER: KeyRole[] = ['crossed', 'planning', 'ragged']
 const ROLE_LABEL: Record<KeyRole, string> = { crossed: 'Crossed', planning: 'Planning', ragged: 'Ragged' }
 
@@ -104,15 +106,19 @@ interface Props {
   roles: Record<string, KeyRole>
   /** scidb's sentence per role. */
   meanings: Record<string, string>
+  /** Project-wide: a ragged value found in any variable is expected in all. */
+  raggedShared: boolean
+  raggedWords: RaggedWords
   /** Something was written: the owner reads the schema again. */
   onSaved: (saved: DrawingSaved) => void
 }
 
-function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, onSaved }: Props) {
+function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, raggedShared: storedShared, raggedWords, onSaved }: Props) {
   const defaultKeys = useMemo(() => orders.find(o => o.name === 'default')?.keys ?? [], [orders])
   const [nodes, setNodes, onNodesChange] = useNodesState<KeyNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<CanvasEdge>([])
   const [roles, setRoles] = useState<Record<string, KeyRole>>({})
+  const [raggedShared, setRaggedShared] = useState(storedShared)
   const [selected, setSelected] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
@@ -124,13 +130,14 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, onSa
   const used = useMemo(() => new Set(usedKeys), [usedKeys])
 
   // (Re)draw from what is stored: on open and after every save.
-  const storedText = JSON.stringify([orders, branches, storedRoles, usedKeys])
+  const storedText = JSON.stringify([orders, branches, storedRoles, storedShared, usedKeys])
   useEffect(() => {
     const stored = graphOfSchema(orders, branches)
     const drawn = laidOut(stored)
     setNodes(drawn.nodes)
     setEdges(drawn.edges)
     setRoles({ ...storedRoles })
+    setRaggedShared(storedShared)
     setSelected(null)
     setMessage('')
     setBaseline(JSON.stringify(declarationOfGraph({ ...stored, nodes: defaultKeys })))
@@ -175,7 +182,7 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, onSa
   const keysChanged = JSON.stringify(declaration) !== baseline || Object.keys(renames).length > 0
   const roleOf = (id: string): KeyRole => roles[id] ?? 'crossed'
   const rolesChanged = nodes.some(n => roleOf(n.id) !== (n.data.origin ? storedRoles[n.data.origin] ?? 'crossed' : 'crossed'))
-  const changed = keysChanged || rolesChanged || plan.set.length > 0 || plan.remove.length > 0
+  const changed = keysChanged || rolesChanged || raggedShared !== storedShared || plan.set.length > 0 || plan.remove.length > 0
   const exact = useMemo(() => drawsExactly(orders), [orders])
   const isUsed = (n: KeyNode) => !!n.data.origin && used.has(n.data.origin)
 
@@ -239,6 +246,7 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, onSa
       chains: plan.set,
       planning: nodes.filter(n => roleOf(n.id) === 'planning').map(n => nameOf[n.id]),
       ragged: nodes.filter(n => roleOf(n.id) === 'ragged').map(n => nameOf[n.id]),
+      ragged_shared: raggedShared,
     }
     console.info('[SchemaCanvas] saving', body)
     try {
@@ -354,6 +362,20 @@ function Canvas({ orders, branches, usedKeys, roles: storedRoles, meanings, onSa
               <span><b>{ROLE_LABEL[role]}</b>: {meanings[role] ?? ''}</span>
             </label>
           ))}
+          {roleOf(selectedNode.id) === 'ragged' && (
+            <div style={{ marginLeft: 22 }}>
+              <label style={{ ...styles.row, marginTop: 0, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  data-testid="ragged-shared"
+                  checked={raggedShared}
+                  onChange={e => setRaggedShared(e.target.checked)}
+                />
+                <span>{raggedWords.shared} (all ragged keys)</span>
+              </label>
+              {!raggedShared && <div style={styles.note}>{raggedWords.own}</div>}
+            </div>
+          )}
         </div>
       )}
       {selectedEdge && (

@@ -103,6 +103,10 @@ _INTENT_LABELS: dict[str, tuple[str, str]] = {
         "key role declaration(s) (planning / ragged keys)",
         "declare them again (scidb.store.key_roles.set_key_roles, or the Schema Keys dialog)",
     ),
+    "_ragged_shared": (
+        "ragged-value setting(s)",
+        "set it again (scidb.store.key_roles.set_ragged_shared, or the Schema Keys dialog)",
+    ),
     "_schema_key_expectation": (
         "schema key expectation setting(s)",
         "set them again (scidb set-key, or the Expected locations popup)",
@@ -131,6 +135,7 @@ def _value_free(schema_keys: list[str]) -> "dict[str, tuple[str | None, list[str
     return {
         "_schema_key_type": (None, []),
         "_schema_key_role": (None, []),
+        "_ragged_shared": (None, []),
         # Shared / per parent is about the key; the declared values are the data's.
         "_schema_key_expectation": (None, ["declared_values"]),
         "_expectation_mark": (names_no_value, []),

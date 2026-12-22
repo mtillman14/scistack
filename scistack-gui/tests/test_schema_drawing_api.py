@@ -107,3 +107,14 @@ def test_the_proposal_names_the_keys_records_use(client, populated_db):
     r = client.post("/api/project/schema-keys/proposal", json={})
     assert r.status_code == 200, r.text
     assert r.json()["used_keys"] == ["subject", "session"]
+
+
+def test_ragged_shared_is_saved_and_left_alone_when_not_sent(client, populated_db):
+    def shared():
+        return client.post("/api/data-view", json={"part": "roles"}).json()["ragged_shared"]
+
+    assert shared() is True
+    assert client.post(URL, json={"ragged": ["session"], "ragged_shared": False}).json()["ok"] is True
+    assert shared() is False
+    client.post(URL, json={"ragged": ["session"]})
+    assert shared() is False

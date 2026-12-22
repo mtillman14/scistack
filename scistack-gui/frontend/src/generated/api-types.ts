@@ -2045,6 +2045,7 @@ export interface SchemaDrawingSave {
   keys?: string[] | string[][] | null
   planning?: string[]
   ragged?: string[]
+  ragged_shared?: boolean | null
   remove?: string[]
   renames?: {
     [k: string]: string

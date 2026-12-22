@@ -11,6 +11,19 @@ steps (clicks in the GUI), and what you should see.
 
 ---
 
+## Ragged values: expected in every variable, or not (2026-12-21, unchecked)
+
+1. AbilityForLife project: open the Schema Keys dialog and click `trial`. Under
+   **Ragged** there is a ticked box, "A value found in any variable is expected
+   in every variable (all ragged keys)".
+2. Note the Data view's footers (RawEMG was 14/26 on the Dec 13 copy).
+3. Untick it: a sentence says what is no longer reported. **Save**.
+4. RawEMG reads 14/14 and its "missing input" chip is gone. PLT005 trials 1-3 of
+   SegmentedEMG still show as not run. The location picker has the same totals.
+5. Tick it again and save: the first footers are back.
+
+---
+
 ## The location picker and the Data view agree (2026-12-21, unchecked)
 
 What changed: the picker (Plot Studio, Try) lists the same locations as the Data
