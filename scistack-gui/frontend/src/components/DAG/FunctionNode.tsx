@@ -588,7 +588,7 @@ function PipelineFunctionNode({ id, data }: Props) {
         {data.label}
       </div>
 
-      {data.verdict && (data.verdict.chip || data.verdict.new_chip) && (
+      {data.verdict && (data.verdict.chip || data.verdict.mixed_chip || data.verdict.new_chip) && (
         <div style={styles.verdictRow}>
           {data.verdict.chip && (
             <button
@@ -604,6 +604,21 @@ function PipelineFunctionNode({ id, data }: Props) {
               }}
             >
               {data.verdict.chip}
+            </button>
+          )}
+          {data.verdict.mixed_chip && (
+            <button
+              type="button"
+              className="nodrag"
+              data-testid="mixed-chip"
+              style={{ ...styles.verdictChip, ...CHIP_TONES.warning }}
+              title={verdictTitle(data.verdict) + '\nClick to see them and delete the leftovers.'}
+              onClick={e => {
+                e.stopPropagation()
+                openDataView({ variables: data.verdict?.mixed_variables ?? null, functionName: data.label })
+              }}
+            >
+              {data.verdict.mixed_chip}
             </button>
           )}
           {data.verdict.new_chip && (

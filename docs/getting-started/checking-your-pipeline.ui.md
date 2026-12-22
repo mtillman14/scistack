@@ -16,6 +16,8 @@ A second chip, **＋4 new · run to include**, means new data arrived after the 
 
 A grey chip, **◌ 3 not selected**, means the step's settings limit it to some locations (for example one subject) and leave out three it would otherwise run. The step is judged only on the locations it is set to run, so it can be green. Click the chip to see whether another step saved data at the ones left out.
 
+An amber chip, **⚠ 2 trials mixed**, means two trials hold results from more than one save: two functions saved there, or an edited function returned fewer cycles than before and the extra old ones stayed. The next step reads all of them. Click the chip, then **Delete leftovers…**, to keep only the newest save at each trial. It shows what goes first, and Ctrl Z undoes it.
+
 The chip sits on top of the node's colour (see [What the colours mean](../gui/process.md#what-the-colours-mean)): the colour says *whether* the step needs running, the chip says *why*.
 
 /// info | 📷 Screenshot

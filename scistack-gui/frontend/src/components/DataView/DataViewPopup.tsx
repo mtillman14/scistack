@@ -218,6 +218,16 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
     if (done) { setSelected(null); setVariant(undefined); load() }
   }
 
+  // Everything at the mixed places but each one's newest save.
+  const deleteLeftovers = async (col: Column) => {
+    const mixed = col.mixed
+    if (!mixed) return
+    const done = await planAndDelete(
+      `${col.variable} left over at ${mixed.places} place(s), keeping the newest save (${mixed.keeps.join(', ')})`,
+      { variable: col.variable, record_ids: mixed.leftover_ids }, 'left over from an earlier run')
+    if (done) { setSelected(null); load() }
+  }
+
   const renderRow = (row: Row): JSX.Element[] => {
     const open = expanded.has(row.id)
     const out = [
@@ -360,6 +370,17 @@ export default function DataViewPopup({ request, onClose }: { request: DataViewR
             )}
           </div>
         )}
+        {columns.filter(c => c.mixed).map(c => (
+          <div key={c.variable} style={styles.mixedLine} data-testid="mixed-line">
+            <span>⚠ {c.mixed!.notes.join(' ')}</span>
+            <button
+              type="button"
+              style={{ ...styles.action, ...styles.danger }}
+              title={`Keeps the newest save at each place (${c.mixed!.keeps.join(', ')}) and deletes the rest, with everything computed from it. Shows what goes first.`}
+              onClick={() => deleteLeftovers(c)}
+            >Delete leftovers…</button>
+          </div>
+        ))}
         {error && <div style={styles.error}>{error}</div>}
         {!reply && !error && <div style={styles.muted}>Loading…</div>}
         {reply && table && (
@@ -693,6 +714,7 @@ const styles: Record<string, React.CSSProperties> = {
   locHead: { textAlign: 'left', position: 'sticky', top: 0, background: '#fff', padding: 4, minWidth: 180 },
   colHead: { position: 'sticky', top: 0, background: '#fff', padding: '4px 2px', verticalAlign: 'bottom', width: 26 },
   colHeadLink: { cursor: 'pointer' },
+  mixedLine: { display: 'flex', alignItems: 'center', gap: 12, padding: '4px 12px', borderBottom: '1px solid #fcd34d', background: '#fffbeb', color: '#92400e', fontSize: 12 },
   kindLine: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, padding: '4px 12px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc', fontSize: 12 },
   variantBox: { display: 'inline-flex', alignItems: 'center', gap: 6 },
   variantSelect: { fontSize: 12, padding: '1px 4px', border: '1px solid #cbd5e1', borderRadius: 4, background: '#fff' },

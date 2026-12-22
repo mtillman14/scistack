@@ -4583,6 +4583,30 @@ def replaced_by_another_site(duck, variable_name: str, site_of: "dict[str, str]"
     return out
 
 
+def current_pipeline_records(duck, variable_name: str) -> list[tuple]:
+    """``[(record_id, schema_id, invocation_id, function_name, variant_key)]``:
+    the CURRENT records of a variable that a function saved (no hand saves)."""
+    pick = [_VERDICT_COLUMNS.index(c) for c in (
+        "record_id", "schema_id", "invocation_id", "function_name", "variant_key")]
+    fn, current = _VERDICT_COLUMNS.index("function_name"), _VERDICT_COLUMNS.index("is_current")
+    return [
+        tuple(row[i] for i in pick)
+        for row in _current_record_rows(duck, [variable_name])
+        if row[current] and row[fn] not in (None, SAVE_FUNCTION_NAME)
+    ]
+
+
+def iteration_levels_batch(duck, invocation_ids) -> dict:
+    """``{invocation_id: frozenset(schema keys the call iterated)}``; absent
+    when the call recorded no level."""
+    rows = _chunked_in(
+        duck,
+        "SELECT invocation_id, iteration_level FROM _invocation WHERE invocation_id IN ({ph})",
+        list(dict.fromkeys(invocation_ids)),
+    )
+    return {inv: frozenset(level) for inv, level in rows if level is not None}
+
+
 def current_record_counts(duck) -> dict:
     """``{variable type: N}``: how many records of each type are CURRENT, by
     THE rule (``scidb_current_record()``, :func:`current_record_ids`): what a

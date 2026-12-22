@@ -102,6 +102,7 @@ def data_view(
     *resolve_class* (name -> variable class) filter its rows.
     """
     from scidb.model.figure_identity import is_figure_type
+    from scidb.provenance.mixed import cleanup_of
     from scidb.provenance.query import variable_type_edges, variable_types_in_pipeline_order
 
     t0 = time.perf_counter()
@@ -137,6 +138,9 @@ def data_view(
             continue
         timings[name] = time.perf_counter() - t1
         columns.append({**_column(vs, schema_keys), "data_kind": _data_kind(db, name)})
+        if variables is not None:
+            # Results of more than one save at one place (scidb.provenance.mixed).
+            columns[-1]["mixed"] = cleanup_of(db, name)
         if variant is not None:
             table = focused_table(db, vs, where=where, resolve_class=resolve_class)
     focused = variables is not None

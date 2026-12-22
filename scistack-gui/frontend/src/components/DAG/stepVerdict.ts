@@ -26,6 +26,9 @@ export interface StepVerdict {
   status_line: string
   chip: string
   new_chip: string
+  /** `⚠ 2 trials mixed`: results of more than one save at one place. */
+  mixed_chip: string
+  mixed_variables: string[]
   reasons: VerdictReason[]
   new: number
   warnings: number

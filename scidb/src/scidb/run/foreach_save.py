@@ -144,6 +144,14 @@ def _save_results(
     if state.run_recorder is not None:
         state.run_recorder.saved(report.run_id, report.total_saved)
         _check_findings(report, state, db)
+    if report.graph_records:
+        from scidb.provenance.mixed import warn_after_save
+
+        warn_after_save(
+            db,
+            plan.output_names,
+            {g.invocation_id for g in report.graph_records if g.invocation_id},
+        )
 
     batch_total_elapsed = time.perf_counter() - batch_start_time
     _journal = Log.current_run()

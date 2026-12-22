@@ -49,6 +49,9 @@ export interface Column {
   notes: string[]
   /** What the data is; absent from an older backend. */
   data_kind?: DataKind
+  /** Places holding results of more than one save, and what a clean-up
+   *  deletes (scidb `mixed.cleanup_of`). Only for asked-for variables. */
+  mixed?: { places: number; notes: string[]; keeps: string[]; leftover_ids: string[] } | null
   error?: string
 }
 

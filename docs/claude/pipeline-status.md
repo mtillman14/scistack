@@ -103,6 +103,18 @@ about the variable and ignores the selection. The GUI passes the node's saved
 (`attach_step_verdicts`, `graph_service._on_their_own_canvas`). Tests:
 `scidb/tests/test_step_selection_status.py`, `scistack-gui/tests/test_steps_to_check.py`.
 
+**Mixed results** (`StepVerdict.mixed`, `mixed_chip`, 2026-12-21, owner
+`scidb.provenance.mixed`): a step that returns several results per call (a trial
+split into cycles) replaces only those it returns again, and the rest stay
+current. So a place holds results of two functions, or cycles left over from an
+earlier run that returned more, and the next step reads all of them. Records are
+compared within one `variant_key`, so Parameter values side by side are not a
+mix. Its own chip (`⚠ 2 trials mixed`), so a reason never hides it, and never
+part of the word: running the step again removes nothing. Also a `mixed_saves`
+problem in the run report, a `[mixed]` WARN after the save, and "Delete
+leftovers…" in the Data view (`mixed.cleanup_of`: all but each place's newest
+save). Tests: `scidb/tests/test_mixed_saves.py`.
+
 Resolved 5 of the plan said "a ✅ step flips to ○ N not run (new
 locations)"; the verdict rules ("new data never makes a finished step look
 broken") were taken as the later decision: it stays ✅ with `＋N new`, and the

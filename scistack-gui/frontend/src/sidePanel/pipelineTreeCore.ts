@@ -18,6 +18,7 @@ export interface WireVerdict {
   status_line: string
   chip: string
   new_chip: string
+  mixed_chip?: string
   reasons: { kind: string; count: number | null; text: string; locations?: Record<string, string>[] }[]
   needs_running: boolean
 }
@@ -109,7 +110,7 @@ export function stepRows(graph: GraphPayload): StepRow[] {
   const vars = new Map((graph.nodes ?? []).filter(n => n.type === 'variableNode').map(n => [n.data.label ?? '', n]))
   return stepsInOrder(graph).map(n => {
     const v = n.data.verdict
-    const chips = [v?.chip, v?.new_chip].filter(Boolean).join(' · ')
+    const chips = [v?.chip, v?.mixed_chip, v?.new_chip].filter(Boolean).join(' · ')
     return {
       nodeId: n.id,
       label: n.data.label ?? n.id,

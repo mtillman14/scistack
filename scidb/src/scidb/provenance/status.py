@@ -336,6 +336,10 @@ class StepVerdict:
     #: Expected locations the step's selection leaves out: told, never counted
     #: (user decision D1, 2026-12-21).
     not_selected: int = 0
+    #: Places this step saved at that hold results of more than one save
+    #: (``scidb.provenance.mixed``). Never part of the word: running the step
+    #: again does not remove them.
+    mixed: list = field(default_factory=list)
     #: Counted locations (planned minus excluded minus new).
     counted: int = 0
     present: int = 0
@@ -381,6 +385,15 @@ class StepVerdict:
         contradictory without it."""
         return f"＋{self.new} new · run to include" if self.new else ""
 
+    def mixed_chip(self) -> str:
+        """``⚠ 2 trials mixed``: its own chip, so a reason never hides it."""
+        if not self.mixed:
+            return ""
+        keys = {(list(m.location) or ["place"])[-1] for m in self.mixed}
+        key = keys.pop() if len(keys) == 1 else "place"
+        n = len({tuple(m.location.items()) for m in self.mixed})
+        return f"{REASON_GLYPHS[WARNING]} {n} {key if n == 1 else _plural(key)} mixed"
+
     def status_line(self) -> str:
         """``✅ Succeeded · 40 of 40 present · ＋4 new to process``: THE line."""
         parts = [f"{self.glyph} {self.label}"]
@@ -393,6 +406,8 @@ class StepVerdict:
             parts.append(Reason(EXCLUDED, self.excluded).text())
         if self.not_selected:
             parts.append(Reason(NOT_SELECTED, self.not_selected).text())
+        if self.mixed:
+            parts.append(self.mixed_chip())
         if self.new:
             parts.append(f"＋{self.new} new to process")
         return " · ".join(parts)
@@ -406,6 +421,8 @@ class StepVerdict:
             "status_line": self.status_line(),
             "chip": self.chip(),
             "new_chip": self.new_chip(),
+            "mixed_chip": self.mixed_chip(),
+            "mixed_variables": sorted({m.variable for m in self.mixed}),
             "reasons": [r.to_dict() for r in self.reasons],
             "new": self.new,
             "warnings": self.warnings,
@@ -1772,10 +1789,12 @@ def step_status(
     # verdict like a locations= selection does (key_scope.with_scope).
     from scidb.store import key_scope
 
+    from scidb.provenance.mixed import notes_of
     from scifor.locations import LocationFilter
 
     has_selection = not LocationFilter.of(locations).is_empty()
-    within = LocationFilter.of(key_scope.with_scope(None)) if has_selection else None
+    tab = LocationFilter.of(key_scope.with_scope(None))
+    within = tab if has_selection else None
     locations = key_scope.with_scope(locations)
     if locations is not None:
         flt = LocationFilter.of(locations)
@@ -1796,6 +1815,8 @@ def step_status(
     # Here, not in verdict_of: a stored run (run_verdict) holds the tab's scope
     # merged into its selection, so it cannot tell which of them left one out.
     v.not_selected = len({_loc_key(loc, o.keys) for o in outs for loc in o.not_selected})
+    v.mixed = _mixed(db, step, tab)
+    v.notes.extend(notes_of(v.mixed))
     v.level = step.level
     v.level_rule = step.level_rule
     v.notes.extend(n for n in step.notes if n not in v.notes)
@@ -1815,6 +1836,21 @@ def step_status(
         total=time.perf_counter() - t_all,
     )
     return v
+
+
+def _mixed(db, step: _Step, tab) -> list:
+    """The mixed places *step* saved part of, inside the caller's tab. Its own
+    selection does not narrow them: what it saved elsewhere is still there."""
+    from scidb.provenance.mixed import mixed_saves
+
+    return [
+        m
+        for name in step.outputs
+        for m in mixed_saves(db, name)
+        if step.fn_name in m.saved
+        and (step.invocation_ids is None or m.invocation_ids & step.invocation_ids)
+        and (tab.is_empty() or tab.matches(m.location))
+    ]
 
 
 def run_verdict(db: "DatabaseManager", run_id: str, fn_registry: dict | None = None) -> StepVerdict:

@@ -127,6 +127,10 @@ dropped location also gets a `_run_outcome` row, `outcome='not_saved'`,
 batch's reference columns are its FIRST item's, so if the odd one out comes
 first, the others are the ones reported (with "unexpected keys").
 
+**Mixed results** (`mixed_saves`, a problem, 2026-12-21): a place this run
+saved at also holds results of another function or of an earlier run
+(`scidb.provenance.mixed`, `pipeline-status.md`).
+
 **Numbered by row order** (`numbered_by_row`, a problem, 2026-12-21): a file
 loader run with `distribute`. The condition and the wording are
 `scifor.distribute.row_order_warning`; the run's log (WARN), this report and

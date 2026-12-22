@@ -739,6 +739,8 @@ def _summary_attention(
         ))
     for by_row in _row_order_warnings(db._duck, graph):
         out.append(Attention(PROBLEM, "numbered_by_row", by_row))
+    for mixed in _mixed_saves(db, s.output_types, graph):
+        out.append(Attention(PROBLEM, "mixed_saves", mixed))
     if s.settings.get("save") is False:
         out.append(Attention(NOTE, "draft", "This was a draft run (save=False): nothing was stored."))
     elif s.computed and not s.saved_records:
@@ -756,6 +758,16 @@ def _summary_attention(
     # (status.run_verdict) answers "what is still missing" with the planned
     # locations instead. _expectation_attention stays for the CLI (fence).
     return out
+
+
+def _mixed_saves(db: "DatabaseManager", variables, graph: _RunGraph) -> list[str]:
+    """The places this run saved at whose results are mixed NOW."""
+    from scidb.provenance.mixed import mixed_saves, notes_of
+
+    mine = set(graph.invocation_ids)
+    return notes_of(
+        m for name in variables or () for m in mixed_saves(db, name) if m.invocation_ids & mine
+    )
 
 
 def _row_order_warnings(duck, graph: _RunGraph) -> list[str]:
