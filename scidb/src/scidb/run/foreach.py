@@ -1057,7 +1057,9 @@ def _for_each_execute(
     # Per-iteration glue: one runner per param, which also counts its calls
     # and time for the summary line after the loop (glue.PerIterationGlue).
     _per_combo_glue = _glue.per_iteration_glue(
-        state.per_combo_glue, state.current_schema_keys
+        state.per_combo_glue,
+        state.current_schema_keys,
+        dict_params=state.mapping_inputs or (),
     )
     # PathInput-fed glue: once per distinct resolved path (glue.PerPathGlue).
     # Kept on `state` so the loop can log each one's hit/miss summary after.

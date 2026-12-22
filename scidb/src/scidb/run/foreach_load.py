@@ -146,9 +146,7 @@ def _resolve_mapping_inputs(
     for param_name, var_spec in inputs.items():
         # Only a bulk-loaded frame can be reassembled here; a PerComboLoader
         # returns whatever load() gives it, which is already the dict.
-        loaded = loaded_inputs.get(param_name)
-        if isinstance(loaded, Fixed):
-            loaded = loaded.data  # Fixed re-wraps the loaded frame
+        loaded = _mapping_frame(loaded_inputs.get(param_name))
         if not isinstance(loaded, pd.DataFrame):
             continue
         candidate = var_spec
@@ -171,11 +169,45 @@ def _resolve_mapping_inputs(
 
     if result:
         Log.info(
-            "dict-valued input(s) will be rebuilt per combo: "
+            "dict-valued input(s), delivered as dicts unless as_table: "
             + ", ".join(
                 f"'{name}' ({len(cols)} key(s))" for name, cols in sorted(result.items())
             )
         )
+    return result
+
+
+def _mapping_frame(loaded: Any) -> Any:
+    """The frame of an input :func:`_resolve_mapping_inputs` marked. Never
+    ``getattr(loaded, "data")``: a dict field may be named ``data``."""
+    return loaded.data if isinstance(loaded, Fixed) else loaded
+
+
+def _mapping_inputs_after_glue(
+    mapping_inputs: dict[str, list[str]],
+    columns_before: dict[str, list[str]],
+    loaded_inputs: dict[str, Any],
+) -> dict[str, list[str]]:
+    """``mapping_inputs`` once whole-table glue has reshaped the frames.
+
+    A column the glue added is a field of each record. When it kept none of
+    the original fields the frame is the glue's own, so the mark is dropped
+    and the function gets the frame.
+    """
+    result: dict[str, list[str]] = {}
+    for param, cols in mapping_inputs.items():
+        frame = _mapping_frame(loaded_inputs[param])
+        before = columns_before[param]
+        kept = [c for c in cols if c in frame.columns]
+        added = [
+            c for c in frame.columns if c not in before and not str(c).startswith("__")
+        ]
+        if not kept:
+            Log.info(f"[glue] '{param}': no original dict field is left, delivered as a table")
+            continue
+        if added:
+            Log.info(f"[glue] '{param}': added field(s) {added} to each dict record")
+        result[param] = kept + added
     return result
 
 

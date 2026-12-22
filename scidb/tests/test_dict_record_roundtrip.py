@@ -136,26 +136,132 @@ def test_column_selection_still_selects_columns(db):
     assert not isinstance(received[0], dict)
 
 
-def test_coarser_iteration_still_aggregates_to_a_frame(db):
-    """Two records under one combo have no single dict to collapse into."""
+def _run(fn, spec=RawEmg, outputs=(Envelope,), **options):
+    for_each(fn, {"emg": spec}, list(outputs), subject=[1], **options)
+
+
+def test_coarser_iteration_gives_a_list_of_dicts(db):
+    """One call over several struct records gets all of them as dicts; only
+    as_table and a column selection give anything else."""
+    import pandas as pd
+
     for trial in (1, 2):
         RawEmg.save(
-            {"RHAM": np.array([float(trial)]), "RVL": np.array([0.0])},
+            {"RHAM": np.arange(trial + 1.0), "RVL": np.array([0.0])},
             subject=1,
             trial=trial,
         )
-
     received = []
-    for_each(
+
+    def keep(emg):
+        received.append(emg)
+        return 0.0
+
+    _run(keep, save=False)
+    _run(keep, save=False, as_table=True)
+    _run(keep, RawEmg["RHAM"], save=False)
+
+    records, table, column = received
+    assert [type(r) for r in records] == [dict, dict]
+    assert [r["RHAM"].tolist() for r in records] == [[0.0, 1.0], [0.0, 1.0, 2.0]]
+    assert isinstance(table, pd.DataFrame) and "trial" in table.columns
+    assert not (isinstance(column, list) and isinstance(column[0], dict))
+
+
+def test_nested_dict_records_follow_the_same_rule(db):
+    class NestedRec(BaseVariable):
+        pass
+
+    recs = [{"L": {"peak": float(t)}, "n": t} for t in (1, 2)]
+    for t, rec in zip((1, 2), recs, strict=True):
+        NestedRec.save(rec, subject=1, trial=t)
+    received = []
+    _run(lambda emg: received.append(emg) or 0.0, NestedRec, save=False)
+    assert received == [recs]
+
+
+def test_dict_record_saved_at_no_location_is_a_dict(db):
+    RawEmg.save({"RHAM": 1.0, "RVL": 2.0})
+    Envelope.save(1.0, subject=1, trial=1)
+    received = []
+    _run(lambda emg: received.append(emg) or 0.0, save=False)
+    assert received == [{"RHAM": 1.0, "RVL": 2.0}]
+
+
+def test_a_grown_set_of_records_reruns_with_all_of_them(db):
+    """Five trials done, five added: the step runs with all ten. It is skipped
+    only when none of the ten changed."""
+    calls = []
+
+    def count(emg):
+        calls.append(len(emg))
+        return float(len(emg))
+
+    def save_trials(trials, value=0.0):
+        for t in trials:
+            RawEmg.save({"RHAM": t + value, "RVL": 0.0}, subject=1, trial=t)
+
+    save_trials(range(1, 6))
+    _run(count)
+    _run(count)
+    assert calls == [5]
+    save_trials(range(6, 11))
+    _run(count)
+    _run(count)
+    assert calls == [5, 10]
+    save_trials([3], value=100.0)
+    _run(count)
+    _run(count)
+    assert calls == [5, 10, 10]
+
+
+def _two_trials():
+    for trial in (1, 2):
+        RawEmg.save({"RHAM": float(trial), "RVL": 0.0}, subject=1, trial=trial)
+
+
+def test_whole_table_glue_columns_are_fields_of_each_dict(db):
+    from scidb.run.glue import GlueSpec
+
+    def glue_double(df):
+        return df.assign(double=df["RHAM"] * 2)
+
+    # A field named "data" must not be mistaken for a wrapper's .data.
+    for trial in (1, 2):
+        RawEmg.save({"RHAM": float(trial), "data": 0.0}, subject=1, trial=trial)
+    received = []
+    _run(
         lambda emg: received.append(emg) or 0.0,
-        {"emg": RawEmg},
-        [Envelope],
-        subject=[1],
+        glue={"emg": GlueSpec(name="glue_double", fn=glue_double, whole_table=True)},
         save=False,
     )
+    assert [r["double"] for r in received[0]] == [2.0, 4.0]
+    assert set(received[0][0]) == {"RHAM", "data", "double"}
 
-    assert len(received) == 1
-    assert not isinstance(received[0], dict)
+
+def test_per_iteration_glue_may_not_change_the_number_of_dicts(db, caplog):
+    """A table's rows were protected from glue; its replacement, a list of
+    dicts, must be too, or a glue could drop trials silently."""
+    from scidb.run.glue import GlueSpec
+
+    def glue_rename(records):
+        return [{"ham": r["RHAM"]} for r in records]
+
+    def glue_first(records):
+        return records[:1]
+
+    _two_trials()
+    received = []
+
+    def keep(emg):
+        received.append(emg)
+        return 0.0
+
+    _run(keep, glue={"emg": GlueSpec(name="glue_rename", fn=glue_rename)}, save=False)
+    assert received == [[{"ham": 1.0}, {"ham": 2.0}]]
+    _run(keep, glue={"emg": GlueSpec(name="glue_first", fn=glue_first)}, save=False)
+    assert len(received) == 1  # the function was never called
+    assert "given 2 records and returned 1 record(s)" in caplog.text
 
 
 # ---------------------------------------------------------------------------

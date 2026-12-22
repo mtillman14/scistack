@@ -469,7 +469,7 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
     % (sciduckdb multi_column mode). Python resolves this from the stored
     % dtype metadata -- MATLAB cannot tell a struct record apart from a
     % one-row table once the spread columns arrive, so scidb states it and
-    % the scifor loop rebuilds the struct per combo. See
+    % the scifor loop delivers a struct (one record) or struct array. See
     % scidb._resolve_mapping_inputs / DatabaseManager.mapping_data_columns.
     mapping_inputs = struct();
     try
@@ -498,13 +498,13 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
                 numel(mapping_inputs.(mi_names{mi})));
         end
         scifor.Log.info(sprintf( ...
-            'struct-valued input(s) rebuilt per combo: %s', ...
+            'struct-valued input(s), delivered as structs unless as_table: %s', ...
             strjoin(mi_parts, ', ')));
     end
 
     % Everything from here to the scifor loop is pure Python->MATLAB
     % conversion, and it used to be silent: the last INFO before it is
-    % 'struct-valued input(s) rebuilt per combo' and the next one comes from
+    % 'struct-valued input(s), delivered as structs ...' and the next one comes from
     % +scifor/for_each.m once the loop is already running.  A slow
     % conversion -- a GB-scale array input crossing the bridge -- therefore
     % looked exactly like a hang, with no way to tell which phase owned the
@@ -2163,9 +2163,9 @@ function [transforms, stats, iter_stats] = build_glue_transforms(py_path_glue, p
             % The value crosses as a save does (to_python) and returns as a
             % load does (from_python); the chain, its contract and its call
             % count are Python's (scidb.run.glue.PerIterationGlue).
-            transforms.(param) = @(v) scidb.internal.from_python( ...
+            transforms.(param) = @(v) restack_structs(v, scidb.internal.from_python( ...
                 py.scimatlab.bridge.apply_iteration_glue( ...
-                prep_handle, param, scidb.internal.to_python(v)));
+                prep_handle, param, scidb.internal.to_python(v))));
             continue;
         end
         if ~isfield(handles, param)
@@ -2195,6 +2195,37 @@ function out = iteration_glue_matlab(value, chain, param, schema_keys, counter)
     end
     counter('n') = counter('n') + 1;
     counter('seconds') = counter('seconds') + toc(t0);
+    % Several struct records arrive as a struct array: one result each, the
+    % same contract a table's rows have (Python: PerIterationGlue).
+    if isstruct(value) && ~isscalar(value)
+        if istable(out)
+            n_out = height(out);
+        else
+            n_out = numel(out);
+        end
+        if n_out ~= numel(value)
+            error('scidb:glue:rowsChanged', ['glue on ''%s'' was given %d ' ...
+                'records and returned %d. A glue node may change the fields ' ...
+                'but not the number of records; use a function node with a ' ...
+                'saved output for anything that reduces them.'], ...
+                param, numel(value), n_out);
+        end
+    end
+end
+
+
+function out = restack_structs(value, out)
+%RESTACK_STRUCTS  A struct array crosses to Python as a list of dicts and
+%   returns as a cell of structs: make it a struct array again, so Python glue
+%   hands the function the form it would have had without the glue.
+    if isstruct(value) && ~isscalar(value) && iscell(out) ...
+            && all(cellfun(@(x) isstruct(x) && isscalar(x), out(:)))
+        try
+            out = vertcat(out{:});
+        catch
+            % Records with different fields have no struct array; keep the cell.
+        end
+    end
 end
 
 

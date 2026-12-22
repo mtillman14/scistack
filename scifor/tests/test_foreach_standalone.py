@@ -1955,30 +1955,67 @@ def test_mapping_input_single_row_is_delivered_as_a_dict():
     assert received[2]["RVL"] == [9.0]
 
 
-def test_mapping_input_multi_row_slice_stays_a_frame():
-    """A coarser iteration level has no single dict to give, so the frame is
-    still the honest answer."""
+def _delivered(df, columns, **options):
+    received = []
+    for_each(
+        lambda emg: received.append(emg) or 0.0,
+        inputs={"emg": df},
+        hooks=LoopHooks(mapping_inputs={"emg": columns}),
+        **options,
+    )
+    return received
+
+
+def test_mapping_input_multi_row_slice_is_a_list_of_dicts(caplog):
+    """Several records are several dicts. They used to arrive as a frame, so
+    the type a function got depended on how many records a call covered."""
     set_schema(["pass", "cycle"])
     df = pd.DataFrame(
         {
             "pass": [1, 1, 2],
             "cycle": [1, 2, 1],
-            "RHAM": [1.0, 2.0, 3.0],
-            "RVL": [4.0, 5.0, 6.0],
+            "RHAM": [np.array([1.0, 2.0]), np.array([3.0]), np.array([5.0])],
+            "side": ["L", "R", "L"],
         }
     )
-    received = []
+    with caplog.at_level("INFO"):
+        received = _delivered(df, ["RHAM", "side"], **{"pass": [1, 2]})
 
-    for_each(
-        lambda emg: received.append(emg) or 0.0,
-        inputs={"emg": df},
-        hooks=LoopHooks(mapping_inputs={"emg": ["RHAM", "RVL"]}),
-        **{"pass": [1]},
-    )
+    assert [type(r) for r in received] == [list, dict]
+    assert [r["side"] for r in received[0]] == ["L", "R"]  # row order
+    assert received[0][0]["RHAM"].tolist() == [1.0, 2.0]
+    assert received[0][1]["RHAM"].tolist() == [3.0]
+    assert set(received[0][0]) == {"RHAM", "side"}  # no schema keys
+    lines = [r.getMessage() for r in caplog.records if "dict records" in r.getMessage()]
+    assert len(lines) == 1  # once per run, not per combination
+    assert "2 in the first call -> list of dicts" in lines[0]
 
-    assert len(received) == 1
-    assert isinstance(received[0], pd.DataFrame)
-    assert len(received[0]) == 2
+
+def test_mapping_input_with_one_field_is_still_dicts():
+    """One field is one data column, which the unwrap below would hand over
+    as an object array."""
+    set_schema(["pass", "cycle"])
+    df = pd.DataFrame({"pass": [1, 1], "cycle": [1, 2], "x": [1.0, 2.0]})
+    assert _delivered(df, ["x"], **{"pass": [1]}) == [[{"x": 1.0}, {"x": 2.0}]]
+
+
+def test_mapping_input_whose_column_holds_whole_dicts():
+    """A nested dict is stored whole in one column: delivered as it is, not
+    wrapped in another dict."""
+    set_schema(["pass", "cycle"])
+    recs = [{"a": {"b": 1}}, {"a": {"b": 2}}]
+    df = pd.DataFrame({"pass": [1, 1], "cycle": [1, 2], "V": recs})
+    assert _delivered(df, ["V"], **{"pass": [1]}) == [recs]
+    assert _delivered(df, ["V"], **{"pass": [1], "cycle": [2]}) == [recs[1]]
+
+
+def test_mapping_input_under_fixed_and_at_no_location():
+    set_schema(["pass", "cycle"])
+    df = pd.DataFrame({"pass": [1, 1], "cycle": [1, 2], "x": [1.0, 2.0], "y": [3.0, 4.0]})
+    fixed = _delivered(Fixed(df, **{"pass": 1}), ["x", "y"], **{"pass": [9]})
+    assert fixed == [[{"x": 1.0, "y": 3.0}, {"x": 2.0, "y": 4.0}]]
+    nowhere = pd.DataFrame({"x": [1.0], "y": [3.0]})
+    assert _delivered(nowhere, ["x", "y"], **{"pass": [1]}) == [{"x": 1.0, "y": 3.0}]
 
 
 def test_mapping_input_ignored_under_as_table():

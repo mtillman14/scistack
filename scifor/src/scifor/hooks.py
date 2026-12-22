@@ -40,8 +40,10 @@ class LoopHooks:
         mapping_inputs: ``{input_name: [data column names]}`` naming inputs
             whose rows are records of a *mapping-valued* variable (each row
             one dict, spread one column per key) rather than rows of a
-            table. A single row of such an input reaches the function as
-            that dict (a struct in MATLAB), not as a one-row frame. scifor
+            table. One row reaches the function as that dict (a struct in
+            MATLAB), several as a list of dicts (a struct array), never as a
+            frame. A single named column whose cells are dicts holds each
+            record whole. scifor
             cannot infer this: "one row, N data columns" is also exactly
             what a table-valued variable looks like, so the layer that knows
             the storage layout says so (scidb's ``_resolve_mapping_inputs``).

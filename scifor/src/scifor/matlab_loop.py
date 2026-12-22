@@ -78,6 +78,8 @@ from .foreach import (
     RunPlan,
     RunTally,
     _all_data_columns,
+    describe_mapping_delivery,
+    warn_mapping_fields_missing,
     _announce,
     _apply_exclusions,
     _check_column_drift,
@@ -828,13 +830,24 @@ def _delivery(item: _Input, surrogate: Any, run: RunPlan, filter_keys: "list[str
     selections = _selections_for(item.name, row_selection, sources)
     columns = None if iterate else _selected_columns(item, surrogate, filter_keys)
     mapping = (options.get("mapping_inputs") or {}).get(item.name)
+    slice_no = slicer.add(table, filter_keys, combos, fixed, selections,
+                          located=item.kind != "fixed") if per_combo else 0
+    if mapping and not as_table and columns is None and not iterate:
+        if any(str(c) in table.columns for c in _listify(mapping)):
+            counts = [r.size for r in slicer.rows[slice_no - 1]] if per_combo else [table.n_rows]
+            Log.info(
+                describe_mapping_delivery(item.name, counts, one="struct",
+                                          many="struct array", scope="per call"),
+                layer=LAYER,
+            )
+        else:
+            warn_mapping_fields_missing(item.name)
     return {
         "name": item.name,
         "kind": "data",
         "shape": "iterate" if iterate else "table",
         "per_combo": per_combo,
-        "slice": slicer.add(table, filter_keys, combos, fixed, selections,
-                            located=item.kind != "fixed") if per_combo else 0,
+        "slice": slice_no,
         "as_table": as_table,
         "columns": columns,
         "mapping": [str(c) for c in _listify(mapping)] if (mapping and not as_table and columns is None) else [],

@@ -593,6 +593,8 @@ def _describe_value(value: Any) -> str:
             return text
         if isinstance(value, dict):
             return f"dict ({_names(value)})"
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            return f"list of {len(value)} dict ({_names(value[0])})"
         if isinstance(value, (str, bytes, list, tuple)):
             return f"{kind} of length {len(value)}"
         return kind

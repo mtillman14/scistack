@@ -4,6 +4,27 @@
 
 `scidb.for_each` iterates over metadata combinations, loads inputs, calls a function, and saves outputs. When a `load()` call matches multiple records (e.g., 76 subjects at a given session), the loaded value is an array of `scidb.BaseVariable` objects. How this array is delivered to the user's function depends on the `as_table` option.
 
+> **Current rule (2026-12-22).** What an input arrives as is decided per call by
+> `extract_data` (`+scifor/for_each.m`) / `_extract_data` (`scifor/foreach.py`):
+>
+> | The variable's records | One in the call | Several in the call |
+> |---|---|---|
+> | structs / dicts | struct / dict | Mx1 struct array / list of dicts |
+> | tables | table / DataFrame | their rows in one table |
+> | scalars or vectors | the value | one array (numeric) or a one-column table (MATLAB) / object array (Python) |
+>
+> `as_table=true` always gives a table with the schema columns. A column
+> selection gives the column(s). `AcrossVariants` keeps a table for struct
+> records too: its rows carry the columns saying which setting each came from.
+> Which inputs hold structs is scidb's answer (`_resolve_mapping_inputs`,
+> [matlab-type-roundtrip.md](matlab-type-roundtrip.md)); scifor cannot infer it.
+> The log says what was delivered: `input 'x': struct records, 22 per call ->
+> struct array`.
+>
+> The sections below describe the older BaseVariable-array loader, kept for
+> history. They do not describe `for_each` today; in particular several records
+> do not arrive as a cell array.
+
 ## The Two Delivery Modes
 
 ### as_table=false (default)

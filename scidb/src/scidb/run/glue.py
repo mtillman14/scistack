@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -1314,8 +1314,12 @@ class PerIterationGlue:
         param: str,
         chain: Sequence[GlueSpec],
         schema_keys: Iterable[str] | None = None,
+        *,
+        dict_records: bool = False,
     ) -> None:
         self.param = param
+        #: The input's records are dicts, so a list is several records (rows).
+        self.dict_records = dict_records
         self.chain = list(chain)
         self.schema_keys = list(schema_keys or [])
         self.calls = 0
@@ -1324,12 +1328,29 @@ class PerIterationGlue:
     def __call__(self, value: Any) -> Any:
         t0 = time.perf_counter()
         try:
-            return apply_glue_chain(
+            out = apply_glue_chain(
                 value, self.chain, param=self.param, schema_keys=self.schema_keys
             )
+            if self.dict_records and isinstance(value, list):
+                self._check_record_count(len(value), out)
+            return out
         finally:
             self.calls += 1
             self.seconds += time.perf_counter() - t0
+
+    def _check_record_count(self, n_before: int, out: Any) -> None:
+        """The row-set contract for several dict records: one result each."""
+        n_after = len(out) if hasattr(out, "__len__") and not isinstance(
+            out, (str, bytes, Mapping)
+        ) else None
+        if n_after != n_before:
+            got = type(out).__name__ if n_after is None else f"{n_after} record(s)"
+            raise GlueRowsChangedError(
+                f"glue {chain_names(self.chain)} on parameter '{self.param}' was "
+                f"given {n_before} records and returned {got}. A glue node may "
+                f"change the fields but not the number of records — use a "
+                f"function node with a saved output for anything that reduces them."
+            )
 
     def log_summary(self) -> None:
         if self.calls:
@@ -1343,10 +1364,14 @@ class PerIterationGlue:
 def per_iteration_glue(
     per_combo: "dict[str, list[GlueSpec]] | None",
     schema_keys: Iterable[str] | None = None,
+    *,
+    dict_params: Iterable[str] = (),
 ) -> "dict[str, PerIterationGlue]":
-    """``{param: PerIterationGlue}`` for :attr:`GlueFusion.per_combo`."""
+    """``{param: PerIterationGlue}`` for :attr:`GlueFusion.per_combo`.
+    ``dict_params``: the params delivered as dicts (``state.mapping_inputs``)."""
+    dict_params = set(dict_params)
     return {
-        p: PerIterationGlue(p, chain, schema_keys)
+        p: PerIterationGlue(p, chain, schema_keys, dict_records=p in dict_params)
         for p, chain in sorted((per_combo or {}).items())
     }
 

@@ -80,11 +80,19 @@ classdef TestSciforForEachMappingInputs < matlab.unittest.TestCase
             testCase.verifyEqual(received{2}.RHAM, [30; 40]);
         end
 
-        function test_marked_multi_row_slice_stays_a_table(testCase)
-        %   A coarser iteration level has no single struct to give.
+        function test_marked_multi_row_slice_is_a_struct_array(testCase)
+        %   Several records are a struct array, one element per row, each
+        %   field in its saved shape: equal-length vectors (stacked as matrix
+        %   rows by the load), unequal ones (a cell), logicals, matrices
+        %   (stacked as pages) and text.
             scifor.set_schema(["pass", "cycle"]);
-            tbl = table([1; 1; 2], [1; 2; 1], [10; 20; 30], [40; 50; 60], ...
-                'VariableNames', {'pass', 'cycle', 'RHAM', 'RVL'});
+            pages = zeros(3, 2, 2);
+            pages(1, :, :) = [1 2; 3 4];
+            pages(2, :, :) = [5 6; 7 8];
+            tbl = table([1; 1; 2], [1; 2; 1], [10 20; 30 40; 50 60], ...
+                {[1; 2]; 3; 4}, [true false; false false; true true], ...
+                pages, ["L"; "R"; "L"], 'VariableNames', ...
+                {'pass', 'cycle', 'RHAM', 'RVL', 'ok', 'M', 'side'});
             received = {};
 
             function result = consumer(emg)
@@ -93,12 +101,59 @@ classdef TestSciforForEachMappingInputs < matlab.unittest.TestCase
             end
 
             scifor.for_each(@consumer, struct('emg', tbl), ...
-                '_mapping_inputs', struct('emg', ["RHAM", "RVL"]), ...
-                'pass', 1);
+                '_mapping_inputs', ...
+                struct('emg', ["RHAM", "RVL", "ok", "M", "side"]), ...
+                'pass', [1 2]);
 
-            testCase.verifyEqual(numel(received), 1);
-            testCase.verifyTrue(istable(received{1}));
-            testCase.verifyEqual(height(received{1}), 2);
+            s = received{1};
+            testCase.verifyTrue(isstruct(s));
+            testCase.verifyEqual(size(s), [2 1]);
+            testCase.verifyEqual(fieldnames(s), {'RHAM'; 'RVL'; 'ok'; 'M'; 'side'});
+            testCase.verifyEqual(s(2).RHAM, [30; 40]);
+            testCase.verifyEqual(s(1).RVL, [1; 2]);
+            testCase.verifyEqual(s(2).RVL, 3);
+            testCase.verifyEqual(s(1).ok, [true; false]);
+            testCase.verifyEqual(s(2).M, [5 6; 7 8]);
+            testCase.verifyEqual(s(2).side, "R");
+            % The combination with one record: a scalar struct, same fields.
+            testCase.verifyTrue(isscalar(received{2}));
+            testCase.verifyEqual(received{2}.RHAM, [50; 60]);
+        end
+
+        function test_column_of_whole_structs_is_not_wrapped(testCase)
+        %   Nested struct records are stored whole in one column.
+            scifor.set_schema(["pass", "cycle"]);
+            recs = [struct('L', struct('peak', 1)); struct('L', struct('peak', 2))];
+            received = {};
+
+            function result = consumer(v)
+                received{end+1} = v; %#ok<AGROW>
+                result = 0;
+            end
+
+            for col = {recs, num2cell(recs)}
+                tbl = table([1; 1], [1; 2], col{1}, ...
+                    'VariableNames', {'pass', 'cycle', 'V'});
+                scifor.for_each(@consumer, struct('v', tbl), ...
+                    '_mapping_inputs', struct('v', "V"), 'pass', 1);
+            end
+            testCase.verifyEqual(received, {recs, recs});
+        end
+
+        function test_struct_saved_at_no_location_is_a_struct(testCase)
+            scifor.set_schema("pass");
+            received = {};
+
+            function result = consumer(emg)
+                received{end+1} = emg; %#ok<AGROW>
+                result = 0;
+            end
+
+            scifor.for_each(@consumer, ...
+                struct('emg', table(1, 2, 'VariableNames', {'RHAM', 'RVL'})), ...
+                '_mapping_inputs', struct('emg', ["RHAM", "RVL"]), 'pass', 1);
+
+            testCase.verifyEqual(received{1}, struct('RHAM', 1, 'RVL', 2));
         end
 
         function test_as_table_still_wins(testCase)

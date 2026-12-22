@@ -109,6 +109,19 @@ for_each(mean_over_sessions, inputs={"signal": RawSignal}, outputs=[SubjectMean]
          subject=["S01", "S02"])     # 2 calls; each aggregates that subject's sessions
 ```
 
+If each record is a dict (a struct in MATLAB), the call receives a **list of
+dicts** (a struct array in MATLAB), one per record. When only one record matches,
+it is that dict. Pass `as_table=True` to get a table instead, with the deeper
+schema keys as columns:
+
+```python
+def mean_peak(emg):                 # [{"peak": 1.2, ...}, {"peak": 1.4, ...}]
+    records = emg if isinstance(emg, list) else [emg]
+    return float(np.mean([r["peak"] for r in records]))
+```
+
+In MATLAB the same function is `mean([emg.peak])`, for one record or many.
+
 ## Input wrappers
 
 Variable-type inputs can be wrapped to change *what* gets loaded:

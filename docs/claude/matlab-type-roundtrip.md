@@ -36,10 +36,14 @@ to give a struct:
 | Loader | Result |
 |---|---|
 | `Type().load(...)`, single record | struct (`sciduckdb._load_record` rebuilds the dict) |
-| `for_each` input, `nested` struct | struct (routes through `_load_as_df_via_iterator`, which keeps the dict in one column) |
-| `for_each` input, flat struct | **was a 1×N table**; now a struct |
+| `for_each` input, one record in the call | struct (**was a 1×N table** for a flat struct) |
+| `for_each` input, several records in the call | M×1 struct array (**was a table** until 2026-12-22) |
 
-The last row is the one that was inconsistent. `for_each` loads inputs through
+A flat and a nested struct give the same result by different routes: a nested
+one goes through `_load_as_df_via_iterator`, which keeps each struct whole in
+one column.
+
+The two `for_each` rows are the ones that were inconsistent. `for_each` loads inputs through
 the *spread* layout, which deliberately puts each field in its own column so
 that `Type("col")` column selection, `ColName`, `Merge`, `as_table=true`,
 `share_limits` and `for_columns` all work on them. The cost is that one struct
@@ -57,7 +61,10 @@ selection has had its chance: scidb marks the input via
 is also exactly what a genuine table-valued variable looks like. A field that
 loaded alongside other records comes back with its saved orientation (`N×1`,
 not the `1×N` row that `try_stack_numeric`'s matrix stacking would otherwise
-leave). `as_table` and column selection still win.
+leave). `as_table` and column selection still win. For a nested struct the mark
+names the one column that holds each struct whole. Whole-table glue that adds a
+column adds a field; per-iteration glue on several structs must return as many
+(`PerIterationGlue`), as it must keep a table's rows.
 
 ## Table Column Handling (to_python.m → pandas DataFrame)
 

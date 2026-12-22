@@ -1078,6 +1078,9 @@ function result = prepare_data(v, d, plan, c, opts)
         result = tbl;
         if ~strcmp(d.shape, 'iterate') && ~isempty(d.columns)
             result = apply_column_selection_on_table(tbl, string(as_cellstr(d.columns)));
+        elseif ~strcmp(d.shape, 'iterate') && ~isempty(as_cellstr(d.mapping))
+            % Struct records saved at no schema location: still structs.
+            result = extract_data(tbl, plan.filter_keys, d.as_table, string(as_cellstr(d.mapping)));
         end
         return;
     end
@@ -1799,11 +1802,9 @@ function result = extract_data(tbl, schema_keys, as_table, mapping_cols)
 %   columns remain, return as a table.
 %
 %   MAPPING_COLS (optional, see +scidb/for_each.m's mapping_inputs) says the
-%   rows are struct records spread one column per field. A single row is then
-%   rebuilt into that struct -- the value that was saved. Without it a
-%   struct-valued variable came back as a 1xN table, because the one-row
-%   unwrap below only fires for a SINGLE data column and a struct has as many
-%   columns as fields; every field access then yielded a 1x1 cell.
+%   rows are struct records, not rows of a table: one row is delivered as its
+%   struct, several as an Mx1 struct array in row order. Only as_table gives
+%   the table. Python twin: scifor.foreach._extract_data.
     if nargin < 4
         mapping_cols = string.empty;
     end
@@ -1812,36 +1813,16 @@ function result = extract_data(tbl, schema_keys, as_table, mapping_cols)
         return;
     end
 
-    if ~isempty(mapping_cols) && height(tbl) == 1
+    if ~isempty(mapping_cols) && height(tbl) > 0
         present = mapping_cols(ismember(mapping_cols, ...
             string(tbl.Properties.VariableNames)));
         if ~isempty(present)
-            result = struct();
-            for mi = 1:numel(present)
-                col = char(present(mi));
-                val = tbl.(col);
-                if iscell(val)
-                    val = val{1};
-                elseif isnumeric(val) && isrow(val) && ~isscalar(val)
-                    % Same shape hazard the single-column branch below
-                    % documents: when several records were loaded together,
-                    % from_python's try_stack_numeric stacks their vectors as
-                    % ROWS of a matrix, so filtering to one row yields 1xN
-                    % where the saved value was Nx1. Coerce to a column so a
-                    % field holds the same shape it was saved with,
-                    % regardless of how many records shared the load.
-                    val = val(:);
-                end
-                % The column name is already a valid MATLAB identifier (it
-                % came from a struct field on the way in), but a Python-saved
-                % dict key need not be -- makeValidName mirrors what
-                % scidb.internal.pydict_to_struct does with the same keys.
-                result.(matlab.lang.makeValidName(col)) = val;
-            end
+            result = struct_records(tbl, present);
             return;
         end
         % Fall through: nothing upstream left any of the declared columns, so
-        % treat it as an ordinary table rather than returning an empty struct.
+        % treat it as an ordinary table rather than returning empty structs
+        % (the plan warned about it).
     end
 
     % Drop schema key columns that are all-identical in the filtered rows
@@ -1882,6 +1863,72 @@ function result = extract_data(tbl, schema_keys, as_table, mapping_cols)
         end
     else
         result = tbl;
+    end
+end
+
+
+
+function out = struct_records(tbl, cols)
+%STRUCT_RECORDS  One struct per row of TBL: a scalar struct for one row, an
+%   Mx1 struct array for several.
+%   A single column whose cells are structs already holds each record whole (a
+%   nested struct is stored that way). Such records may differ in their
+%   fields; then no struct array exists and they stay a cell array.
+    n_rows = height(tbl);
+    if isscalar(cols)
+        whole = tbl.(char(cols));
+        if isstruct(whole)
+            out = whole;
+            return;
+        end
+        if iscell(whole) && all(cellfun(@(x) isstruct(x) && isscalar(x), whole(:)))
+            try
+                out = vertcat(whole{:});
+            catch cat_err
+                scifor.Log.warn(['struct records in ''%s'' do not share the ' ...
+                    'same fields, so they are delivered as a cell array: %s'], ...
+                    char(cols), cat_err.message);
+                out = whole(:);
+            end
+            return;
+        end
+    end
+    out = repmat(struct(), n_rows, 1);
+    for ci = 1:numel(cols)
+        values = record_values(tbl.(char(cols(ci))), n_rows);
+        % The column name is already a valid MATLAB identifier (it came from a
+        % struct field on the way in), but a Python-saved dict key need not
+        % be -- makeValidName mirrors what scidb.internal.pydict_to_struct
+        % does with the same keys.
+        [out.(matlab.lang.makeValidName(char(cols(ci))))] = values{:};
+    end
+end
+
+
+function values = record_values(col, n_rows)
+%RECORD_VALUES  Each row's value of one table variable, in its saved shape.
+%   When several records load together, from_python's try_stack_numeric stacks
+%   equal-length vectors as ROWS of a matrix (and equal-size matrices as pages
+%   of an M x r x c array), so a row is 1xN where the saved value was Nx1.
+%   Undoing it here gives a field the same shape however many records shared
+%   the load, and whether or not their lengths were equal.
+    values = cell(n_rows, 1);
+    rest = repmat({':'}, 1, ndims(col) - 1);
+    for r = 1:n_rows
+        if iscell(col)
+            values{r} = col{r};
+            continue;
+        end
+        v = col(r, rest{:});
+        if isnumeric(v) || islogical(v)
+            sz = size(v);
+            if numel(sz) > 2
+                v = reshape(v, sz(2:end));
+            elseif ~isscalar(v)
+                v = v(:);
+            end
+        end
+        values{r} = v;
     end
 end
 

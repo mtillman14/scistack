@@ -19,7 +19,7 @@ import copy
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import product
@@ -310,6 +310,8 @@ class RunTally:
     #: distribute: outputs whose key columns have been reported, once per run:
     #: they change every saved address, so they must be in scistack.log.
     distribute_column_reported: "set[str]" = field(default_factory=set)
+    #: Mapping-valued inputs whose delivered form has been logged.
+    mapping_reported: "set[str]" = field(default_factory=set)
     #: distribute: output label -> its target. One output has one level.
     distribute_targets: "dict[str, str]" = field(default_factory=dict)
 
@@ -1557,6 +1559,14 @@ def _prepare_combo_inputs(
                 select_rows=hooks.select_rows,
                 param_name=param_name,
             )
+            if (
+                param_name in (hooks.mapping_inputs or {})
+                and param_name not in plan.as_table_set
+                and not isinstance(var_spec, ColumnSelection)
+                and param_name not in tally.mapping_reported
+            ):
+                tally.mapping_reported.add(param_name)
+                _report_mapping_delivery(param_name, filtered_inputs[param_name])
         except Exception as e:
             failure = _record_iteration_failure(
                 tally.failure_groups,
@@ -2693,6 +2703,63 @@ def _apply_where_filter(df: "pd.DataFrame", where) -> "pd.DataFrame":
     return df[mask].reset_index(drop=True)
 
 
+def _mapping_records(df: "pd.DataFrame", columns: "list[str]") -> "list[dict]":
+    """One dict per row of a mapping-valued input (``LoopHooks.mapping_inputs``).
+
+    A single column whose cells are dicts already holds each record whole (a
+    nested dict is stored that way); a spread record never has a dict for a
+    cell, so the two cannot be confused.
+    """
+    from pandas.api.types import is_numeric_dtype
+
+    # to_numpy keeps numpy scalars for numeric columns; iterating a Series
+    # would turn them into Python ones.
+    cells = {
+        c: df[c].to_numpy() if is_numeric_dtype(df[c].dtype) else list(df[c])
+        for c in columns
+    }
+    if len(columns) == 1 and all(isinstance(v, Mapping) for v in cells[columns[0]]):
+        return list(cells[columns[0]])
+    return [{c: cells[c][i] for c in columns} for i in range(len(df))]
+
+
+def describe_mapping_delivery(
+    param_name: str, counts: "Iterable[int]", *, one: str, many: str, scope: str
+) -> str:
+    """The log line saying what a mapping-valued input reaches the function
+    as. One wording for the Python loop and the MATLAB plan."""
+    counts = [n for n in counts if n]
+    lo, hi = (min(counts), max(counts)) if counts else (0, 0)
+    size = str(hi) if lo == hi else f"{lo} to {hi}"
+    kind = one if hi <= 1 else many if lo > 1 else f"{one} (1 record) or {many}"
+    return (
+        f"input '{param_name}': {one} records, {size} {scope} -> {kind} "
+        f"(as_table=true gives a table)"
+    )
+
+
+def warn_mapping_fields_missing(param_name: str) -> None:
+    Log.warn(
+        f"input '{param_name}': stored as struct/dict records, but none of its "
+        f"fields is in the loaded table, so it is delivered as an ordinary table",
+        layer="scifor",
+    )
+
+
+def _report_mapping_delivery(param_name: str, value: Any) -> None:
+    """Say once per run what a mapping-valued input was delivered as."""
+    if isinstance(value, (Mapping, list)):
+        n = len(value) if isinstance(value, list) else 1
+        Log.info(
+            describe_mapping_delivery(
+                param_name, [n], one="dict", many="list of dicts", scope="in the first call"
+            ),
+            layer="scifor",
+        )
+    else:
+        warn_mapping_fields_missing(param_name)
+
+
 def _extract_data(
     df: "pd.DataFrame",
     schema_keys: list[str],
@@ -2705,25 +2772,20 @@ def _extract_data(
     Otherwise: drop schema key columns; if 1 row + 1 data col -> extract scalar.
 
     ``mapping_cols`` (see ``LoopHooks.mapping_inputs``) says the rows are
-    dict records spread one column per key. A single row is then rebuilt into
-    that dict, which is the value the caller saved. Without it a dict-valued
-    variable came back as a one-row frame, because the 1-row unwrap below only
-    fires for a *single* data column and a dict has as many columns as keys.
+    dict records, not rows of a table: one row is delivered as its dict, several
+    as the list of their dicts, in row order. Only ``as_table`` gives the frame.
     """
     if as_table:
         return df
 
-    if mapping_cols and len(df) == 1:
+    if mapping_cols and len(df):
         present = [c for c in mapping_cols if c in df.columns]
         if present:
-            Log.debug(
-                f"_extract_data: rebuilding dict-valued record from "
-                f"{len(present)} column(s)",
-                layer="scifor",
-            )
-            return {c: df[c].iloc[0] for c in present}
+            records = _mapping_records(df, present)
+            return records[0] if len(records) == 1 else records
         # Fall through: the selection/rename upstream left none of the declared
-        # columns, so treat it as an ordinary frame rather than an empty dict.
+        # columns, so treat it as an ordinary frame rather than empty dicts
+        # (_report_mapping_delivery warns).
 
     data_cols = [c for c in df.columns if c not in schema_keys]
     if len(df) == 1 and len(data_cols) == 1:
@@ -2781,6 +2843,9 @@ def _prepare_input(
             cols = column_selection or _all_data_columns(df, schema_keys)
             cols = _apply_exclusions(cols, excl)
             return _apply_column_selection(df, cols)
+        if mapping_cols:
+            # Dict records saved at no schema location: still dicts.
+            return _extract_data(df, schema_keys, as_table, mapping_cols=mapping_cols)
         return df
 
     filtered = _filter_df_for_combo(df, effective_metadata, schema_keys)

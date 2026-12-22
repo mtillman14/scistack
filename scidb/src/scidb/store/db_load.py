@@ -1118,11 +1118,13 @@ class LoadMixin:
         return self.record_store.dtype_meta(variable_name)
 
     def mapping_data_columns(self: "DatabaseManager", variable_class) -> "list[str] | None":
-        """Column names to reassemble into a dict for a dict-valued variable.
+        """The spread-load columns that hold a dict-valued variable's records.
 
-        Returns the ordered dict keys when *variable_class* stores in
-        ``multi_column`` mode (one DuckDB column per dict key), otherwise
-        ``None``.
+        The ordered dict keys when each key is its own column (``multi_column``
+        mode through the bulk path); the one column named after the variable
+        when the load keeps each dict whole (``_bulk_load_fallback_reason``: a
+        nested dict, an overridden ``__init__``); ``None`` when the records are
+        not dicts, or are in custom (``to_db``) form.
 
         Why callers need it: ``load_all_as_df(layout="spread")`` deliberately
         spreads those keys across top-level columns, because column selection
@@ -1132,12 +1134,7 @@ class LoadMixin:
         per-combo extraction in scifor has no way to tell the two apart —
         so a struct saved from MATLAB (or a dict from Python) came back as a
         1-row table. Compare ``_load_record``'s single-record path, which does
-        rebuild the dict, and ``_load_as_df_via_iterator``, which keeps a
-        ``nested`` dict in a single column: both already round-trip.
-
-        ``nested`` and ``custom`` layouts are excluded — they never reach the
-        spreading fast path (``load_all_as_df`` routes them to the iterator,
-        which already returns the value whole).
+        rebuild the dict.
         """
         name = getattr(variable_class, "__name__", None)
         if not name:
@@ -1145,10 +1142,12 @@ class LoadMixin:
         dtype_meta = self.get_dtype_meta(name)
         if not dtype_meta:
             return None
-        if dtype_meta.get("custom") or dtype_meta.get("nested"):
+        if dtype_meta.get("custom") or self._has_custom_serialization(variable_class):
             return None
-        if dtype_meta.get("mode") != "multi_column":
+        if dtype_meta.get("mode") != "multi_column" and not dtype_meta.get("nested"):
             return None
+        if self._bulk_load_fallback_reason(variable_class, dtype_meta) is not None:
+            return [variable_class.view_name() if hasattr(variable_class, "view_name") else name]
         return list(dtype_meta.get("columns", {}).keys()) or None
 
     def _bulk_load_fallback_reason(

@@ -86,6 +86,8 @@ from scidb.run.foreach_load import (
     _compute_fixed_input_rids,
     _convert_inputs,
     _convert_inputs_for_display,
+    _mapping_frame,
+    _mapping_inputs_after_glue,
     _resolve_mapping_inputs,
 )
 from scidb.run.foreach_save import (
@@ -1468,10 +1470,16 @@ def _load_all_inputs(
             # virtual glue records) is computed here either way, so the two
             # languages share one provenance recipe. fuse_glue decides per
             # chain which bodies it runs (Python ones).
+            columns_before = {
+                p: list(_mapping_frame(loaded_inputs[p]).columns) for p in mapping_inputs
+            }
             glue_fusion = _glue.fuse_glue(
                 loaded_inputs,
                 deferred_glue_chains,
                 schema_keys=dataset_schema_keys_of(db),
+            )
+            mapping_inputs = _mapping_inputs_after_glue(
+                mapping_inputs, columns_before, loaded_inputs
             )
     return loaded_inputs, mapping_inputs, glue_fusion, selection_axes
 

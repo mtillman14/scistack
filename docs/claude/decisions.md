@@ -1262,3 +1262,19 @@ Plan: `.claude/plan-run-preflight.md`. From the AFL log of 16:05–16:21.
   next plot run refuse its own output.
 - **A second entities file is named at startup** (`scifor ... unread_entities_files`),
   and a PathInput drawn only from a run's recorded template shows "not declared in …".
+
+## 2026-12-22: several struct records are a struct array, not a table
+
+Plan: `.claude/plan-struct-array-delivery.md`. `aggTableData` ran per
+subject/session/task over struct records saved per cycle, and got a table.
+
+- **Breaking:** with `as_table=false`, a call over several struct (dict) records
+  gets an Mx1 struct array (list of dicts). It used to get a table, so the type
+  depended on how many records a call covered. A function written for the table
+  sets `as_table=true`, or changes `mean(s.RHAM, 1)` to `mean([s.RHAM], 2)`.
+- **Same rule** for nested structs and for a struct saved at no schema location.
+- **Finished steps stay skipped.** The delivered form is not part of a call's
+  identity, so a result computed from the table stands until its inputs or code
+  change.
+- **`AcrossVariants` keeps the table:** its rows carry the setting columns.
+- **Glue** on several structs must return as many: the row check a table had.

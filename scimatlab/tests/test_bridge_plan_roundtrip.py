@@ -507,3 +507,31 @@ def test_events_of_an_earlier_loop_are_never_taken_for_a_later_mark():
     _close(plan)
     assert matlab_loop.take_run_events_after(matlab_loop.last_token()) == []
     assert matlab_loop.take_run_events_after(before)[-1]["completed"] == 1
+
+
+def test_struct_input_logs_what_each_call_receives(caplog):
+    """The line that says why a function got a struct array: one or many
+    records per call is only visible here."""
+    scifor.set_schema(["subject", "trial"])
+
+    def run(subjects, columns, **options):
+        caplog.clear()
+        d = Described()
+        tbl = d.table({"subject": subjects, "trial": list(range(len(subjects))),
+                       **{c: [0.0] * len(subjects) for c in columns}})
+        with caplog.at_level("INFO"):
+            plan, _ = _plan(*d.run([{"name": "emg", "kind": "table", "table": tbl}],
+                                   {"subject": sorted(set(subjects))},
+                                   mapping_inputs={"emg": ["RHAM", "RVL"]}, **options))
+        _close(plan)
+        return plan["inputs"][0]["mapping"], [
+            r.getMessage() for r in caplog.records if "input 'emg'" in r.getMessage()]
+
+    fields = ["RHAM", "RVL"]
+    mapping, lines = run([1, 1, 2, 2], fields)
+    assert mapping == fields
+    assert lines == ["input 'emg': struct records, 2 per call -> struct array (as_table=true gives a table)"]
+    assert "1 to 2 per call -> struct (1 record) or struct array" in run([1, 1, 2], fields)[1][0]
+    assert "1 per call -> struct (" in run([1, 2], fields)[1][0]
+    assert "none of its fields is in the loaded table" in run([1, 1], ["other"])[1][0]
+    assert run([1, 1], fields, as_table=["emg"]) == ([], [])

@@ -170,6 +170,40 @@ classdef TestGlueIteration < matlab.unittest.TestCase
                 'an identity Python glue must not change what the function receives');
         end
 
+        function test_several_struct_records_are_a_struct_array(testCase)
+        %   One call over two sessions' structs gets a 2x1 struct array with
+        %   each field in its saved shape, with or without Python glue, and
+        %   a glue that drops a record fails instead of losing it.
+            global CAPTURED_VALUES %#ok<GVMIS>
+            StructVar().save(struct('hs', [1; 2; 3], 'n', 3), ...
+                'subject', 1, 'session', 'A');
+            StructVar().save(struct('hs', [4; 5; 6], 'n', 4), ...
+                'subject', 1, 'session', 'B');
+            same = write_py(testCase.test_dir, 'glue_py_same', ...
+                'def glue_py_same(x):\n    return x\n');
+            first = write_py(testCase.test_dir, 'glue_py_first', ...
+                'def glue_py_first(x):\n    return x[:1]\n');
+            args = {@capture_value, struct('x', StructVar()), ...
+                {ProcessedSignal()}, 'subject', 1, 'save', false};
+            glue = @(name, file) struct('x', struct('name', name, ...
+                'language', 'python', 'source_file', file));
+
+            scidb.for_each(args{:});
+            scidb.for_each(args{:}, 'glue', glue('glue_py_same', same));
+            testCase.verifyEqual(numel(CAPTURED_VALUES), 2);
+            for i = 1:2
+                s = CAPTURED_VALUES{i};
+                testCase.verifyTrue(isstruct(s));
+                testCase.verifyEqual(size(s), [2 1]);
+                testCase.verifyEqual(double(s(2).hs), [4; 5; 6]);
+                testCase.verifyEqual(double([s.n]), [3 4]);
+            end
+
+            scidb.for_each(args{:}, 'glue', glue('glue_py_first', first));
+            testCase.verifyEqual(numel(CAPTURED_VALUES), 2, ...
+                'the function must not run on a glue that dropped a record');
+        end
+
         function test_a_python_glue_that_mutates_its_input_does_not_compound(testCase)
         %   One subject-level value feeds two sessions. A glue that changes
         %   its argument in place must give both sessions x * 2, never x * 4.

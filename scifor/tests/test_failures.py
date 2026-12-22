@@ -535,6 +535,7 @@ def test_failure_record_carries_what_the_function_received():
 def test_received_is_capped():
     from scifor.failures import RECEIVED_MAX_CHARS, describe_received
 
+    assert describe_received({"v": [{"a": 1, "b": 2}] * 3}) == "v=list of 3 dict (a, b)"
     text = describe_received({f"input_{i:03d}": 1.0 for i in range(200)})
     assert len(text) == RECEIVED_MAX_CHARS
     assert text.endswith("…")

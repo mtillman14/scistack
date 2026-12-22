@@ -670,6 +670,7 @@ def for_each_prepare(
             if _glue_mod.chain_language(chain) == "python"
         },
         state.current_schema_keys,
+        dict_params=state.mapping_inputs or (),
     )
 
     state.path_glue_runners = _glue_mod.per_path_glue(state.path_glue or {})
@@ -742,9 +743,9 @@ def for_each_prepare(
         "resolved_path_outputs": resolved_path_outputs,
         # {param_name: [data column names]} for inputs whose records are
         # MATLAB structs, stored one DuckDB column per field. MATLAB's
-        # +scifor/for_each.m rebuilds the struct per combo; without this the
-        # spread columns reach the user function as a 1xN table and every
-        # field access yields a 1x1 cell. See scidb._resolve_mapping_inputs.
+        # +scifor/for_each.m delivers them as a struct (one record) or a
+        # struct array (several), never a table unless as_table asks for it.
+        # See scidb._resolve_mapping_inputs.
         "mapping_inputs": {k: list(v) for k, v in (state.mapping_inputs or {}).items()},
         # {param: "matlab" | "python"} — the chains the MATLAB loop runs once
         # per iteration (glue.fuse_glue decided: GlueFusion.per_combo). The

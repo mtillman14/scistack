@@ -74,6 +74,19 @@ class TestBridgeMappingInputs:
 
         assert prep["mapping_inputs"] == {}
 
+    def test_nested_dict_input_reports_its_one_whole_column(self, db):
+        Nested = register_matlab_variable("Nested_MI5")
+        register_matlab_variable("Filtered_MI5")
+        db.save_variable(Nested, {"L": {"peak": 1.0}}, subject=1, trial=1)
+
+        prep = for_each_prepare(
+            "fn", "hash5", {"rec": _var_spec("Nested_MI5")}, ["Filtered_MI5"], {},
+            db=db, schema_keys=["subject", "trial"],
+        )
+
+        assert prep["mapping_inputs"] == {"rec": ["Nested_MI5"]}
+        assert "Nested_MI5" in prep["loaded_inputs"]["rec"].columns
+
     def test_array_valued_input_is_not_reported(self, db):
         Sig = register_matlab_variable("Sig_MI3")
         register_matlab_variable("Filtered_MI3")

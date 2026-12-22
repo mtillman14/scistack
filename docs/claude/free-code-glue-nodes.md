@@ -357,6 +357,8 @@ whole-table part here, and leaves the rest in `GlueFusion.per_combo`.
 What a per-iteration glue receives is **what the consumer receives**: for an
 input without `as_table`, the unwrapped value (an array or a scalar), not a
 DataFrame, and schema-key columns only when the consumer would see them.
+Several struct records arrive as a list of dicts (a struct array in MATLAB);
+the glue must return as many records as it was given.
 Glue written against the whole-table shape (e.g. `df["RawSignal"]` on the
 loaded table) breaks or behaves differently per iteration.
 

@@ -132,7 +132,7 @@ for_each: converted input 'loaded_data' in 6.412s (table 419x17, 1.30GB)
 - **`for_each: converted input '<name>' in Xs (<size>)`** — one per input,
   always. Reports size next to duration so a slow conversion names its cause.
 - **`[timing] for_each_convert_inputs`** — covers the whole stretch between
-  `struct-valued input(s) rebuilt per combo` and the scifor loop's first line,
+  `struct-valued input(s), delivered as structs ...` and the scifor loop's first line,
   which was previously an unattributed gap.
 - **`[timing] convert_dataframe`** — emitted only when the conversion took at
   least 1s (this function also runs on every result table; staying quiet keeps
@@ -143,8 +143,8 @@ for_each: converted input 'loaded_data' in 6.412s (table 419x17, 1.30GB)
 
 ## Diagnosing a suspected hang here
 
-1. Find the last MATLAB line. If it is `struct-valued input(s) rebuilt per
-   combo` or `for_each_prepare returned`, MATLAB is in the conversion block of
+1. Find the last MATLAB line. If it is `struct-valued input(s), delivered
+   as structs ...` or `for_each_prepare returned`, MATLAB is in the conversion block of
    `+scidb/for_each.m`, not in user code and not deadlocked on the database.
 2. Check for the `element-by-element` WARN. If present, a dtype declined the
    buffer path — the `reason` is at DEBUG, so re-run with
