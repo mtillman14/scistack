@@ -62,8 +62,9 @@ and a database created before 2026-10-01 must be rebuilt by re-running.
 ## The consequences, each with one owner
 
 1. **Two levels give two cards** (`variant_cards`): the `__run__.fn` axis now differs.
-2. **The older level is superseded everywhere**, including at locations the newer run
-   never wrote (SS02/SS04), through the run-option currency rule.
+2. **The older level is superseded everywhere the newer run could reach**, including at
+   locations it never wrote (SS02/SS04), through the run-option currency rule. A run in a
+   key scope reaches only that scope (below).
 3. **Currency is per (function, OUTPUT variable)** (`current_run_options` →
    `{(fn, output_type): label}`). Before this it was per function name. That was
    harmless while different run options were rare, but with the level in the label,
@@ -83,6 +84,25 @@ and a database created before 2026-10-01 must be rebuilt by re-running.
 6. **The predictor** rebuilds ids with each history config's recorded level
    (`function_variant_configs` → `cfg["iteration_level"]`). A config's
    `iterated_keys` now prefers the recorded level over inferring it from the outputs.
+
+## A run replaces results only inside its key scope (2026-12-23)
+
+Two tabs share a step: 6MWT runs it per cycle, STS per trial. The STS run used to mark
+every 6MWT result out of date (nothing loaded), and 6MWT's own default level became
+STS's. Now:
+
+- `_run_scope` holds the scope each run was in (`key_scope.current()`, one row per scoped
+  key; no row = no scope = reaches everywhere, which is also every run made before).
+- `scidb_run_option_stale(types, record_ids)` is THE rule: among the newest option sets of
+  each scope that reaches the record's location, the newest one decides. A location that
+  does not name the scoped key is reached by every scope (`key_scope.matches`).
+- `variant_identity_batch` asks it for every record a result is made of, each at its own
+  location, so a per-subject summary of 6MWT trials survives an STS run.
+- "The level it last ran at" has one reader, `recorded_schema_keys`, for runs and status.
+  It counts only results inside the scope, and reads `_invocation.iteration_level` (the
+  result's location only for an invocation without one).
+
+Tests: `scidb/tests/test_run_scope_currency.py`.
 
 ## Related fixes made at the same time
 

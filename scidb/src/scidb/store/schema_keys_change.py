@@ -528,6 +528,7 @@ def _change_in_place(db, keyed: list, new_tree: SchemaTree, renames: dict, delet
     """Rename keys no record or run names, delete all-NULL keys, move any
     key and add new ones, in the caller's transaction. No row is removed;
     a rename moves a column's values under the new name."""
+    from scidb.provenance.save import rename_run_scope_keys
     from scidb.store.emptiness import key_usage
 
     duck = db._duck
@@ -562,6 +563,7 @@ def _change_in_place(db, keyed: list, new_tree: SchemaTree, renames: dict, delet
     key_orders.rename_keys(duck, renames)
     key_orders.write_default(duck, new_keys)
     key_scope.rename_keys(duck, renames)
+    rename_run_scope_keys(duck, renames)
     key_scope.drop_keys(duck, new_keys)
     result.reordered = reordered
 

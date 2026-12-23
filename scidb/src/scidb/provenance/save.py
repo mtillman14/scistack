@@ -620,6 +620,19 @@ def _distribute_to(meta: dict) -> "str | None":
     return str(raw) if raw else None
 
 
+def rename_run_scope_keys(duck, renames: dict) -> None:
+    """Follow schema-key renames in the scopes runs were recorded in
+    (``_run_scope``). Rows are only added (docs/claude/append-only-database.md):
+    the old key's row stays, and reaches everywhere, as no location names it.
+    The caller owns the transaction."""
+    for old, new in renames.items():
+        duck.execute(
+            'INSERT INTO _run_scope (run_id, "key", "values") '
+            'SELECT run_id, ?, "values" FROM _run_scope WHERE "key" = ? ON CONFLICT DO NOTHING',
+            [new, old],
+        )
+
+
 def _iteration_level(meta: dict) -> "list[str] | None":
     """The schema keys the call iterated (``__level``, sorted: graph.level_term; ``[]`` =
     one call), or None when the meta carries none (a direct save). The ONE
@@ -1745,6 +1758,20 @@ def _commit_graph(
                 [run_id, step],
             )
             logger.info("run %s of %s recorded as step %r", run_id, function_name, step)
+        # The key scope it ran in: what it may replace (scidb_run_option_stale).
+        from scidb.store import key_scope
+
+        scope = key_scope.current()
+        if scope:
+            for key, values in scope.items():
+                duck.execute(
+                    'INSERT INTO _run_scope (run_id, "key", "values") VALUES (?, ?, ?)',
+                    [run_id, key, sorted(values)],
+                )
+            logger.info(
+                "run %s of %s recorded within %s: it replaces older results only there",
+                run_id, function_name, key_scope.describe(scope),
+            )
         if output_types:
             duck.execute(
                 "INSERT INTO _run_outputs (run_id, outputs, output_params) VALUES (?, ?, ?) "

@@ -354,7 +354,7 @@ def test_run_option_flip_supersedes_the_older_set(db):
     assert reasons and reasons <= {"run_options", "run_options_family"}
     assert len(current) == 3
     assert pq.current_run_options(db._duck, ["make_rows"]) == {
-        ("make_rows", "CurLoaded"): "distribute=trial, level=subject"
+        ("make_rows", "CurLoaded", ""): "distribute=trial, level=subject"
     }
     olds = _rids(db, "CurLoaded") - current
     assert pq.run_option_superseded_records(db._duck, olds) == olds

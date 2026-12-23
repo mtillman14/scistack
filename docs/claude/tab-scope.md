@@ -34,6 +34,10 @@ a tab with none behaves exactly as before.
   In the log: `[key_scope] pipeline <id>: within {'task': ['STS']}`, then in a MATLAB run
   `[scope] ambient scope: task = STS`.
 
+- **What a run replaces.** Re-running a step over other keys, or with other run options,
+  puts its older results out of date only inside the tab's scope
+  (`iteration-level-identity.md`, "A run replaces results only inside its key scope").
+
 ## Using another task's data in a scoped tab
 
 The case: a tab scoped to `task = 6MWT` normalizes its EMG by a reference

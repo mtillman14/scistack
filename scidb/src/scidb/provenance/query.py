@@ -941,14 +941,19 @@ def run_option_axes(duck, fn_names) -> dict:
 
 
 def current_run_options(duck, fn_names) -> dict:
-    """``{(fn_name, output_type): label}`` — the run-option set each function was **most
-    recently run under**, judged by the newest ``_record_save`` among the
+    """``{(fn_name, output_type, scope): label}`` — the run-option set each function was **most
+    recently run under** within each key scope (``""``: a run in none), judged by the newest ``_record_save`` among the
     outputs of its invocations. Read from ``scidb_current_run_options()``
     (:func:`current_record_macros`, plan B3), the same answer the current-record
     rule compares against; the label is :func:`run_options_label`'s.
 
-    This is what "current" means for run options, and it is deliberately
-    **per function, not per schema location** — the opposite scope from code
+    **Per key scope** since 2026-12-23: a run within ``task = STS`` replaces
+    nothing at ``task = 6MWT``. Until then one tab run over other keys hid
+    another tab's results. Which of these rows judges a record is
+    ``scidb_run_option_stale``'s rule.
+
+    This is what "current" means for run options, and inside a scope it is
+    deliberately **per function, not per schema location** — the opposite scope from code
     versions. A code edit is re-run incrementally, subject by subject, and a
     subject never re-run under the newest body should keep contributing its
     own newest record. A run-option flip is different in kind: it changes what
@@ -974,14 +979,14 @@ def current_run_options(duck, fn_names) -> dict:
     if not names:
         return {}
     rows = duck.fetchall(
-        "SELECT function_name, output_type, distribute, as_table, for_columns, "
+        "SELECT function_name, output_type, scope, distribute, as_table, for_columns, "
         f"across_variants, iteration_level FROM {CURRENT_RUN_OPTIONS_MACRO}() "
         "WHERE function_name IN (SELECT unnest(?::VARCHAR[]))",
         [names],
     )
     return {
-        (fn_name, out_type): run_options_label(dist, at, fc, av, lvl)
-        for fn_name, out_type, dist, at, fc, av, lvl in rows
+        (fn_name, out_type, scope): run_options_label(dist, at, fc, av, lvl)
+        for fn_name, out_type, scope, dist, at, fc, av, lvl in rows
     }
 
 
@@ -1000,7 +1005,7 @@ def run_option_superseded_records(duck, record_ids) -> set:
     forever (`node grSides: red — 130 expected invocation(s) not present`,
     unchanged across four clean re-runs).
 
-    Judged **per function, globally** — see :func:`current_run_options` for why
+    Judged **per function, within the run's key scope** — see :func:`current_run_options` for why
     that is the right scope and the opposite of the code-version rule. The
     per-LOCATION family rule (rule 1 of :func:`current_record_ids`) is a
     separate, finer thing.
@@ -1470,6 +1475,42 @@ def _order_versions(records, versions) -> tuple[dict, list, str | None]:
     return by_hash, ordered, latest_hash
 
 
+def _downstream_of_stale(duck, closure, is_latest_of: dict) -> list:
+    """The still-latest records of *is_latest_of* made of a record
+    ``scidb_run_option_stale`` calls stale, itself included. Each ancestor is
+    judged at its own location, so a subject-level summary of 6MWT trials is
+    not stale because STS ran since."""
+    rec_to_inv, _constants, inv_var_inputs, *_rest = closure
+    if not rec_to_inv:
+        return []
+    stale = {
+        rid
+        for (rid,) in duck.fetchall(
+            f"SELECT record_id FROM {RUN_OPTION_STALE_MACRO}(record_ids := ?::VARCHAR[]) WHERE stale",
+            [list(rec_to_inv)],
+        )
+    }
+    if not stale:
+        return []
+    out = []
+    for seed, latest in is_latest_of.items():
+        if not latest:
+            continue
+        todo, seen = [seed], set()
+        while todo:
+            rid = todo.pop()
+            if rid in seen:
+                continue
+            seen.add(rid)
+            if rid in stale:
+                out.append(seed)
+                break
+            inv = rec_to_inv.get(rid)
+            if inv is not None:
+                todo.extend(inv_var_inputs.get(inv[0], ()))
+    return out
+
+
 def _supersede_same_invocation(duck, peers: dict, is_latest_of: dict, saved: dict) -> int:
     """Among the still-latest records at one location that ONE invocation
     produced, keep only the most recently saved; mark the rest not-latest in
@@ -1734,10 +1775,10 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
     chain_rids = list(
         dict.fromkeys([rid for bucket in peers.values() for rid in bucket])
     )
-    full_chains = chain_batch(duck, chain_rids, max_depth)
+    closure = _build_upstream_closure(duck, chain_rids, max_depth)
+    full_chains = chain_batch(duck, chain_rids, max_depth, closure=closure)
     chains = {rid: c["code"] for rid, c in full_chains.items()}
     run_chains = {rid: c["run"] for rid, c in full_chains.items()}
-    run_types = {rid: c.get("run_type", {}) for rid, c in full_chains.items()}
     chain_fn_names = {name for chain in chains.values() for name in chain}
     ordinals = code_version_ordinals(duck, chain_fn_names)
     run_axes = run_option_axes(duck, chain_fn_names)
@@ -1776,38 +1817,24 @@ def variant_identity_batch(duck, record_ids, max_depth: int = 20) -> dict:
             for rid in rids:
                 is_latest_of[rid] = chain_sig == latest_hash
 
-    # --- run options: current per FUNCTION, over the whole database ---
+    # --- run options: current per FUNCTION and key scope ---
     # The per-location rule above cannot see a location the newer run never
     # produced (a trial that only ever existed under the old option set), and
-    # there the stale record is the newest thing present. So a second, global
-    # test: any hop that ran under an option set other than the one its
-    # function was most recently run under makes the record not-latest.
-    current_run = current_run_options(duck, run_axes) if run_axes else {}
+    # there the stale record is the newest thing present. So a second test: a
+    # record on whose chain any record is run-option stale AT ITS OWN LOCATION
+    # is not-latest (scidb_run_option_stale, the one rule).
     stale_by_run = 0
-    if current_run:
-        for rid, is_latest in list(is_latest_of.items()):
-            if not is_latest:
-                continue
-            hops = run_chains.get(rid, {})
-            hop_types = run_types.get(rid, {})
-            # Current per (function, output variable): a hop is stale only
-            # against the newest run of the same function writing the SAME
-            # variable it wrote on this chain.
-            if any(
-                hops.get(fn) is not None
-                and hop_types.get(fn) == out_type
-                and hops.get(fn) != label
-                for (fn, out_type), label in current_run.items()
-            ):
-                is_latest_of[rid] = False
-                stale_by_run += 1
+    if run_axes:
+        for rid in _downstream_of_stale(duck, closure, is_latest_of):
+            is_latest_of[rid] = False
+            stale_by_run += 1
         if stale_by_run:
             logger.info(
                 "variant_identity: %d record(s) are the newest at their location "
-                "but were built under a superseded run-option set (current: %s) "
-                "— marked not-latest",
+                "but were built under a superseded run-option set — marked "
+                "not-latest (newest options per scope: %s)",
                 stale_by_run,
-                current_run,
+                current_run_options(duck, run_axes),
             )
 
     # --- same call, newer answer: the newest save of one INVOCATION wins ---
@@ -3318,12 +3345,14 @@ def latest_runs(duck, fn_names) -> dict:
 
 
 def recorded_schema_keys(
-    duck, fn_name: str, schema_keys, call_ids=None
+    duck, fn_name: str, schema_keys, call_ids=None, *, within=None, invocation_ids=None
 ) -> list[str] | None:
-    """The schema keys *fn_name* ITERATED on its most recent run, in dataset
-    order — or ``None`` when it has never run.
+    """The schema keys *fn_name* ITERATED on its most recent run
+    (:func:`last_ran`), in dataset order — or ``None`` when it has never run.
 
-    Read off the records that run produced: the schema columns populated on
+    The level the run recorded (``_invocation.iteration_level``). The rest of
+    this paragraph is for an invocation without one: read off the records that
+    run produced: the schema columns populated on
     their ``_schema`` rows are the keys the run iterated (a ``distribute``
     run saves one level below where it iterated, so its deepest populated
     key is dropped). A run that produced DATASET-level records — no schema
@@ -3342,65 +3371,84 @@ def recorded_schema_keys(
     CURRENT wiring (``scidb.run.schema_level``, 2026-09-23). Without it the answer
     is the function NAME's latest run, which another node of the same
     function can have produced (cleanup-audit F24); only callers with no node
-    (the CLI) should omit it.
+    (the CLI) should omit it. ``invocation_ids``: the same limit, for a
+    caller that already has the call sites' invocations.
+
+    ``within``: a key scope (None: the one the caller is in). Only results at
+    locations inside it count, so one tab's run never sets another tab's
+    level (2026-12-23). None recorded there is None.
     """
+    return last_ran(
+        duck, fn_name, schema_keys, call_ids, within=within, invocation_ids=invocation_ids
+    )[0]
+
+
+def last_ran(
+    duck, fn_name: str, schema_keys, call_ids=None, *, within=None, invocation_ids=None
+) -> tuple:
+    """``(level, newest save)``: :func:`recorded_schema_keys` (arguments and
+    rule there), and the ``_record_save`` timestamp of the newest result the
+    same call sites saved in ANY scope. ``(None, None)``: none in this one."""
+    from scidb.store import key_scope
+
     keys = list(schema_keys or [])
     if not keys:
-        return None
+        return None, None
+    scope = key_scope.current() if within is None else key_scope.normalize(within)
+    scope = {k: v for k, v in scope.items() if k in keys}
+    never = (None, None)
     cols = ", ".join(f's."{k}"' for k in keys)
-    base = (
-        f"SELECT DISTINCT inv.distribute, {cols} "  # noqa: S608 - keys are the dataset's own
+    if call_ids is not None and invocation_ids is None:
+        # Scoped to ONE node's call sites (cleanup-audit F24). A call site set
+        # with no invocations (a new or rewired node) has no history — None,
+        # so the caller falls through to the inputs rule.
+        wanted = {c for c in call_ids if c}
+        invocation_ids = {
+            inv
+            for cfg in function_variant_configs(duck, fn_name)
+            if config_call_id(fn_name, cfg) in wanted
+            for inv in cfg.get("invocation_ids") or ()
+        }
+    params: list = [fn_name]
+    only = ""
+    if invocation_ids is not None:
+        if not invocation_ids:
+            return never
+        only = "AND ri.invocation_id IN (SELECT unnest(?::VARCHAR[])) "
+        params.append(sorted(invocation_ids))
+    inside, inside_params = key_scope.sql_predicate(scope)
+    rows = duck.fetchall(
+        f"SELECT DISTINCT inv.iteration_level, inv.distribute, "  # noqa: S608 - keys are the dataset's own
+        "(SELECT MAX(rs.timestamp) FROM _record_save rs "
+        " JOIN _invocation_output o ON o.output_record_id = rs.record_id "
+        " JOIN _invocation i ON i.invocation_id = o.invocation_id "
+        f" WHERE i.function_name = ? {only.replace('ri.', 'i.')}), {cols} "
         "FROM _run_invocation ri "
+        "JOIN _run run ON run.run_id = ri.run_id "
         "JOIN scidb_invocation() inv ON inv.invocation_id = ri.invocation_id "
         "JOIN _invocation_output io ON io.invocation_id = ri.invocation_id "
         "JOIN _record r ON r.record_id = io.output_record_id "
         "LEFT JOIN _schema s ON s.schema_id = r.schema_id "
-        "WHERE ri.run_id = ?"
+        f"WHERE inv.function_name = ? {only}AND {inside} "
+        "QUALIFY dense_rank() OVER (ORDER BY run.timestamp DESC, ri.run_id DESC) = 1",
+        [*params, *params, *inside_params],
     )
-    if call_ids is not None:
-        # Scoped to ONE node's call sites (cleanup-audit F24): the latest run
-        # among the invocations those call sites own, and only their records.
-        # A call site set with no invocations (a new or rewired node) has no
-        # history — None, so the caller falls through to the inputs rule.
-        wanted = {c for c in call_ids if c}
-        inv_ids = sorted(
-            {
-                inv
-                for cfg in function_variant_configs(duck, fn_name)
-                if config_call_id(fn_name, cfg) in wanted
-                for inv in cfg.get("invocation_ids") or ()
-            }
-        )
-        if not inv_ids:
-            return None
-        ph = ", ".join("?" for _ in inv_ids)
-        latest = duck.fetchall(
-            "SELECT ri.run_id FROM _run_invocation ri "  # noqa: S608 - placeholders only
-            "JOIN _run r ON r.run_id = ri.run_id "
-            f"WHERE ri.invocation_id IN ({ph}) "
-            "ORDER BY r.timestamp DESC, ri.run_id DESC LIMIT 1",
-            inv_ids,
-        )
-        if not latest:
-            return None
-        rows = duck.fetchall(
-            base + f" AND ri.invocation_id IN ({ph})", [latest[0][0], *inv_ids]
-        )
-    else:
-        last = latest_runs(duck, [fn_name]).get(fn_name)
-        if last is None:
-            return None
-        rows = duck.fetchall(base, [last["run_id"]])
     if not rows:
-        return None
+        return never
     populated: set[str] = set()
     targets: set[str] = set()
-    for distribute, *values in rows:
+    for level, distribute, _saved, *values in rows:
+        if level is not None and set(level) <= set(keys):  # else: a key since renamed
+            populated.update(level)
+            continue
         option = distribute_option(distribute)
         if isinstance(option, str):
             targets.add(option)
         populated.update(k for k, v in zip(keys, values) if v is not None)
-    return _drop_distribute_targets(keys, populated, targets)
+    out = _drop_distribute_targets(keys, populated, targets)
+    logger.debug("[schema-level] %s last ran over %s%s", fn_name, out,
+                 f" within {key_scope.describe(scope)}" if scope else "")
+    return out, rows[0][2]
 
 
 def _drop_distribute_targets(keys, populated, targets) -> list[str]:
@@ -4025,7 +4073,13 @@ RAW_VARIANT = ("__raw__",)
 # ---------------------------------------------------------------------------
 #: ``FROM scidb_current_run_options()``: per (function, OUTPUT variable) the
 #: run-option set it was most recently run under (:func:`current_run_options`).
+#: One row per key scope the function ran in: a run in ``task = STS`` says
+#: nothing about ``task = 6MWT``.
 CURRENT_RUN_OPTIONS_MACRO = "scidb_current_run_options"
+#: ``FROM scidb_run_option_stale(types := [...], record_ids := [...])``: each
+#: record's direct run-option verdict, ``stale`` when a newer run that could
+#: reach its location used other options.
+RUN_OPTION_STALE_MACRO = "scidb_run_option_stale"
 #: ``FROM scidb_record_variant(types := [...], record_ids := [...])``: each
 #: record's variant key and its per-record supersession facts.
 RECORD_VARIANT_MACRO = "scidb_record_variant"
@@ -4076,29 +4130,107 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
     save = _lit(SAVE_FUNCTION_NAME)
     non_variable = "(" + ", ".join(_lit(t) for t in NON_VARIABLE_INPUT_TYPES) + ")"
 
-    # Per (function, output variable): the option set whose outputs were saved
-    # most recently. Ties break on the key, so the answer never flaps.
+    # Per (function, output variable, key scope): the option set whose outputs
+    # were saved most recently by a run in that scope ('' = no scope). Ties
+    # break on the key, so the answer never flaps. An invocation belongs to
+    # the scope of its newest run.
     run_options = f"""
-        WITH per_set AS (
+        WITH scoped AS (
+            SELECT run_id, string_agg("key" || '=' || array_to_string("values", ','), ';'
+                                      ORDER BY "key") AS scope
+            FROM _run_scope GROUP BY run_id
+        ),
+        inv_scope AS (
+            -- Only invocations some scoped run produced: the rest have none.
+            SELECT ri.invocation_id, scoped.scope, ri.run_id
+            FROM _run_invocation ri
+            JOIN _run r ON r.run_id = ri.run_id
+            LEFT JOIN scoped ON scoped.run_id = ri.run_id
+            WHERE ri.invocation_id IN (
+                SELECT invocation_id FROM _run_invocation
+                WHERE run_id IN (SELECT run_id FROM _run_scope))
+            QUALIFY row_number() OVER (
+                PARTITION BY ri.invocation_id ORDER BY r.timestamp DESC, ri.run_id DESC) = 1
+        ),
+        per_set AS (
             SELECT inv.function_name, orec.type AS output_type,
+                   COALESCE(isc.scope, '') AS scope,
                    {_RUN_OPTIONS_KEY_SQL} AS run_options_key,
                    any_value(inv.distribute) AS distribute,
                    any_value(inv.as_table) AS as_table,
                    any_value(inv.for_columns) AS for_columns,
                    any_value(inv.across_variants) AS across_variants,
                    any_value(inv.iteration_level) AS iteration_level,
-                   max(rs.timestamp) AS last_saved
+                   max(rs.timestamp) AS last_saved,
+                   -- Any run of this scope: its _run_scope rows say the values.
+                   any_value(isc.run_id) AS scope_run_id
             FROM {INVOCATION_MACRO}() inv
             JOIN _invocation_output io ON io.invocation_id = inv.invocation_id
             JOIN _record orec ON orec.record_id = io.output_record_id
             JOIN _record_save rs ON rs.record_id = io.output_record_id
+            LEFT JOIN inv_scope isc ON isc.invocation_id = inv.invocation_id
             WHERE inv.function_name <> {save}
             GROUP BY ALL
         )
-        SELECT * FROM per_set
+        SELECT *,
+               -- Has it run more than one way at all? If not, nothing is stale.
+               min(run_options_key) OVER fn_out <> max(run_options_key) OVER fn_out AS contested
+        FROM per_set
+        WINDOW fn_out AS (PARTITION BY function_name, output_type)
         QUALIFY row_number() OVER (
-            PARTITION BY function_name, output_type
+            PARTITION BY function_name, output_type, scope
             ORDER BY last_saved DESC, run_options_key DESC) = 1
+    """
+
+    # THE run-option rule, per record: built under another option set than the
+    # newest one whose run could reach the record's location. A scope reaches
+    # a location unless the location names a scoped key with another value
+    # (key_scope.matches); no scope reaches everywhere.
+    run_option_stale = f"""
+        WITH cur AS (
+            SELECT * FROM {CURRENT_RUN_OPTIONS_MACRO}() WHERE contested
+        ),
+        asked AS (
+            SELECT r.record_id, r.type, r.schema_id FROM _record r
+            WHERE r.type IN (SELECT output_type FROM cur)
+              AND (types IS NULL OR list_contains(types, r.type))
+              AND (record_ids IS NULL OR r.record_id IN (SELECT unnest(record_ids)))
+        ),
+        mine AS (
+            SELECT r.record_id, r.type, r.schema_id, inv.function_name,
+                   {_RUN_OPTIONS_KEY_SQL} AS run_options_key
+            FROM asked r
+            JOIN (SELECT io.output_record_id, min(io.invocation_id) AS invocation_id
+                  FROM _invocation_output io
+                  WHERE io.output_record_id IN (SELECT record_id FROM asked)
+                  GROUP BY io.output_record_id) prod
+                 ON prod.output_record_id = r.record_id
+            JOIN {INVOCATION_MACRO}() inv ON inv.invocation_id = prod.invocation_id
+        ),
+        scope_key AS (
+            SELECT DISTINCT cur.scope, s."key" AS k, s."values" AS vals
+            FROM cur JOIN _run_scope s ON s.run_id = cur.scope_run_id
+            WHERE cur.scope <> ''
+        ),
+        location AS (
+            SELECT schema_id, to_json(sch) AS named FROM _schema sch
+            WHERE EXISTS (SELECT 1 FROM scope_key)
+        ),
+        unreached AS (
+            SELECT DISTINCT sk.scope, l.schema_id
+            FROM scope_key sk CROSS JOIN location l
+            WHERE COALESCE(l.named ->> sk.k, '') <> ''
+              AND NOT list_contains(sk.vals, l.named ->> sk.k)
+        )
+        SELECT m.record_id, m.function_name, m.type,
+               cur.run_options_key <> m.run_options_key AS stale
+        FROM mine m
+        JOIN cur ON cur.function_name = m.function_name AND cur.output_type = m.type
+        LEFT JOIN unreached u ON u.scope = cur.scope AND u.schema_id = m.schema_id
+        WHERE u.scope IS NULL
+        QUALIFY row_number() OVER (
+            PARTITION BY m.record_id
+            ORDER BY cur.last_saved DESC, cur.run_options_key DESC) = 1
     """
 
     # Each record's variant key (see variant_keys_batch for what is in it and
@@ -4208,8 +4340,7 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
                    po.names AS path_outputs,
                    c.figure_inputs,
                    (prod.invocation_id IS NULL OR inv.function_name = {save}) AS hand_save,
-                   COALESCE(cro.run_options_key <> {_RUN_OPTIONS_KEY_SQL}, false)
-                       AS run_option_stale,
+                   COALESCE(ros.stale, false) AS run_option_stale,
                    COALESCE(COALESCE(sv.saved_at, '') <= rn.renamed_at, false) AS renamed_stale
             FROM seed s
             LEFT JOIN prod ON prod.record_id = s.record_id
@@ -4217,8 +4348,8 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
             LEFT JOIN branch b ON b.record_id = s.record_id
             LEFT JOIN consumed c ON c.record_id = s.record_id
             LEFT JOIN path_out po ON po.invocation_id = prod.invocation_id
-            LEFT JOIN {CURRENT_RUN_OPTIONS_MACRO}() cro
-                   ON cro.function_name = inv.function_name AND cro.output_type = s.type
+            LEFT JOIN {RUN_OPTION_STALE_MACRO}(types := types, record_ids := record_ids) ros
+                   ON ros.record_id = s.record_id
             LEFT JOIN renamed rn ON rn.old_name = inv.function_name
             LEFT JOIN saved sv ON sv.record_id = s.record_id
         )
@@ -4281,6 +4412,7 @@ def current_record_macros() -> tuple[tuple[str, str, str], ...]:
     """
     return (
         (CURRENT_RUN_OPTIONS_MACRO, "", run_options),
+        (RUN_OPTION_STALE_MACRO, "types := NULL, record_ids := NULL", run_option_stale),
         (RECORD_VARIANT_MACRO, "types := NULL, record_ids := NULL", record_variant),
         (CURRENT_RECORD_MACRO, "types := NULL, include_excluded := false", current_record),
     )

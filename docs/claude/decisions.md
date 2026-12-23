@@ -8,6 +8,18 @@ by adding a new entry that supersedes it, not by editing the old one.
 
 ---
 
+## D-2026-12-23-2 — A run replaces older results only inside its key scope
+
+**Context.** Run options (the keys iterated, `distribute`, ...) were judged per function
+over the whole database, so one tab running a shared step over other keys hid another
+tab's results.
+
+**Decision (user, D1a of `.claude/plan-submodule-step-keys-per-tab.md`).** Each run records
+its scope, and replaces only inside it. Not "only where it wrote": a leftover trial from an
+older run would read as current again (2026-09-14).
+
+**Full account:** `iteration-level-identity.md`.
+
 ## D-2026-12-23-1 — A submodule's outside connections belong to its tab
 
 **Context.** A submodule had one wiring for the whole project (2026-11-03), so

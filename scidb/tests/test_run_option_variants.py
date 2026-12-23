@@ -413,9 +413,9 @@ class TestCurrencyIsPerFunctionNotPerLocation:
     def test_current_run_options_is_the_newest_set(self, stale_trial):
         from scidb.provenance.query import current_run_options
 
-        # Keyed by (function, output variable) since 2026-10-01.
+        # Keyed by (function, output variable, key scope): this run was in none.
         assert current_run_options(stale_trial._duck, ["make_rows"]) == {
-            ("make_rows", "Loaded"): DISTRIBUTED
+            ("make_rows", "Loaded", ""): DISTRIBUTED
         }
 
     def test_the_orphaned_old_record_is_not_latest(self, stale_trial):

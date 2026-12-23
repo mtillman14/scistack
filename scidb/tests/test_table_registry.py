@@ -127,7 +127,7 @@ def test_ensure_of_an_undeclared_table_is_refused(tmp_path):
 _HISTORY = {
     "_schema", "_record", "_constant", "_invocation", "_function_source",
     "_invocation_input", "_invocation_output", "_invocation_pooled", "_run", "_run_invocation",
-    "_run_step", "_run_outputs", "_function_rename", "_variant_pin",
+    "_run_step", "_run_scope", "_run_outputs", "_function_rename", "_variant_pin",
     "_variant_tombstone", "__scidb_schema_overrides",
     "_schema_key_type",  # dataset intent since 2026-11-01 (was in no section)
     "_schema_key_expectation", "_expectation_mark",  # dataset intent since 2026-11-07

@@ -728,7 +728,9 @@ def _resolve_step(db, fn, outputs, call_id, fn_registry, inputs, level) -> _Step
     else:
         out_names = _recorded_outputs(duck, fn_name, inv_ids)
 
-    recorded, newest_save = _recorded_level(duck, fn_name, inv_ids)
+    recorded, saved_at = pq.last_ran(duck, fn_name, schema_keys, invocation_ids=inv_ids)
+    # Not run in this scope: it may still have saved in another.
+    newest_save = _utc(saved_at) if saved_at else _newest_save(duck, fn_name, inv_ids)
     lv = input_levels(duck, input_types, path_inputs, schema_keys)
     resolved, rule = resolve_schema_level(schema_keys, stated=level, recorded=recorded, levels=lv)
     if rule == RULE_NOTHING:
@@ -890,23 +892,18 @@ def _recorded_outputs(duck, fn_name: str, inv_ids: set | None) -> list[str]:
     return sorted(out)
 
 
-def _recorded_level(duck, fn_name: str, inv_ids: set | None) -> "tuple[list[str] | None, Any]":
-    """``(keys, when)`` of this step's newest saved invocation: the keys it
-    iterated, and the save as naive UTC. ``(None, None)``: never ran under
+def _newest_save(duck, fn_name: str, inv_ids: set | None) -> Any:
+    """When this step last saved a result, as naive UTC. None: never under
     this wiring."""
     rows = duck.fetchall(
-        "SELECT inv.invocation_id, inv.iteration_level, MAX(rs.timestamp) AS ts "
+        "SELECT inv.invocation_id, MAX(rs.timestamp) AS ts "
         "FROM _invocation inv "
         "JOIN _invocation_output io ON io.invocation_id = inv.invocation_id "
         "JOIN _record_save rs ON rs.record_id = io.output_record_id "
-        "WHERE inv.function_name = ? AND inv.iteration_level IS NOT NULL "
-        "GROUP BY inv.invocation_id, inv.iteration_level ORDER BY ts DESC",
+        "WHERE inv.function_name = ? GROUP BY inv.invocation_id ORDER BY ts DESC",
         [fn_name],
     )
-    for inv, level, ts in rows:
-        if inv_ids is None or inv in inv_ids:
-            return list(level), _utc(ts)
-    return None, None
+    return next((_utc(ts) for inv, ts in rows if inv_ids is None or inv in inv_ids), None)
 
 
 def _utc(ts: Any) -> datetime | None:

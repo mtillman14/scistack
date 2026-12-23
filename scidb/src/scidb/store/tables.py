@@ -878,6 +878,23 @@ _core(
     bundle=BUNDLE_HISTORY, kept="part of the run log: the step name a run was given (for_each(step=...))",
 )
 
+# The key scope a run was in (``scidb.store.key_scope``: a tab stated
+# ``task = ROM``), one row per scoped key; a run in no scope has none. A run
+# replaces older results only inside it (``scidb.provenance.query``,
+# ``scidb_run_option_stale``). Its own table like `_run_step`. Not identity.
+_core(
+    "_run_scope",
+    """
+    CREATE TABLE IF NOT EXISTS _run_scope (
+        run_id   VARCHAR NOT NULL,
+        "key"    VARCHAR NOT NULL,
+        "values" VARCHAR[] NOT NULL,
+        PRIMARY KEY (run_id, "key")
+    )
+    """,
+    bundle=BUNDLE_HISTORY, kept="part of the run log: the key scope a run was in",
+)
+
 # The output variable types a run wrote, in its ``outputs=`` ORDER (the
 # function's return order; a for_columns split's group pairing). Its own
 # table like `_run_step`: an existing database gains it on open. NOT

@@ -2438,6 +2438,7 @@ def default_schema_level(
     from scidb.provenance import query as _pq
     from scidb.run.schema_level import input_levels, resolve_schema_level
     from scistack_gui.project import registry
+    from scistack_gui.services import key_scope_service
     from scistack_gui.domain.edge_resolver import (
         BINDING_MERGE,
         BINDING_PATHINPUT,
@@ -2451,8 +2452,11 @@ def default_schema_level(
     recorded = None
     if call_ids:
         try:
+            # Within the tab this is asked from: another tab's run of a
+            # shared step does not set the level here.
             recorded = _pq.recorded_schema_keys(
-                db._duck, function_name, schema_keys, call_ids=call_ids
+                db._duck, function_name, schema_keys, call_ids=call_ids,
+                within=key_scope_service.node_values(db, node_id),
             )
         except Exception:
             logger.warning(

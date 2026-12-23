@@ -278,8 +278,8 @@ def test_a_spread_one_call_run_reruns_as_one_call(db, tmp_path):
     keys = ["subject", "session"]
     assert len(Demo.load(as_df=True, version="all")) == 3
     recorded = provenance_query.recorded_schema_keys(db._duck, "read_table", keys)
-    assert recorded == ["subject"]  # where the records landed
+    assert recorded == []  # what the run iterated, not where its rows landed
     levels = input_levels(db._duck, set(), [pi], keys)
     assert levels == [[]]
     level, rule = resolve_schema_level(keys, None, recorded, levels)
-    assert level.is_one_call and rule == RULE_RECORDED_NARROWED
+    assert level.is_one_call and rule == RULE_RECORDED
