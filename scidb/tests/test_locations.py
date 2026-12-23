@@ -971,6 +971,79 @@ class TestIntersectedLocations:
         assert "LocRaw=" in text and "LocFilt=" in text
 
 
+class LocDemo(BaseVariable):
+    """One record per session: no task, no minute."""
+
+
+class LocMinutes(BaseVariable):
+    """One record per minute of a task."""
+
+
+class LocPicked(BaseVariable):
+    pass
+
+
+@pytest.fixture
+def mixed_levels_db(tmp_path):
+    db = configure_database(tmp_path / "mixed.duckdb", ["subject", "session", "task", "minute"])
+    for subject in ("S01", "S02"):
+        LocDemo.save(70.0, subject=subject, session="BL")
+        for minute in ("5", "6"):
+            LocMinutes.save(float(minute), subject=subject, session="BL", task="6MWT", minute=minute)
+    # An input the other has no location for.
+    LocDemo.save(71.0, subject="S03", session="BL")
+    yield db
+    db.close()
+
+
+class TestInputsAtDifferentLevels:
+    """Inputs are joined on the keys they share, so a key only one input has
+    (``minute``) stays selectable. Matching whole locations listed none."""
+
+    @pytest.mark.parametrize("order", [[LocDemo, LocMinutes], [LocMinutes, LocDemo]])
+    def test_the_finer_inputs_keys_are_kept(self, mixed_levels_db, order, caplog):
+        with caplog.at_level("INFO", logger="scidb"):
+            tree = intersect_location_states(order, db=mixed_levels_db)
+        for subject in ("S01", "S02"):
+            for minute in ("5", "6"):
+                node = _node_at(tree, subject=subject, session="BL", task="6MWT", minute=minute)
+                assert node is not None and node.state == "green"
+                assert [k for k, _ in node.path] == ["subject", "session", "task", "minute"]
+        assert tree.green == 4
+        text = "\n".join(caplog.messages)
+        assert "LocMinutes at [['subject', 'session', 'task', 'minute']" in text
+
+    def test_an_exclusion_of_the_coarse_input_covers_the_finer_locations(self, mixed_levels_db):
+        from scidb.store.exclusions import exclude_schema
+
+        exclude_schema("withdrew", subject="S02")
+        tree = intersect_location_states([LocDemo, LocMinutes], db=mixed_levels_db)
+        assert _state_of(tree, subject="S02", session="BL", task="6MWT", minute="6") == "grey"
+        assert _state_of(tree, subject="S01", session="BL", task="6MWT", minute="6") == "green"
+
+    @pytest.mark.parametrize("by_rule", [False, True])
+    def test_what_the_pane_picks_is_what_a_run_above_minute_reads(self, mixed_levels_db, by_rule):
+        """The whole point: run per [subject, session, task] on minute 6 only,
+        with the input that has no minute still served."""
+        tree = intersect_location_states([LocDemo, LocMinutes], db=mixed_levels_db)
+        picked = [
+            [list(p) for p in _node_at(tree, subject=s, session="BL", task="6MWT", minute="6").path]
+            for s in ("S01", "S02")
+        ]
+        locations = {"exclude_levels": {"minute": ["5"]}} if by_rule else {"include": picked}
+        seen = []
+
+        def loc_pick(age, distance):
+            seen.append((age, distance))
+            return 1.0
+
+        for_each(
+            loc_pick, {"age": LocDemo, "distance": LocMinutes}, [LocPicked],
+            subject=["S01", "S02"], session=["BL"], task=["6MWT"], locations=locations,
+        )
+        assert [(float(a), float(np.squeeze(d))) for a, d in seen] == [(70.0, 6.0), (70.0, 6.0)]
+
+
 # ---------------------------------------------------------------------------
 # A PathInput with no placeholders
 # ---------------------------------------------------------------------------

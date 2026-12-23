@@ -181,10 +181,21 @@ and merges:
 
 | | |
 |---|---|
-| **which locations** | those EVERY variable has or should have. One an input should have but lacks is red; one nothing says it should have is absent. |
+| **which locations** | those EVERY variable has or should have, joined on the schema keys they share (below). One an input should have but lacks is red; one nothing says it should have is absent. |
 | **what state** | the worst across the variables, so green-here-and-red-there reads red. |
 | **except grey** | an excluded location stays grey. The exclusion is a decision the user made and justified; reddening it because some variable has no record there argues with them. |
 | **`record_id` / `code_version`** | `None`. Several records sit at an intersected location and naming one would be a lie the renderer cannot qualify. |
+
+**Inputs at different levels (2026-12-23).** `Demographics` per `[subject,
+session]` and `Distance_6MWT` per `[subject, session, task, minute]` join on
+subject and session, and the tree keeps `task` and `minute`: an input without a
+key serves every value of it, as in a run (`coarse-level-inputs.md`,
+`location-filter-semantics.md`). So `minute=6` can be picked for a run that
+iterates `[subject, session, task]`. When several of one variable's locations
+cover a joined one, excluded wins, then the best state (a session's record
+serves its planned but unsaved trial). Until this date whole locations had to be
+equal, so the pane had no `minute` at all. The INFO line names each input's keys
+and how many of its locations matched.
 
 Three consequences worth knowing before calling it:
 

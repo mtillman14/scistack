@@ -328,10 +328,12 @@ def intersect_location_states(
     What a function node needs, and what :func:`location_states` cannot answer.
     A node has no single variable — it has inputs — and the locations it will
     actually run are the ones every input has, which is the INNER JOIN of their
-    location sets. Each input's set is its whole universe, what it holds plus
-    what it *should* hold (``status.location_status``), so a location an
-    input should have but lacks survives as red: the function cannot be called
-    there, and the pane exists to say where and why. A location nothing says an
+    location sets, on the schema keys they SHARE (:func:`_join_locations`): a
+    subject-level input serves every trial of its subjects, as it does in a
+    run, so the tree keeps the keys only some inputs have. Each input's set is
+    its whole universe, what it holds plus what it *should* hold
+    (``status.location_status``), so a location an input should have but
+    lacks survives as red: the function cannot be called there, and the pane exists to say where and why. A location nothing says an
     input should have is absent.
 
     Per surviving location the state is the **worst** across the variables,
@@ -395,13 +397,17 @@ def intersect_location_states(
     for tree in trees:
         per_variable.append(_leaf_states_of(tree, schema_ids))
 
-    shared: set[tuple] = set(per_variable[0])
-    for leaves in per_variable[1:]:
-        shared &= set(leaves)
-
+    t0 = time.perf_counter()
+    joined = _join_locations(per_variable, list(db.dataset_schema_keys))
+    levels = [_by_keys(leaves) for leaves in per_variable]
     merged: dict[tuple, LocationState] = {}
-    for combo in shared:
-        states = [leaves[combo] for leaves in per_variable]
+    matched: list[set[tuple]] = [set() for _ in per_variable]
+    for combo in joined:
+        states = []
+        for by_keys, used in zip(levels, matched, strict=True):
+            state, sources = _state_at(combo, by_keys)
+            states.append(state)
+            used.update(sources)
         if "grey" in states:
             merged[combo] = "grey"
         else:
@@ -409,8 +415,8 @@ def intersect_location_states(
 
     label = " ∩ ".join(names)
     notes = [
-        f"Locations every input has ({label}) — a location any one of them is "
-        f"missing cannot be run, so it is not listed.",
+        f"Locations every input has ({label}), matched on the schema keys they "
+        f"share. An input without a key serves every value of it.",
     ]
     for tree in trees:
         notes.extend(f"{tree.variable}: {note}" for note in tree.notes)
@@ -421,17 +427,20 @@ def intersect_location_states(
         variant=dict(variant or {}),
         notes=notes,
     )
-    t0 = time.perf_counter()
     combined.roots, combined.counts = _build_tree(
         merged, {}, {}, schema_ids, db.schema_level_orders()
     )
     timings["intersect"] = time.perf_counter() - t0
 
-    dropped = sum(len(leaves) for leaves in per_variable) - len(shared) * len(names)
+    # The keys each input's locations name, and how many of them found a
+    # partner: what to read when a key or a location is not in the pane.
+    detail = "; ".join(
+        f"{name} at {[list(keys) for keys in by_keys]}, {len(used)} of {len(leaves)} matched"
+        for name, by_keys, used, leaves in zip(names, levels, matched, per_variable, strict=True)
+    )
     Log.info(
         f"intersect_location_states({label}): {combined.green}/{combined.total} "
-        f"green over {len(shared)} shared location(s); "
-        f"{dropped} per-variable location(s) dropped as not shared",
+        f"green over {len(merged)} joined location(s) ({detail})",
     )
     Log.timings(
         f"intersect_location_states({label})",
@@ -440,6 +449,53 @@ def intersect_location_states(
         total=time.perf_counter() - _t_all,
     )
     return combined
+
+
+def _by_keys(leaves: dict[tuple, LocationState]) -> dict[tuple, dict[tuple, LocationState]]:
+    """*leaves* grouped by the schema keys they name. One variable can have
+    several groups: a missing location may be known only to a coarser key."""
+    out: dict[tuple, dict[tuple, LocationState]] = {}
+    for combo, state in leaves.items():
+        out.setdefault(tuple(k for k, _ in combo), {})[combo] = state
+    return out
+
+
+def _join_locations(per_variable: list, schema_keys: list[str]) -> set[tuple]:
+    """The locations all of *per_variable* have: every pair that agrees on the
+    keys both name, as one location naming the keys either does. The set form
+    of "a table without the key is unconstrained"
+    (docs/claude/location-filter-semantics.md)."""
+    order = {key: i for i, key in enumerate(schema_keys)}
+    joined = set(per_variable[0])
+    for leaves in per_variable[1:]:
+        out: set[tuple] = set()
+        right_groups = _by_keys(leaves)
+        for left_keys, left in _by_keys(dict.fromkeys(joined, "green")).items():
+            for right_keys, right in right_groups.items():
+                shared = set(left_keys) & set(right_keys)
+                partners: dict[tuple, list[tuple]] = {}
+                for combo in right:
+                    partners.setdefault(tuple(p for p in combo if p[0] in shared), []).append(combo)
+                for combo in left:
+                    for other in partners.get(tuple(p for p in combo if p[0] in shared), ()):
+                        out.add(tuple(sorted({*combo, *other}, key=lambda p: order[p[0]])))
+        joined = out
+    return joined
+
+
+def _state_at(combo: tuple, by_keys: dict) -> tuple[LocationState, list[tuple]]:
+    """One variable's state at a joined *combo*, and its own locations there.
+
+    Several can cover it (a record per session, and a planned trial of that
+    session with no record). Excluded wins; otherwise the best does, because
+    a coarser record serves the finer location.
+    """
+    found: dict[tuple, LocationState] = {}
+    for keys, leaves in by_keys.items():
+        own = tuple(pair for pair in combo if pair[0] in keys)
+        if own in leaves:
+            found[own] = leaves[own]
+    return min(found.values(), key=_SEVERITY.__getitem__), list(found)
 
 
 def prune_to_problems(tree: LocationTree) -> LocationTree:
