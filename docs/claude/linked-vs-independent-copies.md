@@ -39,6 +39,10 @@ decides tab vs Submodules list. Sharing one moves the same document shape.
 | Import a `.scimodule` | unzipped byte for byte into `<dir>/<name>/` + `.scimodule-origin.json`; never over an existing folder; `<dir>` added to `modules` if needed | no link to the sender (a copy); linked between the recipient's projects that see `<dir>` | `scidb.project.library.unpack`, `library_service.import_library_file` |
 | Library drops a pipeline in a new version | reported as orphaned, left in place | no longer updates | `sync_libraries` |
 
+⎘ Duplicate is for changing a copy's steps. Connecting the same submodule to
+different inputs on another tab needs no copy (`submodule-ports.md`, "One wiring
+per tab").
+
 ## What a `.json` file does NOT carry
 
 No code, no history, no data, no hidden edges (`include_hides=False`:

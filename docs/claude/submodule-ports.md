@@ -105,25 +105,40 @@ A single flat edge can't work because a library has no outside to point at, a
 manually inserted port may have nothing connected yet, and extracted and manual
 submodules would be stored differently.
 
-## One wiring per submodule
+## One wiring per tab
 
-A node states one wiring, so a submodule has one (user decision 2026-11-03,
-reversing per-placement wiring the same day: it broke that assumption and
-cost placement paths, per-placement compiles and display workarounds).
+What a submodule's ports are connected to belongs to the TAB it is placed on
+(user decision 2026-12-23, replacing "one wiring per submodule" of 2026-11-03).
+Its steps are shared. So 5x STS feeds `preprocess_emg` from `emgPath_STS` while
+6MWT feeds it from `emgPath_6MWT`, with no copy.
 
-- A second placement can't connect a port to something different. `put_edge`
-  refuses, and the message points at ⎘ Duplicate (`ports.placement_conflict`).
-- Ends are compared by what they are (`endpoint_ref`), so a duplicated hypothesis's
-  own node for the same variable matches.
-- A placement with nothing connected conflicts with nothing. A port's connections
-  are the union of its placements'.
-- Placements still differ by `binding` (`params`, `key_map`, `iterate`).
-- Different inputs: ⎘ Duplicate on the placement (`duplicate_placement`). The copy
-  replaces the submodule on that placement in place, keeping its use id, position,
-  binding and outer edges. It has fresh node ids and is independent, so later edits
-  to one don't reach the other.
+- **Which tab:** every request carries the first breadcrumb crumb (`_tab`, or the
+  `X-SciStack-Tab` header). `domain/tabs.py` owns it: `current_tab()` for the request,
+  `tab_for(db, canvas)` for the tab a canvas is resolved for. A canvas on one tab only
+  needs no naming. A run's thread re-enters the tab it was started from.
+- **Resolution:** `effective_edges(db, scope)` follows only the placements reachable
+  from that tab, at any depth. `scope=None` and `EdgeView.project_wide` are every
+  tab's connections.
+- **No tab named, and the tabs differ** (submodule opened from the sidebar): no step
+  colours, and Run refuses, naming each tab's connection (`EdgeView.tabs_differ`,
+  `execution_service._tabs_differ_blocker`). It never guesses or combines them.
+- **Status:** a step is judged on the wiring its tab states
+  (`graph_service.identity_for_view`), not on its newest run. Node ids are allocated
+  from the project-wide wiring, so they are the same from every tab.
+- **Two placements on ONE tab must match.** `put_edge` refuses a difference
+  (`ports.placement_conflict`), since a tab's run reads one wiring per step.
+  Ends are compared by what they are (`source_ref`), and a placement with nothing
+  connected conflicts with nothing.
 - Removing a line on one placement doesn't disconnect the steps while another
-  placement still holds that connection.
+  placement on the same tab still holds that connection.
+- Placements still differ by `binding` (`params`, `key_map`, `iterate`).
+- **⎘ Duplicate** (`duplicate_placement`) is for changing the copy's steps
+  independently. It replaces the submodule on that placement in place, keeping its use
+  id, position, binding and outer edges, with fresh node ids.
+- Set "Within" (`task = STS`) on the tab too: it says which data the tab's steps cover.
+  It has no part in which connections are allowed.
+
+Tests: `test_submodule_tabs.py`; same-tab refusals in `test_submodule_ports.py`.
 
 ## Identity
 
@@ -169,9 +184,9 @@ left out of every build (scistack-debug.log 2026-12-11 09:45, six redraws). Now:
   ends`).
 
 Tests: `TestALineBesideARemovedPortSegment`.
-The one-wiring check across placements (`ports.placement_conflict`) asks a different
+The check across one tab's placements (`ports.placement_conflict`) asks a different
 question: is this the same **source**? There, a glue node counts as its function
-(`glue:{label}`, `ports._same_source_ref`), because a duplicated hypothesis tab holds its
+(`glue:{label}`, `ports.source_ref`), because a duplicated hypothesis tab holds its
 own copy of the glue, and that copy feeds its placement just as well.
 
 ## Owners
@@ -183,7 +198,9 @@ own copy of the glue, and that copy feeds its placement just as well.
 | What a canvas draws | `EdgeView.drawn_list` |
 | What a node is wired to | `EdgeView.wiring_list` |
 | Which canvas takes ports (a submodule; never a hypothesis tab, `main` or any other) | `scope_service.accepts_ports` (from `is_hypothesis`): `check_new_port` refuses with it, and the graph reply's `accepts_ports` is what shows the canvas's "Add input/output port" buttons |
-| One wiring per submodule | `ports.placement_conflict`, called by `put_edge` |
+| The tab a request is asked from, and the tab a canvas is resolved for | `domain/tabs.py` |
+| One wiring per submodule per tab | `ports.placement_conflict`, called by `put_edge` |
+| What a step has run as from this tab | `graph_service.identity_for_view` |
 | A value has one owner | `execution_service._refuse_params_on_ports`, at compile |
 | What an extract moves (sources, sinks and outside glue stay) | `ports.split_selection`, before `plan_boundary` |
 | Which ports a selection needs | `ports.plan_boundary`, written by `scope_service.extract_to_submodule` |
@@ -356,10 +373,11 @@ A submodule made before ports keeps running through its old crossing edges, whic
 `resolve_wiring` reads as direct, but shows no ports. Extract it again, or add ports
 by hand. A repair action was considered and not built, under the no-migrations rule.
 
-### One wiring: costs accepted
+### One wiring per tab: costs accepted
 
-- Different inputs per placement need ⎘ Duplicate, so later edits to one don't reach
-  the other. A library placed twice with different inputs needs forking.
+- Different inputs for two placements on the SAME tab need ⎘ Duplicate, so later edits
+  to one don't reach the other. A library placed twice on one tab with different inputs
+  needs forking.
 - Removing a line on one placement doesn't disconnect the steps while another
   placement holds that connection.
 

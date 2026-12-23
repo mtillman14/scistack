@@ -3272,6 +3272,35 @@ def _claim_stated_wirings(
             holders.append(str(node_id))
 
 
+def document_wirings(
+    node_id: str, fn: "str | None", drawn_edges, manual_nodes: dict, complete=None
+) -> set[str]:
+    """The wirings a stored function node's edges state: one per arm of an
+    EachOf (variable sources and PathInputs alike), since a run records one per
+    arm. Empty with no output (*complete* may add one that is not drawn)."""
+    from itertools import product
+
+    from scistack_gui.domain.edge_resolver import path_input_arm_bindings, resolve_function_edges
+
+    resolved = resolve_function_edges(
+        fn_node_ids={node_id},
+        manual_edges=drawn_edges,
+        manual_nodes=manual_nodes,
+        existing_node_labels={},
+    )
+    if complete is not None:
+        resolved = complete(resolved)
+    if not fn or not resolved.output_types:
+        return set()
+    variables = {p: ts for p, ts in resolved.input_type_candidates.items() if ts}
+    names = sorted(variables)
+    return {
+        wiring_id(fn, dict(zip(names, combo, strict=True)), set(resolved.output_types), arm)
+        for combo in product(*(variables[p] for p in names))
+        for arm in path_input_arm_bindings(resolved.path_input_params)
+    }
+
+
 def document_stated_claims(
     manual_nodes: "dict[str, dict]",
     drawn_edges: "list[dict] | tuple",
@@ -3293,34 +3322,15 @@ def document_stated_claims(
     One wiring per arm of an EachOf (variable sources and PathInputs alike),
     since a run records one per arm. Pure.
     """
-    from itertools import product
-
-    from scistack_gui.domain.edge_resolver import path_input_arm_bindings, resolve_function_edges
-
     history = set(history or ())
     claims: dict[tuple[str, str], list[str]] = {}
     for node_id, meta in sorted((manual_nodes or {}).items()):
         if meta.get("type") != "functionNode" or node_id in (current_by_node or {}):
             continue
         fn = meta.get("label")
-        resolved = resolve_function_edges(
-            fn_node_ids={node_id},
-            manual_edges=drawn_edges,
-            manual_nodes=manual_nodes,
-            existing_node_labels={},
-        )
-        if not fn or not resolved.output_types:
-            continue
-        variables = {p: ts for p, ts in resolved.input_type_candidates.items() if ts}
-        names = sorted(variables)
-        for combo in product(*(variables[p] for p in names)):
-            inputs = dict(zip(names, combo, strict=True))
-            for arm in path_input_arm_bindings(resolved.path_input_params):
-                key = (fn, wiring_id(fn, inputs, set(resolved.output_types), arm))
-                if key in history:
-                    holders = claims.setdefault(key, [])
-                    if node_id not in holders:
-                        holders.append(node_id)
+        for wiring in document_wirings(node_id, fn, drawn_edges, manual_nodes):
+            if (fn, wiring) in history:
+                claims.setdefault((fn, wiring), []).append(node_id)
     if claims:
         logger.info("[graph_builder] never-run stored nodes state recorded wiring(s): %s", claims)
     return claims

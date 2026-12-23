@@ -42,6 +42,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -148,9 +149,20 @@ class Handler:
         return self.params.model_validate(dict(params or {}))
 
     def invoke(
+        self, req: Any, db: Any, *, transport: str, change: "dict | None" = None,
+        tab: "str | None" = None,
+    ) -> Any:
+        """Run the handler on a parsed request — shared by both transports —
+        as asked from *tab* (``domain.tabs``, the reserved ``_tab`` param)."""
+        from scistack_gui.domain.tabs import within_tab
+
+        with within_tab(tab):
+            return self._invoke(req, db, transport=transport, change=change)
+
+    def _invoke(
         self, req: Any, db: Any, *, transport: str, change: "dict | None" = None
     ) -> Any:
-        """Run the handler on a parsed request — shared by both transports.
+        """The call itself.
 
         *change* is the client's undo metadata (``{"id", "label"}``, see
         :func:`pop_change`). An undoable handler given one is recorded under
@@ -201,6 +213,16 @@ class Handler:
 CHANGE_PARAM = "_change"
 CHANGE_HEADER = "X-SciStack-Change"
 
+#: The same pair for the tab a request is asked from (``domain.tabs``).
+TAB_PARAM = "_tab"
+TAB_HEADER = "X-SciStack-Tab"
+
+
+def pop_tab(params: "dict | None") -> "str | None":
+    """Remove and return the asking tab from raw request params."""
+    raw = params.pop(TAB_PARAM, None) if params else None
+    return raw if isinstance(raw, str) and raw else None
+
 
 def pop_change(params: "dict | None") -> "dict | None":
     """Remove and return the ``_change`` metadata from raw request params.
@@ -246,6 +268,7 @@ def rpc_methods(handlers: Iterable[Handler]) -> dict[str, Callable[[dict], Any]]
         def rpc(params: dict) -> Any:
             params = dict(params or {})
             change = pop_change(params)
+            tab = pop_tab(params)
             req = h.parse(params)
             db = None
             if h.needs_db:
@@ -259,7 +282,7 @@ def rpc_methods(handlers: Iterable[Handler]) -> dict[str, Callable[[dict], Any]]
                     db = None
                 else:
                     db = get_db()
-            return h.invoke(req, db, transport="rpc", change=change)
+            return h.invoke(req, db, transport="rpc", change=change, tab=tab)
 
         rpc.__name__ = f"rpc_{h.name}"
         rpc.__doc__ = h.call.__doc__
@@ -325,6 +348,7 @@ def install_routes(router: APIRouter, handlers: Iterable[Handler]) -> None:
             header = request.headers.get(CHANGE_HEADER)
             if header and change is None:
                 change = _valid_change(header)
+            tab = pop_tab(data) or unquote(request.headers.get(TAB_HEADER) or "") or None
             try:
                 req = h.parse(data)
             except ValidationError as exc:
@@ -339,7 +363,7 @@ def install_routes(router: APIRouter, handlers: Iterable[Handler]) -> None:
 
             def _run() -> Any:
                 try:
-                    return h.invoke(req, db, transport="http", change=change)
+                    return h.invoke(req, db, transport="http", change=change, tab=tab)
                 except BaseException as exc:
                     for exc_type, status in h.http_errors.items():
                         if isinstance(exc, exc_type):

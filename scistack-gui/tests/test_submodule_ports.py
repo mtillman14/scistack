@@ -678,7 +678,8 @@ class TestNesting:
 
 
 class TestOneWiring:
-    """A submodule has one wiring; Duplicate makes an independent copy."""
+    """On one tab, a submodule's placements are connected alike; Duplicate makes
+    an independent copy. Across tabs: test_submodule_tabs.py."""
 
     def _submodule_with_two_placements(self, client):
         pid = client.post("/api/pipelines", json={"name": "shared"}).json()["pipeline_id"]

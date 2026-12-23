@@ -8,6 +8,22 @@ by adding a new entry that supersedes it, not by editing the old one.
 
 ---
 
+## D-2026-12-23-1 — A submodule's outside connections belong to its tab
+
+**Context.** A submodule had one wiring for the whole project (2026-11-03), so
+`emgPath_STS` could not be connected to `preprocess_emg` on the 5x STS tab while
+6MWT fed it from `emgPath_6MWT`; the message said to Duplicate. Dropping the refusal
+alone would have combined both tabs' inputs in one step.
+**Decision (user, D1a and D2a of `.claude/plan-submodule-wiring-per-tab.md`).**
+Ports are resolved for one tab, the one the request came from. Two placements on
+the same tab still have to match. With no tab named and tabs that differ: neutral
+colours, and Run refuses. ⎘ Duplicate is only for changing a copy's steps.
+**Consequences.** One node holds one wiring per tab; its status is judged on the
+asking tab's, not on its newest run's. Every request carries the tab.
+**Full account:** `submodule-ports.md`, "One wiring per tab".
+
+---
+
 ## D-2026-11-01-2 — A for_each save is atomic: data and graph commit together
 
 **Context.** `_save_results` saved each output in its own transaction, then

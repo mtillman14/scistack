@@ -10,7 +10,7 @@ The scope is the one stated on the canvas a node sits on
 (``intent_store.scope_of_node``, the owner of "which canvas"). A submodule's
 own canvas usually states none: then the tab it is placed on says it, at any
 depth, for a run of one step as for a pipeline run (2026-12-21). Placed on
-several tabs: the one the user opened it from (the run request's ``tab_id``),
+several tabs: the one the user opened it from (``domain.tabs``),
 else the one scope they agree on (:func:`node_values`).
 """
 
@@ -35,9 +35,7 @@ def pipeline_values(db, pipeline_id: "str | None") -> dict:
         return {}
 
 
-def node_values(
-    db, node_id: "str | None", stated: "dict | None" = None, tab: "str | None" = None
-) -> dict:
+def node_values(db, node_id: "str | None", stated: "dict | None" = None) -> dict:
     """The key values *node_id* runs within. *stated*: every stored scope
     (``key_scope.key_scopes``) when the caller asks for many nodes; with none
     stored, no canvas lookup is made.
@@ -47,12 +45,13 @@ def node_values(
     says it (2026-12-21: loadDelsysEMGOneFile inside preprocess_emg inside
     segment_emg_joint_angles ran every task while the 6MWT tab said
     task=6MWT). Placed on several tabs: the one the user opened it from
-    (*tab*, user decision D1), else the one scope those tabs agree on, else
+    (``domain.tabs.current_tab``, user decision D1), else the one scope those tabs agree on, else
     none (WARN)."""
     if not node_id:
         return {}
     if stated is not None and not stated:
         return {}
+    from scistack_gui.domain.tabs import current_tab, tabs_placing
     from scistack_gui.stores import intent_store
 
     scopes = stated if stated is not None else None
@@ -64,9 +63,10 @@ def node_values(
     own = values(canvas)
     if own:
         return own
-    tabs = _tabs_placing(db, canvas)
+    tabs = tabs_placing(db, canvas)
     if not tabs:
         return own
+    tab = current_tab()
     if tab in tabs:
         chosen = values(tab)
         if chosen:
@@ -90,37 +90,6 @@ def node_values(
             node_id, canvas, sorted(tabs), list(distinct.values()),
         )
     return {}
-
-
-def _tabs_placing(db, canvas: str) -> set[str]:
-    """The top-level canvases (tabs) *canvas* is placed on, at any depth;
-    empty for a tab itself or a canvas nothing places."""
-    from scistack_gui.stores import pipeline_store as ps
-
-    try:
-        uses = ps.get_pipeline_uses(db)
-    except Exception as exc:  # an old database: no placements
-        logger.debug("[key_scope] placements not read (%r)", exc)
-        return set()
-    parents: dict[str, set[str]] = {}
-    for u in uses:
-        parents.setdefault(u["child_pipeline_id"], set()).add(u["parent_pipeline_id"])
-    if canvas not in parents:
-        return set()
-    tabs: set[str] = set()
-    seen: set[str] = set()
-    todo = [canvas]
-    while todo:
-        c = todo.pop()
-        if c in seen:
-            continue
-        seen.add(c)
-        up = parents.get(c)
-        if up:
-            todo.extend(up)
-        elif c != canvas:
-            tabs.add(c)
-    return tabs
 
 
 def all_stated(db) -> dict:
@@ -164,16 +133,14 @@ def choices(db) -> dict:
 
 
 @contextmanager
-def node_scope(
-    db, node_id: "str | None", stated: "dict | None" = None, facts=None, tab: "str | None" = None
-):
+def node_scope(db, node_id: "str | None", stated: "dict | None" = None, facts=None):
     """Run the body inside the scope of *node_id*'s canvas, and under what that
     canvas says about Parameter values (``canvas_facts_service``; *facts*: its
     ``CanvasFacts``, when the caller asks for many nodes)."""
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 
     said = (facts or CanvasFacts(db)).on_node(node_id)
-    with scidb.within_key_scope(node_values(db, node_id, stated, tab)) as values, scidb.within_canvas_facts(said):
+    with scidb.within_key_scope(node_values(db, node_id, stated)) as values, scidb.within_canvas_facts(said):
         yield values
 
 

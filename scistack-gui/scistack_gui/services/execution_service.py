@@ -30,6 +30,7 @@ from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
 from scistack_gui.domain.edge_view import effective_edges, run_scope
+from scistack_gui.domain.tabs import asked_from_its_tab
 from scistack_gui.ids import (
     FN_ID_PREFIX,
     ROOT_SCOPE,
@@ -156,7 +157,7 @@ def _target_inputs(targets) -> "tuple[set[str], list]":
 
 def run_preflight(
     db, node_id: "str | None", function_name: str, targets, level=None, rule=None,
-    produced: "set[str] | None" = None, tab: "str | None" = None,
+    produced: "set[str] | None" = None,
 ) -> "str | None":
     """Why a run of *function_name* would find nothing to work on, checked
     BEFORE it starts, or None. Both run routes (Python, MATLAB) ask here.
@@ -178,7 +179,7 @@ def run_preflight(
 
     from scistack_gui.services import key_scope_service
 
-    scope = key_scope_service.node_values(db, node_id, tab=tab) if node_id else {}
+    scope = key_scope_service.node_values(db, node_id) if node_id else {}
     type_names, path_inputs = _target_inputs(targets)
     problems: list[str] = []
     wanted = sorted(type_names - set(produced or ()))
@@ -890,7 +891,32 @@ def with_implicit_figure(db, node_id: str, function_name: str, resolved):
     return replace(resolved, output_types=[implicit])
 
 
-def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | None":
+def _tabs_differ_blocker(db, node_id: str, view) -> "str | None":
+    """Why a step of a submodule on several tabs has no one wiring to run: the
+    tabs connect it differently and the request named none of them (opened from
+    the sidebar; user decision D2, 2026-12-23). Never a guess, and never all of
+    them together."""
+    from scistack_gui.ids import strip_placement
+
+    differ = view.tabs_differ.get(strip_placement(node_id))
+    if not differ:
+        return None
+    from scistack_gui.stores import pipeline_store
+
+    names = {p["pipeline_id"]: p["name"] for p in pipeline_store.list_pipelines(db)}
+    said = "; ".join(
+        f"{port}: " + ", ".join(
+            f"{' + '.join(refs)} on '{names.get(tab, tab)}'" for tab, refs in by_tab.items()
+        )
+        for port, by_tab in differ.items()
+    )
+    return (
+        "its submodule is on several tabs that connect it differently "
+        f"({said}). Open the submodule from the tab you want to run"
+    )
+
+
+def _wiring_blocker(db, node_id: str, function_name: str, view, resolved) -> "str | None":
     """THE reason a stored function node's wiring runs nothing, or None.
     Logged at INFO; the text is user-facing (:func:`no_target_reason`).
 
@@ -899,7 +925,10 @@ def _wiring_blocker(node_id: str, function_name: str, view, resolved) -> "str | 
     the thing to fix, and the hidden inner edge it replaced is not.
     """
     open_arguments = view.open_arguments(node_id)
-    if open_arguments:
+    tabs_differ = _tabs_differ_blocker(db, node_id, view)
+    if tabs_differ:
+        reason = tabs_differ
+    elif open_arguments:
         reason = (
             f"argument(s) {', '.join(open_arguments)} come from a submodule input "
             "port that nothing is connected to on the canvas that places it"
@@ -959,7 +988,7 @@ def no_target_reason(db, node_id: str) -> "str | None":
         return f"it is a {meta.get('type')}, not a function node"
     function_name = meta.get("label") or node_id
     return _wiring_blocker(
-        node_id, function_name, view, _stated_wiring(db, node_id, function_name, view)
+        db, node_id, function_name, view, _stated_wiring(db, node_id, function_name, view)
     )
 
 
@@ -1002,19 +1031,24 @@ def refuse_unrunnable_steps(db, pipeline_id: str) -> None:
         )
         if meta is None:
             continue
+        logger.debug(
+            "[execution] pipeline %s: '%s' (node %s) resolved for tab %s",
+            pipeline_id, step["function"], step["node_id"], view.tab or "(none)",
+        )
         steps.append((step, view, _stated_wiring(db, step["node_id"], step["function"], view)))
     produced = {t for _s, _v, resolved in steps for t in resolved.output_types}
 
     problems: list[str] = []
     for step, view, resolved in steps:
         problem = (
-            _path_input_blocker(resolved)
+            _tabs_differ_blocker(db, step["node_id"], view)
+            or _path_input_blocker(resolved)
             or _parameter_blocker(resolved)
             or _glue_blocker(resolved, view.defaulted_arguments(step["node_id"]))
         )
         # Only when it is THE reason: a step cut off from its inputs is
         # skipped for that, whatever its Parameters hold.
-        if problem and _wiring_blocker(step["node_id"], step["function"], view, resolved) == problem:
+        if problem and _wiring_blocker(db, step["node_id"], step["function"], view, resolved) == problem:
             problems.append(f"'{step['function']}': {problem}")
             continue
         problem = run_preflight(
@@ -1130,7 +1164,7 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
         existing_node_labels={},
     )
     resolved = with_implicit_figure(db, node_id, function_name, resolved)
-    if _wiring_blocker(node_id, function_name, view, resolved) is not None:
+    if _wiring_blocker(db, node_id, function_name, view, resolved) is not None:
         return []
     # Arguments fed by a submodule port with nothing connected that has a
     # default (ports.Wiring.defaulted_inputs): the default is the value, a
@@ -1170,10 +1204,11 @@ def derive_target_for_node(db, node_id: str) -> list[dict]:
     candidate_wirings = history_variant_wirings(db, function_name, fn_variants, pi_by_call)
     matching = [v for v, wid in candidate_wirings if wid == stated_wiring]
     logger.info(
-        "[execution] node %s ('%s'): stated wiring %s (inputs=%s, outputs=%s, "
+        "[execution] node %s ('%s') from tab %s: stated wiring %s (inputs=%s, outputs=%s, "
         "path inputs=%s) — %d recorded row(s) of it among %d of this function%s",
         node_id,
         function_name,
+        view.tab or "(none)",
         stated_wiring,
         stated_inputs,
         sorted(resolved.output_types),
@@ -1512,6 +1547,7 @@ def disconnected_reason(db, function_name: str, node_id: "str | None" = None) ->
     return None
 
 
+@asked_from_its_tab
 def disconnected_report_entries(db, pipeline_id: str) -> list[dict]:
     """Synthetic report entries (compatible in shape with scidb's
     Pipeline.last_run_report) for functions in *pipeline_id*'s scope that
@@ -1523,7 +1559,11 @@ def disconnected_report_entries(db, pipeline_id: str) -> list[dict]:
     layer — see plan-edge-hide-delete.md).
     """
     from scistack_gui.stores import pipeline_store
-    from scistack_gui.services.graph_service import build_aggregate, ensure_node_identities
+    from scistack_gui.services.graph_service import (
+        build_aggregate,
+        ensure_node_identities,
+        identity_for_view,
+    )
     from scistack_gui.domain.graph_builder import (
         hidden_wirings,
         inbound_edge_candidates_by_handle,
@@ -1556,7 +1596,7 @@ def disconnected_report_entries(db, pipeline_id: str) -> list[dict]:
     # Hidden edge ids were stored against the NODE's id, so both sides of
     # every lookup below have to be keyed by the node's token rather than by
     # the wiring — they differ for a node that was rewired and run.
-    identity = ensure_node_identities(db)
+    identity = identity_for_view(db, ensure_node_identities(db), view)[0]
     token_for = identity.token
     seed = hidden_wirings(
         fn_input_params, fn_outputs, fn_constants, path_inputs, hidden_edge_ids,
@@ -2906,6 +2946,7 @@ def compile_node(
         step_handle.spec.tag = node_id
 
 
+@asked_from_its_tab
 def build_backend_pipeline(db, pipeline_id: str, _built: dict | None = None):
     """Compile one GUI pipeline scope into an in-session scidb.Pipeline.
 
@@ -3064,6 +3105,7 @@ def _discard_compiled(built: dict) -> None:
         pipe.discard()
 
 
+@asked_from_its_tab
 def plan_pipeline(db, pipeline_id: str, target: str = "") -> list[dict]:
     """The plan-preview data (R2): compile + plan; nothing executes.
 
@@ -3205,6 +3247,7 @@ def _log_plan_summary(pipeline_id, route, target, steps, result) -> None:
     )
 
 
+@asked_from_its_tab
 def run_pipeline(
     db,
     pipeline_id: str,

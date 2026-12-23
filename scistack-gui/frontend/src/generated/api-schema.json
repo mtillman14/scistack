@@ -5769,17 +5769,6 @@
           ],
           "default": null
         },
-        "tab_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "variants": {
           "default": [],
           "items": {

@@ -15,11 +15,13 @@ that asks what a node is wired to (runs, identity, the MATLAB command, reports)
 reads resolved connections through ``edge_view``, so a port never reaches a
 wiring id, a connection id or a computation's identity.
 
-**A submodule has one wiring** (user decision 2026-11-03). A node's stated wiring
-is one thing, so every placement of a submodule must connect a port to the same
-things (:func:`placement_conflict`). Placements still differ by ``binding``; for
-different connections, Duplicate makes an independent copy. So a port resolves
-without asking which placement: its connections are the union of its placements'.
+**A submodule has one wiring PER TAB** (user decision 2026-12-23; one for the
+whole project until then). Its steps are shared; what its ports are connected to
+belongs to the tab it is placed on, so 5x STS can feed ``preprocess_emg`` from
+``emgPath_STS`` while 6MWT feeds it from ``emgPath_6MWT``. This module resolves
+the placements it is given; ``domain.edge_view`` gives it one tab's. Two
+placements on ONE tab must match (:func:`placement_conflict`); Duplicate makes
+an independent copy.
 
 An input/output node owns its port's name, and its height on the submodule's
 canvas is the port's order: top to bottom, so the canvas shows what the placement
@@ -477,63 +479,55 @@ def default_target_reason(
 
 
 def placement_conflict(edge: dict, edges, manual_nodes: dict, uses: list) -> "str | None":
-    """What another placement already connects this port to, when *edge* would
-    connect it to something else, else ``None``. A submodule has one wiring.
+    """What another placement of the submodule already connects an end of
+    *edge* to, when *edge* would connect it to something else, else ``None``.
+    *edges* and *uses* are ONE tab's (``edge_view.on_tab``): placements on
+    different tabs are free to differ, placements on the same tab are not (user
+    decision D1, 2026-12-23), since a tab's run reads one wiring per step.
 
-    Ends are compared by what they ARE (``graph_builder.endpoint_ref``), not by
-    node id: a duplicated hypothesis holds its own node for the same variable.
-    A glue node is compared by its function here (:func:`_same_source_ref`).
-    A placement with nothing connected yet conflicts with nothing.
+    Compared end to end, not port to port: ``PathInput -> [sub]`` on the tab
+    and ``PathInput -> [outer] -> [sub]`` through a submodule around it agree.
+    A route is told from another by the placements it enters (or leaves), so
+    two lines into one placement's port are not a conflict (they are an
+    EachOf). A placement with nothing connected conflicts with nothing. A glue
+    node is compared by its function (:func:`source_ref`).
     """
-    from scistack_gui.domain.graph_builder import endpoint_ref as _ref
-
-    def endpoint_ref(node_id: str, nodes: dict) -> str:
-        return _same_source_ref(node_id, nodes, _ref)
-
-    use_by_id = {u["use_id"]: u for u in uses}
-
-    def others(use_id: str) -> set[str]:
-        child = use_by_id[use_id]["child_pipeline_id"]
-        return {
-            u["use_id"]
-            for u in uses
-            if u["child_pipeline_id"] == child and u["use_id"] != use_id
-        }
-
-    source, target = edge.get("source") or "", edge.get("target") or ""
-    existing: list[str] = []
-    mine: "str | None" = None
-    if target in use_by_id:
-        siblings = others(target)
-        mine = endpoint_ref(source, manual_nodes)
-        existing = [
-            endpoint_ref(e.get("source") or "", manual_nodes)
-            for e in edges
-            if e.get("target") in siblings and e.get("targetHandle") == edge.get("targetHandle")
+    use_ids = {u["use_id"] for u in uses}
+    by_id = {e.get("id"): e for e in [*edges, edge]}
+    routes: list[tuple[bool, str, str | None, tuple, str]] = []
+    for wire in resolve_wiring(list(by_id.values()), manual_nodes, uses).wires:
+        mine = edge.get("id") in wire.via
+        steps = [by_id[i] for i in wire.via]
+        source, target = wire.edge.get("source") or "", wire.edge.get("target") or ""
+        entered = tuple(e["target"] for e in steps if e.get("target") in use_ids)
+        left = tuple(e["source"] for e in steps if e.get("source") in use_ids)
+        if entered:
+            routes.append((mine, f"in:{target}", wire.edge.get("targetHandle"), entered,
+                           source_ref(source, manual_nodes)))
+        if left:
+            routes.append((mine, f"out:{source}", wire.edge.get("sourceHandle"), left,
+                           source_ref(target, manual_nodes)))
+    for _mine, node, handle, path, ref in (r for r in routes if r[0]):
+        others = [
+            r[4] for r in routes if not r[0] and r[1:3] == (node, handle) and r[3] != path
         ]
-    elif source in use_by_id:
-        siblings = others(source)
-        mine = endpoint_ref(target, manual_nodes)
-        existing = [
-            endpoint_ref(e.get("target") or "", manual_nodes)
-            for e in edges
-            if e.get("source") in siblings and e.get("sourceHandle") == edge.get("sourceHandle")
-        ]
-    if existing and mine not in existing:
-        return existing[0]
+        if others and ref not in others:
+            return others[0]
     return None
 
 
-def _same_source_ref(node_id: str, manual_nodes: dict, endpoint_ref) -> str:
-    """What an end of a port connection IS, for the one-wiring check.
+def source_ref(node_id: str, manual_nodes: dict) -> str:
+    """What an end of a port connection IS, for comparing two placements.
 
-    ``endpoint_ref`` everywhere except a glue node, which is its function
-    (``glue:{label}``). A glue node's CONNECTION id is the node itself
+    ``graph_builder.endpoint_ref`` everywhere except a glue node, which is its
+    function (``glue:{label}``). A glue node's CONNECTION id is the node itself
     (two glues are two wires to hide), but a duplicated hypothesis tab holds
     its own copy of the glue, and that copy feeds the placement just as well.
     scistack-debug.log 2026-11-19: ``glue_delsysEMG_config -> load_filter_emg``
     on main was refused because the tab's copy fed the tab's placement.
     """
+    from scistack_gui.domain.graph_builder import endpoint_ref
+
     meta = manual_nodes.get(node_id) or manual_nodes.get(strip_placement(node_id)) or {}
     if meta.get("type") == "glueNode" and meta.get("label"):
         return f"glue:{meta['label']}"

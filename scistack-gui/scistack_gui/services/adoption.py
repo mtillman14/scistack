@@ -394,6 +394,7 @@ def retire_rewired_edges(
     edges: list[dict],
     drawn_edges,
     manual_nodes: dict,
+    tabs_differ: "frozenset[str]" = frozenset(),
 ) -> list[str]:
     """Hide the stored edges of each node a NAMED script run rewired
     (``IdentityPlan.rewired_by_step``) that its new wiring does not have.
@@ -404,6 +405,10 @@ def retire_rewired_edges(
     edge into or out of the node whose connection is not among them is the
     old wiring's and is hidden (never deleted: redrawing or undo brings it back).
     The new wiring's edges are then adopted like any other.
+
+    A node in *tabs_differ* (its submodule's tabs connect it differently) keeps
+    its lines: the script ran one tab's step, and the lines it "lacks" are
+    another tab's.
 
     Once per (node, wiring) (``_adopted`` subject ``rewire:...``); not inside
     an undoable edit's recording (same reason as adoption itself).
@@ -422,6 +427,13 @@ def retire_rewired_edges(
     for node_id, wiring in sorted(rewired.items()):
         subject = f"rewire:{node_id}:{wiring}"
         if subject in adopted:
+            continue
+        if node_id in tabs_differ:
+            logger.info(
+                "[adoption] node %s: a named script run gave it wiring %s; its lines "
+                "are kept, since its submodule's tabs connect it differently",
+                node_id, wiring,
+            )
             continue
         keep = {
             edge_connection_id(e, manual_nodes)

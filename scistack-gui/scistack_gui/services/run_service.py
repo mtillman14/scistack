@@ -44,6 +44,7 @@ from scidb.provenance.intent import ORIGIN_GUI, run_origin, run_output_names
 from scistack_gui.domain.output_order import recorded_orders
 from scistack_gui.domain.run_options import run_option_defaults
 from scistack_gui.domain.schema_selection import is_empty
+from scistack_gui.domain.tabs import current_tab, within_tab
 from scistack_gui.domain.variant_resolver import (
     deduplicate_variants,
     filter_hidden_targets,
@@ -143,6 +144,9 @@ def _start_run_thread(
     """
 
     hold = db is not None and connection_policy() == "per_request"
+    # The tab the run was started from (domain.tabs): a new thread starts with
+    # no context of its own.
+    tab = current_tab()
 
     def _let_go():
         if hold:
@@ -155,7 +159,8 @@ def _start_run_thread(
     def _body():
         try:
             if db is None:
-                target(*args)
+                with within_tab(tab):
+                    target(*args)
                 return
             try:
                 entered = using_db(db)
@@ -172,7 +177,8 @@ def _start_run_thread(
                 _report_crashed_run(run_id, getattr(target, "__name__", "run"), exc)
                 return
             try:
-                target(*args)
+                with within_tab(tab):
+                    target(*args)
             finally:
                 entered.__exit__(None, None, None)
         finally:
@@ -291,10 +297,6 @@ class RunRequest(BaseModel):
     # (generate_matlab_command). Python: the outputs a for_columns selection
     # that splits its groups pairs with (execution_service.run_output_types).
     output_types: list[str] | None = None
-    # The tab the user is in (the breadcrumb's first crumb). A step inside a
-    # submodule runs within THAT tab's scope (key_scope_service.node_values,
-    # user decision D1 2026-12-21).
-    tab_id: str | None = None
 
 
 @dataclass
@@ -321,7 +323,6 @@ class _SingleRun:
     emit: Callable[[str], None]
     cancel_event: threading.Event
     run_failures: "RunFailures"
-    tab_id: str | None = None
     combo_totals: dict = field(
         default_factory=lambda: {"completed": 0, "failed": 0, "no_data": 0}
     )
@@ -417,7 +418,6 @@ def _run_in_thread(
     run_options: dict | None = None,
     node_id: str | None = None,
     node_output_types: list[str] | None = None,
-    tab_id: str | None = None,
 ):
     """
     ``node_output_types``: the node's outputs in handle order (the request's
@@ -467,7 +467,6 @@ def _run_in_thread(
         cancel_event=cancel_event,
         run_failures=RunFailures(run_id),
         glue_test=is_glue_test(run_options),
-        tab_id=tab_id,
     )
     if run.glue_test:
         # The consumer never runs, so it need not be in the Python registry: a
@@ -808,7 +807,7 @@ def _resolve_level(run: _SingleRun, unique_targets: list[dict], schema_level):
     from scistack_gui.services.execution_service import run_preflight
 
     problem = run_preflight(
-        run.db, run.node_id, run.function_name, unique_targets, level, why, tab=run.tab_id
+        run.db, run.node_id, run.function_name, unique_targets, level, why
     )
     if problem:
         _end_run_early(
@@ -1197,7 +1196,7 @@ def _run_target(
         from scistack_gui.services import key_scope_service
 
         # The key scope of the tab the node sits on (`task = ROM`).
-        tab_scope = key_scope_service.node_scope(run.db, run.node_id, tab=run.tab_id)
+        tab_scope = key_scope_service.node_scope(run.db, run.node_id)
         with relay, redirect_stdout(buf), run_origin(ORIGIN_GUI), names, quiet, tab_scope:
             result_tbl = for_each(
                 fn,
@@ -1691,7 +1690,6 @@ def start_run(db: DatabaseManager, req: "RunRequest", *, transport: str) -> dict
                 req.run_options,
                 req.node_id,
                 req.output_types,
-                req.tab_id,
             )
         except BaseException as exc:
             _report_crashed_run(run_id, req.function_name, exc)

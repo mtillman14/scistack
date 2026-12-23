@@ -905,8 +905,9 @@ def duplicate_pipeline(pipeline_id: str, new_name: str) -> dict:
 def duplicate_placement(use_id: str, new_name: str) -> dict:
     """Give one placement its own independent copy of its submodule: the copy
     replaces the submodule on this placement, in place. Its connections stay (the
-    copy has the same ports), and from here they can differ from the original's,
-    which is how a submodule with one wiring gets connected differently."""
+    copy has the same ports). For changing its steps without changing the
+    original's; another tab may connect the shared one differently as it is
+    (``domain.ports``: one wiring per tab)."""
     from scistack_gui.stores import pipeline_store as ps
     from scistack_gui.runtime.db import get_db
 

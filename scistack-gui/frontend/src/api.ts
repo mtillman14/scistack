@@ -238,7 +238,8 @@ function undoableMethods(): Promise<Record<string, string>> {
   return undoable;
 }
 
-function send(method: string, params: Record<string, unknown>): Promise<unknown> {
+function send(method: string, rawParams: Record<string, unknown>): Promise<unknown> {
+  const params = askingTab ? { ...rawParams, _tab: askingTab } : rawParams;
   return vscode ? callVSCode(method, params) : callFetch(method, params);
 }
 
@@ -265,6 +266,17 @@ export type BackendArgs<M extends string> = M extends keyof ApiParams
     ? [params?: ApiParams[M], options?: CallOptions]
     : [params: ApiParams[M], options?: CallOptions]
   : [params?: Record<string, unknown>, options?: CallOptions]
+
+/**
+ * The tab the user is in (the breadcrumb's first crumb), sent with every
+ * request: a submodule's ports, colours and runs are its tab's
+ * (backend domain/tabs.py). ScopeProvider is the one writer; null in a window
+ * with no canvas.
+ */
+let askingTab: string | null = null;
+export function setAskingTab(tab: string | null): void {
+  askingTab = tab;
+}
 
 export async function callBackend<M extends string>(
   method: M,
@@ -294,13 +306,14 @@ export async function callBackend<M extends string>(
 }
 
 function callUnrecorded(method: string, params: Record<string, unknown>): Promise<unknown> {
-  const send = () => (vscode ? callVSCode(method, params) : callFetch(method, params));
+  if (!COALESCABLE_METHODS.has(method)) return send(method, params);
 
-  if (!COALESCABLE_METHODS.has(method)) return send();
-
-  // Same method AND same params — a different pipeline_id is a different
-  // request and must not be served another scope's response.
-  return coalescer.run(`${method}:${JSON.stringify(params)}`, send);
+  // Same method, same params AND same tab — a different pipeline_id is a
+  // different request and must not be served another scope's response.
+  return coalescer.run(
+    `${method}:${JSON.stringify(params)}:${askingTab ?? ''}`,
+    () => send(method, params),
+  );
 }
 
 function callVSCode(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -595,12 +608,13 @@ async function callFetch(method: string, rawParams: Record<string, unknown>): Pr
   // Undo metadata travels in a header on HTTP (the backend reads it in
   // api/handlers.py install_routes), so it never lands in a URL or a body
   // the route does not have.
-  const { _change, ...params } = rawParams;
+  const { _change, _tab, ...params } = rawParams;
   const url = typeof route.path === 'function' ? route.path(params) : route.path;
   const httpMethod = route.method ?? 'GET';
 
   const headers: Record<string, string> = {};
   if (_change) headers['X-SciStack-Change'] = JSON.stringify(_change);
+  if (_tab) headers['X-SciStack-Tab'] = encodeURIComponent(_tab as string);
   const fetchOpts: RequestInit = { method: httpMethod, headers };
   if (route.body && httpMethod !== 'GET') {
     headers['Content-Type'] = 'application/json';

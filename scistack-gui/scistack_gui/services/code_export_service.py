@@ -30,6 +30,8 @@ from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
 from scifor.distribute import distribute_option
 
+from scistack_gui.domain.tabs import asked_from_its_tab
+
 logger = logging.getLogger(__name__)
 
 EXPORT_DIRNAME = "exports"
@@ -40,6 +42,7 @@ EXPORT_DIRNAME = "exports"
 # ---------------------------------------------------------------------------
 
 
+@asked_from_its_tab
 def export_pipeline_to_code(db, pipeline_id: str) -> dict:
     """Detect language across the closure and generate a standalone
     script. Raises ValueError for a mixed-language closure (unsupported —

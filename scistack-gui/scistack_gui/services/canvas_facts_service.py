@@ -30,7 +30,7 @@ class CanvasFacts:
     def __init__(self, db, view=None):
         self._db = db
         if view is not None:
-            self._view = view  # in place of the cached read below
+            self._view = view.project_wide  # in place of the cached read below
 
     @cached_property
     def _view(self):

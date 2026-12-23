@@ -6,6 +6,7 @@ import pytest
 from scidb.store import key_scope
 
 from scistack_gui.runtime.db import get_db
+from scistack_gui.domain.tabs import within_tab
 from scistack_gui.services import key_scope_service
 from scistack_gui.stores import pipeline_store as ps
 
@@ -216,8 +217,10 @@ class TestASubmoduleRunsWithinItsTab:
         (six, rom), node = self._nested(
             db, [("6MWT", {"session": ["6MWT"]}), ("ROM", {"session": ["ROM"]})]
         )
-        assert key_scope_service.node_values(db, node, tab=six) == {"session": ["6MWT"]}
-        assert key_scope_service.node_values(db, node, tab=rom) == {"session": ["ROM"]}
+        with within_tab(six):
+            assert key_scope_service.node_values(db, node) == {"session": ["6MWT"]}
+        with within_tab(rom):
+            assert key_scope_service.node_values(db, node) == {"session": ["ROM"]}
         assert key_scope_service.node_values(db, node) == {}, "no tab named: they disagree"
 
     def test_a_scope_on_the_submodule_itself_wins(self, client):

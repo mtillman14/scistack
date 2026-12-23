@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from scidb.store.database import DatabaseManager
 from scidb.model.roles import endpoint_kind
 
+from scistack_gui.domain.tabs import asked_from_its_tab
+
 from scistack_gui.stores import layout as layout_store
 from scistack_gui.project import registry
 from scistack_gui.ids import (
@@ -217,6 +219,65 @@ class _DrawnEdgeTracer:
                 stage,
                 why,
             )
+
+
+def identity_for_view(db, identity, view) -> "tuple[object, dict[str, set[str]]]":
+    """``(identity, {node id: wirings})`` as the canvas's tab sees them.
+
+    A step of a submodule on several tabs has run once per tab, each tab's
+    connections a wiring of its own. "The wiring it has now" is then the asking
+    tab's, never the newest run's: running 5x STS must not redraw 6MWT, and 5x
+    STS must not show 6MWT's results as its own (2026-12-23: both submodules
+    were green there with nothing connected).
+
+    The dict holds each step whose connections on this tab differ from the
+    project's as a whole, with the wirings this tab states: its verdict counts
+    those runs only. A step this tab has never run keeps the shape of its newest
+    run (its handles have to come from somewhere) but none of its results."""
+    from dataclasses import replace
+
+    from scistack_gui.domain import graph_builder as gb
+    from scistack_gui import ids
+
+    everywhere = view.project_wide
+    if everywhere is view:
+        return identity, {}
+    from scistack_gui.services.execution_service import with_implicit_figure
+
+    here, whole = view.wiring_list, everywhere.wiring_list
+
+    def shape(edges) -> dict:
+        ends: dict[str, set] = {}
+        for e in edges:
+            key = (e.get("source"), e.get("target"), e.get("targetHandle"))
+            for end in key[:2]:
+                ends.setdefault(str(ids.strip_placement(end or "")), set()).add(key)
+        return ends
+
+    ours, all_of = shape(here), shape(whole)
+    stated: dict[str, set[str]] = {}
+    current = {}
+    for node_id, meta in view.manual_nodes.items():
+        bare = str(ids.strip_placement(node_id))
+        if meta.get("type") != "functionNode" or ours.get(bare) == all_of.get(bare):
+            continue
+        fn = meta.get("label")
+        wirings = gb.document_wirings(
+            node_id, fn, here, view.manual_nodes,
+            # A plot_ step with no output drawn still records its figure.
+            complete=lambda resolved, n=node_id, f=fn: with_implicit_figure(db, n, f, resolved),
+        )
+        stated[bare] = wirings
+        ran = frozenset(w for w in wirings if (fn, w) in identity.node_by_wiring)
+        parsed = ids.parse_fn_node_id(bare)
+        if ran and parsed is not None:
+            current[parsed] = ran
+    if stated:
+        logger.info(
+            "[pipeline] tab %s connects %d step(s) its own way; judged on that wiring: %s",
+            view.tab, len(stated), {n: sorted(w) for n, w in sorted(stated.items())},
+        )
+    return replace(identity, current_on_tab=current), stated
 
 
 def ensure_node_identities(db):
@@ -1053,6 +1114,7 @@ def _current_value_texts(hidden: dict[str, set]) -> dict[str, set[str]]:
     }
 
 
+@asked_from_its_tab
 def build_graph(
     db: DatabaseManager,
     pipeline_id: str = ROOT_SCOPE,
@@ -1155,12 +1217,15 @@ def build_graph(
         manual_edges_for_fn_lookup = edge_view.wiring_list
         manual_nodes = edge_view.manual_nodes
         logger.debug("[pipeline] loaded %d manual node(s)", len(manual_nodes))
+        # Which node a recorded wiring belongs to is one answer for the whole
+        # project, whichever tab asks.
+        everywhere = edge_view.project_wide
         identity, identity_warnings = _resolve_node_identity(
             db,
             agg,
-            manual_edges_for_fn_lookup,
+            everywhere.wiring_list,
             manual_nodes,
-            hidden_edge_ids,
+            set(everywhere.hidden_edge_ids),
         )
         token_for = identity.token
         if identity.rekeys:
@@ -1174,6 +1239,17 @@ def build_graph(
             hidden_ids = edge_view.visibility.hidden_node_ids(pipeline_id)
             manual_edges_for_fn_lookup = edge_view.wiring_list
             manual_nodes = edge_view.manual_nodes
+
+    # What each step has run as from THIS tab (a node's id never depends on it).
+    identity, tab_wirings = identity_for_view(db, identity, edge_view)
+    if run_states and edge_view.tabs_differ:
+        # Opened with no tab named while its tabs connect it differently: no
+        # colour is right for all of them (user decision D2, 2026-12-23).
+        logger.info(
+            "[pipeline] scope=%s: no step colours; its tabs connect it differently "
+            "and none was named", pipeline_id,
+        )
+        run_states = False
 
     disconnected_wirings = gb.hidden_wirings(
         agg.fn_input_params,
@@ -1285,6 +1361,11 @@ def build_graph(
         is_current=identity.is_current,
         removed_constants=gb.removed_constants_by_fkey(agg, fn_arguments),
     )
+    for bare in tab_wirings:
+        # Never run from this tab: the rows are another tab's results.
+        step = ids.parse_fn_node_id(bare)
+        if step in agg.fn_variants_map and step not in identity.current_on_tab:
+            agg.fn_variants_map[step] = []
     # What each step reads, the lines drawn onto it included, for the colours.
     reads: dict[str, dict] = {
         ids.fn_node_id(*step): params
@@ -1733,7 +1814,7 @@ def build_graph(
     # Build and append manual nodes that should be added.
     logger.info("[pipeline] Building %d manual node(s) to add", len(to_add))
     # The wirings a hand-placed node states, for its verdict (_own_call_ids).
-    stated_wirings: dict[str, set[str]] = {}
+    stated_wirings: dict[str, set[str]] = dict(tab_wirings)
     for node_id in to_add:
         meta = manual_nodes[node_id]
         # For function nodes, resolve edges and compute state.
@@ -1890,7 +1971,8 @@ def build_graph(
     # edges are hidden first, so adoption below adds the new wiring's edges
     # instead of drawing both wirings on one node.
     retired = _adoption.retire_rewired_edges(
-        db, identity.rewired_by_step, edges, manual_edges_for_fn_lookup, manual_nodes
+        db, identity.rewired_by_step, edges, manual_edges_for_fn_lookup, manual_nodes,
+        frozenset(tab_wirings),
     )
     if retired:
         edge_view = effective_edges(
@@ -1904,7 +1986,8 @@ def build_graph(
         nodes=nodes,
         edges=edges,
         manual_nodes=manual_nodes,
-        drawn_edges=manual_edges_list + manual_edges_for_fn_lookup,
+        # Every tab's connections: one drawn on another tab is stored already.
+        drawn_edges=manual_edges_list + edge_view.project_wide.wiring_list,
         positions_by_scope=positions_by_scope,
         agg=history_agg,
         scidb_agg=scidb_agg,

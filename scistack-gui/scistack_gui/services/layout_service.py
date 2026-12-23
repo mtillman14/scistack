@@ -704,8 +704,9 @@ def _refuse_illegal_port_wire(
     db, view, existing_edges, edge_id, source, target, source_handle, target_handle
 ) -> None:
     """The two rules for a drawn edge touching a port: what it traces to must be
-    legal as a direct edge, and it must match what other placements of the
-    submodule connect that port to (``domain.ports``: one wiring)."""
+    legal as a direct edge, and it must match what the submodule's other
+    placements on the same tab connect that port to
+    (``ports.placement_conflict``)."""
 
     if not ports.has_port_nodes(view.manual_nodes):
         return
@@ -718,49 +719,45 @@ def _refuse_illegal_port_wire(
     }
     from scistack_gui.domain.edge_view import effective_edges
 
-    uses = pipeline_store.get_pipeline_uses(db)
-    # Hides from every canvas: a line removed on another placement is not a
-    # connection this one has to match.
-    everywhere = [
-        e
-        for e in effective_edges(db, None, caller="put_edge placement check").drawn
-        if e["id"] != edge_id
-    ]
-    connected = ports.placement_conflict(edge, everywhere, view.manual_nodes, uses)
-    if connected is not None:
-        logger.warning(
-            "[layout_service] put_edge rejected: %s -> %s differs from another "
-            "placement of the same submodule, which connects that port to %s",
-            source,
-            target,
-            connected,
-        )
-        raise PortWiringError(
-            f"Another placement of this submodule connects this port to {connected}, "
-            "and a submodule has one wiring. To connect it differently, click "
-            "⎘ Duplicate on this placement first: it gets its own copy."
-        )
-    from scistack_gui.domain.edge_view import trace_through_ports
+    from scistack_gui.domain.edge_view import on_tab, trace_through_ports
+    from scistack_gui.domain.tabs import tabs_placing
 
-    # The same trace the canvas draws from (edge_view owns it): a segment the
-    # user removed inside the submodule does not make this connection illegal.
-    wiring = trace_through_ports(
-        db, existing_edges + [edge], view.manual_nodes, uses, view.visibility
-    )
-    for from_node, to_node, reason, via in wiring.illegal:
-        if edge_id in via:
+    uses = pipeline_store.get_pipeline_uses(db)
+    canvas = view.visibility.canvases_of_edge(edge)[0]
+    edges = [*existing_edges, edge]
+    # Once per tab this canvas is on: placements on different tabs may differ.
+    for tab in sorted(tabs_placing(db, canvas, uses) or {canvas}):
+        tab_edges, tab_uses = on_tab(edges, uses, tab)
+        connected = ports.placement_conflict(edge, tab_edges, view.manual_nodes, tab_uses)
+        if connected is not None:
             logger.warning(
-                "[layout_service] put_edge rejected: %s -> %s through ports (%s), "
-                "edges %s (all live; removed segments are not traced)",
-                from_node,
-                to_node,
-                reason,
-                list(via),
+                "[layout_service] put_edge rejected: %s -> %s differs from another "
+                "placement of the same submodule on tab %s, which has %s there",
+                source, target, tab, connected,
             )
             raise PortWiringError(
-                f"This connection would join '{from_node}' to '{to_node}' through "
-                f"submodule ports, and {reason}.{ports.illegal_remedy(reason)}"
+                "Another placement of this submodule on the same tab connects this "
+                f"port to {connected}, and on one tab its placements are connected "
+                "alike. Place it on another tab, or click ⎘ Duplicate on this "
+                "placement to give it its own copy."
             )
+        # The same trace the canvas draws from (edge_view owns it): a segment the
+        # user removed inside the submodule does not make this connection illegal.
+        wiring = trace_through_ports(db, tab_edges, view.manual_nodes, tab_uses, view.visibility)
+        for from_node, to_node, reason, via in wiring.illegal:
+            if edge_id in via:
+                logger.warning(
+                    "[layout_service] put_edge rejected: %s -> %s through ports (%s), "
+                    "edges %s (all live; removed segments are not traced)",
+                    from_node,
+                    to_node,
+                    reason,
+                    list(via),
+                )
+                raise PortWiringError(
+                    f"This connection would join '{from_node}' to '{to_node}' through "
+                    f"submodule ports, and {reason}.{ports.illegal_remedy(reason)}"
+                )
 
 
 def _hide_edge_in_its_scope(

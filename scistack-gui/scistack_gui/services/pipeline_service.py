@@ -17,6 +17,7 @@ import time
 from scidb.model.roles import endpoint_kind
 
 from scistack_gui.domain.display_order import display_sorted
+from scistack_gui.domain.tabs import current_tab
 from scistack_gui.ids import ROOT_SCOPE
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,9 @@ def get_pipeline_graph(
     for the queued build, which starts when the running one ends, and every
     request that arrives in that time shares it.
     """
-    key = (id(db), pipeline_id, bool(run_states), bool(include_history))
+    # The tab too: a submodule's canvas is wired and coloured for the tab it is
+    # opened from (domain.tabs).
+    key = (id(db), pipeline_id, current_tab(), bool(run_states), bool(include_history))
     arrived = time.perf_counter()
     with _builds_lock:
         ahead = _running.get(key)

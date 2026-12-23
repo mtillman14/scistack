@@ -34,7 +34,7 @@ def emg_db(tmp_path):
 
 @pytest.fixture
 def within_6mwt(monkeypatch):
-    monkeypatch.setattr(kss, "node_values", lambda db, node_id, stated=None, tab=None: {"task": ["6MWT"]})
+    monkeypatch.setattr(kss, "node_values", lambda db, node_id, stated=None: {"task": ["6MWT"]})
 
 
 @pytest.fixture

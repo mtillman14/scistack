@@ -13,6 +13,7 @@ from scidb.run.foreach_config import RunOptions
 from scidb.provenance.graph import constants_identity_key
 from scifor.failures import ActionableError
 
+from scistack_gui.domain.tabs import asked_from_its_tab
 from scistack_gui.services import canvas_facts_service, key_scope_service, where_service
 
 logger = logging.getLogger(__name__)
@@ -989,7 +990,6 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
 
     _problem = run_preflight(
         db, _node_id, function_name, fn_variants, resolved_level, _level_rule,
-        tab=params.get("tab_id"),
     )
     if _problem:
         logger.info("generate_matlab_command: refused, no script sent: %s", _problem)
@@ -1041,7 +1041,7 @@ def generate_matlab_command(function_name: str, db, params: dict) -> dict:
         # The node's step name (Q6), so a MATLAB run is named like the node.
         step=_step_name_of(db, _node_id) if _node_id else None,
         # The key scope of the tab the node sits on (`task = ROM`).
-        key_scope=key_scope_service.node_values(db, _node_id, tab=params.get("tab_id")) or None,
+        key_scope=key_scope_service.node_values(db, _node_id) or None,
         canvas_facts=canvas_facts_service.on_node(db, _node_id) or None,
     )
     logger.info(
@@ -1155,6 +1155,7 @@ def unapplied_bindings(db, pipeline_id: str) -> list[str]:
     return sorted(set(out))
 
 
+@asked_from_its_tab
 def generate_matlab_pipeline_command(pipeline_id: str, db, params: dict) -> dict:
     """Generate a ready-to-paste whole-pipeline MATLAB script.
 

@@ -136,6 +136,11 @@ class IdentityPlan:
     #: retires their stored edges the new wiring does not have
     #: (``services.adoption.retire_rewired_edges``). Filled by the caller.
     rewired_by_step: dict[str, str] = field(default_factory=dict)
+    #: ``{(fn_name, node token): wirings}``: what a step of a submodule on
+    #: several tabs has run as FROM THE ASKING TAB, over ``current_by_token``
+    #: (the newest run, whichever tab it was for). Set by
+    #: ``graph_service.identity_for_view``; the node's id does not depend on it.
+    current_on_tab: dict[tuple[str, str], frozenset] = field(default_factory=dict)
 
     def token(self, fn_name: str, wiring: str) -> str:
         """The node-id SUFFIX for a wiring — what the grouped graph is keyed
@@ -160,6 +165,9 @@ class IdentityPlan:
         different way of showing them a node that is not the node they see.
         """
         token = self.token(fn_name, wiring)
+        on_tab = self.current_on_tab.get((fn_name, token))
+        if on_tab is not None:
+            return wiring in on_tab
         return self.current_by_token.get((fn_name, token), wiring) == wiring
 
     def wirings_of(self, fn_name: str, token: str) -> set[str]:

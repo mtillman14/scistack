@@ -197,7 +197,7 @@ export default function PipelineNode({ id, data }: Props) {
           style={styles.button}
           onClick={e => { e.stopPropagation(); setDuplicating(true) }}
           type="button"
-          title="Give this placement its own independent copy of the submodule. It keeps its connections and can then be connected differently."
+          title="Give this placement its own copy of the submodule, to change its steps without changing the original. Not needed to connect different inputs on another tab."
         >
           ⎘ Duplicate
         </button>

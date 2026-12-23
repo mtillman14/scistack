@@ -28,20 +28,25 @@ Only this module and the edge MUTATORS (layout_service, scope_service,
 layout.py, pipeline_store) may call ``pipeline_store.get_manual_edges`` or
 ``get_hidden_edge_ids``. ``tests/test_edge_view_guard.py`` enforces that.
 
-``scope=None`` (no asking canvas: the name-scoped run fallback, and readers
-that want every canvas's edges) affects only ``hidden_edge_ids``, which is
-then every canvas's hidden connections.
+A submodule's ports are resolved for ONE TAB (``domain.tabs.tab_for``): the
+tab the request came from when it holds *scope*, else the only one that does.
+Several tabs, none named, and they differ: ``tabs_differ`` says so, and a run
+is refused.
+
+``scope=None`` (no asking canvas: readers that want every canvas's edges) is
+the project-wide view: every canvas's hidden connections, every placement.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from scistack_gui.domain import ports
 from scistack_gui.domain.ports import Wiring
+from scistack_gui.domain.tabs import canvases_under, tab_for, tabs_placing
 from scistack_gui.domain.visibility import Visibility
-from scistack_gui.ids import PARAM_ID_PREFIX
+from scistack_gui.ids import IN_HANDLE_PREFIX, PARAM_ID_PREFIX, handle_name, strip_placement
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +99,22 @@ class EdgeView:
     #: The cut routes themselves, with the nodes at their ends
     #: (:class:`SeveredRoute`): which OCCURRENCES lost the connection.
     severed_routes: tuple = ()
+    #: The tab this view's ports are resolved for (``domain.tabs``). ``None``:
+    #: every placement (a project-wide question, or :attr:`tabs_differ`).
+    tab: "str | None" = None
+    #: ``{node id: {argument or output: {tab: [what it is connected to]}}}``:
+    #: steps of a submodule on several tabs that connect it differently, when
+    #: the asker named none of them. Such a step has no one answer: a run
+    #: refuses it (``execution_service._wiring_blocker``).
+    tabs_differ: dict = field(default_factory=dict)
+    #: The same view with every tab's connections (:attr:`project_wide`).
+    _project: "EdgeView | None" = field(default=None, compare=False, repr=False)
+
+    @property
+    def project_wide(self) -> "EdgeView":
+        """This view over EVERY placement, whichever tab asks: for what is
+        global (node identity, adoption, which Parameters are in use)."""
+        return self._project or self
 
     def hidden_edge_ids_of_node(self, node_id: str) -> set:
         """The hidden connections a node's OWN wiring is judged by: its own
@@ -190,16 +211,37 @@ def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
         drawn_list.append(e)
     _log_left_out(caller, hidden_edge_rows, on_hidden_node, vis)
     drawn = tuple(drawn_list)
-    port_wiring, severed, severed_routes = _trace_ports(
-        db, stored, drawn_list, manual_nodes, vis
-    )
+    own_hidden = hidden
+    tab, tabs_differ, project = None, {}, None
+    port_wiring, severed, severed_routes = None, frozenset(), ()
+    if ports.has_port_nodes(manual_nodes):
+        uses = pipeline_store.get_pipeline_uses(db)
+        everywhere = _trace_ports(db, stored, drawn_list, manual_nodes, vis, uses)
+        port_wiring, severed, severed_routes = everywhere
+        if scope is not None:
+            tab = tab_for(db, scope, uses)
+            if tab is None:
+                tabs_differ = _tabs_differ(
+                    db, drawn_list, manual_nodes, vis, uses, tabs_placing(db, scope, uses)
+                )
+                if tabs_differ:
+                    logger.warning(
+                        "[edge_view] %s: canvas %s is on several tabs that connect it "
+                        "differently and none was named: %s",
+                        caller, scope, tabs_differ,
+                    )
+            elif not canvases_under(tab, uses) >= {u["parent_pipeline_id"] for u in uses}:
+                project = everywhere
+                port_wiring, severed, severed_routes = _trace_ports(
+                    db, stored, drawn_list, manual_nodes, vis, uses, tab, everywhere[0]
+                )
     # Severed connections are never a drawn edge's (_severed_connections),
     # so adding them here cannot hide a line this view draws.
-    hidden = hidden | severed
+    hidden = own_hidden | severed
     logger.info(
         "[edge_view] %s: scope=%s, %d drawn of %d stored manual edge(s), "
         "%d hidden edge id(s), %d edge(s) on a hidden node, %d on a port that "
-        "is no longer an argument",
+        "is no longer an argument, ports from tab %s",
         caller,
         scope if scope is not None else "(all scopes)",
         len(drawn),
@@ -207,8 +249,9 @@ def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
         len(hidden),
         len(on_hidden_node),
         len(stale_port),
+        tab or "(all)",
     )
-    return EdgeView(
+    view = EdgeView(
         scope=scope,
         drawn=drawn,
         hidden_edge_ids=hidden,
@@ -218,7 +261,89 @@ def effective_edges(db, scope: "str | None", *, caller: str) -> EdgeView:
         visibility=vis,
         severed=frozenset(severed),
         severed_routes=severed_routes,
+        tab=tab,
+        tabs_differ=tabs_differ,
     )
+    if project is None:
+        return view
+    wiring, cut, routes = project
+    return replace(
+        view,
+        _project=replace(
+            view, port_wiring=wiring, severed=frozenset(cut), severed_routes=routes,
+            hidden_edge_ids=own_hidden | cut, tab=None,
+        ),
+    )
+
+
+def on_tab(edges, uses: list, tab: str) -> "tuple[list, list]":
+    """``(edges, uses)`` without the placements that are not on *tab*."""
+    canvases = canvases_under(tab, uses)
+    foreign = {u["use_id"] for u in uses if u["parent_pipeline_id"] not in canvases}
+    return (
+        [e for e in edges if e.get("source") not in foreign and e.get("target") not in foreign],
+        [u for u in uses if u["use_id"] not in foreign],
+    )
+
+
+def _within_tab_trace(trace, edges: list, uses: list, tab: str, vis, manual_nodes: dict, whole: Wiring):
+    """*trace* (``(edges, uses) -> Wiring``) resolved for *tab*: ports of the
+    submodules on it follow only the placements on it.
+
+    A wire belongs to the step it feeds, or, into a variable, the step that
+    writes it. A step on another tab only (upstream of something drawn here)
+    keeps its wiring from *whole*, the trace over every placement: this tab
+    has nothing to say about it."""
+    canvases = canvases_under(tab, uses)
+    here = trace(*on_tab(edges, uses, tab))
+
+    def step_here(node_id: str) -> bool:
+        return vis.canvas_of_node(node_id) in canvases
+
+    def owned(wire) -> bool:
+        source, target = wire.edge.get("source") or "", wire.edge.get("target") or ""
+        into_variable = ports.entity_type(target, manual_nodes) == "variableNode"
+        return step_here(source if into_variable else target)
+
+    return Wiring(
+        wires=tuple(w for w in here.wires if owned(w)) + tuple(w for w in whole.wires if not owned(w)),
+        open_inputs={k for k in here.open_inputs if step_here(k[0])}
+        | {k for k in whole.open_inputs if not step_here(k[0])},
+        dangling=here.dangling,
+        illegal=here.illegal,
+        defaulted_inputs={k: d for k, d in here.defaulted_inputs.items() if step_here(k[0])}
+        | {k: d for k, d in whole.defaulted_inputs.items() if not step_here(k[0])},
+    )
+
+
+def _tabs_differ(db, drawn: list, manual_nodes: dict, vis, uses: list, tabs) -> dict:
+    """:attr:`EdgeView.tabs_differ` for *tabs*. A tab with nothing connected to
+    a port differs from none."""
+
+    def trace(edges, some_uses):
+        return trace_through_ports(db, edges, manual_nodes, some_uses, vis)
+
+    whole = trace(drawn, uses)
+    said: dict[str, dict[str, dict[str, set]]] = {}
+    for tab in sorted(tabs):
+        wiring = _within_tab_trace(trace, drawn, uses, tab, vis, manual_nodes, whole)
+        for w in wiring.wires:
+            if not w.traced:
+                continue
+            source, target = w.edge.get("source") or "", w.edge.get("target") or ""
+            if ports.entity_type(target, manual_nodes) == "variableNode":
+                node, port, other = source, w.edge.get("sourceHandle") or "output", target
+            else:
+                node, port, other = target, handle_name(w.edge.get("targetHandle"), IN_HANDLE_PREFIX) or "", source
+            said.setdefault(strip_placement(node), {}).setdefault(port, {}).setdefault(
+                tab, set()
+            ).add(ports.source_ref(other, manual_nodes))
+    out: dict = {}
+    for node, by_port in said.items():
+        for port, by_tab in by_port.items():
+            if len({frozenset(refs) for refs in by_tab.values()}) > 1:
+                out.setdefault(node, {})[port] = {t: sorted(r) for t, r in by_tab.items()}
+    return out
 
 
 def _log_left_out(caller: str, hidden_rows: list, on_hidden_node: list, vis: Visibility) -> None:
@@ -240,10 +365,11 @@ def _log_left_out(caller: str, hidden_rows: list, on_hidden_node: list, vis: Vis
 
 
 def _trace_ports(
-    db, stored: list, drawn: list, manual_nodes: dict, vis: Visibility
-) -> "tuple[Wiring | None, frozenset]":
-    """``(domain.ports.Wiring, severed connection ids, severed routes)``, or
-    ``(None, empty, ())`` when no canvas has an input/output node.
+    db, stored: list, drawn: list, manual_nodes: dict, vis: Visibility, uses: list,
+    tab: "str | None" = None, whole: "Wiring | None" = None,
+) -> "tuple[Wiring, frozenset, tuple]":
+    """``(domain.ports.Wiring, severed connection ids, severed routes)`` over
+    every placement, or for *tab* (*whole*: the wiring over every placement).
 
     A segment (an edge touching an input/output node or a placement) lives on
     exactly one canvas, and its hides are that canvas's (``domain.visibility``),
@@ -254,18 +380,25 @@ def _trace_ports(
     ``[submodule] -> C`` removes ``B -> C``.
     """
     from scistack_gui.domain.graph_builder import edge_connection_id
-    from scistack_gui.stores import pipeline_store
 
-    if not ports.has_port_nodes(manual_nodes):
-        return None, frozenset(), ()
-    uses = pipeline_store.get_pipeline_uses(db)
-    wiring = trace_through_ports(db, drawn, manual_nodes, uses, vis)
+    def live(edges, some_uses):
+        return trace_through_ports(db, edges, manual_nodes, some_uses, vis)
+
+    if tab is None:
+        wiring = live(drawn, uses)
+    else:
+        wiring = _within_tab_trace(live, drawn, uses, tab, vis, manual_nodes, whole)
     is_segment = _segment_test(manual_nodes, uses)
     drawn_ids = {e.get("id") for e in drawn}
     unhidden = list(drawn) + [
         e for e in stored if e.get("id") not in drawn_ids and is_segment(e)
     ]
     possible = ports.resolve_wiring(unhidden, manual_nodes, uses)
+    if tab is not None:
+        possible = _within_tab_trace(
+            lambda edges, some_uses: ports.resolve_wiring(edges, manual_nodes, some_uses),
+            unhidden, uses, tab, vis, manual_nodes, possible,
+        )
     severed, severed_routes = _severed_connections(possible, wiring, manual_nodes, vis)
     # A traced connection hidden as a whole (adoption retires a rewired node's
     # old connections on the node's canvas) counts on either end's canvas,
@@ -312,8 +445,9 @@ def _trace_ports(
             edge.get("targetHandle"),
         )
     logger.info(
-        "[edge_view] ports: %d connection(s) (%d traced), %d severed, %d open "
+        "[edge_view] ports: tab=%s, %d connection(s) (%d traced), %d severed, %d open "
         "input(s), %d defaulted, %d dangling, %d illegal",
+        tab or "(all)",
         len(wiring.wires),
         sum(1 for w in wiring.wires if w.traced),
         len(severed),

@@ -26,7 +26,7 @@
  */
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
-import { callBackend, pageUndo } from '../api'
+import { callBackend, pageUndo, setAskingTab } from '../api'
 import { survivingBreadcrumb } from './survivingBreadcrumb'
 import { descendInto, jumpPath } from './descendInto'
 import { NodeDrafts } from './nodeDrafts'
@@ -95,6 +95,8 @@ export function ScopeProvider({ children }: { children: React.ReactNode }) {
   // goes out once, since StrictMode runs updaters twice.
   const pathRef = useRef(breadcrumb)
   pathRef.current = breadcrumb
+  // In render, not an effect: children's effects fetch before this one's would run.
+  setAskingTab(breadcrumb[0].pipeline_id)
 
   const descend = useCallback((crumb: Crumb) => {
     const before = pathRef.current
