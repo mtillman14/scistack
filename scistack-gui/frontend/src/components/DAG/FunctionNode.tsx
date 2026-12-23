@@ -10,7 +10,9 @@
 
 import { askConfirm, showMessage } from '../dialogs'
 import { chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
-import { columnChipTitle } from './columnChipTitle'
+import { columnChipTitle, filterGone, type UnusedSelection } from './columnChipTitle'
+import { describeColumnSelection, type SelectionLike } from '../Sidebar/columnSelectionText'
+import { withKeep } from '../Sidebar/keepFilter'
 import { openDataView } from '../DataView/openDataView'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Handle, Position, useReactFlow, useUpdateNodeInternals } from '@xyflow/react'
@@ -101,7 +103,7 @@ interface FunctionNodeData {
   // param_name → which columns of its wired variable the function receives.
   // Display only here: editing lives in FunctionSettingsPanel's Inputs
   // section, which is also the only writer of the stored node config.
-  columnSelections?: Record<string, { columns: string[]; iterate: boolean; groups?: { name?: string; columns: string[] }[] }>
+  columnSelections?: Record<string, { columns: string[]; iterate: boolean; groups?: { name?: string; columns: string[] }[]; keep?: Record<string, string> }>
   // Parameters that receive the current for_columns column name (deferred
   // ColName()). Display only here, like columnSelections; written by the
   // Inputs section's n/a | ColName dropdown.
@@ -112,7 +114,7 @@ interface FunctionNodeData {
   pathOutputNames?: Record<string, string>
   // Per-parameter "stated here, not used by the last run" — see
   // FunctionSettingsPanel.UnusedIntent and docs/claude/intent-and-fact.md §7.
-  unusedIntent?: Record<string, { reason: string; origin: string | null }>
+  unusedIntent?: Record<string, UnusedSelection>
   // Stored distribute / as_table that the last saved run did not use
   // (graph_builder.mark_unreflected_run_options).
   unreflectedRunOptions?: Record<string, { stated: unknown; recorded: unknown }>
@@ -126,21 +128,9 @@ interface FunctionNodeData {
   language?: string
 }
 
-/**
- * The one spelling of a column selection, matching the backend's
- * `domain/column_selection.describe` and the settings panel's
- * `describeColumnSelection`. Kept in sync by hand across the three because
- * a user reading "3 columns" on the node and `["a","b"]` in scistack.log has no
- * way to tell whether they are looking at the same thing.
- */
-function describeColumns(sel: { columns: string[]; iterate: boolean; groups?: unknown[] } | undefined): string | null {
-  if (!sel) return null
-  const n = sel.columns.length
-  if (sel.groups && sel.groups.length > 0) return `per group (${sel.groups.length})`
-  if (sel.iterate) return n === 0 ? 'per column' : `per column (${n})`
-  if (n === 0) return null
-  if (n === 1) return `"${sel.columns[0]}"`
-  return `${n} columns`
+/** What an input's chip says of its selection; null for the whole variable. */
+function describeColumns(sel: SelectionLike | undefined): string | null {
+  return sel && withKeep(sel, sel.keep) ? describeColumnSelection(sel) : null
 }
 
 
@@ -499,9 +489,11 @@ function PipelineFunctionNode({ id, data }: Props) {
   })
   // Only parameters with a real selection get a chip — an unrestricted input
   // is the default and saying so on every node would bury the ones that are
-  // restricted.
+  // restricted. An input whose filter is gone but whose results still have it
+  // gets one too: nothing else on the node would say so.
   const columnChips = Object.entries(inputParams)
-    .map(([param]) => [param, describePort(param)] as const)
+    .map(([param]) => [param, describePort(param)
+      ?? (filterGone(data.unusedIntent?.[param]) ? 'filter removed' : null)] as const)
     .filter(([, text]) => text !== null) as [string, string][]
 
   // React Flow caches each handle's measured bounds at mount. A node

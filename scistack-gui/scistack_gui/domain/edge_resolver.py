@@ -65,8 +65,12 @@ def variable_binding(
     iterate: bool = False,
     pool_variants: bool = False,
     groups: "list | None" = None,
+    keep: "dict | None" = None,
 ) -> dict:
     """A variable binding, optionally restricted to named columns.
+
+    ``keep``: the input's derived-key filter (``scidb.Keep``), ``{key:
+    value}``, omitted when there is none.
 
     ``groups``: for_columns column groups in scifor's wire form
     (``[{"name"?, "columns"}]``), omitted when there are none.
@@ -89,6 +93,8 @@ def variable_binding(
         binding["iterate"] = bool(iterate)
     if groups:
         binding["groups"] = [dict(g) for g in groups]
+    if keep:
+        binding["keep"] = dict(keep)
     # ``pool_variants`` (``AcrossVariants``): every variant group of the
     # input in ONE aggregating call instead of one call per group. Recorded
     # on ``_invocation.across_variants`` by a run and carried back here by

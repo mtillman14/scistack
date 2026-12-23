@@ -107,3 +107,12 @@ test('an exclude-only selection is a subset; an empty exclude list is not', () =
     [],
   )
 })
+
+test('a derived-key filter is a badge of the Inputs section, beside a column pick', () => {
+  const badges = functionBadges({
+    ...BLANK,
+    columnSelections: { x: { columns: ['a'], iterate: false, keep: { joint_laterality: 'Ipsi' } } },
+  })
+  assert.deepEqual(badges.map(b => b.label), ['Filtered', 'Columns picked'])
+  assert.match(badges[0].title, /joint_laterality = Ipsi/)
+})

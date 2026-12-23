@@ -94,8 +94,9 @@ Cohort      from subject:      {s01: young, s02: young, s03: old}
 ```
 
 One shape everywhere: `{name, source, levels}`; `source` is a key name, or
-`None`/`null` for column names. Plots and statistics only. No record, no
-`for_each` and no pipeline step knows a derived key.
+`None`/`null` for column names. Plots and statistics use them, and a step's
+input can be filtered by one ([derived-key-input-filters.md](derived-key-input-filters.md)).
+No record is stored with a derived key as metadata, and no step iterates one.
 
 ## Owners (one each)
 
@@ -201,7 +202,8 @@ Frontend:
 - Statistics use the project's keys and a design's own (`derived_keys` in the
   spec), but Stat Studio has no editor for the design's own.
 - Exported plot code does not print the mapping.
-- The pipeline (`for_each`) does not know derived keys (plan stage A3).
+- A step cannot iterate or aggregate by a derived key; it can only filter one
+  input by it (`scidb.Keep`).
 - Saved plots that stored `column_keys` or `level_groups` are not converted:
   the fields are dropped on load with one WARN.
 

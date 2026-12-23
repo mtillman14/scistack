@@ -191,17 +191,43 @@ def _variable_class(type_name: str) -> type:
     return stand_in
 
 
+def _kept(db, variable: str, frame: pd.DataFrame, data_columns: list[str], keep: dict) -> "tuple[pd.DataFrame, str]":
+    """*frame* as a run with this ``scidb.Keep`` would be given it, and a
+    sentence saying so."""
+    from scidb.model.keep import Keep
+    from scidb.run.keep_input import filter_frame
+    from scidb.store.derived_keys import current_definitions
+
+    spec = Keep(_variable_class(variable), **keep)
+    spec.definitions = current_definitions(spec.keys, db, context=f"preview of {variable}")
+    kept, names, match = filter_frame(
+        spec, frame.reset_index(drop=True), data_columns, f"preview of {variable}", db
+    )
+    dropped = len(frame) - len(kept)
+    note = (
+        f"Kept only {spec.text}: other values are blank (NaN)"
+        + (f", and {dropped} row(s) with nothing left are not passed." if dropped else ".")
+    )
+    Log.info(
+        f"[derived_keys] preview of {variable}: keep {spec.text}: {len(kept)} of {len(frame)} row(s), "
+        f"{int(match.sum())} of {match.size} value(s) kept in them"
+    )
+    return kept, note
+
+
 def data_preview(
     db,
     variable: str,
     *,
     columns: "list[str] | None" = None,
+    keep: "dict[str, str] | None" = None,
     location: "dict | None" = None,
     limit: int = DEFAULT_ROW_LIMIT,
 ) -> DataPreview:
     """Each column's stored and loaded types, non-blank count and sample values,
     plus the first *limit* rows, at *location*. *columns* restricts the data
-    columns, as a ``ColumnSelection`` does."""
+    columns, as a ``ColumnSelection`` does; *keep* (``{derived key: value}``)
+    blanks and leaves out what ``scidb.Keep`` would, by the run's own code."""
     from sciduckdb import schema_str
 
     frame, data_columns = load_frame(db, variable, location)
@@ -218,6 +244,10 @@ def data_preview(
     if columns:
         missing_columns = [c for c in columns if c not in data_columns]
         data_columns = [c for c in columns if c in data_columns]
+    notes = []
+    if keep and data_columns and len(frame):
+        frame, note = _kept(db, variable, frame, data_columns, keep)
+        notes.append(note)
 
     key_columns = [k for k in keys if k in frame.columns and frame[k].notna().any()]
     previews = column_previews(db, variable, frame, data_columns)
@@ -227,9 +257,8 @@ def data_preview(
     n_records = (
         int(frame["__record_id"].nunique()) if "__record_id" in frame.columns else len(frame)
     )
-    note = None
     if key_columns and n_records and frame.drop_duplicates(key_columns).shape[0] < n_records:
-        note = (
+        notes.append(
             "Some locations hold more than one variant; rows from every variant are "
             "shown. A run reads the variant its node selects."
         )
@@ -248,5 +277,5 @@ def data_preview(
         rows=rows,
         truncated=len(frame) > limit,
         missing_columns=missing_columns,
-        note=note,
+        note=" ".join(notes) or None,
     )

@@ -1278,7 +1278,23 @@ def put_node_config(db, node_id: str, config: dict) -> dict:
             sorted(preserved),
         )
     pipeline_store.update_node_config(db, node_id, {**preserved, **config})
+    if _filters_of(stored) != _filters_of(config):
+        # Whether the results on screen still are of what the node states
+        # (graph_builder.mark_unused_intent) is decided by a build. Filters
+        # only: a rebuild between two quick column ticks could show, and so
+        # save, the first without the second.
+        logger.info(
+            "[layout_service] %s: derived-key filters %s -> %s; refreshing the canvas",
+            node_id, _filters_of(stored), _filters_of(config),
+        )
+        _notify_dag_updated("put_node_config: derived-key filter")
     return {"ok": True}
+
+
+def _filters_of(config: dict) -> dict:
+    """``{argument: {derived key: value}}`` a node's settings state."""
+    selections = (config or {}).get("columnSelections") or {}
+    return {p: sel["keep"] for p, sel in selections.items() if isinstance(sel, dict) and sel.get("keep")}
 
 
 def set_shown_argument(db, node_id: str, argument: str, shown: bool) -> dict:

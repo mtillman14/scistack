@@ -3220,9 +3220,28 @@ def check_recorded_selectors(
     return lost
 
 
+def filtered_functions(duck) -> set:
+    """The functions with a recorded call that filtered an input by a derived
+    key (:func:`filtered_edges`)."""
+    invocations = {inv for inv, _param, _sel in filtered_edges(duck)}
+    if not invocations:
+        return set()
+    return {
+        name for (name,) in _chunked_in(
+            duck,
+            "SELECT DISTINCT r.function_name FROM _run_invocation ri "
+            "JOIN _run r ON r.run_id = ri.run_id WHERE ri.invocation_id IN ({ph})",
+            sorted(invocations),
+        )
+    }
+
+
 def latest_runs(duck, fn_names) -> dict:
-    """``{fn_name: {"run_id", "timestamp", "origin", "selectors"}}`` — each
-    function's most recent execution and what it actually bound.
+    """``{fn_name: {"run_id", "timestamp", "origin", "selectors",
+    "by_output"}}`` — each function's most recent execution and what it
+    actually bound. ``by_output`` is ``{variable: the same, for the newest
+    run that wrote it}``: two steps of one function are told apart by what
+    they write, and only that run says what the step's results are.
 
     ``origin`` is which surfaces that run read (``gui`` / ``script`` /
     ``replay``; ``None`` for a row older than the column). ``selectors`` is
@@ -3260,22 +3279,41 @@ def latest_runs(duck, fn_names) -> dict:
             "timestamp": ts,
             "origin": origin,
             "selectors": {},
+            "by_output": {},
         }
     if not out:
         return out
-    sel_rows = _chunked_in(
+    for fn_name, variable, run_id, ts, origin in _chunked_in(
         duck,
-        "SELECT r.function_name, ii.param_name, ii.selector "
+        "SELECT r.function_name, rec.type, "
+        "       arg_max(r.run_id, (r.timestamp, r.run_id)), max(r.timestamp), "
+        "       arg_max(COALESCE(r.origin, ''), (r.timestamp, r.run_id)) "
         "FROM _run r "
         "JOIN _run_invocation ri ON ri.run_id = r.run_id "
+        "JOIN _invocation_output io ON io.invocation_id = ri.invocation_id "
+        "JOIN _record rec ON rec.record_id = io.output_record_id "
+        "WHERE r.function_name IN ({ph}) GROUP BY r.function_name, rec.type",
+        list(out),
+    ):
+        out[fn_name]["by_output"][variable] = {
+            "run_id": run_id, "timestamp": ts, "origin": origin or None, "selectors": {},
+        }
+    wanted: dict[str, list[dict]] = {}
+    for last in out.values():
+        for entry in (last, *last["by_output"].values()):
+            wanted.setdefault(entry["run_id"], []).append(entry)
+    sel_rows = _chunked_in(
+        duck,
+        "SELECT DISTINCT ri.run_id, ii.param_name, ii.selector "
+        "FROM _run_invocation ri "
         "JOIN _invocation_input ii ON ii.invocation_id = ri.invocation_id "
-        "WHERE r.run_id IN ({ph}) AND ii.selector IS NOT NULL",
-        [v["run_id"] for v in out.values()],
+        "WHERE ri.run_id IN ({ph}) AND ii.selector IS NOT NULL ORDER BY 1, 2, 3",
+        list(wanted),
     )
-    for fn_name, param, selector in sel_rows:
+    for run_id, param, selector in sel_rows:
         parsed = parse_selector(selector)
-        if parsed and fn_name in out:
-            out[fn_name]["selectors"].setdefault(param, parsed)
+        for entry in wanted[run_id] if parsed else ():
+            entry["selectors"].setdefault(param, parsed)
     return out
 
 
@@ -4817,6 +4855,36 @@ def _is_superseded(record_id: str, info: dict) -> bool:
     return info["latest_variant"] != record_id
 
 
+def filtered_edges(duck) -> list:
+    """``[(invocation_id, param_name, selector)]`` of every recorded call that
+    filtered an input by a derived key (``scidb.Keep``)."""
+    return duck.fetchall(
+        "SELECT invocation_id, param_name, min(selector) FROM _invocation_input "
+        "WHERE selector LIKE '%\"keep\"%' GROUP BY invocation_id, param_name ORDER BY 1, 2"
+    )
+
+
+def made_through_batch(duck, record_ids, invocations: dict, max_depth: int = 50) -> dict:
+    """``{record_id: invocations[i]}`` for each record made by, or from data
+    made by, an invocation in *invocations* (the nearest one)."""
+    seeds = list(dict.fromkeys(record_ids))
+    if not seeds or not invocations:
+        return {}
+    rec_to_inv, _consts, inv_var_inputs, *_rest = _build_upstream_closure(duck, seeds, max_depth)
+    out: dict = {}
+    for seed in seeds:
+        level, seen = [seed], {seed}
+        while level and seed not in out:
+            producers = [rec_to_inv[rid][0] for rid in level if rid in rec_to_inv]
+            found = next((i for i in producers if i in invocations), None)
+            if found is not None:
+                out[seed] = invocations[found]
+                break
+            level = [r for i in producers for r in inv_var_inputs.get(i, ()) if r not in seen]
+            seen.update(level)
+    return out
+
+
 def superseded_batch(duck, record_ids, max_depth: int = 50) -> dict:
     """Batched :func:`~scidb.provenance.state._has_superseded_ancestor` —
     ``{record_id: bool}``: has anything this record was computed from been
@@ -5162,7 +5230,12 @@ def _predict_config_invocations(
         (p, compute_merge_record_id(input_types[p])) for p in sorted(merges)
     ]
     input_types = {p: v for p, v in input_types.items() if p not in merges}
-    selectors = cfg["selectors"]
+    # A derived-key filter is predicted with its keys' definitions as they are
+    # NOW, so an edited key leaves the invocations it made unexpected.
+    from scidb.provenance.keep_drift import current_selectors
+    from scidb.provenance.intent import selects_columns
+
+    selectors = current_selectors(db if db is not None else duck, cfg["selectors"])
     across_variants = sorted(cfg.get("across_variants") or [])
     # A Parameter-fed glued constant's edge binds the virtual glue record the
     # config recorded (cfg["constant_glue"]), not the raw constant.
@@ -5413,7 +5486,7 @@ def _predict_config_invocations(
                 choices_by_param[p] = [(p, [rid]) for rid in at_level[p][L]]
             elif p in pooled and L in pooled[p]:
                 rids = pooled[p][L]
-                if selectors.get(p) or p in across_variants:
+                if selects_columns(selectors.get(p)) or p in across_variants:
                     choices_by_param[p] = [(p, sorted(rids))]
                     continue
                 groups: dict = {}

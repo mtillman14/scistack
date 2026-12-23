@@ -159,6 +159,7 @@ scidb.for_each(@bandpass, ...
 | [`Parameter`](#parameter) | A named constant with one or more values. |
 | [`Variant`](#variant) | Load one specific variant of an input. |
 | [`AcrossVariants`](#acrossvariants) | Pool every variant of an input into one table. |
+| [`Keep`](#keep) | Give an input only the data with a derived-key value. |
 
 /// tab | Python
 ```python
@@ -265,6 +266,14 @@ AcrossVariants(var_type)
 ```
 
 Pools every variant into one table, with each upstream constant as a column (e.g. `bandpass.low_hz`), for multiverse or robustness analysis. Without it, a run that aggregates is split per variant automatically. `var_type` is a variable class, a `Fixed` or a `Variant`; a column selection, a `Merge` or an `EachOf` is an error. In MATLAB: `scidb.AcrossVariants(Filtered())`.
+
+#### Keep
+
+```python
+Keep(var_type, **keys)
+```
+
+Gives one input only the data with these derived-key values: `Keep(Angles, joint_laterality="Ipsi")`. Other columns are `NaN` at the same size; records with nothing left are not passed. `var_type` is a variable class, a column selection, a `Fixed`, a `Variant` or an `AcrossVariants`; a `Merge` or an `EachOf` is an error. In MATLAB: `scidb.Keep(Angles(), joint_laterality="Ipsi")`. See [Batch processing](../guide/for_each.md#keep-only-one-derived-key-value).
 
 ### Function roles and helpers
 

@@ -150,6 +150,7 @@ def _reconstruct_input_for_keys(spec):
         - {"kind": "column_selection", "type_name": str, "columns": list[str]}
         - {"kind": "fixed", "inner": <spec>, "fixed_metadata": dict}
         - {"kind": "variant", "inner": <spec>, "branch_params": dict}
+        - {"kind": "keep", "inner": <spec>, "keys": {derived key: value}}
         - {"kind": "merge", "specs": list[<spec>], "name": str, "how": str}
         - {"kind": "pathinput", "spec": PathInput.to_spec() JSON}
 
@@ -208,6 +209,13 @@ def _reconstruct_input_for_keys(spec):
             layer="matlab",
         )
         return variant
+    if kind == "keep":
+        from scidb import Keep
+
+        return Keep(
+            _reconstruct_input_for_keys(spec["inner"]),
+            **{str(k): str(v) for k, v in dict(spec["keys"]).items()},
+        )
     if kind == "merge":
         from scifor import Merge
 

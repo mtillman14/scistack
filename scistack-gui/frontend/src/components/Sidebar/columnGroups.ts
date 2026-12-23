@@ -20,6 +20,7 @@ export interface ColumnSelectionWithGroups {
   columns: string[]
   iterate: boolean
   groups?: ColumnGroup[]
+  keep?: Record<string, string>
 }
 
 /** `plan_column_groups`' answer. */

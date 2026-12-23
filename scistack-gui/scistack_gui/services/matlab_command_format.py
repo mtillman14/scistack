@@ -658,16 +658,16 @@ def _order_inputs_by_signature(
     return ordered
 
 
-def _variable_binding_parts(ref) -> "tuple[list[str], list[str], bool, bool]":
-    """``(type_names, columns, iterate, pool_variants)`` for one
+def _variable_binding_parts(ref) -> "tuple[list[str], list[str], bool, bool, dict]":
+    """``(type_names, columns, iterate, pool_variants, keep)`` for one
     ``variable_inputs`` entry.
 
     The ONE parser for the two shapes an entry may take:
 
     * ``"RawEMG"`` / ``["RawEMG", "RawVO2"]`` — the plain binding;
     * ``{"types": [...], "columns": [...], "iterate": bool, "pool_variants":
-      bool}`` — the same binding with a GUI column selection and/or
-      AcrossVariants pooling on it.
+      bool, "keep": {key: value}}`` — the same binding with a GUI column
+      selection, AcrossVariants pooling and/or a derived-key filter on it.
 
     (A third entry shape, ``{"colname": true}``, is not a variable at all —
     see :func:`_is_colname_entry`; it names no types, so this returns empty.)
@@ -682,7 +682,7 @@ def _variable_binding_parts(ref) -> "tuple[list[str], list[str], bool, bool]":
     """
     if _is_merge_entry(ref):
         # A Merge entry reads its constituents' types (the preflight needs them).
-        return [str(t) for t in ref["merge"].get("tables") or []], [], False, False
+        return [str(t) for t in ref["merge"].get("tables") or []], [], False, False, {}
     if isinstance(ref, dict):
         types = ref.get("types") or []
         if isinstance(types, str):
@@ -703,13 +703,23 @@ def _variable_binding_parts(ref) -> "tuple[list[str], list[str], bool, bool]":
             columns,
             bool(ref.get("iterate")),
             bool(ref.get("pool_variants")),
+            dict(ref.get("keep") or {}),
         )
     names = [ref] if isinstance(ref, str) else [n for n in (ref or []) if n]
-    return [str(n) for n in names], [], False, False
+    return [str(n) for n in names], [], False, False, {}
+
+
+def format_matlab_keep(expr: str, keep: "dict | None") -> str:
+    """*expr* inside ``scidb.Keep(...)``. THE spelling, for a command and an
+    export alike: quoted names, so any derived key can be written."""
+    if not keep:
+        return expr
+    pairs = ", ".join(f'"{_escape_matlab_dq(k)}", "{_escape_matlab_dq(v)}"' for k, v in keep.items())
+    return f"scidb.Keep({expr}, {pairs})"
 
 
 def _format_variable_class(
-    name: str, columns, iterate: bool, pool_variants: bool = False
+    name: str, columns, iterate: bool, pool_variants: bool = False, keep: "dict | None" = None
 ) -> str:
     """One variable type as the MATLAB expression ``for_each`` loads from.
 
@@ -735,6 +745,7 @@ def _format_variable_class(
     ``pool_variants`` wraps the result in ``scidb.AcrossVariants(...)`` — the
     input pools every variant group into one aggregating call, as the run
     this binding was derived from recorded (``_invocation.across_variants``).
+    ``keep`` puts ``scidb.Keep(...)`` around the variable (:func:`format_matlab_keep`).
     """
     if iterate:
         expr = f"{name}().for_columns({format_matlab_column_spec(columns)})"
@@ -744,11 +755,13 @@ def _format_variable_class(
         expr = f'{name}("{_escape_matlab_dq(columns[0])}")'
     else:
         expr = f"{name}({format_matlab_string_array(columns)})"
+    expr = format_matlab_keep(expr, keep)
     return f"scidb.AcrossVariants({expr})" if pool_variants else expr
 
 
 def _format_variable_input(
-    type_names, columns=None, iterate: bool = False, pool_variants: bool = False
+    type_names, columns=None, iterate: bool = False, pool_variants: bool = False,
+    keep: "dict | None" = None,
 ) -> str:
     """A variable binding as the MATLAB expression ``for_each`` loads from:
     ``RawEMG()`` for one type, ``scifor.EachOf(A(), B())`` for several
@@ -763,9 +776,9 @@ def _format_variable_input(
     # keep only its keys.
     cols = columns if isinstance(columns, dict) else list(columns or [])
     if len(names) == 1:
-        return _format_variable_class(names[0], cols, iterate, pool_variants)
+        return _format_variable_class(names[0], cols, iterate, pool_variants, keep)
     items = ", ".join(
-        _format_variable_class(n, cols, iterate, pool_variants) for n in names
+        _format_variable_class(n, cols, iterate, pool_variants, keep) for n in names
     )
     return f"scifor.EachOf({items})"
 
@@ -939,7 +952,7 @@ def _variable_input_items(variable_inputs: "dict | None"):
             )
             yield param, _format_merge_input(ref["merge"])
             continue
-        names, columns, iterate, pool_variants = _variable_binding_parts(ref)
+        names, columns, iterate, pool_variants, keep = _variable_binding_parts(ref)
         if not names:
             logger.warning(
                 "generate_matlab_command: variable binding for parameter %r "
@@ -961,7 +974,9 @@ def _variable_input_items(variable_inputs: "dict | None"):
                 "(AcrossVariants)",
                 param,
             )
-        yield param, _format_variable_input(names, columns, iterate, pool_variants)
+        if keep:
+            logger.info("generate_matlab_command: parameter %r keeps only %s", param, keep)
+        yield param, _format_variable_input(names, columns, iterate, pool_variants, keep)
 
 
 def variable_input_type_names(variable_inputs: "dict | None") -> list[str]:

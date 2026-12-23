@@ -28,8 +28,12 @@ import {
 } from '../PlotStudio/locationSelection'
 import { openDataPreview } from '../DataPreview/dataPreview'
 import ColumnChecklist from './ColumnChecklist'
+import KeepRows from './KeepRows'
+import { withKeep } from './keepFilter'
+import { useProjectDerivedKeys } from '../PlotStudio/useProjectDerivedKeys'
+import type { ProjectKey } from '../PlotStudio/projectKeys'
 import WhereFilterRow, { WHERE_VARIABLES_LIST, type WhereFilter } from '../WhereFilter/WhereFilterRow'
-import { describeColumnSelection } from './columnSelectionText'
+import { describeColumnSelection, describeKeep } from './columnSelectionText'
 import { colNamesAfterSelectionChange, hasIterateInput, withColName } from './colNameInputs'
 import { currentPorts, movePort, newPortName, renamePort } from './outputPorts'
 import FigureOutputSection from './FigureOutputSection'
@@ -135,6 +139,8 @@ export interface ColumnSelection {
   // for_columns column groups (columnGroups.ts); absent when every column
   // is its own group.
   groups?: ColumnGroup[]
+  // Derived-key filter of this input: {key: the value kept} (keepFilter.ts).
+  keep?: Record<string, string>
 }
 
 export type ColumnSelectionMap = Record<string, ColumnSelection>
@@ -152,7 +158,8 @@ export type ColumnSelectionMap = Record<string, ColumnSelection>
  * beside the selection, not hidden in a log.
  */
 export interface UnusedIntent {
-  stated: ColumnSelection
+  /** null: nothing is stated, but the last run's results are filtered. */
+  stated: ColumnSelection | null
   recorded: ColumnSelection | null
   origin: string | null
   reason: 'script_run' | 'changed_since' | 'never_run'
@@ -321,6 +328,7 @@ interface ColumnSelectRowProps {
   onColNameChange: (param: string, on: boolean) => void
   // The node's output types, in the order a run pairs split groups with them.
   outputNames: string[]
+  projectKeys: ProjectKey[]
 }
 
 /**
@@ -333,8 +341,14 @@ interface ColumnSelectRowProps {
  * the note saying why, which is why an "empty" picker still shows one row
  * instead of looking broken.
  */
-function ColumnSelectRow({ param, variableType, columns, selection, onChange, colNameAvailable, isColName, onColNameChange, outputNames }: ColumnSelectRowProps) {
+function ColumnSelectRow({ param, variableType, columns, selection, onChange: onSave, projectKeys, colNameAvailable, isColName, onColNameChange, outputNames }: ColumnSelectRowProps) {
   const [open, setOpen] = useState(false)
+  // A column pick never drops the input's derived-key filter.
+  const keep = selection?.keep
+  const onChange = useCallback(
+    (p: string, next: ColumnSelection | null) => onSave(p, withKeep(next, keep)),
+    [onSave, keep],
+  )
   const available = columns?.data_columns ?? []
   const loaded = columns !== undefined
   const resolvable = loaded && columns.ok && available.length > 0
@@ -361,7 +375,7 @@ function ColumnSelectRow({ param, variableType, columns, selection, onChange, co
   const [plan, setPlan] = useState<GroupPlan | null>(null)
   const outputsKey = outputNames.join('\u0001')
   const candidate = iterate
-    ? (grouping ? selectionFromGroups(draft, outputNames.length) : selection)
+    ? (grouping ? selectionFromGroups(draft, outputNames.length) : withKeep(selection, undefined) ?? undefined)
     : undefined
   const candidateKey = JSON.stringify(candidate ?? null)
   useEffect(() => {
@@ -376,7 +390,7 @@ function ColumnSelectRow({ param, variableType, columns, selection, onChange, co
         if (cancelled) return
         setPlan(res)
         const stored = (res.selection ?? candidate) as ColumnSelection
-        if (grouping && res.ok && !sameSelection(stored, selection)) {
+        if (grouping && res.ok && !sameSelection(stored, withKeep(selection, undefined))) {
           console.info('[FunctionSettings] column groups saved for', param, stored)
           onChange(param, stored)
         }
@@ -450,13 +464,22 @@ function ColumnSelectRow({ param, variableType, columns, selection, onChange, co
           <button
             type="button"
             style={styles.columnPickBtn}
-            onClick={() => openDataPreview({ variable: variableType, columns: picked, param })}
+            onClick={() => openDataPreview({ variable: variableType, columns: picked, keep, param })}
             title="Each column's types and sample values, and the first rows, as this input receives them"
           >
             Preview
           </button>
         )}
       </div>
+
+      {!unbound && (
+        <KeepRows
+          param={param}
+          keep={keep}
+          projectKeys={projectKeys}
+          onChange={next => onSave(param, withKeep(selection, next))}
+        />
+      )}
 
       {open && !unbound && (
         <div style={styles.columnPanel}>
@@ -678,10 +701,12 @@ function OutputPortsSection({ nodeId, ports, note }: { nodeId: string; ports: st
  *   never_run     — nothing has run yet.
  */
 function UnusedIntentNote({ param, note }: { param: string; note: UnusedIntent }) {
-  const stated = describeColumnSelection(note.stated)
+  const stated = describeColumnSelection(note.stated ?? undefined)
   const recorded = note.recorded ? describeColumnSelection(note.recorded) : 'the whole variable'
   let text: string
-  if (note.reason === 'script_run') {
+  if (note.stated === null) {
+    text = `This input has no filter now, but the last run kept only ${describeKeep(note.recorded?.keep)}. Run again to use all of it.`
+  } else if (note.reason === 'script_run') {
     text = `Not used by the last run: it ran from a script, which reads source only, and bound ${recorded}. This selection (${stated}) applies when ${param} is run from here.`
   } else if (note.reason === 'changed_since') {
     text = `Changed since the last run, which bound ${recorded}. Run again to apply ${stated}.`
@@ -957,6 +982,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
     updateNodeData({ colNameInputs: withColName(colNameInputs, param, on) })
   }, [colNameInputs, updateNodeData])
   const colNameAvailable = hasIterateInput(columnSelections)
+  const { keys: projectKeys } = useProjectDerivedKeys(true)
 
   // Set (or clear, with a blank) one parameter's output path. Same save route;
   // the backend stores one statement per parameter (intent_store
@@ -1133,7 +1159,8 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
           <>
             <div style={styles.hint}>
               Which columns of each wired variable this function receives.
-              Nothing ticked means the whole variable.
+              Nothing ticked means the whole variable. &ldquo;Keep only&rdquo;
+              passes the data with one derived-key value; the rest is NaN.
             </div>
             {Object.entries(inputParams).map(([param, type]) => (
               <div key={param}>
@@ -1147,6 +1174,7 @@ export default function FunctionSettingsPanel({ id, label, variants, constantNam
                   isColName={colNameInputs.includes(param)}
                   onColNameChange={setColName}
                   outputNames={outputTypes}
+                  projectKeys={projectKeys}
                 />
                 {!figureOutput && pathOutputs[param] !== undefined && (
                   <OutputPathField

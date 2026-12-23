@@ -13,6 +13,8 @@ export interface DataPreviewTarget {
   variable: string
   /** An input port's picked columns; none means every column. */
   columns?: string[]
+  /** The input's derived-key filter, {key: the value kept}. */
+  keep?: Record<string, string>
   /** The input port it was opened from, for the title. */
   param?: string
   /** Open already narrowed to this location (a data view cell); the user can

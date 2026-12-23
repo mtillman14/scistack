@@ -122,7 +122,7 @@ def test_format_matlab_column_spec():
 
 def test_matlab_command_renders_groups():
     ref = {"types": ["Walks"], "columns": SIX + TEN, "iterate": True, "groups": COMBINE_SEL["groups"]}
-    names, columns, iterate, pooled = _variable_binding_parts(ref)
+    names, columns, iterate, pooled, _keep = _variable_binding_parts(ref)
     assert columns == {"6MWT": SIX, "10MWT": TEN}
     assert _format_variable_class(names[0], columns, iterate, pooled) == (
         'Walks().for_columns(dictionary(["6MWT", "10MWT"], '

@@ -232,6 +232,10 @@ def for_each_prepare(
             source="for_each (MATLAB)",
         )
 
+    # scidb.Keep: its keys' current definitions, before anything reads the
+    # inputs' identity (Python's own loop does the same in _run_concrete).
+    inputs = external_loop.settle_keeps(inputs, resolved_db)
+
     # Step 1.5: Resolve for_columns (iterate-mode ColumnSelection) inputs.
     # The Python-only path does this in scidb.for_each before _for_each_prepare;
     # the MATLAB path calls _for_each_prepare directly, so resolve here so the
@@ -747,6 +751,9 @@ def for_each_prepare(
         # struct array (several), never a table unless as_table asks for it.
         # See scidb._resolve_mapping_inputs.
         "mapping_inputs": {k: list(v) for k, v in (state.mapping_inputs or {}).items()},
+        # Inputs a scidb.Keep filtered: a call with no row left of one does
+        # not run, even as_table (scifor.matlab_loop._delivery).
+        "kept_inputs": sorted(state.kept_inputs or ()),
         # {param: "matlab" | "python"} — the chains the MATLAB loop runs once
         # per iteration (glue.fuse_glue decided: GlueFusion.per_combo). The
         # provenance side is already done (state.glue_virtual); this is purely

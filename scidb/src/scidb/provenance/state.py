@@ -25,7 +25,7 @@ Typical usage::
 
 import time
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 from scidb.model.input_spec import find_pathinput
 from scidb.model.log import Log
@@ -161,6 +161,11 @@ def _check_via_graph(
         return "stale"
 
     from scidb.provenance.excluded_inputs import changed_by_exclusions
+    from scidb.provenance.keep_drift import redefined_batch
+
+    if why := redefined_batch(db, [output_record_id]):
+        logger.debug("stale: %s — %s", combo_str, why[output_record_id])
+        return "stale"
 
     if why := changed_by_exclusions(db, [output_record_id]):
         logger.debug("stale: %s — %s", combo_str, why[output_record_id])
@@ -357,7 +362,11 @@ def check_node_state(
     # One query for every location, not one per combo (cleanup-audit F21).
     combos_by_sid = _schema_ids_to_combos(db, [sid for _inv, sid in expected])
     behind = _changed_by_exclusions_at(db, fn_name, outputs) if present else set()
+    absent = {sid for inv, sid in expected if (inv, sid) not in present}
+    kept_nothing = _kept_nothing_at(db, fn_name, outputs, {s: combos_by_sid.get(s, {}) for s in absent})
     for inv_id, schema_id in expected:
+        if schema_id in kept_nothing and (inv_id, schema_id) not in present:
+            continue  # its derived-key filter keeps nothing there: nothing is owed
         state: ComboState = (
             "up_to_date"
             if (inv_id, schema_id) in present and schema_id not in behind
@@ -463,6 +472,30 @@ DISCOVERY_CACHE_SECONDS = 5.0
 
 #: ``{(fn_name, spec_key): (monotonic_deadline, combos)}``
 _discovery_cache: dict = {}
+
+
+def _kept_nothing_at(db, fn_name: str, outputs, combos: "dict[Any, dict]") -> set:
+    """Which of *combos* (``{schema id: location}``) the newest run found to
+    hold nothing its derived-key filter keeps (``status.nothing_kept``)."""
+    from scidb.provenance import query as provenance_query
+    from scidb.provenance.status import _InputPresence, _records_by_location, nothing_kept
+
+    if not combos or not outputs or not provenance_query.filtered_edges(db._duck):
+        return set()
+    # At the level the step runs at: its inputs' records may sit below it.
+    keys = [k for k in db.dataset_schema_keys if any(loc.get(k) is not None for loc in combos.values())]
+    types = {
+        t for c in provenance_query.function_variant_configs(db._duck, fn_name)
+        for t in (c.get("input_types") or {}).values()
+    }
+    presences = {}
+    for t in types:
+        records = _records_by_location(db, t)
+        saved = provenance_query.saved_at_batch(db._duck, list(records)) if records else {}
+        presences[t] = _InputPresence(records, keys, saved)
+    out_name = getattr(outputs[0], "__name__", outputs[0])
+    at = nothing_kept(db, fn_name, out_name, None, presences)
+    return {sid for sid, loc in combos.items() if at(loc) is not None}
 
 
 def _changed_by_exclusions_at(db, fn_name: str, outputs) -> set:

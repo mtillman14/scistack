@@ -212,6 +212,31 @@ for_each(analyze,
 
 `EachOf` also works on `where=` to run a filter several ways in one call.
 
+## Keep only one derived-key value
+
+`Keep(Var, key="value")` gives one input only the data with that value of a
+[derived key](../claude/derived-keys-project-store.md) of the project:
+
+```python
+# joint_laterality: joint_side (from the column names) == side (a saved variable)
+for_each(aggTableData, inputs={"structVector": Keep(Angles, joint_laterality="Ipsi")},
+         outputs=[AggIpsi], subject=[], session=[])
+```
+
+In MATLAB: `scidb.Keep(Angles(), joint_laterality="Ipsi")`. In the GUI: the
+function node's **Inputs** section, "+ Keep only…".
+
+- Columns (fields) with another value are filled with `NaN` at the same size.
+  Their names stay, so your function must skip `NaN` (`mean(x, "omitnan")`).
+  Text becomes empty.
+- Records with nothing left are not passed; a call with no record left does not run.
+- Several keys: all must match. One value per key; use `EachOf(Keep(...), Keep(...))`
+  or two steps for two values, and give two steps two output variables.
+- A record with no saved `side` is left out, with a warning in the log. (A plot
+  counts it as "different", so it appears under Contra there.)
+- Editing the key makes the results out of date. Re-saving the *values* it reads
+  (`side`) does not: run the step again with `skip_computed=False` if you correct them.
+
 ## Filtering rows
 
 Pass `where=` to restrict which records take part, using variable column filters

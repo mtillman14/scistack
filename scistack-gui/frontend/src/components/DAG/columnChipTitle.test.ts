@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { columnChipTitle } from './columnChipTitle.js'
+import { columnChipTitle, filterGone } from './columnChipTitle.js'
 
 test('a chip the last run used names the argument and its columns', () => {
   assert.equal(
@@ -24,4 +24,15 @@ test('no tooltip ever has an empty name or column list (the 2026-09-19 regressio
     assert.ok(!title.includes("''"), title)
     assert.ok(!title.includes('  '), title)
   }
+})
+
+test('an input whose filter was removed says what its results still are', () => {
+  const unused = { reason: 'changed_since', stated: null, recorded: { columns: [], iterate: false, keep: { side: 'L' } } }
+  assert.equal(filterGone(unused), true)
+  assert.equal(
+    columnChipTitle('data', 'filter removed', unused),
+    "'data' has no filter now, but the last run kept only side = L. Run again to use all of it.",
+  )
+  assert.equal(filterGone({ ...unused, stated: { columns: ['a'], iterate: false } }), false)
+  assert.equal(filterGone(undefined), false)
 })

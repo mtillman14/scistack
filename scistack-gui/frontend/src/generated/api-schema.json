@@ -1264,6 +1264,20 @@
           ],
           "default": null
         },
+        "keep": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "limit": {
           "anyOf": [
             {

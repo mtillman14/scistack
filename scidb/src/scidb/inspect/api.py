@@ -1629,17 +1629,20 @@ class Inspector:
         variable,
         *,
         columns: "list[str] | None" = None,
+        keep: "dict[str, str] | None" = None,
         location: "dict | None" = None,
         limit: int | None = None,
     ):
         """Each column's types and sample values, and the first rows: what a
-        function reading this variable receives (:mod:`scidb.inspect.preview`)."""
+        function reading this variable receives (:mod:`scidb.inspect.preview`).
+        *keep*: the input's derived-key filter, ``{key: value}`` (``scidb.Keep``)."""
         from scidb.inspect.preview import DEFAULT_ROW_LIMIT, data_preview
 
         return data_preview(
             self._db,
             getattr(variable, "__name__", variable),
             columns=columns,
+            keep=keep,
             location=location,
             limit=DEFAULT_ROW_LIMIT if limit is None else limit,
         )

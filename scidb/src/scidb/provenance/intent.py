@@ -348,7 +348,11 @@ def normalize_columns(raw: Any) -> dict | None:
     [...]}]`` (combine) or ``[{"columns": [...]}]`` (split); ``"columns"`` is
     then the union. What a spec means is scifor's ``parse_column_groups``.
 
-    Returns ``None`` for an EMPTY, non-iterate selection: no columns and no
+    A derived-key filter on the same input (``scidb.Keep``) adds ``"keep":
+    {key: value}``, and on a recorded run ``"keep_definitions": {key: what the
+    key was defined as}`` (``derived_keys.full_definition``), ONLY when set.
+
+    Returns ``None`` for an EMPTY, non-iterate, unfiltered selection: no columns and no
     iteration means "the whole variable", which is what binding the bare
     class already does, and wrapping it anyway forks the version key for no
     change in what the function receives. An empty selection WITH ``iterate``
@@ -358,6 +362,8 @@ def normalize_columns(raw: Any) -> dict | None:
     if raw is None:
         return None
     groups = None
+    keep: dict = {}
+    definitions: dict = {}
     if isinstance(raw, str):
         columns: list = [raw] if raw else []
         iterate = False
@@ -375,6 +381,8 @@ def normalize_columns(raw: Any) -> dict | None:
         else:
             columns, groups = _parse_spec([c for c in (cols or []) if c])
         iterate = bool(raw.get("iterate"))
+        keep = {str(k): str(v) for k, v in (raw.get("keep") or {}).items() if v not in (None, "")}
+        definitions = {k: v for k, v in (raw.get("keep_definitions") or {}).items() if k in keep}
     elif hasattr(raw, "columns") or hasattr(raw, "iterate"):
         # A live ColumnSelection (scifor's or scidb's subclass).
         columns = [str(c) for c in (getattr(raw, "columns", None) or []) if c]
@@ -388,12 +396,31 @@ def normalize_columns(raw: Any) -> dict | None:
         )
         return None
 
-    if not columns and not iterate:
+    if not columns and not iterate and not keep:
         return None
     out: dict = {"columns": columns, "iterate": iterate}
     if groups is not None:
         out["groups"] = groups_to_wire(groups)
+    if keep:
+        out["keep"] = dict(sorted(keep.items()))
+        if definitions:
+            out["keep_definitions"] = dict(sorted(definitions.items()))
     return out
+
+
+def with_keep(sel: Any, keep: "Mapping[str, str] | None", definitions: "Mapping[str, dict] | None" = None) -> dict | None:
+    """The column selection *sel* (or none) with a derived-key filter beside
+    it (``scidb.Keep``): one input, one selection, one stored selector."""
+    base = normalize_columns(sel) or {}
+    return normalize_columns({**base, "keep": dict(keep or {}), "keep_definitions": dict(definitions or {})})
+
+
+def selects_columns(sel: Any) -> bool:
+    """Does *sel* choose columns (``MyVar["a"]``, ``for_columns``), as opposed
+    to only filtering by a derived key? A column selection is delivered as a
+    table and pools every variant; a filter changes neither."""
+    n = parse_selector(sel)
+    return bool(n) and bool(n["columns"] or n["iterate"])
 
 
 def _parse_spec(spec: Any) -> "tuple[list[str], list | None]":
@@ -415,6 +442,10 @@ def describe_columns(sel: Any) -> str:
     if not sel:
         return "whole variable"
     columns = sel.get("columns") or []
+    if sel.get("keep"):
+        kept = ", ".join(f"{k} = {v}" for k, v in sel["keep"].items())
+        rest = {k: v for k, v in sel.items() if k != "keep"}
+        return f"{describe_columns(rest)}, {kept}" if selects_columns(rest) else kept
     if sel.get("groups"):
         return f"per group ({len(sel['groups'])})"
     if sel.get("iterate"):
@@ -443,7 +474,7 @@ def selector_json(sel: Any) -> str | None:
 
     **The bytes here are identity.** ``compute_invocation_id`` folds this
     string in, so a change to the serialisation re-identifies every recorded
-    call: ``iterate`` and ``groups`` are emitted ONLY when set, and keys are
+    call: ``iterate``, ``groups`` and ``keep`` are emitted ONLY when set, and keys are
     sorted, exactly as the save path has always written them.
     """
     sel = normalize_columns(sel)
@@ -454,6 +485,10 @@ def selector_json(sel: Any) -> str | None:
         out["iterate"] = True
     if sel.get("groups"):
         out["groups"] = sel["groups"]
+    if sel.get("keep"):
+        out["keep"] = sel["keep"]
+        if sel.get("keep_definitions"):
+            out["keep_definitions"] = sel["keep_definitions"]
     return json.dumps(out, sort_keys=True)
 
 
@@ -500,8 +535,16 @@ def same_columns(a: Any, b: Any) -> bool:
     intent one, and is not what this answers.
     """
     na, nb = normalize_columns(a), normalize_columns(b)
+    # A filter is compared by key and value. That its key was DEFINED
+    # otherwise when it ran is "out of date" (provenance.keep_drift), not a
+    # different statement.
+    for n in (na, nb):
+        if n:
+            n.pop("keep_definitions", None)
     if na == nb:
         return True
+    if (na or {}).get("keep") != (nb or {}).get("keep"):
+        return False
     if na and nb and na["iterate"] and nb["iterate"]:
         return is_every_column(na) or is_every_column(nb)
     return False

@@ -12,10 +12,11 @@ table-valued variable::
 A column-name key belongs to no one variable: it applies to every variable
 that has one of the columns it names.
 
-Display and analysis only (plots, statistics). Nothing a record means and no
-pipeline step's identity depends on a derived key; ``for_each`` does not
-know them. The consumer that applies a definition to a table is
-``scistackplot.reduce.derived_keys``; this module only stores them.
+Nothing a record means depends on a derived key. Plots and statistics group
+and split by one; a run can keep the part of an input where one has a given
+value (``scidb.Keep``), and then the key's definition is part of that run's
+identity (:func:`full_definition`). What level a definition gives a row is
+``scifor.derived``'s, for all of them; this module only stores definitions.
 
 Rules (they live here and nowhere else):
 
@@ -230,6 +231,65 @@ def derived_key(name: str, db=None) -> "dict | None":
         if entry["name"] == name:
             return entry
     return None
+
+
+def levels_of(entry: "Mapping[str, Any]") -> "list[str] | None":
+    """The values key *entry* can give, in the order written; None for a
+    variable key, whose values are in the data."""
+    if kind_of(entry) == VARIABLE:
+        return None
+    return list(dict.fromkeys(str(v) for v in entry["levels"].values() if v))
+
+
+def full_definition(name: str, entries: "Mapping[str, dict]") -> dict:
+    """Everything that decides which rows and fields key *name* gives which
+    value: its definition, with those of the derived keys it reads inside
+    (``reads``). What a run that filtered by it records
+    (``scidb.provenance.intent``), so a later edit can be told."""
+    entry = entries[name]
+    kind = kind_of(entry)
+    if kind == VARIABLE:
+        return {"variable": entry["variable"]}
+    if kind == WHERE:
+        where = entry["where"]
+        read = [where["left"], *([] if where["literal"] else [where["right"]])]
+        out: dict = {"where": where, "levels": entry["levels"]}
+    else:
+        read = [entry["source"]] if kind == TYPED else []
+        out = {"source": entry["source"], "levels": entry["levels"]}
+    reads = {key: full_definition(key, entries) for key in read if key in entries and key != name}
+    return {**out, "reads": reads} if reads else out
+
+
+def definition_text(definition: "Mapping[str, Any]") -> str:
+    """A :func:`full_definition` in a few words, for a log line or a reason:
+    ``joint_side == side``."""
+    if definition.get("where"):
+        return where_text(definition["where"])
+    if definition.get("variable"):
+        held = definition["variable"]
+        return ".".join(str(part) for part in (held["variable"], held.get("column")) if part)
+    pairs = ", ".join(f"{level} -> {value}" for level, value in definition["levels"].items())
+    return f"{definition.get('source') or 'column names'}: {pairs}"
+
+
+def current_definitions(keys: "Mapping[str, str]", db=None, *, context: str = "") -> "dict[str, dict]":
+    """``{key: full definition}`` of the filter *keys* (``{key: value}``) as
+    the project defines them now. Refuses a key it does not have, and a value
+    the key never gives, naming what there is. Never an older definition: a
+    key that is gone is an error."""
+    entries = {entry["name"]: entry for entry in derived_keys(db)}
+    where = f"{context}: " if context else ""
+    out = {}
+    for key, value in keys.items():
+        if key not in entries:
+            there = ", ".join(entries) or "none"
+            raise _refused(f"{where}this project has no derived key {key!r}. Derived keys: {there}.")
+        levels = levels_of(entries[key])
+        if levels is not None and str(value) not in levels:
+            raise _refused(f"{where}{key} is never {str(value)!r}. Its values: {', '.join(levels)}.")
+        out[key] = full_definition(key, entries)
+    return out
 
 
 def _schema_keys(duck: "SciDuck") -> list[str]:

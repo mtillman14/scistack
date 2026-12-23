@@ -4316,6 +4316,19 @@ def mark_unreflected_run_options(nodes: list[dict]) -> int:
     return marked
 
 
+def _last_run_of(data: dict, latest_runs: dict) -> "dict | None":
+    """The run whose results node *data* shows: the newest that wrote one of
+    its outputs, or the function's last one when its runs saved nothing or the
+    node has no output. None: this step has not run."""
+    last = latest_runs.get(data.get("label"))
+    by_output = (last or {}).get("by_output")
+    outputs = data.get("output_types")
+    if not by_output or not outputs:
+        return last
+    mine = [by_output[o] for o in outputs if o in by_output]
+    return max(mine, key=lambda r: (r["timestamp"], r["run_id"])) if mine else None
+
+
 def mark_unused_intent(nodes: list[dict], latest_runs: dict) -> int:
     """Stamp ``unusedIntent`` on function nodes whose saved column selection
     is not what their most recent run actually bound.
@@ -4334,6 +4347,14 @@ def mark_unused_intent(nodes: list[dict], latest_runs: dict) -> int:
     the ``origin`` column (``origin`` is ``None``): "unknown" must never be
     reported as "ignored".
 
+    ``stated`` is None for an input that states nothing while the last run
+    filtered it by a derived key (the filter was removed since, or a script
+    applied one): its results are of part of the data and no chip said so.
+
+    The run compared is the newest that wrote THIS node's outputs
+    (:func:`_last_run_of`): two steps of one function, one kept to "Ipsi" and
+    one to "Contra", do not judge each other.
+
     Pure: no I/O. Returns the number of nodes marked.
     """
     from scidb.provenance.intent import ORIGIN_SCRIPT, normalize_columns, same_columns
@@ -4343,14 +4364,12 @@ def mark_unused_intent(nodes: list[dict], latest_runs: dict) -> int:
         if n.get("type") != "functionNode":
             continue
         selections = (n.get("data") or {}).get("columnSelections") or {}
-        if not selections:
-            continue
-        fn_name = n["data"].get("label")
-        last = latest_runs.get(fn_name)
+        last = _last_run_of(n["data"], latest_runs)
+        filtered = [p for p, sel in ((last or {}).get("selectors") or {}).items() if (sel or {}).get("keep")]
         unused: dict = {}
-        for param, raw in selections.items():
-            stated = normalize_columns(raw)
-            if stated is None:
+        for param in dict.fromkeys([*selections, *filtered]):
+            stated = normalize_columns(selections.get(param))
+            if stated is None and param not in filtered:
                 continue
             if last is None:
                 unused[param] = {
@@ -4378,11 +4397,11 @@ def mark_unused_intent(nodes: list[dict], latest_runs: dict) -> int:
             n["data"]["unusedIntent"] = unused
             marked += 1
             logger.info(
-                "[graph_builder] %s: saved column selection not reflected by its "
+                "[graph_builder] %s: input selection not reflected by its "
                 "last run — %s",
                 n["id"],
                 "; ".join(
-                    f"{p}: stated {u['stated']}, last run ({u['origin'] or 'none'}) "
+                    f"{p}: stated {u['stated'] or 'whole variable'}, last run ({u['origin'] or 'none'}) "
                     f"bound {u['recorded'] or 'whole variable'} [{u['reason']}]"
                     for p, u in unused.items()
                 ),

@@ -665,7 +665,7 @@ def input_columns(variable_type: str, db=None) -> dict:
     }
 
 
-def data_preview(db, variable: str, *, columns=None, location=None, limit=None) -> dict:
+def data_preview(db, variable: str, *, columns=None, keep=None, location=None, limit=None) -> dict:
     """``Inspector.preview`` as JSON: the owner is ``scidb.inspect.preview``.
     This shares the open connection, so it never contends for the database."""
     import dataclasses
@@ -674,7 +674,7 @@ def data_preview(db, variable: str, *, columns=None, location=None, limit=None) 
 
     try:
         preview = Inspector(db).preview(
-            variable, columns=columns, location=location, limit=limit
+            variable, columns=columns, keep=keep, location=location, limit=limit
         )
     except Exception as exc:
         logger.warning("[variables] data preview of %s failed: %s", variable, exc)

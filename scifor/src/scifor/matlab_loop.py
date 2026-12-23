@@ -852,7 +852,9 @@ def _delivery(item: _Input, surrogate: Any, run: RunPlan, filter_keys: "list[str
         "columns": columns,
         "mapping": [str(c) for c in _listify(mapping)] if (mapping and not as_table and columns is None) else [],
         "drop": [rid_col] if rid_col and rid_col in table.columns else [],
-        "no_data_when_empty": iterate or not as_table,
+        # An input a derived-key filter emptied has no data even as a table
+        # (scidb.run.keep_input), as in Python's own loop.
+        "no_data_when_empty": iterate or not as_table or item.name in _listify(options.get("kept_inputs")),
     }
 
 

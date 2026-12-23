@@ -25,7 +25,7 @@ def test_keys_round_trip_through_the_api(client, populated_db):
     cohort = {s: ("young" if i % 2 == 0 else "old") for i, s in enumerate(subjects)}
     r = client.post("/api/schema/derived-keys", json={"kind": "typed", "name": "Cohort", "source": "subject", "levels": cohort})
     assert r.status_code == 200, r.text
-    assert r.json()["keys"] == [{"name": "Cohort", "source": "subject", "levels": cohort, "kind": "typed"}]
+    assert r.json()["keys"] == [{"name": "Cohort", "source": "subject", "levels": cohort, "kind": "typed", "values": ["young", "old"]}]
 
     muscle = {"LHAM": "HAM", "RHAM": "HAM"}
     r = client.post("/api/schema/derived-keys", json={"kind": "columns", "name": "Muscle", "levels": muscle})

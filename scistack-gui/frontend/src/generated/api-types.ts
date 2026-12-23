@@ -737,6 +737,9 @@ export interface MatlabCommandRequest {
  */
 export interface DataPreviewQuery {
   columns?: string[] | null
+  keep?: {
+    [k: string]: string
+  } | null
   limit?: number | null
   location?: {
     [k: string]: string

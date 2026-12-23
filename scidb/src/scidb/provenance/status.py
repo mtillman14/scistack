@@ -1019,6 +1019,39 @@ def _failures(duck, schema_keys, variable: str, step: _Step) -> list:
     ]
 
 
+def nothing_kept(db, fn_name: str, variable: str, invocation_ids, presences: dict, not_runs=()):
+    """``f(location) -> Outcome | None``: the newest run of *fn_name* found
+    nothing there that its derived-key filter (``scidb.Keep``) keeps, and no
+    input was saved there since. Nothing is owed at such a place: without this
+    a step filtered to one cohort would read "not run" at the others for ever.
+
+    Always None for a step whose recorded runs (*invocation_ids*; None: every
+    one of the function's) filter nothing, or whose key has changed since."""
+    from scidb.provenance import query as pq
+    from scidb.provenance.keep_drift import changed_invocations
+    from scidb.provenance.outcomes import NO_DATA, latest_outcomes, outcome_for
+
+    filtered = {inv for inv, _param, _sel in pq.filtered_edges(db._duck)}
+    if invocation_ids is not None:
+        filtered &= set(invocation_ids)
+    if not filtered or filtered <= set(changed_invocations(db)):
+        return lambda loc: None
+    empty = [
+        o for o in latest_outcomes(db._duck, list(db.dataset_schema_keys), variable, not_runs=not_runs)
+        if o.function_name == fn_name and o.outcome == NO_DATA
+    ]
+
+    def at(loc: dict):
+        found = outcome_for(empty, loc) if empty else None
+        when = _as_naive_utc(found.recorded_at) if found is not None else None
+        if when is None:
+            return None
+        saves = [p.newest_save(loc)[1] for p in presences.values()]
+        return found if all(s is None or s <= when for s in saves) else None
+
+    return at
+
+
 def _read_by(duck, invocation_ids) -> "dict[str, dict[tuple[str, Any], set[str]]]":
     """``{invocation_id: {(variable, schema_id): {record_id, ...}}}``: the
     variable records each run read. An input that passed through glue counts as
@@ -1182,6 +1215,9 @@ def variable_status(
     _tick("superseded", t0)
     t0 = time.perf_counter()
     upstream_code = _upstream_code_changed(duck, rid_list, step, variable)
+    from scidb.provenance.keep_drift import redefined_batch
+
+    redefined = redefined_batch(db, rid_list)
     _tick("upstream_code", t0)
     t0 = time.perf_counter()
     saved = pq.saved_at_batch(duck, rid_list) if rid_list else {}
@@ -1195,6 +1231,9 @@ def variable_status(
         x_records = _records_by_location(db, x)
         x_saved = pq.saved_at_batch(duck, list(x_records)) if x_records else {}
         presences[x] = _InputPresence(x_records, keys, x_saved)
+    kept_nothing = nothing_kept(
+        db, step.fn_name, variable, step.invocation_ids, presences, not_runs=step.other_runs
+    )
     _tick("inputs", t0)
 
     t0 = time.perf_counter()
@@ -1242,6 +1281,7 @@ def variable_status(
 
     t0 = time.perf_counter()
     last_run = _as_naive_utc(step.last_run_utc)
+    filtered_out: list[dict] = []
     excluded_with_data: list[dict] = []
     excluded_with_input: list[tuple[dict, str]] = []  # (location, the input that has data)
     for loc, excl in zip(planned, exclusions):
@@ -1277,12 +1317,14 @@ def variable_status(
             stale = [
                 r for r in rids
                 if _code_changed(r) or superseded.get(r) or upstream_code.get(r) or by_exclusion.get(r)
+                or redefined.get(r)
             ]
             if len(stale) < len(rids):
                 stale = []
             code_changed = any(_code_changed(r) for r in stale)
             inputs_changed = any(superseded.get(r) for r in stale)
             excluded_since = next((by_exclusion[r] for r in stale if r in by_exclusion), None)
+            redefined_as = next((redefined[r] for r in stale if r in redefined), None)
             upstream_fns = sorted({f for r in stale for f in upstream_code.get(r, ())})
             found = [f for r in rids for f in finding_rows.get(r, [])]
             if failed_since:
@@ -1295,7 +1337,10 @@ def variable_status(
                     location=loc, state=NOT_RUN, record_ids=rids,
                     detail=f"{lacking} of {step.fn_name}'s variants have not run here",
                 ))
-            elif code_changed or inputs_changed or excluded_since or unread.get(key) or upstream_fns:
+            elif (
+                code_changed or inputs_changed or excluded_since or redefined_as
+                or unread.get(key) or upstream_fns
+            ):
                 by = CODE_CHANGED if code_changed else INPUTS_CHANGED
                 if code_changed:
                     detail = f"{step.fn_name}'s code changed since this was made"
@@ -1303,6 +1348,8 @@ def variable_status(
                     detail = "an input was re-saved since this was made"
                 elif excluded_since:
                     detail = excluded_since
+                elif redefined_as:
+                    detail = redefined_as
                 elif unread.get(key):
                     detail = (
                         f"{', '.join(unread[key])} has a version here that {step.fn_name} "
@@ -1329,6 +1376,9 @@ def variable_status(
             vs.locations.append(LocationStatus(
                 location=loc, state=FAILED, error=failure.reason, detail=failure.describe(),
             ))
+            continue
+        if kept_nothing(loc) is not None:
+            filtered_out.append(loc)
             continue
         missing = None
         newest_input = None
@@ -1377,6 +1427,12 @@ def variable_status(
     vs.saved_keys = saved_keys(keys, mine, schema_keys)
     if vs.saved_keys != keys:
         vs.locations = _at_saved_keys(db, vs, step, keys, location_filter)
+    if filtered_out:
+        vs.notes.append(
+            f"{len(filtered_out)} location(s) hold nothing the step's derived-key filter "
+            f"keeps (e.g. {_location_words(filtered_out[0])}): not counted"
+        )
+        Log.info(f"[status] {step.fn_name} -> {variable}: {vs.notes[-1]}")
     if excluded_with_data:
         vs.notes.append(
             f"{len(excluded_with_data)} excluded location(s) hold data (e.g. "

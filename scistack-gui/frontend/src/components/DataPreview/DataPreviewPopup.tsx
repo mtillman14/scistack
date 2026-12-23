@@ -30,6 +30,7 @@ export default function DataPreviewPopup({
   const [location, setLocation] = useState<Record<string, string>>(target.location ?? {})
   const [result, setResult] = useState<DataPreviewResult | null>(null)
   const columnsKey = JSON.stringify(target.columns ?? null)
+  const keepKey = JSON.stringify(target.keep ?? null)
   const locationKey = JSON.stringify(location)
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export default function DataPreviewPopup({
     callBackend('get_data_preview', {
       variable: target.variable,
       columns: target.columns?.length ? target.columns : null,
+      keep: target.keep ?? null,
       location,
     })
       .then(raw => { if (!cancelled) setResult(raw as DataPreviewResult) })
@@ -46,7 +48,7 @@ export default function DataPreviewPopup({
       })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target.variable, columnsKey, locationKey])
+  }, [target.variable, columnsKey, keepKey, locationKey])
 
   const levels = result?.levels ?? {}
   const rows = result?.rows ?? []

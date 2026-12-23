@@ -229,6 +229,12 @@ def _py_kwargs(values: dict) -> str:
     return ", ".join(parts)
 
 
+def _is_keep(value) -> bool:
+    from scidb import Keep
+
+    return isinstance(value, Keep)
+
+
 def _is_merge(value) -> bool:
     from scifor import Merge
 
@@ -251,6 +257,8 @@ def _py_literal(value) -> str:
     pooled = _pooled_inner(value)
     if pooled is not None:
         return f"AcrossVariants({_py_literal(pooled)})"
+    if _is_keep(value):
+        return f"Keep({_py_literal(value.var_type)}, {_py_kwargs(value.keys)})"
     pin = _pin_parts(value)
     if pin is not None:
         kind, inner, values = pin
@@ -380,6 +388,7 @@ def _py_header(db) -> str:
         "",
         "from scidb import (",
         "    AcrossVariants,",
+        "    Keep,",
         "    ColName,",
         "    ColumnSelection,",
         "    EachOf,",
@@ -543,6 +552,10 @@ def _matlab_literal(value) -> str:
     """
     if _is_deferred_colname(value):
         return "scidb.ColName()"
+    if _is_keep(value):
+        from scistack_gui.services.matlab_command_format import format_matlab_keep
+
+        return format_matlab_keep(_matlab_literal(value.var_type), value.keys)
     if _pin_parts(value) is not None or getattr(value, "excl_columns", None):
         # Fixed / Variant pins and excluded columns: THE renderer of a
         # constituent spec (matlab_command_format.format_merge_constituent),

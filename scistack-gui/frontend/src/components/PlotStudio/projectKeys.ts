@@ -31,6 +31,8 @@ export const DEFAULT_OUTCOME_NAMES: Record<Outcome, string> = { true: 'True', fa
 export interface ProjectKey {
   name: string
   kind: KeyKind
+  /** What it can be; null for a variable key, whose values are in the data. */
+  values?: string[] | null
   /** columns: null. typed: the key whose levels are mapped. */
   source?: string | null
   /** columns / typed: {column name or source level: derived level}.

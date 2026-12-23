@@ -2051,15 +2051,18 @@ def build_graph(
 
     # Intent the last run did not use (decision A: a script run ignores the
     # GUI's statements) — one batched provenance query for every function
-    # with a saved selection, then a pure pass over the nodes.
-    fn_with_selections = {
-        n["data"].get("label")
-        for n in nodes
-        if n.get("type") == "functionNode" and n["data"].get("columnSelections")
-    }
-    if fn_with_selections:
-        from scidb.provenance import query as _pq
+    # with a saved selection, or whose runs filtered an input by a derived key
+    # (the node may no longer say so), then a pure pass over the nodes.
+    from scidb.provenance import query as _pq
 
+    function_data = [n["data"] for n in nodes if n.get("type") == "functionNode"]
+    fn_with_selections = {d.get("label") for d in function_data if d.get("columnSelections")}
+    if function_data:
+        try:
+            fn_with_selections |= _pq.filtered_functions(db._duck) & {d.get("label") for d in function_data}
+        except Exception:  # a marker must never break the graph build
+            logger.warning("[pipeline] filtered_functions lookup failed", exc_info=True)
+    if fn_with_selections:
         try:
             latest = _pq.latest_runs(db._duck, fn_with_selections)
         except Exception:  # a marker must never break the graph build
@@ -2068,7 +2071,7 @@ def build_graph(
         marked = gb.mark_unused_intent(nodes, latest)
         if marked:
             logger.info(
-                "[pipeline] %d node(s) carry a column selection their last run "
+                "[pipeline] %d node(s) state an input selection their last run "
                 "did not use",
                 marked,
             )

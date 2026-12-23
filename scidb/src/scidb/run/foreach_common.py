@@ -179,6 +179,9 @@ class _ForEachState:
     # stored one column per key. scifor rebuilds the mapping per combo; see
     # _resolve_mapping_inputs.
     mapping_inputs: Any = None  # dict | None
+    # The inputs a derived-key filter (scidb.Keep) was applied to: a call left
+    # with no record of one of them does not run (scidb.run.keep_input).
+    kept_inputs: Any = None  # set[str] | None
     # The inputs spec as prepare left it — identical to the caller's dict
     # except that a Parameter-fed glue chain has been folded into its values
     # (scidb.run.glue.apply_constant_glue) — what the function receives. The save

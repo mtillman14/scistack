@@ -18,13 +18,16 @@ from scidb.model.across_variants import AcrossVariants
 from scidb.model.exceptions import AmbiguousParamError
 from scidb.model.exceptions import DatabaseNotConfiguredError
 from scidb.model.input_spec import find_pathinput
+from scidb.model.input_spec import find_wrapper
 from scidb.model.input_spec import is_loadable
 from scidb.model.input_spec import type_name
+from scidb.model.keep import Keep, without_keep, without_keeps
 from scidb.model.log import Log
 from scidb.model.parameter import path_input_specs_of
 from scidb.model.variant import match_bare_name
 from scidb.project.entities import declared_spelling
 from scidb.run import glue as _glue
+from scidb.run import keep_input
 from scidb.run.bindings import COMBO_KEY
 from scidb.run.bindings import EMPTY_SIGNATURE
 from scidb.run.bindings import InputKind
@@ -209,6 +212,12 @@ def _auto_label(param: str, spec: Any) -> "str | None":
         return _auto_text("-".join(parts))
     name = type_name(spec)
     if name:
+        keep = find_wrapper(spec, Keep)
+        if keep is not None:
+            # Two filters of one variable are two figures.
+            return _auto_text("-".join(
+                [_auto_label(param, without_keep(spec)) or name, *(f"{k}-{v}" for k, v in keep.keys.items())]
+            ))
         columns = getattr(spec, "columns", None)
         if isinstance(spec, _scifor.ColumnSelection) and columns and not (spec.groups or spec.excl_columns):
             if spec.iterate:  # {ColName} says which column
@@ -2864,10 +2873,14 @@ def _for_each_prepare(
                 f"PathInput record"
             )
 
+    # What is LOADED: a derived-key filter (scidb.Keep) is applied to the
+    # loaded frames below, once each call's records are bound.
+    to_load = without_keeps(inputs)
+
     # The metadata iterables: [] filled from the database / disk, schema
     # propagated, schema-key values stringified.
     narrowing = _narrowing.Narrowing()
-    resolved = _resolve_iterables(metadata_iterables, inputs, db, distribute, narrowing)
+    resolved = _resolve_iterables(metadata_iterables, to_load, db, distribute, narrowing)
     metadata_iterables, _discovered_combos, needs_resolve, resolved_db, _disk_filled = resolved
 
     output_names = [_output_column_name(o) for o in outputs] if outputs else ["result"]
@@ -2877,7 +2890,7 @@ def _for_each_prepare(
     if dry_run:
         _dry_run_preview(
             fn,
-            inputs,
+            to_load,
             metadata_iterables,
             needs_resolve=needs_resolve,
             resolved_db=resolved_db,
@@ -2945,7 +2958,7 @@ def _for_each_prepare(
     # Only the schema combinations that exist (and are not excluded).
     all_combos = _existing_combos(
         metadata_iterables,
-        inputs,
+        to_load,
         needs_resolve,
         resolved_db,
         db,
@@ -2958,7 +2971,7 @@ def _for_each_prepare(
     # Bulk-load every input (+ glue fusion on the loaded tables).
     loaded_inputs, mapping_inputs, glue_fusion, selection_axes = _load_all_inputs(
         fn_name,
-        inputs,
+        to_load,
         db,
         where,
         deferred_glue_chains,
@@ -2972,6 +2985,9 @@ def _for_each_prepare(
     loaded_inputs, rid_to_bp, tracked_params, fixed_rid_values, colsel_params = (
         _track_variants(loaded_inputs)
     )
+
+    # Before AcrossVariants adds its own columns: what a filter may blank.
+    fields = keep_input.fields_of(inputs, loaded_inputs, dataset_schema_keys_of(resolved_db or db))
 
     # Every call this run makes, each with its Selection on run_bindings.
     (
@@ -3038,6 +3054,11 @@ def _for_each_prepare(
         artifact_missing=_figure_file_missing(inputs) if endpoint_kind == "plot" else None,
         cancelled=context.cancelled,
     )
+    # Derived-key filters: after the bindings, so every record a call read is
+    # its lineage whatever the filter kept, and only when something will run.
+    if full_combos:
+        keep_input.apply_keeps(fn_name, inputs, loaded_inputs, fields, resolved_db or db or database_or_none())
+
     narrowing.prepared = len(full_combos) + _skip_computed_count
     narrowing.log_keys(fn_name)
 
@@ -3060,6 +3081,7 @@ def _for_each_prepare(
         skip_computed_count=_skip_computed_count,
         skipped_combos=_skipped_combos or None,
         mapping_inputs=mapping_inputs or None,
+        kept_inputs=set(fields) or None,
         inputs=inputs,
         # The TABLE-headed set: a Parameter-fed chain has already run (before
         # fan-out), so it must not be handed to MATLAB's loop to run again;
@@ -3251,7 +3273,7 @@ def _normalize_variable_inputs(
             continue
 
         # Get variable class from inputs
-        input_spec = inputs.get(param_name)
+        input_spec = without_keep(inputs.get(param_name))
         variable_class = None
 
         if isinstance(input_spec, type):

@@ -12,6 +12,7 @@
  * title and the summary in PanelHeader — so the two cannot disagree.
  */
 
+import { describeKeep, type SelectionLike } from './columnSelectionText.js'
 import { isInert, type LocationSelection } from '../PlotStudio/locationSelection.js'
 
 /** `get_run_option_defaults()`. */
@@ -55,7 +56,7 @@ export interface FunctionBadgeInput {
   hiddenComboCount: number
   whereFilterCount: number
   schemaSelection: LocationSelection | null | undefined
-  columnSelections: Readonly<Record<string, { columns: string[]; iterate: boolean; groups?: unknown[] } | undefined>>
+  columnSelections: Readonly<Record<string, SelectionLike | undefined>>
 }
 
 /** Section display order: the order the sections appear in the panel. */
@@ -120,8 +121,17 @@ export function functionBadges(input: FunctionBadgeInput): Badge[] {
     })
   }
   const selections = Object.values(input.columnSelections ?? {}).filter(
-    (s): s is { columns: string[]; iterate: boolean; groups?: unknown[] } => !!s,
+    (s): s is SelectionLike => !!s,
   )
+  const kept = selections.map(s => describeKeep(s.keep)).filter(Boolean)
+  if (kept.length > 0) {
+    out.push({
+      section: 'inputs',
+      label: 'Filtered',
+      tone: 'info',
+      title: `An input is given only the data with ${kept.join('; ')}.`,
+    })
+  }
   if (selections.some(s => s.iterate)) {
     const grouped = selections.some(s => s.iterate && (s.groups?.length ?? 0) > 0)
     out.push({

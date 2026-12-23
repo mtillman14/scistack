@@ -42,6 +42,8 @@ from scidb.run.foreach_prepare import settle_figure_template
 from scidb.model.figure_identity import FIGURE_PATH_PARAM, with_figure_path
 from scidb.project.entities import declared_spelling, declared_values_from_text
 from scidb.model.parameter import declared_input_names
+from scidb.model.keep import settle_keeps
+from scidb.run.keep_input import NOTHING_KEPT
 
 # The run's record (counts, timing, failed locations): an external loop makes
 # one at prepare and finishes it after its save, as scidb.for_each does.
@@ -49,6 +51,7 @@ from scidb.provenance.run_summary import RunRecorder
 
 __all__ = [
     "FIGURE_PATH_PARAM",
+    "NOTHING_KEPT",
     "RunContext",
     "RunOptions",
     "RunRecorder",
@@ -64,5 +67,6 @@ __all__ = [
     "resolve_skip_computed",
     "save_resolved",
     "settle_figure_template",
+    "settle_keeps",
     "with_figure_path",
 ]

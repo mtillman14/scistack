@@ -114,6 +114,11 @@ def node_wiring(db, node_id: str) -> NodeWiring:
                     f"{param}: the column selection on its edge is not applied in Plot "
                     f"Studio; the whole variable is passed."
                 )
+            if binding.get("keep"):
+                wiring.notes.append(
+                    f"{param}: the derived-key filter on its input is not applied in Plot "
+                    f"Studio; the whole variable is passed."
+                )
             wiring.variables[param] = str(refs[0])
         elif kind == BINDING_PARAMETER:
             parameters[param] = str(ref)

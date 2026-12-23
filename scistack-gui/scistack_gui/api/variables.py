@@ -44,6 +44,8 @@ class DataPreviewQuery(BaseModel):
     variable: str
     #: Restrict the data columns, as the input port's ColumnSelection does.
     columns: list[str] | None = None
+    #: The input's derived-key filter, {key: the value kept} (scidb.Keep).
+    keep: dict[str, str] | None = None
     #: {schema key: value}; absent keys mean every value.
     location: dict[str, str] | None = None
     #: Rows sent (the column summaries cover every row); None = the default.
@@ -104,7 +106,7 @@ def _get_data_preview(db, req: DataPreviewQuery) -> dict:
     """Each column's types and samples, and the first rows, as a function
     receives them (scidb.inspect.preview)."""
     return variable_service.data_preview(
-        db, req.variable, columns=req.columns, location=req.location, limit=req.limit
+        db, req.variable, columns=req.columns, keep=req.keep, location=req.location, limit=req.limit
     )
 
 

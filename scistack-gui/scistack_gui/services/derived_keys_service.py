@@ -47,17 +47,18 @@ def describe(db) -> dict:
     * ``keys``: every stored key as the store gives it, plus ``kind``
       (``columns`` / ``typed`` / ``where`` / ``variable``; the store's own
       test, ``scidb.derived_key_kind``), so no reader tells the kinds apart
-      a second way;
+      a second way, and ``values``, what it can be (null for a ``variable``
+      key, whose values are in the data);
     * ``schema_keys`` with each one's values in the dataset (``levels``): what
       a typed key is read from;
     * ``column_sets`` (:func:`column_sets`): what a column-name key is read from;
     * ``formula_keys``: ``[{name, kind}]``, the keys a where formula may use
       (``scidb.formula_keys``), ``kind`` ``schema`` for a schema key.
     """
-    from scidb import derived_key_kind, derived_keys, formula_keys
+    from scidb import derived_key_kind, derived_key_values, derived_keys, formula_keys
 
     schema_keys = [str(key) for key in db.dataset_schema_keys]
-    keys = [{**entry, "kind": derived_key_kind(entry)} for entry in derived_keys(db)]
+    keys = [{**entry, "kind": derived_key_kind(entry), "values": derived_key_values(entry)} for entry in derived_keys(db)]
     kinds = {entry["name"]: entry["kind"] for entry in keys}
     logger.debug("[derived_keys] describe: %s", [(k["name"], k["kind"]) for k in keys])
     return {

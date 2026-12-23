@@ -8,7 +8,12 @@ parameter. It is stored per function node in ``_node_config`` (see
 
     {"columnSelections": {"table_in": {"columns": ["filename"], "iterate": false}}}
 
-and rides on the parameter's VARIABLE BINDING from there
+A derived-key filter on the same input (``scidb.Keep``, "Keep only
+joint_laterality = Ipsi" on the panel) is one more field of that entry,
+``"keep": {"joint_laterality": "Ipsi"}``, so every route that carries a column
+pick carries it (``docs/claude/derived-key-input-filters.md``).
+
+It rides on the parameter's VARIABLE BINDING from there
 (``edge_resolver.variable_binding``) down to ``build_run_inputs``, MATLAB
 generation and code export.
 
@@ -46,7 +51,13 @@ import logging
 
 from scidb.provenance.intent import describe_columns as describe
 from scidb.provenance.intent import normalize_columns as normalize
-from scidb.provenance.intent import parse_selector, same_columns, selection_spec, selector_json
+from scidb.provenance.intent import (
+    parse_selector,
+    same_columns,
+    selection_spec,
+    selector_json,
+    selects_columns,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,18 +71,19 @@ __all__ = [
     "same_columns",
     "selection_spec",
     "selector_json",
+    "selects_columns",
 ]
 
 
 def from_binding(binding: dict) -> "dict | None":
     """The selection carried by a variable binding, or ``None``.
 
-    A binding without ``columns``/``iterate`` is the ordinary whole-variable
+    A binding without ``columns``/``iterate``/``keep`` is the ordinary whole-variable
     case, so this returns ``None`` for it.
     """
     if not binding:
         return None
-    if "columns" not in binding and "iterate" not in binding:
+    if not {"columns", "iterate", "keep"} & set(binding):
         return None
     return normalize(binding)
 
@@ -120,8 +132,15 @@ def apply_to_bindings(
                 else f"bound to a {binding.get('kind')}, not a variable",
             )
             continue
-        binding["columns"] = list(sel["columns"])
-        binding["iterate"] = sel["iterate"]
+        for field in ("columns", "iterate"):
+            binding.pop(field, None)
+        if selects_columns(sel):
+            binding["columns"] = list(sel["columns"])
+            binding["iterate"] = sel["iterate"]
+        if sel.get("keep"):
+            binding["keep"] = dict(sel["keep"])
+        else:
+            binding.pop("keep", None)
         if sel.get("groups"):
             binding["groups"] = [dict(g) for g in sel["groups"]]
         else:

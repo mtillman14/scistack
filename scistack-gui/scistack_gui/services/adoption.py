@@ -183,6 +183,9 @@ def recorded_node_settings(db, labels: "dict[str, str]") -> dict[str, dict]:
                 continue
             sel = json.loads(next(iter(seen)))
             if sel is not None:
+                # What a key was defined as belongs to the run, not to the
+                # setting: the next run uses the key as it is then.
+                sel.pop("keep_definitions", None)
                 selections[param] = sel
         if selections:
             settings["columnSelections"] = selections

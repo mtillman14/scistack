@@ -3,7 +3,7 @@
 An input arrives as a bare variable class or as a stack of wrappers:
 ``AcrossVariants(Variant(Fixed(MyVar["a"], subject="01"), low_hz=20))``. Each
 wrapper answers a different question — which records (``Variant``, ``Fixed``),
-which columns (``ColumnSelection``), how the call is made
+which columns (``ColumnSelection``), which part of the data (``Keep``), how the call is made
 (``AcrossVariants``) — and the order is deliberately free, because they
 compose orthogonally (``scidb/model/variant.py``).
 
@@ -48,10 +48,12 @@ def _wrapper_table() -> dict:
         from scifor import ColumnSelection, Fixed
 
         from scidb.model.across_variants import AcrossVariants
+        from scidb.model.keep import Keep
         from scidb.model.variant import Variant
 
         _INNER_ATTR.update(
             {
+                Keep: "var_type",
                 AcrossVariants: "var_type",
                 Variant: "var_type",
                 Fixed: "data",
@@ -172,6 +174,7 @@ def is_loadable(spec: Any) -> bool:
     from scifor.pathinput import PathInput
 
     from scidb.model.across_variants import AcrossVariants
+    from scidb.model.keep import Keep
     from scidb.model.variant import Variant
 
     if isinstance(spec, PathInput):
@@ -184,7 +187,7 @@ def is_loadable(spec: Any) -> bool:
     except ImportError:
         pass
     return isinstance(
-        spec, (type, Fixed, Variant, AcrossVariants, ColumnSelection, Merge)
+        spec, (type, Fixed, Variant, AcrossVariants, Keep, ColumnSelection, Merge)
     ) or hasattr(spec, "load")
 
 

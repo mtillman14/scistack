@@ -12,7 +12,7 @@ raw-options = { search_parent_directories = true, local_scheme = "no-local-versi
 # dependencies must be named here: CI's build job fails a wheel whose internal
 # dependency is not "==<its own version>".
 [tool.hatch.metadata.hooks.dependency-coversion]
-override-versions-of = ["scistacklog", "scicanonicalhash"]
+override-versions-of = ["scistacklog", "scifor", "scicanonicalhash"]
 
 [project]
 name = "scistackplot"
@@ -53,6 +53,9 @@ dependencies = [
     # 0.5.0: csvstats.regression, the regression kind's fit (fits.py).
     "csv-stats>=0.5.0",
     "scistacklog",
+    # What a derived key is and the level it gives a row (scifor.derived):
+    # the same definition for_each applies to an input (scidb.Keep).
+    "scifor",
     # Datetime zone labels (temporal.py): the same vocabulary the storage and
     # the record hash use. Zero dependencies of its own.
     "scicanonicalhash",

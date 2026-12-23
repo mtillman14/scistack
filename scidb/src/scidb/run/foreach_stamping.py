@@ -6,6 +6,7 @@ Moved verbatim out of foreach.py (grug follow-up, docs/claude/grugbrain-principl
 import json
 import time
 from pathlib import Path as _Path
+from scidb.model.keep import without_keep
 from scidb.model.log import Log
 from scidb.store.database import database_or_none
 from scidb.store.schema_values import schema_str
@@ -277,7 +278,7 @@ def _resolve_for_columns(
         if cs.groups is not None:
             cols = list(cs.columns)  # groups list their columns explicitly
         elif not cs.columns:  # empty [] (or legacy None) -> all data columns
-            cols = _resolve_all_columns(cs.data, resolved_db)
+            cols = _resolve_all_columns(without_keep(cs.data), resolved_db)
             if cs.excl_columns:
                 excl = set(cs.excl_columns)
                 cols = [c for c in cols if c not in excl]

@@ -27,6 +27,7 @@ Rules:
 ## Plotting (scistackplot, Plot Studio)
 
 - [Derived keys: the project store, the merge rule and the GUI API](derived-keys-project-store.md) — `derived-keys-project-store.md`
+- [Derived-key filters on a step's input (`scidb.Keep`)](derived-key-input-filters.md) — `derived-key-input-filters.md`
 - ["Not plotted": what a figure leaves out](not-plotted.md) — `not-plotted.md`
 - ["Save data" — the long table a plot is drawn from](plot-data-export.md) — `plot-data-export.md`
 - ["Show sample" — the collapsed keys' data drawn on top of the marks](show-sample-overlay.md) — `show-sample-overlay.md`

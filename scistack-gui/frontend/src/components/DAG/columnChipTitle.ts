@@ -1,3 +1,5 @@
+import { describeKeep, type SelectionLike } from '../Sidebar/columnSelectionText.js'
+
 /**
  * The tooltip on a function node's column-selection chip.
  *
@@ -13,8 +15,11 @@
 export function columnChipTitle(
   param: string,
   text: string,
-  unused: { reason: string } | undefined,
+  unused: UnusedSelection | undefined,
 ): string {
+  if (unused && filterGone(unused)) {
+    return `'${param}' has no filter now, but the last run kept only ${describeKeep(unused.recorded?.keep)}. Run again to use all of it.`
+  }
   if (!unused) {
     return `'${param}' is restricted to ${text}. Change it in the function node’s Inputs section in the sidebar.`
   }
@@ -24,4 +29,16 @@ export function columnChipTitle(
       ? 'has not happened yet.'
       : 'ran before this selection was made.'
   return `'${param}' is set to ${text} here, but the last run ${why} See the Inputs section.`
+}
+
+export interface UnusedSelection {
+  reason: string
+  stated?: SelectionLike | null
+  recorded?: SelectionLike | null
+}
+
+/** The input states nothing, but the last run's results are filtered: the
+ *  filter was removed since, or a script applied one. */
+export function filterGone(unused: UnusedSelection | undefined): boolean {
+  return !!unused && unused.stated === null && !!unused.recorded?.keep
 }

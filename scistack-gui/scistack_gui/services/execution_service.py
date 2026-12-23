@@ -361,6 +361,16 @@ def _attach_db_path_inputs(db, function_name: str, targets: list[dict]) -> list[
                 pool_variants=pooled,
                 groups=sel.get("groups") if sel else None,
             )
+            if sel.get("keep"):
+                # NOT a default: a filter runs only when the node shows it
+                # (`_attach_column_selections`), or one the user removed would
+                # come back from the last run. Adoption puts a recorded one on
+                # the node.
+                logger.info(
+                    "[execution] '%s': '%s' was recorded with the derived-key "
+                    "filter %s; it applies again only if the node states it",
+                    function_name, param, sel["keep"],
+                )
             if pooled:
                 logger.info(
                     "[execution] '%s': '%s' keeps its recorded AcrossVariants pooling",
@@ -533,7 +543,7 @@ def _attach_column_selections(
             function_name or "?",
             param,
             _cs.describe(sel),
-            sel["columns"] or "all data columns",
+            (sel["columns"] or "all data columns") if _cs.selects_columns(sel) else "derived-key filter",
             len(targets),
         )
     return targets
@@ -1753,11 +1763,18 @@ def _apply_column_selection(var_cls, sel: "dict | None"):
     ``for_columns([])`` is legal and means "all data columns, resolved at
     for_each time"; ``MyVar[[]]`` is not a thing the UI can produce, because
     :func:`column_selection.normalize` drops an empty non-iterate selection.
+
+    A derived-key filter (``sel["keep"]``) goes around it: ``scidb.Keep``.
     """
     from scistack_gui.domain import column_selection as _cs
 
     if sel is None:
         return var_cls
+    if sel.get("keep"):
+        from scidb import Keep
+
+        columns = {k: v for k, v in sel.items() if k != "keep"}
+        return Keep(_apply_column_selection(var_cls, _cs.normalize(columns)), **sel["keep"])
     spec = _cs.selection_spec(sel)
     if sel.get("iterate"):
         return var_cls.for_columns(spec)
@@ -1788,6 +1805,7 @@ def run_output_types(
     Otherwise (runs wrote them separately) the target's single output.
     ``recorded``: the function's recorded orders, newest first.
     """
+    from scidb import without_keep
     from scifor.column_selection import SPLIT, ColumnGroupsError, resolve_column_groups
 
     from scistack_gui.domain.output_order import writes_together
@@ -1823,7 +1841,8 @@ def run_output_types(
         )
         return outputs
     for spec in (inputs or {}).values():
-        cs = spec.data if hasattr(spec, "fixed_metadata") else spec
+        cs = without_keep(spec)
+        cs = cs.data if hasattr(cs, "fixed_metadata") else cs
         if not getattr(cs, "iterate", False) or not hasattr(cs, "groups"):
             continue
         if not cs.columns:
@@ -2183,8 +2202,12 @@ def _describe_input_value(value) -> str:
     ``scidb.provenance.intent.describe_columns`` owns the selection half, so the log line
     and the node cannot disagree about what a run was fed.
     """
+    from scidb import Keep
     from scidb.provenance.intent import describe_columns
     from scifor import ColumnSelection, EachOf, Fixed, PathInput
+
+    if isinstance(value, Keep):
+        return f"{_describe_input_value(value.var_type)} keeping {value.text}"
 
     if isinstance(value, EachOf):
         # A Parameter IS an EachOf, and reports itself as one.
@@ -2309,6 +2332,8 @@ def variable_inputs_view(targets: list[dict], function_name: str = "") -> dict:
                 if sel:
                     entry["columns"] = list(sel["columns"])
                     entry["iterate"] = bool(sel["iterate"])
+                    if sel.get("keep"):
+                        entry["keep"] = dict(sel["keep"])
                     if sel.get("groups"):
                         entry["groups"] = [dict(g) for g in sel["groups"]]
                 # Omitted when false, the same rule `variable_binding` uses,

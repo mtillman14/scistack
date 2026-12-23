@@ -151,7 +151,8 @@ def record_direct_save(
 def compute_input_selectors(inputs: dict) -> dict:
     """Map each input param to its identity-affecting ``selector`` JSON, or None.
 
-    Only ``ColumnSelection`` produces a selector — the chosen columns —
+    Only ``ColumnSelection`` (the chosen columns) and ``Keep`` (a derived-key
+    filter, with its keys' definitions) produce a selector,
     because selecting different columns of the same record is a different
     computation (§ ColumnSelection decision). It is found ANYWHERE in the
     wrapper stack (``input_spec.find_wrapper``): ``Fixed(Var["a"], …)`` and
@@ -175,7 +176,8 @@ def compute_input_selectors(inputs: dict) -> dict:
     from scifor import ColumnSelection
 
     from scidb.model.input_spec import find_wrapper
-    from scidb.provenance.intent import selector_json
+    from scidb.model.keep import Keep
+    from scidb.provenance.intent import selector_json, with_keep
 
     out: dict = {}
     for param, spec in inputs.items():
@@ -186,6 +188,11 @@ def compute_input_selectors(inputs: dict) -> dict:
         # `None` for a whole-variable input, and for an empty non-iterate
         # selection — normalize_columns folds those together.
         out[param] = selector_json(cs) if cs is not None else None
+        # A derived-key filter sits beside the columns, for the same reason:
+        # another part of the same record is another computation.
+        keep = find_wrapper(spec, Keep)
+        if keep is not None:
+            out[param] = selector_json(with_keep(cs, keep.keys, keep.definitions))
     return out
 
 

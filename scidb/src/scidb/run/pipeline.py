@@ -102,12 +102,13 @@ def _loadable_classes(spec: Any) -> set[type]:
     from scifor import ColumnSelection, EachOf, Fixed, Merge
 
     from scidb.model.across_variants import AcrossVariants
+    from scidb.model.keep import Keep
     from scidb.model.variant import Variant
 
     out: set[type] = set()
     if isinstance(spec, type):
         out.add(spec)
-    elif isinstance(spec, (Variant, AcrossVariants)):
+    elif isinstance(spec, (Variant, AcrossVariants, Keep)):
         out |= _loadable_classes(spec.var_type)
     elif isinstance(spec, (Fixed, ColumnSelection)):
         out |= _loadable_classes(spec.data)

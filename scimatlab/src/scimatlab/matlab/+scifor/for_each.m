@@ -70,6 +70,9 @@ function varargout = for_each(fn, inputs, varargin)
 %                       with _all_combos (scidb resolves branch placeholders).
 %       _mapping_inputs - struct: input name -> data column names of a
 %                       struct-valued input (see extract_data).
+%       _kept_inputs  - cellstr: inputs a derived-key filter was applied to
+%                       (scidb.Keep); a call left with no row of one does not
+%                       run, even when the input is as_table.
 %       (any other)   - Metadata iterables (numeric or string arrays)
 %
 %   Returns:
@@ -354,6 +357,7 @@ function o = describe_options(opts)
         'project_root', char(opts.project_root), ...
         'share_limits', share_limits, ...
         'mapping_inputs', mapping, ...
+        'kept_inputs', {opts.kept_inputs}, ...
         'record_id_column', char(opts.record_id_column), ...
         'resolve_pathinput', opts.resolve_pathinput, ...
         'has_pathinput_loader', ~isempty(opts.pathinput_loader));
@@ -2359,6 +2363,7 @@ function [meta_args, opts] = split_options(varargin)
     opts.mapping_inputs = struct();  % {param -> string array of data column
                                      % names} for struct-valued records; see
                                      % extract_data
+    opts.kept_inputs = {}; % names of the inputs scidb.Keep filtered
     opts.locations = '';   % JSON text; see the locations= doc above
     opts.project_root = "";  % "" = the pinned root (see project_root= above)
     opts.discarded = {};    % "name=<value>" of each scidb-only option seen
@@ -2459,6 +2464,9 @@ function [meta_args, opts] = split_options(varargin)
                 % cannot infer this (a 1xN table looks identical), so
                 % scidb states it -- see +scidb/for_each.m.
                 opts.mapping_inputs = val;
+            case "_kept_inputs"
+                % Cell array of input names (Python's list, from prepare).
+                opts.kept_inputs = val;
             case "_resolved_path_outputs"
                 % py.dict {param -> [path per combo]}, aligned with
                 % _all_combos: scidb resolves PathOutput templates (incl.

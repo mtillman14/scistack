@@ -40,6 +40,7 @@ from ..model.spec import KEY_MATCH_DIFFER, CategoricalStat, Filter, LocationFilt
 from ..model.table import category_text
 from .compare import ComparisonPlan
 from scicanonicalhash._cells import nan_count
+from scifor.derived import both_known, same_text
 from scistacklog import Log
 
 from .series_stats import cell_arrays, collapse_cells
@@ -164,16 +165,16 @@ class MatchKeys:
 
     def same(self, frame: pd.DataFrame) -> pd.Series:
         """Whether the two keys hold the same TEXT on each row of ``frame``
-        (which has both columns). THE one statement of "two keys agree":
+        (which has both columns; ``scifor.derived.same_text``, the one owner):
         :meth:`mask` filters by it (``where=``) and a comparison key
         (``reduce.derived_keys``) names its two outcomes. A row missing
         either key is False here; each reader decides what that means."""
-        return frame[self.left].astype(str) == frame[self.right].astype(str)
+        return same_text(frame[self.left], frame[self.right])
 
     def known(self, frame: pd.DataFrame) -> pd.Series:
         """The rows of ``frame`` that have BOTH keys: the ones :meth:`same`
         says something about."""
-        return frame[self.left].notna() & frame[self.right].notna()
+        return both_known(frame[self.left], frame[self.right])
 
 
 #: The columns ``CollapseCells.apply`` adds to its partial-NaN rows: NaN

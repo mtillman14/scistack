@@ -33,7 +33,7 @@ A COMPARISON key (``DerivedKey.compare_with``, 2026-12-13) is read off two
 keys of the table instead: ``IpsiContra`` is "Ipsi" on the rows where
 ``MuscleSide`` and ``side`` hold the same text and "Contra" where they
 differ. It is applied AFTER the keys above, so either side may be one of
-them. The comparison itself is ``reduction.MatchKeys.same``, which the
+them. The comparison itself is ``scifor.derived.same_text``, which the
 ``where=`` filter reads too: one statement of "two keys agree". A row
 missing either key has no level and is left out, with a note.
 
@@ -50,6 +50,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Mapping
 
+from scifor.derived import compared_levels, mapped_levels
 from scistacklog import Log
 
 from ..model.derived import COMPARISON_LEVELS, DIFFER, EQUAL, DerivedKey
@@ -124,7 +125,7 @@ def apply_derived_keys(
             notes.append(note)
             Log.warn("[derived_keys] %s", note, layer=LAYER)
             continue
-        frame[key] = column.map(mapping)
+        frame[key] = mapped_levels(column, mapping)
         levels = list(dict.fromkeys(mapping[name] for name in present if name in mapping))
         nth = per_source.get(source, 0)
         per_source[source] = nth + 1
@@ -183,8 +184,6 @@ def _compared(
       another variable that the plot has not joined.
     * A malformed definition (``DerivedKey.problem``): a note.
     """
-    from .reduction import MatchKeys
-
     left, right = definition.source, definition.compare_with
     problem = definition.problem(key)
     if problem is not None:
@@ -213,18 +212,10 @@ def _compared(
         notes.append(note)
         Log.warn("[derived_keys] %s", note, layer=LAYER)
         return None
+    column, same, known = compared_levels(frame, definition)
     if definition.literal:
-        # Compared as text, like the two-key form (``MatchKeys.same``).
-        known = frame[left].notna()
-        same = frame[left].astype(str) == str(right)
         right = repr(str(right))  # how the notes and the log say a text
-    else:
-        pair = MatchKeys(left, right)
-        known = pair.known(frame)
-        same = pair.same(frame)
     labels = {EQUAL: definition.levels.get(EQUAL), DIFFER: definition.levels.get(DIFFER)}
-    column = same.map({True: labels[EQUAL], False: labels[DIFFER]}).astype(object)
-    column[~known] = None
     frame[key] = column
     counts = {
         outcome: int((known & (same if outcome == EQUAL else ~same)).sum()) for outcome in COMPARISON_LEVELS

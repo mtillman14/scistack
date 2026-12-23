@@ -687,6 +687,12 @@ function result_tbl = for_each(fn, inputs, outputs, varargin)
         scifor_opts{end+1} = '_mapping_inputs';
         scifor_opts{end+1} = mapping_inputs;
     end
+    % Inputs a scidb.Keep filtered (Python has already blanked their frames).
+    kept_inputs = cellfun(@char, cell(prep{'kept_inputs'}), 'UniformOutput', false);
+    if ~isempty(kept_inputs)
+        scifor_opts{end+1} = '_kept_inputs';
+        scifor_opts{end+1} = kept_inputs;
+    end
     if ~isequal(opts.distribute, false)
         scifor_opts{end+1} = 'distribute';
         scifor_opts{end+1} = opts.distribute;  % true, or the named target
@@ -1482,6 +1488,7 @@ function tf = is_loadable(var_spec) %#ok<DEFNU>
     tf = isa(var_spec, 'scidb.BaseVariable') ...
       || isa(var_spec, 'scidb.Fixed') ...
       || isa(var_spec, 'scidb.Variant') ...
+      || isa(var_spec, 'scidb.Keep') ...
       || isa(var_spec, 'scifor.PathInput') ...
       || isa(var_spec, 'scidb.Merge') ...
       || istable(var_spec) ...
@@ -1668,6 +1675,17 @@ function spec = describe_input_for_python(val)
         spec = py.dict(pyargs('kind', 'variant', ...
             'inner', inner_desc, ...
             'branch_params', bp_py));
+
+    elseif isa(val, 'scidb.Keep')
+        % A derived-key filter. Python rebuilds scidb.Keep(inner, **keys),
+        % reads the keys' definitions and blanks the loaded data in prepare.
+        keys_py = py.dict();
+        for i = 1:numel(val.key_names)
+            keys_py{char(val.key_names(i))} = char(val.key_values(i));
+        end
+        spec = py.dict(pyargs('kind', 'keep', ...
+            'inner', describe_input_for_python(val.var_type), ...
+            'keys', keys_py));
 
     elseif isa(val, 'scidb.BaseVariable') && ...
             (~isempty(val.selected_columns) || (isprop(val, 'iterate') && val.iterate))
@@ -1891,6 +1909,9 @@ function scifor_inputs = decode_codec_inputs(scifor_inputs, inputs, py_db, rid_c
             continue;
         end
         spec = inputs.(k);
+        if isa(spec, 'scidb.Keep')
+            spec = spec.var_type;  % a filter does not change the stored form
+        end
         type_name = '';
         if isa(spec, 'scidb.BaseVariable') && isempty(spec.selected_columns) ...
                 && ~(isprop(spec, 'iterate') && spec.iterate)

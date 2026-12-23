@@ -40,6 +40,8 @@
     "src/components/NodeFigure/figureChoices.test.ts",
     "src/components/PlotStudio/plotInstance.ts",
     "src/components/PlotStudio/plotInstance.test.ts",
+    "src/components/Sidebar/keepFilter.ts",
+    "src/components/Sidebar/keepFilter.test.ts",
     "src/components/Sidebar/outputName.ts",
     "src/components/Sidebar/outputName.test.ts",
     "src/components/DAG/stepVerdict.ts",

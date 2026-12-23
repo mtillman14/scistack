@@ -147,6 +147,7 @@ from scidb.store.derived_keys import (
     derived_keys,
     formula_keys,
     kind_of as derived_key_kind,
+    levels_of as derived_key_values,
     parse_where,
     rename_derived_key,
     set_derived_key,
@@ -201,6 +202,7 @@ from scidb.provenance.state import (
     check_pathinput_node_state,
 )
 from scidb.model.variable import BaseVariable
+from scidb.model.keep import Keep, without_keep
 from scidb.model.variant import Variant, branch_param
 
 # Imported last, and as a module rather than its contents: `entities` builds
@@ -366,6 +368,7 @@ __all__ = [
     "Fixed",
     "Variant",
     "AcrossVariants",
+    "Keep",
     "stamp_artifact",
     "read_artifact_stamp",
     "DEFAULT_FIGURE_TEMPLATE",
@@ -425,7 +428,7 @@ __all__ = [
     "key_order_stated_values",
     "parameter_name_refusal",
     "derived_key_name_conflicts",
-    # Derived keys (plots and statistics only; scidb.store.derived_keys)
+    # Derived keys (scidb.store.derived_keys)
     "DerivedKeyRefused",
     "derived_key",
     "derived_keys",
@@ -434,6 +437,7 @@ __all__ = [
     "set_variable_key",
     "rename_derived_key",
     "derived_key_kind",
+    "derived_key_values",
     "formula_keys",
     "parse_where",
     "delete_derived_key",

@@ -43,7 +43,7 @@ import scifor as _scifor
 from scifor import ColName, ColumnSelection, EachOf, Fixed, LoopHooks, Merge, require_alternatives
 from scifor.options import reject_private_options, reject_removed_options
 from scifor import for_each as _scifor_for_each
-from scifor import UNSET, stopped_run_of, validate_on_error
+from scifor import UNSET, NoDataError, stopped_run_of, validate_on_error
 from scifor.failures import SetupError, journaled
 from scifor.foreach import bind_path_inputs, spread_output_frame
 from scifor.project.root import project_root as current_project_root
@@ -87,6 +87,8 @@ from scidb.run.per_combo import PerComboLoader, PerComboLoaderMerge
 from scidb.run.pipeline import Pipeline as _Pipeline
 from scidb.run.pipeline import Step, active_pipeline
 from scidb.provenance.save import GraphRecord as _GraphRecord
+from scidb.model.keep import settle_keeps
+from scidb.run.keep_input import NOTHING_KEPT
 from scidb.model.variant import Variant
 
 # Moved into sibling modules (grug follow-up); imported back for this module
@@ -717,6 +719,9 @@ def _run_concrete(call: ForEachCall, active_db: Any) -> "pd.DataFrame | None":
     for_columns resolution and the skip hook, then prepare -> execute ->
     save."""
     fn = call.fn
+    # Every Keep innermost, carrying its keys' definitions as they are now.
+    # Before anything reads the inputs' identity.
+    call = replace(call, inputs=settle_keeps(call.inputs, call.db if call.db is not None else active_db))
     # {param} in a PathOutput template is that input's variable name or value.
     inputs = _name_inputs_in_paths(
         call.inputs,
@@ -1220,6 +1225,9 @@ def _for_each_execute(
         rids = sel.rids.get(param) if sel is not None else None
         if rids is not None:
             frame = frame[frame[RECORD_ID_COLUMN].astype(str).isin([str(r) for r in rids])]
+        if frame.empty and param in (state.kept_inputs or ()):
+            # Said here because an `as_table` input may otherwise be empty.
+            raise NoDataError(NOTHING_KEPT)
         return frame.drop(columns=[RECORD_ID_COLUMN])
 
     # Delegate the core loop to scifor
