@@ -226,8 +226,9 @@ def _forget_cached_reads() -> None:
     a write followed at once by a read -- listing a library and seeding it in
     the same request -- saw the OLD answer. This module is the only writer,
     so it is the one place to invalidate."""
-    from . import aliases, colors, figure_hooks, names, outputs, schema_order, units
+    from . import aliases, colors, config, figure_hooks, names, outputs, schema_order, units
 
+    config.clear_cache()
     figure_hooks.clear_cache()
     schema_order.clear_cache()
     names.clear_cache()

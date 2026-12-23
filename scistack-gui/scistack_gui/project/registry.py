@@ -13,6 +13,7 @@ for_each calls.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.metadata
 import importlib.util
 import inspect
@@ -455,6 +456,19 @@ def _exec_file_modules(
         _exec_file_module(f"scistack_user_{i}_{path.stem}", path)
 
 
+#: ``{source file: hash of the text it was last loaded from}``.
+_loaded_text: dict[str, str] = {}
+
+
+def loaded_text_hash(path: "Path | str") -> "str | None":
+    """The hash of the text *path* was last loaded from, or None when it is
+    not loaded (or its last load failed)."""
+    from scistack_gui.project.config import listed_path
+
+    listed = listed_path(_config.modules, Path(path)) if _config is not None else None
+    return _loaded_text.get(str(listed)) if listed is not None else None
+
+
 def _exec_file_module(mod_name: str, path: Path) -> bool:
     """Import one file as *mod_name* and register what it declares. A failure
     is recorded as a load error and returns False. Assumes sys.path is ready."""
@@ -469,8 +483,10 @@ def _exec_file_module(mod_name: str, path: Path) -> bool:
         return False
 
     _module_paths[mod_name] = str(path)
+    _loaded_text.pop(str(path), None)
     started = time.perf_counter()
     try:
+        text_hash = hashlib.sha256(path.read_bytes()).hexdigest()
         spec = importlib.util.spec_from_file_location(mod_name, path)
         mod = importlib.util.module_from_spec(spec)
         try:
@@ -505,6 +521,7 @@ def _exec_file_module(mod_name: str, path: Path) -> bool:
         )
         _record_load_error(str(path), str(e))
         return False
+    _loaded_text[str(path)] = text_hash
     return True
 
 

@@ -1118,8 +1118,14 @@ def fetch_intent_rows(duck, sql: str, params=None) -> list:
     like "the user stated nothing": wiring, hides and pending values vanished
     from the canvas for as long as the lock lasted, with no message.
     """
+    from scidb.provenance.query import _shared_read
+
+    args = list(params or [])
     try:
-        return duck.fetchall(sql, list(params or []))
+        # Read once per question inside a current_record_snapshot: resolving
+        # each node asked the same ones again (177 reads per canvas build,
+        # 2026-12-23). Rows, not Statements, so no caller shares a value.
+        return _shared_read(duck, "intent", (sql, tuple(args)), lambda: duck.fetchall(sql, args))
     except Exception as exc:
         if is_missing_table(exc):
             logger.debug("[intent] store not created yet: %s", exc)

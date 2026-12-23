@@ -107,8 +107,16 @@ class Handler:
     #: Push ``dag_updated`` to every client after a successful call (a
     #: result that is not ``{"ok": False, ...}``) — through ``ws_hub.push_message``,
     #: which is the WebSocket in the browser and the stdout notification in
-    #: the extension, so both transports refresh alike.
+    #: the extension, so both transports refresh alike. A result saying
+    #: ``"graph_changed": False`` sends the notice with that field: the side
+    #: panels read again, the canvas does not rebuild.
     notify_dag_updated: bool = False
+    #: Run the call inside scidb's ``current_record_snapshot``: "which records
+    #: are current", lineage and settings are each read once per call and
+    #: again after a write. For read-only calls that ask them of many
+    #: variables or steps. Needs the database for the whole call, so never
+    #: with ``holds_db_lock=False`` (such a service opens its own).
+    shares_reads: bool = False
     #: Pass ``transport=`` to ``call``: the one legitimate difference between
     #: the transports is what the HOST can do (the extension can dispatch a
     #: MATLAB script to the MathWorks terminal; the browser cannot).
@@ -157,6 +165,11 @@ class Handler:
         from scistack_gui.domain.tabs import within_tab
 
         with within_tab(tab):
+            if self.shares_reads and db is not None:
+                from scidb.provenance.query import current_record_snapshot
+
+                with current_record_snapshot(db._duck):
+                    return self._invoke(req, db, transport=transport, change=change)
             return self._invoke(req, db, transport=transport, change=change)
 
     def _invoke(
@@ -203,7 +216,11 @@ class Handler:
         if self.notify_dag_updated and _succeeded(result):
             from scistack_gui.runtime.ws_hub import push_message
 
-            push_message({"type": "dag_updated"})
+            if isinstance(result, dict) and result.get("graph_changed") is False:
+                logger.info("[notify] %s changed nothing drawn: canvas refresh skipped", self.name)
+                push_message({"type": "dag_updated", "graph_changed": False})
+            else:
+                push_message({"type": "dag_updated"})
         return result
 
 

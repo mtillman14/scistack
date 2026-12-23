@@ -121,9 +121,11 @@ def node_location_tree(
         prune_to_problems,
     )
 
+    from scidb.provenance.query import current_record_snapshot
     from scistack_gui.runtime.db import db_connection
 
-    with db_connection("node_location_tree"):
+    # Inside the connection: the snapshot must not outlive the open file.
+    with db_connection("node_location_tree"), current_record_snapshot(db._duck):
         variables = input_variables_for_node(db, node_id)
         note: str | None = None
 

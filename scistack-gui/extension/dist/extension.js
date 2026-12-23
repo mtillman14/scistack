@@ -797,6 +797,8 @@ var MatlabRunTracker = class {
      */
     this.pythonInFlight = /* @__PURE__ */ new Set();
     this.refreshPending = false;
+    /** The `run_done` that ended the last run said the server refreshes next. */
+    this.serverRefreshes = false;
     this.finishedCallbacks = [];
   }
   /** Mark a MATLAB run as owning the database from now until its run_done. */
@@ -838,14 +840,20 @@ var MatlabRunTracker = class {
    * Clear a run's mark. Safe to call for every run_done — Python runs are
    * simply absent from the set. Returns whether this was a tracked MATLAB
    * run, and fires the finished callbacks once the last one clears.
+   *
+   * *refreshFollows*: the server's `run_done.refresh_follows` — its own
+   * `dag_updated` comes next, so the withheld refresh must not be sent too
+   * (2026-12-23: every MATLAB run redrew the canvas twice). Absent for a run
+   * that ends here in the extension.
    */
-  end(runId) {
+  end(runId, refreshFollows = false) {
     if (!runId)
       return false;
     this.pythonInFlight.delete(runId);
     this.sharedEngine.delete(runId);
     const wasTracked = this.inFlight.delete(runId);
     if (wasTracked && this.inFlight.size === 0) {
+      this.serverRefreshes = refreshFollows;
       this.finishedCallbacks.forEach((cb) => cb());
     }
     return wasTracked;
@@ -896,14 +904,15 @@ var MatlabRunTracker = class {
     return true;
   }
   /**
-   * Consume the deferred refresh, if any. Returns true at most once per
+   * Consume the deferred refresh, if any. Not `none` at most once per
    * withheld change — a MATLAB run that wrote nothing costs no re-fetch.
+   * `'server'`: the change is drawn by the server's own refresh; send none.
    */
   takeDeferredRefresh() {
     if (!this.refreshPending)
-      return false;
+      return "none";
     this.refreshPending = false;
-    return true;
+    return this.serverRefreshes ? "server" : "send";
   }
   /** Register a callback fired when the LAST in-flight MATLAB run ends. */
   onAllFinished(callback) {
@@ -2756,7 +2765,10 @@ var Session = class _Session {
     if (method === "run_done") {
       this.dagPanel.stopDebugSession();
       this.failures().onRunDone(params);
-      this.dagPanel.matlabRuns.end(params.run_id);
+      this.dagPanel.matlabRuns.end(
+        params.run_id,
+        params.refresh_follows === true
+      );
     }
   }
   failures() {
@@ -2864,10 +2876,15 @@ var Session = class _Session {
   flushDeferredDagRefresh() {
     if (!this.dagPanel)
       return;
-    if (!this.dagPanel.matlabRuns.takeDeferredRefresh())
+    const deferred = this.dagPanel.matlabRuns.takeDeferredRefresh();
+    if (deferred === "none")
       return;
-    this.log.appendLine("MATLAB run finished \u2014 applying the deferred DAG refresh");
-    this.dagPanel.postMessage({ method: "dag_updated", params: { source: "matlab_run_end" } });
+    if (deferred === "send") {
+      this.log.appendLine("MATLAB run finished \u2014 applying the deferred DAG refresh");
+      this.dagPanel.postMessage({ method: "dag_updated", params: { source: "matlab_run_end" } });
+    } else {
+      this.log.appendLine("MATLAB run finished \u2014 the server's own refresh follows, sending no second one");
+    }
     void this.noteDrawnRevision("MATLAB run end");
   }
   stopDbWatcher() {

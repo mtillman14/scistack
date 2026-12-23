@@ -48,6 +48,7 @@ from scidb.store import tables
 from sciduckdb import append_log
 from scidb.provenance.intent import (
     INTENT_TABLE,
+    fetch_intent_rows,
     ASPECT_COLNAME,
     ASPECT_COLUMNS,
     ASPECT_PATHOUTPUT,
@@ -237,8 +238,8 @@ def load_statements(
         sql += " WHERE " + " AND ".join(clauses)
 
     out: list[Statement] = []
-    for kind, ref, scope, asp, akey, raw, origin, stated_at in _duck(db).fetchall(
-        sql, params
+    for kind, ref, scope, asp, akey, raw, origin, stated_at in fetch_intent_rows(
+        _duck(db), sql, params
     ):
         try:
             value = json.loads(raw) if raw else None

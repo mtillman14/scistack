@@ -363,6 +363,7 @@ def _finish(
     push_message(
         {
             "type": "run_done",
+            "refresh_follows": True,
             "run_id": run.run_id,
             "success": success,
             "error": error,

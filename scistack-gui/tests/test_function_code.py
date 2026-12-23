@@ -73,3 +73,49 @@ def test_the_handlers_answer(client, glue_project):
         json={"name": "step_d", "source": "def step_d(data):\n    return data\n"},
     )
     assert r.json()["ok"]
+
+
+# --- Which of these redraw the canvas (.claude/plan-canvas-refresh-speed.md, Stage 3)
+
+
+def _notices(monkeypatch, method, params):
+    from scistack_gui import server
+
+    pushed = []
+    monkeypatch.setattr(
+        "scistack_gui.runtime.ws_hub.push_message", lambda m: pushed.append(dict(m))
+    )
+    result = server.METHODS[method](params)
+    return result, [m for m in pushed if m["type"] == "dag_updated"]
+
+
+def test_a_new_function_no_canvas_uses_does_not_redraw(client, glue_project, monkeypatch):
+    first, sent = _notices(monkeypatch, "create_function", {"name": "step_one"})
+    assert first["ok"] and sent == [{"type": "dag_updated"}], "configuring the folder reloads all"
+    second, sent = _notices(monkeypatch, "create_function", {"name": "step_two"})
+    assert second["ok"] and sent == [{"type": "dag_updated", "graph_changed": False}]
+
+    client.put("/api/layout/fn__step_three__x1", json={
+        "x": 0, "y": 0, "node_type": "functionNode", "label": "step_three"})
+    third, sent = _notices(monkeypatch, "create_function", {"name": "step_three"})
+    assert third["ok"] and sent == [{"type": "dag_updated"}], "a node already has its name"
+
+
+def test_refresh_from_an_unchanged_file_does_not_redraw(client, glue_project, monkeypatch):
+    fcs.create_function("step_zero")
+    path = Path(fcs.create_function("step_r", ["x"])["path"])
+
+    def refresh():
+        result, sent = _notices(monkeypatch, "refresh_function_source", {"name": "step_r"})
+        assert result["ok"], result
+        return sent
+
+    assert refresh() == [{"type": "dag_updated", "graph_changed": False}]
+    path.write_text("def step_r(y):\n    return y\n")  # an argument renamed outside the GUI
+    assert refresh() == [{"type": "dag_updated"}]
+    assert refresh() == [{"type": "dag_updated", "graph_changed": False}]
+    # Saved in the GUI, then put back by hand: the loaded text is what counts.
+    old = path.read_text()
+    assert fcs.update_function_source("step_r", "def step_r(y):\n    return y * 2\n")["ok"]
+    path.write_text(old)
+    assert refresh() == [{"type": "dag_updated"}]

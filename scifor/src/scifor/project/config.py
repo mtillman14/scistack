@@ -28,10 +28,12 @@ else in the repo, so a new reader cannot drift from this one.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,17 +81,63 @@ def config_path_at(root: Path) -> Path:
     return search_dir / CONFIG_FILENAME
 
 
+#: ``{path: ((mtime_ns, size), parsed file)}`` for :func:`read_scistack_section`.
+_parsed: dict[str, tuple[tuple[int, int], dict]] = {}
+
+#: A file changed this recently is not remembered: a second edit within the
+#: file system's timestamp step would look like the first (the same rule, for
+#: the same reason, as ``scifor.pathinput._RACY_WINDOW_NS``).
+_RACY_WINDOW_NS = 2_000_000_000
+
+#: ``[files parsed, asks answered from memory, seconds spent]``, process-wide
+#: and only ever growing: a caller logs the difference over its own work.
+_read_totals: list = [0, 0, 0.0]
+
+
+def config_read_totals() -> tuple[int, int, float]:
+    """``(parsed, remembered, seconds)`` since the process started."""
+    return tuple(_read_totals)
+
+
+def clear_cache() -> None:
+    """Forget every parsed file (``config_file.write``, tests)."""
+    _parsed.clear()
+
+
 def read_scistack_section(toml_path: Path) -> dict | None:
     """Parse the config file *toml_path* and return its contents (the whole
     file is the config), or ``None`` if it is unparseable. An empty file
     parses to ``{}``: a valid all-defaults config, deliberately distinct from
-    ``None``."""
+    ``None``.
+
+    Parsed again only when the file's time or size changed: on a network
+    share each read cost ~0.1 s, and one canvas refresh asked 13-79 times
+    (2026-12-23). A broken or missing file is never remembered. The caller
+    gets its own copy."""
+    key = str(toml_path)
+    started = time.perf_counter()
     try:
+        info = os.stat(toml_path)
+        stamp = (info.st_mtime_ns, info.st_size)
+        known = _parsed.get(key)
+        if known is not None and known[0] == stamp:
+            _read_totals[1] += 1
+            return copy.deepcopy(known[1])
         with open(toml_path, "rb") as f:
-            return tomllib.load(f)
+            section = tomllib.load(f)
+        _read_totals[0] += 1
+        if abs(time.time_ns() - info.st_mtime_ns) > _RACY_WINDOW_NS:
+            _parsed[key] = (stamp, copy.deepcopy(section))
+        else:
+            _parsed.pop(key, None)
+        logger.debug("[config] parsed %s in %.1f ms", toml_path, (time.perf_counter() - started) * 1000)
+        return section
     except Exception:
+        _parsed.pop(key, None)
         logger.debug("Failed to parse %s while reading scistack config", toml_path)
         return None
+    finally:
+        _read_totals[2] += time.perf_counter() - started
 
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")

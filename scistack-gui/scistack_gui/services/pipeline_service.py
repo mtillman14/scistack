@@ -11,10 +11,12 @@ import copy
 import inspect
 import logging
 from pathlib import Path
+import sys
 import threading
 import time
 
 from scidb.model.roles import endpoint_kind
+from scifor.project.config import config_read_totals
 
 from scistack_gui.domain.display_order import display_sorted
 from scistack_gui.domain.tabs import current_tab
@@ -98,6 +100,7 @@ def get_pipeline_graph(
         ahead.done.wait()
     waited_ms = (time.perf_counter() - arrived) * 1000
     started = time.perf_counter()
+    config_before = config_read_totals()
     try:
         mine.result = _build_pipeline_graph(
             db, pipeline_id, run_states=run_states, include_history=include_history
@@ -117,13 +120,33 @@ def get_pipeline_graph(
                 _running[key] = following
         mine.done.set()
         logger.info(
-            "[pipeline] get_pipeline scope=%s: built in %.0f ms for %d request(s)%s%s",
+            "[pipeline] get_pipeline scope=%s: built in %.0f ms for %d request(s)%s%s; "
+            "scistack.toml parsed %d time(s), remembered %d, %.0f ms; debugger attached=%s",
             pipeline_id,
             (time.perf_counter() - started) * 1000,
             mine.waiters,
             f"; waited {waited_ms:.0f} ms behind a running build" if ahead is not None else "",
             "; FAILED" if mine.error is not None else "",
+            *_config_reads_since(config_before),
+            _debugger_attached(),
         )
+
+
+def _config_reads_since(before: tuple) -> tuple[int, int, float]:
+    """``(parsed, remembered, ms)`` of scistack.toml since *before* (other
+    requests' reads in that time count too: the totals are the process's)."""
+    parsed, remembered, seconds = (n - b for n, b in zip(config_read_totals(), before))
+    return parsed, remembered, seconds * 1000
+
+
+def _debugger_attached() -> bool:
+    """Whether VS Code's debugger is attached to this process now. It slows
+    Python down, so a slow build's log line says whether it was there."""
+    debugpy = sys.modules.get("debugpy")
+    try:
+        return bool(debugpy is not None and debugpy.is_client_connected())
+    except Exception:  # a log line is never worth a failed build
+        return False
 
 
 def _build_pipeline_graph(
@@ -568,6 +591,9 @@ def refresh_function_source(name: str) -> dict:
 
     Unlike a save from the code panel nothing is rolled back: the file is the
     user's own edit, so a broken one is reported and left alone.
+
+    ``graph_changed`` is False when the file's text is what was already
+    loaded, so the canvas has nothing to redraw (``api/handlers.py``).
     """
     from scistack_gui.matlab import registry as matlab_registry
     from scistack_gui.project import registry
@@ -583,12 +609,15 @@ def refresh_function_source(name: str) -> dict:
     if resolved.fn is not None and (path is None or path == Path()):
         return {"ok": False, "error": f"'{name}' is built in; it has no file to refresh."}
     logger.info("[refresh_function] %s (%s) from %s", name, resolved.language, path)
+    whole_project = False
+    before = _loaded_text_hash(resolved, path)
 
     if resolved.language == "matlab":
         error = matlab_registry.reload_source(path)
         if error:
             return {"ok": False, "error": error}
     elif path is None or not registry.reload_source(path):
+        whole_project = True
         result = refresh_module()
         if not result["ok"]:
             return result
@@ -597,4 +626,21 @@ def refresh_function_source(name: str) -> dict:
     if now.fn is None:
         logger.warning("[refresh_function] %s no longer loads: %s", name, now.reason)
         return {"ok": False, "error": now.reason}
-    return {"ok": True, "disconnected_edges": _disconnect_removed_arguments()}
+    disconnected = _disconnect_removed_arguments()
+    same_text = before is not None and before == _loaded_text_hash(now, path)
+    changed = whole_project or not same_text or bool(disconnected)
+    logger.info(
+        "[refresh_function] %s: %s", name,
+        "changed" if changed else "the file is what was already loaded",
+    )
+    return {"ok": True, "disconnected_edges": disconnected, "graph_changed": changed}
+
+
+def _loaded_text_hash(resolved, path: "Path | None") -> "str | None":
+    """The hash of the file text *resolved* was loaded from, not of the file
+    as it is now; None when unknown."""
+    if resolved.language == "matlab":
+        return getattr(resolved.fn, "source_hash", None) or None
+    from scistack_gui.project import registry
+
+    return registry.loaded_text_hash(path) if path is not None else None

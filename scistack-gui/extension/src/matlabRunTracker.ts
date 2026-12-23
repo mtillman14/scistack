@@ -31,6 +31,8 @@ export class MatlabRunTracker {
    */
   private pythonInFlight = new Set<string>();
   private refreshPending = false;
+  /** The `run_done` that ended the last run said the server refreshes next. */
+  private serverRefreshes = false;
   private finishedCallbacks: (() => void)[] = [];
 
   /** Mark a MATLAB run as owning the database from now until its run_done. */
@@ -74,13 +76,19 @@ export class MatlabRunTracker {
    * Clear a run's mark. Safe to call for every run_done — Python runs are
    * simply absent from the set. Returns whether this was a tracked MATLAB
    * run, and fires the finished callbacks once the last one clears.
+   *
+   * *refreshFollows*: the server's `run_done.refresh_follows` — its own
+   * `dag_updated` comes next, so the withheld refresh must not be sent too
+   * (2026-12-23: every MATLAB run redrew the canvas twice). Absent for a run
+   * that ends here in the extension.
    */
-  end(runId: string | undefined): boolean {
+  end(runId: string | undefined, refreshFollows = false): boolean {
     if (!runId) return false;
     this.pythonInFlight.delete(runId);
     this.sharedEngine.delete(runId);
     const wasTracked = this.inFlight.delete(runId);
     if (wasTracked && this.inFlight.size === 0) {
+      this.serverRefreshes = refreshFollows;
       this.finishedCallbacks.forEach(cb => cb());
     }
     return wasTracked;
@@ -136,13 +144,14 @@ export class MatlabRunTracker {
   }
 
   /**
-   * Consume the deferred refresh, if any. Returns true at most once per
+   * Consume the deferred refresh, if any. Not `none` at most once per
    * withheld change — a MATLAB run that wrote nothing costs no re-fetch.
+   * `'server'`: the change is drawn by the server's own refresh; send none.
    */
-  takeDeferredRefresh(): boolean {
-    if (!this.refreshPending) return false;
+  takeDeferredRefresh(): 'none' | 'send' | 'server' {
+    if (!this.refreshPending) return 'none';
     this.refreshPending = false;
-    return true;
+    return this.serverRefreshes ? 'server' : 'send';
   }
 
   /** Register a callback fired when the LAST in-flight MATLAB run ends. */

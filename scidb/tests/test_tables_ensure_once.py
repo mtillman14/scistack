@@ -78,3 +78,16 @@ def test_another_connection_has_its_own_memory(tmp_path, duck):
         assert _creates(lambda: tables.ensure(other, PROBE.name)) == 1
     finally:
         other.close()
+
+
+def test_a_table_ensured_before_a_transaction_costs_nothing_inside_it(duck):
+    """One settings save ran 1080 CREATEs (2026-12-23): inside a transaction
+    nothing remembered was used. What is remembered was created outside one,
+    so no rollback can undo it."""
+    tables.ensure(duck, PROBE.name)
+
+    def inside():
+        with duck.transaction("probe"):
+            tables.ensure(duck, PROBE.name)
+
+    assert _creates(inside) == 0

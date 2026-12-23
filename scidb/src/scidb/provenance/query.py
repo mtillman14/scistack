@@ -423,7 +423,24 @@ _UPSTREAM_ANC_SQL = (
 
 
 def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
-    """Load the full upstream subgraph reachable from ``seed_record_ids`` into
+    """:func:`_read_upstream_closure`, read once per set of seeds and depth
+    inside a :func:`current_record_snapshot`: do not change the returned dicts.
+
+    Why: each step of a canvas build walks the same outputs' lineage several
+    times (replaced inputs, exclusions, code versions, variant cards): 117
+    walks in one build on 2026-12-23
+    (``.claude/plan-canvas-refresh-speed.md``)."""
+    seeds = sorted(set(seed_record_ids), key=str)
+    if not seeds or max_depth < 0:
+        return {}, {}, {}, {}, {}, {}
+    return _shared_read(
+        duck, "upstream_closure", (tuple(seeds), max_depth),
+        lambda: _read_upstream_closure(duck, seeds, max_depth),
+    )
+
+
+def _read_upstream_closure(duck, seeds: list, max_depth: int):
+    """Load the full upstream subgraph reachable from ``seeds`` into
     in-memory adjacency maps with a fixed number of queries, whatever the depth:
     one recursive query for the reachable records and their producers, one for
     the producers' input edges (classified in SQL by ``scidb_lineage_edge()``),
@@ -461,9 +478,6 @@ def _build_upstream_closure(duck, seed_record_ids, max_depth: int = 20):
     inv_fn_hash: dict = {}
     inv_run_options: dict = {}
     rec_type: dict = {}
-    seeds = list(dict.fromkeys(seed_record_ids))
-    if not seeds or max_depth < 0:
-        return rec_to_inv, inv_constants, inv_var_inputs, inv_fn_hash, inv_run_options, rec_type
 
     prod_rows = duck.fetchall(
         _UPSTREAM_ANC_SQL + " "
@@ -1022,14 +1036,15 @@ def run_option_superseded_records(duck, record_ids) -> set:
     rids = list(dict.fromkeys(record_ids))
     if not rids:
         return set()
-    stale = {
-        rid
-        for (rid,) in duck.fetchall(
+    rows = _shared_read(
+        duck, "run_option_stale", tuple(sorted(rids)),
+        lambda: duck.fetchall(
             f"SELECT record_id FROM {RECORD_VARIANT_MACRO}(record_ids := ?::VARCHAR[]) "
             "WHERE run_option_stale",
             [rids],
-        )
-    }
+        ),
+    )
+    stale = {rid for (rid,) in rows}
     if stale:
         # DEBUG, not INFO: node state calls this per variable per canvas
         # refresh, so an INFO line here is a per-refresh multiple — the shape

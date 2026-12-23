@@ -326,7 +326,7 @@ SCOPE_HANDLERS: tuple[Handler, ...] = (
     Handler("export_pipeline", "/pipelines/{pipeline_id}/export", PipelineRef, _export_pipeline, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
     Handler("export_pipeline_code", "/pipelines/{pipeline_id}/export-code", PipelineRef, _export_pipeline_code, http_method="GET", http_errors=_BAD_REQUEST, **_NO_DB),
     Handler("import_pipeline", "/pipelines/import", ImportPipeline, _import_pipeline, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="import pipeline"),
-    Handler("get_pipeline_plan", "/pipelines/{pipeline_id}/plan", PipelinePlanQuery, _get_pipeline_plan, http_method="GET", http_errors=_BAD_REQUEST),
+    Handler("get_pipeline_plan", "/pipelines/{pipeline_id}/plan", PipelinePlanQuery, _get_pipeline_plan, http_method="GET", http_errors=_BAD_REQUEST, shares_reads=True),
     Handler("start_pipeline_run", "/pipelines/{pipeline_id}/run", PipelineRunRequest, _start_pipeline_run, http_errors=_BAD_REQUEST, wants_transport=True, **_NO_DB, undoable=False),
     Handler("add_pipeline_use", "/pipelines/{parent_pipeline_id}/uses", UseCreate, _add_pipeline_use, http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="place pipeline"),
     Handler("update_use_binding", "/pipeline-uses/{use_id}/binding", BindingUpdate, _update_use_binding, http_method="PUT", http_errors=_BAD_REQUEST, **_NO_DB, undoable=True, undo_label="edit binding"),

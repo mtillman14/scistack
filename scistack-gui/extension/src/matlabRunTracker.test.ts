@@ -17,7 +17,7 @@ test('db changes refresh immediately when no MATLAB run is active', () => {
   assert.equal(tracker.isActive, false);
   assert.equal(tracker.noteDbChange(), true);
   // Nothing was withheld, so there is nothing to replay.
-  assert.equal(tracker.takeDeferredRefresh(), false);
+  assert.equal(tracker.takeDeferredRefresh(), 'none');
 });
 
 test('db changes are withheld while MATLAB owns the database', () => {
@@ -31,15 +31,15 @@ test('db changes are withheld while MATLAB owns the database', () => {
   tracker.end('run-1');
   assert.equal(tracker.isActive, false);
   // Many withheld changes collapse into exactly one replayed refresh.
-  assert.equal(tracker.takeDeferredRefresh(), true);
-  assert.equal(tracker.takeDeferredRefresh(), false);
+  assert.equal(tracker.takeDeferredRefresh(), 'send');
+  assert.equal(tracker.takeDeferredRefresh(), 'none');
 });
 
 test('a MATLAB run that wrote nothing costs no refresh', () => {
   const tracker = new MatlabRunTracker();
   tracker.begin('run-1');
   tracker.end('run-1');
-  assert.equal(tracker.takeDeferredRefresh(), false);
+  assert.equal(tracker.takeDeferredRefresh(), 'none');
 });
 
 test('the database stays owned until the LAST concurrent run ends', () => {
@@ -54,7 +54,7 @@ test('the database stays owned until the LAST concurrent run ends', () => {
 
   tracker.end('run-2');
   assert.equal(tracker.isActive, false);
-  assert.equal(tracker.takeDeferredRefresh(), true);
+  assert.equal(tracker.takeDeferredRefresh(), 'send');
 });
 
 test('onAllFinished fires once, when the last run clears', () => {
@@ -155,7 +155,7 @@ test('db changes are dropped, not deferred, during a Python run', () => {
   tracker.end('py-1');
   assert.equal(tracker.pythonRunActive, false);
   // Not replayed: the backend pushes its own dag_updated after run_done.
-  assert.equal(tracker.takeDeferredRefresh(), false);
+  assert.equal(tracker.takeDeferredRefresh(), 'none');
   assert.equal(tracker.noteDbChange(), true);
 });
 
@@ -180,7 +180,7 @@ test('ending a Python run neither fires onAllFinished nor clears MATLAB', () => 
   // MATLAB still owns the database, so the change is deferred as before.
   assert.equal(tracker.noteDbChange(), false);
   tracker.end('m-1');
-  assert.equal(tracker.takeDeferredRefresh(), true);
+  assert.equal(tracker.takeDeferredRefresh(), 'send');
 });
 
 test('clearPythonRuns releases a run whose server died before run_done', () => {
@@ -189,4 +189,19 @@ test('clearPythonRuns releases a run whose server died before run_done', () => {
   tracker.clearPythonRuns();
   assert.equal(tracker.pythonRunActive, false);
   assert.equal(tracker.noteDbChange(), true);
+});
+
+test('a run whose server refreshes next sends no second refresh (2026-12-23)', () => {
+  const tracker = new MatlabRunTracker();
+  tracker.begin('r1');
+  tracker.noteDbChange();
+  tracker.end('r1', true);
+  assert.equal(tracker.takeDeferredRefresh(), 'server');
+  assert.equal(tracker.takeDeferredRefresh(), 'none');
+
+  // The next one ends in the extension (cancelled, crashed): it must refresh.
+  tracker.begin('r2');
+  tracker.noteDbChange();
+  tracker.end('r2');
+  assert.equal(tracker.takeDeferredRefresh(), 'send');
 });

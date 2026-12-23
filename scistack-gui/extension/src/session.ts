@@ -169,7 +169,9 @@ export class Session {
       this.failures().onRunDone(params);
       // Sidecar-driven MATLAB runs end here; the tracker fires the
       // all-finished callback once the last one clears.
-      this.dagPanel.matlabRuns.end(params.run_id as string | undefined);
+      this.dagPanel.matlabRuns.end(
+        params.run_id as string | undefined, params.refresh_follows === true,
+      );
     }
   }
 
@@ -298,9 +300,14 @@ export class Session {
   /** Emit the DAG refresh withheld while MATLAB owned the database. */
   flushDeferredDagRefresh(): void {
     if (!this.dagPanel) return;
-    if (!this.dagPanel.matlabRuns.takeDeferredRefresh()) return;
-    this.log.appendLine('MATLAB run finished — applying the deferred DAG refresh');
-    this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'matlab_run_end' } });
+    const deferred = this.dagPanel.matlabRuns.takeDeferredRefresh();
+    if (deferred === 'none') return;
+    if (deferred === 'send') {
+      this.log.appendLine('MATLAB run finished — applying the deferred DAG refresh');
+      this.dagPanel.postMessage({ method: 'dag_updated', params: { source: 'matlab_run_end' } });
+    } else {
+      this.log.appendLine('MATLAB run finished — the server\'s own refresh follows, sending no second one');
+    }
     // The refresh draws MATLAB's revisions; the watcher's next change must
     // not redraw them again.
     void this.noteDrawnRevision('MATLAB run end');

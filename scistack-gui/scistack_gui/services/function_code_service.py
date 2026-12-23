@@ -129,7 +129,25 @@ def create_function(name: str, params: "list[str] | None" = None) -> dict:
             "ok": False,
             "error": f"{name} was written to {path} but discovery did not find it (see the server log).",
         }
-    return {"ok": True, "name": name, "path": str(path), "source": source}
+    # Loading one new file changes no canvas unless a node already has the
+    # name. The first function configures its folder, which reloads everything.
+    changed = not dir_was_configured or _on_a_canvas(name)
+    return {
+        "ok": True, "name": name, "path": str(path), "source": source,
+        "graph_changed": changed,
+    }
+
+
+def _on_a_canvas(name: str) -> bool:
+    """Whether any canvas has a node labelled *name*; True when unknown."""
+    try:
+        from scistack_gui.runtime.db import get_db
+        from scistack_gui.stores import pipeline_store
+
+        return any(n["label"] == name for n in pipeline_store.get_manual_nodes(get_db()).values())
+    except Exception:
+        logger.warning("[function_code] cannot tell whether %s is on a canvas", name, exc_info=True)
+        return True
 
 
 def read_function_source(name: str) -> dict:

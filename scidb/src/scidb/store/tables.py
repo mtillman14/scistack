@@ -327,10 +327,11 @@ _ENSURED = "scidb.store.tables.ensured"
 
 def _ensured_on_this_open(duck) -> "set | None":
     """The ``(table, keys)`` already ensured on *duck*'s current open, or
-    None when nothing may be remembered: inside a transaction (it may roll
-    back), or a connection without ``open_memo`` (a test double)."""
+    None for a connection without ``open_memo`` (a test double). Everything
+    in it was created outside a transaction, so it may be USED inside one;
+    :func:`_run` adds to it only outside (a CREATE may roll back)."""
     memo = getattr(duck, "open_memo", None)
-    if not isinstance(memo, dict) or getattr(duck, "in_transaction", True):
+    if not isinstance(memo, dict):
         return None
     return memo.setdefault(_ENSURED, set())
 
@@ -342,6 +343,7 @@ def _run(duck, decls: Iterable[TableDecl], schema_keys: Sequence[str]) -> int:
         Log.debug("[tables] read-only connection: no DDL run")
         return 0
     ensured = _ensured_on_this_open(duck)
+    may_remember = ensured is not None and not getattr(duck, "in_transaction", True)
     keys = tuple(schema_keys)
     count = 0
     for decl in decls:
@@ -350,7 +352,7 @@ def _run(duck, decls: Iterable[TableDecl], schema_keys: Sequence[str]) -> int:
             continue
         for statement in decl.sql(schema_keys):
             duck.execute(statement)
-        if ensured is not None:
+        if may_remember:
             ensured.add((decl.name, keys))
         if (id(duck), decl.name) not in _LOGGED:
             _LOGGED.add((id(duck), decl.name))

@@ -587,7 +587,7 @@ SCHEMA_HANDLERS: tuple[Handler, ...] = (
     Handler("exclude_schema_combo", "/inventory/exclude", InventoryRowChange, _exclude_schema_combo, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
     Handler("include_schema_combo", "/inventory/include", InventoryRowChange, _include_schema_combo, http_errors=_BAD_REQUEST, undoable=False, notify_dag_updated=True),
     # The data view and step verdicts (GitHub #28): one read endpoint with parts.
-    Handler("data_view", "/data-view", DataViewQuery, _data_view, http_errors=_BAD_REQUEST, undoable=False),
+    Handler("data_view", "/data-view", DataViewQuery, _data_view, http_errors=_BAD_REQUEST, undoable=False, shares_reads=True),
     Handler("cleanup_outdated", "/data-view/cleanup-outdated", CleanupOutdatedRequest, _cleanup_outdated, http_errors=_BAD_REQUEST, notify_dag_updated=True, undoable=True, undo_label="clean up outdated"),
     # A MATLAB function's .m put back to the version that last ran (a checkout
     # that is behind the database). It writes a source file, not the

@@ -123,3 +123,59 @@ def test_a_non_ascii_key_is_quoted():
     section = {"modules": [], "schema_keys": {"séance": ["a"]}}
     assert '"séance"' in config_file.render(section)
     assert _round_trip(section) == section
+
+
+class TestParsedOnlyWhenChanged:
+    """Each lookup used to parse the file, over a network share
+    (2026-12-23: 13-79 times per canvas refresh)."""
+
+    @staticmethod
+    def _old(path, text, age=60):
+        import os
+        import time
+
+        path.write_text(text, encoding="utf-8")
+        then = time.time() - age
+        os.utime(path, (then, then))
+
+    def _parses(self, fn):
+        from scifor.project.config import config_read_totals
+
+        before = config_read_totals()[0]
+        out = fn()
+        return config_read_totals()[0] - before, out
+
+    def test_an_unchanged_file_is_parsed_once_and_an_edit_is_seen(self, tmp_path):
+        from scifor.project.config import project_config_at, read_scistack_section
+
+        path = tmp_path / "scistack.toml"
+        self._old(path, 'modules = ["a.py"]\n')
+        n, _ = self._parses(lambda: [project_config_at(tmp_path) for _ in range(5)])
+        assert n == 1
+        section = read_scistack_section(path)
+        section["modules"].append("mine.py")
+        assert read_scistack_section(path) == {"modules": ["a.py"]}, "callers get their own copy"
+
+        self._old(path, 'modules = ["b.py"]\n', age=30)  # same size, other time
+        assert read_scistack_section(path) == {"modules": ["b.py"]}
+
+    def test_a_just_written_file_is_not_remembered(self, tmp_path):
+        from scifor.project.config import read_scistack_section
+
+        path = tmp_path / "scistack.toml"
+        path.write_text('modules = ["a.py"]\n')
+        n, _ = self._parses(lambda: [read_scistack_section(path) for _ in range(3)])
+        assert n == 3
+
+    def test_deleted_broken_and_repaired(self, tmp_path):
+        from scifor.project.config import project_config_at, read_scistack_section
+
+        path = tmp_path / "scistack.toml"
+        self._old(path, "modules = []\n")
+        assert project_config_at(tmp_path) == path
+        path.unlink()
+        assert project_config_at(tmp_path) is None
+        self._old(path, "modules = [\n")
+        assert read_scistack_section(path) is None and project_config_at(tmp_path) is None
+        self._old(path, "")
+        assert read_scistack_section(path) == {}

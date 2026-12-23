@@ -419,7 +419,9 @@ export default function PipelineDAG() {
   // VS Code nests it in params; the WebSocket keeps it at the top level.
   useBackendMessage(useCallback((msg) => {
     if (msg.type === 'dag_updated' || msg.method === 'dag_updated') {
-      const params = (msg.params ?? msg) as { source?: string }
+      const params = (msg.params ?? msg) as { source?: string; graph_changed?: boolean }
+      // Only the side panels have something new (api/handlers.py).
+      if (params.graph_changed === false) return
       fetchPipeline(`dag_updated:${params.source ?? 'server'}`)
     }
   }, [fetchPipeline]))
@@ -715,8 +717,9 @@ export default function PipelineDAG() {
     if (!name) return
     callBackend('refresh_function_source', { name })
       .then(res => {
-        const r = res as { ok: boolean; error?: string }
+        const r = res as { ok: boolean; error?: string; graph_changed?: boolean }
         if (!r.ok) void showMessage(`Could not refresh '${name}' from file: ${r.error ?? 'unknown error'}`)
+        else if (r.graph_changed === false) void showMessage(`No changes found in the file of '${name}'.`)
       })
       .catch(err => void showMessage(`Could not refresh '${name}' from file: ${(err as Error).message}`))
   }, [contextMenu])

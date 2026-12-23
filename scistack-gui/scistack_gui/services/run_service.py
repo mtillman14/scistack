@@ -1355,6 +1355,7 @@ def _report_run_done(run: _SingleRun, run_started_at: float) -> None:
     push_message(
         {
             "type": "run_done",
+            "refresh_follows": True,
             "run_id": run_id,
             "success": run.success,
             "duration_ms": duration_ms,
@@ -1426,6 +1427,10 @@ def _report_crashed_run(run_id: str, function_name: str, exc: BaseException) -> 
 
 def notify_records_changed() -> None:
     """Announce that a run has finished and may have written records.
+
+    A ``run_done`` sent just before this says ``refresh_follows``: the
+    extension then drops the refresh it withheld while MATLAB held the file
+    instead of sending a second one (matlabRunTracker.ts).
 
     Three things have to happen together, which is why they are one call:
 
@@ -1838,6 +1843,7 @@ def _run_pipeline_in_thread(
         push_message(
             {
                 "type": "run_done",
+                "refresh_follows": True,
                 "run_id": run_id,
                 "success": success,
                 "duration_ms": duration_ms,
@@ -1969,6 +1975,7 @@ def _run_matlab_pipeline_in_thread(
         push_message(
             {
                 "type": "run_done",
+                "refresh_follows": True,
                 "run_id": run_id,
                 "success": success and not cancelled,
                 "duration_ms": duration_ms,
@@ -2092,6 +2099,7 @@ def _drive_matlab_in_thread(
         push_message(
             {
                 "type": "run_done",
+                "refresh_follows": True,
                 "run_id": run_id,
                 "success": success and not cancelled,
                 "duration_ms": duration_ms,

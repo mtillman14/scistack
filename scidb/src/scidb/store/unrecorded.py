@@ -101,10 +101,13 @@ def partial_keys(
     sums = ", ".join(
         f'SUM(CASE WHEN s."{k}" IS NULL THEN 1 ELSE 0 END), COUNT(s."{k}")' for k in wanted
     )
-    rows = duck.fetchall(
+    from scidb.provenance.query import _shared_read
+
+    sql = (
         f"SELECT r.type, {sums} FROM _record r JOIN _schema s ON r.schema_id = s.schema_id "
         f"WHERE {where} AND {has_data_sql('r')} GROUP BY r.type"
     )
+    rows = _shared_read(duck, "partial_keys", sql, lambda: duck.fetchall(sql))
     out: dict[str, list[str]] = {}
     for row in rows:
         variable, counts = row[0], row[1:]
