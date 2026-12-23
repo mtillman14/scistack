@@ -979,6 +979,14 @@ class LocMinutes(BaseVariable):
     """One record per minute of a task."""
 
 
+class LocNorms(BaseVariable):
+    """One record for the whole dataset: no schema key at all."""
+
+
+class LocNoData(BaseVariable):
+    """Never saved, and made by nothing."""
+
+
 class LocPicked(BaseVariable):
     pass
 
@@ -1042,6 +1050,49 @@ class TestInputsAtDifferentLevels:
             subject=["S01", "S02"], session=["BL"], task=["6MWT"], locations=locations,
         )
         assert [(float(a), float(np.squeeze(d))) for a, d in seen] == [(70.0, 6.0), (70.0, 6.0)]
+
+    @pytest.mark.parametrize("position", [0, 1, 2])
+    def test_a_whole_dataset_input_serves_every_location(self, mixed_levels_db, position, caplog):
+        """The real shape (2026-12-23): a table of norms has no schema keys, so
+        it has no node in the tree, and joining on it emptied the pane."""
+        LocNorms.save(500.0)
+        inputs = [LocDemo, LocMinutes]
+        without = intersect_location_states(inputs, db=mixed_levels_db)
+        inputs.insert(position, LocNorms)
+        with caplog.at_level("INFO", logger="scidb"):
+            tree = intersect_location_states(inputs, db=mixed_levels_db)
+        assert tree.green == 4
+        assert [r.to_dict() for r in tree.roots] == [r.to_dict() for r in without.roots]
+        assert "LocNorms at ['whole dataset'], 1 of 1 matched" in "\n".join(caplog.messages)
+
+    def test_a_run_on_the_picked_minute_reads_the_whole_dataset_input(self, mixed_levels_db):
+        norms_table = {"M": {"mean": 500.0}, "F": {"mean": 450.0}}
+        LocNorms.save(norms_table)
+        tree = intersect_location_states([LocDemo, LocMinutes, LocNorms], db=mixed_levels_db)
+        picked = [
+            [list(p) for p in _node_at(tree, subject=s, session="BL", task="6MWT", minute="6").path]
+            for s in ("S01", "S02")
+        ]
+        seen = []
+
+        def loc_pick_norms(age, distance, norms):
+            seen.append((float(age), float(np.squeeze(distance)), norms))
+            return 1.0
+
+        for_each(
+            loc_pick_norms, {"age": LocDemo, "distance": LocMinutes, "norms": LocNorms}, [LocPicked],
+            subject=["S01", "S02"], session=["BL"], task=["6MWT"], locations={"include": picked},
+        )
+        assert seen == [(70.0, 6.0, norms_table), (70.0, 6.0, norms_table)]
+
+    def test_an_input_with_no_data_empties_the_pane_and_is_named(self, mixed_levels_db):
+        LocNorms.save(500.0)
+        tree = intersect_location_states(
+            [LocDemo, LocMinutes, LocNorms, LocNoData], db=mixed_levels_db
+        )
+        assert tree.total == 0
+        (note,) = [n for n in tree.notes if n.startswith("No locations are listed")]
+        assert "LocNoData" in note and "LocNorms" not in note
 
 
 # ---------------------------------------------------------------------------

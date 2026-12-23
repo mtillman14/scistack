@@ -92,6 +92,10 @@ class LocationTree:
     #: to mean. Renderers must show these — several of them are the difference
     #: between a count and a claim.
     notes: list[str] = field(default_factory=list)
+    #: State of the location naming NO schema key: one record for the whole
+    #: dataset (a table of norms). The tree is built from keys, so it has no
+    #: node, and ``counts`` leave it out. None = the variable has no such location.
+    dataset_state: LocationState | None = None
 
     @property
     def total(self) -> int:
@@ -194,6 +198,7 @@ def location_states(
         schema_keys=schema_keys,
         variant=variant,
         notes=notes,
+        dataset_state=leaf_states.get(()),
     )
     t0 = time.perf_counter()
     tree.roots, tree.counts = _build_tree(
@@ -295,7 +300,7 @@ def _leaf_states_of(
     tree: LocationTree, schema_ids: dict[tuple, int | None]
 ) -> dict[tuple, LocationState]:
     """``{location: state}`` for the tree's LEAVES, collecting schema ids on
-    the way down.
+    the way down. The whole-dataset location, which has no node, is ``()``.
 
     Leaves only: an interior node is rebuilt from whatever survives beneath it,
     so intersecting parents as well would keep a subject whose every trial was
@@ -311,6 +316,8 @@ def _leaf_states_of(
         for child in node.children:
             walk(child)
 
+    if tree.dataset_state is not None:
+        leaves[()] = tree.dataset_state
     for root in tree.roots:
         walk(root)
     return leaves
@@ -418,6 +425,12 @@ def intersect_location_states(
         f"Locations every input has ({label}), matched on the schema keys they "
         f"share. An input without a key serves every value of it.",
     ]
+    empty = [name for name, leaves in zip(names, per_variable, strict=True) if not leaves]
+    if empty:
+        notes.append(
+            f"No locations are listed because {', '.join(empty)} has no data and "
+            f"none is planned for it. Every input needs some."
+        )
     for tree in trees:
         notes.extend(f"{tree.variable}: {note}" for note in tree.notes)
 
@@ -426,6 +439,7 @@ def intersect_location_states(
         schema_keys=list(db.dataset_schema_keys),
         variant=dict(variant or {}),
         notes=notes,
+        dataset_state=merged.get(()),
     )
     combined.roots, combined.counts = _build_tree(
         merged, {}, {}, schema_ids, db.schema_level_orders()
@@ -435,7 +449,7 @@ def intersect_location_states(
     # The keys each input's locations name, and how many of them found a
     # partner: what to read when a key or a location is not in the pane.
     detail = "; ".join(
-        f"{name} at {[list(keys) for keys in by_keys]}, {len(used)} of {len(leaves)} matched"
+        f"{name} at {[list(keys) or 'whole dataset' for keys in by_keys]}, {len(used)} of {len(leaves)} matched"
         for name, by_keys, used, leaves in zip(names, levels, matched, per_variable, strict=True)
     )
     Log.info(

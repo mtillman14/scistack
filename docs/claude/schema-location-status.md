@@ -197,6 +197,12 @@ serves its planned but unsaved trial). Until this date whole locations had to be
 equal, so the pane had no `minute` at all. The INFO line names each input's keys
 and how many of its locations matched.
 
+An input saved with no schema keys (one table of norms for the whole dataset)
+applies to every location. The tree is built from keys, so that location has no
+node; its state is `LocationTree.dataset_state`, and the join reads it as the
+location `()`. An input with no locations at all does empty the pane, and a note
+names it.
+
 Three consequences worth knowing before calling it:
 
 - **Cost is linear in the inputs.** `location_states` measured 9.5 s on a
