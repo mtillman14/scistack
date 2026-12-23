@@ -130,6 +130,21 @@ classdef TestPathInput < matlab.unittest.TestCase
             testCase.verifyEqual(path, expected);
         end
 
+        function test_blank_metadata_is_none(testCase)
+            % A combination that records no task/trial hands [] here
+            % (2026-12-23: filterXSENS failed on a config path that names
+            % neither key: UnsupportedInputArraySizeError).
+            pi = scifor.PathInput('{subject}.json', 'root_folder', testCase.tmp_dir, 'name', 'config');
+            expected = pi.load('subject', 'S01');
+            for blank = {[], string(missing), strings(0, 0)}
+                testCase.verifyEqual(pi.load('subject', 'S01', 'trial', blank{1}), expected);
+                [path, bridged] = pi.load_with_captures( ...
+                    {'subject', 'S01', 'task', blank{1}, 'trial', blank{1}}, "trial", "numeric");
+                testCase.verifyEqual(path, expected);
+                testCase.verifyEmpty(fieldnames(bridged));
+            end
+        end
+
         function test_absolute_path_in_template(testCase)
             pi = scifor.PathInput("{subject}/data.mat", ...
                 'root_folder', '/absolute/root', 'name', "{subject}/data.mat");

@@ -229,3 +229,18 @@ class TestASubmoduleRunsWithinItsTab:
         inner = node.split("::")[1]
         key_scope.set_key_scope(inner, {"session": ["pre"]}, db)
         assert key_scope_service.node_values(db, node) == {"session": ["pre"]}
+        assert key_scope_service.pipeline_values(db, inner) == {"session": ["pre"]}
+
+    def test_a_run_of_the_whole_submodule_takes_the_tabs_scope_too(self, client):
+        """2026-12-23: preprocess_emg run from 5x STS (task=STS) read only its
+        own canvas, which states none, and filed STS data under task=6MWT."""
+        db = get_db()
+        (six, sts), node = self._nested(
+            db, [("6MWT", {"session": ["6MWT"]}), ("5x STS", {"session": ["STS"]})]
+        )
+        inner = node.split("::")[1]
+        for tab, value in ((six, "6MWT"), (sts, "STS")):
+            with within_tab(tab):
+                assert key_scope_service.pipeline_values(db, inner) == {"session": [value]}
+                with key_scope_service.pipeline_scope(db, inner):
+                    assert key_scope.current() == {"session": [value]}

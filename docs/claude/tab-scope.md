@@ -27,7 +27,12 @@ a tab with none behaves exactly as before.
   itself are intersected with the scope; an empty result warns.
 - Status counts ("N missing") use the same scope, so a ROM node no longer
   counts walking locations.
-- A submodule canvas has its own scope id (`intent_store.scope_of_node`).
+- A submodule canvas has its own scope id (`intent_store.scope_of_node`). When it
+  states none, the tab it is run from says it, for one step and for a run of the
+  whole submodule alike (`key_scope_service._canvas_values`, the one rule). Until
+  2026-12-23 the whole-submodule run read only its own canvas and ran every task.
+  In the log: `[key_scope] pipeline <id>: within {'task': ['STS']}`, then in a MATLAB run
+  `[scope] ambient scope: task = STS`.
 
 ## Using another task's data in a scoped tab
 

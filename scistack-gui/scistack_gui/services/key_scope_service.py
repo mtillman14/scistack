@@ -24,8 +24,8 @@ import scidb
 logger = logging.getLogger(__name__)
 
 
-def pipeline_values(db, pipeline_id: "str | None") -> dict:
-    """The key values stated on *pipeline_id* (empty: none)."""
+def _stated_on(db, pipeline_id: "str | None") -> dict:
+    """The key values stated on *pipeline_id* itself (empty: none)."""
     if not pipeline_id:
         return {}
     try:
@@ -38,28 +38,44 @@ def pipeline_values(db, pipeline_id: "str | None") -> dict:
 def node_values(db, node_id: "str | None", stated: "dict | None" = None) -> dict:
     """The key values *node_id* runs within. *stated*: every stored scope
     (``key_scope.key_scopes``) when the caller asks for many nodes; with none
-    stored, no canvas lookup is made.
+    stored, no canvas lookup is made. The rule is :func:`_canvas_values`."""
+    if not node_id or (stated is not None and not stated):
+        return {}
+    from scistack_gui.stores import intent_store
 
-    The canvas the node sits on says it when it states a scope. A submodule's
+    return _canvas_values(db, intent_store.scope_of_node(db, node_id), node_id, stated)
+
+
+def pipeline_values(db, pipeline_id: "str | None") -> dict:
+    """The key values a run of the whole of *pipeline_id* is within: the same
+    rule as for each of its steps (:func:`_canvas_values`)."""
+    if not pipeline_id:
+        return {}
+    values = _canvas_values(db, pipeline_id, f"pipeline {pipeline_id}")
+    logger.info("[key_scope] pipeline %s: within %s", pipeline_id, values or "no scope")
+    return values
+
+
+def _canvas_values(db, canvas: str, what: str, stated: "dict | None" = None) -> dict:
+    """THE rule for the key values the steps on *canvas* run within (*what*:
+    the node or pipeline asked about, for the log).
+
+    The canvas says it when it states a scope. A submodule's
     canvas usually states none: then the tab it is placed on, at any depth,
     says it (2026-12-21: loadDelsysEMGOneFile inside preprocess_emg inside
     segment_emg_joint_angles ran every task while the 6MWT tab said
     task=6MWT). Placed on several tabs: the one the user opened it from
     (``domain.tabs.current_tab``, user decision D1), else the one scope those tabs agree on, else
-    none (WARN)."""
-    if not node_id:
-        return {}
-    if stated is not None and not stated:
-        return {}
-    from scistack_gui.domain.tabs import current_tab, tabs_placing
-    from scistack_gui.stores import intent_store
+    none (WARN).
 
-    scopes = stated if stated is not None else None
+    One rule for a step and for a whole pipeline: until 2026-12-23 a run of the
+    submodule itself read only its own canvas, so preprocess_emg run from the
+    5x STS tab (task=STS) loaded the STS file into every task=6MWT trial."""
+    from scistack_gui.domain.tabs import current_tab, tabs_placing
 
     def values(pid: str) -> dict:
-        return (scopes or {}).get(pid, {}) if scopes is not None else pipeline_values(db, pid)
+        return stated.get(pid, {}) if stated is not None else _stated_on(db, pid)
 
-    canvas = intent_store.scope_of_node(db, node_id)
     own = values(canvas)
     if own:
         return own
@@ -72,7 +88,7 @@ def node_values(db, node_id: "str | None", stated: "dict | None" = None) -> dict
         if chosen:
             logger.info(
                 "[key_scope] %s: within %s from tab %s (opened from it; canvas %s)",
-                node_id, chosen, tab, canvas,
+                what, chosen, tab, canvas,
             )
         return chosen
     distinct = {repr(sorted(v.items())): v for v in (values(t) for t in tabs) if v}
@@ -80,14 +96,14 @@ def node_values(db, node_id: "str | None", stated: "dict | None" = None) -> dict
         chosen = next(iter(distinct.values()))
         logger.info(
             "[key_scope] %s: within %s from the tab(s) %s placing canvas %s",
-            node_id, chosen, sorted(tabs), canvas,
+            what, chosen, sorted(tabs), canvas,
         )
         return chosen
     if len(distinct) > 1:
         logger.warning(
             "[key_scope] %s: canvas %s is placed on tabs %s with different scopes "
             "%s and no tab was named; running within none",
-            node_id, canvas, sorted(tabs), list(distinct.values()),
+            what, canvas, sorted(tabs), list(distinct.values()),
         )
     return {}
 
@@ -146,7 +162,7 @@ def node_scope(db, node_id: "str | None", stated: "dict | None" = None, facts=No
 
 @contextmanager
 def pipeline_scope(db, pipeline_id: "str | None"):
-    """Run the body inside the scope stated on *pipeline_id*, and under what
+    """Run the body inside the scope of *pipeline_id* (:func:`pipeline_values`), and under what
     that canvas says about Parameter values."""
     from scistack_gui.services.canvas_facts_service import CanvasFacts
 

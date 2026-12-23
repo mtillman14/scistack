@@ -83,6 +83,17 @@ def test_scidb_loop_passes_python_objects_through():
     assert "row_selection{si}" not in code
 
 
+def test_pathinput_passes_a_blank_key_as_none():
+    """Both load paths convert metadata in one place, which maps a blank key
+    ([]) to None (2026-12-23: filterXSENS at task=None, trial=None)."""
+    code = _code(_MATLAB / "+scifor" / "PathInput.m")
+    assert code.count("metadata_value(") == 3, "load, load_with_captures, the definition"
+    assert "v = py.None;" in code[code.index("function v = metadata_value("):]
+    pi = pathinput.PathInput("{subject}.json", root_folder="/data", name="config")
+    path, bridged = pi.load_with_captures({"subject": "S01", "task": None, "trial": None}, report="numeric")
+    assert (path.name, bridged) == ("S01.json", {})
+
+
 def test_pathinput_error_ids_come_from_python():
     code = _code(_MATLAB / "+scifor" / "PathInput.m")
     assert "py.scifor.pathinput.matlab_error_id(" in code

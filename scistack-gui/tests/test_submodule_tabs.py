@@ -277,6 +277,21 @@ class TestRunsAndColours:
             _run(two_tabs["pre"])
         assert self._saved() == {"3"}
 
+    def test_the_submodules_own_run_is_within_its_tabs_scope(self, client, two_tabs):
+        """2026-12-23 13:59: the box's Run on 5x STS (task=STS) ran task=6MWT.
+        The STS tab's scope is a session no file has, so nothing may be saved."""
+        from scidb.store import key_scope
+
+        _ok(_connect_sts(client, two_tabs))
+        key_scope.set_key_scope(two_tabs["sts"], {"session": ["STS"]}, get_db())
+        with within_tab(two_tabs["sts"]):
+            _run(two_tabs["pre"])
+        assert self._saved() == set()
+        key_scope.set_key_scope(two_tabs["sts"], {"session": ["pre"]}, get_db())
+        with within_tab(two_tabs["sts"]):
+            _run(two_tabs["pre"])
+        assert self._saved() == {"3"}
+
     def test_the_plan_of_each_tab(self, client, two_tabs):
         _ok(_connect_sts(client, two_tabs))
         for tab in ("main", two_tabs["sts"]):

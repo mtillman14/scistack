@@ -144,14 +144,8 @@ classdef PathInput < handle
                 if strcmpi(key, 'db')
                     continue;
                 end
-                val = varargin{i+1};
-                if isnumeric(val) && isscalar(val)
-                    val_str = num2str(val);
-                else
-                    val_str = char(string(val));
-                end
                 kw_cell{end+1} = key; %#ok<AGROW>
-                kw_cell{end+1} = val_str; %#ok<AGROW>
+                kw_cell{end+1} = metadata_value(varargin{i+1}); %#ok<AGROW>
             end
 
             try
@@ -200,13 +194,7 @@ classdef PathInput < handle
                 if strcmpi(key, 'db')
                     continue;
                 end
-                val = meta_nv{i+1};
-                if isnumeric(val) && isscalar(val)
-                    val_str = num2str(val);
-                else
-                    val_str = char(string(val));
-                end
-                py_meta.update(pyargs(key, val_str));
+                py_meta.update(pyargs(key, metadata_value(meta_nv{i+1})));
             end
 
             py_eligible = py.list(cellstr(string(numeric_match)));
@@ -509,6 +497,23 @@ classdef PathInput < handle
                 v = char(string(py_val));
             end
         end
+    end
+end
+
+
+function v = metadata_value(val)
+%METADATA_VALUE  One metadata value as Python's PathInput takes it: text, or
+%   None for a blank key ([] or a missing string: a combination that does not
+%   record this key). char(string([])) is an empty array py.dict refuses, and
+%   it failed every such combination even when the template never names the
+%   key (2026-12-23: filterXSENS at task=None, trial=None).
+    if isa(val, 'py.NoneType') || (isempty(val) && ~ischar(val)) || ...
+            (isstring(val) && isscalar(val) && ismissing(val))
+        v = py.None;
+    elseif isnumeric(val) && isscalar(val)
+        v = num2str(val);
+    else
+        v = char(string(val));
     end
 end
 

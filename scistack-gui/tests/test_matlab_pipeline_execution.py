@@ -614,6 +614,16 @@ class TestSubmodulesInMatlabPipeline:
             for fragment in ("scidb.for_each(@matlab_proc, ", "'signal', RawSignal()",
                              "{MatlabOutput()}"):
                 assert fragment in result["command"]
+
+            # Run from its box, it is within the tab's scope (2026-12-23:
+            # preprocess_emg on 5x STS carried none and ran every task).
+            from scidb.store import key_scope
+
+            assert "key_scope" not in result["command"]
+            key_scope.set_key_scope(pid, {"session": ["pre"]}, get_db())
+            scoped = generate_matlab_pipeline_command(inner, get_db(), {"mode": "all"})["command"]
+            enter = """py.scidb.store.key_scope.set_ambient('{"session": ["pre"]}');"""
+            assert scoped.index(enter) < scoped.index("pipe.run_all(")
         finally:
             matlab_registry._matlab_functions.pop("matlab_proc", None)
 
