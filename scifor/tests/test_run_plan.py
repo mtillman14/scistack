@@ -203,3 +203,27 @@ def test_hooks_default_is_no_hooks():
         "combo_done",
         "summary",
     ]
+
+
+# --- LoopHooks.select_rows on a table with no schema column --------------------
+
+
+def test_select_rows_is_offered_a_table_without_schema_columns():
+    """What the hook narrows is a data input like any other; what it returns
+    unchanged is still a constant table, passed on whole."""
+    tagged = pd.DataFrame({"rid": ["a", "b"], "v": [1.0, 2.0]})
+    constant = pd.DataFrame({"v": [9.0]})
+    seen = []
+
+    def select(name, frame, metadata):
+        if "rid" not in frame.columns:
+            return frame
+        return frame[frame["rid"] == {1: "a", 2: "b"}[metadata["subject"]]].drop(columns="rid")
+
+    def fn(x, c):
+        seen.append((x, c))
+        return 0
+
+    for_each(fn, {"x": tagged, "c": constant}, subject=[1, 2], hooks=LoopHooks(select_rows=select))
+    assert [x for x, _ in seen] == [1.0, 2.0]
+    assert all(c is constant for _, c in seen)

@@ -825,7 +825,9 @@ def _delivery(item: _Input, surrogate: Any, run: RunPlan, filter_keys: "list[str
     if table is None:
         raise MatlabWireError(f"data input {item.name!r} has no table")
     df = _resolve_data_spec(surrogate, {})[0]
-    per_combo = _is_per_combo_df(df, filter_keys)
+    # As Python's `_rows_for_combo`: a table with record ids is cut to the
+    # combo's records even when it names no schema key.
+    per_combo = _is_per_combo_df(df, filter_keys) or table.record_ids is not None
     fixed = item.fixed if item.kind == "fixed" else {}
     selections = _selections_for(item.name, row_selection, sources)
     columns = None if iterate else _selected_columns(item, surrogate, filter_keys)

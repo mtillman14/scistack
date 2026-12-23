@@ -50,14 +50,15 @@ class LoopHooks:
             Ignored for an input passed through ``as_table`` or with a column
             selection.
         select_rows: ``(input_name, frame, metadata) -> frame``, called on
-            every per-combination DataFrame input AFTER scifor's own
-            schema-key filter and BEFORE extraction / column selection. A
+            every DataFrame input AFTER scifor's own schema-key filter (one
+            with no schema-key column has nothing to filter, and is still
+            offered) and BEFORE extraction / column selection. A
             caller that knows which rows a combination reads more precisely
             than the schema keys say narrows the frame here, and drops any
             bookkeeping column of its own before the function sees it
             (scidb: its record-id column, matched against the combination's
             ``Selection``). A frame the caller has nothing to say about must
-            be returned unchanged.
+            be returned unchanged (the same object).
         locations_applied_to_rows: The caller has already applied
             ``locations=`` to the rows of its tables, so scifor only narrows the
             combos. scidb does, before it records which rows each call read, and

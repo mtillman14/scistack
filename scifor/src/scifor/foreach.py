@@ -2803,6 +2803,28 @@ def _extract_data(
 # ---------------------------------------------------------------------------
 
 
+def _rows_for_combo(
+    df: "pd.DataFrame",
+    metadata: dict,
+    effective_metadata: dict,
+    schema_keys: list[str],
+    select_rows,
+    param_name: str,
+) -> "pd.DataFrame | None":
+    """The rows of *df* this combo reads: the schema filter, then
+    ``LoopHooks.select_rows``. None = a constant table, passed on whole: it has
+    no schema column and the hook has nothing to say about it.
+
+    The hook is asked even without a schema column. A scidb variable saved once
+    for the whole dataset has none, and its variants differ only by record.
+    """
+    if _is_per_combo_df(df, schema_keys):
+        filtered = _filter_df_for_combo(df, effective_metadata, schema_keys)
+        return filtered if select_rows is None else select_rows(param_name, filtered, metadata)
+    selected = df if select_rows is None else select_rows(param_name, df, metadata)
+    return None if selected is df else selected.reset_index(drop=True)
+
+
 def _prepare_input(
     var_spec: Any,
     metadata: dict,
@@ -2818,8 +2840,8 @@ def _prepare_input(
     ``mapping_cols`` marks the input as dict-valued (see
     ``LoopHooks.mapping_inputs``); it only reaches ``_extract_data``, so a
     column selection or ``as_table`` still wins. ``select_rows`` is
-    ``LoopHooks.select_rows``, applied to ``param_name``'s frame right after
-    the schema filter.
+    ``LoopHooks.select_rows``, applied to ``param_name``'s frame
+    (:func:`_rows_for_combo`).
     """
     if isinstance(var_spec, Merge):
         return _prepare_merge(var_spec, metadata, schema_keys, where)
@@ -2836,7 +2858,10 @@ def _prepare_input(
 
     excl = _excluded_columns(var_spec)
 
-    if not _is_per_combo_df(df, schema_keys):
+    filtered = _rows_for_combo(
+        df, metadata, effective_metadata, schema_keys, select_rows, param_name
+    )
+    if filtered is None:
         # Constant DataFrame — pass unchanged every iteration
         if column_selection is not None:
             # An empty selection means "all data columns".
@@ -2848,9 +2873,6 @@ def _prepare_input(
             return _extract_data(df, schema_keys, as_table, mapping_cols=mapping_cols)
         return df
 
-    filtered = _filter_df_for_combo(df, effective_metadata, schema_keys)
-    if select_rows is not None:
-        filtered = select_rows(param_name, filtered, metadata)
     filtered = _apply_where_filter(filtered, where)
 
     # No matching rows -> skip this combo (unless as_table, where an empty
@@ -2978,11 +3000,11 @@ def _prepare_iterate_df(
     ``_prepare_input``.
     """
     df, effective_metadata, _column_selection = _resolve_data_spec(var_spec, metadata)
-    if not _is_per_combo_df(df, schema_keys):
+    filtered = _rows_for_combo(
+        df, metadata, effective_metadata, schema_keys, select_rows, param_name
+    )
+    if filtered is None:
         return df
-    filtered = _filter_df_for_combo(df, effective_metadata, schema_keys)
-    if select_rows is not None:
-        filtered = select_rows(param_name, filtered, metadata)
     filtered = _apply_where_filter(filtered, where)
     if len(filtered) == 0:
         raise NoDataError("No data for this combo after filtering.")

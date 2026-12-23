@@ -21,6 +21,7 @@ Fix: ``_drop_unpopulated_schema_columns`` in ``scidb/run/foreach.py``, applied b
 ``_load_input`` to every input kind. See docs/claude/coarse-level-inputs.md.
 """
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -219,3 +220,45 @@ def test_coarse_input_load_drops_the_unpopulated_columns(db):
     assert "subject" in loaded.columns
     assert "session" not in loaded.columns
     assert "trial" not in loaded.columns
+
+
+class WholeDataset(BaseVariable):
+    """One record with no schema key, per variant."""
+
+
+WHOLE_VALUES = {
+    "number": lambda k: 100.0 * k,
+    "array": lambda k: np.array([1.0, 2.0, 3.0]) * k,
+    "dict": lambda k: {"M": 1.0 * k, "F": 2.0 * k},
+    "table": lambda k: pd.DataFrame({"p": [1.0 * k, 2.0 * k], "q": [3.0, 4.0]}),
+}
+
+
+@pytest.mark.parametrize("iterated", [1, 2, 3])
+@pytest.mark.parametrize("shape", list(WHOLE_VALUES))
+def test_a_whole_dataset_input_arrives_as_its_variants_own_value(db, shape, iterated):
+    """Regression (2026-12-23): with no schema column left, scifor took the
+    loaded frame for a constant and skipped the record selection. The function
+    got a table with ``__record_id`` in it, and every variant's rows at once
+    (or, iterating every key, the first variant's value on each call)."""
+    make = WHOLE_VALUES[shape]
+    TrialSignal.save(1.0, subject="S01", session="BL", trial="1")
+    for k in (1, 2):
+        for_each(lambda k: make(k), {"k": k}, [WholeDataset])
+    seen = []
+
+    def record(signal, whole):
+        seen.append(whole)
+        return 1.0
+
+    level = dict(list({"subject": ["S01"], "session": ["BL"], "trial": ["1"]}.items())[:iterated])
+    for_each(record, {"signal": TrialSignal, "whole": WholeDataset}, [Combined], **level)
+
+    def plain(value):
+        if isinstance(value, pd.DataFrame):
+            return repr((list(value.columns), value.values.tolist()))
+        if isinstance(value, dict):
+            return repr({k: float(v) for k, v in value.items()})
+        return repr(np.asarray(value, dtype=float).tolist())
+
+    assert sorted(map(plain, seen)) == sorted(plain(make(k)) for k in (1, 2))

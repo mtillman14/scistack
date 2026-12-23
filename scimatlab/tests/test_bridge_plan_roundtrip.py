@@ -226,6 +226,21 @@ def test_record_id_selection_narrows_within_the_schema_filter():
     _close(plan)
 
 
+def test_record_id_selection_applies_without_a_schema_column():
+    """A variable saved once for the whole dataset: no key to filter on, its
+    variants are told apart by record id only."""
+    scifor.set_schema(["subject"])
+    d = Described()
+    tbl = d.table({"x__record_id": ["a", "b"], "v": [1.0, 2.0]}, record_ids=["a", "b"])
+    plan, _ = _plan(*d.run([{"name": "x", "kind": "table", "table": tbl}], record_id_column="x__record_id"),
+                    prebuilt_combos=[{"subject": 1}, {"subject": 1}],
+                    row_selection=[{"x": ["a"]}, {"x": ["b"]}])
+    (x,) = plan["inputs"]
+    assert x["per_combo"] and x["drop"] == ["x__record_id"]
+    assert [_rows(plan, x["slice"], c) for c in (0, 1)] == [[1], [2]]
+    _close(plan)
+
+
 def test_distribute_target_and_top_fallback():
     scifor.set_schema(["subject", "trial"])
     d = Described()

@@ -165,3 +165,16 @@ incidental, since filtering happens before any column extraction. Binding bare
 | `scimatlab/src/scimatlab/matlab/+scifor/for_each.m` | `filter_table_for_combo` — the MATLAB victim |
 | `scidb/tests/test_coarse_input_broadcast.py` | regression: coarse input under full iteration, all four input kinds |
 | `scidb/tests/test_coarse_input_provenance.py` | the earlier all-NaN casualty (provenance edges) |
+
+## A variable saved once for the whole dataset
+
+It has no schema column left after the drop, which is also what a constant table
+passed by the caller looks like. scifor tells them apart by asking
+`LoopHooks.select_rows` about both (`foreach._rows_for_combo`): scidb's hook
+narrows a frame that carries `__record_id` and returns any other unchanged, and
+only the unchanged one is passed on whole. The MATLAB plan does the same by
+`table.record_ids` (`matlab_loop._delivery`).
+
+Until 2026-12-23 the hook was not asked. Above the deepest key the function got
+a table with `__record_id` in it, holding every variant's rows; iterating every
+key, each variant's call got the first variant's value.
