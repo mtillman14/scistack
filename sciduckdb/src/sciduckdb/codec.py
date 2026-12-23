@@ -353,10 +353,8 @@ def array_from_storage(value: Any, dtype: np.dtype) -> np.ndarray:
 
     # Never cast NaN into an integer dtype: np.asarray([1., nan], dtype=int64)
     # yields INT_MIN silently. This fires when the DECLARED dtype cannot hold a
-    # NaN the value actually has — either a column that acquired a NULL after
-    # its dtype was recorded, or a second restoration pass over an array this
-    # function already upcast (scidb's multi-column load runs restore_types AND
-    # then storage_to_python on the same cell, so restoration must be idempotent).
+    # NaN the value actually has: a column that acquired a NULL after its dtype
+    # was recorded, or an array this function already upcast.
     arr = np.asarray(value)
     if dtype.kind != "f" and arr.dtype.kind == "f" and arr.size and np.isnan(arr).any():
         logger.debug(
@@ -447,6 +445,11 @@ def storage_to_python(value: Any, meta: dict) -> Any:
             return np.stack([np.asarray(row) for row in value]).astype(dtype)
         return array_from_storage(value, dtype)
 
+    if ptype in ("ndarray_json", "json_fallback") and not isinstance(value, str):
+        # Only text is still encoded. A NULL cell (this record holds no value)
+        # is missing; anything else is already decoded.
+        return None if _is_missing_cell(value) else value
+
     if ptype == "ndarray_json":
         dtype = np.dtype(meta.get("numpy_dtype", "float64"))
         return np.array(json.loads(value), dtype=dtype)
@@ -536,8 +539,31 @@ def storage_to_python_column(series: "pd.Series", meta: dict) -> "pd.Series":
     return series.apply(lambda v: storage_to_python(v, meta))
 
 
-def restore_types(df: pd.DataFrame, dtype_meta: dict) -> pd.DataFrame:
+def storage_to_python_cells(values, meta: dict, *, column: str, where: str) -> list:
+    """:func:`storage_to_python` over one column's cells. A cell that cannot
+    be decoded is logged with its column and *where* (e.g. ``load(MyVar)``)
+    before the error is raised: the error itself names neither."""
+    result = []
+    for i, value in enumerate(values):
+        try:
+            result.append(storage_to_python(value, meta))
+        except Exception as exc:
+            logger.error(
+                "%s: cannot decode column %r, row %d (stored as %s, got a %s): %s: %s",
+                where, column, i, meta.get("python_type"), type(value).__name__,
+                type(exc).__name__, exc,
+            )
+            raise
+    return result
+
+
+def restore_types(
+    df: pd.DataFrame, dtype_meta: dict, *, where: str = "restore_types"
+) -> pd.DataFrame:
     """Restore the Python types of a non-DataFrame variable's data columns, in place.
+
+    The result is fully decoded: never pass its cells to ``storage_to_python``
+    again (a decoded JSON ``null`` is None, which ``json.loads`` rejects).
 
     ``df`` holds stored rows (one per record) as DuckDB returned them, after
     ``merge_tz_columns``. NULL list elements come back as NaN; their count is
@@ -550,17 +576,18 @@ def restore_types(df: pd.DataFrame, dtype_meta: dict) -> pd.DataFrame:
             n_null = count_null_list_elements(df[col_name])
             if n_null:
                 null_counts[col_name] = n_null
-            values = [
-                storage_to_python(df[col_name].iloc[i], col_meta)
-                for i in range(len(df))
-            ]
-            if col_meta.get("python_type") in SCALAR_PTYPES:
+            values = storage_to_python_cells(
+                (df[col_name].iloc[i] for i in range(len(df))),
+                col_meta, column=col_name, where=where,
+            )
+            if col_meta.get("python_type") in SCALAR_PTYPES | {"json_fallback"}:
                 # An object column keeps the Python scalars storage_to_python
                 # returned; a list assignment let pandas re-infer a numpy
                 # dtype, and a saved True / 42 loaded as np.True_ / np.int64
                 # (`x is True` False, json.dumps raising, a re-save hashing
                 # differently: scicanonicalhash takes the ndarray branch for
-                # numpy ints and bools).
+                # numpy ints and bools). A JSON column likewise: next to a
+                # number, its None would become NaN.
                 df[col_name] = pd.Series(values, index=df.index, dtype=object)
             else:
                 df[col_name] = values

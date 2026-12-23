@@ -25,7 +25,7 @@ from sciduckdb import merge_tz_columns
 from sciduckdb import nest_struct_columns
 from sciduckdb import restore_types
 from sciduckdb import storage_column_names
-from sciduckdb import storage_to_python
+from sciduckdb import storage_to_python_cells
 from sciduckdb import storage_to_python_column
 from sciduckdb import unflatten_dict
 from typing import Any
@@ -718,9 +718,10 @@ class LoadMixin:
                         result[c] = group_df[c]
                     elif c in group_df.columns:
                         # tolist() instead of iloc[i] (5-10x faster)
-                        result[c] = [
-                            storage_to_python(val, meta) for val in group_df[c].tolist()
-                        ]
+                        result[c] = storage_to_python_cells(
+                            group_df[c].tolist(), meta,
+                            column=c, where=f"load({type_name})",
+                        )
                 # A struct-valued column is stored as its field columns,
                 # rebuilt here and (over a whole frame) by the bulk load.
                 values[rid] = nest_struct_columns(
@@ -729,7 +730,9 @@ class LoadMixin:
             return values
 
         # Non-DataFrame: restore types, then one value per record_id row.
-        restored = restore_types(chunk_df[data_cols].copy(), dtype_meta)
+        restored = restore_types(
+            chunk_df[data_cols].copy(), dtype_meta, where=f"load({type_name})"
+        )
         record_ids = chunk_df["record_id"].tolist()
         if mode == "single_column":
             col_name = next(iter(columns_meta))
@@ -737,10 +740,9 @@ class LoadMixin:
                 values[rid] = restored[col_name].iloc[i]
         elif mode == "multi_column":
             for i, rid in enumerate(record_ids):
-                result = {
-                    c: storage_to_python(restored[c].iloc[i], meta)
-                    for c, meta in columns_meta.items()
-                }
+                # Already decoded by restore_types; a second decode raised on
+                # every JSON null (Norms_6MWT, 2026-12-23).
+                result = {c: restored[c].iloc[i] for c in columns_meta}
                 values[rid] = (
                     unflatten_dict(result, dtype_meta["path_map"])
                     if dtype_meta.get("nested")

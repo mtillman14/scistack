@@ -16,6 +16,7 @@ whole — only the batched spread path lost it.
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import scifor as _scifor
@@ -289,3 +290,79 @@ def test_mapping_data_columns_is_none_for_an_unknown_type(db):
         pass
 
     assert db.mapping_data_columns(NeverSaved) is None
+
+
+# ---------------------------------------------------------------------------
+# None inside a dict (Norms_6MWT, 2026-12-23): stored as JSON null, and once
+# decoded twice, so the record saved but no load of it worked.
+# ---------------------------------------------------------------------------
+
+NORMS = {
+    sex: {
+        "20 to 29": {"mean": None, "ci_lower": None, "ci_upper": None},
+        "60 to 69": {"mean": mean, "ci_lower": mean - 41, "ci_upper": mean + 41},
+    }
+    for sex, mean in (("F", 538), ("M", 572))
+}
+
+
+class Norms(BaseVariable):
+    pass
+
+
+def test_none_leaves_of_a_nested_dict_load_as_none(db):
+    Norms.save(NORMS)
+    assert Norms.load().data == NORMS
+
+
+def test_none_leaves_reach_the_next_function(db):
+    Norms.save(NORMS)
+    Envelope.save(1.0, subject=1, trial=1)
+    received = []
+    for_each(
+        lambda norms, x: received.append(norms) or 0.0,
+        inputs={"norms": Norms, "x": Envelope},
+        outputs=[],
+        subject=[1],
+        trial=[1],
+        save=False,
+    )
+    assert received == [NORMS]
+
+
+def test_records_with_and_without_none_load_together(db):
+    recs = [{"a": None, "b": 1.0}, {"a": (1, 2), "b": 2.0}]
+    for trial, rec in enumerate(recs, 1):
+        Norms.save(rec, subject=1, trial=trial)
+    received = []
+    _run(lambda emg: received.append(emg) or 0.0, Norms, save=False)
+    assert received == [[{"a": None, "b": 1.0}, {"a": [1, 2], "b": 2.0}]]
+
+
+JSON_META = {"mode": "multi_column", "columns": {"a": {"python_type": "json_fallback"}}}
+
+
+def _stored(*cells):
+    ids = [f"r{i}" for i in range(len(cells))]
+    return pd.DataFrame({"record_id": ids, "a": pd.Series(cells, dtype=object)})
+
+
+def test_json_cells_are_decoded_once_and_keep_their_types(db):
+    """A second decode fails on null and on text; pandas would turn the None
+    beside a number into NaN. A NULL cell is missing, not an error."""
+    values = db._decode_records(Norms, _stored("null", "538", '"text"', None), JSON_META)
+    assert [v["a"] for v in values.values()] == [None, 538, "text", None]
+    numbers = db._decode_records(Norms, _stored("null", "538"), JSON_META)
+    assert numbers["r0"]["a"] is None and type(numbers["r1"]["a"]) is int
+
+
+def test_3d_array_in_a_dict_round_trips(db):
+    arr = np.arange(8.0).reshape(2, 2, 2)
+    Norms.save({"a": arr, "b": 1.0})
+    np.testing.assert_array_equal(Norms.load().data["a"], arr)
+
+
+def test_undecodable_cell_is_logged_with_variable_and_column(db, caplog):
+    with caplog.at_level("ERROR"), pytest.raises(ValueError):
+        db._decode_records(Norms, _stored("not json"), JSON_META)
+    assert "load(Norms): cannot decode column 'a'" in caplog.text

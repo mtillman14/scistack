@@ -83,26 +83,23 @@ Two consequences worth knowing:
   unmasked `0.0` stays `0.0`. Pinned by
   `test_a_real_zero_is_still_a_zero` / `test_real_zero_stays_zero`.
 
-### Restoration must be idempotent
+### A cell is decoded once
 
-scidb's load restores a multi-column cell **twice** — `restore_types` walks
-every column, then the `multi_column` branch calls
-`storage_to_python` again on the same cell. That was harmless while
-restoration was a pure re-cast, and stopped being harmless the moment the
-upcast existed: the second pass sees a plain `float64` array whose *declared*
-dtype is still `int64`, and `np.asarray([1., nan], dtype=int64)` casts the NaN
-to `INT_MIN` **silently**. The upcast was undone one line after it happened
-(caught by `test_int_array_with_sql_null_upcasts`, 2026-09-15).
+`restore_types` decodes every column of a non-DataFrame record;
+`_decode_records` takes its cells as they are. Until 2026-12-23 the
+`multi_column` branch called `storage_to_python` on them a second time. A
+`None` in a dict is stored as the JSON text `null`: the first pass made it
+None and the second ran `json.loads(None)`, so a dict holding one None saved
+but never loaded (`Norms_6MWT`). Pinned by the None tests in
+`scidb/tests/test_dict_record_roundtrip.py`.
 
-So `_array_from_storage` also refuses to cast a NaN-bearing float array into
-an integer dtype, whatever the declared type says. That guard is worth having
-on its own: any `BIGINT[]` column that acquires a NULL — by hand-written SQL,
-by import, by a schema change — would otherwise deserialize as garbage rather
-than as an error.
+`_array_from_storage` still refuses to cast a NaN-bearing float array into an
+integer dtype, whatever the declared type says: a `BIGINT[]` column that
+acquires a NULL (hand-written SQL, an import, a schema change) would otherwise
+load as `INT_MIN`.
 
-The double restoration itself is still there and is redundant work; removing
-it is a separate change, and idempotence is the property that makes it safe
-either way.
+A cell that cannot be decoded is logged at ERROR as `load(T): cannot decode
+column 'c', row i (stored as ..., got a ...)` by `storage_to_python_cells`.
 
 Storage was deliberately **not** changed: NULL stays the stored form (SQL
 aggregates skip NULL, which is what a query over step lengths wants, and no
