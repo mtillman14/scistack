@@ -118,5 +118,6 @@ Regression tests: `scidb/tests/test_schema_key_types.py::TestDiscoveryStateSpell
 `for_each`, so MATLAB runs too) when a PathInput's root folder does not exist
 here: a Windows path on a Mac, an unmapped `{root}`, an unplugged drive. Before,
 discovery found nothing and the run tried every combination of the known key
-values. A folder that exists but holds no matching file is not refused.
+values. The refused run is stored with its reason, its combinations as "Run ended
+early" (`run-report.md`), and no location turns red. A folder that exists but holds no matching file is not refused.
 Tests: `scidb/tests/test_old_failures_and_missing_folders.py`.

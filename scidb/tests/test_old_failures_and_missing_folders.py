@@ -12,6 +12,8 @@ import pytest
 
 from scidb import BaseVariable, configure_database, for_each
 from scidb.provenance import status as st
+from scidb.provenance.run_report import run_report
+from scidb.provenance.run_summary import run_summaries
 from scidb.provenance.state import clear_discovery_cache
 from scidb.store.key_roles import set_key_roles, set_ragged_shared
 from scidb.store.variant_delete import delete_variant
@@ -125,9 +127,13 @@ def test_a_missing_data_folder_refuses_the_run(db, tmp_path, folder):
     root = str(tmp_path / folder) if folder == "gone" else folder
     with pytest.raises(SetupError, match="Nothing was run.*of_path"):
         _load(root)
-    # No failure is recorded at any location.
-    assert db._duck.fetchall("SELECT 1 FROM information_schema.tables WHERE table_name = '_run_outcome'") == [] or \
-        db._duck.fetchall("SELECT * FROM _run_outcome") == []
+    # The run is stored with its reason (docs/claude/run-report.md), and leaves
+    # no failure at any location: nothing turns red.
+    run = run_summaries(db._duck, "of_load", limit=1)[0]
+    outcomes = run_report(db, run.run_id).to_dict()["outcomes"]
+    assert {t["tile"]: t["count"] for t in outcomes["tiles"] if t["count"]} == {"ended_early": 1}
+    assert db._duck.fetchall("SELECT DISTINCT outcome FROM _run_outcome") == [("not_reached",)]
+    assert st.FAILED not in _states(db).values()
 
 
 def test_deleted_records_with_a_blank_key_are_not_planned_or_run(db):
