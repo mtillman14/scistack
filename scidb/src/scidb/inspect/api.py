@@ -1807,6 +1807,15 @@ class Inspector:
         )
 
     @_timed
+    def step_view(self, verdict, fn_registry: dict | None = None, locations=None):
+        """One step's inputs and outputs side by side at each location
+        (``scidb.provenance.data_view.step_view``); *verdict* is
+        :meth:`step_status`'s."""
+        from scidb.provenance.data_view import step_view
+
+        return step_view(self._db, verdict, fn_registry=fn_registry, locations=locations)
+
+    @_timed
     def variant_outdated(self, variable, fn_registry: dict | None = None):
         """Per variant card: made by the current code? (``variant_cards.variant_outdated``)."""
         from scidb.inspect.variant_cards import variant_outdated

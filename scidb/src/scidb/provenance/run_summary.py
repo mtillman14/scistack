@@ -753,6 +753,7 @@ def run_summaries(
     outputs: "list[str] | None" = None,
     since: Any = None,
     language: str | None = None,
+    run_ids: "list[str] | None" = None,
     limit: int = 50,
 ) -> list[RunSummary]:
     """Stored runs, newest first. *outputs* keeps the runs that wrote to any
@@ -760,6 +761,7 @@ def run_summaries(
     *since* (a naive UTC datetime) keeps the runs started at or after it,
     *language* those of one language: how a caller that only watched a run
     from outside (the GUI and a MATLAB run) finds what it stored.
+    *run_ids* keeps exactly those runs (a multi-step run's summary).
     ``[]`` before the table exists."""
     if not duck.table_exists(TABLE):
         return []
@@ -776,6 +778,9 @@ def run_summaries(
     if language is not None:
         where.append("language = ?")
         params.append(language)
+    if run_ids is not None:
+        where.append("list_contains(?::VARCHAR[], run_id)")
+        params.append([str(r) for r in run_ids])
     sql = f"SELECT {', '.join(_COLUMNS)} FROM {TABLE}"
     if where:
         sql += " WHERE " + " AND ".join(where)

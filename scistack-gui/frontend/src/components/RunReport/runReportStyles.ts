@@ -1,51 +1,15 @@
-/** Chrome of the run report window (dark, like the Expected locations popup). */
+/** The look of the step view's "Last run" and run summary (dark, like the canvas). */
 
 import type { CSSProperties } from 'react'
 import { styles as shared } from '../Expectation/expectationStyles'
 
 export const styles: Record<string, CSSProperties> = {
   ...shared,
-  // No backdrop: the layer lets clicks through, so the canvas stays usable.
-  layer: {
-    position: 'fixed',
-    inset: 0,
-    display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'flex-end',
-    padding: '48px 16px 16px',
-    pointerEvents: 'none',
-    zIndex: 9000,
-  },
-  dialog: {
-    ...shared.dialog,
-    pointerEvents: 'auto',
-    width: 'min(980px, 72vw)',
-    maxHeight: 'calc(100vh - 80px)',
-    resize: 'both',
-  },
-  title: { fontSize: 16, fontWeight: 700 },
-  headerRight: { display: 'flex', alignItems: 'center', gap: 12 },
   autoOpen: { color: '#aaa', fontSize: 11, cursor: 'pointer' },
-  tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: '8px 0 4px', borderBottom: '1px solid #2a2a4a' },
-  tab: {
-    background: 'transparent',
-    border: 'none',
-    borderBottom: '2px solid transparent',
-    color: '#aaa',
-    padding: '4px 10px',
-    fontSize: 12,
-    cursor: 'pointer',
-  },
-  tabOn: {
-    background: '#22223a',
-    border: 'none',
-    borderBottom: '2px solid #7b68ee',
-    color: '#fff',
-    padding: '4px 10px',
-    fontSize: 12,
-    cursor: 'pointer',
-  },
   runLine: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  failedLine: { color: '#ff9a9a', margin: '2px 0', wordBreak: 'break-word' },
+  fold: { marginTop: 6 },
+  foldTitle: { color: '#8ab4ff', cursor: 'pointer', fontSize: 12 },
   fnName: { fontFamily: 'monospace', fontSize: 14, fontWeight: 700 },
   select: {
     background: '#15152a',
@@ -56,15 +20,13 @@ export const styles: Record<string, CSSProperties> = {
     fontSize: 11,
   },
   dim: { color: '#888', fontSize: 11 },
-  // The status banner: the run verdict at a glance (its colours are the
-  // popup's TONE_STYLE), the legend on hover, the step's reasons under it.
-  banner: { margin: '10px 0 6px', padding: '8px 12px', borderRadius: 6 },
+  // The status banner: the run verdict at a glance (its colours are
+  // LastRun's TONE_STYLE), the legend on hover.
+  banner: { margin: '6px 0', padding: '4px 10px', borderRadius: 6 },
   bannerHead: { display: 'flex', alignItems: 'center', gap: 10, cursor: 'help' },
-  bannerGlyph: { fontSize: 26, lineHeight: 1, fontWeight: 700 },
-  bannerLabel: { fontSize: 18, fontWeight: 700 },
+  bannerGlyph: { fontSize: 18, lineHeight: 1, fontWeight: 700 },
+  bannerLabel: { fontSize: 14, fontWeight: 700 },
   bannerInfo: { fontSize: 12, opacity: 0.7 },
-  bannerLine: { marginTop: 4, fontSize: 12, color: '#ddd' },
-  bannerReason: { marginTop: 2, fontSize: 12 },
   // "Changed schema key combinations".
   changeHeadline: { fontSize: 13, fontWeight: 700, color: '#7dd3fc' },
   added: { color: '#8ef0a8', margin: '2px 0', wordBreak: 'break-word' },

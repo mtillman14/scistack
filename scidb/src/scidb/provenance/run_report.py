@@ -136,17 +136,17 @@ class RunReport:
     marks: list[dict]
     attention: list[Attention] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    #: "Did it work?": ``scidb.provenance.status.run_verdict``'s dict, or
-    #: None when it could not be computed (a note says why).
-    verdict: dict | None = None
     #: "Changed schema key combinations": ``scidb.provenance.combo_changes``.
     combo_changes: dict | None = None
     #: "What looks odd?": the anomaly findings the run stored.
     findings: list[dict] = field(default_factory=list)
+    #: Where the run produced nothing, by reason, failures first:
+    #: [{status, status_label, reason, count, locations (at most 20)}].
+    not_produced: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
-            "verdict": self.verdict,
+            "not_produced": list(self.not_produced),
             "combo_changes": self.combo_changes,
             "findings": list(self.findings),
             "verdict_legend": verdict_legend(),
@@ -399,8 +399,8 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
         )
     attention = _summary_attention(db, summary, graph, outputs)
     scope = sorted({i["variable"] for i in inputs if i["kind"] == INPUT_VARIABLE})
-    verdict, changes, findings = _did_it_work(db, summary, notes, scope)
-    t_verdict = time.perf_counter()
+    changes, findings = _changes_and_findings(db, summary, notes, scope)
+    t_changes = time.perf_counter()
     report = RunReport(
         summary=summary,
         run={**graph.run_row, "timestamp": _text(graph.run_row["timestamp"])},
@@ -411,13 +411,13 @@ def run_report(db: "DatabaseManager", run_id: str) -> RunReport:
         marks=marks,
         attention=attention,
         notes=notes,
-        verdict=verdict,
         combo_changes=changes,
         findings=findings,
+        not_produced=_not_produced(db, summary),
     )
     Log.info(
         f"[run_report] run={run_id} fn={summary.function_name}: "
-        f"verdict={(verdict or {}).get('word')} in {(t_verdict - t_cards) * 1000:.1f} ms; "
+        f"changes in {(t_changes - t_cards) * 1000:.1f} ms; "
         f"{len(graph.invocation_ids)} invocation(s), {len(inputs)} input(s), "
         f"{len(outputs)} output(s), {len(exclusions)} exclusion(s), "
         f"{len(attention)} attention item(s); graph "
@@ -431,21 +431,17 @@ def _text(value: Any) -> Any:
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
-def _did_it_work(db: "DatabaseManager", summary: RunSummary, notes: list[str], scope: list[str]):
-    """The report's first three sections: the verdict's reasons
-    (``status.run_verdict``), the changed combinations (``combo_changes``,
-    with the step's input variables as exclusion scopes) and the findings. A
-    section that cannot be computed becomes a note, never a refused report."""
+def _changes_and_findings(db: "DatabaseManager", summary: RunSummary, notes: list[str], scope: list[str]):
+    """The changed combinations (``combo_changes``, with the step's input
+    variables as exclusion scopes) and the findings. A section that cannot be
+    computed becomes a note, never a refused report.
+
+    How the step stands today is not here: until 2026-12-23 the report also
+    carried ``status.run_verdict``, which judges the step NOW, so editing a
+    function changed what an old run's report said."""
     from scidb.provenance.combo_changes import combo_changes
     from scidb.provenance.findings import findings_of_run
-    from scidb.provenance.status import run_verdict
 
-    verdict = None
-    try:
-        verdict = run_verdict(db, summary.run_id).to_dict(location_limit=200)
-    except Exception as e:
-        Log.warn(f"[run_report] run={summary.run_id}: verdict not computed: {type(e).__name__}: {e}")
-        notes.append(f"The verdict could not be computed: {type(e).__name__}: {e}")
     changes = None
     try:
         changes = combo_changes(db, summary, scope).to_dict()
@@ -457,7 +453,7 @@ def _did_it_work(db: "DatabaseManager", summary: RunSummary, notes: list[str], s
     except Exception as e:
         Log.warn(f"[run_report] run={summary.run_id}: findings not read: {type(e).__name__}: {e}")
         found = []
-    return verdict, changes, found
+    return changes, found
 
 
 def _settings(duck, summary: RunSummary, graph: _RunGraph) -> dict:
@@ -1060,6 +1056,21 @@ def _outcome_rows(db: "DatabaseManager", summary: RunSummary, schema_keys: list[
             "outputs": {},
         })
     return out
+
+
+def _not_produced(db: "DatabaseManager", summary: RunSummary) -> list[dict]:
+    """:func:`_outcome_rows` grouped by reason, failures first, then the
+    largest group."""
+    groups: dict[tuple[str, str], dict] = {}
+    for row in _outcome_rows(db, summary, list(db.dataset_schema_keys)):
+        g = groups.setdefault((row["status"], row["reason"]), {
+            "status": row["status"], "status_label": row["status_label"],
+            "reason": row["reason"], "count": 0, "locations": [],
+        })
+        g["count"] += 1
+        if len(g["locations"]) < 20:
+            g["locations"].append(row["location"])
+    return sorted(groups.values(), key=lambda g: (g["status"] != FAILED, -g["count"]))
 
 
 def _is_dict_kind(profile: dict) -> bool:

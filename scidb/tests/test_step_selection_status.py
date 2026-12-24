@@ -95,7 +95,7 @@ def test_two_steps_that_share_one_variable_are_both_done(db, caplog):
     assert (a.word, a.needs_running, a.not_selected) == (st.SUCCEEDED, False, 2)
     assert (b.word, b.needs_running, b.not_selected) == (st.SUCCEEDED, False, 3)
     assert a.chip() == "◌ 2 not selected"
-    assert a.status_line().endswith("6 of 6 present · ◌ 2 not selected")
+    assert a.status_line().endswith("6 of 6 up to date · ◌ 2 not selected")
     assert a.to_dict()["not_selected"] == 2
     assert "2 expected location(s) not selected, e.g. subject=P5" in caplog.text
     assert set(_view(db).values()) == {st.PRESENT}

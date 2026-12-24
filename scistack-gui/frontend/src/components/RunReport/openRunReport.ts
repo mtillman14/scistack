@@ -1,7 +1,7 @@
 /**
- * Open the run report window on one stored run (the left panel's Runs tab,
+ * Open the step view on one stored run (the left panel's Runs tab,
  * double-click a card). The same window-event pattern as `openDataView`:
- * RunReportContext owns the window and listens for this event, and for the
+ * StepViewContext owns the view and listens for this event, and for the
  * `open_run_report` message the VS Code extension forwards from its side panel.
  */
 

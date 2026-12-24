@@ -150,6 +150,10 @@ class RunFailures:
         )
         return f"✗ {target}: {failure.reason[:500]}\n    {format_user_frame(failure.user_frame)}\n"
 
+    def first_reason(self) -> "str | None":
+        """Why it failed, when it did: the first group's reason."""
+        return next((str(g["reason"]) for g in self._groups if g.get("reason")), None)
+
     @property
     def failed_combos(self) -> int:
         return sum(g.get("count", 0) for g in self._groups)

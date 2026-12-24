@@ -54,7 +54,7 @@ from scistack_gui.domain.variant_resolver import (
 from scistack_gui.project.step_names import step_name_of
 from scistack_gui.services.run_failures import RunFailures, on_error_from_config
 from scistack_gui.services import where_service
-from scistack_gui.services.run_report_service import matlab_reports_since, reports_wire
+from scistack_gui.services.run_report_service import NOT_STARTED, matlab_reports_since, reports_wire, step_entry
 from scistack_gui.runtime.ws_hub import push_message
 
 # This logger is configured in server.py (FastAPI) / __main__.py (JSON-RPC)
@@ -1373,6 +1373,7 @@ def _report_run_done(run: _SingleRun, run_started_at: float) -> None:
                 "node_id": run.node_id,
                 "function_name": run.function_name,
                 "run_ids": run.report_run_ids,
+                "reason": run.run_failures.first_reason(),
             }]),
             # "▶ Try on…": what the run computed, nothing stored (GitHub #28).
             **({"try_results": run.try_results, "node_id": run.node_id}
@@ -1742,6 +1743,7 @@ def _run_pipeline_in_thread(
     report: list = []
     # Filled by run_pipeline even when a step raises (on_error="stop").
     report_sink: list = []
+    not_started: list = []
     pending_exc_text = ""
     run_failures = RunFailures(run_id)
     try:
@@ -1753,6 +1755,7 @@ def _run_pipeline_in_thread(
                 target=target,
                 skip_computed=skip_computed,
                 report_sink=report_sink,
+                not_started_sink=not_started,
                 hooks=LoopHooks(cancel_check=cancel_event.is_set),
             )
         if cancel_event.is_set():
@@ -1856,14 +1859,10 @@ def _run_pipeline_in_thread(
                 "failures": run_failures.to_wire(
                     sorted({e["tag"] for e in report if e.get("tag")})
                 ),
-                # One entry per step that left a stored run, in run order.
+                # One entry per step, in run order, those that never started too.
                 "reports": reports_wire([
-                    {
-                        "node_id": e.get("tag"),
-                        "function_name": e.get("step", ""),
-                        "run_ids": e.get("run_ids"),
-                    }
-                    for e in report
+                    *(step_entry(e) for e in report),
+                    *(step_entry({**e, "skip_reason": NOT_STARTED}) for e in not_started),
                 ]),
             }
         )

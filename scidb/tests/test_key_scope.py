@@ -250,6 +250,48 @@ def test_a_steps_verdict_counts_only_locations_inside_the_scope(db, rom_files):
     assert sum(o.counts["missing"] for o in inside.outputs) == 0
 
 
+class TestTheDataViewInsideAScope:
+    """2026-12-23: a 6MWT tab's data view marked every other task's locations
+    red. Its three kinds of column are built apart, so each is pinned."""
+
+    def _cells(self, db, name, scope=None):
+        from scidb.provenance.data_view import data_view
+
+        with scidb.within_key_scope(scope):
+            view = data_view(db, [name])
+        (col,) = view["columns"]
+        assert set(view["locations"]) == set(col["cells"])
+        return {k: c["state"] for k, c in col["cells"].items()}, view
+
+    def test_a_step_output(self, db, rom_files):
+        keys = ["subject", "session", "task"]
+        with scidb.within_key_scope({"task": "ROM"}):
+            for_each(read_text, {"filepath": rom_files}, [RomRaw], schema_keys=keys, db=db)
+            for_each(shout, {"text": RomRaw}, [RomParsed], schema_keys=keys, db=db)
+        inside, view = self._cells(db, "RomParsed", {"task": "ROM"})
+        assert inside and all("task=ROM" in k for k in inside)
+        assert view["within_text"] == "task = ROM"
+        everywhere, view = self._cells(db, "RomParsed")
+        assert any("task=6MWT" in k for k in everywhere), "the false alarms, with no scope"
+        assert view["within"] == {} and view["within_text"] == ""
+
+    def test_a_raw_variable(self, db):
+        WalkRaw.save(np.array([2.0]), subject="s1", session="E01", task="ROM", trial="1", db=db)
+        inside, _ = self._cells(db, "WalkRaw", {"task": "6MWT"})
+        assert inside and all("task=6MWT" in k for k in inside)
+        assert "present" in inside.values()
+
+    def test_data_another_function_or_a_hand_saved(self, db, rom_files):
+        keys = ["subject", "session", "task"]
+        with scidb.within_key_scope({"task": "ROM"}):
+            for_each(read_text, {"filepath": rom_files}, [RomRaw], schema_keys=keys, db=db)
+        RomRaw.save("by hand", subject="s1", session="E01", task="6MWT", db=db)
+        inside, _ = self._cells(db, "RomRaw", {"task": "ROM"})
+        assert inside and all("task=ROM" in k for k in inside)
+        everywhere, _ = self._cells(db, "RomRaw")
+        assert any("task=6MWT" in k and s == "present" for k, s in everywhere.items())
+
+
 def test_types_without_data_reads_within_the_scope(db):
     """2026-12-21: a run within task=6MWT is refused before it starts when an
     input has no data there; a value the database does not hold yet is fine

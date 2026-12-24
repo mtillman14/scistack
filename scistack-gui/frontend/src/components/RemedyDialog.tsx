@@ -1,7 +1,7 @@
 /**
  * RemedyDialog — a popup for a failure that carries a remedy: what went
  * wrong, where, and the ways to fix it. Opened by NodeFailuresContext when a
- * run ends with such a failure, or from the FailuresPanel's "How to fix…".
+ * run ends with such a failure, or from the step view's "How to fix…".
  *
  * Every word comes from the exception (e.g. scidb.DuplicateLocationError
  * .remedy); this component only lays it out and runs the step buttons.
@@ -11,6 +11,7 @@
 import { useState } from 'react'
 import { callBackend, isVSCodeMode } from '../api'
 import { useNodeFailures } from '../context/NodeFailuresContext'
+import { useStepView } from '../context/StepViewContext'
 import { RERUN_NODE_EVENT } from './DAG/runFailures'
 import type { RemedyStep, RerunNodeDetail } from './DAG/runFailures'
 import { dialog, dialogTitle, overlay } from './modalStyles'
@@ -100,12 +101,13 @@ function StepCard({ step, fnName, nodeId, dataColumns, onDone }: {
 }
 
 export default function RemedyDialog() {
-  const { remedy: target, closeRemedy, openPanel } = useNodeFailures()
+  const { remedy: target, closeRemedy } = useNodeFailures()
+  const { showFailures: openFailures } = useStepView()
   const remedy = target?.group.remedy
   if (!target || !remedy) return null
   const showFailures = () => {
     closeRemedy()
-    openPanel(target.nodeId)
+    openFailures(target.nodeId, target.group.fn_name)
   }
   const withColumns = remedy.items.some(i => i.differing_columns.length > 0)
   return (

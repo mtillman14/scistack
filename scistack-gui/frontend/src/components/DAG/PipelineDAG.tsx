@@ -54,7 +54,7 @@ import { SHOW_EXPECTED_LOCATIONS } from '../Expectation/expectationTypes'
 import { SHOW_LEGACY_DATA_ENTRIES, OPEN_PLOT_AT_EVENT, openDataView, type PlotAtRequest } from '../DataView/openDataView'
 import TryPopup, { type TryTarget } from '../DataView/TryPopup'
 import { ExpectationBadgesProvider, useExpectationBadgeFetch } from '../../context/ExpectationBadgesContext'
-import { useRunReport } from '../../context/RunReportContext'
+import { useStepView } from '../../context/StepViewContext'
 import { OPEN_DATA_PREVIEW_EVENT, type DataPreviewTarget } from '../DataPreview/dataPreview'
 import { OptionalArgumentPicker } from './OptionalArgumentPicker'
 import { optionalPorts, OPTIONAL_ARGS_ATTR, type OptionalPort } from './inputPorts'
@@ -146,7 +146,7 @@ export default function PipelineDAG() {
   const { setSelectedItem: setSidebarSelectedItem } = useSidebarSelection()
   const { currentScope, breadcrumb, descend, graphVersion, bumpGraph, getDirtyPatch } = useScope()
   const { requestPlan } = usePlanRun()
-  const { openForNode: openRunReport } = useRunReport()
+  const { openStep } = useStepView()
   const { clipboard, setClipboard } = useClipboard()
   const isFirstLoad = useRef(true)
   // Last mouse position over the canvas (screen coords) — Cmd/Ctrl+V has
@@ -1323,14 +1323,14 @@ export default function PipelineDAG() {
           <div style={styles.contextMenuDivider} />
           <button
             style={styles.contextMenuItem}
-            title="What this node's last run did: counts, settings, each input and output, NaNs"
+            title="What this step's last run did, and where its inputs and outputs stand now"
             onClick={() => {
-              openRunReport(contextMenu.fnLabel!, contextMenu.fnNodeId ?? null, contextMenu.fnOutputs)
+              openStep({ functionName: contextMenu.fnLabel!, nodeId: contextMenu.fnNodeId ?? null }, 'menu')
               setContextMenu(null)
             }}
             type="button"
           >
-            📋 Run report…
+            📋 Step view…
           </button>
           <button
             style={styles.contextMenuItem}

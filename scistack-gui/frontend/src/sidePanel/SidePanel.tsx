@@ -290,7 +290,7 @@ function RunsTab({ sessionId, graph, host }: { sessionId: string; graph: GraphPa
             key={r.run_id}
             data-testid="side-run-card"
             style={{ ...styles.card, ...(tone === 'ok' ? styles.cardGreen : tone === 'failed' ? styles.cardRed : {}) }}
-            title={`${r.status_line}\nDouble-click for the run report`}
+            title={`${r.status_line}\nDouble-click to open it in the step view`}
             onDoubleClick={() => host.openRunReport({ functionName: r.function_name, runId: r.run_id })}
           >
             <div style={styles.cardTitle}>

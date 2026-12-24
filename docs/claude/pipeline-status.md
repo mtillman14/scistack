@@ -16,12 +16,13 @@ The canvas colour follows this verdict too: `function-node-colour.md`.
 
 | Question | Surface | Owner |
 |---|---|---|
-| Did that step / run work? | node reason chip, run report "Did it work?", Activity Bar Steps tab | `scidb.provenance.status.step_status` / `run_verdict` |
+| Did that step / run work? | node reason chip and coverage bar, the step view's "Now", Activity Bar Steps tab | `scidb.provenance.status.step_status` |
+| What did one run do? | the step view's "Last run", the run summary (`run-report.md`) | `scidb.provenance.run_report` |
 | Why not, and where? | a reason → the data view filtered to those states | same |
 | What data do I have? | the data view (▦ Data), one column per variable; footer `present/expected` (expected = planned locations minus excluded); the rows are the locations the shown columns have cells at, in every view (`data_view._row_locations`, one rule): the full view lists every variable's planned locations at any depth, so "Expand all" shows every key's status as a focused view does, and focused on one variable it lists only that variable's locations (until 2026-12-08 the full view listed only `_schema` rows non-NULL at every key, so session-level data had no row: `.claude/plan-data-view-full-rows.md`). Variables in different planning groups: a variable whose keys have no values in a group plans nothing there (`·`); one planned in a group it is not part of reads ○ / ↓ there, rolled up on the group's row, where **Exclude <var> only…** marks the whole group ⊘ and uncounted (no new rule: the footer and step verdict read the same planned locations); a coarser variable on a finer row (subject-level on a trial row) shows its own cell DIMMED (`dataView.inheritedFrom`, the one owner; the tooltip and pane say where it is saved), since the data view has no iteration and the value is not saved per trial (2026-12-08); a column is listed at the keys its records are SAVED at (`status.saved_keys`: the step's level, or deeper for `distribute`, e.g. run per session, a row per trial); status plans those saved locations by THE rule (`status._at_saved_keys`, under each run location the step saved at), so a trial other data has but the output lacks is ∅ missing; its footer counts those cells (10 saved trials, trial 11 in RawEMG -> 10/11; excluded -> 10/10) and heads its column "status", with a "Data type:" line (`sciduckdb.describe_data_kind`, e.g. "dict of vectors") and a variant picker (`data_view._variant_choice`: the asked variant, else the one current variant, else all pooled; "Run report ▸" opens that variant's newest run) — see [data-view-variant-picker.md](data-view-variant-picker.md) | `scidb.provenance.data_view.data_view` |
 | What is the value here / what made it? | data view cell → right pane | `inspect.preview` + `data_view.cell_detail` |
-| What did this run add or remove, and why? | run report "Changed schema key combinations" | `scidb.provenance.combo_changes` |
-| Does anything look wrong? | ⚠ warning state, run report "What looks odd?" | `scidb.provenance.findings` |
+| What did this run add or remove, and why? | the step view, "Changed since the previous run" | `scidb.provenance.combo_changes` |
+| Does anything look wrong? | ⚠ warning state, the step view, "What looks odd?" | `scidb.provenance.findings` |
 | What is left out, why, since when? | ⊘ cells, tree "Exclusions (N)" | `scidb.store.exclusions` |
 | Is any of my data from old code? | variable chip "N outdated variants", Clean up outdated… | `inspect.variant_cards.variant_outdated` / `outdated_cleanup` |
 | Will my in-progress function work? | 🧪 Try on… (saves nothing) | `scidb.run.try_step` |
@@ -276,6 +277,18 @@ unchanged. `outdated_cleanup` lists every outdated card (unknown flags are
 never candidates) with its `delete_plan` counts and a warning on the default
 or pinned variant; the GUI deletes the ticked ones in one `delete_variant`
 call (`cleanup_outdated` handler): one tombstone, one Ctrl Z.
+
+## Counts per state, and "within" (2026-12-23)
+
+`StepVerdict.state_counts` is the number of planned locations in each state
+(`coverage_text()` in words). The node's coverage bar draws it
+(`stepVerdict.coverageParts`): green up to date (warnings included), yellow
+outdated, red failed, grey not there yet; excluded locations take no room.
+
+A step's "N of M up to date" leaves outdated data out; a data view column's
+`present/expected` footer counts it. So the step view's table has no footer.
+
+The data view is limited to the asking tab's key scope (`tab-scope.md`).
 
 ## GUI wiring
 

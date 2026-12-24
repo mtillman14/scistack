@@ -3,16 +3,14 @@
  *
  * Written by the two run-message consumers (FunctionNode for its own runs,
  * PipelineRunController for pipeline runs) through the pure rules in
- * DAG/runFailures.ts; read by the node badge and the FailuresPanel. The
- * extension's "Show failures" notification button opens the panel through
- * a `show_failures` message. A failure that carries a remedy (a structured
+ * DAG/runFailures.ts; read by the node badge and the step view
+ * (StepViewContext, which also answers the extension's "Show failures"). A failure that carries a remedy (a structured
  * explanation, e.g. a save refused for duplicate locations) also opens
  * RemedyDialog when its run ends; this context is the one place that decides.
  * See docs/claude/error-surfacing.md.
  */
 
 import { createContext, useCallback, useContext, useState } from 'react'
-import { useBackendMessage } from '../hooks/useBackendMessage'
 import {
   applyRunDone,
   clearNode,
@@ -27,10 +25,6 @@ interface NodeFailuresValue {
   runStarted: (nodeId: string) => void
   comboFailed: (nodeId: string, failure: SkipFailure | null | undefined) => void
   runDone: (params: Record<string, unknown>) => void
-  /** The node whose failures panel is open; '' = node-less, null = closed. */
-  openNodeId: string | null
-  openPanel: (nodeId: string) => void
-  closePanel: () => void
   /** The remedy popup on screen, or null. */
   remedy: RemedyTarget | null
   openRemedy: (nodeId: string, group: FailureGroup) => void
@@ -41,7 +35,6 @@ const NodeFailuresContext = createContext<NodeFailuresValue | null>(null)
 
 export function NodeFailuresProvider({ children }: { children: React.ReactNode }) {
   const [failures, setFailures] = useState<FailureState>({})
-  const [openNodeId, setOpenNodeId] = useState<string | null>(null)
   const [remedy, setRemedy] = useState<RemedyTarget | null>(null)
 
   const runStarted = useCallback((nodeId: string) => {
@@ -68,23 +61,13 @@ export function NodeFailuresProvider({ children }: { children: React.ReactNode }
     }
   }, [])
 
-  // The extension's notification button ("Show failures").
-  useBackendMessage(useCallback((msg) => {
-    const msgType = (msg.type ?? msg.method) as string
-    if (msgType !== 'show_failures') return
-    const params = (msg.params ?? msg) as Record<string, unknown>
-    setOpenNodeId(((params.node_id as string | null | undefined) ?? '') || '')
-  }, []))
-
-  const openPanel = useCallback((nodeId: string) => setOpenNodeId(nodeId), [])
-  const closePanel = useCallback(() => setOpenNodeId(null), [])
   const openRemedy = useCallback((nodeId: string, group: FailureGroup) => setRemedy({ nodeId, group }), [])
   const closeRemedy = useCallback(() => setRemedy(null), [])
 
   return (
     <NodeFailuresContext.Provider
       value={{
-        failures, runStarted, comboFailed, runDone, openNodeId, openPanel, closePanel,
+        failures, runStarted, comboFailed, runDone,
         remedy, openRemedy, closeRemedy,
       }}
     >

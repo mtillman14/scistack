@@ -64,12 +64,14 @@ class ListRunsQuery(BaseModel):
 
 
 class RunReportQuery(BaseModel):
-    # "list" (needs function_name), "summary" or "data" (need run_id).
+    # "list" (needs function_name), "summary" or "data" (need run_id), "runs" (needs run_ids).
     part: str
     function_name: str | None = None
     # With "list": only runs that wrote to one of these variable types.
     outputs: list[str] | None = None
     run_id: str | None = None
+    # With "runs": the runs whose stored counts to read, in this order.
+    run_ids: list[str] | None = None
     # With "data": only "computed", "failed" or "no_data" combinations.
     status: str | None = None
     limit: int = 2000
@@ -180,6 +182,7 @@ def _run_report(db, req: RunReportQuery) -> dict:
         function_name=req.function_name,
         outputs=req.outputs,
         run_id=req.run_id,
+        run_ids=req.run_ids,
         status=req.status,
         limit=req.limit,
     )
@@ -226,7 +229,7 @@ RUN_HANDLERS: tuple[Handler, ...] = (
     Handler("get_matlab_engine_status", "/matlab-engine", None, _get_matlab_engine_status, http_method="GET", **_NO_DB),
     Handler("restart_matlab_engine", "/matlab-engine/restart", None, _restart_matlab_engine, **_NO_DB, undoable=False),
     Handler("get_schema_level", "/schema-level", SchemaLevelRequest, _get_schema_level, undoable=False, shares_reads=True),
-    # One endpoint for the run report's three parts (list / summary / data).
+    # One endpoint for the run report's four parts (list / summary / data / runs).
     Handler("run_report", "/run-report", RunReportQuery, _run_report, http_errors=_RUN_REPORT_ERRORS, undoable=False, shares_reads=True),
     Handler("list_runs", "/runs", ListRunsQuery, _list_runs, http_method="GET", undoable=False),
     Handler("generate_matlab_command", None, MatlabCommandRequest, _generate_matlab_command, undoable=False),

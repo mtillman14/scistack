@@ -65,6 +65,21 @@ belongs on that input ("read from: task = MMT").
 next step would still skip the MMT records), a PathInput is shared by every
 tab that uses it, and "Within: task = 6MWT" would stop being true.
 
+### The Data view follows the scope too (2026-12-23)
+
+The Data popup and the step view show only locations inside the asking tab's
+scope; the header says "Within: task = 6MWT", with **Show everything** beside
+it in the popup. Before, a step run only for 6MWT had a red row for every Grip,
+MMT, Pinch and ROM location while its node said it was complete.
+
+Owner: `scidb.provenance.data_view._scope_filter`, passed to
+`status.location_status(location_filter=)`, which applies it to a step's own
+output, a raw variable, and data another function or a hand saved. The GUI only
+enters the scope (`step_status_service.data_view`). A command line has no tab,
+so it shows everything. The location picker (`provenance/locations.py`) also
+calls `location_status` and stays unlimited, because the filter is an argument.
+Test: `scidb/tests/test_key_scope.py::TestTheDataViewInsideAScope`.
+
 ### A scope value the database lacks
 
 Fine for a loader: its first save creates the value. A step that **reads**

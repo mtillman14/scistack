@@ -1,11 +1,10 @@
 /**
- * FailuresPanel â what failed on one function node in its last run, grouped
- * by reason: the exception, how many combos, which ones, and the traceback
- * with the user's frames shown and SciStack/library frames collapsed.
- * Clicking a frame opens the file at that line (VS Code) or shows the path.
- *
- * Opened from the node's red badge or the extension's "Show failures"
- * notification button (NodeFailuresContext). See docs/claude/error-surfacing.md.
+ * What failed in a run, one card per reason: the exception, how many combos,
+ * which ones, and the traceback with the user's frames shown and
+ * SciStack/library frames collapsed. Clicking a frame opens the file at that
+ * line (VS Code) or shows the path. Drawn in the step view's "Last run"; the
+ * tracebacks are only in memory (NodeFailuresContext), so an older run shows
+ * its reasons from the database instead. See docs/claude/error-surfacing.md.
  */
 
 import { useState } from 'react'
@@ -13,7 +12,6 @@ import { callBackend, isVSCodeMode } from '../api'
 import { useNodeFailures } from '../context/NodeFailuresContext'
 import { segmentFrames } from './DAG/runFailures'
 import type { FailureFrame, FailureGroup } from './DAG/runFailures'
-import { dialog, dialogTitle, overlay } from './modalStyles'
 
 function FrameLine({ frame }: { frame: FailureFrame }) {
   const [shown, setShown] = useState<string | null>(null)
@@ -36,7 +34,7 @@ function FrameLine({ frame }: { frame: FailureFrame }) {
         type="button"
         style={{ ...styles.frameLink, ...(user ? styles.frameUser : null) }}
         onClick={open}
-        title={user ? 'Open this line' : `${frame.origin} code â open this line`}
+        title={user ? 'Open this line' : `${frame.origin} code — open this line`}
       >
         {shortPath(frame.file)}:{frame.line} in {frame.function}
       </button>
@@ -63,7 +61,7 @@ function Traceback({ frames }: { frames: FailureFrame[] }) {
             style={styles.collapsed}
             onClick={() => setExpanded(prev => new Set(prev).add(i))}
           >
-            â¦ {seg.frames.length} {origins} frame{seg.frames.length === 1 ? '' : 's'} (show)
+            … {seg.frames.length} {origins} frame{seg.frames.length === 1 ? '' : 's'} (show)
           </button>
         )
       })}
@@ -110,41 +108,16 @@ function GroupCard({ group, nodeId }: { group: FailureGroup; nodeId: string }) {
   )
 }
 
-export default function FailuresPanel() {
-  const { failures, openNodeId, closePanel } = useNodeFailures()
-  if (openNodeId === null) return null
-  // '' (from a notification with no node) shows every node's failures.
-  const entries = openNodeId
-    ? [[openNodeId, failures[openNodeId]] as const]
-    : Object.entries(failures)
-  const groups = entries.flatMap(([, e]) => e?.groups ?? [])
-  const stopped = entries.some(([, e]) => e?.stopped)
-  const title = groups[0]?.fn_name ?? 'Run'
-  return (
-    <div style={overlay} onClick={closePanel}>
-      <div style={{ ...dialog, ...styles.panel }} onClick={e => e.stopPropagation()}>
-        <div style={dialogTitle}>
-          {title}: {groups.reduce((n, g) => n + g.count, 0)} failed combo(s)
-          {stopped ? ' â stopped at the first failure' : ''}
-        </div>
-        {groups.length === 0
-          ? <div style={styles.meta}>No failures recorded for this node's last run.</div>
-          : groups.map((g, i) => <GroupCard key={i} group={g} nodeId={openNodeId} />)}
-        <div style={styles.footer}>
-          <button type="button" style={styles.close} onClick={closePanel}>Close</button>
-        </div>
-      </div>
-    </div>
-  )
+export default function FailureGroups({ groups, nodeId }: { groups: FailureGroup[]; nodeId: string }) {
+  return <>{groups.map((g, i) => <GroupCard key={i} group={g} nodeId={nodeId} />)}</>
 }
 
 function shortPath(file: string): string {
   const parts = file.split(/[\\/]/)
-  return parts.length > 2 ? `â¦/${parts.slice(-2).join('/')}` : file
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : file
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  panel: { width: 'min(720px, 92vw)' },
   card: {
     border: '1px solid #4b2a2a',
     borderLeft: '3px solid #dc2626',
@@ -153,7 +126,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginBottom: 10,
     background: '#221722',
   },
-  // Who can fix it â the backend sends the wording (scistacklog.journal).
+  // Who can fix it — the backend sends the wording (scistacklog.journal).
   blame: { fontSize: 12, fontWeight: 600, color: '#fde68a', marginBottom: 2 },
   reasonRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' },
   excType: { fontFamily: 'monospace', fontWeight: 700, color: '#fca5a5' },
@@ -204,14 +177,5 @@ const styles: Record<string, React.CSSProperties> = {
     textDecoration: 'underline',
     cursor: 'pointer',
     margin: '2px 0',
-  },
-  footer: { display: 'flex', justifyContent: 'flex-end', marginTop: 8 },
-  close: {
-    background: '#2a2a4a',
-    color: '#eee',
-    border: '1px solid #444',
-    borderRadius: 4,
-    padding: '4px 12px',
-    cursor: 'pointer',
   },
 }

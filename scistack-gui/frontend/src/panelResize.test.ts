@@ -26,6 +26,11 @@ test('a left-edge handle grows the panel as it moves left', () => {
   assert.equal(dragWidth(300, 500, 550, 'left', limits), 250)
 })
 
+test('a top-edge handle grows the panel as it moves up', () => {
+  assert.equal(dragWidth(300, 500, 450, 'top', limits), 350)
+  assert.equal(dragWidth(300, 500, 550, 'top', limits), 250)
+})
+
 test('drags clamp to the limits', () => {
   assert.equal(dragWidth(300, 0, 10_000, 'right', limits), 600)
   assert.equal(dragWidth(300, 0, -10_000, 'right', limits), 200)

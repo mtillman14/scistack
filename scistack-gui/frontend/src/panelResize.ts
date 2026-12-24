@@ -1,5 +1,6 @@
 /**
- * The one owner of how a side panel's width follows a drag.
+ * The one owner of how a panel's size follows a drag: the width of a side
+ * panel, or the height of the one below the canvas (edge `top`).
  *
  * Every horizontally resizable side panel in the GUI — the canvas sidebar, the
  * Plot Studio controls and Saved-plots rails, the DAG pickers' sidebar — reads
@@ -10,7 +11,7 @@
  */
 
 /** Which edge of the panel carries the handle. */
-export type PanelEdge = 'left' | 'right'
+export type PanelEdge = 'left' | 'right' | 'top'
 
 export interface PanelLimits {
   /** The narrowest the panel may be dragged. */
@@ -35,7 +36,9 @@ export function clampWidth(px: number, limits: PanelLimits): number {
 
 /**
  * The width after the pointer moved from `startX` to `x`. A handle on the
- * panel's LEFT edge (a panel docked right) grows the panel as it moves left.
+ * panel's LEFT edge (a panel docked right) grows the panel as it moves left;
+ * one on its TOP edge (docked below) grows it as it moves up, with heights and
+ * y in place of widths and x.
  */
 export function dragWidth(
   startWidth: number,
@@ -44,7 +47,7 @@ export function dragWidth(
   edge: PanelEdge,
   limits: PanelLimits,
 ): number {
-  const delta = edge === 'left' ? startX - x : x - startX
+  const delta = edge === 'right' ? x - startX : startX - x
   return clampWidth(startWidth + delta, limits)
 }
 

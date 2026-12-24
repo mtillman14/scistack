@@ -30,7 +30,7 @@ export class FailureReporter implements vscode.Disposable {
     private readonly log: LogSink,
     /** `scistack.log` beside the database (scidb.log.log_path_for). */
     private readonly logPath: string,
-    /** Ask the canvas to open its failures panel on this node. */
+    /** Ask the canvas to open the step view on this node. */
     private readonly showFailures: (nodeId: string | undefined) => void,
   ) {
     this.collection = vscode.languages.createDiagnosticCollection(`scistack:${name}`);

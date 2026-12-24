@@ -12,9 +12,9 @@ exclusions in force, NaNs and other missing data. The point is verifying a run
 that "succeeded", so the report is read **from the database afterwards** (user
 decision): it describes what the run left behind.
 
-Failures keep their own surfaces (node badge, FailuresPanel, Problems,
-RemedyDialog; `error-surfacing.md`). The report lists failed and no-data
-locations as rows and links to them. There is no second failure popup.
+Failures also reach the node badge, Problems and RemedyDialog
+(`error-surfacing.md`). The report lists failed and no-data locations by
+reason (`not_produced`).
 
 ## Derived vs stored
 
@@ -81,8 +81,8 @@ records, variants and selectors, the others `values`), output cards (record
 counts, `data_kind` from `sciduckdb.describe_data_kind`, and `variants`: the
 variant cards holding this run's records, each with its V-number `label` from
 `variant_cards.card_label` and the `selection` the Data popup filters by),
-exclusions, marks, attention items that need no data, the step verdict's
-reasons, `combo_changes` (`scidb.provenance.combo_changes`, see
+exclusions, marks, attention items that need no data, `not_produced` (failed
+and no-data locations by reason, at most 20 each), `combo_changes` (`scidb.provenance.combo_changes`, see
 `pipeline-status.md`), the stored findings, and `verdict_legend`.
 
 **Run verdict** (`RunSummary.verdict`: ok / partial / failed / nothing_ran /
@@ -162,40 +162,52 @@ ISO strings from the same process.
 ## GUI
 
 * `services/run_report_service.py`: calls `Inspector` only. One handler,
-  `run_report`, with `part` = `list` / `summary` / `data` (`api/run.py`).
-* `run_done.reports = [{node_id, function_name, run_ids}]` in run order, only
-  entries with a stored run (`reports_wire`). Python single-node run: from
+  `run_report`, with `part` = `list` / `summary` / `data` / `runs` (the stored
+  counts of several run ids in one query, for the run summary).
+* `run_done.reports = [{node_id, function_name, run_ids, reason}]`: every
+  step the run covered, in run order (`reports_wire`). A step with no stored
+  run (never started, or failed before its first combination) has no `run_ids`
+  and a `reason`; steps a cancel or a raise kept from starting come from
+  `Pipeline.last_run_not_started`. Python single-node run: from
   `run_recorded`. Pipeline run: the step report's `tag` + `run_ids`. MATLAB
   (terminal watcher and sidecar): `matlab_reports_since(dispatched_at,
   node_id)` reads the MATLAB rows stored since dispatch, because the bridge
   runs in MATLAB's process and nothing tells the GUI their ids.
-* `context/RunReportContext.tsx` decides when the window opens;
-  `components/RunReport/` draws it. Layout (2026-12-02): run picker (opens
-  on the run asked for) and duration / origin / run id; a coloured **status
-  banner** (run verdict glyph + label + status line, the legend on hover,
-  the step verdict's reasons under it linking to the Data popup); Changed
-  schema key combinations; What looks odd?; Inputs (every kind, with a kind
-  badge); Outputs (data kind, shape per field group, the run's variant
-  V-numbers, **Open in Data ▸** per variant, which opens the Data popup on
-  that variable and variant); settings; exclusions. The per-combination
-  table was removed: the Data popup is the per-location view, and it is
-  variant-aware (its variant picker defaults to the current variant and
-  links back to that variant's newest run report). Rules in `runReportTypes.ts` (unit-tested):
-  `tabsToOpen` (a step where **nothing ran** always, first; the others only
-  with the switch on and something computed or already up to date), `tabsOf` (one tab per node, on its last stored run), `tabTone`,
-  `shouldAutoRead` (records read without asking up to 500 computed
-  combinations), `verdictTone`, `legendText`, `columnShapeText` /
-  `shapeLines`. Its tests run since 2026-12-02 (they were missing from
-  `tsconfig.test.json`).
-* Right-click a function node → **📋 Run report…**, or double-click a card in
-  the left panel's Runs tab (`openRunReport.ts`; VS Code relays it as
-  `side_open_run_report` → `open_run_report` to the canvas). The header tick
-  **Open after every run** is kept in the browser's localStorage (per VS Code
-  install, not per project). It is **off by default** (2026-12-02, user
-  decision): only a stored `'on'` turns it on (`parseAutoOpen`), since the
-  Runs tab now reaches every past run's report. It does not govern a step
-  where nothing ran: that one opens the window either way (2026-12-21).
-* The window has no backdrop, so the canvas stays usable.
+
+### The step view (2026-12-23, `.claude/plan-step-view.md`)
+
+A panel below the canvas (`components/StepView/`), one step at a time. It
+replaced the run report window and the Failures window. Two boxes, never mixed:
+
+| Box | Shows | Source |
+|---|---|---|
+| **Last run** (`LastRun.tsx`) | what one stored run did: its verdict and counts, failures and missing input data by reason (`not_produced`), what looks odd, what changed since the previous run, its inputs, outputs and settings; a picker for older runs | `run_report` parts `list`, `summary`, `data` |
+| **Now** (`StepNow.tsx`) | the database at this moment: the step's verdict, then its inputs and outputs side by side at every location the tab covers | `data_view` part `step` (`scidb.provenance.data_view.step_view`) |
+
+* **The report never says how the step stands today.** Until 2026-12-23 it
+  carried `status.run_verdict`, so editing a function made an old run's report
+  call its results outdated. One item is still judged now: `mixed_saves`.
+* **Now cannot disagree with the node.** The canvas build puts the question it
+  asked on the node (`data.judged_as`: outputs, own call sites, inputs, level,
+  selection); the step view sends it back and `step_status_service._judge`
+  answers both. Which call sites are a node's own is only known to a build.
+  A step that is not on the open canvas is judged over every use of the
+  function, and the box says so.
+* **Order and producers:** `pipelineTreeCore.stepsInOrder` (arrows and Steps
+  tab) and `inputSource` (a click on an input's heading) follow variables,
+  glue, merge and submodule nodes.
+* **Tracebacks are in memory only** (`NodeFailuresContext`), so they show for
+  a node's latest run while the page is open; an older run shows its stored
+  reasons and locations.
+* **Ways in** (`context/StepViewContext.tsx`): right-click → **📋 Step view…**;
+  the red badge; VS Code's "Show failures"; a Runs card's double-click
+  (`openRunReport.ts`; VS Code relays `side_open_run_report` →
+  `open_run_report`); while open, a click on another function node.
+* **After a run** it opens by itself: one step on that step, several on the
+  **run summary** (`runRows`: a line per stored run, plus the steps that left
+  none, with the reason). The tick **Open after every run** turns that off
+  (on by default, user decision 2026-12-23; kept in localStorage). A step
+  where nothing ran opens it either way (`opensByItself`).
 
 ## Zero combinations: why nothing ran
 
@@ -240,4 +252,6 @@ left nothing and nothing was up to date.
 | scifor (MATLAB) | `[matlab-events] token N: kept K skip event(s) + summary` / `events taken (mark M)` |
 | bridge | `[bridge] for_each_save: handle=N: no finished loop, run not recorded` |
 | GUI | `[run_thread] run recorded as <id>`; `[run_report] part=… in N ms` (`part=summary` names the verdict); `[run_report] MATLAB run dispatched … stored N run(s)` |
-| browser console | `[RunReport] run_done <id>: N tab(s), M summary(ies) read, every-run=…, opening K tab(s)` |
+| GUI | `[run_report] N of M step(s) left no stored run: […]`; `[step_view] <fn> node=…: <status line>` |
+| scidb | `[step_view] <fn>: …; N input column(s), …` and `[timing] step_view(<fn>)` |
+| browser console | `[StepView] open <node> from=<menu, arrow, input, badge, canvas, run, summary, runs tab>`; `[StepView] run_done <id>: N line(s), every-run=…, opening`; `[StepView] reply for … dropped` |

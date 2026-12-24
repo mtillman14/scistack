@@ -118,15 +118,16 @@ def test_left_panel_lists_runs_and_data(page, server):
     assert page.smoke_errors == [], page.smoke_errors
 
 
-def test_double_click_run_card_opens_run_report(page, server):
-    """Double-clicking a Runs card opens the run report window (the one a
-    run opens when it ends) on that stored run."""
+def test_double_click_run_card_opens_the_step_view(page, server):
+    """Double-clicking a Runs card opens the step view below the canvas on
+    that stored run, with what it did and how the step stands now."""
     open_canvas(page, server)
     panel = page.get_by_test_id("side-panel")
     panel.get_by_role("tab", name="Runs").click()
     run_card = panel.get_by_test_id("side-run-card").filter(has_text="smoke_double").first
     run_card.wait_for(timeout=STEP_TIMEOUT_MS)
     run_card.dblclick()
-    report = page.get_by_test_id("run-report")
-    report.wait_for(timeout=STEP_TIMEOUT_MS)  # visible, or this times out
+    page.get_by_test_id("step-last-run-body").wait_for(timeout=STEP_TIMEOUT_MS)
+    page.get_by_test_id("step-now-verdict").wait_for(timeout=STEP_TIMEOUT_MS)
+    assert page.get_by_test_id("step-name").inner_text() == "smoke_double"
     assert page.smoke_errors == [], page.smoke_errors

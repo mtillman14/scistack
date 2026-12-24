@@ -1317,16 +1317,9 @@
     },
     "DataViewQuery": {
       "properties": {
-        "call_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "everything": {
+          "default": false,
+          "type": "boolean"
         },
         "function_name": {
           "anyOf": [
@@ -1339,13 +1332,23 @@
           ],
           "default": null
         },
-        "outputs": {
+        "judged_as": {
           "anyOf": [
             {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+              "additionalProperties": true,
+              "tsType": "object",
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -5652,6 +5655,20 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             {
               "type": "null"

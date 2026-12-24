@@ -672,6 +672,9 @@ class Pipeline:
         # returned". "no_data" combos (no backing data for that schema-key
         # combination) are expected/benign and excluded from "failed".
         self.last_run_report: list[dict] = []
+        # The steps of that run that never started (it was cancelled, or an
+        # earlier step raised): [{"step", "tag", "label"}], in run order.
+        self.last_run_not_started: list[dict] = []
         _all_pipelines.append(self)
         for other in uses:
             self.use(other)
@@ -1365,6 +1368,10 @@ class Pipeline:
         # raises — on_error="stop" — still leaves the steps that ran, its own
         # entry included, readable by the caller.
         self.last_run_report = report
+        self.last_run_not_started = [
+            {"step": pairs[i][1].name, "tag": pairs[i][1].tag, "label": name}
+            for i, name in zip(order, names)
+        ]
         for pos, i in enumerate(order):
             if hooks is not None and hooks.cancelled():
                 Log.info(
@@ -1374,6 +1381,7 @@ class Pipeline:
                 results.extend([None] * (len(order) - pos))
                 break
             draft = draft_for is not None and i in draft_for
+            self.last_run_not_started.pop(0)
             results.append(
                 self._execute_step(pairs, i, skip_computed, draft, report=report, hooks=hooks)
             )

@@ -98,7 +98,7 @@ all_versions = list(RawSignal.load(subject=1, session="A", version="all"))
 from scidb.provenance.status import step_status
 
 v = step_status(db, filter_emg, [FilteredEMG])
-v.status_line()   # "✅ Succeeded · 40 of 40 present · ＋4 new to process"
+v.status_line()   # "✅ Succeeded · 40 of 40 up to date · ＋4 new to process"
 v.chip()          # the top reason: "✕ 3 failed", "↓ 2 missing input", "○ not run", ...
 ```
 

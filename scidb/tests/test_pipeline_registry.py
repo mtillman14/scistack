@@ -1556,6 +1556,7 @@ class TestCancel:
         pipe = self._two_steps(db)
         assert pipe.run_all(hooks=LoopHooks(cancel_check=lambda: True)) == [None, None]
         assert (halve.calls, mean_of.calls, pipe.last_run_report) == (0, 0, [])
+        assert [e["step"] for e in pipe.last_run_not_started] == ["halve", "mean_of"]
 
     def test_inside_a_step_keeps_what_finished_and_starts_no_other(self, db):
         pipe = self._two_steps(db)
@@ -1563,6 +1564,7 @@ class TestCancel:
         assert (halve.calls, mean_of.calls) == (2, 0)
         (entry,) = pipe.last_run_report
         assert entry["cancelled"] and entry["completed"] == 2
+        assert [e["step"] for e in pipe.last_run_not_started] == ["mean_of"]
         assert len(Filtered.load()) == 2
 
     def test_during_the_up_to_date_check(self, db, caplog):

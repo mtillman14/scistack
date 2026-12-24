@@ -56,7 +56,7 @@ scifor summary event ─┬─ scidb pipeline step report: entry.failures / entr
   frontend NodeFailuresContext            extension FailureReporter
   (rules: DAG/runFailures.ts)             (rules: runFailures.ts)
   - red "✗ N combos failed" badge         - Problems panel: one Error per reason
-  - FailuresPanel (traceback,               at user_frame; disposed with the session
+  - step view, Last run (traceback,         at user_frame; disposed with the session
     click → reveal_in_editor)             - error notification: Show failures / Open log
 ```
 
@@ -166,7 +166,7 @@ GUI manual checks: `docs/gui-manual-testing-todo.md` §0zzzzzzl.
 Plan: `.claude/scientist-facing-log-plan.md`. Every `ComboFailure` (and
 `FailureGroup.to_dict`) carries `blame`, `probable` and, on groups,
 `blame_label`, the display text worded by `scistacklog.journal.blame_headline`.
-The journal (`scistack.log`, see logging-architecture.md), the FailuresPanel
+The journal (`scistack.log`, see logging-architecture.md), the step view's
 label, the Problems entry and the error notification all show that label.
 None of them keeps its own copy of the wording.
 
@@ -210,7 +210,7 @@ ActionableError.remedy ─ scifor.failures.remedy_of (walks __cause__/__context_
                          OutputSaveError.remedy = first cause's)
   → ComboFailure.remedy → FailureGroup.to_dict()["remedy"] → run_done.failures
   → frontend firstRemedy (DAG/runFailures.ts) → NodeFailuresContext.remedy
-  → RemedyDialog (auto-opens on run_done; FailuresPanel "How to fix…" reopens)
+  → RemedyDialog (auto-opens on run_done; the step view's "How to fix…" reopens)
 ```
 
 - `action`: `"reveal_function"` → **Open <fn>** (`get_function_source` +

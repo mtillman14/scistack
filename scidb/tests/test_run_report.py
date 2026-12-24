@@ -198,6 +198,35 @@ class TestSummaryPart:
         assert failed and failed[0].severity == PROBLEM
         assert "too big" in failed[0].text
 
+    def test_what_was_not_produced_comes_by_reason_with_its_locations(self, db):
+        RepRaw.save(np.array([500.0, 1.0]), subject="S02", trial="2")
+        for_each(rep_fragile, {"signal": RepRaw}, [RepOut], **_grid())
+        report = run_report(db, _latest(db, rep_fragile))
+        groups = report.to_dict()["not_produced"]
+        failed = [g for g in groups if g["status"] == FAILED]
+        assert groups[0]["status"] == FAILED, "failures first"
+        assert sum(g["count"] for g in failed) == report.summary.failed
+        big = next(g for g in failed if "too big" in g["reason"])
+        assert {"subject": "S02", "trial": "2"} in big["locations"]
+        assert len(big["locations"]) == big["count"]
+
+    def test_editing_the_function_later_does_not_change_an_old_report(self, db):
+        """2026-12-23: the report carried today's verdict, so a code edit made
+        an old run's report say its results were outdated."""
+        for_each(rep_scale, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
+        run_id = _latest(db, rep_scale)
+        before = run_report(db, run_id).to_dict()
+
+        def edited(signal, gain, factor):
+            return signal * 2 + 1
+
+        edited.__name__ = "rep_scale"
+        for_each(edited, {"signal": RepRaw, "gain": RepGain, "factor": 3}, [RepOut], **_grid())
+        after = run_report(db, run_id).to_dict()
+        for part in ("summary", "not_produced", "combo_changes", "findings", "inputs", "settings"):
+            assert after[part] == before[part], part
+        assert "verdict" not in after
+
     def test_unknown_run(self, db):
         with pytest.raises(NotFoundError):
             run_report(db, "nope")

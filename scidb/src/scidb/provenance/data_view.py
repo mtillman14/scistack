@@ -100,6 +100,10 @@ def data_view(
     Focused on ONE variable, the reply's ``table`` is its values with each
     row's state (:func:`focused_table`); *where* (filter dicts) and
     *resolve_class* (name -> variable class) filter its rows.
+
+    Inside a key scope (``scidb.within_key_scope``: a tab stated
+    ``task = 6MWT``) only the scope's locations are listed, by the rule a
+    step's verdict uses; the reply's ``within`` holds it.
     """
     from scidb.model.figure_identity import is_figure_type
     from scidb.provenance.mixed import cleanup_of
@@ -127,11 +131,15 @@ def data_view(
         variants[order[0]] = variant["selected"] or {}
     columns = []
     table = None
+    location_filter = _scope_filter()
     timings: dict[str, float] = {}
     for name in order:
         t1 = time.perf_counter()
         try:
-            vs = st.location_status(db, name, variant=(variants or {}).get(name), fn_registry=fn_registry)
+            vs = st.location_status(
+                db, name, variant=(variants or {}).get(name), fn_registry=fn_registry,
+                location_filter=location_filter,
+            )
         except Exception as e:  # one column must never hide the others
             Log.warn(f"[data_view] {name}: {type(e).__name__}: {e}")
             columns.append({"variable": name, "error": f"{type(e).__name__}: {e}"})
@@ -144,14 +152,77 @@ def data_view(
         if variant is not None:
             table = focused_table(db, vs, where=where, resolve_class=resolve_class)
     focused = variables is not None
-    locations = _row_locations(columns, schema_keys)
+    reply = _reply(db, columns)
+    within = f" within {reply['within_text']}" if reply["within"] else ""
     Log.info(
-        f"[data_view] {len(columns)} column(s), {len(locations)} row location(s) "
-        f"({'focused on ' + str(order) if focused else 'every variable'})"
+        f"[data_view] {len(columns)} column(s), {len(reply['locations'])} row location(s) "
+        f"({'focused on ' + str(order) if focused else 'every variable'}){within}"
     )
-    orders, location_orders = _location_orders(db, locations, schema_keys)
     Log.timings("data_view", timings, extra=f"{len(columns)} column(s)", total=time.perf_counter() - t0)
+    return {**reply, "variant": variant, "table": table}
+
+
+def _scope_filter(locations=None):
+    """The ambient key scope (narrowed by a ``locations=`` selection) as the
+    ``LocationFilter`` a step's verdict uses; None when nothing narrows."""
+    from scidb.store import key_scope
+    from scifor.locations import LocationFilter
+
+    flt = LocationFilter.of(key_scope.with_scope(locations))
+    return None if flt.is_empty() else flt
+
+
+def step_view(
+    db: "DatabaseManager", verdict: "st.StepVerdict", *, fn_registry: dict | None = None, locations=None
+) -> dict:
+    """One step, its inputs and outputs side by side at each location.
+
+    *verdict* is the step's own (``status.step_status``), so the output
+    columns ARE the states it was judged by: a table of them cannot disagree
+    with the canvas node. An input's column answers "where is there data?"
+    (``status.location_status``), narrowed by the same key scope and
+    *locations* selection. The reply is :func:`data_view`'s shape, each
+    column with its ``role``, plus ``verdict``.
+    """
+    t0 = time.perf_counter()
+    schema_keys = list(db.dataset_schema_keys)
+    location_filter = _scope_filter(locations)
+    outputs = [vs for vs in verdict.outputs if vs.variable]
+    written = {vs.variable for vs in outputs}
+    timings: dict[str, float] = {}
+    columns = []
+    for name in dict.fromkeys(x for x in verdict.inputs if x not in written):
+        t1 = time.perf_counter()
+        try:
+            vs = st.location_status(db, name, fn_registry=fn_registry, location_filter=location_filter)
+            columns.append({**_column(vs, schema_keys), "role": "input"})
+        except Exception as e:  # one column must never hide the others
+            Log.warn(f"[step_view] {name}: {type(e).__name__}: {e}")
+            columns.append({"variable": name, "role": "input", "error": f"{type(e).__name__}: {e}"})
+        timings[name] = time.perf_counter() - t1
+    n_inputs = len(columns)
+    columns += [{**_column(vs, schema_keys), "role": "output"} for vs in outputs]
+    reply = _reply(db, columns)
+    Log.info(
+        f"[step_view] {verdict.function_name}: {verdict.status_line()}; {n_inputs} input column(s), "
+        f"{len(outputs)} output column(s), {len(reply['locations'])} row location(s)"
+    )
+    Log.timings(f"step_view({verdict.function_name})", timings, total=time.perf_counter() - t0)
+    return {**reply, "verdict": {**verdict.to_dict(location_limit=0), "outputs": []}}
+
+
+def _reply(db, columns: list[dict]) -> dict:
+    """What every view of *columns* carries: the rows, their key orders, the
+    legend and the key scope it was read in."""
+    from scidb.store import key_scope
+
+    schema_keys = list(db.dataset_schema_keys)
+    locations = _row_locations(columns, schema_keys)
+    orders, location_orders = _location_orders(db, locations, schema_keys)
+    within = key_scope.current()
     return {
+        "within": within,
+        "within_text": key_scope.describe(within) if within else "",
         "schema_keys": schema_keys,
         "glyphs": dict(st.GLYPHS),
         "labels": dict(st.LABELS),
@@ -162,8 +233,6 @@ def data_view(
         "orders": orders,
         "location_orders": location_orders,
         "columns": columns,
-        "variant": variant,
-        "table": table,
     }
 
 
@@ -356,7 +425,7 @@ def focused_table(
     without = sum(1 for key in cells if key not in values_by_cell)
     Log.info(
         f"[data_view] table {vs.variable}: {len(frame)} data row(s) in {len(cells)} cell(s) "
-        f"(+{without} cell(s) without data), {dropped} dropped (other variants), "
+        f"(+{without} cell(s) without data), {dropped} dropped (other variants, or outside the key scope), "
         f"{n_rows} row(s), {len(rows)} sent, truncated={n_rows > len(rows)}"
     )
     if where_counts is not None:

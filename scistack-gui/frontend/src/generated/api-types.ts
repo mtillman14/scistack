@@ -498,9 +498,10 @@ export interface CreateVariableRequest {
  * via the `definition` "DataViewQuery".
  */
 export interface DataViewQuery {
-  call_id?: string | null
+  everything?: boolean
   function_name?: string | null
-  outputs?: string[] | null
+  judged_as?: object | null
+  node_id?: string | null
   part: string
   record_ids?: string[] | null
   variable?: string | null
@@ -2020,6 +2021,7 @@ export interface RunReportQuery {
   outputs?: string[] | null
   part: string
   run_id?: string | null
+  run_ids?: string[] | null
   status?: string | null
 }
 /**

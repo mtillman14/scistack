@@ -203,9 +203,13 @@ class DataViewQuery(BaseModel):
     variables: list[str] | None = None
     #: {variable: branch_params_filter}: a column's chosen variant.
     variants: dict[str, dict[str, Any]] | None = None
+    #: With "view": every location, not only the asking tab's key scope.
+    everything: bool = False
     function_name: str | None = None
-    outputs: list[str] | None = None
-    call_id: str | None = None
+    #: With "step": the canvas node, and the question its verdict answered
+    #: (``node.data.judged_as``, step_status_service.attach_step_verdicts).
+    node_id: str | None = None
+    judged_as: dict[str, Any] | None = None
     variable: str | None = None
     #: With "cell": the cell's record ids.
     record_ids: list[str] | None = None
@@ -220,7 +224,8 @@ def _data_view(db, req: DataViewQuery) -> dict:
 
     return data_view(
         db, req.part, variables=req.variables, variants=req.variants,
-        function_name=req.function_name, outputs=req.outputs, call_id=req.call_id,
+        everything=req.everything, function_name=req.function_name,
+        node_id=req.node_id, judged_as=req.judged_as,
         variable=req.variable, record_ids=req.record_ids, where=req.where,
     )
 

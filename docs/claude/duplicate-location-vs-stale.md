@@ -84,7 +84,7 @@ before ANY write: table, schema ids, rows) → `DuplicateLocationError`.
 The exception owns all wording: `str(exc)` for terminal/MATLAB/journal, and
 `exc.remedy` for the GUI popup (title, explanation, duplicate locations with
 the columns that differ, two steps). Through `OutputSaveError` it also gets
-the usual red badge, FailuresPanel entry and toast. Plumbing:
+the usual red badge, step view entry and toast. Plumbing:
 `error-surfacing.md` §8.
 
 The two steps:

@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict.js'
+import { coverageParts, chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict.js'
 
 function verdict(over: Partial<StepVerdict> = {}): StepVerdict {
   return {
     function_name: 'f', word: 'succeeded', glyph: '✅', label: 'Succeeded',
-    status_line: '✅ Succeeded · 4 of 4 present', chip: '', new_chip: '', mixed_chip: '', mixed_variables: [], reasons: [],
+    status_line: '✅ Succeeded · 4 of 4 up to date', chip: '', new_chip: '', mixed_chip: '', mixed_variables: [], reasons: [],
     new: 0, warnings: 0, excluded: 0, not_selected: 0, counted: 4, present: 4, needs_running: false, ...over,
   }
 }
@@ -49,4 +49,14 @@ test('a reason opens the data view on the states that explain it', () => {
   assert.deepEqual(statesForReason('code_changed'), ['outdated'])
   assert.deepEqual(statesForReason('not_run'), ['not_run', 'new'])
   assert.deepEqual(statesForReason(undefined), [])
+})
+
+test('the coverage bar groups every state, and leaves excluded out', () => {
+  const at = (state_counts: Record<string, number>) => coverageParts({ state_counts } as unknown as StepVerdict)
+  assert.deepEqual(
+    at({ present: 3, warning: 1, outdated: 2, failed: 1, missing: 1, missing_input: 1, new: 1, not_run: 1, excluded: 9 }),
+    [{ tone: 'ok', count: 4 }, { tone: 'outdated', count: 2 }, { tone: 'failed', count: 1 }, { tone: 'absent', count: 4 }],
+  )
+  assert.deepEqual(at({ excluded: 2 }), [], 'nothing to count, no bar')
+  assert.deepEqual(coverageParts(undefined), [])
 })

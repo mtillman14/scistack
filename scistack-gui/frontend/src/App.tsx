@@ -11,6 +11,7 @@
  *   ├────────────────────────────────┤  screen    │
  *   │  PipelineDAG (RunsDock docked │  height)    │
  *   │  bottom-left)                 │             │
+ *   │  StepPanel, when open         │             │
  *   └───────────────────────────────┴─────────────┘
  *
  * The header and HypothesisTabs live INSIDE the dagArea column (not
@@ -60,10 +61,9 @@ import ResizeHandle, { useResizablePanel } from "./components/ResizeHandle";
 import PipelineRunController from "./components/PipelineRunController";
 import { RunLogProvider } from "./context/RunLogContext";
 import { NodeFailuresProvider } from "./context/NodeFailuresContext";
-import FailuresPanel from "./components/FailuresPanel";
 import RemedyDialog from "./components/RemedyDialog";
-import { RunReportProvider } from "./context/RunReportContext";
-import RunReportPopup from "./components/RunReport/RunReportPopup";
+import { StepViewProvider } from "./context/StepViewContext";
+import StepPanel from "./components/StepView/StepPanel";
 import { SelectedNodeProvider } from "./context/SelectedNodeContext";
 import { SidebarSelectionProvider } from "./context/SidebarSelectionContext";
 import { ScopeProvider } from "./context/ScopeContext";
@@ -438,7 +438,7 @@ export default function App() {
   return (
     <RunLogProvider>
       <NodeFailuresProvider>
-      <RunReportProvider>
+      <StepViewProvider>
       <SelectedNodeProvider>
         <SidebarSelectionProvider>
         <ScopeProvider>
@@ -547,6 +547,7 @@ export default function App() {
                     <div style={styles.canvasWrap}>
                       <PipelineDAG />
                     </div>
+                    <StepPanel />
                   </div>
                   <ResizeHandle {...sidebarResize.handleProps} />
                   <div
@@ -558,9 +559,7 @@ export default function App() {
                 </div>
               </ReactFlowProvider>
               <PipelineRunController />
-              <FailuresPanel />
               <RemedyDialog />
-              <RunReportPopup />
               {pathsOpen && <PathsPopup section={pathsSection} onClose={() => setPathsOpen(false)} />}
               {inventoryOpen && (
                 <InventoryPopup schemaKeys={schema.keys} onClose={() => setInventoryOpen(false)} />
@@ -580,7 +579,7 @@ export default function App() {
         </ScopeProvider>
         </SidebarSelectionProvider>
       </SelectedNodeProvider>
-      </RunReportProvider>
+      </StepViewProvider>
       </NodeFailuresProvider>
     </RunLogProvider>
   );

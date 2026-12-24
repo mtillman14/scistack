@@ -1,6 +1,6 @@
 /**
  * Per-node failure state for the canvas: the red badge on a function node and
- * the failures panel it opens.
+ * the cards the step view shows.
  *
  * The wire shape is scifor's failure record (scifor/failures.py →
  * FailureGroup.to_dict), grouped by the backend

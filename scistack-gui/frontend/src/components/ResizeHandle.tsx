@@ -1,5 +1,6 @@
 /**
- * Click-and-drag horizontal resizing for a side panel.
+ * Click-and-drag resizing for a panel: a side panel's width, or (edge `top`)
+ * the height of a panel docked below. "Width" below means that size.
  *
  * `useResizablePanel` holds one panel's width; `ResizeHandle` is the strip you
  * drag. The width rule (direction, clamping, the stored value) is
@@ -74,14 +75,20 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
   widthRef.current = width
   const drag = useRef<{ startX: number; startWidth: number; max: number } | null>(null)
 
+  const vertical = edge === 'top'
+  const sizeOf = useCallback((el: Element | null | undefined) => {
+    const box = el?.getBoundingClientRect()
+    return vertical ? box?.height : box?.width
+  }, [vertical])
+
   const limitsNow = useCallback(() => {
-    const container = panelRef.current?.parentElement?.getBoundingClientRect().width ?? Infinity
+    const container = sizeOf(panelRef.current?.parentElement) ?? Infinity
     return { min, max: maxWidth(container, reserve) }
-  }, [min, reserve])
+  }, [min, reserve, sizeOf])
 
   const currentWidth = useCallback(
-    () => widthRef.current ?? panelRef.current?.getBoundingClientRect().width ?? min,
-    [min],
+    () => widthRef.current ?? sizeOf(panelRef.current) ?? min,
+    [min, sizeOf],
   )
 
   const commit = useCallback(
@@ -99,20 +106,20 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
       // Captured, so the drag keeps tracking over a plotly or React Flow
       // canvas that would otherwise swallow the moves.
       e.currentTarget.setPointerCapture(e.pointerId)
-      drag.current = { startX: e.clientX, startWidth: currentWidth(), max: limitsNow().max }
-      document.body.style.cursor = 'col-resize'
+      drag.current = { startX: vertical ? e.clientY : e.clientX, startWidth: currentWidth(), max: limitsNow().max }
+      document.body.style.cursor = vertical ? 'row-resize' : 'col-resize'
       document.body.style.userSelect = 'none'
     },
-    [currentWidth, limitsNow],
+    [currentWidth, limitsNow, vertical],
   )
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const d = drag.current
       if (!d) return
-      setWidth(dragWidth(d.startWidth, d.startX, e.clientX, edge, { min, max: d.max }))
+      setWidth(dragWidth(d.startWidth, d.startX, vertical ? e.clientY : e.clientX, edge, { min, max: d.max }))
     },
-    [edge, min],
+    [edge, min, vertical],
   )
 
   const endDrag = useCallback(
@@ -139,15 +146,16 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      const [back, forward] = vertical ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight']
+      if (e.key !== back && e.key !== forward) return
       e.preventDefault()
       const from = currentWidth()
-      const towardPanel = (e.key === 'ArrowLeft') === (edge === 'left')
+      const towardPanel = (e.key === back) === (edge !== 'right')
       const to = clampWidth(from + (towardPanel ? KEY_STEP_PX : -KEY_STEP_PX), limitsNow())
       setWidth(to)
       commit(Math.round(from), to, 'key')
     },
-    [commit, currentWidth, edge, limitsNow],
+    [commit, currentWidth, edge, limitsNow, vertical],
   )
 
   // A drag interrupted by unmount must not leave the whole page's cursor stuck.
@@ -161,13 +169,16 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
   const widthStyle: React.CSSProperties =
     width == null
       ? {}
-      : { width, flex: `0 0 ${width}px`, maxWidth: `calc(100% - ${reserve}px)`, minWidth: min }
+      : vertical
+        ? { height: width, flex: `0 0 ${width}px`, maxHeight: `calc(100% - ${reserve}px)`, minHeight: min }
+        : { width, flex: `0 0 ${width}px`, maxWidth: `calc(100% - ${reserve}px)`, minWidth: min }
 
   return {
     width,
     widthStyle,
     panelRef,
     handleProps: {
+      vertical,
       onPointerDown,
       onPointerMove,
       onPointerUp: endDrag,
@@ -179,6 +190,8 @@ export function useResizablePanel({ panel, edge, min, reserve }: ResizablePanelO
 }
 
 export interface ResizeHandleProps {
+  /** The strip lies above its panel and drags up and down. */
+  vertical?: boolean
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
   onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void
   onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void
@@ -187,15 +200,15 @@ export interface ResizeHandleProps {
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void
 }
 
-export default function ResizeHandle(handlers: ResizeHandleProps) {
+export default function ResizeHandle({ vertical = false, ...handlers }: ResizeHandleProps) {
   const [hot, setHot] = useState(false)
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={vertical ? 'horizontal' : 'vertical'}
       tabIndex={0}
       title="Drag to resize · double-click to reset"
-      style={{ ...handleStyle, ...(hot ? handleHotStyle : null) }}
+      style={{ ...handleStyle, ...(vertical ? handleVerticalStyle : null), ...(hot ? handleHotStyle : null) }}
       onPointerEnter={() => setHot(true)}
       onPointerLeave={() => setHot(false)}
       onFocus={() => setHot(true)}
@@ -218,6 +231,13 @@ const handleStyle: React.CSSProperties = {
   background: 'transparent',
   transition: 'background 120ms',
   outline: 'none',
+}
+
+const handleVerticalStyle: React.CSSProperties = {
+  width: 'auto',
+  height: 6,
+  margin: '-3px 0',
+  cursor: 'row-resize',
 }
 
 const handleHotStyle: React.CSSProperties = {

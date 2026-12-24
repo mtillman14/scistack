@@ -67,33 +67,62 @@ export interface StepRow {
   outputs: { variable: string; description: string }[]
 }
 
-/** Function nodes in pipeline order: a topological sort over the
- *  function → variable → function edges, ties by label. */
+/** The nodes feeding each node, nearest first, stopping at (and including)
+ *  the first node of a kind in *stopAt* on each path. */
+function upstreamOf(graph: GraphPayload, stopAt: ReadonlySet<string>): (id: string) => WireNode[] {
+  const byId = new Map((graph.nodes ?? []).map(n => [n.id, n]))
+  const sources = new Map<string, string[]>()
+  for (const e of graph.edges ?? []) {
+    if (!byId.has(e.source) || !byId.has(e.target)) continue
+    sources.set(e.target, [...(sources.get(e.target) ?? []), e.source])
+  }
+  return id => {
+    const seen = new Set<string>([id])
+    const out: WireNode[] = []
+    const queue = [...(sources.get(id) ?? [])]
+    while (queue.length) {
+      const next = queue.shift()!
+      if (seen.has(next)) continue
+      seen.add(next)
+      const node = byId.get(next)!
+      out.push(node)
+      if (!stopAt.has(node.type)) queue.push(...(sources.get(next) ?? []))
+    }
+    return out
+  }
+}
+
+const FUNCTION = new Set(['functionNode'])
+const PRODUCERS = new Set(['functionNode', 'pipelineNode', 'inputPortNode'])
+
+/** Where an input of a step comes from, on this canvas. */
+export type InputSource =
+  | { kind: 'step'; node: WireNode }
+  | { kind: 'elsewhere'; text: string }
+
+/** The step that made *variable* for the function node *nodeId*, followed
+ *  back through glue and merge nodes; or, in words, why there is none here. */
+export function inputSource(graph: GraphPayload, nodeId: string, variable: string): InputSource {
+  const upstream = upstreamOf(graph, PRODUCERS)
+  const node = upstream(nodeId).find(n => n.type === 'variableNode' && n.data.label === variable)
+  const made = node ? upstream(node.id).filter(n => PRODUCERS.has(n.type)) : []
+  const step = made.find(n => n.type === 'functionNode')
+  if (step) return { kind: 'step', node: step }
+  const inside = made.find(n => n.type === 'pipelineNode')
+  if (inside) return { kind: 'elsewhere', text: `${variable} is made inside the submodule ${inside.data.label ?? ''}. Double-click it on the canvas to go in.` }
+  if (made.length > 0) return { kind: 'elsewhere', text: `${variable} comes in through this submodule's input port ${made[0].data.label ?? ''}.` }
+  return { kind: 'elsewhere', text: `No step on this canvas makes ${variable}: it was saved by hand, or by code outside this canvas.` }
+}
+
+/** Function nodes in pipeline order: a topological sort over what feeds
+ *  what, through variables, glue, merge and submodule nodes; ties by label. */
 export function stepsInOrder(graph: GraphPayload): WireNode[] {
   const nodes = graph.nodes ?? []
   const fns = nodes.filter(n => n.type === 'functionNode')
-  const byId = new Map(nodes.map(n => [n.id, n]))
-  // fn -> fn edges through a variable.
-  const producers = new Map<string, Set<string>>() // variable id -> fn ids
-  const consumers = new Map<string, Set<string>>()
-  for (const e of graph.edges ?? []) {
-    const s = byId.get(e.source), t = byId.get(e.target)
-    if (!s || !t) continue
-    if (s.type === 'functionNode') {
-      if (!producers.has(t.id)) producers.set(t.id, new Set())
-      producers.get(t.id)!.add(s.id)
-    }
-    if (t.type === 'functionNode') {
-      if (!consumers.has(s.id)) consumers.set(s.id, new Set())
-      consumers.get(s.id)!.add(t.id)
-    }
-  }
-  const upstream = new Map<string, Set<string>>(fns.map(f => [f.id, new Set<string>()]))
-  for (const [varId, cons] of consumers) {
-    for (const c of cons) {
-      for (const p of producers.get(varId) ?? []) if (p !== c) upstream.get(c)?.add(p)
-    }
-  }
+  const walk = upstreamOf(graph, FUNCTION)
+  const upstream = new Map(fns.map(f => [
+    f.id, new Set(walk(f.id).filter(n => n.type === 'functionNode').map(n => n.id)),
+  ]))
   const out: WireNode[] = []
   const done = new Set<string>()
   const remaining = [...fns].sort((a, b) => (a.data.label ?? '').localeCompare(b.data.label ?? ''))

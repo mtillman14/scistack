@@ -37,8 +37,29 @@ export interface StepVerdict {
   not_selected: number
   counted: number
   present: number
+  /** Planned locations per state: the coverage bar. */
+  state_counts?: Record<string, number>
+  /** The same in words (scidb `StepVerdict.coverage_text`). */
+  coverage_text?: string
   needs_running: boolean
   notes?: string[]
+}
+
+/** The coverage bar's parts, left to right: up to date, outdated, failed, not
+ *  there yet. Excluded locations are not expected, so they take no room.
+ *  Empty = nothing to count, no bar. */
+export type CoverageTone = 'ok' | 'outdated' | 'failed' | 'absent'
+
+export function coverageParts(v: StepVerdict | null | undefined): { tone: CoverageTone; count: number }[] {
+  const n = v?.state_counts ?? {}
+  const sum = (...states: string[]) => states.reduce((t, s) => t + (n[s] ?? 0), 0)
+  const parts: { tone: CoverageTone; count: number }[] = [
+    { tone: 'ok', count: sum('present', 'warning') },
+    { tone: 'outdated', count: sum('outdated') },
+    { tone: 'failed', count: sum('failed') },
+    { tone: 'absent', count: sum('missing', 'missing_input', 'new', 'not_run') },
+  ]
+  return parts.filter(p => p.count > 0)
 }
 
 export type ChipTone = 'problem' | 'warning' | 'info' | 'none'

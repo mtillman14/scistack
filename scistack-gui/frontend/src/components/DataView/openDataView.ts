@@ -20,6 +20,8 @@ export interface DataViewRequest {
   states?: string[]
   /** The step whose chip was clicked, for the title. */
   functionName?: string | null
+  /** Every location, not only the asking tab's "Within: …". */
+  everything?: boolean
   /** Open "Clean up outdated…" straight away. */
   cleanup?: boolean
   /** Show one variant of the one variable shown: a variant card's

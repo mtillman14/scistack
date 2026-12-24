@@ -343,6 +343,11 @@ class StepVerdict:
     #: Counted locations (planned minus excluded minus new).
     counted: int = 0
     present: int = 0
+    #: ``{state: locations}``, the worst state per location across outputs:
+    #: the counts every number above comes from. Empty with no planned set.
+    state_counts: dict[str, int] = field(default_factory=dict)
+    #: The variables the step reads, in its own order.
+    inputs: list[str] = field(default_factory=list)
     #: Does this step need running? (red on the canvas)
     needs_running: bool = True
     outputs: list[VariableStatus] = field(default_factory=list)
@@ -395,10 +400,10 @@ class StepVerdict:
         return f"{REASON_GLYPHS[WARNING]} {n} {key if n == 1 else _plural(key)} mixed"
 
     def status_line(self) -> str:
-        """``✅ Succeeded · 40 of 40 present · ＋4 new to process``: THE line."""
+        """``✅ Succeeded · 40 of 40 up to date · ＋4 new to process``: THE line."""
         parts = [f"{self.glyph} {self.label}"]
         if self.counted:
-            parts.append(f"{self.present} of {self.counted} present")
+            parts.append(f"{self.present} of {self.counted} up to date")
         parts += [r.text() for r in self.reasons]
         if self.word != NOT_COMPLETE and self.warnings:
             parts.append(self._warnings_text())
@@ -411,6 +416,13 @@ class StepVerdict:
         if self.new:
             parts.append(f"＋{self.new} new to process")
         return " · ".join(parts)
+
+    def coverage_text(self) -> str:
+        """``state_counts`` in words: "14 up to date, 2 failed, 3 not run"."""
+        return ", ".join(
+            f"{self.state_counts[s]} {'up to date' if s == PRESENT else LABELS[s]}"
+            for s in STATES if self.state_counts.get(s)
+        )
 
     def to_dict(self, location_limit: int | None = 2000) -> dict:
         return {
@@ -434,6 +446,9 @@ class StepVerdict:
             "not_selected": self.not_selected,
             "counted": self.counted,
             "present": self.present,
+            "state_counts": dict(self.state_counts),
+            "coverage_text": self.coverage_text(),
+            "inputs": list(self.inputs),
             "needs_running": self.needs_running,
             "level": None if self.level is None else list(self.level),
             "level_rule": self.level_rule,
@@ -1768,6 +1783,7 @@ def verdict_of(
             where.setdefault(loc.outdated_by, []).append(loc.location)
         else:
             where.setdefault(loc.state, []).append(loc.location)
+    v.state_counts = {s: n for s, n in counts.items() if n}
     v.new = counts[NEW]
     v.warnings = counts[WARNING]
     if v.warnings:
@@ -1878,6 +1894,7 @@ def step_status(
     v.notes.extend(notes_of(v.mixed))
     v.level = step.level
     v.level_rule = step.level_rule
+    v.inputs = list(step.inputs)
     v.notes.extend(n for n in step.notes if n not in v.notes)
     # Each output's own notes (the planning-keys warnings: a group mixing
     # blank and named values, data at an excluded location) belong on the
@@ -2026,18 +2043,29 @@ def location_status(
     *,
     variant: dict | None = None,
     fn_registry: dict | None = None,
+    location_filter: Any = None,
 ) -> VariableStatus:
     """One variable's planned locations and states, as its producing step
     writes it (the data view's column). A variable no step produces (raw,
     manual) is judged at the keys its records carry: present or not, never
     "not run"-with-a-function. Data another function or a hand save put there
-    is present too (:func:`_add_data_saved_elsewhere`)."""
+    is present too (:func:`_add_data_saved_elsewhere`).
+
+    *location_filter* (a ``scifor.LocationFilter``, e.g. the tab's key scope):
+    only the locations it matches, whoever saved there."""
+    if location_filter is not None and location_filter.is_empty():
+        location_filter = None
     name = getattr(variable, "__name__", variable)
     producers = _producers(db._duck, name)
     if producers:
         fn_name = producers[0]
         step = _resolve_step(db, fn_name, [name], None, fn_registry, None, None)
-        vs = variable_status(db, step, name, variant=variant)
+        vs = variable_status(db, step, name, variant=variant, location_filter=location_filter)
+        if location_filter is not None:
+            vs.other_records = {
+                rid: other for rid, other in vs.other_records.items()
+                if location_filter.matches({k: v for k, v in other[1].items() if v is not None})
+            }
         _add_data_saved_elsewhere(db, vs, step)
         if len(producers) > 1:
             vs.notes.append(
@@ -2045,7 +2073,7 @@ def location_status(
                 f"judged as {fn_name} writes it (the newest)"
             )
         return vs
-    return _raw_status(db, name)
+    return _raw_status(db, name, location_filter)
 
 
 def _producers(duck, variable: str) -> list[str]:
@@ -2062,7 +2090,7 @@ def _producers(duck, variable: str) -> list[str]:
     return [r[0] for r in rows]
 
 
-def _raw_status(db, name: str) -> VariableStatus:
+def _raw_status(db, name: str, location_filter: Any = None) -> VariableStatus:
     from scidb.store.exclusions import governing_exclusions
 
     schema_keys = list(db.dataset_schema_keys)
@@ -2076,6 +2104,8 @@ def _raw_status(db, name: str) -> VariableStatus:
     from scidb.store.unrecorded import partial_keys
 
     planned = planned_locations(db, keys, variables=[name], own=_own_values(db, name, keys))
+    if location_filter is not None:
+        planned = [p for p in planned if location_filter.matches(p)]
     partial = set(partial_keys(db, [name], keys).get(name, ()))
     at_loc: dict[tuple, list[str]] = {}
     for rid, loc in records.items():

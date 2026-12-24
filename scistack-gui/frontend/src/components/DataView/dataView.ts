@@ -38,6 +38,8 @@ export interface DataKind {
 export interface Column {
   variable: string
   function_name?: string | null
+  /** In the step view's reply: which side of the step the variable is on. */
+  role?: 'input' | 'output'
   keys: string[]
   resolved: boolean
   cells: Record<string, Cell>
@@ -108,6 +110,9 @@ export interface DataViewReply {
   /** Each location's index into `orders`, parallel to `locations`. */
   location_orders?: number[]
   columns: Column[]
+  /** The tab's key scope the view was limited to, in words ("task = 6MWT");
+   *  '' = every location. Written by scidb (`store.key_scope.describe`). */
+  within_text?: string
   /** Focused on one variable: its variants and the one shown. */
   variant?: VariantChoice | null
   /** Focused on one variable: its values with each row's state. */

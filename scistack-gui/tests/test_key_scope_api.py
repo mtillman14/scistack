@@ -186,6 +186,20 @@ def test_a_canvas_save_is_all_or_nothing(client):
     assert "post" in names and "pre" not in names
 
 
+def test_the_data_view_shows_only_the_asking_tabs_locations(client, tab):
+    """2026-12-23: SegmentedEMG opened from the 6MWT tab (Within task=6MWT)
+    had a red row for each of the Grip, MMT, Pinch and ROM tasks."""
+    key_scope.set_key_scope(tab, {"session": ["post"]}, get_db())
+    body = {"part": "view", "variables": ["RawSignal", "FilteredSignal"], "_tab": tab}
+    seen = client.post("/api/data-view", json=body).json()
+    assert set(seen["locations"]) == {"subject=1|session=post", "subject=2|session=post"}
+    assert seen["within"] == {"session": ["post"]} and seen["within_text"] == "session = post"
+    every = client.post("/api/data-view", json={**body, "everything": True}).json()
+    assert len(every["locations"]) == 4 and every["within"] == {}
+    other = client.post("/api/data-view", json={**body, "_tab": "main"}).json()
+    assert len(other["locations"]) == 4, "a tab with no scope shows every location"
+
+
 class TestASubmoduleRunsWithinItsTab:
     """2026-12-21: loadDelsysEMGOneFile sat in preprocess_emg, inside
     segment_emg_joint_angles, on the 6MWT tab (Within task=6MWT). The run read

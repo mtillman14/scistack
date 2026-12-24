@@ -9,7 +9,7 @@
  */
 
 import { askConfirm, showMessage } from '../dialogs'
-import { chipKind, chipTone, statesForReason, verdictTitle, type StepVerdict } from './stepVerdict'
+import { chipKind, chipTone, coverageParts, statesForReason, verdictTitle, type CoverageTone, type StepVerdict } from './stepVerdict'
 import { columnChipTitle, filterGone, type UnusedSelection } from './columnChipTitle'
 import { describeColumnSelection, type SelectionLike } from '../Sidebar/columnSelectionText'
 import { withKeep } from '../Sidebar/keepFilter'
@@ -22,6 +22,7 @@ import type { SourceLocation } from '../SourceLocationDialog'
 import { useBackendMessage } from '../../hooks/useBackendMessage'
 import { useRunLog } from '../../context/RunLogContext'
 import { useNodeFailures } from '../../context/NodeFailuresContext'
+import { useStepView } from '../../context/StepViewContext'
 import { failedCount, RERUN_NODE_EVENT } from './runFailures'
 import type { RerunNodeDetail, SkipFailure } from './runFailures'
 import { useScope } from '../../context/ScopeContext'
@@ -135,6 +136,11 @@ function describeColumns(sel: SelectionLike | undefined): string | null {
 
 
 /** The reason chip's colours, by chipTone. */
+/** The run-state colours of the canvas, as solid fills. */
+const COVERAGE_COLORS: Record<CoverageTone, string> = {
+  ok: '#16a34a', outdated: '#eab308', failed: '#dc2626', absent: '#cbd5e1',
+}
+
 const CHIP_TONES: Record<string, React.CSSProperties> = {
   problem: { background: '#fef2f2', color: '#b91c1c', border: '1px solid #dc2626' },
   warning: { background: '#fffbeb', color: '#92400e', border: '1px solid #d97706' },
@@ -192,8 +198,10 @@ function PipelineFunctionNode({ id, data }: Props) {
   // in VS Code the source is revealed in the editor instead).
   const [sourceLoc, setSourceLoc] = useState<SourceLocation | null>(null)
   const { startRun, appendLine, finishRun, markCancelling, setRunMeta, updateProgress } = useRunLog()
-  // This node's failures from its last run (badge + FailuresPanel).
-  const { failures, runStarted, comboFailed, runDone, openPanel } = useNodeFailures()
+  // This node's failures from its last run (badge; the step view shows them).
+  const { failures, runStarted, comboFailed, runDone } = useNodeFailures()
+  const { showFailures } = useStepView()
+  const coverage = coverageParts(data.verdict)
   const nodeFailed = failedCount(failures[id])
   // Ref (not state) so the WebSocket handler always sees the current value
   // without waiting for a React re-render — critical when the pipeline
@@ -577,6 +585,19 @@ function PipelineFunctionNode({ id, data }: Props) {
         {data.label}
       </div>
 
+      {coverage.length > 0 && (
+        <div
+          style={styles.coverageBar}
+          data-testid="coverage-bar"
+          title={`${data.verdict?.coverage_text ?? ''}\nRight-click → Step view… to see where.`}
+        >
+          {coverage.map(p => (
+            <div key={p.tone} data-tone={p.tone} data-count={p.count}
+              style={{ flex: p.count, minWidth: 2, background: COVERAGE_COLORS[p.tone] }} />
+          ))}
+        </div>
+      )}
+
       {data.verdict && (data.verdict.chip || data.verdict.mixed_chip || data.verdict.new_chip) && (
         <div style={styles.verdictRow}>
           {data.verdict.chip && (
@@ -645,7 +666,7 @@ function PipelineFunctionNode({ id, data }: Props) {
           type="button"
           className="nodrag"
           style={styles.failedBadge}
-          onClick={e => { e.stopPropagation(); openPanel(id) }}
+          onClick={e => { e.stopPropagation(); showFailures(id, data.label) }}
           title="Show what failed in the last run, with the line that raised"
         >
           ✗ {nodeFailed} combo{nodeFailed === 1 ? '' : 's'} failed{failures[id]?.stopped ? ' (stopped)' : ''}
@@ -1168,6 +1189,7 @@ const styles: Record<string, React.CSSProperties> = {
     textTransform: 'uppercase',
     letterSpacing: 0.6,
   },
+  coverageBar: { display: 'flex', height: 4, borderRadius: 2, overflow: 'hidden', margin: '3px 0 1px', gap: 1 },
   verdictRow: { display: 'flex', gap: 4, justifyContent: 'center', margin: '0 auto 4px', flexWrap: 'wrap' },
   verdictChip: {
     padding: '0 8px',

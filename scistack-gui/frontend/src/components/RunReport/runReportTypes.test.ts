@@ -9,12 +9,11 @@ import {
   bytesText,
   durationText,
   locationsText,
+  opensByItself,
   parseAutoOpen,
   readReports,
   shouldAutoRead,
-  tabTone,
-  tabsOf,
-  tabsToOpen,
+  runRows,
   type RunReport,
   type RunReportData,
   type RunSummary,
@@ -32,71 +31,60 @@ function report(attention: RunReport['attention']): RunReport {
   return { summary: summary(), attention } as unknown as RunReport
 }
 
-test('run_done.reports is read defensively and an entry without a run is dropped', () => {
+test('run_done.reports is read defensively, and a step without a run keeps its reason', () => {
   assert.deepEqual(readReports(undefined), [])
   assert.deepEqual(readReports('x'), [])
   assert.deepEqual(
     readReports([
-      { node_id: 'n1', function_name: 'load', run_ids: ['a', 'b'] },
-      { node_id: 'n2', function_name: 'skip', run_ids: [] },
+      { node_id: 'n1', function_name: 'load', run_ids: ['a', 'b'], reason: null },
+      { node_id: 'n2', function_name: 'skip', run_ids: [], reason: 'Not started' },
       { node_id: '', function_name: 'loose', run_ids: ['c', null] },
       null,
     ]),
     [
-      { node_id: 'n1', function_name: 'load', run_ids: ['a', 'b'] },
-      { node_id: null, function_name: 'loose', run_ids: ['c'] },
+      { node_id: 'n1', function_name: 'load', run_ids: ['a', 'b'], reason: null },
+      { node_id: 'n2', function_name: 'skip', run_ids: [], reason: 'Not started' },
+      { node_id: null, function_name: 'loose', run_ids: ['c'], reason: null },
     ],
   )
 })
 
-test('a tab opens on the last stored run of its node, in run order', () => {
-  const tabs = tabsOf([
-    { node_id: 'n1', function_name: 'load', run_ids: ['a', 'b'] },
-    { node_id: 'n2', function_name: 'filter', run_ids: ['c'] },
-  ])
-  assert.deepEqual(tabs.map(t => [t.functionName, t.runId]), [['load', 'b'], ['filter', 'c']])
-})
+const entry = (id: string, run_ids: string[], reason: string | null = null) =>
+  ({ node_id: id, function_name: id, run_ids, reason })
 
-const tab = (runId: string) => ({ nodeId: null, functionName: runId, runId })
-const opened = (enabled: boolean, summaries: RunSummary[]) =>
-  tabsToOpen(enabled, summaries.map(s => tab(s.run_id)), summaries).map(t => t.runId)
-
-test('ticked, the window opens when something was computed or up to date', () => {
-  assert.deepEqual(opened(true, [summary()]), ['r1'])
-  assert.deepEqual(opened(true, [summary({ computed: 0, up_to_date: 3 })]), ['r1'])
-  assert.deepEqual(opened(true, [summary({ computed: 0, failed: 4, verdict: 'failed' })]), [])
-  assert.deepEqual(opened(true, []), [])
-  // One clean step is enough for a pipeline run with a failed step.
-  assert.deepEqual(
-    opened(true, [summary({ run_id: 'bad', computed: 0, failed: 4, verdict: 'failed' }), summary()]),
-    ['bad', 'r1'],
+test('the run summary has a line per stored run, and one for a step that left none', () => {
+  const rows = runRows(
+    [entry('load', ['a', 'b']), entry('late', [], 'Not started'), entry('filter', ['gone'])],
+    [summary({ run_id: 'b' }), summary({ run_id: 'a' })],
   )
+  assert.deepEqual(rows.map(r => [r.functionName, r.runId, r.summary?.run_id ?? null, r.reason]), [
+    ['load', 'a', 'a', null], ['load', 'b', 'b', null],
+    ['late', null, null, 'Not started'], ['filter', 'gone', null, null],
+  ])
 })
 
-test('a step where nothing ran always opens the window, first', () => {
+test('ticked, the step view opens after every run', () => {
+  const rows = (...s: RunSummary[]) => runRows(s.map(x => entry(x.run_id, [x.run_id])), s)
+  assert.equal(opensByItself(true, rows(summary())), true)
+  assert.equal(opensByItself(true, rows(summary({ computed: 0, failed: 4, verdict: 'failed' }))), true)
+  assert.equal(opensByItself(true, runRows([entry('late', [], 'Not started')], [])), true)
+  assert.equal(opensByItself(true, []), false)
+})
+
+test('unticked, only a step where nothing ran opens it', () => {
+  const rows = (...s: RunSummary[]) => runRows(s.map(x => entry(x.run_id, [x.run_id])), s)
   const zero = summary({ run_id: 'zero', total: 0, computed: 0, saved_records: 0, verdict: 'nothing_ran' })
   const failed = summary({ run_id: 'bad', computed: 0, failed: 4, verdict: 'failed' })
-  assert.deepEqual(opened(false, [zero]), ['zero'])
-  // Unticked: only the steps where nothing ran. Ticked: they come first.
-  assert.deepEqual(opened(false, [summary(), zero, failed]), ['zero'])
-  assert.deepEqual(opened(true, [summary(), zero]), ['zero', 'r1'])
-  assert.deepEqual(opened(false, [summary(), failed]), [])
+  assert.equal(opensByItself(false, rows(summary(), zero, failed)), true)
+  assert.equal(opensByItself(false, rows(summary(), failed)), false)
   // A summary that could not be read opens nothing.
-  assert.deepEqual(tabsToOpen(false, [tab('gone')], []), [])
+  assert.equal(opensByItself(false, runRows([entry('f', ['gone'])], [])), false)
 })
 
-test('opening after every run is off until it is ticked', () => {
-  assert.equal(parseAutoOpen(null), false)
+test('opening after every run is on until it is unticked', () => {
+  assert.equal(parseAutoOpen(null), true)
   assert.equal(parseAutoOpen('on'), true)
   assert.equal(parseAutoOpen('off'), false)
-})
-
-test('a tab is flagged by a problem from either part, and pending until read', () => {
-  assert.equal(tabTone(undefined), 'pending')
-  assert.equal(tabTone(report([])), 'ok')
-  assert.equal(tabTone(report([{ severity: 'note', kind: 'no_data', text: '', variable: null }])), 'ok')
-  const data = { attention: [{ severity: 'problem', kind: 'cells', text: 'NaN', variable: 'Out' }] } as unknown as RunReportData
-  assert.equal(tabTone(report([]), data), 'problem')
 })
 
 test('attention lists problems before notes across both parts', () => {

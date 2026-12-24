@@ -96,8 +96,13 @@ def test_view_part_carries_the_legend(client):
 
 def test_step_and_cell_parts(client):
     step = post(client, "/api/data-view", {"part": "step", "function_name": "bandpass_filter"})
-    assert step["word"] == "succeeded" and len(step["outputs"][0]["locations"]) == 4
-    rid = step["outputs"][0]["locations"][0]["record_ids"][0]
+    assert step["verdict"]["word"] == "succeeded"
+    assert [(c["variable"], c["role"]) for c in step["columns"]] == [
+        ("RawSignal", "input"), ("FilteredSignal", "output"),
+    ], "inputs beside outputs"
+    cells = step["columns"][1]["cells"]
+    assert len(cells) == 4 and set(step["locations"]) == set(cells)
+    rid = next(iter(cells.values()))["record_ids"][0]
     cell = post(client, "/api/data-view", {"part": "cell", "variable": "FilteredSignal", "record_ids": [rid]})
     (rec,) = cell["records"]
     assert rec["made_by"].startswith("made by bandpass_filter with low_hz=20 from RawSignal@")
@@ -109,15 +114,33 @@ def test_exclude_for_one_variable_reaches_the_step(client):
         "reason": "marked missing as expected", "variable": "RawSignal",
     })
     step = post(client, "/api/data-view", {"part": "step", "function_name": "bandpass_filter"})
-    loc = next(
-        l for l in step["outputs"][0]["locations"]
-        if l["location"] == {"subject": "1", "session": "pre"}
-    )
-    assert loc["state"] == "excluded"
-    assert loc["exclusion"]["inherited_from"] == "RawSignal"
+    out = next(c for c in step["columns"] if c["role"] == "output")
+    cell = out["cells"]["subject=1|session=pre"]
+    assert cell["state"] == "excluded" and "RawSignal" in cell["detail"]
     graph = client.get("/api/pipeline").json()
     assert [e["variable"] for e in graph["exclusions"]] == ["RawSignal"]
     assert _fn_node(graph)["data"]["verdict"]["chip"] == "⊘ 1 excluded"
+
+
+def test_the_step_view_and_the_node_answer_alike(client, caplog):
+    """The step view asks the node's own question (``judged_as``), so its
+    verdict is the node's, and its output cells are the states counted."""
+    node = _fn_node(client.get("/api/pipeline").json())
+    asked = node["data"]["judged_as"]
+    assert asked["outputs"] == ["FilteredSignal"] and len(asked["call_ids"]) == 1
+    with caplog.at_level("INFO"):
+        step = post(client, "/api/data-view", {
+            "part": "step", "function_name": "bandpass_filter", "node_id": node["id"], "judged_as": asked,
+        })
+    assert step["verdict"]["status_line"] == node["data"]["verdict"]["status_line"]
+    assert step["verdict"]["state_counts"] == node["data"]["verdict"]["state_counts"] == {"present": 4}
+    assert f"[step_view] bandpass_filter node={node['id']}: ✅ Succeeded" in caplog.text
+    # An instance that never ran is judged as such, whatever its sibling saved.
+    never = post(client, "/api/data-view", {
+        "part": "step", "function_name": "bandpass_filter", "node_id": node["id"],
+        "judged_as": {**asked, "call_ids": []},
+    })
+    assert never["verdict"]["state_counts"] == {"not_run": 4}
 
 
 def test_key_roles_round_trip(client):

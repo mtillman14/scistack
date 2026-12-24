@@ -1,0 +1,229 @@
+/**
+ * StepPanel — one step at a time, below the canvas
+ * (.claude/plan-step-view.md, docs/claude/run-report.md).
+ *
+ * Two boxes that are never mixed: LAST RUN (LastRun.tsx) is what one stored
+ * run did and does not change afterwards; NOW (StepNow.tsx) is the database at
+ * this moment. The arrows go through the open canvas's function nodes in
+ * pipeline order, selecting and centring each, so the right sidebar shows its
+ * settings. After a run of several steps the panel starts on the run summary,
+ * one line per step.
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEdges, useNodes, useReactFlow, type Node } from '@xyflow/react'
+import { useNodeFailures } from '../../context/NodeFailuresContext'
+import { useSelectedNode } from '../../context/SelectedNodeContext'
+import { useSidebarSelection } from '../../context/SidebarSelectionContext'
+import { useStepView, type OpenedFrom } from '../../context/StepViewContext'
+import { stepsInOrder, type GraphPayload, type WireNode } from '../../sidePanel/pipelineTreeCore'
+import { followSelection } from '../DAG/followSelection'
+import { OTHER_KEY } from '../DAG/runFailures'
+import FailureGroups from '../FailureGroups'
+import ResizeHandle, { useResizablePanel } from '../ResizeHandle'
+import { styles as report } from '../RunReport/runReportStyles'
+import { startedText, verdictTone, type RunRow } from '../RunReport/runReportTypes'
+import LastRun from './LastRun'
+import StepNow from './StepNow'
+
+const label = (n: WireNode | Node | undefined) => String((n?.data as { label?: unknown } | undefined)?.label ?? '')
+
+export default function StepPanel() {
+  const { view } = useStepView()
+  const resize = useResizablePanel({ panel: 'stepView', edge: 'top', min: 140, reserve: 200 })
+  const { getViewport, setViewport } = useReactFlow()
+  const open = view !== null
+  // Opening takes the bottom of the canvas: move what is drawn up by half of
+  // that, so what was in the middle stays in the middle; closing undoes it.
+  useLayoutEffect(() => {
+    if (!open) return
+    const half = (resize.panelRef.current?.getBoundingClientRect().height ?? 0) / 2
+    const shift = (dy: number) => {
+      const v = getViewport()
+      void setViewport({ ...v, y: v.y + dy })
+    }
+    shift(-half)
+    return () => shift(half)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  if (!view) return null
+  return (
+    <>
+      <ResizeHandle {...resize.handleProps} />
+      <div ref={resize.panelRef} style={{ ...styles.panel, ...resize.widthStyle }} data-testid="step-view" data-view={view}>
+        {view === 'run' ? <RunSummaryView /> : <StepView />}
+      </div>
+    </>
+  )
+}
+
+function PanelButtons() {
+  const { close, autoOpen, setAutoOpen } = useStepView()
+  return (
+    <span style={styles.right}>
+      <label style={report.autoOpen} title="Open this panel by itself when a run ends. A step where nothing ran opens it either way.">
+        <input type="checkbox" checked={autoOpen} onChange={e => setAutoOpen(e.target.checked)} />
+        {' '}Open after every run
+      </label>
+      <button style={report.closeBtn} onClick={close} title="Close" type="button">×</button>
+    </span>
+  )
+}
+
+const TONE_COLOR = { ok: '#6be16b', warn: '#f0c040', bad: '#ff9a9a', neutral: '#ccc' } as const
+
+function RunSummaryView() {
+  const { lastRun, openStep } = useStepView()
+  const { failures } = useNodeFailures()
+  const loose = failures[OTHER_KEY]?.groups ?? []
+  const started = lastRun?.find(r => r.summary?.started_at)?.summary?.started_at ?? null
+  const steps = new Set((lastRun ?? []).map(r => r.nodeId ?? r.functionName)).size
+  const glyph = (r: RunRow) => (r.runId ? r.summary?.verdict_glyph ?? '?' : '✕')
+  return (
+    <>
+      <div style={styles.header}>
+        <b>Run</b>
+        <span style={report.dim}>{lastRun ? `${started ? `${startedText(started)} · ` : ''}${steps} step(s)` : ''}</span>
+        <PanelButtons />
+      </div>
+      <div style={styles.scroll}>
+        {!lastRun && loose.length === 0 && <div style={report.hint}>No run has ended since this page was opened.</div>}
+        {(lastRun ?? []).map((r, i) => (
+          <button
+            key={`${r.runId ?? r.nodeId ?? r.functionName}:${i}`}
+            type="button"
+            style={styles.runRow}
+            data-testid="run-summary-row"
+            data-verdict={r.summary?.verdict ?? 'no_run'}
+            onClick={() => openStep({ nodeId: r.nodeId, functionName: r.functionName, runId: r.runId }, 'summary')}
+            title="Open this step"
+          >
+            <span style={{ color: TONE_COLOR[r.summary ? verdictTone(r.summary.verdict) : r.runId ? 'neutral' : 'bad'] }}>{glyph(r)}</span>
+            <span style={report.fnName}>{r.functionName}</span>
+            <span>{r.summary?.status_line ?? r.reason ?? 'Its counts could not be read. Open it to try again.'}</span>
+          </button>
+        ))}
+        <FailureGroups groups={loose} nodeId="" />
+      </div>
+    </>
+  )
+}
+
+function StepView() {
+  const { step, lastRun, openStep, showRun } = useStepView()
+  const nodes = useNodes()
+  const edges = useEdges()
+  const { fitView, setNodes } = useReactFlow()
+  const { selectedNode, setSelectedNode } = useSelectedNode()
+  const { setSelectedItem } = useSidebarSelection()
+
+  const graph = useMemo<GraphPayload>(() => ({ nodes: nodes as unknown as WireNode[], edges }), [nodes, edges])
+  const order = useMemo(() => stepsInOrder(graph), [graph])
+
+  // The step's node on the open canvas. A refresh can re-key it
+  // (followSelection). A Runs card names only the function: its node, when
+  // the canvas has exactly one.
+  const last = useRef<Node | null>(null)
+  const node = useMemo(() => {
+    if (!step) return null
+    const fns = nodes.filter(n => n.type === 'functionNode')
+    if (step.nodeId) {
+      const known = last.current?.id === step.nodeId ? last.current : null
+      return fns.find(n => n.id === step.nodeId) ?? (known ? followSelection(known, fns) : null)
+    }
+    const same = fns.filter(n => label(n) === step.functionName)
+    return same.length === 1 ? same[0] : null
+  }, [step, nodes])
+  useEffect(() => { if (node) last.current = node }, [node])
+
+  const go = useCallback((id: string, from: OpenedFrom) => {
+    const target = nodes.find(n => n.id === id)
+    if (!target) return
+    setNodes(prev => prev.map(n => (Boolean(n.selected) === (n.id === id) ? n : { ...n, selected: n.id === id })))
+    setSelectedNode(target)
+    setSelectedItem(null)
+    void fitView({ nodes: [{ id }], duration: 250, maxZoom: 1 })
+    openStep({ nodeId: id, functionName: label(target) }, from)
+  }, [nodes, setNodes, setSelectedNode, setSelectedItem, fitView, openStep])
+
+  // While the view is open it follows the node clicked on the canvas.
+  const followed = useRef(selectedNode?.id ?? null)
+  useEffect(() => {
+    const id = selectedNode?.id ?? null
+    if (id === followed.current) return
+    followed.current = id
+    if (selectedNode?.type === 'functionNode' && id && id !== node?.id) {
+      openStep({ nodeId: id, functionName: label(selectedNode) }, 'canvas')
+    }
+  }, [selectedNode, node, openStep])
+
+  if (!step) return null
+  const functionName = node ? label(node) : step.functionName
+  const at = node ? order.findIndex(n => n.id === node.id) : -1
+  const prev = at > 0 ? order[at - 1] : undefined
+  const next = at >= 0 ? order[at + 1] : undefined
+  const outputs = (node?.data as { judged_as?: { outputs?: string[] }; output_types?: string[] } | undefined)
+  // A step without a stored run, reached from the run summary: say why.
+  const why = lastRun?.find(r => !r.runId && (step.nodeId ? r.nodeId === step.nodeId : r.functionName === functionName))?.reason
+  const key = node?.id ?? step.nodeId ?? step.functionName
+  return (
+    <>
+      <div style={styles.header}>
+        <button type="button" style={styles.arrow} disabled={!prev} data-testid="step-prev"
+          onClick={() => prev && go(prev.id, 'arrow')} title={prev ? `Previous step: ${label(prev)}` : 'The first step'}
+        >◂ {prev ? label(prev) : ''}</button>
+        <span style={report.fnName} data-testid="step-name">{functionName}</span>
+        <button type="button" style={styles.arrow} disabled={!next} data-testid="step-next"
+          onClick={() => next && go(next.id, 'arrow')} title={next ? `Next step: ${label(next)}` : 'The last step'}
+        >{next ? label(next) : ''} ▸</button>
+        {at >= 0 && <span style={report.dim}>step {at + 1} of {order.length}</span>}
+        {lastRun && lastRun.length > 1 && (
+          <button type="button" style={report.linkBtn} onClick={showRun}>◂ Run summary</button>
+        )}
+        <PanelButtons />
+      </div>
+      <div style={styles.scroll}>
+        <div style={styles.box} data-testid="step-last-run">
+          <div style={styles.boxTitle}>Last run</div>
+          {why && <div style={report.failedLine} data-testid="step-no-run">Its latest run stored nothing: {why}</div>}
+          <LastRun
+            key={key}
+            functionName={functionName}
+            nodeId={node?.id ?? step.nodeId}
+            outputs={outputs?.judged_as?.outputs ?? outputs?.output_types}
+            runId={step.runId ?? null}
+          />
+        </div>
+        <div style={{ ...styles.box, ...styles.now }} data-testid="step-now">
+          <div style={{ ...styles.boxTitle, color: '#0e7490' }}>Now</div>
+          <StepNow key={key} functionName={functionName} node={node} graph={graph} onGoTo={id => go(id, 'input')} />
+        </div>
+      </div>
+    </>
+  )
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  panel: {
+    flex: '0 0 42%', minHeight: 0, display: 'flex', flexDirection: 'column',
+    background: '#1a1a2e', color: '#eee', borderTop: '1px solid #3a3a5a', fontSize: 12,
+  },
+  header: {
+    display: 'flex', alignItems: 'center', gap: 10, padding: '4px 10px', flexWrap: 'wrap',
+    borderBottom: '1px solid #2a2a4a', background: '#22223a',
+  },
+  right: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 },
+  arrow: {
+    background: 'transparent', border: '1px solid #3a3a5a', borderRadius: 4, color: '#8ab4ff',
+    cursor: 'pointer', fontSize: 12, padding: '2px 8px',
+  },
+  scroll: { flex: 1, minHeight: 0, overflow: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 8 },
+  box: { border: '1px solid #3a3a5a', borderRadius: 6, padding: '6px 10px', flexShrink: 0 },
+  // Light, like the Data popup its table comes from.
+  now: { background: '#fff', color: '#1f2937', borderColor: '#a5f3fc' },
+  boxTitle: { fontWeight: 700, fontSize: 11, letterSpacing: 0.6, textTransform: 'uppercase', color: '#9aa0ff' },
+  runRow: {
+    display: 'flex', gap: 10, alignItems: 'baseline', textAlign: 'left', background: 'transparent',
+    border: 'none', borderBottom: '1px solid #2a2a4a', color: '#ddd', padding: '5px 4px', cursor: 'pointer', fontSize: 12,
+  },
+}

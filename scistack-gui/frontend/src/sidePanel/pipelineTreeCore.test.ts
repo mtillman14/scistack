@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import * as assert from 'node:assert';
-import { exclusionRows, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore.js';
+import { exclusionRows, inputSource, stepRows, stepsInOrder, type GraphPayload } from './pipelineTreeCore.js';
 
 const graph: GraphPayload = {
   nodes: [
@@ -34,6 +34,56 @@ const graph: GraphPayload = {
 
 test('steps follow the pipeline, not the alphabet', () => {
   assert.deepStrictEqual(stepsInOrder(graph).map(n => n.data.label), ['z_filter', 'b_rms']);
+});
+
+const chain = (...middle: { id: string; type: string }[]): GraphPayload => {
+  const ids = ['fn__z', ...middle.map(m => m.id), 'fn__a'];
+  return {
+    nodes: [
+      { id: 'fn__a', type: 'functionNode', data: { label: 'a_last' } },
+      { id: 'fn__z', type: 'functionNode', data: { label: 'z_first' } },
+      ...middle.map(m => ({ ...m, data: { label: m.id } })),
+    ],
+    edges: ids.slice(1).map((target, i) => ({ source: ids[i], target })),
+  };
+};
+
+test('order follows glue, merge and submodule nodes', () => {
+  for (const type of ['glueNode', 'mergeNode', 'pipelineNode']) {
+    const g = chain({ id: 'V', type: 'variableNode' }, { id: 'mid', type }, { id: 'W', type: 'variableNode' });
+    assert.deepStrictEqual(stepsInOrder(g).map(n => n.data.label), ['z_first', 'a_last'], type);
+  }
+});
+
+test('a loop still lists every step once', () => {
+  const g = chain({ id: 'V', type: 'variableNode' });
+  g.edges!.push({ source: 'fn__a', target: 'fn__z' });
+  assert.strictEqual(stepsInOrder(g).length, 2);
+});
+
+test('an input leads to the step that made it, through glue and merge', () => {
+  const g = chain({ id: 'V', type: 'variableNode' }, { id: 'g', type: 'glueNode' }, { id: 'm', type: 'mergeNode' });
+  const from = inputSource(g, 'fn__a', 'V');
+  assert.strictEqual(from.kind === 'step' && from.node.id, 'fn__z');
+});
+
+test('an input no step here made says where it comes from', () => {
+  const text = (g: GraphPayload, v: string) => {
+    const s = inputSource(g, 'fn__a', v);
+    return s.kind === 'elsewhere' ? s.text : 'a step';
+  };
+  const inside = chain({ id: 'sub', type: 'pipelineNode' }, { id: 'W', type: 'variableNode' });
+  assert.match(text(inside, 'W'), /inside the submodule sub/);
+  const port: GraphPayload = {
+    nodes: [
+      { id: 'fn__a', type: 'functionNode', data: { label: 'a' } },
+      { id: 'V', type: 'variableNode', data: { label: 'V' } },
+      { id: 'p', type: 'inputPortNode', data: { label: 'emg' } },
+    ],
+    edges: [{ source: 'p', target: 'V' }, { source: 'V', target: 'fn__a' }],
+  };
+  assert.match(text(port, 'V'), /input port emg/);
+  assert.match(text({ ...port, edges: [port.edges![1]] }, 'V'), /saved by hand/);
 });
 
 test('a row carries the verdict words and the new chip', () => {

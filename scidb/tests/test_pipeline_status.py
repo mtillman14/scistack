@@ -271,6 +271,32 @@ class TestLocationStates:
         assert out[("S02", "t3")].missing_input == "PsRaw"
         assert out[("S02", "t1")].exclusion["reason"] == "sensor fell off"
 
+    def test_state_counts_add_up_to_the_planned_locations(self, states_db):
+        """The node's coverage bar draws these (2026-12-23)."""
+        v = st.step_status(states_db, ps_scale, [PsFilt])
+        assert v.state_counts == {
+            st.PRESENT: 2, st.OUTDATED: 1, st.NEW: 1, st.EXCLUDED: 1, st.MISSING_INPUT: 1,
+        }
+        assert sum(v.state_counts.values()) == len(v.outputs[0].locations)
+        assert v.to_dict()["state_counts"] == v.state_counts
+        assert v.coverage_text() == "2 up to date, 1 outdated, 1 missing input, 1 new, 1 excluded"
+
+    def test_step_view_puts_inputs_beside_outputs(self, states_db):
+        from scidb.provenance.data_view import step_view
+
+        v = st.step_status(states_db, ps_scale, [PsFilt])
+        view = step_view(states_db, v)
+        raw, filt = view["columns"]
+        assert (raw["variable"], raw["role"]) == ("PsRaw", "input")
+        assert (filt["variable"], filt["role"]) == ("PsFilt", "output")
+        assert view["verdict"]["status_line"] == v.status_line()
+        at = "subject=S02|trial=t3"
+        assert at in view["locations"]
+        assert filt["cells"][at]["state"] == st.MISSING_INPUT
+        assert raw["cells"].get(at, {}).get("state") != st.PRESENT, "why it is missing, one column left"
+        states = [c["state"] for c in filt["cells"].values()]
+        assert {s: states.count(s) for s in set(states)} == v.state_counts
+
     def test_each_state_agrees_with_check_combo_state(self, states_db):
         v = st.step_status(states_db, ps_scale, [PsFilt])
         expected = {
@@ -1097,7 +1123,7 @@ class TestComboChanges:
         assert added.reason == INCLUDED_AGAIN
         assert added.locations == [{"subject": "S02", "trial": "t1"}]
 
-    def test_run_report_leads_with_the_verdict(self, db):
+    def test_run_report_leads_with_what_changed(self, db):
         from scidb.provenance.run_report import run_report
         from scidb.provenance.run_summary import run_summaries
 
@@ -1105,8 +1131,7 @@ class TestComboChanges:
         _run()
         s = run_summaries(db._duck, "ps_scale", limit=1)[0]
         d = run_report(db, s.run_id).to_dict()
-        assert list(d)[:3] == ["verdict", "combo_changes", "findings"]
-        assert d["verdict"]["word"] == st.SUCCEEDED
+        assert list(d)[:3] == ["not_produced", "combo_changes", "findings"]
         assert d["combo_changes"]["variables"][0]["added"][0]["count"] == 2
         assert [e["verdict"] for e in d["verdict_legend"]][0] == "ok"
         assert d["summary"]["verdict_glyph"] == "✓"

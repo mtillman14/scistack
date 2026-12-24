@@ -3,11 +3,9 @@
  *
  * Every count, status label, sentence and attention item is the backend's
  * (scidb.provenance.run_report through `run_report`; docs/claude/run-report.md).
- * What lives here: which runs a `run_done` asks to be shown, whether the
- * window opens by itself, how a tab is flagged, and number formatting.
+ * What lives here: which runs a `run_done` asks to be shown, whether the step
+ * view opens by itself, and number formatting.
  */
-
-import type { StepVerdict } from '../DAG/stepVerdict'
 
 export interface RunSummary {
   run_id: string
@@ -122,14 +120,23 @@ export interface RunReport {
   marks: { variable: string; keys: Record<string, string>; expected: boolean; reason: string }[]
   attention: Attention[]
   notes: string[]
-  /** The step verdict's reasons (scidb.provenance.status.run_verdict). */
-  verdict?: StepVerdict | null
+  /** Where the run produced nothing, by reason, failures first. */
+  not_produced?: NotProduced[]
   /** "Changed schema key combinations" (scidb.provenance.combo_changes). */
   combo_changes?: ComboChanges | null
   /** "What looks odd?": the anomaly findings the run stored. */
   findings?: RunFinding[]
   /** Every run verdict's glyph, label and meaning: the banner's legend. */
   verdict_legend?: VerdictLegendEntry[]
+}
+
+export interface NotProduced {
+  status: 'failed' | 'no_data'
+  status_label: string
+  reason: string
+  count: number
+  /** At most 20 of them. */
+  locations: Record<string, string>[]
 }
 
 export interface ChangeGroup {
@@ -226,75 +233,58 @@ export interface RunReportData {
   notes: string[]
 }
 
-/** One function node a run covered that left a stored run (`run_done.reports`). */
+/** One function node a run covered (`run_done.reports`), in run order. */
 export interface ReportEntry {
   node_id: string | null
   function_name: string
+  /** Its stored runs; none when it left none, and `reason` says why. */
   run_ids: string[]
+  reason: string | null
 }
 
-/** One tab of the window: a function node, opened on one of its runs. */
-export interface ReportTab {
-  nodeId: string | null
-  functionName: string
-  /** The run to open on; null = the node's newest (a right-click). */
-  runId: string | null
-  /** The node's output variable types, to tell two nodes of one function apart. */
-  outputs?: string[]
-}
-
-/** `run_done.reports`, defensively: an older backend sends none. */
 export function readReports(raw: unknown): ReportEntry[] {
   if (!Array.isArray(raw)) return []
   const out: ReportEntry[] = []
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
     const e = item as Record<string, unknown>
-    const runIds = Array.isArray(e.run_ids) ? e.run_ids.filter((r): r is string => typeof r === 'string' && r !== '') : []
-    if (runIds.length === 0) continue
     out.push({
       node_id: typeof e.node_id === 'string' && e.node_id ? e.node_id : null,
       function_name: typeof e.function_name === 'string' ? e.function_name : '',
-      run_ids: runIds,
+      run_ids: Array.isArray(e.run_ids) ? e.run_ids.filter((r): r is string => typeof r === 'string' && r !== '') : [],
+      reason: typeof e.reason === 'string' && e.reason ? e.reason : null,
     })
   }
   return out
 }
 
-/** The tabs a finished run opens: one per function node, on its last stored
- * run (an EachOf leaves several; the picker reaches the others). */
-export function tabsOf(entries: ReportEntry[]): ReportTab[] {
-  return entries.map(e => ({
-    nodeId: e.node_id,
-    functionName: e.function_name,
-    runId: e.run_ids[e.run_ids.length - 1],
-  }))
+/** One line of the run summary: a stored run of a step (an EachOf leaves
+ *  several), or a step that left none. */
+export interface RunRow {
+  nodeId: string | null
+  functionName: string
+  runId: string | null
+  summary: RunSummary | null
+  reason: string | null
+}
+
+export function runRows(entries: ReportEntry[], summaries: RunSummary[]): RunRow[] {
+  const byRun = new Map(summaries.map(s => [s.run_id, s]))
+  return entries.flatMap((e): RunRow[] => {
+    const row = { nodeId: e.node_id, functionName: e.function_name, reason: e.reason }
+    if (e.run_ids.length === 0) return [{ ...row, runId: null, summary: null }]
+    return e.run_ids.map(runId => ({ ...row, runId, summary: byRun.get(runId) ?? null }))
+  })
 }
 
 /**
- * The tabs the window opens by itself when a run ends; none = it stays shut.
- *
- * A step whose verdict is "Nothing ran" (zero combinations, or no input data
- * at any of them) always opens it, ticked or not: nothing else on screen says
- * why (user decision 2026-12-21). Such steps come first, so the window opens
- * on one. The other steps join only with "Open after every run" ticked, and
- * open the window when something was computed or already up to date. Failed
- * runs keep their own surfaces (node badge, Failures panel).
+ * Whether the step view opens by itself when a run ends: with "Open after
+ * every run" ticked (the default, user decision 2026-12-23), always.
+ * Unticked, only for a step whose verdict is "Nothing ran": nothing else on
+ * screen says why (user decision 2026-12-21).
  */
-export function tabsToOpen(enabled: boolean, tabs: ReportTab[], summaries: RunSummary[]): ReportTab[] {
-  const byRun = new Map(summaries.map(s => [s.run_id, s]))
-  const nothingRan = (t: ReportTab) => t.runId != null && byRun.get(t.runId)?.verdict === 'nothing_ran'
-  const first = tabs.filter(nothingRan)
-  if (!enabled) return first
-  if (first.length === 0 && !summaries.some(s => s.computed + s.up_to_date > 0)) return []
-  return [...first, ...tabs.filter(t => !nothingRan(t))]
-}
-
-/** A tab is flagged when anything is marked "problem"; `pending` until read. */
-export function tabTone(report: RunReport | undefined, data?: RunReportData): 'pending' | 'problem' | 'ok' {
-  if (!report) return 'pending'
-  const items = [...report.attention, ...(data?.attention ?? [])]
-  return items.some(a => a.severity === 'problem') ? 'problem' : 'ok'
+export function opensByItself(enabled: boolean, rows: RunRow[]): boolean {
+  return rows.length > 0 && (enabled || rows.some(r => r.summary?.verdict === 'nothing_ran'))
 }
 
 /** Problems first, then notes; the backend's order within each. */
@@ -305,10 +295,9 @@ export function attentionOf(report: RunReport, data?: RunReportData): Attention[
 
 export const AUTO_OPEN_STORAGE_KEY = 'scistack.runReport.autoOpen'
 
-/** Off unless the user ticked it ("on"). Off by default since 2026-12-02:
- *  double-click a run in the left panel's Runs tab to see its report. */
+/** On unless the user unticked it ("off"). */
 export function parseAutoOpen(stored: string | null): boolean {
-  return stored === 'on'
+  return stored !== 'off'
 }
 
 /** Records are read without asking up to this many computed combinations. */

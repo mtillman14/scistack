@@ -7,7 +7,7 @@ statuses, and that ``run_done.reports`` names the stored run of a click.
 
 import time
 
-from scistack_gui.services.run_report_service import reports_wire
+from scistack_gui.services.run_report_service import NO_STORED_RUN, reports_wire
 from tests.run_wait import wait_for_runs
 
 
@@ -74,17 +74,32 @@ def test_errors_map_to_statuses(client):
     assert post(client, {"part": "data"}).status_code == 400
 
 
-def test_reports_wire_keeps_run_order_and_drops_unrecorded_steps():
+def test_reports_wire_keeps_run_order_and_says_why_a_step_has_no_run():
     wire = reports_wire([
         {"node_id": "n1", "function_name": "load", "run_ids": ["a"]},
-        {"node_id": "n2", "function_name": "matlab_step", "run_ids": []},
+        {"node_id": "n2", "function_name": "stopped", "run_ids": [], "reason": "no such file"},
         {"node_id": "n3", "function_name": "filter", "run_ids": ["b", None, "c"]},
         {"node_id": None, "function_name": "loose", "run_ids": None},
     ])
     assert wire == [
-        {"node_id": "n1", "function_name": "load", "run_ids": ["a"]},
-        {"node_id": "n3", "function_name": "filter", "run_ids": ["b", "c"]},
+        {"node_id": "n1", "function_name": "load", "run_ids": ["a"], "reason": None},
+        {"node_id": "n2", "function_name": "stopped", "run_ids": [], "reason": "no such file"},
+        {"node_id": "n3", "function_name": "filter", "run_ids": ["b", "c"], "reason": None},
+        {"node_id": None, "function_name": "loose", "run_ids": [], "reason": NO_STORED_RUN},
     ]
+
+
+def test_runs_part_reads_several_runs_in_the_order_asked(client, populated_db):
+    from scidb.provenance.run_summary import RunRecorder
+
+    r = RunRecorder("load_m")
+    r.observe({"event": "summary", "total": 3, "completed": 1, "skipped": 2, "no_data": 1})
+    second = r.finish(populated_db, output_types=["FilteredSignal"])
+    first = _latest(client)[-1]["run_id"]
+    body = post(client, {"part": "runs", "run_ids": [second, "gone", first]}).json()
+    assert [r["run_id"] for r in body["runs"]] == [second, first]
+    assert body["runs"][0]["status_line"] == "3 combinations: 1 computed, 1 failed, 1 no data."
+    assert post(client, {"part": "runs", "run_ids": []}).json() == {"runs": []}
 
 
 def test_run_done_names_the_stored_run(client, bp_node_id, monkeypatch):
@@ -145,13 +160,13 @@ def test_matlab_runs_since_dispatch_become_reports(client, populated_db):
 
     first = record("load_m")
     assert matlab_reports_since(before, "n1") == [
-        {"node_id": "n1", "function_name": "load_m", "run_ids": [first]},
+        {"node_id": "n1", "function_name": "load_m", "run_ids": [first], "reason": None},
     ]
     second = record("filter_m")
     # Two functions: a pipeline run, so no entry claims the node.
     assert matlab_reports_since(before, None) == [
-        {"node_id": None, "function_name": "load_m", "run_ids": [first]},
-        {"node_id": None, "function_name": "filter_m", "run_ids": [second]},
+        {"node_id": None, "function_name": "load_m", "run_ids": [first], "reason": None},
+        {"node_id": None, "function_name": "filter_m", "run_ids": [second], "reason": None},
     ]
     assert matlab_reports_since(time.time() + 60, "n1") == []
 

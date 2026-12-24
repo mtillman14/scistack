@@ -36,6 +36,48 @@ def _compact(v) -> dict:
     return d
 
 
+def _question(data: dict, sites) -> dict:
+    """What a canvas node's verdict is asked with, as plain data. It travels on
+    the node (``data.judged_as``) and the step view sends it back, so the view
+    asks what the node asked: which runs are its own (*sites*) is worked out
+    only by a canvas build."""
+    fn_name = data.get("label")
+    # output_classes (graph_builder owns it): the Variable class per handle.
+    # output_types are HANDLE names, which for MATLAB are signature params
+    # scidb never stored. A node built without it (a manual node that never
+    # ran) has Python-style handles.
+    outputs = list(data.get("output_classes") or data["output_types"])
+    return {
+        "function_name": fn_name,
+        "outputs": outputs,
+        "call_ids": None if sites is None else sorted(sites),
+        "inputs": {p: t for p, t in (data.get("input_params") or {}).items() if isinstance(t, str)},
+        "level": data.get("schemaLevel"),
+        # What every run of this node is limited to.
+        "locations": data.get("schemaSelection"),
+    }
+
+
+def _judge(db, question: dict, registry: dict):
+    """scidb's verdict for a :func:`_question`. The caller is inside the
+    node's key scope."""
+    from scidb import BaseVariable
+    from scidb.provenance.status import step_status
+
+    known = BaseVariable._all_subclasses
+    fn_name = question["function_name"]
+    return step_status(
+        db,
+        registry.get(fn_name) or fn_name,
+        outputs=question.get("outputs") or None,
+        call_id=question.get("call_ids"),
+        fn_registry=registry,
+        inputs={p: known[t] for p, t in (question.get("inputs") or {}).items() if t in known} or None,
+        level=question.get("level"),
+        locations=question.get("locations"),
+    )
+
+
 def attach_step_verdicts(
     db, nodes: list[dict], call_ids: "dict[str, set[str]]", facts=None,
 ) -> None:
@@ -47,9 +89,6 @@ def attach_step_verdicts(
     variable are judged apart.
     *facts*: the build's ``CanvasFacts``, read here when absent.
     *nodes* may sit on other canvases: each is judged by its own."""
-    from scidb import BaseVariable
-    from scidb.provenance.status import step_status
-
     t0 = time.perf_counter()
     fn_nodes = [
         n for n in nodes
@@ -71,34 +110,13 @@ def attach_step_verdicts(
         fn_name = data.get("label")
         t1 = time.perf_counter()
         try:
-            inputs = {
-                p: BaseVariable._all_subclasses[t]
-                for p, t in (data.get("input_params") or {}).items()
-                if isinstance(t, str) and t in BaseVariable._all_subclasses
-            }
-            # output_classes (graph_builder owns it): the Variable class per
-            # handle. output_types are HANDLE names, which for MATLAB are
-            # signature params scidb never stored. A node built without it
-            # (a manual node that never ran) has Python-style handles.
-            outputs = list(data.get("output_classes") or data["output_types"])
-            if outputs != list(data["output_types"]):
+            question = _question(data, call_ids[node["id"]])
+            data["judged_as"] = question
+            if question["outputs"] != list(data["output_types"]):
                 logger.debug("[step_status] %s (%s): handles %s -> classes %s",
-                             node["id"], fn_name, data["output_types"], outputs)
+                             node["id"], fn_name, data["output_types"], question["outputs"])
             with key_scope_service.node_scope(db, node["id"], stated_scopes, facts):
-                def judge(sites, fn_name=fn_name, outputs=outputs, inputs=inputs, data=data):
-                    return step_status(
-                        db,
-                        registry.get(fn_name) or fn_name,
-                        outputs=outputs,
-                        call_id=sites,
-                        fn_registry=registry,
-                        inputs=inputs or None,
-                        level=data.get("schemaLevel"),
-                        # What every run of this node is limited to.
-                        locations=data.get("schemaSelection"),
-                    )
-
-                v = judge(call_ids[node["id"]])
+                v = _judge(db, question, registry)
                 # A row is one call site. Most nodes have one, already judged.
                 by_site = {frozenset(call_ids[node["id"]]): v}
                 for row in data.get("variants") or []:
@@ -106,7 +124,7 @@ def attach_step_verdicts(
                         continue
                     site = frozenset([row["call_id"]])
                     if site not in by_site:
-                        by_site[site] = judge(site)
+                        by_site[site] = _judge(db, {**question, "call_ids": list(site)}, registry)
                     row["state"] = "red" if by_site[site].needs_running else "green"
             verdict = _compact(v)
             if data.get("disconnected"):
@@ -260,18 +278,22 @@ def data_view(
     *,
     variables: list[str] | None = None,
     variants: dict | None = None,
+    everything: bool = False,
     function_name: str | None = None,
-    outputs: list[str] | None = None,
-    call_id: str | None = None,
+    node_id: str | None = None,
+    judged_as: dict | None = None,
     variable: str | None = None,
     record_ids: list[str] | None = None,
     where: list[dict] | None = None,
 ) -> dict:
     """The reply for one *part*:
 
-    * ``view`` — every data-view column, its footer and the row locations;
-    * ``step`` — one step's verdict with its locations (the run report's
-      reasons and the Activity Bar tree's expansion);
+    * ``view`` — every data-view column, its footer and the row locations,
+      within the asking tab's key scope unless *everything*;
+    * ``step`` — one step's verdict, and its inputs and outputs side by side
+      at each location (the step view's "Now"). *judged_as* is the canvas
+      node's own question (:func:`_question`); without it, every use of
+      *function_name* is judged together;
     * ``outdated`` — one variable's cards, outdated or not;
     * ``cleanup_plan`` — every outdated variant with what deleting it removes;
     * ``roles`` — each schema key's role (crossed / planning / ragged) and
@@ -311,23 +333,32 @@ def data_view(
         fns = {p for n in names for p in _producers(duck, n)[:1]}
         # None (not the full list) for "every variable": scidb then lists every
         # saved location as a row, not only the shown columns' cells.
+        import scidb
+        from scistack_gui.domain.tabs import current_tab
+        from scistack_gui.services import key_scope_service
         from scistack_gui.services.where_service import _variable_class
 
-        out = insp.data_view(
-            variables or None, fn_registry=_status_registry(db, fns), variants=variants,
-            where=where, resolve_class=_variable_class,
-        )
+        # The tab's key scope, as its runs and its nodes' verdicts use: until
+        # 2026-12-23 a 6MWT tab's view marked every other task's locations red.
+        scope = {} if everything else key_scope_service.pipeline_values(db, current_tab())
+        with scidb.within_key_scope(scope):
+            out = insp.data_view(
+                variables or None, fn_registry=_status_registry(db, fns), variants=variants,
+                where=where, resolve_class=_variable_class,
+            )
     elif part == "step":
         if not function_name:
             raise ValueError("data_view part 'step' needs a function_name")
+        from scistack_gui.services import key_scope_service
+
         registry = _status_registry(db, [function_name])
-        v = insp.step_status(
-            registry.get(function_name) or function_name,
-            outputs or None,
-            call_id=call_id,
-            fn_registry=registry,
+        question = {**(judged_as or {}), "function_name": function_name}
+        with key_scope_service.node_scope(db, node_id):
+            v = _judge(db, question, registry)
+            out = insp.step_view(v, fn_registry=registry, locations=question.get("locations"))
+        logger.info(
+            "[step_view] %s node=%s: %s", function_name, node_id or "(none)", out["verdict"]["status_line"]
         )
-        out = v.to_dict(location_limit=500)
     elif part == "outdated":
         if not variable:
             raise ValueError("data_view part 'outdated' needs a variable")

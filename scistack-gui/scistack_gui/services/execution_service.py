@@ -3259,6 +3259,7 @@ def run_pipeline(
     target: str = "",
     skip_computed: bool = True,
     report_sink: "list | None" = None,
+    not_started_sink: "list | None" = None,
     hooks=None,
 ) -> dict:
     """Compile + execute through the backend verbs (synchronous — the run
@@ -3266,6 +3267,8 @@ def run_pipeline(
 
     report_sink: filled with the per-step run report even when a step
     raises (on_error="stop"), when this function returns nothing.
+    not_started_sink: filled with the steps a cancel or a raise kept from
+    starting (``Pipeline.last_run_not_started``).
 
     hooks: the run's ``scifor.LoopHooks`` (its ``cancel_check``).
 
@@ -3321,6 +3324,8 @@ def run_pipeline(
         _discard_compiled(built)
         if report_sink is not None and pipe is not None:
             report_sink.extend(pipe.last_run_report)
+        if not_started_sink is not None and pipe is not None:
+            not_started_sink.extend(pipe.last_run_not_started)
     # for_each never raises on iteration failures (continue-and-report),
     # so the caller decides success from the per-step report. Functions
     # excluded from compilation because a required input is disconnected

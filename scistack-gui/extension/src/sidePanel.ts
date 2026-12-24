@@ -122,7 +122,7 @@ export class SidePanelProvider implements vscode.WebviewViewProvider {
     }
 
     if (method === 'side_open_run_report') {
-      // The run report window lives on the canvas (RunReportContext).
+      // The step view lives on the canvas (StepViewContext).
       const session = this.sessions.active;
       if (!session?.dagPanel) {
         this.channel.appendLine(`[side] open run report ${String(params.runId)}: no canvas open`);
